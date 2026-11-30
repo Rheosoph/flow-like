@@ -312,7 +312,6 @@ pub struct DefinedTable {
 /// Opened workbook wrapper so multiple sheets can be read without re-parsing.
 pub struct Workbook {
     sheets: Sheets<Cursor<Vec<u8>>>,
-    merges_loaded: bool,
     tables_loaded: bool,
 }
 
@@ -325,7 +324,6 @@ impl Workbook {
             .map_err(|e| anyhow!("Failed to open workbook (corrupt or unsupported format): {e}"))?;
         Ok(Self {
             sheets,
-            merges_loaded: false,
             tables_loaded: false,
         })
     }
@@ -450,19 +448,19 @@ impl Workbook {
         let Sheets::Xlsx(xlsx) = &mut self.sheets else {
             return Vec::new();
         };
-        if !self.merges_loaded {
-            if let Err(e) = xlsx.load_merged_regions() {
-                tracing::warn!("Failed to load merged regions: {e}");
-                return Vec::new();
-            }
-            self.merges_loaded = true;
-        }
         if height == 0 || width == 0 {
             return Vec::new();
         }
-        xlsx.merged_regions_by_sheet(sheet_name)
+        let merged = match xlsx.merge_cells_by_sheet_name(sheet_name) {
+            Ok(merged) => merged,
+            Err(e) => {
+                tracing::warn!("Failed to load merged regions: {e}");
+                return Vec::new();
+            }
+        };
+        merged
             .into_iter()
-            .filter_map(|(_, _, dim)| {
+            .filter_map(|dim| {
                 let r0 = (dim.start.0 as usize).checked_sub(start_row)?;
                 let c0 = (dim.start.1 as usize).checked_sub(start_col)?;
                 if r0 >= height || c0 >= width {

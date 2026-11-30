@@ -6,6 +6,7 @@ import {
 import dynamicIconImports from "lucide-react/dynamicIconImports";
 import {
 	type NativeIconFetch,
+	nativeIconFetch,
 	rasterizeNativeAppIcon,
 	readNativeAppIcon,
 } from "./native-app-icons";
@@ -92,7 +93,7 @@ export function createNativeNotificationIconResolver(
 		fallback?: boolean;
 	} = {},
 ) {
-	const fetchIcon = options.fetch ?? globalThis.fetch;
+	const fetchIcon = options.fetch ?? nativeIconFetch;
 	const rasterize = options.rasterize ?? rasterizeNativeAppIcon;
 	const renderLucide = options.lucide ?? lucideImage;
 	let current: AbortController | undefined;

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { compile } from "@tailwindcss/node";
 import puppeteer, { type Frame } from "puppeteer";
+import { editorBaseUrl } from "../../packages/ui/components/storage/editor-runtime";
 
 const root = resolve(import.meta.dir, "../..");
 const ui = join(root, "packages/ui");
@@ -142,11 +143,13 @@ const compiler = await compile(await Bun.file(join(ui, "global.css")).text(), {
 	onDependency: () => {},
 });
 // The iframe protocol is simulated here. Separate Craft browser suites exercise the WASM editors.
-const runtime = `<!doctype html><style>body{margin:0;height:100vh;background:#17202c;color:#cbd5e1;display:grid;place-items:center;font:14px system-ui}div{width:160px;height:160px;border:2px solid #60a5fa;transform:rotate(-25deg) skew(10deg)}</style><div></div><script type='module'>
-import {isCraftHostSender} from '/packages/craft-viewers/mcp.mjs';
+const runtime = (
+	id: string,
+) => `<!doctype html><style>body{margin:0;height:100vh;background:#17202c;color:#cbd5e1;display:grid;place-items:center;font:14px system-ui}div{width:160px;height:160px;border:2px solid #60a5fa;transform:rotate(-25deg) skew(10deg)}</style><div></div><script type='module'>
+import {isCraftHostSender} from '${editorBaseUrl(id)}mcp.mjs';
 const session=new URLSearchParams(location.search).get('session');
-const channel=location.pathname.startsWith('/wordcraft/')?'flow-like-wordcraft':'flow-like-craft';
-const {validateCommand}=await import(channel==='flow-like-wordcraft'?'/packages/wordcraft/protocol.mjs':'/packages/craft-viewers/protocol.mjs');
+const channel='${id === "wordcraft" ? "flow-like-wordcraft" : "flow-like-craft"}';
+const {validateCommand}=await import('${editorBaseUrl(id)}protocol.js');
 const post=(type,details={},transfer=[])=>parent.postMessage({channel,session,type,...details},location.origin,transfer);
 addEventListener('message',event=>{
  window.lastMessage={type:event.data?.type,parentSource:event.source===parent,outerSource:event.source===top,origin:event.origin,expectedOrigin:location.origin,channel:event.data?.channel,sessionMatches:event.data?.session===session};
@@ -167,26 +170,13 @@ const server = Bun.serve({
 	port: 0,
 	fetch(request) {
 		const url = new URL(request.url);
-		if (
-			[
-				"/packages/craft-viewers/mcp.mjs",
-				"/packages/craft-viewers/protocol.mjs",
-				"/packages/wordcraft/mcp.mjs",
-				"/packages/wordcraft/protocol.mjs",
-			].includes(url.pathname)
-		)
-			return new Response(Bun.file(join(root, url.pathname.slice(1))), {
-				headers: { "content-type": "text/javascript" },
-			});
 		if (url.pathname === "/app.js")
 			return new Response(script, {
 				headers: { "content-type": "text/javascript" },
 			});
-		if (
-			url.pathname.startsWith("/craft/") ||
-			url.pathname.startsWith("/wordcraft/")
-		)
-			return new Response(runtime, {
+		const editor = /^\/editors\/([\w-]+)\/index\.html$/.exec(url.pathname);
+		if (editor)
+			return new Response(runtime(editor[1]), {
 				headers: { "content-type": "text/html" },
 			});
 		if (
@@ -526,7 +516,7 @@ try {
 		),
 	);
 	await responsiveFrame.waitForSelector(
-		'[data-a2ui-element-ref="page/preview"] iframe[src*="/wordcraft/"]',
+		'[data-a2ui-element-ref="page/preview"] iframe[src*="/editors/wordcraft/"]',
 	);
 	await verifyResponsiveEditor(responsiveFrame, "wordcraft");
 	await refreshStyles();

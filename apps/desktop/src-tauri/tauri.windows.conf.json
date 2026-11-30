@@ -1,0 +1,8 @@
+{
+	"bundle": {
+		"resources": {
+			"assets/THIRD-PARTY-NOTICES.txt": "THIRD-PARTY-NOTICES.txt",
+			"assets/frontend-wasm/": "frontend-wasm/"
+		}
+	}
+}

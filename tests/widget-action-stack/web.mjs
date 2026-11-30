@@ -82,7 +82,8 @@ const workspace = join(
 const sourceRoot = await realpath(resolve(options["source-root"]));
 const repositoryRoot = await realpath(repo);
 assert.ok(
-	sourceRoot === repositoryRoot || sourceRoot.startsWith(`${repositoryRoot}${sep}`),
+	sourceRoot === repositoryRoot ||
+		sourceRoot.startsWith(`${repositoryRoot}${sep}`),
 	"Keep copied frontend sources inside this workspace so Turbopack can resolve installed dependencies",
 );
 const source = join(sourceRoot, "apps/web");
@@ -203,7 +204,6 @@ async function sourceIdentity() {
 		"packages/ui",
 		"packages/locales",
 		"packages/board-canvas",
-		"packages/craft-viewers",
 		"packages/device-crypto",
 		"packages/widget-sdk",
 		"packages/core/a2ui-schema/src",

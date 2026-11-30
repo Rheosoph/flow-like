@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 #[cfg(target_os = "windows")]
 use std::path::Path;
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 use std::process::Command;
 
 use flow_like::utils::device::{get_cores, get_ram};
@@ -78,6 +79,7 @@ fn run_command(program: &str, args: &[&str]) -> Option<String> {
     Some(String::from_utf8_lossy(&output.stdout).to_string())
 }
 
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 fn run_status(program: &str, args: &[&str]) -> bool {
     Command::new(program)
         .args(args)
@@ -86,6 +88,7 @@ fn run_status(program: &str, args: &[&str]) -> bool {
         .unwrap_or(false)
 }
 
+#[cfg(target_os = "macos")]
 fn parse_tsv_apps(stdout: &str) -> Vec<AppEntry> {
     stdout
         .lines()

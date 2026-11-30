@@ -13,7 +13,14 @@ import {
 import type { BulkUploadProgressCallback } from "../../lib/bulk-upload";
 import { downloadCraftFile } from "./craft-download";
 vi.mock("./craft-download", () => ({ downloadCraftFile: vi.fn() }));
+vi.mock("@flow-like/locales", () => ({
+	useTranslation: () => ({
+		t: (_key: string, fallback: string, values?: Record<string, string>) =>
+			fallback.replace(/\{\{(\w+)\}\}/g, (_, name) => values?.[name] ?? ""),
+	}),
+}));
 import { executeCraftCommand } from "./craft-mcp-session";
+import { EDITOR_RUNTIME_CHANNEL, editorLicensesUrl } from "./editor-runtime";
 import { WordcraftDocument } from "./wordcraft-document";
 import { DOCX_MIME, WORDCRAFT_CHANNEL } from "./wordcraft-protocol";
 
@@ -144,6 +151,57 @@ function messages(type: string) {
 		.map(([message]) => message as Record<string, unknown>)
 		.filter((message) => message.type === type);
 }
+
+describe("hosted editor runtime", () => {
+	function runtime(message: Record<string, unknown>) {
+		return receive({ channel: EDITOR_RUNTIME_CHANNEL, ...message });
+	}
+
+	it("loads the pinned page and keeps the timeout alive while the editor downloads", async () => {
+		vi.useFakeTimers();
+		await render();
+		expect(container.querySelector("iframe")?.getAttribute("src")).toMatch(
+			/^\/editors\/wordcraft\/index\.html\?session=/,
+		);
+		await runtime({
+			type: "runtime-progress",
+			phase: "download",
+			loaded: 1_000_000,
+			total: 4_000_000,
+			cached: 0,
+		});
+		expect(container.querySelector("output")?.textContent).toContain(
+			"Downloading Flows Word",
+		);
+		await act(async () => vi.advanceTimersByTime(80_000));
+		await runtime({ type: "runtime-progress", phase: "start" });
+		await act(async () => vi.advanceTimersByTime(80_000));
+		expect(reportError).not.toHaveBeenCalled();
+		expect(container.querySelector("output")?.textContent).toContain(
+			"Starting Flows Word...",
+		);
+		await act(async () => vi.advanceTimersByTime(20_000));
+		expect(reportError).toHaveBeenCalledWith(
+			"The document viewer did not start. Try opening the file again.",
+		);
+		vi.useRealTimers();
+	});
+
+	it("shows a damaged download with retry and download actions but no preview", async () => {
+		await render();
+		await runtime({
+			type: "runtime-error",
+			code: "integrity",
+			error: "The editor download failed its integrity check.",
+		});
+		const alert = container.querySelector('[role="alert"]');
+		expect(alert?.textContent).toContain("The Flows Word download was damaged");
+		expect(alert?.querySelector("a[download]")).not.toBeNull();
+		expect(alert?.textContent).not.toContain("Show preview");
+		expect(button("Try again")).toBeTruthy();
+		expect(container.querySelector("iframe")).toBeNull();
+	});
+});
 
 it("exposes the same open Wordcraft document through the scoped MCP bridge", async () => {
 	const toolTarget = {
@@ -368,7 +426,7 @@ describe("Flows Word document host", () => {
 		const dialog = document.querySelector('[role="dialog"]');
 		expect(dialog).not.toBeNull();
 		expect(dialog?.querySelector("iframe")?.getAttribute("src")).toBe(
-			"/wordcraft/licenses/index.html",
+			editorLicensesUrl("wordcraft"),
 		);
 		expect(dialog?.querySelector("iframe")?.title).toBe(
 			"Flows Word third-party licenses and source",

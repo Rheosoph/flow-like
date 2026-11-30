@@ -14,6 +14,13 @@ import { downloadCraftFile } from "./craft-download";
 import type { CraftToolTarget } from "./craft-mcp-session";
 import { CraftMcpTargetButton } from "./craft-mcp-target-button";
 import {
+	type EditorRuntimeState,
+	editorFrameUrl,
+	editorLicensesUrl,
+	readEditorRuntimeMessage,
+} from "./editor-runtime";
+import { EditorLoadFailure, EditorLoading } from "./editor-runtime-status";
+import {
 	FileSaveProgress,
 	type FileSaveStatus,
 	fileSaveError,
@@ -80,6 +87,9 @@ function WordcraftSession({
 	const [status, setStatus] = useState<"loading" | "ready" | "failed">(
 		"loading",
 	);
+	const [runtime, setRuntime] = useState<EditorRuntimeState>({
+		phase: "pending",
+	});
 	const [editing, setEditing] = useState(initialEditing && editable);
 	const [dirty, setDirty] = useState(false);
 	const [saving, setSaving] = useState(false);
@@ -175,15 +185,20 @@ function WordcraftSession({
 		let opened = false;
 		let sent = false;
 		let bytes: ArrayBuffer | undefined;
-		const timeout = setTimeout(() => {
-			if (!opened) {
-				controller.abort();
-				setStatus("failed");
-				reportError(
-					"The document viewer did not start. Try opening the file again.",
-				);
-			}
-		}, 90_000);
+		let timeout: ReturnType<typeof setTimeout> | undefined;
+		const resetLoadTimeout = () => {
+			clearTimeout(timeout);
+			timeout = setTimeout(() => {
+				if (!opened) {
+					controller.abort();
+					setStatus("failed");
+					reportError(
+						"The document viewer did not start. Try opening the file again.",
+					);
+				}
+			}, 90_000);
+		};
+		resetLoadTimeout();
 		const open = () => {
 			if (!ready || sent || (!create && !bytes) || controller.signal.aborted)
 				return;
@@ -209,16 +224,32 @@ function WordcraftSession({
 			bytes = undefined;
 		};
 		const receive = (event: MessageEvent) => {
-			const message = readWordcraftMessage(
+			const frameWindow = frame.current?.contentWindow ?? null;
+			const runtimeMessage = readEditorRuntimeMessage(
 				event,
-				frame.current?.contentWindow ?? null,
+				frameWindow,
 				origin,
 				session,
 			);
+			if (runtimeMessage) {
+				if (controller.signal.aborted || ready) return;
+				setRuntime(runtimeMessage);
+				if (runtimeMessage.phase !== "failed") {
+					resetLoadTimeout();
+					return;
+				}
+				controller.abort();
+				clearTimeout(timeout);
+				setStatus("failed");
+				reportError(runtimeMessage.error);
+				return;
+			}
+			const message = readWordcraftMessage(event, frameWindow, origin, session);
 			if (!message || controller.signal.aborted) return;
 			switch (message.type) {
 				case "ready":
 					ready = true;
+					setRuntime({ phase: "ready" });
 					open();
 					break;
 				case "opened":
@@ -414,7 +445,7 @@ function WordcraftSession({
 				</span>
 				<ViewerAbout
 					label="Flows Word"
-					licensesUrl="/wordcraft/licenses/index.html"
+					licensesUrl={editorLicensesUrl("wordcraft")}
 				>
 					{editing ? (
 						<>
@@ -478,7 +509,7 @@ function WordcraftSession({
 				)}
 			</div>
 			{saving && saveProgress && <FileSaveProgress {...saveProgress} />}
-			{error && (
+			{error && (status !== "failed" || saveError) && (
 				<div
 					role="alert"
 					className="shrink-0 border-b px-3 py-2 text-sm text-destructive"
@@ -506,7 +537,7 @@ function WordcraftSession({
 				{status !== "failed" && (
 					<iframe
 						ref={frame}
-						src={`/wordcraft/index.html?session=${encodeURIComponent(session)}`}
+						src={editorFrameUrl("wordcraft", session)}
 						title={`Flows Word: ${filename}`}
 						className="h-full w-full border-0"
 						allow="clipboard-read; clipboard-write"
@@ -514,16 +545,18 @@ function WordcraftSession({
 				)}
 				{status === "loading" && (
 					<output className="absolute inset-0 flex items-center justify-center gap-2 bg-background">
-						<Loader2Icon className="size-4 animate-spin" /> Loading Flows
-						Word...
+						<EditorLoading label="Flows Word" runtime={runtime} />
 					</output>
 				)}
 				{status === "failed" && (
-					<div className="flex h-full items-center justify-center">
-						<Button variant="outline" onClick={onRetry}>
-							Try again
-						</Button>
-					</div>
+					<EditorLoadFailure
+						label="Flows Word"
+						runtime={runtime}
+						error={error}
+						onRetry={onRetry}
+						downloadUrl={(!create && downloadUrl) || undefined}
+						downloadName={filename}
+					/>
 				)}
 			</div>
 		</div>

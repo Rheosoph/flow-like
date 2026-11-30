@@ -624,6 +624,27 @@ test("publishes usable widgets and handles actions before notification images fi
 	expect(publications()[1].sections[0].items[0].icon).toEqual({ text: "💬" });
 });
 
+test("publishes bot avatars after the snapshot and passes the transcript cache through", async () => {
+	mocks.backend.botState = {
+		getMobileStatus: async () => [],
+		turns: { list: async () => [], subscribe: async () => () => {} },
+		getAvatar: vi.fn(async () => ({ url: "https://signed/avatar" })),
+	} as unknown as IBotState;
+	mocks.resolveNotificationIcons.mockResolvedValue({ bot: { png: "AAAA" } });
+	mocks.loadSnapshot.mockResolvedValue(botSnapshot());
+	await render();
+	const publications = () =>
+		mocks.invoke.mock.calls
+			.filter(([name]) => name === "native_publish_snapshot")
+			.map(([, args]) => args.snapshot as NativeSnapshot);
+	expect(publications()[0].bots?.[0].icon).toBeUndefined();
+	expect(publications().at(-1)?.bots?.[0].icon).toEqual({ png: "AAAA" });
+	expect(mocks.resolveNotificationIcons).toHaveBeenCalledWith(scope(), [
+		{ id: "bot", icon: "https://signed/avatar" },
+	]);
+	expect(mocks.loadSnapshot.mock.calls[0][8]).toBeInstanceOf(Map);
+});
+
 test("discards late notification artwork after switching accounts", async () => {
 	const icons = deferred<Record<string, { text: string }>>();
 	mocks.resolveNotificationIcons.mockReturnValue(icons.promise);

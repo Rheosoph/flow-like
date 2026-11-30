@@ -1,6 +1,0 @@
-{
-	"repository": "https://github.com/storytold/wordcraft.git",
-	"revision": "4d7100a7f8ad39d4ccdb22311fa89db8e0ccfc6a",
-	"version": "0.18.1",
-	"wasmBindgen": "0.2.129"
-}

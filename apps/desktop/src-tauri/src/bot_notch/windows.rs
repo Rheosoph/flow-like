@@ -75,8 +75,28 @@ pub(crate) fn is_overlay(window: &StackedWindow, own_pid: u32, overlay: Option<R
         && (raw.height - overlay.height).abs() <= OVERLAY_TOLERANCE
 }
 
-/// The front-most window under a window-local point. The overlay itself is skipped; another window
-/// of `own_pid` there (Flow-Like's own) is no target and hides the windows behind it.
+/// An untitled window of `owner`'s app is a part of `owner`, not a window over it: Chrome draws
+/// its fullscreen tab strip and toolbar as untitled windows over the page window, and sheets and
+/// popups are untitled too.
+fn part_of(window: &StackedWindow, owner: &StackedWindow) -> bool {
+    window.id != owner.id && window.pid == owner.pid && window.title.is_none()
+}
+
+/// The titled window behind `windows[index]` that it is a part of, if it is a part.
+fn owner_of(windows: &[StackedWindow], index: usize) -> Option<&StackedWindow> {
+    let part = &windows[index];
+    if part.title.is_some() {
+        return None;
+    }
+    let area = raw_rect(part);
+    windows[index + 1..].iter().find(|owner| {
+        owner.title.is_some() && part_of(part, owner) && raw_rect(owner).intersects(&area)
+    })
+}
+
+/// The front-most window under a window-local point; a part of a window answers for its owner.
+/// The overlay itself is skipped; another window of `own_pid` there (Flow-Like's own) is no
+/// target and hides the windows behind it.
 pub(crate) fn window_at<'a>(
     windows: &'a [StackedWindow],
     space: WindowSpace,
@@ -86,15 +106,17 @@ pub(crate) fn window_at<'a>(
     y: f64,
 ) -> Option<&'a StackedWindow> {
     let (px, py) = space.point_from_local(x, y);
-    windows
+    let (index, hit) = windows
         .iter()
-        .filter(|w| !is_overlay(w, own_pid, overlay))
-        .find(|w| raw_rect(w).contains(px, py))
-        .filter(|w| w.pid != own_pid)
+        .enumerate()
+        .filter(|(_, w)| !is_overlay(w, own_pid, overlay))
+        .find(|(_, w)| raw_rect(w).contains(px, py))?;
+    let hit = owner_of(windows, index).unwrap_or(hit);
+    (hit.pid != own_pid).then_some(hit)
 }
 
 /// Whether `windows[index]` has another window over the point `(anchor_x, y_offset)` below its
-/// top-left corner, both in window-local logical pixels.
+/// top-left corner, both in window-local logical pixels. Its own parts never cover it.
 pub(crate) fn covered_at(
     windows: &[StackedWindow],
     index: usize,
@@ -109,7 +131,7 @@ pub(crate) fn covered_at(
     let py = target.y + y_offset * space.divisor;
     windows[..index]
         .iter()
-        .filter(|w| !is_overlay(w, own_pid, overlay))
+        .filter(|w| !is_overlay(w, own_pid, overlay) && !part_of(w, target))
         .any(|w| raw_rect(w).contains(px, py))
 }
 
@@ -313,6 +335,102 @@ mod tests {
             3.0
         ));
         assert!(covered_at(&windows, 1, SPACE, 50, None, 10.0, 3.0));
+    }
+
+    fn titled(mut window: StackedWindow, title: &str) -> StackedWindow {
+        window.title = Some(title.into());
+        window
+    }
+
+    /// Measured on macOS: Chrome in fullscreen lists its tab strip and toolbar as untitled
+    /// windows in front of the page window, over the page window's top edge.
+    fn chrome_fullscreen() -> Vec<StackedWindow> {
+        vec![
+            test_window(9435, 20, 0.0, 65.0, 1512.0, 47.0),
+            test_window(10166, 20, 0.0, 33.0, 1512.0, 115.0),
+            titled(
+                test_window(9434, 20, 0.0, 80.0, 1512.0, 902.0),
+                "Video - YouTube",
+            ),
+        ]
+    }
+
+    #[test]
+    fn a_windows_untitled_parts_neither_cover_it_nor_take_its_drops() {
+        const POINTS: WindowSpace = WindowSpace {
+            origin_x: 0.0,
+            origin_y: 0.0,
+            divisor: 1.0,
+        };
+        let windows = chrome_fullscreen();
+        assert!(!covered_at(&windows, 2, POINTS, 99, None, 300.0, 3.0));
+        for y in [40.0, 70.0, 500.0] {
+            assert_eq!(
+                window_at(&windows, POINTS, 99, None, 300.0, y).unwrap().id,
+                9434,
+                "y = {y}"
+            );
+        }
+    }
+
+    #[test]
+    fn other_apps_and_titled_windows_of_the_same_app_still_cover() {
+        const POINTS: WindowSpace = WindowSpace {
+            origin_x: 0.0,
+            origin_y: 0.0,
+            divisor: 1.0,
+        };
+        let page = titled(test_window(1, 20, 0.0, 80.0, 1000.0, 800.0), "Page");
+        let other_app = test_window(2, 30, 0.0, 0.0, 600.0, 200.0);
+        let second_window = titled(test_window(3, 20, 0.0, 0.0, 600.0, 200.0), "Other");
+        assert!(covered_at(
+            &[other_app.clone(), page.clone()],
+            1,
+            POINTS,
+            99,
+            None,
+            50.0,
+            3.0
+        ));
+        assert!(covered_at(
+            &[second_window.clone(), page.clone()],
+            1,
+            POINTS,
+            99,
+            None,
+            50.0,
+            3.0
+        ));
+        assert_eq!(
+            window_at(
+                &[second_window, page.clone()],
+                POINTS,
+                99,
+                None,
+                50.0,
+                100.0
+            )
+            .unwrap()
+            .id,
+            3
+        );
+        let sheet_over_page = vec![test_window(4, 20, 0.0, 0.0, 600.0, 200.0), page];
+        assert_eq!(
+            window_at(&sheet_over_page, POINTS, 99, None, 50.0, 100.0)
+                .unwrap()
+                .id,
+            1
+        );
+        let unreadable_titles = vec![
+            test_window(5, 20, 0.0, 0.0, 600.0, 200.0),
+            test_window(6, 20, 0.0, 80.0, 1000.0, 800.0),
+        ];
+        assert_eq!(
+            window_at(&unreadable_titles, POINTS, 99, None, 50.0, 100.0)
+                .unwrap()
+                .id,
+            5
+        );
     }
 
     #[test]

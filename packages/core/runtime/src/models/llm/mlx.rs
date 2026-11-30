@@ -102,6 +102,7 @@ mod apple {
     }
 
     impl MlxBridgeEvent {
+        #[cfg(any(all(target_os = "macos", target_arch = "aarch64"), test))]
         fn error(id: impl Into<String>, error: impl Into<String>) -> Self {
             Self {
                 id: id.into(),

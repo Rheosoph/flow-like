@@ -6,12 +6,9 @@ use super::workflow_state::{
     MAX_EXTERNAL_WORKFLOW_STALLED_EDIT_ATTEMPTS, NESTED_RUN_WALL_CLOCK_BUDGET,
     TimeExtensionDecision, WorkflowMutationPath, WorkflowToolLoopSnapshot, WorkflowToolLoopState,
 };
-use flow_like::{
-    copilot::{
-        CopilotScope,
-        prompts::{BoardPromptMode, BoardPromptProfile},
-    },
-    flow::board::Board,
+use flow_like::copilot::{
+    CopilotScope,
+    prompts::{BoardPromptMode, BoardPromptProfile},
 };
 use std::{
     sync::{Arc, Mutex as StdMutex},
@@ -21,6 +18,7 @@ use std::{
 /// The role + workflow-loop appendix for external code-agent CLIs. On the Claude Code backend it
 /// travels as `--append-system-prompt` so it lands in the real system prompt; other backends
 /// receive it inline in the stdin prompt.
+#[cfg(test)]
 pub(super) fn external_agent_role_appendix(
     scope: CopilotScope,
     workflow_edit_request: bool,
@@ -34,6 +32,7 @@ pub(super) fn external_agent_role_appendix(
     )
 }
 
+#[cfg(test)]
 pub(super) fn external_agent_role_appendix_with_profile(
     scope: CopilotScope,
     workflow_edit_request: bool,
@@ -132,6 +131,7 @@ Entry-node rule: cron/schedules are app Event setup on an `eventsSimple()` entry
     )
 }
 
+#[cfg(test)]
 pub(super) fn build_external_agent_prompt(
     system_content: &str,
     user_prompt: &str,
@@ -149,6 +149,7 @@ pub(super) fn build_external_agent_prompt(
     )
 }
 
+#[cfg(test)]
 pub(super) fn build_external_agent_prompt_with_profile(
     system_content: &str,
     user_prompt: &str,

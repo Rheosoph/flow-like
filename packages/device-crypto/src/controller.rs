@@ -535,10 +535,12 @@ impl UnlockedController {
         crate::inventory::open(&self.secrets.archive_seed, expected, encrypted)
     }
 
+    #[cfg(any(test, feature = "wasm"))]
     pub(crate) fn storage_key(&self) -> [u8; 32] {
         self.secrets.storage_key
     }
 
+    #[cfg(any(test, feature = "wasm"))]
     pub(crate) fn telemetry_key(&self) -> SigningKey {
         SigningKey::from_bytes(&self.secrets.telemetry_seed)
     }

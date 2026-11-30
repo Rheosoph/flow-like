@@ -2,7 +2,6 @@ use super::agent_surface::{
     append_flowscript_recovery_context, append_typed_ir_recovery_context,
     pending_flowscript_redelivery_response,
 };
-use super::backend_commands::copilot_sdk_list_models;
 use super::backend_types::{
     FlowPilotAgentBackendKind, FlowPilotAgentCapabilitySet, FlowPilotAgentTransportKind,
     FlowPilotChatBackend, FlowPilotModelSelection, ReasoningEffortOption,
@@ -160,17 +159,16 @@ use flow_like::{
             profile_flowscript_candidate,
             tool_spec::{MAX_DELEGATED_RUN_DISPATCH_SECS, RESEARCH_AGENT_TOOL},
         },
-        variable::VariableType,
     },
 };
-use flow_like_types::{channel::Channel as _, tokio_util::sync::CancellationToken};
+use flow_like_types::tokio_util::sync::CancellationToken;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{Arc, Mutex as StdMutex},
     time::{Duration, Instant},
 };
-use tokio::sync::{Mutex, Semaphore};
+use tokio::sync::Semaphore;
 
 mod backend_telemetry;
 mod board_edit_jobs;

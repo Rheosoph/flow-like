@@ -17,6 +17,7 @@
 			"**/dist/**",
 			"**/*.astro",
 			"apps/docs/src/generated/**",
+			"packages/ui/global.css",
 			"packages/ast/signatures.json",
 			"packages/ast/flow.d/**"
 		]

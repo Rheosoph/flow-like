@@ -1,6 +1,10 @@
 //! What the bot panel's Computer tab shows: the latest picture of the bot's browser or screen,
 //! and the Stop button. Pictures are pulled by the panel; there is no video. The machines
 //! themselves live in `flow-like-bot-machine`.
+#![cfg_attr(
+    not(any(target_os = "macos", windows, target_os = "linux")),
+    allow(dead_code)
+)]
 
 #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
 use std::sync::OnceLock;

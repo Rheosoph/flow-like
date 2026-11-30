@@ -13,9 +13,16 @@ import {
 import type { BulkUploadProgressCallback } from "../../lib/bulk-upload";
 import { downloadCraftFile } from "./craft-download";
 vi.mock("./craft-download", () => ({ downloadCraftFile: vi.fn() }));
+vi.mock("@flow-like/locales", () => ({
+	useTranslation: () => ({
+		t: (_key: string, fallback: string, values?: Record<string, string>) =>
+			fallback.replace(/\{\{(\w+)\}\}/g, (_, name) => values?.[name] ?? ""),
+	}),
+}));
 import { CraftDocument } from "./craft-document";
 import { executeCraftCommand } from "./craft-mcp-session";
 import { craftViewer } from "./craft-viewers";
+import { EDITOR_RUNTIME_CHANNEL, editorLicensesUrl } from "./editor-runtime";
 const CRAFT_CHANNEL = "flow-like-craft";
 const XLSX_MIME = requireViewer("report.xlsx").mime;
 
@@ -477,7 +484,10 @@ describe("Flows Sheets document host", () => {
 		const dialog = document.querySelector('[role="dialog"]');
 		expect(dialog).not.toBeNull();
 		expect(dialog?.querySelector("iframe")?.getAttribute("src")).toBe(
-			"/craft/gridcraft/licenses/index.html",
+			editorLicensesUrl("gridcraft"),
+		);
+		expect(editorLicensesUrl("gridcraft")).toMatch(
+			/^https:\/\/cdn\.flow-like\.com\/editors\/gridcraft\/[a-f0-9]{64}\/licenses\/index\.html$/,
 		);
 		expect(dialog?.querySelector("iframe")?.title).toBe(
 			"Flows Sheets third-party licenses and source",
@@ -847,11 +857,11 @@ describe("native previews and conversion", () => {
 		expect(container.querySelector("iframe")?.src).toContain(
 			"#toolbar=1&view=FitH",
 		);
-		expect(container.querySelector('iframe[src*="/craft/"]')).toBeNull();
+		expect(container.querySelector('iframe[src*="/editors/"]')).toBeNull();
 		expect(messages("open")).toHaveLength(0);
 		await click("Edit");
 		expect(container.querySelector("iframe")?.src).toContain(
-			"/craft/pdfcraft/index.html",
+			"/editors/pdfcraft/index.html",
 		);
 		await receive({ type: "ready" });
 		expect(messages("open").at(-1)).toMatchObject({
@@ -864,7 +874,7 @@ describe("native previews and conversion", () => {
 		async (name) => {
 			await renderFile(name, true);
 			expect(container.querySelector("iframe")?.src).toContain(
-				`/craft/${requireViewer(name).id}/index.html`,
+				`/editors/${requireViewer(name).id}/index.html`,
 			);
 			expect(container.querySelector('[aria-label="Edit file"]')).toBeNull();
 			await receive({ type: "ready" });
@@ -884,7 +894,7 @@ describe("native previews and conversion", () => {
 		expect(container.querySelector("iframe")?.title).toBe(
 			"PDF Preview: report.pdf",
 		);
-		expect(container.querySelector('iframe[src*="/craft/"]')).toBeNull();
+		expect(container.querySelector('iframe[src*="/editors/"]')).toBeNull();
 		expect(container.querySelector('[aria-label="Save"]')).toBeNull();
 	});
 	it("uses a converted extension and keeps the conversion target stable across saves", async () => {
@@ -918,33 +928,156 @@ function requireViewer(name: string) {
 	return viewer;
 }
 
-it("waits for a development build without loading a missing iframe or timing out", async () => {
-	vi.stubEnv("NODE_ENV", "development");
-	vi.useFakeTimers();
-	let built = false;
-	fetchDocument.mockImplementation(async (url: string) =>
-		url.endsWith("runtime.json")
-			? new Response("{}", { status: built ? 200 : 404 })
-			: new Response(originalBytes),
-	);
-	await render();
-	expect(container.querySelector("iframe")).toBeNull();
-	expect(container.textContent).toContain(
-		"Waiting for Flows Sheets to finish building",
-	);
-	await act(async () => {
-		await vi.advanceTimersByTimeAsync(95_000);
+describe("hosted editor runtime", () => {
+	function runtime(
+		message: Record<string, unknown>,
+		overrides: MessageEventInit = {},
+	) {
+		return receive({ channel: EDITOR_RUNTIME_CHANNEL, ...message }, overrides);
+	}
+
+	it("loads the pinned editor page and shows download progress while extending the timeout", async () => {
+		vi.useFakeTimers();
+		await render();
+		expect(container.querySelector("iframe")?.getAttribute("src")).toMatch(
+			/^\/editors\/gridcraft\/index\.html\?session=/,
+		);
+		await runtime({ type: "runtime-progress", phase: "manifest" });
+		expect(container.querySelector("output")?.textContent).toContain(
+			"Loading Flows Sheets...",
+		);
+		await runtime({
+			type: "runtime-progress",
+			phase: "download",
+			loaded: 5_000_000,
+			total: 10_000_000,
+			cached: 0,
+		});
+		expect(container.querySelector("output")?.textContent).toContain(
+			"Downloading Flows Sheets",
+		);
+		expect(container.querySelector("output")?.textContent).toContain(
+			"5.0 MB of 10.0 MB",
+		);
+		await act(async () => vi.advanceTimersByTime(80_000));
+		await runtime({
+			type: "runtime-progress",
+			phase: "download",
+			loaded: 10_000_000,
+			total: 10_000_000,
+			cached: 0,
+		});
+		await runtime({ type: "runtime-progress", phase: "start" });
+		expect(container.querySelector("output")?.textContent).toContain(
+			"Starting Flows Sheets...",
+		);
+		await act(async () => vi.advanceTimersByTime(80_000));
+		expect(reportError).not.toHaveBeenCalled();
+		await receive({ type: "ready" });
+		await receive({ type: "opened" });
+		expect(container.querySelector("output")).toBeNull();
 	});
-	expect(container.querySelector('[role="alert"]')).toBeNull();
-	built = true;
-	await act(async () => {
-		await vi.advanceTimersByTimeAsync(2000);
+
+	it("hides the progress bar when every editor part comes from the cache", async () => {
+		await render();
+		await runtime({
+			type: "runtime-progress",
+			phase: "download",
+			loaded: 10_000_000,
+			total: 10_000_000,
+			cached: 10_000_000,
+		});
+		expect(container.querySelector("output")?.textContent).toContain(
+			"Loading Flows Sheets...",
+		);
+		expect(container.querySelector('[role="progressbar"]')).toBeNull();
 	});
-	expect(container.querySelector("iframe")?.src).toContain(
-		"/craft/gridcraft/index.html",
-	);
-	await receive({ type: "ready" });
-	expect(messages("open")).toHaveLength(1);
+
+	it("explains an offline editor download and retries in a new session", async () => {
+		fetchDocument.mockImplementation(async () => new Response(originalBytes));
+		await render();
+		const previousSession = session();
+		await runtime({
+			type: "runtime-error",
+			code: "offline",
+			error: "You are offline.",
+		});
+		expect(container.querySelector("iframe")).toBeNull();
+		const alert = container.querySelector('[role="alert"]');
+		expect(alert?.textContent).toContain("You're offline");
+		expect(alert?.textContent).toContain(
+			"Flows Sheets is downloaded the first time you open it.",
+		);
+		expect(reportError).toHaveBeenCalledWith("You are offline.");
+		expect(
+			alert?.querySelector<HTMLAnchorElement>("a[download]")?.textContent,
+		).toContain("Download file");
+		await click("Try again");
+		expect(session()).not.toBe(previousSession);
+		expect(container.querySelector('[role="alert"]')).toBeNull();
+	});
+
+	it.each([
+		["network", "Flows Sheets couldn't be downloaded"],
+		["unavailable", "Flows Sheets is unavailable right now"],
+		["integrity", "The Flows Sheets download was damaged"],
+		["unsupported", "This browser can't run Flows Sheets"],
+	])("names the %s failure", async (code, title) => {
+		await render();
+		await runtime({ type: "runtime-error", code, error: "detail" });
+		expect(container.querySelector('[role="alert"]')?.textContent).toContain(
+			title,
+		);
+	});
+
+	it("ignores runtime messages from another session or origin", async () => {
+		await render();
+		await runtime({
+			type: "runtime-error",
+			code: "offline",
+			error: "forged",
+			session: "another-session",
+		});
+		await runtime(
+			{ type: "runtime-error", code: "offline", error: "forged" },
+			{ origin: "https://cdn.flow-like.com" },
+		);
+		await runtime({ type: "runtime-error", code: "bogus", error: "forged" });
+		expect(container.querySelector("iframe")).not.toBeNull();
+		expect(reportError).not.toHaveBeenCalled();
+	});
+
+	it("falls back to the native preview without downloading the file again", async () => {
+		fetchDocument.mockImplementation(async () => new Response(originalBytes));
+		await render(true, "/files/report.pdf", {
+			viewer: requireViewer("report.pdf"),
+			filename: "report.pdf",
+			initialEditing: true,
+		});
+		await runtime({
+			type: "runtime-error",
+			code: "unavailable",
+			error: "The editor download server answered HTTP 503.",
+		});
+		await click("Show preview");
+		await vi.waitFor(() =>
+			expect(container.querySelector("iframe")?.title).toBe(
+				"PDF Preview: report.pdf",
+			),
+		);
+		expect(container.querySelector('[role="alert"]')).toBeNull();
+		expect(fetchDocument).toHaveBeenCalledOnce();
+		await click("Edit");
+		expect(container.querySelector("iframe")?.src).toContain(
+			"/editors/pdfcraft/index.html",
+		);
+	});
+
+	it("offers no preview fallback for formats without a native preview", async () => {
+		await render();
+		await runtime({ type: "runtime-error", code: "network", error: "x" });
+		expect(() => button("Show preview")).toThrow();
+	});
 });
 
 describe("blank document creation", () => {

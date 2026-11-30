@@ -20,11 +20,6 @@ object NativeRuntimeInstaller {
         SplitCompat.install(fresh)
         // Reapply the asset paths of splits already emulated in this process to the new context.
         SplitCompat.installActivity(fresh)
-        // Validate and retain the same manager, even if Android later replaces the context's resources.
-        val assets = fresh.assets
-        if (!BuildConfig.PLAY_FEATURE_DELIVERY || NativeInstallPolicy.modules.all { hasMarker(assets, it) }) {
-            (application as? FlowLikeApplication)?.publishAssetContext(fresh, assets)
-        }
         return fresh
     }
 
@@ -41,17 +36,6 @@ object NativeRuntimeInstaller {
         val assets = fresh.assets
         val markers = NativeInstallPolicy.modules.filterTo(mutableSetOf()) { hasMarker(assets, it) }
         return NativeInstallPolicy.missingModules(true, installed, markers)
-    }
-
-    fun requireFrontendAssets(context: Context) {
-        if (!BuildConfig.PLAY_FEATURE_DELIVERY) return
-        freshContext(context)
-        val assets = (context.applicationContext as FlowLikeApplication).getFrontendAssets()
-        val missing = NativeInstallPolicy.modules.filterNot { hasMarker(assets, it) }
-        if (missing.isNotEmpty()) {
-            Log.w("FlowLikeDelivery", "Downloaded module assets are unavailable: ${missing.joinToString()}")
-            throw IllegalStateException("Android could not open the downloaded tools. Retry setup. If this continues, close Flow-Like and open it again.")
-        }
     }
 
     @JvmStatic @Synchronized fun ensureNativeLoaded(context: Context) {

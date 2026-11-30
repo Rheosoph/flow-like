@@ -51,6 +51,7 @@ pub fn capture_region_image(
     }
 }
 
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 fn centered_crop(
     x: i32,
     y: i32,

@@ -16,7 +16,6 @@ use super::runtime::{
     EXTERNAL_AGENT_SHUTDOWN_TIMEOUT, EXTERNAL_AGENT_STDERR_MAX_BYTES, EXTERNAL_AGENT_TEXT_MAX_BYTES,
 };
 use super::stream_events::{append_bounded_tail, append_bounded_text, correlate_stream_frame};
-use super::telemetry::backend_label;
 use flow_like_types::tokio_util::sync::CancellationToken;
 use std::{path::PathBuf, process::Stdio, sync::Arc};
 use tauri::ipc::Channel;

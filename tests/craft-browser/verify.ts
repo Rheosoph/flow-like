@@ -6,6 +6,18 @@ import { join, resolve } from "node:path";
 import tailwindcss from "@tailwindcss/postcss";
 import postcss from "postcss";
 import puppeteer from "puppeteer";
+import {
+	editorBaseUrl,
+	editorLicensesUrl,
+} from "../../packages/ui/components/storage/editor-runtime";
+const publicRoot = resolve(import.meta.dir, "../../apps/web/public");
+for (const id of ["soundcraft", "wordcraft"])
+	if (!(await Bun.file(join(publicRoot, "editors", id, "index.html")).exists()))
+		throw new Error(
+			`Missing editor page for ${id}. Run: node packages/ui/editors/build-shells.mjs`,
+		);
+const cdnOrigin = new URL(editorBaseUrl("soundcraft")).origin;
+const cdnUrls: string[] = [];
 const directory = await mkdtemp(join(tmpdir(), "flow-like-craft-browser-"));
 const build = await Bun.build({
 	entrypoints: [join(import.meta.dir, "main.tsx")],
@@ -74,8 +86,8 @@ const server = Bun.serve({
 			});
 		}
 		const file = Bun.file(
-			path.startsWith("/craft/") || path.startsWith("/wordcraft/")
-				? resolve(import.meta.dir, "../../apps/web/public", `.${path}`)
+			path.startsWith("/editors/")
+				? resolve(publicRoot, `.${path}`)
 				: join(directory, path),
 		);
 		return (await file.exists())
@@ -97,8 +109,10 @@ try {
 	page.on("pageerror", (e) => errors.push(String(e)));
 	await page.setRequestInterception(true);
 	page.on("request", (request) => {
+		if (request.url().startsWith(cdnOrigin)) cdnUrls.push(request.url());
 		if (
 			request.url().startsWith(server.url.origin) ||
+			request.url().startsWith(cdnOrigin) ||
 			/^(blob|data):/.test(request.url()) ||
 			// Chromium's built-in PDF reader loads shared browser resources.
 			request
@@ -116,13 +130,13 @@ try {
 	});
 	await page.goto(server.url.origin);
 	assert.equal(
-		requests.some((path) => path.startsWith("/craft/")),
+		requests.some((path) => path.startsWith("/editors/")),
 		false,
 	);
 	await page.click("#pdf");
 	await page.waitForSelector('iframe[title="PDF Preview: sample.pdf"]');
 	assert.equal(
-		requests.some((path) => path.startsWith("/craft/")),
+		requests.some((path) => path.startsWith("/editors/")),
 		false,
 		"PDF reading must not load an editor",
 	);
@@ -133,7 +147,7 @@ try {
 	await page.click("#audio");
 	await page.waitForSelector("audio");
 	assert.equal(
-		requests.some((path) => path.startsWith("/craft/")),
+		requests.some((path) => path.startsWith("/editors/")),
 		false,
 	);
 	await page.click('[aria-label="Edit file"]');
@@ -147,18 +161,19 @@ try {
 		{ timeout: 180000 },
 	);
 	assert.ok(
-		requests.some((path) => /soundcraft\/craft\.wasm\.gz\./.test(path)),
+		cdnUrls.some((url) => /soundcraft\/.*craft\.wasm\.gz\./.test(url)),
+		"The editor runtime must come from the pinned CDN build",
 	);
 	const editorFrame = page
 		.frames()
-		.find((frame) => frame.url().includes("/craft/soundcraft/index.html"));
+		.find((frame) => frame.url().includes("/editors/soundcraft/index.html"));
 	assert.ok(
 		editorFrame,
 		"The audio editor must remain open while viewing licenses",
 	);
 	const editorDocument = await editorFrame.evaluateHandle(() => document);
 	assert.equal(
-		requests.some((path) => path.startsWith("/craft/soundcraft/licenses/")),
+		cdnUrls.some((url) => url.includes("/licenses/")),
 		false,
 		"License assets load when About opens",
 	);
@@ -180,7 +195,7 @@ try {
 		"The license page needs enough space to read and use its links",
 	);
 	const audioInventory = await fetch(
-		new URL("/craft/soundcraft/licenses/manifest.json", server.url),
+		new URL("manifest.json", editorLicensesUrl("soundcraft")),
 	);
 	assert.ok(audioInventory.ok);
 	assert.equal(
@@ -192,17 +207,15 @@ try {
 	);
 	// Word still contains MPL-covered code after Audio switches to platform codecs.
 	const sourcePage = await browser.newPage();
-	await sourcePage.goto(
-		new URL("/wordcraft/licenses/index.html", server.url).href,
-	);
+	await sourcePage.goto(editorLicensesUrl("wordcraft"));
 	await sourcePage.waitForSelector('a[download][href^="sources/"]');
 	const sourceUrl = await sourcePage.$eval(
 		'a[download][href^="sources/"]',
 		(el) => (el as HTMLAnchorElement).href,
 	);
-	assert.equal(new URL(sourceUrl).origin, server.url.origin);
+	assert.equal(new URL(sourceUrl).origin, cdnOrigin);
 	const manifestResponse = await fetch(
-		new URL("/wordcraft/licenses/manifest.json", server.url),
+		new URL("manifest.json", editorLicensesUrl("wordcraft")),
 	);
 	assert.ok(
 		manifestResponse.ok,

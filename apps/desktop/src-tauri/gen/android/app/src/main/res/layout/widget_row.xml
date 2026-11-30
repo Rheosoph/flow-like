@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/row_root"
+    android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp"
+    android:layout_marginTop="6dp" android:orientation="horizontal" android:gravity="center_vertical"
+    android:paddingStart="10dp" android:paddingEnd="10dp" android:paddingTop="8dp" android:paddingBottom="8dp"
+    android:background="@drawable/native_widget_row_background">
+    <ImageView android:id="@+id/row_icon" android:layout_width="30dp" android:layout_height="30dp"
+        android:layout_marginEnd="10dp" android:scaleType="fitCenter" android:importantForAccessibility="no"
+        android:visibility="gone" />
+    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+        android:orientation="vertical">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="horizontal" android:gravity="center_vertical">
+            <TextView android:id="@+id/row_title" android:layout_width="0dp" android:layout_height="wrap_content"
+                android:layout_weight="1" style="@style/FlowLikeWidgetRowTitle" android:maxLines="1" android:ellipsize="end" />
+            <TextView android:id="@+id/row_time" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                style="@style/FlowLikeWidgetCaption" android:layout_marginStart="6dp" android:maxLines="1"
+                android:visibility="gone" />
+        </LinearLayout>
+        <TextView android:id="@+id/row_detail" android:layout_width="match_parent" android:layout_height="wrap_content"
+            style="@style/FlowLikeWidgetCaption" android:layout_marginTop="2dp" android:maxLines="1"
+            android:ellipsize="end" android:visibility="gone" />
+    </LinearLayout>
+    <TextView android:id="@+id/row_badge" android:layout_width="wrap_content" android:layout_height="wrap_content"
+        style="@style/FlowLikeWidgetBadge" android:layout_marginStart="8dp" android:visibility="gone" />
+</LinearLayout>

@@ -553,6 +553,7 @@ fn candidate_apps(bot: &BotRunContext) -> Vec<String> {
         .collect()
 }
 
+#[cfg(test)]
 pub(crate) fn scope_of(bot: &BotRunContext) -> Scope {
     scope_with(bot, None)
 }

@@ -1,14 +1,11 @@
-use crate::{
-    functions::{TauriFunctionError, flow::run::PageTrigger},
-    state::TauriFlowLikeState,
-};
-use flow_like::{
-    app::{App, AppVisibility},
-    flow::{
-        board::{Board, LayerType},
-        compiled::prerun::PrerunPageExecution,
-    },
-};
+use crate::functions::{TauriFunctionError, flow::run::PageTrigger};
+#[cfg(debug_assertions)]
+use crate::state::TauriFlowLikeState;
+#[cfg(any(debug_assertions, test))]
+use flow_like::flow::board::LayerType;
+use flow_like::{app::App, flow::board::Board};
+#[cfg(debug_assertions)]
+use flow_like::{app::AppVisibility, flow::compiled::prerun::PrerunPageExecution};
 use serde::Serialize;
 use std::{
     collections::HashMap,
@@ -18,6 +15,7 @@ use std::{
 use tauri::AppHandle;
 
 const POLICY: &str = "flowpilot.intake-local-runtime/v1";
+#[cfg(debug_assertions)]
 static GRANTS: LazyLock<Mutex<HashMap<String, RuntimeAttestation>>> = LazyLock::new(Mutex::default);
 static OUTCOMES: LazyLock<Mutex<HashMap<String, NativeRuntimeOutcome>>> =
     LazyLock::new(Mutex::default);
@@ -133,6 +131,7 @@ fn now_ms() -> u64 {
         .as_millis() as u64
 }
 
+#[cfg(any(debug_assertions, test))]
 fn board_hash(board: &Board) -> anyhow::Result<String> {
     let mut value = serde_json::to_value(board)?;
     // Dependency features can enable serde_json's insertion-order maps.
@@ -142,6 +141,7 @@ fn board_hash(board: &Board) -> anyhow::Result<String> {
         .to_string())
 }
 
+#[cfg(any(debug_assertions, test))]
 fn allowed_node(name: &str) -> bool {
     matches!(
         name,
@@ -194,6 +194,7 @@ fn allowed_node(name: &str) -> bool {
     )
 }
 
+#[cfg(any(debug_assertions, test))]
 fn validate_board(board: &Board) -> anyhow::Result<()> {
     let nodes: Vec<_> = board
         .nodes
@@ -270,7 +271,10 @@ async fn attest_intake_e2e_runtime_inner(
     page_id: String,
 ) -> anyhow::Result<RuntimeAttestation> {
     #[cfg(not(debug_assertions))]
-    anyhow::bail!("Intake runtime acceptance is available only in isolated debug builds");
+    {
+        let _ = (app_handle, app_id, event_id, page_id);
+        anyhow::bail!("Intake runtime acceptance is available only in isolated debug builds");
+    }
     #[cfg(debug_assertions)]
     {
         let root = crate::e2e_isolation::data_root()
@@ -356,7 +360,10 @@ pub(crate) fn require_isolated_run(
     has_credentials: bool,
 ) -> anyhow::Result<()> {
     #[cfg(not(debug_assertions))]
-    return Ok(());
+    {
+        let _ = (app, board, event_id, trigger, has_credentials);
+        Ok(())
+    }
     #[cfg(debug_assertions)]
     {
         if crate::e2e_isolation::data_root().is_none() {

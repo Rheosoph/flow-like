@@ -1,68 +1,8 @@
 use std::{fs, path::PathBuf};
 
-mod android_frontend;
 mod android_manifest;
 mod frontend_payload;
 mod ios_frontend;
-
-fn stage_android_frontend(project: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
-    let out = PathBuf::from(std::env::var_os("OUT_DIR").ok_or("OUT_DIR is missing")?);
-    let manifest = out.join("frontend-android-bundle-manifest.json");
-    if std::env::var("PROFILE").as_deref() != Ok("release") || tauri_build::is_dev() {
-        android_frontend::write_if_changed(&manifest, b"[]")?;
-        return Ok(());
-    }
-
-    let package = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap());
-    let config: serde_json::Value = serde_json::from_slice(&fs::read("tauri.conf.json")?)?;
-    let mut frontend_dist = config.pointer("/build/frontendDist").cloned();
-    if let Ok(platform) = fs::read("tauri.android.conf.json") {
-        println!("cargo:rerun-if-changed=tauri.android.conf.json");
-        let platform: serde_json::Value = serde_json::from_slice(&platform)?;
-        if let Some(value) = platform.pointer("/build/frontendDist") {
-            frontend_dist = Some(value.clone());
-        }
-    }
-    let mut overrides: serde_json::Value =
-        serde_json::from_str(&std::env::var("TAURI_CONFIG").unwrap_or_else(|_| "{}".into()))?;
-    if let Some(value) = overrides.pointer("/build/frontendDist") {
-        frontend_dist = Some(value.clone());
-    }
-    let Some(frontend_dist) = frontend_dist.filter(|value| !value.is_null()) else {
-        android_frontend::write_if_changed(&manifest, b"[]")?;
-        return Ok(());
-    };
-    let frontend_dist = frontend_dist
-        .as_str()
-        .ok_or("Android frontendDist must be a directory or URL")?;
-    if frontend_dist.contains("://") {
-        android_frontend::write_if_changed(&manifest, b"[]")?;
-        return Ok(());
-    }
-    let source = package.join(frontend_dist);
-    let embedded = out.join("frontend-android-embedded");
-    let module_assets = project.join("editors/build/generated/frontendAssets");
-    println!("cargo:rerun-if-changed={}", source.display());
-    let staged = android_frontend::stage(&source, &embedded, &module_assets)?;
-    // Gradle clean removes generated module assets even when Cargo is cached.
-    println!("cargo:rerun-if-changed={}", module_assets.display());
-    println!(
-        "cargo:rerun-if-changed={}",
-        module_assets
-            .join(android_frontend::INSTALL_MARKER)
-            .display()
-    );
-    android_frontend::write_if_changed(&manifest, &serde_json::to_vec(&staged.bundled_paths)?)?;
-    overrides["build"]["frontendDist"] = serde_json::to_value(&embedded)?;
-    println!("cargo:rustc-env=TAURI_CONFIG={overrides}");
-    println!("cargo:rustc-cfg=android_frontend_split");
-    println!(
-        "cargo:warning=Android delivers {} editor WASM chunks ({} bytes) in the editors module",
-        staged.bundled_paths.len(),
-        staged.bundled_bytes
-    );
-    Ok(())
-}
 
 fn stage_ios_frontend() -> Result<(), Box<dyn std::error::Error>> {
     let out = PathBuf::from(std::env::var_os("OUT_DIR").ok_or("OUT_DIR is missing")?);
@@ -113,8 +53,96 @@ fn stage_ios_frontend() -> Result<(), Box<dyn std::error::Error>> {
     fs::write(manifest, serde_json::to_vec(&staged.bundled_paths)?)?;
     overrides["build"]["frontendDist"] = serde_json::to_value(&embedded)?;
     println!("cargo:rustc-env=TAURI_CONFIG={overrides}");
+    println!("cargo:rustc-cfg=frontend_resource_split");
     println!(
         "cargo:warning=iOS bundles {} frontend payloads ({} bytes) outside the executable",
+        staged.bundled_paths.len(),
+        staged.bundled_bytes
+    );
+    Ok(())
+}
+
+/// Source of the `bundle.resources` entry in `tauri.{macos,linux,windows}.conf.json`.
+const DESKTOP_FRONTEND_RESOURCES: &str = "assets/frontend-wasm/";
+
+fn merge_config(target: &mut serde_json::Value, patch: serde_json::Value) {
+    match (target, patch) {
+        (serde_json::Value::Object(target), serde_json::Value::Object(patch)) => {
+            for (key, value) in patch {
+                if value.is_null() {
+                    target.remove(&key);
+                } else {
+                    merge_config(target.entry(key).or_insert(serde_json::Value::Null), value);
+                }
+            }
+        }
+        (target, patch) => *target = patch,
+    }
+}
+
+/// Tauri's merge order: `tauri.conf.json`, the platform file, then the CLI's `--config` patches.
+fn desktop_config(platform: &str) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+    let mut config: serde_json::Value = serde_json::from_slice(&fs::read("tauri.conf.json")?)?;
+    let platform_file = format!("tauri.{platform}.conf.json");
+    println!("cargo:rerun-if-changed={platform_file}");
+    if let Ok(platform_config) = fs::read(&platform_file) {
+        merge_config(&mut config, serde_json::from_slice(&platform_config)?);
+    }
+    if let Ok(overrides) = std::env::var("TAURI_CONFIG") {
+        merge_config(&mut config, serde_json::from_str(&overrides)?);
+    }
+    Ok(config)
+}
+
+/// Desktop bundles ship the iOS payloads (WASM, fonts, images, media) next to the
+/// executable, which keeps them out of the embedded asset table and the release compile.
+fn stage_desktop_frontend(platform: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let out = PathBuf::from(std::env::var_os("OUT_DIR").ok_or("OUT_DIR is missing")?);
+    let manifest = out.join("frontend-bundle-manifest.json");
+    let package = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap());
+    let resources = package.join(DESKTOP_FRONTEND_RESOURCES);
+    // `tauri_build::build` copies configured resources and rejects a missing directory.
+    fs::create_dir_all(&resources)?;
+    ios_frontend::write_if_changed(&manifest, b"[]")?;
+    println!("cargo:rerun-if-env-changed=TAURI_CONFIG");
+    if tauri_build::is_dev() {
+        return Ok(());
+    }
+
+    let config = desktop_config(platform)?;
+    let bundled_as = config
+        .pointer("/bundle/resources")
+        .and_then(serde_json::Value::as_object)
+        .and_then(|resources| resources.get(DESKTOP_FRONTEND_RESOURCES))
+        .and_then(serde_json::Value::as_str)
+        .map(|target| target.trim_end_matches('/'));
+    if bundled_as != Some(frontend_payload::RESOURCE_DIR) {
+        println!(
+            "cargo:warning=bundle.resources does not map {DESKTOP_FRONTEND_RESOURCES} to {}/, so the whole frontend stays embedded",
+            frontend_payload::RESOURCE_DIR
+        );
+        return Ok(());
+    }
+    let Some(frontend_dist) = config
+        .pointer("/build/frontendDist")
+        .and_then(serde_json::Value::as_str)
+        .filter(|dist| !dist.contains("://"))
+    else {
+        return Ok(());
+    };
+    let source = package.join(frontend_dist);
+    let embedded = out.join("frontend-embedded");
+    println!("cargo:rerun-if-changed={}", source.display());
+    let staged = ios_frontend::stage(&source, &embedded, &resources)?;
+    println!("cargo:rerun-if-changed={}", resources.display());
+    ios_frontend::write_if_changed(&manifest, &serde_json::to_vec(&staged.bundled_paths)?)?;
+    let mut overrides: serde_json::Value =
+        serde_json::from_str(&std::env::var("TAURI_CONFIG").unwrap_or_else(|_| "{}".into()))?;
+    overrides["build"]["frontendDist"] = serde_json::to_value(&embedded)?;
+    println!("cargo:rustc-env=TAURI_CONFIG={overrides}");
+    println!("cargo:rustc-cfg=frontend_resource_split");
+    println!(
+        "cargo:warning=Desktop bundles {} frontend payloads ({} bytes) outside the executable",
         staged.bundled_paths.len(),
         staged.bundled_bytes
     );
@@ -539,13 +567,14 @@ fn main() {
         println!("cargo:rustc-env=FLOW_LIKE_CONFIG_SECURE={}", secure);
     }
 
+    if matches!(target_os.as_str(), "macos" | "linux" | "windows") {
+        stage_desktop_frontend(&target_os).expect("failed to stage desktop frontend resources");
+    }
+
     tauri_build::build();
-    println!("cargo:rustc-check-cfg=cfg(android_frontend_split)");
+    println!("cargo:rustc-check-cfg=cfg(frontend_resource_split)");
 
     if target_os == "android" {
-        println!("cargo:rerun-if-changed=android_frontend.rs");
-        println!("cargo:rerun-if-changed=frontend_payload.rs");
-        println!("cargo:rerun-if-changed=ios_frontend.rs");
         println!("cargo:rerun-if-changed=android_manifest.rs");
         println!("cargo:rerun-if-env-changed=TAURI_ANDROID_PROJECT_PATH");
         let project = std::env::var_os("TAURI_ANDROID_PROJECT_PATH")
@@ -553,7 +582,6 @@ fn main() {
             .unwrap_or_else(|| PathBuf::from("gen/android"));
         android_manifest::update(&project.join("app/src/main/AndroidManifest.xml"))
             .expect("failed to keep Android app links and file associations on MainActivity");
-        stage_android_frontend(&project).expect("failed to stage Android editor resources");
     }
 
     if target_os == "ios" {

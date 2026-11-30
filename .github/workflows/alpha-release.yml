@@ -63,17 +63,11 @@ jobs:
         uses: actions/cache@d4323d4df104b026a6aa633fdb11d772146be0bf # v4.2.2
         with:
           # Keep the WASM fallback separate from the native release archives.
-          # Craft builders verify fingerprints and file hashes before reusing runtimes.
           path: |
             target/board-canvas
             target/board-canvas-tools
             target/device-crypto-web
             target/device-crypto-tools
-            target/wordcraft/runtime
-            target/craft-viewers/*/runtime
-            target/craft-viewers/tools/*/bin
-            target/craft-viewers/tools/*/.crates.toml
-            target/craft-viewers/tools/*/.crates2.json
           # Refresh artifacts on each commit; the cache-prune workflow removes older generations.
           key: release-wasm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}-${{ github.sha }}
           restore-keys: |

@@ -7605,7 +7605,7 @@ dependencies = [
  "parking_lot",
  "parquet",
  "serde",
- "sqlparser 0.62.0",
+ "sqlparser",
  "tempfile",
  "tokio",
  "url",
@@ -7681,7 +7681,7 @@ dependencies = [
  "object_store 0.13.2",
  "parquet",
  "recursive",
- "sqlparser 0.62.0",
+ "sqlparser",
  "tokio",
  "uuid 1.29.3",
  "web-time",
@@ -7883,7 +7883,7 @@ dependencies = [
  "itertools 0.14.0",
  "recursive",
  "serde_json",
- "sqlparser 0.62.0",
+ "sqlparser",
 ]
 
 [[package]]
@@ -8264,7 +8264,7 @@ dependencies = [
  "log",
  "recursive",
  "regex",
- "sqlparser 0.62.0",
+ "sqlparser",
 ]
 
 [[package]]
@@ -8615,7 +8615,7 @@ dependencies = [
 [[package]]
 name = "deltalake"
 version = "1.0.0"
-source = "git+https://github.com/Rheosoph/delta-rs.git?rev=37ee982736b645b4d3f79a5d59e680add229a58c#37ee982736b645b4d3f79a5d59e680add229a58c"
+source = "git+https://github.com/Rheosoph/delta-rs.git?rev=e82c6742d384ef5fb2a6cd67f45363f0fe387f57#e82c6742d384ef5fb2a6cd67f45363f0fe387f57"
 dependencies = [
  "buoyant_kernel",
  "ctor 0.10.1",
@@ -8625,7 +8625,7 @@ dependencies = [
 [[package]]
 name = "deltalake-core"
 version = "1.0.0"
-source = "git+https://github.com/Rheosoph/delta-rs.git?rev=37ee982736b645b4d3f79a5d59e680add229a58c#37ee982736b645b4d3f79a5d59e680add229a58c"
+source = "git+https://github.com/Rheosoph/delta-rs.git?rev=e82c6742d384ef5fb2a6cd67f45363f0fe387f57#e82c6742d384ef5fb2a6cd67f45363f0fe387f57"
 dependencies = [
  "alloc-stdlib 0.2.2",
  "arrow",
@@ -8669,7 +8669,7 @@ dependencies = [
  "roaring",
  "serde",
  "serde_json",
- "sqlparser 0.61.0",
+ "sqlparser",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -8681,7 +8681,7 @@ dependencies = [
 [[package]]
 name = "deltalake-derive"
 version = "1.0.0"
-source = "git+https://github.com/Rheosoph/delta-rs.git?rev=37ee982736b645b4d3f79a5d59e680add229a58c#37ee982736b645b4d3f79a5d59e680add229a58c"
+source = "git+https://github.com/Rheosoph/delta-rs.git?rev=e82c6742d384ef5fb2a6cd67f45363f0fe387f57#e82c6742d384ef5fb2a6cd67f45363f0fe387f57"
 dependencies = [
  "convert_case 0.9.0",
  "itertools 0.14.0",
@@ -12065,7 +12065,6 @@ dependencies = [
  "flow-like-browser",
  "flow-like-catalog",
  "flow-like-catalog-automation",
- "flow-like-catalog-code-interpreter",
  "flow-like-catalog-ml",
  "flow-like-channels",
  "flow-like-device-client",
@@ -12090,8 +12089,6 @@ dependencies = [
  "libc",
  "macos-app-nap",
  "mimalloc",
- "ndk-context",
- "ndk-sys",
  "objc2 0.6.4",
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
@@ -12952,7 +12949,7 @@ dependencies = [
  "serde",
  "serde_arrow",
  "serde_json",
- "sqlparser 0.62.0",
+ "sqlparser",
  "tokio",
  "tracing",
 ]
@@ -29991,16 +29988,6 @@ checksum = "a6cd504cecbfe7eef649988840f9a6cb768d11085efec138f8e99f160632d867"
 dependencies = [
  "cc",
  "rsqlite-vfs",
-]
-
-[[package]]
-name = "sqlparser"
-version = "0.61.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dbf5ea8d4d7c808e1af1cbabebca9a2abe603bcefc22294c5b95018d53200cb7"
-dependencies = [
- "log",
- "recursive",
 ]
 
 [[package]]
