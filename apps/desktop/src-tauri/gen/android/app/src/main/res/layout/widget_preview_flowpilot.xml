@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="horizontal" android:gravity="center_vertical" android:paddingStart="12dp" android:paddingEnd="8dp"
+    android:background="@drawable/native_widget_background" android:clipToOutline="true">
+    <ImageView android:layout_width="36dp" android:layout_height="36dp" android:layout_marginEnd="10dp"
+        android:padding="7dp" android:background="@drawable/widget_icon_tile" android:src="@drawable/widget_glyph_sparkles"
+        android:tint="@color/setup_accent" android:importantForAccessibility="no" />
+    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+        android:orientation="vertical">
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+            style="@style/FlowLikeWidgetRowTitle" android:maxLines="1" android:text="Ask FlowPilot" />
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="2dp"
+            style="@style/FlowLikeWidgetCaption" android:maxLines="1" android:text="Type or talk" />
+    </LinearLayout>
+    <LinearLayout android:layout_width="40dp" android:layout_height="40dp" android:gravity="center"
+        android:background="@drawable/widget_action_secondary">
+        <ImageView android:layout_width="18dp" android:layout_height="18dp" android:src="@drawable/widget_glyph_mic"
+            android:importantForAccessibility="no" />
+    </LinearLayout>
+</LinearLayout>

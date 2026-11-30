@@ -13,8 +13,12 @@ import {
 	createBotActivityRegistrar,
 } from "../native-bot-activities";
 import {
+	type NativeBotIconCache,
+	type NativeConversationCache,
 	isNativeDeliveryRetryable,
 	loadNativeBotCatalog,
+	refreshNativeBotIcons,
+	withNativeBotIcons,
 	withNativeBotTurns,
 } from "../native-bots";
 import {
@@ -475,6 +479,315 @@ describe("native bot display cache", () => {
 		expect(items(refreshed)?.find((item) => item.live)?.updatedAt).toBe(
 			turn.updated_at,
 		);
+	});
+
+	describe("conversation previews and transcripts", () => {
+		const chat = (
+			id: string,
+			sender: string,
+			text: string,
+			at: string,
+		): IInboxEntry =>
+			({
+				id,
+				message_id: id,
+				sender_id: sender,
+				conversation_id: "room",
+				kind: "message",
+				created_at: at,
+				envelope: { v: 1, enc: "none", body: { text } },
+			}) as IInboxEntry;
+		const room = (overrides: Partial<IConversation> = {}): IConversation =>
+			({
+				...conversation,
+				title: "Chat",
+				last_activity_at: "2026-11-29T10:00:00Z",
+				unread_count: 2,
+				last_entry: chat("last", "bot", "  hello\n\n  there  ", "t"),
+				...overrides,
+			}) as IConversation;
+		const page = (count: number) =>
+			Array.from({ length: count }, (_, index) =>
+				chat(
+					`m${count - index}`,
+					index % 2 ? "owner" : "bot",
+					`text ${count - index}`,
+					`2026-11-29T09:${String(60 - index).padStart(2, "0")}:00Z`,
+				),
+			);
+
+		test("previews plain direct and group conversations with the speaker", async () => {
+			const { backend, context } = fixture();
+			backend.inboxState.listConversations.mockResolvedValue([
+				room(),
+				room({
+					id: "group",
+					kind: "group",
+					title: "Team",
+					last_activity_at: "2026-11-29T11:00:00Z",
+					muted: true,
+					last_entry: chat("g", "owner", "x".repeat(400), "t"),
+				}),
+			]);
+			backend.inboxState.listEntries.mockResolvedValue({ entries: [] });
+			const catalog = await loadNativeBotCatalog(
+				context.backend,
+				undefined,
+				"owner",
+			);
+			expect(catalog.conversations.map((item) => item.id)).toEqual([
+				"group",
+				"room",
+			]);
+			const [group, direct] = catalog.conversations;
+			expect(group).toMatchObject({
+				kind: "group",
+				encrypted: false,
+				muted: true,
+				previewFrom: "you",
+				botId: undefined,
+			});
+			expect(group.preview).toHaveLength(160);
+			expect(group.preview?.endsWith("…")).toBe(true);
+			expect(direct).toMatchObject({
+				kind: "direct",
+				botId: "bot",
+				unread: 2,
+				updatedAt: "2026-11-29T10:00:00Z",
+				preview: "hello there",
+				previewFrom: "bot",
+			});
+		});
+
+		test("approval entries preview as status text only", async () => {
+			const { backend, context } = fixture();
+			backend.inboxState.listConversations.mockResolvedValue([
+				room({ last_entry: entry }),
+			]);
+			const catalog = await loadNativeBotCatalog(context.backend);
+			expect(catalog.conversations[0].preview).toBe(
+				"Waiting for your approval",
+			);
+			expect(JSON.stringify(catalog.conversations)).not.toContain("PRIVATE");
+		});
+
+		test("publishes no text for an encrypted conversation", async () => {
+			const { backend, context } = fixture();
+			backend.inboxState.listConversations.mockResolvedValue([
+				room({ encryption: "e2e", title: "PRIVATE TITLE" }),
+			]);
+			backend.inboxState.listEntries.mockResolvedValue({ entries: page(3) });
+			const catalog = await loadNativeBotCatalog(context.backend);
+			expect(catalog.conversations[0]).toMatchObject({
+				title: "Encrypted conversation",
+				encrypted: true,
+			});
+			expect(catalog.conversations[0].preview).toBeUndefined();
+			expect(catalog.conversations[0].messages).toBeUndefined();
+			expect(JSON.stringify(catalog.conversations)).not.toMatch(
+				/PRIVATE|hello|text \d/,
+			);
+		});
+
+		test("clamps unread counts", async () => {
+			const { backend, context } = fixture();
+			backend.inboxState.listConversations.mockResolvedValue([
+				room({ id: "a", unread_count: 5000 }),
+				room({ id: "b", unread_count: -3 }),
+			]);
+			const catalog = await loadNativeBotCatalog(context.backend);
+			expect(catalog.conversations.map((item) => item.unread).sort()).toEqual([
+				0, 999,
+			]);
+		});
+
+		test("a chat the reader only watches stays out of their unread count and transcripts", async () => {
+			const { backend, context } = fixture();
+			backend.inboxState.listConversations.mockResolvedValue([
+				room({ watching: true }),
+			]);
+			backend.inboxState.listEntries.mockResolvedValue({ entries: page(3) });
+			const catalog = await loadNativeBotCatalog(context.backend);
+			expect(catalog.conversations[0]).toMatchObject({
+				watching: true,
+				unread: 0,
+			});
+			expect(catalog.conversations[0].messages).toBeUndefined();
+			expect(backend.inboxState.listEntries).not.toHaveBeenCalledWith("room", {
+				limit: 20,
+			});
+		});
+
+		test("transcripts keep the newest four oldest first and only cover direct bot chats", async () => {
+			const { backend, context } = fixture();
+			backend.inboxState.listConversations.mockResolvedValue([
+				room(),
+				room({ id: "group", kind: "group" }),
+				room({
+					id: "stranger",
+					members: [
+						{ kind: "user", principal_id: "other-user" },
+						{ kind: "user", principal_id: "owner" },
+					],
+				} as Partial<IConversation>),
+			]);
+			backend.inboxState.listEntries.mockResolvedValue({ entries: page(6) });
+			const catalog = await loadNativeBotCatalog(
+				context.backend,
+				undefined,
+				"owner",
+			);
+			const byId = new Map(
+				catalog.conversations.map((item) => [item.id, item]),
+			);
+			expect(
+				byId.get("room")?.messages?.map((message) => message.text),
+			).toEqual(["text 3", "text 4", "text 5", "text 6"]);
+			expect(byId.get("room")?.messages?.at(-1)).toMatchObject({
+				id: "m6",
+				from: "bot",
+			});
+			expect(byId.get("room")?.messages?.at(-2)).toMatchObject({ from: "you" });
+			expect(byId.get("group")?.messages).toBeUndefined();
+			expect(byId.get("stranger")?.messages).toBeUndefined();
+			expect(backend.inboxState.listEntries).toHaveBeenCalledWith("room", {
+				limit: 20,
+			});
+			expect(backend.inboxState.listEntries).not.toHaveBeenCalledWith(
+				"group",
+				expect.anything(),
+			);
+		});
+
+		test("reuses cached transcripts until activity changes and keeps them when a read fails", async () => {
+			const { backend, context } = fixture();
+			const cache: NativeConversationCache = new Map();
+			const transcriptReads = () =>
+				(backend.inboxState.listEntries.mock.calls as unknown[][]).filter(
+					([, query]) => (query as { limit?: number })?.limit === 20,
+				).length;
+			backend.inboxState.listConversations.mockResolvedValue([room()]);
+			backend.inboxState.listEntries.mockResolvedValue({ entries: page(2) });
+			await loadNativeBotCatalog(context.backend, undefined, "owner", cache);
+			await loadNativeBotCatalog(context.backend, undefined, "owner", cache);
+			expect(transcriptReads()).toBe(1);
+
+			backend.inboxState.listConversations.mockResolvedValue([
+				room({ last_activity_at: "2026-11-29T10:05:00Z" }),
+			]);
+			backend.inboxState.listEntries.mockResolvedValue({ entries: page(3) });
+			const updated = await loadNativeBotCatalog(
+				context.backend,
+				undefined,
+				"owner",
+				cache,
+			);
+			expect(transcriptReads()).toBe(2);
+			expect(updated.conversations[0].messages).toHaveLength(3);
+
+			backend.inboxState.listConversations.mockResolvedValue([
+				room({ last_activity_at: "2026-11-29T10:09:00Z" }),
+			]);
+			backend.inboxState.listEntries.mockRejectedValue(new Error("offline"));
+			const failed = await loadNativeBotCatalog(
+				context.backend,
+				undefined,
+				"owner",
+				cache,
+			);
+			expect(failed.conversations[0].messages).toHaveLength(3);
+			backend.inboxState.listConversations.mockResolvedValue([]);
+			await loadNativeBotCatalog(context.backend, undefined, "owner", cache);
+			expect(cache.size).toBe(0);
+		});
+
+		test("a failed first read omits the transcript without failing the catalog", async () => {
+			const { backend, context } = fixture();
+			backend.inboxState.listConversations.mockResolvedValue([room()]);
+			backend.inboxState.listEntries.mockRejectedValue(new Error("offline"));
+			const catalog = await loadNativeBotCatalog(context.backend);
+			expect(catalog.conversations[0].messages).toBeUndefined();
+			expect(catalog.bots).toHaveLength(1);
+		});
+	});
+
+	describe("bot avatars", () => {
+		const snapshot = (): NativeSnapshot =>
+			({
+				bots: [
+					{ id: "a", title: "A", local: false },
+					{ id: "b", title: "B", local: false },
+					{ id: "c", title: "C", local: true },
+				],
+				conversations: [
+					{ id: "1", botId: "a", updatedAt: "2026-11-01T00:00:00Z" },
+					{ id: "2", botId: "b", updatedAt: "2026-11-02T00:00:00Z" },
+				],
+			}) as unknown as NativeSnapshot;
+		const backendWith = (getAvatar: () => Promise<{ url: string | null }>) =>
+			({
+				botState: { getAvatar: vi.fn(getAvatar) },
+			}) as unknown as IBackendState;
+
+		test("fetches each bot at most every 30 minutes and merges icons", async () => {
+			const backend = backendWith(async () => ({ url: "https://x/a.png" }));
+			const icons: NativeBotIconCache = new Map();
+			const resolve = vi.fn(async (sources: { id: string }[]) =>
+				Object.fromEntries(
+					sources.map((source) => [source.id, { png: source.id }]),
+				),
+			);
+			expect(
+				await refreshNativeBotIcons(
+					backend,
+					snapshot(),
+					icons,
+					resolve,
+					10_000_000,
+				),
+			).toBe(true);
+			expect(resolve.mock.calls[0][0].map((source) => source.id)).toEqual([
+				"b",
+				"a",
+			]);
+			expect(
+				withNativeBotIcons(snapshot(), icons).bots?.map((bot) => bot.icon),
+			).toEqual([{ png: "a" }, { png: "b" }, undefined]);
+			expect(
+				await refreshNativeBotIcons(
+					backend,
+					snapshot(),
+					icons,
+					resolve,
+					10_001_000,
+				),
+			).toBe(false);
+			expect(resolve).toHaveBeenCalledTimes(1);
+			await refreshNativeBotIcons(
+				backend,
+				snapshot(),
+				icons,
+				resolve,
+				10_000_000 + 30 * 60_000,
+			);
+			expect(resolve).toHaveBeenCalledTimes(2);
+		});
+
+		test("bots without a picture or with failing reads stay silent", async () => {
+			const backend = backendWith(async () => ({ url: null }));
+			const icons: NativeBotIconCache = new Map();
+			const resolve = vi.fn(async () => ({}));
+			expect(
+				await refreshNativeBotIcons(backend, snapshot(), icons, resolve),
+			).toBe(false);
+			expect(resolve).not.toHaveBeenCalled();
+			const failing = backendWith(async () => {
+				throw new Error("nope");
+			});
+			expect(
+				await refreshNativeBotIcons(failing, snapshot(), new Map(), resolve),
+			).toBe(false);
+		});
 	});
 });
 

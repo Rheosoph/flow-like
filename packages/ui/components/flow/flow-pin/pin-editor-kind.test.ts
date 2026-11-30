@@ -48,6 +48,19 @@ describe("resolvePinEditorKind", () => {
 		).toBe("plain");
 	});
 
+	test("Navigate To App's app_id gets the app picker", () => {
+		expect(resolvePinEditorKind(pin("app_id"), "a2ui_navigate_to_app")).toBe(
+			"app",
+		);
+		expect(resolvePinEditorKind(pin("app_id"), "other_node")).toBe("plain");
+		expect(
+			resolvePinEditorKind(
+				pin("app_id", { depends_on: ["src"] }),
+				"a2ui_navigate_to_app",
+			),
+		).toBe("label");
+	});
+
 	test("widget_selector depends on the node", () => {
 		expect(
 			resolvePinEditorKind(pin("widget_selector"), "a2ui_instantiate_widget"),

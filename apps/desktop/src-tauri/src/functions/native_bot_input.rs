@@ -213,8 +213,11 @@ pub async fn native_bot_cancel_request(request_id: String) -> Result<(), String>
     apple::cancel(&request_id);
     #[cfg(target_os = "android")]
     return crate::android_mobile::bot_cancel_request(&request_id);
-    let _ = request_id;
-    Ok(())
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = request_id;
+        Ok(())
+    }
 }
 
 #[tauri::command]

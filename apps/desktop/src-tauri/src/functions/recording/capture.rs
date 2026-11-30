@@ -22,16 +22,19 @@ fn emit_recorded_action(app_handle: &tauri::AppHandle, action: &RecordedAction) 
     crate::utils::emit_to_ui(app_handle, "recording:action", action.clone());
 }
 
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 struct ClipboardRequest {
     deadline: std::time::Instant,
     reply: std::sync::mpsc::SyncSender<Option<String>>,
 }
 
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 struct ClipboardReader {
     requests: std::sync::mpsc::SyncSender<ClipboardRequest>,
     busy: Arc<std::sync::atomic::AtomicBool>,
 }
 
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 impl ClipboardReader {
     fn new(mut read: impl FnMut() -> Option<String> + Send + 'static) -> std::io::Result<Self> {
         let (requests, receiver) = std::sync::mpsc::sync_channel::<ClipboardRequest>(1);
@@ -162,6 +165,10 @@ struct ClickTarget {
     fingerprint: Option<super::state::RecordedFingerprint>,
 }
 
+#[cfg_attr(
+    not(any(target_os = "macos", target_os = "windows", target_os = "linux")),
+    allow(dead_code)
+)]
 struct TargetPreview {
     coordinates: (i32, i32),
     focused: Option<FocusedWindow>,
@@ -207,6 +214,10 @@ pub(super) enum CaptureMessage {
 }
 
 #[derive(Clone)]
+#[cfg_attr(
+    not(any(target_os = "macos", target_os = "windows", target_os = "linux")),
+    allow(dead_code)
+)]
 struct CaptureTarget {
     id: String,
     tx: mpsc::UnboundedSender<CaptureMessage>,
@@ -496,6 +507,7 @@ impl EventCapture {
         self.tx.take();
     }
 
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     fn dispatch(event: CapturedEvent) {
         if matches!(
             event,
@@ -1033,11 +1045,6 @@ impl EventCapture {
         clipboard_reader()?.snapshot(std::time::Duration::from_millis(25))
     }
 
-    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
-    fn get_clipboard_text() -> Option<String> {
-        None
-    }
-
     async fn process_events(
         mut rx: mpsc::UnboundedReceiver<CaptureMessage>,
         state: Arc<RwLock<RecordingStateInner>>,
@@ -1452,6 +1459,7 @@ fn recorded_key_action(
     })
 }
 
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 fn is_stop_shortcut(event: &CapturedEvent) -> bool {
     matches!(event, CapturedEvent::KeyDown { key, modifiers } if key.eq_ignore_ascii_case("s")
         && modifiers.len() == 2 && modifiers.contains(&KeyModifier::Shift)

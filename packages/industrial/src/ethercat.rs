@@ -7,6 +7,10 @@ use serde::{Deserialize, Serialize};
 pub const MAX_DEVICES: usize = 64;
 pub const MAX_PROCESS_DATA: usize = 16_384;
 // A 1500-byte Ethernet payload includes the EtherCAT header, LRW header and working counter.
+#[cfg(any(
+    all(feature = "execute", any(target_os = "linux", target_os = "macos")),
+    test
+))]
 const LRW_DATA_BYTES: usize = 1500 - 2 - 10 - 2;
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", content = "value", rename_all = "snake_case")]
@@ -125,6 +129,10 @@ pub struct EthercatOutput {
     pub offset: usize,
     pub data: Vec<u8>,
 }
+#[cfg(any(
+    all(feature = "execute", any(target_os = "linux", target_os = "macos")),
+    test
+))]
 fn apply_output(output: &mut [u8], offset: usize, data: &[u8]) -> Result<()> {
     require(!data.is_empty(), "EtherCAT output update must not be empty")?;
     let end = offset
@@ -137,6 +145,10 @@ fn apply_output(output: &mut [u8], offset: usize, data: &[u8]) -> Result<()> {
     output[offset..end].copy_from_slice(data);
     Ok(())
 }
+#[cfg(any(
+    all(feature = "execute", any(target_os = "linux", target_os = "macos")),
+    test
+))]
 fn expected_working_counter(devices: &[EthercatDevice]) -> u16 {
     // EtherCrab maps all input ranges first, then all output ranges, in device order. tx_rx
     // starts each frame with one LRW filling its available data capacity. Count a direction
@@ -156,6 +168,10 @@ fn expected_working_counter(devices: &[EthercatDevice]) -> u16 {
     }
     counter
 }
+#[cfg(any(
+    all(feature = "execute", any(target_os = "linux", target_os = "macos")),
+    test
+))]
 fn validate_inventory(expected: &[ExpectedDevice], actual: &[EthercatDevice]) -> Result<()> {
     if expected.is_empty() {
         return Ok(());
@@ -184,6 +200,7 @@ mod runtime {
     use tokio::sync::{mpsc, oneshot, watch};
     use tokio_util::sync::CancellationToken;
 
+    #[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
     struct OutputCommand {
         update: EthercatOutput,
         result: oneshot::Sender<Result<()>>,
@@ -347,6 +364,7 @@ mod runtime {
         }
     }
 
+    #[cfg(any(target_os = "linux", target_os = "macos", test))]
     async fn startup_step<T, E: std::fmt::Display>(
         stop: &CancellationToken,
         operation: impl std::future::Future<Output = std::result::Result<T, E>>,
@@ -359,6 +377,8 @@ mod runtime {
             result = operation => result.map_err(failure),
         }
     }
+
+    #[cfg(any(target_os = "linux", target_os = "macos", test))]
     async fn with_bus_shutdown<T>(
         operation: impl std::future::Future<Output = Result<T>>,
         shutdown: impl std::future::Future<Output = Result<()>>,

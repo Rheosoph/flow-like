@@ -51,7 +51,7 @@ tracing = { workspace = true, optional = true }
 
 # Data lake formats share Arrow 58 and DataFusion 54 with LanceDB. Neither has a
 # release on DataFusion 54, so both come from fork branches of upstream main.
-deltalake = { git = "https://github.com/Rheosoph/delta-rs.git", rev = "37ee982736b645b4d3f79a5d59e680add229a58c", optional = true, default-features = false, features = ["datafusion", "rustls"] }
+deltalake = { git = "https://github.com/Rheosoph/delta-rs.git", rev = "e82c6742d384ef5fb2a6cd67f45363f0fe387f57", optional = true, default-features = false, features = ["datafusion", "rustls"] }
 
 # Federation support for query push-down to remote databases
 datafusion-federation = { version = "=0.5.5", optional = true }

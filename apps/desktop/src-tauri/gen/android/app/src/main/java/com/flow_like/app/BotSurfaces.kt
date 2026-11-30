@@ -6,8 +6,6 @@ import android.app.KeyguardManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
-import android.appwidget.AppWidgetManager
-import android.appwidget.AppWidgetProvider
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -128,6 +126,7 @@ internal object BotSurfaces {
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.activeNotifications.filter { it.tag?.startsWith("flow-bot:") == true }.forEach { manager.cancel(it.tag, it.id) }
         BotAvatars.clear(context)
+        NativeAppIcons.clear(context)
         NativeSurfaceStore(context).clear()
         NativeSearchIndex.clear(context)
         updateWidgets(context)
@@ -252,19 +251,6 @@ internal object BotSurfaces {
             NotificationCompat.Builder(context, DELIVERY_CHANNEL).setSmallIcon(R.drawable.ic_notification)
                 .setContentTitle("Bot action could not be sent").setContentText("Open Flow-Like to review the conversation.")
                 .setContentIntent(intent).setAutoCancel(true).build()) } catch (_: SecurityException) { }
-    }
-}
-
-class BotWidgetProvider : AppWidgetProvider() {
-    override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
-        try { BotSurfaces.updateWidgets(context) } catch (_: Exception) { }
-    }
-    override fun onAppWidgetOptionsChanged(context: Context, manager: AppWidgetManager, id: Int, options: Bundle) {
-        try { BotSurfaces.updateWidgets(context) } catch (_: Exception) { }
-    }
-    override fun onDeleted(context: Context, ids: IntArray) {
-        val store = NativeSurfaceStore(context)
-        store.delete(ids)
     }
 }
 

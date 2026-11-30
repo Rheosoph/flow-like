@@ -890,6 +890,19 @@ pub(crate) async fn native_auth_refresh(
     .await
 }
 
+#[cfg(test)]
+async fn access_token(
+    profile_id: &str,
+    hub: &str,
+    expected_subject: &str,
+    rejected_token: Option<&str>,
+) -> Result<String, String> {
+    let snapshot = refresh(profile_id, hub, expected_subject, None, rejected_token).await?;
+    let user: Value = serde_json::from_str(snapshot.user.as_deref().ok_or("Sign in to continue")?)
+        .map_err(|_| "Invalid authentication session")?;
+    access(&user).map(str::to_owned)
+}
+
 pub(crate) async fn current_subject(profile_id: &str, hub: &str) -> Result<Option<String>, String> {
     let snapshot = native_auth_read(profile_id.into(), hub.into()).await?;
     snapshot
@@ -900,18 +913,6 @@ pub(crate) async fn current_subject(profile_id: &str, hub: &str) -> Result<Optio
             subject(&user).map(str::to_owned)
         })
         .transpose()
-}
-
-pub(crate) async fn access_token(
-    profile_id: &str,
-    hub: &str,
-    expected_subject: &str,
-    rejected_token: Option<&str>,
-) -> Result<String, String> {
-    let snapshot = refresh(profile_id, hub, expected_subject, None, rejected_token).await?;
-    let user: Value = serde_json::from_str(snapshot.user.as_deref().ok_or("Sign in to continue")?)
-        .map_err(|_| "Invalid authentication session")?;
-    access(&user).map(str::to_owned)
 }
 
 /// A run retains its login generation even if the same account signs in again later.

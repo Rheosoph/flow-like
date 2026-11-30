@@ -134,6 +134,7 @@ impl TriggerAccount {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn profile_binding(&self) -> TriggerProfile {
         TriggerProfile {
             profile_id: self.profile_id.clone(),

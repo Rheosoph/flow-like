@@ -111,28 +111,6 @@ fn app_data_root() -> PathBuf {
     }
 }
 
-#[cfg(target_os = "ios")]
-fn app_cache_root() -> PathBuf {
-    if let Some(dir) = dirs_next::cache_dir() {
-        dir.join("flow-like")
-    } else if let Some(dir) = dirs_next::data_dir() {
-        dir.join("flow-like").join("cache")
-    } else {
-        PathBuf::from("flow-like").join("cache")
-    }
-}
-
-#[cfg(target_os = "android")]
-fn app_cache_root() -> PathBuf {
-    if let Some(home) = std::env::var_os("HOME") {
-        PathBuf::from(home).join(".cache").join("flow-like")
-    } else if let Some(dir) = dirs_next::cache_dir() {
-        dir.join("flow-like")
-    } else {
-        PathBuf::from("flow-like").join("cache")
-    }
-}
-
 // Single source of truth for mobile storage root. All app data is placed under this.
 #[cfg(any(target_os = "ios", target_os = "android"))]
 pub(crate) fn mobile_storage_root() -> PathBuf {

@@ -1,9 +1,42 @@
 import type { IBackendState } from "@flow-like/flow-like-ui/state/backend-state";
+import { isTauri } from "@tauri-apps/api/core";
+import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
 
 export type NativeIconFetch = (
 	input: RequestInfo | URL,
 	init?: RequestInit,
 ) => Promise<Response>;
+
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+function pluginTarget(input: RequestInfo | URL): string | undefined {
+	try {
+		const url = new URL(
+			input instanceof Request ? input.url : input.toString(),
+			globalThis.location?.href,
+		);
+		return url.protocol === "https:" && !LOOPBACK_HOSTS.has(url.hostname)
+			? url.href
+			: undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/**
+ * Hosted content buckets allow only the web frontend's origins, so a WebView fetch of a signed link fails CORS in
+ * the apps. HTTPS links go through the HTTP plugin; hosts outside its scope keep the WebView fetch.
+ */
+export const nativeIconFetch: NativeIconFetch = async (input, init) => {
+	const target = isTauri() ? pluginTarget(input) : undefined;
+	if (!target) return globalThis.fetch(input, init);
+	try {
+		return await tauriFetch(target, init);
+	} catch (error) {
+		if (init?.signal?.aborted) throw error;
+		return globalThis.fetch(input, init);
+	}
+};
 
 export interface NativeAppIconPublication {
 	scope: string;
@@ -38,7 +71,7 @@ export function createNativeAppIconPublisher(options: {
 		{ source: string; data: string; expires: number }
 	>();
 	const published = new Map<string, string | null>();
-	const fetchIcon = options.fetch ?? globalThis.fetch;
+	const fetchIcon = options.fetch ?? nativeIconFetch;
 	const rasterize = options.rasterize ?? rasterizeNativeAppIcon;
 
 	async function sync(input: {

@@ -138,6 +138,11 @@
       "queryParams": "{\"type\":\"object\",\"additionalProperties\":true}"
     }
   },
+  "a2ui_navigate_to_app": {
+    "inputs": {
+      "queryParams": "{\"type\":\"object\",\"additionalProperties\":true}"
+    }
+  },
   "a2ui_push_csv_to_chart": {
     "inputs": {
       "data": "{\"type\":\"object\",\"additionalProperties\":true}",

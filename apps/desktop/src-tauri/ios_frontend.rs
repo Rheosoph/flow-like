@@ -16,6 +16,33 @@ fn is_bundled_payload(path: &Path) -> bool {
         .is_some_and(|name| bundled_mime_type(name).is_some())
 }
 
+/// The URL path of a staged asset, `/`-separated on every host.
+fn url_path(path: &Path) -> io::Result<String> {
+    let mut parts = Vec::new();
+    for component in path.components() {
+        let std::path::Component::Normal(part) = component else {
+            return Err(io::Error::other(format!(
+                "frontend asset path is not a plain relative path: {}",
+                path.display()
+            )));
+        };
+        let part = part.to_str().ok_or_else(|| {
+            io::Error::other(format!(
+                "frontend asset path is not UTF-8: {}",
+                path.display()
+            ))
+        })?;
+        if part.contains('\\') || part.chars().any(char::is_control) {
+            return Err(io::Error::other(format!(
+                "invalid bundled frontend asset path: {}",
+                path.display()
+            )));
+        }
+        parts.push(part);
+    }
+    Ok(parts.join("/"))
+}
+
 fn files_under(root: &Path) -> io::Result<Vec<PathBuf>> {
     fn collect(root: &Path, directory: &Path, files: &mut Vec<PathBuf>) -> io::Result<()> {
         for entry in fs::read_dir(directory)? {
@@ -64,34 +91,26 @@ fn sync_files(source: &Path, destination: &Path, files: &[PathBuf]) -> io::Resul
     Ok(())
 }
 
-/// Keep bulky payloads in the signed app bundle, outside the Mach-O __TEXT limit.
-pub fn stage(source: &Path, embedded: &Path, resources: &Path) -> io::Result<StagedFrontend> {
-    stage_selected(source, embedded, resources, is_bundled_payload)
+pub fn write_if_changed(path: &Path, contents: &[u8]) -> io::Result<()> {
+    if fs::read(path).ok().as_deref() != Some(contents) {
+        fs::create_dir_all(
+            path.parent()
+                .ok_or_else(|| io::Error::other("missing parent"))?,
+        )?;
+        fs::write(path, contents)?;
+    }
+    Ok(())
 }
 
-pub fn stage_selected(
-    source: &Path,
-    embedded: &Path,
-    resources: &Path,
-    select: impl Fn(&Path) -> bool,
-) -> io::Result<StagedFrontend> {
+/// Keep bulky payloads in the app bundle, outside the executable (iOS and desktop).
+pub fn stage(source: &Path, embedded: &Path, resources: &Path) -> io::Result<StagedFrontend> {
     let files = files_under(source)?;
-    let (bundled, frontend): (Vec<_>, Vec<_>) = files.into_iter().partition(|p| select(p));
+    let (bundled, frontend): (Vec<_>, Vec<_>) =
+        files.into_iter().partition(|p| is_bundled_payload(p));
     let mut bundled_paths = Vec::with_capacity(bundled.len());
     let mut bundled_bytes = 0;
     for path in &bundled {
-        let relative = path.to_str().ok_or_else(|| {
-            io::Error::other(format!(
-                "frontend asset path is not UTF-8: {}",
-                path.display()
-            ))
-        })?;
-        if relative.contains('\\') || relative.chars().any(char::is_control) {
-            return Err(io::Error::other(format!(
-                "invalid bundled frontend asset path: {relative}"
-            )));
-        }
-        bundled_paths.push(relative.to_owned());
+        bundled_paths.push(url_path(path)?);
         bundled_bytes += fs::metadata(source.join(path))?.len();
     }
     sync_files(source, resources, &bundled)?;

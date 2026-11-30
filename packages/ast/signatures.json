@@ -1732,6 +1732,56 @@
       "alias": "navigateTo"
     },
     {
+      "node_type": "a2ui_navigate_to_app",
+      "display": "a2uiNavigateToApp",
+      "friendly": "Navigate To App",
+      "category": "UI/Navigation",
+      "inputs": [
+        {
+          "name": "app_id",
+          "ty": {
+            "base": "string",
+            "container": "Normal"
+          },
+          "optional": false,
+          "doc": "The app to open. Viewers without access to it see its no-access screen."
+        },
+        {
+          "name": "route",
+          "ty": {
+            "base": "string",
+            "container": "Normal"
+          },
+          "optional": true,
+          "doc": "The page route inside the target app (e.g., /detail)"
+        },
+        {
+          "name": "query_params",
+          "ty": {
+            "base": "Struct",
+            "container": "Normal"
+          },
+          "optional": true,
+          "doc": "Optional query parameters for the target page (e.g., {\"page\": 3}). 'id' and 'route' are reserved.",
+          "schema": "{\"type\":\"object\",\"additionalProperties\":true}"
+        },
+        {
+          "name": "replace",
+          "ty": {
+            "base": "bool",
+            "container": "Normal"
+          },
+          "optional": true,
+          "doc": "If true, replaces the current history entry instead of adding a new one"
+        }
+      ],
+      "outputs": [],
+      "impure": true,
+      "doc": "Opens a page in another app, with optional query parameters",
+      "namespace": "ui",
+      "alias": "navigateToApp"
+    },
+    {
       "node_type": "a2ui_open_dialog",
       "display": "a2uiOpenDialog",
       "friendly": "Open Dialog",
@@ -28191,7 +28241,7 @@
         }
       ],
       "impure": true,
-      "doc": "Starts a local Copilot client using stdio. Requires 'copilot' CLI installed.",
+      "doc": "Starts a local Copilot client using stdio. Requires 'copilot' CLI installed. Desktop only: not available in the cloud (use the Copilot server client there).",
       "namespace": "github.copilot",
       "alias": "startLocalClient"
     },
@@ -28302,7 +28352,7 @@
         }
       ],
       "impure": false,
-      "doc": "Configures a local/stdio MCP server for tool integration",
+      "doc": "Configures a local/stdio MCP server for tool integration. Desktop only: not available in the cloud.",
       "namespace": "github.copilot",
       "alias": "mcpLocalServer"
     },
@@ -35549,7 +35599,7 @@
             "container": "Normal"
           },
           "optional": false,
-          "doc": "FlowPath to a Git working tree in local, cloud, or memory storage. Requires Git on the runtime host.",
+          "doc": "FlowPath to a Git working tree in local, cloud, or memory storage.",
           "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"FlowPath\",\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"store_ref\":{\"type\":\"string\"},\"cache_store_ref\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"path\",\"store_ref\"]}"
         }
       ],
@@ -35680,7 +35730,7 @@
             "container": "Normal"
           },
           "optional": false,
-          "doc": "FlowPath to a Git working tree in local, cloud, or memory storage. Requires Git on the runtime host.",
+          "doc": "FlowPath to a Git working tree in local, cloud, or memory storage.",
           "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"FlowPath\",\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"store_ref\":{\"type\":\"string\"},\"cache_store_ref\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"path\",\"store_ref\"]}"
         },
         {
@@ -35750,7 +35800,7 @@
             "container": "Normal"
           },
           "optional": false,
-          "doc": "FlowPath to a Git working tree in local, cloud, or memory storage. Requires Git on the runtime host.",
+          "doc": "FlowPath to a Git working tree in local, cloud, or memory storage.",
           "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"FlowPath\",\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"store_ref\":{\"type\":\"string\"},\"cache_store_ref\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"path\",\"store_ref\"]}"
         },
         {
@@ -35909,7 +35959,7 @@
             "container": "Normal"
           },
           "optional": false,
-          "doc": "FlowPath to a Git working tree in local, cloud, or memory storage. Requires Git on the runtime host.",
+          "doc": "FlowPath to a Git working tree in local, cloud, or memory storage.",
           "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"FlowPath\",\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"store_ref\":{\"type\":\"string\"},\"cache_store_ref\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"path\",\"store_ref\"]}"
         },
         {
@@ -36297,7 +36347,7 @@
             "container": "Normal"
           },
           "optional": false,
-          "doc": "FlowPath to a Git working tree in local, cloud, or memory storage. Requires Git on the runtime host.",
+          "doc": "FlowPath to a Git working tree in local, cloud, or memory storage.",
           "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"FlowPath\",\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"store_ref\":{\"type\":\"string\"},\"cache_store_ref\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"path\",\"store_ref\"]}"
         },
         {
@@ -36376,7 +36426,7 @@
             "container": "Normal"
           },
           "optional": false,
-          "doc": "FlowPath to a Git working tree in local, cloud, or memory storage. Requires Git on the runtime host.",
+          "doc": "FlowPath to a Git working tree in local, cloud, or memory storage.",
           "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"FlowPath\",\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"store_ref\":{\"type\":\"string\"},\"cache_store_ref\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"path\",\"store_ref\"]}"
         },
         {
@@ -37179,7 +37229,7 @@
             "container": "Normal"
           },
           "optional": false,
-          "doc": "FlowPath to a Git working tree in local, cloud, or memory storage. Requires Git on the runtime host.",
+          "doc": "FlowPath to a Git working tree in local, cloud, or memory storage.",
           "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"FlowPath\",\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"store_ref\":{\"type\":\"string\"},\"cache_store_ref\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"path\",\"store_ref\"]}"
         },
         {
@@ -37249,7 +37299,7 @@
             "container": "Normal"
           },
           "optional": false,
-          "doc": "FlowPath to a Git working tree in local, cloud, or memory storage. Requires Git on the runtime host.",
+          "doc": "FlowPath to a Git working tree in local, cloud, or memory storage.",
           "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"FlowPath\",\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"store_ref\":{\"type\":\"string\"},\"cache_store_ref\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"path\",\"store_ref\"]}"
         },
         {
@@ -37479,7 +37529,7 @@
             "container": "Normal"
           },
           "optional": false,
-          "doc": "FlowPath to a Git working tree in local, cloud, or memory storage. Requires Git on the runtime host.",
+          "doc": "FlowPath to a Git working tree in local, cloud, or memory storage.",
           "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"FlowPath\",\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"store_ref\":{\"type\":\"string\"},\"cache_store_ref\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"path\",\"store_ref\"]}"
         },
         {
@@ -38331,7 +38381,7 @@
             "container": "Normal"
           },
           "optional": false,
-          "doc": "FlowPath for the exact repository directory in a local, cloud, or memory store. The directory may be missing. Requires Git on the runtime host.",
+          "doc": "FlowPath for the exact repository directory in a local, cloud, or memory store. The directory may be missing.",
           "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"FlowPath\",\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"store_ref\":{\"type\":\"string\"},\"cache_store_ref\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"path\",\"store_ref\"]}"
         },
         {
@@ -39064,7 +39114,7 @@
             "container": "Normal"
           },
           "optional": false,
-          "doc": "FlowPath to a Git working tree in local, cloud, or memory storage. Requires Git on the runtime host.",
+          "doc": "FlowPath to a Git working tree in local, cloud, or memory storage.",
           "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"FlowPath\",\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"store_ref\":{\"type\":\"string\"},\"cache_store_ref\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"path\",\"store_ref\"]}"
         },
         {
@@ -39144,7 +39194,7 @@
             "container": "Normal"
           },
           "optional": false,
-          "doc": "FlowPath to a Git working tree in local, cloud, or memory storage. Requires Git on the runtime host.",
+          "doc": "FlowPath to a Git working tree in local, cloud, or memory storage.",
           "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"FlowPath\",\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"store_ref\":{\"type\":\"string\"},\"cache_store_ref\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"path\",\"store_ref\"]}"
         }
       ],
@@ -39215,7 +39265,7 @@
             "container": "Normal"
           },
           "optional": false,
-          "doc": "FlowPath to a Git working tree in local, cloud, or memory storage. Requires Git on the runtime host.",
+          "doc": "FlowPath to a Git working tree in local, cloud, or memory storage.",
           "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"FlowPath\",\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"store_ref\":{\"type\":\"string\"},\"cache_store_ref\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"path\",\"store_ref\"]}"
         }
       ],
@@ -39286,7 +39336,7 @@
             "container": "Normal"
           },
           "optional": false,
-          "doc": "FlowPath to a Git working tree in local, cloud, or memory storage. Requires Git on the runtime host.",
+          "doc": "FlowPath to a Git working tree in local, cloud, or memory storage.",
           "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"FlowPath\",\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"store_ref\":{\"type\":\"string\"},\"cache_store_ref\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"path\",\"store_ref\"]}"
         }
       ],
@@ -40026,7 +40076,7 @@
             "container": "Normal"
           },
           "optional": false,
-          "doc": "FlowPath to a Git working tree in local, cloud, or memory storage. Requires Git on the runtime host.",
+          "doc": "FlowPath to a Git working tree in local, cloud, or memory storage.",
           "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"FlowPath\",\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"store_ref\":{\"type\":\"string\"},\"cache_store_ref\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"path\",\"store_ref\"]}"
         },
         {
@@ -40105,7 +40155,7 @@
             "container": "Normal"
           },
           "optional": false,
-          "doc": "FlowPath to a Git working tree in local, cloud, or memory storage. Requires Git on the runtime host.",
+          "doc": "FlowPath to a Git working tree in local, cloud, or memory storage.",
           "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"FlowPath\",\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"store_ref\":{\"type\":\"string\"},\"cache_store_ref\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"path\",\"store_ref\"]}"
         },
         {
@@ -40194,7 +40244,7 @@
             "container": "Normal"
           },
           "optional": false,
-          "doc": "FlowPath to a Git working tree in local, cloud, or memory storage. Requires Git on the runtime host.",
+          "doc": "FlowPath to a Git working tree in local, cloud, or memory storage.",
           "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"FlowPath\",\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"store_ref\":{\"type\":\"string\"},\"cache_store_ref\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"path\",\"store_ref\"]}"
         }
       ],
@@ -40283,7 +40333,7 @@
             "container": "Normal"
           },
           "optional": false,
-          "doc": "FlowPath to a Git working tree in local, cloud, or memory storage. Requires Git on the runtime host.",
+          "doc": "FlowPath to a Git working tree in local, cloud, or memory storage.",
           "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"FlowPath\",\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"store_ref\":{\"type\":\"string\"},\"cache_store_ref\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"path\",\"store_ref\"]}"
         },
         {
@@ -40458,7 +40508,7 @@
             "container": "Normal"
           },
           "optional": false,
-          "doc": "FlowPath to a Git working tree in local, cloud, or memory storage. Requires Git on the runtime host.",
+          "doc": "FlowPath to a Git working tree in local, cloud, or memory storage.",
           "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"FlowPath\",\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"store_ref\":{\"type\":\"string\"},\"cache_store_ref\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"path\",\"store_ref\"]}"
         },
         {
@@ -40741,7 +40791,7 @@
             "container": "Normal"
           },
           "optional": false,
-          "doc": "FlowPath to a Git working tree in local, cloud, or memory storage. Requires Git on the runtime host.",
+          "doc": "FlowPath to a Git working tree in local, cloud, or memory storage.",
           "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"FlowPath\",\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"store_ref\":{\"type\":\"string\"},\"cache_store_ref\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"path\",\"store_ref\"]}"
         },
         {
@@ -40821,7 +40871,7 @@
             "container": "Normal"
           },
           "optional": false,
-          "doc": "FlowPath to a Git working tree in local, cloud, or memory storage. Requires Git on the runtime host.",
+          "doc": "FlowPath to a Git working tree in local, cloud, or memory storage.",
           "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"FlowPath\",\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"store_ref\":{\"type\":\"string\"},\"cache_store_ref\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"path\",\"store_ref\"]}"
         },
         {
@@ -40919,7 +40969,7 @@
             "container": "Normal"
           },
           "optional": false,
-          "doc": "FlowPath to a Git working tree in local, cloud, or memory storage. Requires Git on the runtime host.",
+          "doc": "FlowPath to a Git working tree in local, cloud, or memory storage.",
           "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"FlowPath\",\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"store_ref\":{\"type\":\"string\"},\"cache_store_ref\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"path\",\"store_ref\"]}"
         },
         {
@@ -40980,7 +41030,7 @@
             "container": "Normal"
           },
           "optional": false,
-          "doc": "FlowPath to a Git working tree in local, cloud, or memory storage. Requires Git on the runtime host.",
+          "doc": "FlowPath to a Git working tree in local, cloud, or memory storage.",
           "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"FlowPath\",\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"store_ref\":{\"type\":\"string\"},\"cache_store_ref\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"path\",\"store_ref\"]}"
         },
         {
@@ -41059,7 +41109,7 @@
             "container": "Normal"
           },
           "optional": false,
-          "doc": "FlowPath to a Git working tree in local, cloud, or memory storage. Requires Git on the runtime host.",
+          "doc": "FlowPath to a Git working tree in local, cloud, or memory storage.",
           "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"FlowPath\",\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"store_ref\":{\"type\":\"string\"},\"cache_store_ref\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"path\",\"store_ref\"]}"
         },
         {
@@ -41519,7 +41569,7 @@
             "container": "Normal"
           },
           "optional": false,
-          "doc": "FlowPath to a Git working tree in local, cloud, or memory storage. Requires Git on the runtime host.",
+          "doc": "FlowPath to a Git working tree in local, cloud, or memory storage.",
           "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"FlowPath\",\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"store_ref\":{\"type\":\"string\"},\"cache_store_ref\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"path\",\"store_ref\"]}"
         },
         {
@@ -41589,7 +41639,7 @@
             "container": "Normal"
           },
           "optional": false,
-          "doc": "FlowPath to a Git working tree in local, cloud, or memory storage. Requires Git on the runtime host.",
+          "doc": "FlowPath to a Git working tree in local, cloud, or memory storage.",
           "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"FlowPath\",\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"store_ref\":{\"type\":\"string\"},\"cache_store_ref\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"path\",\"store_ref\"]}"
         },
         {
@@ -41659,7 +41709,7 @@
             "container": "Normal"
           },
           "optional": false,
-          "doc": "FlowPath to a Git working tree in local, cloud, or memory storage. Requires Git on the runtime host.",
+          "doc": "FlowPath to a Git working tree in local, cloud, or memory storage.",
           "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"FlowPath\",\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"store_ref\":{\"type\":\"string\"},\"cache_store_ref\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"path\",\"store_ref\"]}"
         },
         {
@@ -41729,7 +41779,7 @@
             "container": "Normal"
           },
           "optional": false,
-          "doc": "FlowPath for the exact repository directory in a local, cloud, or memory store. The directory may be missing. Requires Git on the runtime host.",
+          "doc": "FlowPath for the exact repository directory in a local, cloud, or memory store. The directory may be missing.",
           "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"FlowPath\",\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"store_ref\":{\"type\":\"string\"},\"cache_store_ref\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"path\",\"store_ref\"]}"
         },
         {
@@ -41836,7 +41886,7 @@
             "container": "Normal"
           },
           "optional": false,
-          "doc": "FlowPath to a Git working tree in local, cloud, or memory storage. Requires Git on the runtime host.",
+          "doc": "FlowPath to a Git working tree in local, cloud, or memory storage.",
           "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"FlowPath\",\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"store_ref\":{\"type\":\"string\"},\"cache_store_ref\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"path\",\"store_ref\"]}"
         },
         {

@@ -2,13 +2,21 @@ import {
 	approvalOf,
 	approvalResponseOf,
 } from "@flow-like/flow-like-ui/components/bots-tab/approval-entry";
+import {
+	isSelfPrincipal,
+	unreadOf,
+} from "@flow-like/flow-like-ui/components/bots-tab/crew-model";
 import { BOTS_ROUTE } from "@flow-like/flow-like-ui/components/bots-tab/dock-selection";
+import { inboxMessageContent } from "@flow-like/flow-like-ui/components/bots-tab/fold-entries";
 import type { IBackendState } from "@flow-like/flow-like-ui/state/backend-state";
 import type {
 	IBot,
 	IBotTurn,
 } from "@flow-like/flow-like-ui/state/backend-state/bot-state";
-import type { IConversation } from "@flow-like/flow-like-ui/state/backend-state/inbox-state";
+import type {
+	IConversation,
+	IInboxEntry,
+} from "@flow-like/flow-like-ui/state/backend-state/inbox-state";
 import type {
 	NativeAction,
 	NativeDispatchContext,
@@ -16,6 +24,7 @@ import type {
 	NativeSnapshot,
 	NativeSnapshotSection,
 } from "./native-integration";
+import type { NativeNotificationIcon } from "./native-notification-icons";
 
 export interface NativeBotEntity {
 	id: string;
@@ -26,8 +35,39 @@ export interface NativeBotEntity {
 	encrypted: boolean;
 	enabled: boolean;
 	surfaces: string[];
+	icon?: NativeNotificationIcon;
 	action: NativeAction;
 }
+export type NativeSpeaker = "you" | "bot" | "other";
+export interface NativeConversationMessage {
+	id: string;
+	from: NativeSpeaker;
+	text: string;
+	at: string;
+}
+export interface NativeConversation {
+	id: string;
+	botId?: string;
+	title: string;
+	kind: "direct" | "group";
+	encrypted: boolean;
+	unread: number;
+	updatedAt?: string;
+	muted?: true;
+	/** Someone else's chat with one of your bots, which you only watch. */
+	watching?: true;
+	preview?: string;
+	previewFrom?: NativeSpeaker;
+	messages?: NativeConversationMessage[];
+}
+export type NativeConversationCache = Map<
+	string,
+	{ lastActivity: string; messages: NativeConversationMessage[] }
+>;
+export type NativeBotIconCache = Map<
+	string,
+	{ icon?: NativeNotificationIcon; fetchedAt: number }
+>;
 export interface NativeBotTask {
 	id: string;
 	botId: string;
@@ -47,7 +87,7 @@ export interface NativeBotApproval {
 }
 export interface NativeBotCatalog {
 	bots: NativeBotEntity[];
-	conversations: { id: string; botId?: string; title: string }[];
+	conversations: NativeConversation[];
 	botTasks: NativeBotTask[];
 	botApprovals: NativeBotApproval[];
 	sections: NativeSnapshotSection[];
@@ -78,10 +118,71 @@ export function nativeBotUrl(
 	return `${BOTS_ROUTE}${query.size ? `?${query}` : ""}`;
 }
 
-/** Native surfaces cache display data only. Instructions, messages and encrypted content stay in the app. */
+const PREVIEW_LIMIT = 160;
+const MESSAGE_LIMIT = 280;
+const TRANSCRIPT_CONVERSATIONS = 6;
+const TRANSCRIPT_MESSAGES = 4;
+const AVATAR_BOTS = 8;
+const AVATAR_MAX_AGE_MS = 30 * 60_000;
+const APPROVAL_ANSWERS = {
+	once: "Allowed once",
+	always: "Always allowed",
+	deny: "Denied",
+} as const;
+
+function oneLine(value: string, limit: number): string {
+	const text = value.replace(/\s+/g, " ").trim();
+	return text.length > limit ? `${text.slice(0, limit - 1).trimEnd()}…` : text;
+}
+
+function activityTime(conversation: IConversation): number {
+	return Date.parse(conversation.last_activity_at) || 0;
+}
+
+function nativePreview(entry: IInboxEntry): string | undefined {
+	if (entry.kind !== "message") return undefined;
+	if (approvalOf(entry)) return "Waiting for your approval";
+	const answer = approvalResponseOf(entry);
+	if (answer) return APPROVAL_ANSWERS[answer.decision];
+	const content = inboxMessageContent(entry);
+	return content.kind === "text"
+		? oneLine(content.text, PREVIEW_LIMIT) || undefined
+		: undefined;
+}
+
+function nativeTranscript(
+	entries: readonly IInboxEntry[],
+	speaker: (senderId: string) => NativeSpeaker,
+): NativeConversationMessage[] {
+	const messages: NativeConversationMessage[] = [];
+	for (const entry of entries) {
+		if (messages.length >= TRANSCRIPT_MESSAGES) break;
+		if (
+			entry.kind !== "message" ||
+			approvalOf(entry) ||
+			approvalResponseOf(entry)
+		)
+			continue;
+		const content = inboxMessageContent(entry);
+		if (content.kind !== "text") continue;
+		const text = oneLine(content.text, MESSAGE_LIMIT);
+		if (text)
+			messages.push({
+				id: entry.message_id,
+				from: speaker(entry.sender_id),
+				text,
+				at: entry.created_at,
+			});
+	}
+	return messages.reverse();
+}
+
+/** Native surfaces cache display data only. Plain conversations publish a one-line preview and the last few bot-chat messages (the same text a push notification shows); encrypted conversations, instructions and attachments stay in the app. */
 export async function loadNativeBotCatalog(
 	backend: IBackendState,
 	onTurnsRead?: (turns: readonly IBotTurn[]) => void,
+	me?: string,
+	transcripts?: NativeConversationCache,
 ): Promise<NativeBotCatalog> {
 	const catalog: NativeBotCatalog = {
 		bots: [],
@@ -117,18 +218,93 @@ export async function loadNativeBotCatalog(
 		surfaces: ["siri", "shortcuts", "widget", "share", "spotlight"],
 		action: { kind: "open_bot", botId: bot.id },
 	}));
-	catalog.conversations = conversations.slice(0, 50).map((conversation) => ({
-		id: conversation.id,
-		botId:
-			conversation.kind === "direct"
-				? conversation.members.find((member) => member.kind === "bot")
-						?.principal_id
-				: undefined,
-		title:
-			conversation.encryption === "e2e"
-				? "Encrypted conversation"
-				: conversation.title || "Conversation",
-	}));
+	const speaker = (senderId: string): NativeSpeaker =>
+		isSelfPrincipal(senderId, me)
+			? "you"
+			: names.has(senderId)
+				? "bot"
+				: "other";
+	const recent = [...conversations]
+		.sort((a, b) => activityTime(b) - activityTime(a))
+		.slice(0, 50);
+	catalog.conversations = recent.map((conversation): NativeConversation => {
+		const plain = conversation.encryption === "plain";
+		const preview =
+			plain && conversation.last_entry
+				? nativePreview(conversation.last_entry)
+				: undefined;
+		return {
+			id: conversation.id,
+			botId:
+				conversation.kind === "direct"
+					? conversation.members.find((member) => member.kind === "bot")
+							?.principal_id
+					: undefined,
+			title:
+				conversation.encryption === "e2e"
+					? "Encrypted conversation"
+					: conversation.title || "Conversation",
+			kind: conversation.kind === "direct" ? "direct" : "group",
+			encrypted: !plain,
+			unread: Math.min(
+				Math.max(Math.trunc(unreadOf(conversation)) || 0, 0),
+				999,
+			),
+			updatedAt: conversation.last_activity_at || undefined,
+			...(conversation.muted ? { muted: true as const } : {}),
+			...(conversation.watching ? { watching: true as const } : {}),
+			...(preview && conversation.last_entry
+				? { preview, previewFrom: speaker(conversation.last_entry.sender_id) }
+				: {}),
+		};
+	});
+	if (conversationsRead.status === "fulfilled") {
+		const listed = new Set(recent.map((conversation) => conversation.id));
+		for (const id of transcripts?.keys() ?? [])
+			if (!listed.has(id)) transcripts?.delete(id);
+		const chats = catalog.conversations
+			.filter(
+				(chat) =>
+					!chat.encrypted &&
+					!chat.watching &&
+					chat.kind === "direct" &&
+					chat.botId !== undefined &&
+					names.has(chat.botId),
+			)
+			.slice(0, TRANSCRIPT_CONVERSATIONS);
+		const stale: NativeConversation[] = [];
+		for (const chat of chats) {
+			const cached = transcripts?.get(chat.id);
+			if (cached && chat.updatedAt && cached.lastActivity === chat.updatedAt)
+				chat.messages = cached.messages.length ? cached.messages : undefined;
+			else stale.push(chat);
+		}
+		for (let offset = 0; offset < stale.length; offset += 4) {
+			const batch = stale.slice(offset, offset + 4);
+			const reads = await Promise.allSettled(
+				batch.map(
+					(chat) =>
+						backend.inboxState?.listEntries(chat.id, { limit: 20 }) ??
+						Promise.resolve({ entries: [] as IInboxEntry[] }),
+				),
+			);
+			reads.forEach((result, index) => {
+				const chat = batch[index];
+				const cached = transcripts?.get(chat.id);
+				if (result.status === "rejected") {
+					if (cached?.messages.length) chat.messages = cached.messages;
+					return;
+				}
+				const messages = nativeTranscript(result.value.entries, speaker);
+				if (chat.updatedAt)
+					transcripts?.set(chat.id, {
+						lastActivity: chat.updatedAt,
+						messages,
+					});
+				if (messages.length) chat.messages = messages;
+			});
+		}
+	}
 	let tasksAvailable = botsRead.status === "fulfilled";
 	const scheduled = bots.filter(
 		(bot) =>
@@ -291,6 +467,80 @@ export async function loadNativeBotCatalog(
 			turnsRead.value,
 		).sections;
 	return catalog;
+}
+
+export function withNativeBotIcons(
+	snapshot: NativeSnapshot,
+	icons: NativeBotIconCache,
+): NativeSnapshot {
+	let changed = false;
+	const bots = snapshot.bots?.map((bot) => {
+		const icon = icons.get(bot.id)?.icon;
+		if (!icon || bot.icon === icon) return bot;
+		changed = true;
+		return { ...bot, icon };
+	});
+	return changed ? { ...snapshot, bots } : snapshot;
+}
+
+/** Fetches bot pictures that are older than 30 minutes; returns whether the cache gained a different icon. Failures are silent. */
+export async function refreshNativeBotIcons(
+	backend: IBackendState,
+	snapshot: NativeSnapshot,
+	icons: NativeBotIconCache,
+	resolve: (
+		sources: { id: string; icon: string }[],
+	) => Promise<Record<string, NativeNotificationIcon | undefined>>,
+	now = Date.now(),
+): Promise<boolean> {
+	const state = backend.botState;
+	const bots = snapshot.bots ?? [];
+	for (const id of icons.keys())
+		if (!bots.some((bot) => bot.id === id)) icons.delete(id);
+	if (!state?.getAvatar) return false;
+	const activity = new Map<string, number>();
+	for (const conversation of snapshot.conversations ?? [])
+		if (conversation.botId)
+			activity.set(
+				conversation.botId,
+				Math.max(
+					activity.get(conversation.botId) ?? 0,
+					Date.parse(conversation.updatedAt ?? "") || 0,
+				),
+			);
+	const due = bots
+		.filter((bot) => !bot.local)
+		.sort((a, b) => (activity.get(b.id) ?? 0) - (activity.get(a.id) ?? 0))
+		.slice(0, AVATAR_BOTS)
+		.filter(
+			(bot) => now - (icons.get(bot.id)?.fetchedAt ?? 0) >= AVATAR_MAX_AGE_MS,
+		);
+	if (!due.length) return false;
+	const reads = await Promise.allSettled(
+		due.map((bot) => state.getAvatar?.(bot.id) ?? Promise.resolve(undefined)),
+	);
+	const sources: { id: string; icon: string }[] = [];
+	reads.forEach((result, index) => {
+		if (result.status !== "fulfilled") return;
+		const url = result.value?.url;
+		if (url) sources.push({ id: due[index].id, icon: url });
+		else icons.set(due[index].id, { fetchedAt: now });
+	});
+	const resolved = sources.length ? await resolve(sources) : {};
+	let changed = false;
+	for (const source of sources) {
+		const icon = resolved[source.id];
+		if (!icon) continue;
+		const previous = icons.get(source.id)?.icon;
+		if (
+			previous?.png !== icon.png ||
+			previous?.text !== icon.text ||
+			previous?.template !== icon.template
+		)
+			changed = true;
+		icons.set(source.id, { icon, fetchedAt: now });
+	}
+	return changed;
 }
 
 export function withNativeBotTurns(

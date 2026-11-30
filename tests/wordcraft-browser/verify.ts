@@ -7,9 +7,18 @@ import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import postcss from "postcss";
 import puppeteer from "puppeteer";
 import sharp from "sharp";
+import { editorBaseUrl } from "../../packages/ui/components/storage/editor-runtime";
 
 const directory = await mkdtemp(join(tmpdir(), "flow-like-wordcraft-browser-"));
-const assets = resolve(import.meta.dir, "../../apps/web/public/wordcraft");
+const publicRoot = resolve(import.meta.dir, "../../apps/web/public");
+if (
+	!(await Bun.file(join(publicRoot, "editors/wordcraft/index.html")).exists())
+)
+	throw new Error(
+		"Missing editor page for wordcraft. Run: node packages/ui/editors/build-shells.mjs",
+	);
+const cdnOrigin = new URL(editorBaseUrl("wordcraft")).origin;
+const cdnUrls: string[] = [];
 const sample = zipSync({
 	"[Content_Types].xml": strToU8(
 		'<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
@@ -65,8 +74,8 @@ const server = Bun.serve({
 				},
 			});
 		const file = Bun.file(
-			path.startsWith("/wordcraft/")
-				? join(assets, path.slice("/wordcraft/".length))
+			path.startsWith("/editors/")
+				? join(publicRoot, `.${path}`)
 				: join(directory, path),
 		);
 		if (!(await file.exists()))
@@ -119,8 +128,10 @@ try {
 	});
 	await page.setRequestInterception(true);
 	page.on("request", (request) => {
+		if (request.url().startsWith(cdnOrigin)) cdnUrls.push(request.url());
 		if (
 			request.url().startsWith(server.url.origin) ||
+			request.url().startsWith(cdnOrigin) ||
 			/^(blob|data):/.test(request.url())
 		)
 			void request.continue();
@@ -131,7 +142,7 @@ try {
 	});
 	await page.goto(`${server.url.origin}/library/config/storage`);
 	assert.equal(
-		requests.some((path) => path.startsWith("/wordcraft/")),
+		requests.some((path) => path.startsWith("/editors/")),
 		false,
 		"runtime stays unloaded before DOCX selection",
 	);
@@ -145,8 +156,8 @@ try {
 		{ timeout: 90_000 },
 	);
 	assert.ok(
-		requests.some((path) => /wordcraft\.wasm\.gz\.\d+$/.test(path)),
-		"local WASM loaded on demand",
+		cdnUrls.some((url) => /wordcraft\.wasm\.gz\.\d+$/.test(url)),
+		"WASM loaded from the pinned CDN build on demand",
 	);
 	const header = await page.evaluate(() => {
 		const title = document

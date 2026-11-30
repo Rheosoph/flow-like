@@ -1,9 +1,13 @@
 use super::*;
 use crate::inspection::auto_training_tables::TemporalUnit;
+#[cfg(any(feature = "inference", feature = "forecasting", test))]
+use crate::inspection::forecasting::tables::preparation::future_timestamp;
 use crate::inspection::forecasting::tables::preparation::{
-    PreparedForecast, future_timestamp, prepare, validate_output_budget,
+    PreparedForecast, prepare, validate_output_budget,
 };
-use flow_like_ml_forecast::{ForecastRequest, ForecastResult};
+use flow_like_ml_forecast::ForecastRequest;
+#[cfg(any(feature = "inference", feature = "forecasting", test))]
+use flow_like_ml_forecast::ForecastResult;
 use flow_like_types::{Result, anyhow, bail};
 use std::collections::BTreeMap;
 
@@ -250,6 +254,7 @@ pub(super) fn validate_chart_budget(
     Ok(())
 }
 
+#[cfg(any(feature = "inference", feature = "forecasting", test))]
 fn forecast_points(
     prepared: &PreparedForecast,
     result: &ForecastResult,
@@ -320,6 +325,7 @@ pub(super) fn metrics(points: &[StudioForecastPoint]) -> Vec<StudioBacktestMetri
         .collect()
 }
 
+#[cfg(any(feature = "inference", feature = "forecasting", test))]
 pub(super) fn finish(
     request: &StudioForecastRequest,
     prepared: PreparedForecast,

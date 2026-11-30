@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -8,6 +9,7 @@ import {
 	craftCreationFilename,
 	craftCreationViewer,
 } from "../../packages/ui/components/storage/craft-viewers";
+import { editorBaseUrl } from "../../packages/ui/components/storage/editor-runtime";
 
 interface HostEvent {
 	type: string;
@@ -32,9 +34,18 @@ declare global {
 
 const directory = await mkdtemp(join(tmpdir(), "flow-like-craft-create-"));
 const assets = resolve(import.meta.dir, "../../apps/web/public");
+const cdnOrigin = new URL(editorBaseUrl("soundcraft")).origin;
+function requireEditorPages(ids: readonly string[]) {
+	for (const id of ids)
+		if (!existsSync(join(assets, "editors", id, "index.html")))
+			throw new Error(
+				`Missing editor page for ${id}. Run: node packages/ui/editors/build-shells.mjs`,
+			);
+}
 const nestedPreview = process.env.CRAFT_NESTED_PREVIEW === "1";
 const runtimes =
 	process.argv.length > 2 ? process.argv.slice(2) : CRAFT_EDITOR_IDS;
+requireEditorPages(runtimes);
 const server = Bun.serve({
 	hostname: "127.0.0.1",
 	port: 0,
@@ -72,6 +83,7 @@ try {
 		page.on("request", (request) => {
 			if (
 				request.url().startsWith(server.url.origin) ||
+				request.url().startsWith(cdnOrigin) ||
 				/^(blob|data):/.test(request.url())
 			)
 				void request.continue();
@@ -221,10 +233,7 @@ try {
 					hostDocument.body.append(frame);
 				},
 				{
-					path:
-						runtime === "wordcraft"
-							? "/wordcraft/index.html?session=create-test"
-							: `/craft/${runtime}/index.html?session=create-test`,
+					path: `/editors/${runtime}/index.html?session=create-test`,
 					nestedPreview,
 				},
 			);

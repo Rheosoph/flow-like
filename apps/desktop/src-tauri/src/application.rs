@@ -19,8 +19,6 @@ mod bot_screens;
 mod custom_bit_e2e;
 #[cfg(debug_assertions)]
 mod custom_bit_e2e_workflows;
-#[cfg(feature = "code-sandbox")]
-mod code_sandbox;
 mod deeplink;
 #[cfg(desktop)]
 mod device_models;
@@ -122,7 +120,7 @@ use tauri::Url;
 use tauri::{AppHandle, Manager};
 use tauri_plugin_deep_link::DeepLinkExt;
 
-#[cfg(not(debug_assertions))]
+#[cfg(all(not(debug_assertions), not(target_os = "ios")))]
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 use crate::{deeplink::handle_deep_link, event_bus::EventBus};
@@ -1202,6 +1200,16 @@ pub fn run() {
             #[cfg(desktop)]
             device_tunnels::device_transfer_cancel,
             #[cfg(desktop)]
+            device_tunnels::device_bot_view,
+            #[cfg(desktop)]
+            device_tunnels::device_bot_take_over,
+            #[cfg(desktop)]
+            device_tunnels::device_bot_hand_back,
+            #[cfg(desktop)]
+            device_tunnels::device_bot_stop,
+            #[cfg(desktop)]
+            device_tunnels::device_bot_input,
+            #[cfg(desktop)]
             device_models::device_models_available,
             #[cfg(desktop)]
             device_models::device_models_prompts,
@@ -1710,6 +1718,8 @@ pub fn run() {
             bot_host::skill_commands::local_bot_install_skill_package,
             functions::ai::bot_tools::view::bot_computer_view,
             functions::ai::bot_tools::view::bot_computer_stop,
+            functions::ai::bot_tools::view::bot_computer_take_over,
+            functions::ai::bot_tools::view::bot_computer_hand_back,
             functions::developer::developer_list_projects,
             functions::developer::developer_add_project,
             functions::developer::developer_remove_project,
@@ -1890,8 +1900,8 @@ pub(crate) fn application_context() -> tauri::Context<tauri::Wry> {
     tauri::generate_context!()
 }
 
+#[cfg(desktop)]
 fn handle_instance(app: &AppHandle, args: Vec<String>, _cwd: String) {
-    #[cfg(desktop)]
     if tray::second_start_shows_window(&args) {
         tray::open_main_window(app);
     }

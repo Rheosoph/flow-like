@@ -15,6 +15,13 @@ import type { CraftToolTarget } from "./craft-mcp-session";
 import { CraftMcpTargetButton } from "./craft-mcp-target-button";
 import { type CraftViewer, craftSaveLabel } from "./craft-viewers";
 import {
+	type EditorRuntimeState,
+	editorFrameUrl,
+	editorLicensesUrl,
+	readEditorRuntimeMessage,
+} from "./editor-runtime";
+import { EditorLoadFailure, EditorLoading } from "./editor-runtime-status";
+import {
 	FileSaveProgress,
 	type FileSaveStatus,
 	fileSaveError,
@@ -79,9 +86,9 @@ function CraftSession({
 	const [runtimeRequested, setRuntimeRequested] = useState(
 		create || (initialEditing && editable) || !viewer.nativePreview,
 	);
-	const [runtimeAvailable, setRuntimeAvailable] = useState(
-		process.env.NODE_ENV !== "development",
-	);
+	const [runtime, setRuntime] = useState<EditorRuntimeState>({
+		phase: "pending",
+	});
 	const [outputName] = useState(
 		() =>
 			outputFilename ??
@@ -162,32 +169,6 @@ function CraftSession({
 		[session],
 	);
 
-	useEffect(() => {
-		if (!runtimeRequested || runtimeAvailable) return;
-		const controller = new AbortController();
-		let timer: ReturnType<typeof setTimeout>;
-		const check = async () => {
-			try {
-				const response = await fetch(`/craft/${viewer.id}/runtime.json`, {
-					cache: "no-store",
-					signal: controller.signal,
-				});
-				if (response.ok) {
-					setRuntimeAvailable(true);
-					return;
-				}
-			} catch {
-				if (controller.signal.aborted) return;
-			}
-			if (!controller.signal.aborted) timer = setTimeout(check, 2000);
-		};
-		void check();
-		return () => {
-			controller.abort();
-			clearTimeout(timer);
-		};
-	}, [runtimeRequested, runtimeAvailable, viewer.id]);
-
 	const finishSave = useCallback(() => {
 		if (pending.current) clearTimeout(pending.current.timer);
 		pending.current = null;
@@ -202,7 +183,7 @@ function CraftSession({
 		channel,
 		frame: () => frame.current,
 		post,
-		ready: status === "ready" && runtimeRequested && runtimeAvailable,
+		ready: status === "ready" && runtimeRequested,
 		editable,
 		editing,
 		busy: saving,
@@ -223,7 +204,7 @@ function CraftSession({
 		let bytes: ArrayBuffer | undefined;
 		let timeout: ReturnType<typeof setTimeout> | undefined;
 		const onLoadTimeout = () => {
-			if (runtimeRequested && runtimeAvailable && !opened) {
+			if (runtimeRequested && !opened) {
 				controller.abort();
 				setStatus("failed");
 				reportError(
@@ -261,9 +242,29 @@ function CraftSession({
 			bytes = undefined;
 		};
 		const receive = (event: MessageEvent) => {
+			const frameWindow = frame.current?.contentWindow ?? null;
+			const runtimeMessage = readEditorRuntimeMessage(
+				event,
+				frameWindow,
+				origin,
+				session,
+			);
+			if (runtimeMessage) {
+				if (controller.signal.aborted || ready) return;
+				setRuntime(runtimeMessage);
+				if (runtimeMessage.phase !== "failed") {
+					resetLoadTimeout();
+					return;
+				}
+				controller.abort();
+				clearTimeout(timeout);
+				setStatus("failed");
+				reportError(runtimeMessage.error);
+				return;
+			}
 			const message = readWordcraftMessage(
 				event,
-				frame.current?.contentWindow ?? null,
+				frameWindow,
 				origin,
 				session,
 				channel,
@@ -273,6 +274,7 @@ function CraftSession({
 			switch (message.type) {
 				case "ready":
 					ready = true;
+					setRuntime({ phase: "ready" });
 					open();
 					break;
 				case "loading":
@@ -409,7 +411,13 @@ function CraftSession({
 					throw new Error(
 						"Choose a document to open or create a new document.",
 					);
-				if (runtimeRequested && sourceBlob.current) {
+				if (sourceBlob.current) {
+					if (!runtimeRequested) {
+						clearTimeout(timeout);
+						setStatus("ready");
+						latest.current.onReady?.();
+						return;
+					}
 					bytes = await sourceBlob.current.arrayBuffer();
 					open();
 					return;
@@ -471,7 +479,6 @@ function CraftSession({
 		viewer,
 		outputName,
 		runtimeRequested,
-		runtimeAvailable,
 	]);
 
 	useEffect(() => {
@@ -518,6 +525,19 @@ function CraftSession({
 		exportDocument("save");
 	}
 	saveAction.current = onSave ? saveDocument : () => exportDocument("download");
+	const showPreview =
+		runtimeRequested && viewer.nativePreview && url && !create
+			? () => {
+					setError("");
+					reportedError.current = null;
+					setSaveFailed(false);
+					setWarnings([]);
+					setRuntime({ phase: "pending" });
+					setEditing(false);
+					setStatus("loading");
+					setRuntimeRequested(false);
+				}
+			: undefined;
 
 	return (
 		<div className="flex h-full min-h-0 flex-col bg-background">
@@ -541,7 +561,7 @@ function CraftSession({
 				</span>
 				<ViewerAbout
 					label={viewer.label}
-					licensesUrl={`/craft/${viewer.id}/licenses/index.html`}
+					licensesUrl={editorLicensesUrl(viewer.id)}
 				>
 					{editing ? (
 						<>
@@ -552,12 +572,9 @@ function CraftSession({
 						</>
 					) : undefined}
 				</ViewerAbout>
-				{toolTarget &&
-					status === "ready" &&
-					runtimeRequested &&
-					runtimeAvailable && (
-						<CraftMcpTargetButton target={toolTarget} onError={reportError} />
-					)}
+				{toolTarget && status === "ready" && runtimeRequested && (
+					<CraftMcpTargetButton target={toolTarget} onError={reportError} />
+				)}
 				{showDownload && (
 					<Button asChild variant="ghost" size="sm" className="shrink-0">
 						<a
@@ -626,7 +643,7 @@ function CraftSession({
 					{warnings.join(" ")}
 				</output>
 			)}
-			{error && (
+			{error && (status !== "failed" || saveFailed) && (
 				<div
 					role="alert"
 					className="shrink-0 border-b px-3 py-2 text-sm text-destructive"
@@ -651,10 +668,10 @@ function CraftSession({
 				</div>
 			)}
 			<div className="relative flex-1 min-h-0">
-				{runtimeRequested && runtimeAvailable && status !== "failed" && (
+				{runtimeRequested && status !== "failed" && (
 					<iframe
 						ref={frame}
-						src={`/craft/${viewer.id}/index.html?session=${encodeURIComponent(session)}`}
+						src={editorFrameUrl(viewer.id, session)}
 						title={`${viewer.label}: ${filename}`}
 						className="h-full w-full border-0"
 						allow="clipboard-read; clipboard-write"
@@ -675,18 +692,19 @@ function CraftSession({
 								: "absolute inset-0 flex items-center justify-center gap-2 bg-background"
 						}
 					>
-						<Loader2Icon className="size-4 animate-spin" />
-						{runtimeRequested && !runtimeAvailable
-							? `Waiting for ${viewer.label} to finish building...`
-							: `Loading ${viewer.label}...`}
+						<EditorLoading label={viewer.label} runtime={runtime} />
 					</output>
 				)}
 				{status === "failed" && (
-					<div className="flex h-full items-center justify-center">
-						<Button variant="outline" onClick={onRetry}>
-							Try again
-						</Button>
-					</div>
+					<EditorLoadFailure
+						label={viewer.label}
+						runtime={runtime}
+						error={error}
+						onRetry={onRetry}
+						onPreview={showPreview}
+						downloadUrl={(!create && downloadUrl) || undefined}
+						downloadName={downloadName}
+					/>
 				)}
 			</div>
 		</div>

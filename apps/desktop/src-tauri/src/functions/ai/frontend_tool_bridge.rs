@@ -485,9 +485,12 @@ struct FrontendToolTrace {
     dispatched_at_ms: u64,
     deadline_at_ms: u64,
     configured_timeout_ms: u64,
+    #[cfg_attr(not(debug_assertions), allow(dead_code))]
     approval_kind: String,
     context: FrontendToolSafeContext,
+    #[cfg_attr(not(debug_assertions), allow(dead_code))]
     argument_keys: Vec<String>,
+    #[cfg_attr(not(debug_assertions), allow(dead_code))]
     argument_key_count: usize,
     started: Instant,
     lifecycle: Vec<FrontendToolLifecycleStep>,

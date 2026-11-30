@@ -104,24 +104,20 @@ pub use backend_commands::{
     __tauri_command_name_flowpilot_agent_backend_list_models,
     __tauri_command_name_flowpilot_agent_backend_start,
     __tauri_command_name_flowpilot_agent_backend_status,
-    __tauri_command_name_flowpilot_agent_backend_stop, SpecializedAgentType,
-    copilot_sdk_create_agent_session, copilot_sdk_get_auth_status, copilot_sdk_is_running,
+    __tauri_command_name_flowpilot_agent_backend_stop, copilot_sdk_create_agent_session, copilot_sdk_get_auth_status, copilot_sdk_is_running,
     copilot_sdk_list_models, copilot_sdk_start, copilot_sdk_stop,
     flowpilot_agent_backend_get_auth_status, flowpilot_agent_backend_is_running,
     flowpilot_agent_backend_list, flowpilot_agent_backend_list_models,
     flowpilot_agent_backend_start, flowpilot_agent_backend_status, flowpilot_agent_backend_stop,
 };
-pub use backend_types::{
-    CopilotAuthStatus, CopilotModelInfo, FlowPilotAgentBackendKind, FlowPilotAgentCapabilitySet,
-    FlowPilotAgentTransportKind, FlowPilotBackendStatus, ReasoningEffortOption,
-};
+#[cfg(debug_assertions)]
+pub use backend_types::CopilotModelInfo;
 pub use board_commits::{
     __cmd__flowpilot_apply_flow_ir_commit, __cmd__flowpilot_flow_ir_commit_disposition,
     __cmd__flowpilot_read_flow_ir_commit_board,
     __tauri_command_name_flowpilot_apply_flow_ir_commit,
     __tauri_command_name_flowpilot_flow_ir_commit_disposition,
-    __tauri_command_name_flowpilot_read_flow_ir_commit_board, ApplyFlowIrCommitResult,
-    FlowIrCommitDisposition, FlowIrCommitDispositionResult, flowpilot_apply_flow_ir_commit,
+    __tauri_command_name_flowpilot_read_flow_ir_commit_board, flowpilot_apply_flow_ir_commit,
     flowpilot_flow_ir_commit_disposition, flowpilot_read_flow_ir_commit_board,
 };
 pub(crate) use board_commits::{open_board_for_commit, persisted_board_graph_fingerprint};
@@ -135,8 +131,7 @@ pub use board_jobs::{
     __tauri_command_name_flowpilot_create_board_edit_job,
     __tauri_command_name_flowpilot_get_board_edit_job,
     __tauri_command_name_flowpilot_list_board_edit_jobs,
-    __tauri_command_name_flowpilot_resolve_board_edit_job, BoardEditJob, BoardEditJobDeliveryClaim,
-    BoardEditJobPhase, BoardEditJobResolution, BoardEditJobReview,
+    __tauri_command_name_flowpilot_resolve_board_edit_job, BoardEditJob, BoardEditJobPhase,
     flowpilot_ack_board_edit_job_delivery, flowpilot_claim_board_edit_job_delivery,
     flowpilot_create_board_edit_job, flowpilot_get_board_edit_job, flowpilot_list_board_edit_jobs,
     flowpilot_resolve_board_edit_job,
@@ -151,8 +146,7 @@ pub use global_chat::{
     __tauri_command_name_global_chat_delete_memory, __tauri_command_name_global_chat_list_memories,
     __tauri_command_name_global_chat_memory_status, __tauri_command_name_global_chat_resume,
     __tauri_command_name_global_chat_steer,
-    __tauri_command_name_global_chat_take_unconsumed_steering, GLOBAL_CHAT_CHANNEL_EVENT,
-    GlobalChatResumeResult, global_chat, global_chat_clear_memory, global_chat_delete_memory,
+    __tauri_command_name_global_chat_take_unconsumed_steering, global_chat, global_chat_clear_memory, global_chat_delete_memory,
     global_chat_list_memories, global_chat_memory_status, global_chat_native, global_chat_resume,
     global_chat_steer, global_chat_take_unconsumed_steering,
 };

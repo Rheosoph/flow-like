@@ -1,4 +1,12 @@
 <resources>
     <string name="app_name">Flow Like</string>
     <string name="main_activity_title">Flow Like</string>
+    <string name="widget_generic_label">Flow-Like</string>
+    <string name="widget_generic_description">Any workspace view, app, Event or app widget.</string>
+    <string name="widget_bot_label">Bot chat</string>
+    <string name="widget_bot_description">Your latest messages with a bot. Tap to continue the chat.</string>
+    <string name="widget_inbox_label">Notifications</string>
+    <string name="widget_inbox_description">Unread notifications with their app icons.</string>
+    <string name="widget_flowpilot_label">FlowPilot</string>
+    <string name="widget_flowpilot_description">Ask FlowPilot by typing or talking.</string>
 </resources>

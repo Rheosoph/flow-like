@@ -301,7 +301,6 @@ class MainActivity : AppCompatActivity() {
         secondary.visibility = View.GONE
         Thread({
             val error = try {
-                NativeRuntimeInstaller.requireFrontendAssets(applicationContext)
                 NativeRuntimeInstaller.ensureNativeLoaded(applicationContext)
                 null
             }

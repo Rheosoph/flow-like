@@ -37,8 +37,12 @@ import { toast } from "sonner";
 import { useNativeComposerCapture } from "../hooks/use-native-composer-capture";
 import { createNativeAppIconPublisher } from "../lib/native-app-icons";
 import {
+	type NativeBotIconCache,
+	type NativeConversationCache,
 	isNativeDeliveryRetryable,
 	nativeBotUrl,
+	refreshNativeBotIcons,
+	withNativeBotIcons,
 	withNativeBotTurns,
 } from "../lib/native-bots";
 import { createNativeCustomWidgetPublisher } from "../lib/native-custom-widgets";
@@ -299,6 +303,11 @@ export function NativeIntegrationProvider() {
 			},
 		});
 		const notificationIcons = createNativeNotificationIconResolver();
+		const avatarIcons = createNativeNotificationIconResolver({
+			fallback: false,
+		});
+		const botIcons: NativeBotIconCache = new Map();
+		let snapshotRevision = 0;
 		const publish = () => {
 			if (!baseSnapshot || !current()) return Promise.resolve();
 			const runs = engine.getActiveExecutions(scope);
@@ -331,6 +340,7 @@ export function NativeIntegrationProvider() {
 		publishCurrentPage.current = publish;
 		let lastRefreshAt = 0;
 		const eventCatalog: NativeEventCatalog = new Map();
+		const conversationCache: NativeConversationCache = new Map();
 		const refresh = (maxAgeMs = 0): Promise<void> => {
 			if (refreshPromise) return refreshPromise;
 			if (
@@ -355,18 +365,37 @@ export function NativeIntegrationProvider() {
 						},
 						eventCatalog,
 						(turns) => acceptBotStatus(turns, statusRevision),
+						conversationCache,
 					);
 					if (current()) {
-						baseSnapshot = snapshot;
+						const revision = ++snapshotRevision;
+						baseSnapshot = withNativeBotIcons(snapshot, botIcons);
 						await publish();
+						const unchanged = () =>
+							current() && snapshotRevision === revision && baseSnapshot;
+						if (current())
+							void refreshNativeBotIcons(
+								backend,
+								snapshot,
+								botIcons,
+								(sources) => avatarIcons.resolve(scope, sources),
+							)
+								.then(async (changed) => {
+									const latest = unchanged();
+									if (!changed || !latest) return;
+									baseSnapshot = withNativeBotIcons(latest, botIcons);
+									await publish();
+								})
+								.catch(() => {});
 						if (current() && notificationSources.length)
 							void notificationIcons
 								.resolve(scope, notificationSources)
 								.then(async (resolved) => {
-									if (!current() || baseSnapshot !== snapshot) return;
+									const latest = unchanged();
+									if (!latest) return;
 									baseSnapshot = {
-										...snapshot,
-										sections: snapshot.sections.map((section) =>
+										...latest,
+										sections: latest.sections.map((section) =>
 											section.kind === "inbox"
 												? {
 														...section,
@@ -858,6 +887,7 @@ export function NativeIntegrationProvider() {
 			offLifecycle();
 			icons.dispose();
 			notificationIcons.dispose();
+			avatarIcons.dispose();
 			customWidgetPublisher.dispose();
 			if (publishCurrentPage.current === publish)
 				publishCurrentPage.current = undefined;

@@ -70,7 +70,6 @@ macro_rules! require {
 pub struct Authority {
     pub event: Event,
     pub identity: UserExecutionContext,
-    pub offline: bool,
 }
 
 pub async fn current_scope(app: &AppHandle) -> Result<Scope> {
@@ -403,7 +402,6 @@ async fn offline_authority(
     Ok(Authority {
         event,
         identity: UserExecutionContext::local(&scope.subject),
-        offline: true,
     })
 }
 
@@ -437,11 +435,7 @@ async fn hub_authority(registration: &EventRegistration, scope: &Scope) -> Resul
         (event.execution_mode == EventExecutionMode::Remote) == registration.remote,
         "Geofence Event moved between this device and the hub; turn its trigger on again"
     );
-    Ok(Authority {
-        event,
-        identity,
-        offline: false,
-    })
+    Ok(Authority { event, identity })
 }
 
 fn verified_token(registration: &EventRegistration) -> Result<&str> {
@@ -545,7 +539,6 @@ pub async fn execute(
         payload: Some(payload),
         app_id: registration.app_id.clone(),
         event_id: registration.event_id.clone(),
-        offline: authority.offline,
         token: registration.personal_access_token.clone(),
         token_owner: registration.token_owner(),
         profile_binding: registration.profile_binding.clone(),

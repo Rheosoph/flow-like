@@ -1287,6 +1287,15 @@
 		-webkit-overflow-scrolling: touch;
 	}
 
+	/* Chromium (Android, WebView2) honours overscroll-behavior on scroll containers that do not
+	   overflow, so `contain` on a page's growing overflow-auto column traps every gesture inside it
+	   and the page never scrolls. Page content chains like the web build. */
+	body:where([data-desktop-app])
+		[data-surface-canvas-id]
+		:is([data-slot="scroll-area-viewport"], .overflow-auto, .overflow-y-auto) {
+		overscroll-behavior: auto;
+	}
+
 	@supports (font: -apple-system-body) and (-webkit-appearance: none) {
 		[data-wrapper] {
 			@apply min-[1800px]:border-t;

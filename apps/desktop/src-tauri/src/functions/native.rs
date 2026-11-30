@@ -368,7 +368,9 @@ pub async fn native_publish_app_icons(scope: String, icons: Value) -> Result<(),
     }
     #[cfg(any(target_os = "ios", target_os = "macos"))]
     return apple::publish_app_icons(payload);
-    #[cfg(not(any(target_os = "ios", target_os = "macos")))]
+    #[cfg(target_os = "android")]
+    return crate::android_mobile::publish_app_icons(payload);
+    #[cfg(not(any(target_os = "ios", target_os = "macos", target_os = "android")))]
     Ok(())
 }
 

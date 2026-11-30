@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import puppeteer from "puppeteer";
+import { editorBaseUrl } from "../../packages/ui/components/storage/editor-runtime";
 
 interface CraftEvent {
 	type: string;
@@ -114,7 +116,15 @@ declare global {
 }
 
 const directory = await mkdtemp(join(tmpdir(), "flow-like-craft-media-"));
-const assets = resolve(import.meta.dir, "../../apps/web/public/craft");
+const assets = resolve(import.meta.dir, "../../apps/web/public");
+const cdnOrigin = new URL(editorBaseUrl("soundcraft")).origin;
+function requireEditorPages(ids: readonly string[]) {
+	for (const id of ids)
+		if (!existsSync(join(assets, "editors", id, "index.html")))
+			throw new Error(
+				`Missing editor page for ${id}. Run: node packages/ui/editors/build-shells.mjs`,
+			);
+}
 const videoWidth = 320;
 const videoHeight = 180;
 const runtimes = process.argv.slice(2);
@@ -164,6 +174,7 @@ if (selected.includes("filmcraft")) {
 		join(directory, "sample.mp4"),
 	]);
 }
+requireEditorPages(selected);
 const server = Bun.serve({
 	hostname: "127.0.0.1",
 	port: 0,
@@ -287,6 +298,7 @@ try {
 		page.on("request", (request) => {
 			if (
 				request.url().startsWith(server.url.origin) ||
+				request.url().startsWith(cdnOrigin) ||
 				/^(blob|data):/.test(request.url())
 			)
 				void request.continue();
@@ -298,7 +310,7 @@ try {
 		await page.goto(server.url.origin);
 		await page.evaluate((runtime) => {
 			const iframe = document.createElement("iframe");
-			iframe.src = `/${runtime}/index.html?session=smoke`;
+			iframe.src = `/editors/${runtime}/index.html?session=smoke`;
 			document.body.append(iframe);
 		}, runtime);
 		const waitEvent = async (type: string, requestId?: string) => {
@@ -810,7 +822,7 @@ try {
 			await page.goto(server.url.origin);
 			await page.evaluate((runtime) => {
 				const iframe = document.createElement("iframe");
-				iframe.src = `/${runtime}/index.html?session=smoke`;
+				iframe.src = `/editors/${runtime}/index.html?session=smoke`;
 				document.body.append(iframe);
 			}, runtime);
 			await waitEvent("ready");

@@ -20,6 +20,7 @@ export type PinEditorKind =
 	| "widget"
 	| "taxCode"
 	| "bot"
+	| "app"
 	| "boolean"
 	| "enum"
 	| "bit"
@@ -88,6 +89,8 @@ export function resolvePinEditorKind(
 		if (nodeName === "request_payment" && pin.name === "product_tax_code")
 			return "taxCode";
 		if (nodeName === "bots_ask_bot" && pin.name === "bot_id") return "bot";
+		if (nodeName === "a2ui_navigate_to_app" && pin.name === "app_id")
+			return "app";
 	}
 	if (pin.data_type === IVariableType.Boolean) return "boolean";
 	if (

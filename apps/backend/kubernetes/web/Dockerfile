@@ -5,8 +5,8 @@ FROM node:24.22.2-bookworm-slim@sha256:01d566e8d94d8c619591d78652babfccd3c6992a3
 # ============================================================
 # Stage 1: Browser WebAssembly bundles
 # ============================================================
-# Build the generated device cryptography and document editor assets with the
-# same pinned toolchain used by the published web build.
+# Build the generated device cryptography assets with the same pinned toolchain
+# used by the published web build.
 FROM rust:1.97.1-bookworm AS device-crypto
 COPY rust-toolchain.toml /rust-toolchain.toml
 RUN rustup toolchain install
@@ -18,25 +18,14 @@ COPY --from=node /usr/local/bin/node /usr/local/bin/node
 
 WORKDIR /app
 COPY . .
-RUN rm -rf apps/web/public/device-crypto apps/desktop/public/device-crypto \
-    apps/web/public/wordcraft apps/desktop/public/wordcraft \
-    apps/web/public/craft apps/desktop/public/craft
-# Build one editor at a time to reduce peak memory across browser bundles.
+RUN rm -rf apps/web/public/device-crypto apps/desktop/public/device-crypto
 ARG CARGO_BUILD_JOBS=2
-ARG CRAFT_BUILD_CONCURRENCY=1
-ENV CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS} \
-    CRAFT_BUILD_CONCURRENCY=${CRAFT_BUILD_CONCURRENCY}
+ENV CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS}
 RUN --mount=type=cache,target=/cargo-home,id=cargo-home-rust-beta-2026-09-27,sharing=shared \
     --mount=type=cache,target=/app/target,id=cargo-target-device-crypto-web-rust-beta-2026-09-27,sharing=locked \
     CARGO_HOME=/cargo-home node packages/device-crypto/build-web.mjs && \
-    CARGO_HOME=/cargo-home node packages/craft-viewers/build-web.mjs && \
     test -s apps/web/public/device-crypto/flow_like_device_crypto_bg.wasm && \
-    test -s apps/web/public/device-crypto/flow_like_device_crypto.js && \
-    test -s apps/web/public/wordcraft/runtime.json && \
-    test -s apps/web/public/wordcraft/host.js && \
-    for runtime in packages/craft-viewers/*/upstream.json; do \
-      name=$(basename "$(dirname "$runtime")"); test -s "apps/web/public/craft/$name/runtime.json" || exit 1; \
-    done
+    test -s apps/web/public/device-crypto/flow_like_device_crypto.js
 
 # ============================================================
 # Stage 2: Builder
@@ -55,7 +44,7 @@ WORKDIR /app
 
 # Include the complete frozen workspace dependency graph.
 COPY . .
-RUN rm -rf apps/web/public/device-crypto apps/web/public/wordcraft apps/web/public/craft
+RUN rm -rf apps/web/public/device-crypto apps/web/public/editors
 RUN bun install --frozen-lockfile
 
 # Deployment URLs are public runtime settings, never image build arguments.
@@ -64,10 +53,9 @@ ENV NEXT_TELEMETRY_DISABLED=1
 
 # Build the static export
 WORKDIR /app/apps/web
-RUN bun ../../scripts/sync-node-icons.ts
+RUN bun ../../scripts/sync-node-icons.ts && \
+    /opt/node/bin/node ../../packages/ui/editors/build-shells.mjs
 COPY --from=device-crypto /app/apps/web/public/device-crypto /app/apps/web/public/device-crypto
-COPY --from=device-crypto /app/apps/web/public/wordcraft /app/apps/web/public/wordcraft
-COPY --from=device-crypto /app/apps/web/public/craft /app/apps/web/public/craft
 ARG TARGETARCH
 # TypeScript needs more than 4 GiB for the shared UI workspace. Keep the
 # limit configurable and reserve additional builder memory for native tooling.
@@ -78,10 +66,8 @@ ENV NODE_OPTIONS="--max-old-space-size=${NODE_MAX_OLD_SPACE_SIZE}"
 RUN --mount=type=cache,id=flow-like-next-node24-next16-${TARGETARCH},target=/app/apps/web/.next,sharing=locked \
     /opt/node/bin/node /app/node_modules/next/dist/bin/next build --turbopack && \
     test -s out/device-crypto/flow_like_device_crypto_bg.wasm && \
-    test -s out/wordcraft/runtime.json && \
-    test -s out/wordcraft/host.js && \
-    for runtime in ../../packages/craft-viewers/*/upstream.json; do \
-      name=$(basename "$(dirname "$runtime")"); test -s "out/craft/$name/runtime.json" || exit 1; \
+    for editor in $(/opt/node/bin/node -p 'Object.keys(require("../../packages/ui/editors/editors.lock.json").editors).join(" ")'); do \
+      test -s "out/editors/$editor/index.html" || exit 1; \
     done
 
 # ============================================================

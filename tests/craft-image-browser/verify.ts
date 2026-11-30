@@ -1,10 +1,21 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { gunzipSync, strToU8, unzipSync, zipSync } from "fflate";
 import puppeteer from "puppeteer";
 import sharp from "sharp";
+import { editorBaseUrl } from "../../packages/ui/components/storage/editor-runtime";
+const publicRoot = resolve(import.meta.dir, "../../apps/web/public");
+const cdnOrigin = new URL(editorBaseUrl("soundcraft")).origin;
+function requireEditorPages(ids: readonly string[]) {
+	for (const id of ids)
+		if (!existsSync(join(publicRoot, "editors", id, "index.html")))
+			throw new Error(
+				`Missing editor page for ${id}. Run: node packages/ui/editors/build-shells.mjs`,
+			);
+}
 
 declare global {
 	interface Window {
@@ -59,7 +70,8 @@ async function verify(id: string) {
 				})
 					.png()
 					.toBuffer();
-	const assets = resolve(import.meta.dir, "../../apps/web/public/craft");
+	const assets = publicRoot;
+	requireEditorPages([id]);
 	const server = Bun.serve({
 		hostname: "127.0.0.1",
 		port: 0,
@@ -67,7 +79,7 @@ async function verify(id: string) {
 			const path = new URL(req.url).pathname;
 			if (path === "/")
 				return new Response(
-					`<!doctype html><link rel="icon" href="data:,"><style>html,body{margin:0;width:100%;height:100%}iframe{width:100%;height:100%;border:0}</style><iframe id="editor" src="/${id}/index.html?session=smoke"></iframe><script>window.messages=[];window.addEventListener('message',e=>{if(e.source===document.querySelector('iframe').contentWindow){window.messages.push(e.data);console.log('HOST',e.data.type,e.data.error||'',e.data.dirty)}});</script>`,
+					`<!doctype html><link rel="icon" href="data:,"><style>html,body{margin:0;width:100%;height:100%}iframe{width:100%;height:100%;border:0}</style><iframe id="editor" src="/editors/${id}/index.html?session=smoke"></iframe><script>window.messages=[];window.addEventListener('message',e=>{if(e.source===document.querySelector('iframe').contentWindow){window.messages.push(e.data);console.log('HOST',e.data.type,e.data.error||'',e.data.dirty)}});</script>`,
 					{ headers: { "Content-Type": "text/html" } },
 				);
 			const file = Bun.file(resolve(assets, `.${path}`));
@@ -104,6 +116,7 @@ async function verify(id: string) {
 		page.on("request", (request) => {
 			if (
 				request.url().startsWith(server.url.origin) ||
+				request.url().startsWith(cdnOrigin) ||
 				/^(blob|data):/.test(request.url())
 			)
 				void request.continue();

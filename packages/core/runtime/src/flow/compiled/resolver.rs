@@ -739,11 +739,53 @@ pub async fn persist_artifact(
         }
     }
 
-    meta_store
-        .put(artifact_path, PutPayload::from(bytes))
-        .await
-        .map_err(|e| anyhow!("failed to persist compiled artifact at {artifact_path}: {e}"))?;
-    Ok(())
+    let payload = PutPayload::from(bytes);
+    let mut attempt = 1;
+    loop {
+        match meta_store.put(artifact_path, payload.clone()).await {
+            Ok(_) => return Ok(()),
+            Err(e @ flow_like_storage::object_store::Error::Generic { .. })
+                if attempt < PERSIST_ATTEMPTS =>
+            {
+                tracing::warn!(
+                    path = %artifact_path,
+                    attempt,
+                    error = %error_with_causes(&e),
+                    "Compiled artifact write failed, retrying"
+                );
+                flow_like_types::tokio::time::sleep(Duration::from_millis(200 * attempt as u64))
+                    .await;
+                attempt += 1;
+            }
+            Err(e) => {
+                return Err(anyhow!(
+                    "failed to persist compiled artifact at {artifact_path} after {attempt} attempt(s): {}",
+                    error_with_causes(&e)
+                ));
+            }
+        }
+    }
+}
+
+/// Artifact paths are content-addressed, so rewriting the same bytes is safe.
+/// object_store does not retry every transport failure of a PUT (a request
+/// sent on a pooled connection the server already closed is one of them).
+const PERSIST_ATTEMPTS: u32 = 3;
+
+/// The error's message followed by every cause it does not already spell
+/// out; object_store's top-level message hides the hyper/io cause.
+fn error_with_causes(error: &(dyn std::error::Error + 'static)) -> String {
+    let mut message = error.to_string();
+    let mut source = error.source();
+    while let Some(cause) = source {
+        let text = cause.to_string();
+        if !message.contains(&text) {
+            message.push_str(": ");
+            message.push_str(&text);
+        }
+        source = cause.source();
+    }
+    message
 }
 
 #[cfg(test)]
@@ -1152,6 +1194,154 @@ mod tests {
                 sibling_artifacts(&store, APP, BOARD, Some((1, 0, 0)), None, &exact).await,
                 [exact]
             );
+        }
+    }
+
+    mod persisting {
+        use super::*;
+        use flow_like_storage::object_store::{
+            CopyOptions, GetOptions, GetResult, ListResult, MultipartUpload, PutMultipartOptions,
+            PutOptions, PutResult,
+        };
+        use flow_like_types::async_trait;
+        use futures::stream::BoxStream;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        /// Fails the first `failing_puts` writes with a transport-style error.
+        #[derive(Debug)]
+        struct FlakyStore {
+            inner: InMemory,
+            failing_puts: usize,
+            puts: AtomicUsize,
+        }
+
+        impl FlakyStore {
+            fn new(failing_puts: usize) -> Self {
+                Self {
+                    inner: InMemory::new(),
+                    failing_puts,
+                    puts: AtomicUsize::new(0),
+                }
+            }
+        }
+
+        impl std::fmt::Display for FlakyStore {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("FlakyStore")
+            }
+        }
+
+        #[derive(Debug)]
+        struct SendError(std::io::Error);
+
+        impl std::fmt::Display for SendError {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("error sending request")
+            }
+        }
+
+        impl std::error::Error for SendError {
+            fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+                Some(&self.0)
+            }
+        }
+
+        #[async_trait]
+        impl ObjectStore for FlakyStore {
+            async fn put_opts(
+                &self,
+                location: &Path,
+                payload: PutPayload,
+                opts: PutOptions,
+            ) -> flow_like_storage::object_store::Result<PutResult> {
+                if self.puts.fetch_add(1, Ordering::SeqCst) < self.failing_puts {
+                    return Err(flow_like_storage::object_store::Error::Generic {
+                        store: "S3",
+                        source: Box::new(SendError(std::io::Error::other(
+                            "connection closed by peer",
+                        ))),
+                    });
+                }
+                self.inner.put_opts(location, payload, opts).await
+            }
+
+            async fn put_multipart_opts(
+                &self,
+                location: &Path,
+                opts: PutMultipartOptions,
+            ) -> flow_like_storage::object_store::Result<Box<dyn MultipartUpload>> {
+                self.inner.put_multipart_opts(location, opts).await
+            }
+
+            async fn get_opts(
+                &self,
+                location: &Path,
+                opts: GetOptions,
+            ) -> flow_like_storage::object_store::Result<GetResult> {
+                self.inner.get_opts(location, opts).await
+            }
+
+            fn delete_stream(
+                &self,
+                locations: BoxStream<'static, flow_like_storage::object_store::Result<Path>>,
+            ) -> BoxStream<'static, flow_like_storage::object_store::Result<Path>> {
+                self.inner.delete_stream(locations)
+            }
+
+            fn list(
+                &self,
+                prefix: Option<&Path>,
+            ) -> BoxStream<'static, flow_like_storage::object_store::Result<ObjectMeta>>
+            {
+                self.inner.list(prefix)
+            }
+
+            async fn list_with_delimiter(
+                &self,
+                prefix: Option<&Path>,
+            ) -> flow_like_storage::object_store::Result<ListResult> {
+                self.inner.list_with_delimiter(prefix).await
+            }
+
+            async fn copy_opts(
+                &self,
+                from: &Path,
+                to: &Path,
+                options: CopyOptions,
+            ) -> flow_like_storage::object_store::Result<()> {
+                self.inner.copy_opts(from, to, options).await
+            }
+        }
+
+        fn artifact() -> Path {
+            Path::from("tmp/apps/app/compiled/drafts/board/etag_fingerprint.flcb")
+        }
+
+        #[tokio::test]
+        async fn a_transient_write_failure_is_retried() {
+            let flaky = Arc::new(FlakyStore::new(PERSIST_ATTEMPTS as usize - 1));
+            let store: Arc<dyn ObjectStore> = flaky.clone();
+
+            persist_artifact(&store, &artifact(), None, b"artifact".to_vec())
+                .await
+                .unwrap();
+
+            let written = store.get(&artifact()).await.unwrap().bytes().await.unwrap();
+            assert_eq!(written.as_ref(), b"artifact");
+            assert_eq!(flaky.puts.load(Ordering::SeqCst), PERSIST_ATTEMPTS as usize);
+        }
+
+        #[tokio::test]
+        async fn a_persistent_failure_reports_the_underlying_cause() {
+            let store: Arc<dyn ObjectStore> = Arc::new(FlakyStore::new(usize::MAX));
+
+            let error = persist_artifact(&store, &artifact(), None, b"artifact".to_vec())
+                .await
+                .unwrap_err()
+                .to_string();
+
+            assert!(error.contains("after 3 attempt(s)"), "{error}");
+            assert!(error.contains("connection closed by peer"), "{error}");
         }
     }
 }

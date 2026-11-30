@@ -6,10 +6,7 @@ use crate::functions::ai::{
 };
 use flow_like::{
     copilot::{CopilotScope, FlowIrCommitToken},
-    flow::{
-        board::Board,
-        copilot::{BoardCommand, memory::AssistantMemory},
-    },
+    flow::copilot::{BoardCommand, memory::AssistantMemory},
 };
 use flow_like_types::channel::InProcessChannel;
 use std::{

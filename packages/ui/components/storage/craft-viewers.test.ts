@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
 	CRAFT_EDITOR_IDS,
@@ -8,7 +6,12 @@ import {
 	craftSaveLabel,
 	craftViewer,
 } from "./craft-viewers";
+import { pinnedEditor } from "./editor-runtime";
 import { createStorageCraftFile } from "./storage-craft";
+
+it("pins a hosted build for every editor the app routes to", () => {
+	for (const id of CRAFT_EDITOR_IDS) expect(pinnedEditor(id)).toBeDefined();
+});
 
 describe("storage editor routing and save targets", () => {
 	it.each([
@@ -190,19 +193,9 @@ it("keeps runtime limits and advertised imports aligned with storage routing", (
 		"file.idml",
 	]) {
 		const viewer = requireViewer(filename);
-		const pin = JSON.parse(
-			readFileSync(
-				resolve(
-					import.meta.dirname,
-					"../../../craft-viewers",
-					viewer.id,
-					"upstream.json",
-				),
-				"utf8",
-			),
-		);
-		expect(pin.extensions).toContain(viewer.extension);
-		expect(pin.maxBytes).toBe(viewer.maxBytes);
-		expect(pin.label).toBe(viewer.label);
+		const pin = pinnedEditor(viewer.id);
+		expect(pin?.extensions).toContain(viewer.extension);
+		expect(pin?.maxBytes).toBe(viewer.maxBytes);
+		expect(pin?.label).toBe(viewer.label);
 	}
 });

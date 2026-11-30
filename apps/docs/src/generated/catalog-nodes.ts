@@ -14555,7 +14555,7 @@ export const catalogNodes: CatalogNode[] = [
     "packageName": "llm",
     "name": "copilot_local_client_start",
     "friendlyName": "Start Local Client",
-    "description": "Starts a local Copilot client using stdio. Requires 'copilot' CLI installed.",
+    "description": "Starts a local Copilot client using stdio. Requires 'copilot' CLI installed. Desktop only: not available in the cloud (use the Copilot server client there).",
     "category": "AI/GitHub/Copilot/Client",
     "categoryPath": [
       "AI",
@@ -14640,6 +14640,7 @@ export const catalogNodes: CatalogNode[] = [
     "inputCount": 2,
     "outputCount": 4,
     "flags": [
+      "Local only",
       "Long running"
     ],
     "oauthProviders": [],
@@ -15188,7 +15189,7 @@ export const catalogNodes: CatalogNode[] = [
     "packageName": "llm",
     "name": "copilot_mcp_local_server",
     "friendlyName": "MCP Local Server",
-    "description": "Configures a local/stdio MCP server for tool integration",
+    "description": "Configures a local/stdio MCP server for tool integration. Desktop only: not available in the cloud.",
     "category": "AI/GitHub/Copilot/MCP",
     "categoryPath": [
       "AI",
@@ -15264,7 +15265,9 @@ export const catalogNodes: CatalogNode[] = [
     ],
     "inputCount": 4,
     "outputCount": 1,
-    "flags": [],
+    "flags": [
+      "Local only"
+    ],
     "oauthProviders": [],
     "requiredOauthScopes": {},
     "permissions": []
@@ -163282,6 +163285,96 @@ export const catalogNodes: CatalogNode[] = [
     "permissions": []
   },
   {
+    "slug": "nodes/ui/navigation/a2ui-navigate-to-app",
+    "packageName": "std",
+    "name": "a2ui_navigate_to_app",
+    "friendlyName": "Navigate To App",
+    "description": "Opens a page in another app, with optional query parameters",
+    "category": "UI/Navigation",
+    "categoryPath": [
+      "UI",
+      "Navigation"
+    ],
+    "categorySlug": "nodes/ui/navigation",
+    "icon": "/flow/icons/a2ui.svg",
+    "scores": {
+      "privacy": 9,
+      "security": 9,
+      "performance": 10,
+      "governance": 8,
+      "reliability": 8,
+      "cost": 10
+    },
+    "pins": [
+      {
+        "name": "exec_in",
+        "friendlyName": "▶",
+        "description": "Execution input",
+        "pinType": "Input",
+        "dataType": "Execution",
+        "valueType": "Normal",
+        "index": 1
+      },
+      {
+        "name": "app_id",
+        "friendlyName": "App",
+        "description": "The app to open. Viewers without access to it see its no-access screen.",
+        "pinType": "Input",
+        "dataType": "String",
+        "valueType": "Normal",
+        "index": 2
+      },
+      {
+        "name": "route",
+        "friendlyName": "Route",
+        "description": "The page route inside the target app (e.g., /detail)",
+        "pinType": "Input",
+        "dataType": "String",
+        "valueType": "Normal",
+        "defaultValue": "/",
+        "index": 3
+      },
+      {
+        "name": "query_params",
+        "friendlyName": "Query Params",
+        "description": "Optional query parameters for the target page (e.g., {\"page\": 3}). 'id' and 'route' are reserved.",
+        "pinType": "Input",
+        "dataType": "Struct",
+        "valueType": "Normal",
+        "schema": "{\"type\":\"object\",\"additionalProperties\":true}",
+        "defaultValue": {},
+        "index": 4
+      },
+      {
+        "name": "replace",
+        "friendlyName": "Replace",
+        "description": "If true, replaces the current history entry instead of adding a new one",
+        "pinType": "Input",
+        "dataType": "Boolean",
+        "valueType": "Normal",
+        "defaultValue": false,
+        "index": 5
+      },
+      {
+        "name": "exec_out",
+        "friendlyName": "▶",
+        "description": "Execution output",
+        "pinType": "Output",
+        "dataType": "Execution",
+        "valueType": "Normal",
+        "index": 1
+      }
+    ],
+    "inputCount": 5,
+    "outputCount": 1,
+    "flags": [
+      "Long running"
+    ],
+    "oauthProviders": [],
+    "requiredOauthScopes": {},
+    "permissions": []
+  },
+  {
     "slug": "nodes/ui/navigation/a2ui-open-dialog",
     "packageName": "std",
     "name": "a2ui_open_dialog",
@@ -202481,8 +202574,8 @@ export const catalogCategories: CatalogCategory[] = [
     "path": "UI",
     "slug": "nodes/ui",
     "depth": 1,
-    "count": 103,
-    "description": "Browse 103 generated Flow-Like node references in UI with pin details and available schema, package, and risk-rating metadata."
+    "count": 104,
+    "description": "Browse 104 generated Flow-Like node references in UI with pin details and available schema, package, and risk-rating metadata."
   },
   {
     "label": "Audio",
@@ -202729,8 +202822,8 @@ export const catalogCategories: CatalogCategory[] = [
     "path": "UI/Navigation",
     "slug": "nodes/ui/navigation",
     "depth": 2,
-    "count": 9,
-    "description": "Browse 9 generated Flow-Like node references in UI/Navigation with pin details and available schema, package, and risk-rating metadata."
+    "count": 10,
+    "description": "Browse 10 generated Flow-Like node references in UI/Navigation with pin details and available schema, package, and risk-rating metadata."
   },
   {
     "label": "State",

@@ -42,6 +42,8 @@ import {
 	type NativeBotApproval,
 	type NativeBotEntity,
 	type NativeBotTask,
+	type NativeConversation,
+	type NativeConversationCache,
 	dispatchNativeBotAction,
 	loadNativeBotCatalog,
 } from "./native-bots";
@@ -150,7 +152,7 @@ export interface NativeEventEntity {
 export interface NativeSnapshot {
 	userId?: string;
 	bots?: NativeBotEntity[];
-	conversations?: { id: string; botId?: string; title: string }[];
+	conversations?: NativeConversation[];
 	botTasks?: NativeBotTask[];
 	botApprovals?: NativeBotApproval[];
 	customWidgets?: NativeCustomWidget[];
@@ -194,6 +196,17 @@ export type NativeEventCatalog = Map<
 	{ events: IEvent[]; fetchedAt: number }
 >;
 
+function scopeUserId(scope: string): string | undefined {
+	try {
+		const identity: unknown = JSON.parse(scope);
+		if (Array.isArray(identity) && typeof identity[2] === "string")
+			return identity[2];
+	} catch {
+		/* Older native callers have opaque workspace identifiers. */
+	}
+	return undefined;
+}
+
 /** Copies only display data into the native cache. Tokens, config and input defaults stay in-app. */
 export async function loadNativeSnapshot(
 	backend: IBackendState,
@@ -204,7 +217,9 @@ export async function loadNativeSnapshot(
 	onNotificationSources?: (sources: NativeNotificationIconSource[]) => void,
 	eventCatalog?: NativeEventCatalog,
 	onBotTurnsRead?: Parameters<typeof loadNativeBotCatalog>[1],
+	conversationCache?: NativeConversationCache,
 ): Promise<NativeSnapshot> {
+	const userId = scopeUserId(scope);
 	const [
 		libraryResult,
 		profileResult,
@@ -228,7 +243,7 @@ export async function loadNativeSnapshot(
 		authenticated && backend.usageState
 			? backend.usageState.getUsageSummary()
 			: Promise.resolve(undefined),
-		loadNativeBotCatalog(backend, onBotTurnsRead),
+		loadNativeBotCatalog(backend, onBotTurnsRead, userId, conversationCache),
 	]);
 	const reads = {
 		apps: libraryResult,
@@ -480,14 +495,6 @@ export async function loadNativeSnapshot(
 			if (["inbox", "attention", "recent_runs", "usage"].includes(item.kind))
 				item.state = "signed_out";
 	const botCatalog = settledValue(botCatalogResult);
-	let userId: string | undefined;
-	try {
-		const identity: unknown = JSON.parse(scope);
-		if (Array.isArray(identity) && typeof identity[2] === "string")
-			userId = identity[2];
-	} catch {
-		/* Older native callers have opaque workspace identifiers. */
-	}
 	return {
 		version: 1,
 		scope,

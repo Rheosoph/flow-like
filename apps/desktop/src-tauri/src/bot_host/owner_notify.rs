@@ -261,15 +261,6 @@ impl AlertSink for Live {
 
 static LOG: LazyLock<Arc<SentLog>> = LazyLock::new(Arc::default);
 
-pub(crate) fn notifier_for(
-    app: &AppHandle,
-    bot_id: &str,
-    name: &str,
-    site: Option<TurnSite>,
-) -> Arc<dyn OwnerNotifier> {
-    notifier_for_turn(app, bot_id, name, site, None)
-}
-
 pub(crate) fn notifier_for_turn(
     app: &AppHandle,
     bot_id: &str,
