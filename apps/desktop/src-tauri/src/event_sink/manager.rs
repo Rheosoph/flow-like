@@ -1676,6 +1676,7 @@ impl EventSinkManager {
     /// The registration saving `event` stores: a given PAT wins, otherwise the
     /// held credentials (this app's row, else the stash) carry over. OAuth
     /// grants carry over only while the trigger signs in as the same person.
+    #[allow(clippy::too_many_arguments)]
     fn next_registration(
         event: &Event,
         app_id: &str,

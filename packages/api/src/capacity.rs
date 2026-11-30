@@ -880,7 +880,7 @@ async fn reserve_uploads_in(
         ));
     }
     fence_plan(txn, payer_id, plan).await?;
-    let usage = lock_account(txn, &payer_id).await?;
+    let usage = lock_account(txn, payer_id).await?;
     let mut objects = std::collections::BTreeMap::<String, (String, String, i64)>::new();
     for (bucket, key, bytes) in uploads {
         let bytes =
@@ -963,8 +963,8 @@ async fn reserve_uploads_in(
     if crate::quota::enforcing() && limit >= 0 && extra > limit.saturating_sub(occupied) {
         return Err(capacity_error(
             "storage_bytes",
-            &payer_id,
-            &plan,
+            payer_id,
+            plan,
             usage.storage_bytes,
             usage.reserved_storage_bytes,
             extra,

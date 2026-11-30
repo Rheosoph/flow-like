@@ -1748,7 +1748,6 @@ mod tests {
             created_at: Set(now),
             updated_at: Set(now),
             variant: Set("stable".to_string()),
-            ..Default::default()
         }
         .insert(db)
         .await
@@ -1767,7 +1766,6 @@ mod tests {
             auth_id: Set(Some(format!("auth-{event_id}"))),
             created_at: Set(now),
             variant: Set("stable".to_string()),
-            ..Default::default()
         }
         .insert(db)
         .await

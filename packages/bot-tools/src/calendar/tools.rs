@@ -492,14 +492,16 @@ fn parse_end(text: &str, all_day: bool, tz: Option<Tz>) -> ToolResult<DateTime<U
     Ok(day_start(start + Duration::hours(36), tz))
 }
 
+type EventTiming = (DateTime<Utc>, Option<DateTime<Utc>>, bool);
+
 /// Start, end and whole-day flag after a change; `None` when the call moves nothing.
 fn reschedule(
-    current: (DateTime<Utc>, Option<DateTime<Utc>>, bool),
+    current: EventTiming,
     starts_at: Option<&str>,
     ends_at: Option<&str>,
     all_day: Option<bool>,
     tz: Option<Tz>,
-) -> ToolResult<Option<(DateTime<Utc>, Option<DateTime<Utc>>, bool)>> {
+) -> ToolResult<Option<EventTiming>> {
     if starts_at.is_none() && ends_at.is_none() && all_day.is_none() {
         return Ok(None);
     }

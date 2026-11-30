@@ -428,14 +428,13 @@ mod execution {
                 .lock()
                 .map_err(|_| Error::Invalid("HART task lock is poisoned".into()))?
                 .take();
-            if let Some(mut task) = task {
-                if tokio::time::timeout(self.timeout + Duration::from_secs(1), &mut task)
+            if let Some(mut task) = task
+                && tokio::time::timeout(self.timeout + Duration::from_secs(1), &mut task)
                     .await
                     .is_err()
-                {
-                    task.abort();
-                    let _ = task.await;
-                }
+            {
+                task.abort();
+                let _ = task.await;
             }
             if let Some(Channel::Ip(channel)) = self.channel.lock().await.take() {
                 let mut session = channel.session;
@@ -447,10 +446,10 @@ mod execution {
 
     impl Drop for Connection {
         fn drop(&mut self) {
-            if let Ok(task) = self.task.get_mut() {
-                if let Some(task) = task.take() {
-                    task.abort();
-                }
+            if let Ok(task) = self.task.get_mut()
+                && let Some(task) = task.take()
+            {
+                task.abort();
             }
         }
     }

@@ -1,9 +1,9 @@
+#[cfg(all(feature = "execute", not(all(feature = "local", feature = "remote"))))]
+use crate::web::message_handler::trigger_connected_exec;
 #[cfg(not(feature = "execute"))]
 use flow_like::flow::execution::context::ExecutionContext;
 #[cfg(feature = "execute")]
 use flow_like::flow::execution::{LogLevel, context::ExecutionContext};
-#[cfg(all(feature = "execute", not(all(feature = "local", feature = "remote"))))]
-use flow_like::flow::execution::{internal_node::InternalNode, log::LogMessage};
 #[cfg(all(feature = "execute", not(feature = "remote")))]
 use flow_like::flow::pin::{Pin, PinType, ValueType};
 use flow_like::flow::{
@@ -2788,24 +2788,6 @@ pub(crate) fn guess_content_type(path: &str) -> &'static str {
     }
 }
 
-#[cfg(all(feature = "execute", not(all(feature = "local", feature = "remote"))))]
-async fn trigger_connected_exec(context: &mut ExecutionContext, pin_name: &str, log_name: &str) {
-    let Ok(pin) = context.get_pin_by_name(pin_name).await else {
-        return;
-    };
-
-    for node in pin.get_connected_nodes() {
-        let mut sub = context.create_sub_context(&node).await;
-        sub.delegated = true;
-        let mut message = LogMessage::new(log_name, LogLevel::Debug, None);
-        let _ = InternalNode::trigger(&mut sub, &mut None, true).await;
-        message.end();
-        sub.log(message);
-        sub.end_trace();
-        context.push_sub_context(&mut sub);
-    }
-}
-
 #[cfg(test)]
 mod serialization_tests {
     use super::{RestAuthConfig, RestFileRoute, RestServerConfig};
@@ -2869,6 +2851,7 @@ mod tests {
     use crate::web::test_support::{
         internal_node, internal_node_with_logic, output_value, test_context,
     };
+    use flow_like::flow::execution::internal_node::InternalNode;
     use flow_like::flow::node::NodeLogic;
     use flow_like_storage::{
         Path,

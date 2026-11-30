@@ -200,10 +200,7 @@ pub(crate) async fn persist_error_report(
     }
 
     let summary = sanitize_text(report.summary);
-    let details = report
-        .details
-        .map(sanitize_text)
-        .unwrap_or_else(|| "".to_string());
+    let details = report.details.map(sanitize_text).unwrap_or_default();
 
     if sink == "log" {
         tracing::error!(

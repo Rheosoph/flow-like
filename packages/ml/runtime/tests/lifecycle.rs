@@ -24,7 +24,7 @@ fn sample(i: usize) -> TrainingSample {
         content_digest: format!("{i:064x}"),
         source: LabelSource::Reviewed,
         accepted: true,
-        payload: json!({"label":if i%2==0 {"defect"} else {"good"},"values":[i as f32,1.0]}),
+        payload: json!({"label":if i.is_multiple_of(2) {"defect"} else {"good"},"values":[i as f32,1.0]}),
     }
 }
 fn policy() -> SplitPolicy {

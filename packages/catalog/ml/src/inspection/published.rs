@@ -1535,7 +1535,7 @@ static PREDICTORS: LazyLock<Mutex<PredictorCache>> = LazyLock::new(Default::defa
 
 #[cfg(feature = "inference")]
 fn with_predictors<R>(work: impl FnOnce(&mut PredictorCache) -> R) -> R {
-    work(&mut *PREDICTORS.lock().unwrap_or_else(PoisonError::into_inner))
+    work(&mut PREDICTORS.lock().unwrap_or_else(PoisonError::into_inner))
 }
 
 /// Half of the detected container memory, or 4 GiB when none is detected.

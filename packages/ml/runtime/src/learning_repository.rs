@@ -198,15 +198,14 @@ impl TrainingRepository {
         {
             return Err(invalid("observation uses an undeclared analysis slice"));
         }
-        if let Some(prediction) = &observation.student {
-            if let Some(id) = &prediction.artifact_id {
-                let artifact: ModelArtifact =
-                    read(&tx, "SELECT body FROM artifacts WHERE id=?", id)?;
-                if artifact.stream != value.request.stream {
-                    return Err(invalid(
-                        "observation model belongs to another learning stream",
-                    ));
-                }
+        if let Some(prediction) = &observation.student
+            && let Some(id) = &prediction.artifact_id
+        {
+            let artifact: ModelArtifact = read(&tx, "SELECT body FROM artifacts WHERE id=?", id)?;
+            if artifact.stream != value.request.stream {
+                return Err(invalid(
+                    "observation model belongs to another learning stream",
+                ));
             }
         }
         let body = serde_json::to_string(observation)?;
@@ -1406,30 +1405,28 @@ impl TrainingRepository {
         } else {
             None
         };
-        if value.state == LearningState::Canary {
-            if let (Some(candidate), Some(champion)) =
+        if value.state == LearningState::Canary
+            && let (Some(candidate), Some(champion)) =
                 (value.candidate_artifact_id.clone(), champion.clone())
-            {
-                let hash = digest(format!("{}:{candidate}:{sample_key}", value.id).as_bytes());
-                let bucket = u64::from_str_radix(&hash[..16], 16)
-                    .map_err(|_| invalid("invalid route hash"))?
-                    as f64
-                    / u64::MAX as f64;
-                if bucket < value.request.policy.canary_fraction {
-                    return Ok(LearningRoute::Canary {
-                        artifact_id: candidate,
-                        champion_artifact_id: champion,
-                    });
-                }
-            }
-        }
-        if value.state == LearningState::Shadow {
-            if let Some(candidate) = value.candidate_artifact_id {
-                return Ok(LearningRoute::Shadow {
+        {
+            let hash = digest(format!("{}:{candidate}:{sample_key}", value.id).as_bytes());
+            let bucket = u64::from_str_radix(&hash[..16], 16)
+                .map_err(|_| invalid("invalid route hash"))? as f64
+                / u64::MAX as f64;
+            if bucket < value.request.policy.canary_fraction {
+                return Ok(LearningRoute::Canary {
+                    artifact_id: candidate,
                     champion_artifact_id: champion,
-                    candidate_artifact_id: candidate,
                 });
             }
+        }
+        if value.state == LearningState::Shadow
+            && let Some(candidate) = value.candidate_artifact_id
+        {
+            return Ok(LearningRoute::Shadow {
+                champion_artifact_id: champion,
+                candidate_artifact_id: candidate,
+            });
         }
         Ok(champion
             .map(|artifact_id| LearningRoute::Champion { artifact_id })

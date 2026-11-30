@@ -210,11 +210,6 @@ pub struct InvokeEventAsyncResponse {
     pub backend: String,
 }
 
-/// Get credentials access for remote server-side execution.
-fn get_credentials_access() -> crate::credentials::CredentialsAccess {
-    crate::credentials::CredentialsAccess::ServerExecute
-}
-
 /// POST /apps/{app_id}/events/{event_id}/invoke/async
 ///
 /// Invoke async execution of an event workflow via queue.
@@ -428,8 +423,11 @@ pub async fn invoke_event_async(
     // The dispatch inputs do not depend on each other, so they resolve
     // together. Each result is consumed where it was awaited before, which
     // keeps the order in which failures surface.
-    let (credential_sub, credential_mode) =
-        crate::bot_flow::credential_target(bot_run.as_ref(), &sub, get_credentials_access());
+    let (credential_sub, credential_mode) = crate::bot_flow::credential_target(
+        bot_run.as_ref(),
+        &sub,
+        crate::credentials::CredentialsAccess::ServerExecute,
+    );
     let (wasm_packages, input_payload_key, credentials, (profile, custom_bit_owner)) = flow_like_types::tokio::join!(
         try_resolve_wasm_packages(&state, &app_id),
         store_input_payload(&state, &app_id, &run_id, params.payload.as_ref()),

@@ -188,10 +188,12 @@ fn model_bit(
     let id = flow_like_storage::blake3::hash(&json::to_vec(&parameters)?)
         .to_hex()
         .to_string();
-    let mut bit = Bit::default();
-    bit.id = id;
-    bit.bit_type = BitTypes::Llm;
-    bit.parameters = parameters;
+    let mut bit = Bit {
+        id,
+        bit_type: BitTypes::Llm,
+        parameters,
+        ..Default::default()
+    };
     bit.meta.insert(
         "en".into(),
         Metadata {

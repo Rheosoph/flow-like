@@ -548,6 +548,12 @@ pub struct BotTurnSecret {
     pub value: String,
 }
 
+type Uncached<T> = ([(header::HeaderName, &'static str); 1], Json<T>);
+
+fn uncached<T>(body: T) -> Uncached<T> {
+    ([(header::CACHE_CONTROL, "no-store")], Json(body))
+}
+
 #[utoipa::path(
     post,
     path = "/bots/turns/{turn_id}/secrets/{name}",
@@ -571,7 +577,7 @@ pub async fn read_turn_secret(
     State(state): State<AppState>,
     Extension(user): Extension<AppUser>,
     Path((turn_id, name)): Path<(String, String)>,
-) -> Result<([(header::HeaderName, &'static str); 1], Json<BotTurnSecret>), ApiError> {
+) -> Result<Uncached<BotTurnSecret>, ApiError> {
     let bot = turn_reader(&state.db, &user, &turn_id, &name).await?;
     let value = open_for_bot(&state.db, &state.encryption_key, &bot.bot_id, &name)
         .await?
@@ -586,10 +592,7 @@ pub async fn read_turn_secret(
         bot.bot_id.clone(),
         serde_json::json!({ "name": name, "turn_id": turn_id })
     );
-    Ok((
-        [(header::CACHE_CONTROL, "no-store")],
-        Json(BotTurnSecret { name, value }),
-    ))
+    Ok(uncached(BotTurnSecret { name, value }))
 }
 
 /// A sealed secret for the bot running a turn, still sealed.
@@ -628,13 +631,7 @@ pub async fn read_turn_sealed_secret(
     State(state): State<AppState>,
     Extension(user): Extension<AppUser>,
     Path((turn_id, name)): Path<(String, String)>,
-) -> Result<
-    (
-        [(header::HeaderName, &'static str); 1],
-        Json<BotTurnSealedSecret>,
-    ),
-    ApiError,
-> {
+) -> Result<Uncached<BotTurnSealedSecret>, ApiError> {
     let bot = turn_reader(&state.db, &user, &turn_id, &name).await?;
     let envelope = sealed_for_bot(&state.db, &bot.bot_id, &name)
         .await?
@@ -649,10 +646,7 @@ pub async fn read_turn_sealed_secret(
         bot.bot_id.clone(),
         serde_json::json!({ "name": name, "turn_id": turn_id, "sealed": true })
     );
-    Ok((
-        [(header::CACHE_CONTROL, "no-store")],
-        Json(BotTurnSealedSecret { name, envelope }),
-    ))
+    Ok(uncached(BotTurnSealedSecret { name, envelope }))
 }
 
 /// The bot that may read secret `name` in turn `turn_id`: only a bot runtime token issued for that

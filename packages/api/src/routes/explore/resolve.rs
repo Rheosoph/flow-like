@@ -25,15 +25,15 @@ pub enum ResolvedItem {
     /// The same `App` and `Metadata` objects `/apps/search` returns (snake_case inside).
     App {
         #[schema(value_type = Object)]
-        app: App,
+        app: Box<App>,
         #[schema(value_type = Object)]
-        metadata: Option<Metadata>,
+        metadata: Option<Box<Metadata>>,
     },
     Package {
-        package: PackageSummary,
+        package: Box<PackageSummary>,
     },
     Collection {
-        collection: CollectionSummary,
+        collection: Box<CollectionSummary>,
     },
 }
 
@@ -277,7 +277,7 @@ impl Hydrated {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum SlotEntry {
-    Candidate(PlacementDoc),
+    Candidate(Box<PlacementDoc>),
     Skipped(SkippedPlacement),
 }
 
@@ -309,7 +309,7 @@ impl Candidates {
             .iter()
             .flat_map(|slot| slot.entries.iter())
             .filter_map(|entry| match entry {
-                SlotEntry::Candidate(placement) => Some(placement),
+                SlotEntry::Candidate(placement) => Some(placement.as_ref()),
                 SlotEntry::Skipped(_) => None,
             })
     }
@@ -425,7 +425,7 @@ pub fn candidates(layout: &LayoutDoc, viewer: &Viewer, now: DateTime<Utc>) -> Ca
                 .placements
                 .iter()
                 .map(|placement| match eligibility(placement, viewer, now) {
-                    None => SlotEntry::Candidate(placement.clone()),
+                    None => SlotEntry::Candidate(Box::new(placement.clone())),
                     Some(reason) => SlotEntry::Skipped(SkippedPlacement {
                         placement_id: placement.id.clone(),
                         reason,
@@ -514,6 +514,10 @@ pub fn collection_refs<'a>(
     refs
 }
 
+#[allow(
+    clippy::large_enum_variant,
+    reason = "placed into its slot as soon as it resolves"
+)]
 enum Tile {
     Spotlight(ResolvedSpotlight),
     Announcement(ResolvedAnnouncement),
@@ -544,14 +548,14 @@ impl Selector<'_> {
                 .hydrated
                 .app(id)
                 .map(|(app, metadata)| ResolvedItem::App {
-                    app: app.clone(),
-                    metadata: metadata.clone(),
+                    app: Box::new(app.clone()),
+                    metadata: metadata.clone().map(Box::new),
                 }),
             ItemKind::Package => self
                 .hydrated
                 .package(id)
                 .map(|package| ResolvedItem::Package {
-                    package: package.clone(),
+                    package: Box::new(package.clone()),
                 }),
             ItemKind::Collection => None,
         }
@@ -648,9 +652,12 @@ impl Selector<'_> {
         let mut gated = 0;
         for doc in &placement.items {
             let item = match doc.kind {
-                ItemKind::Collection => self
-                    .collection_summary(&doc.id)
-                    .map(|collection| ResolvedItem::Collection { collection }),
+                ItemKind::Collection => {
+                    self.collection_summary(&doc.id)
+                        .map(|collection| ResolvedItem::Collection {
+                            collection: Box::new(collection),
+                        })
+                }
                 kind if self.shows(kind) => self.item(kind, &doc.id),
                 _ => {
                     gated += 1;

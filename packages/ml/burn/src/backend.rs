@@ -168,13 +168,11 @@ fn resolve_resume_with(
     previous: Option<&BackendChoice>,
     mut resolve: impl FnMut(&BackendChoice) -> Result<BackendChoice>,
 ) -> Result<BackendChoice> {
-    if matches!(requested, BackendChoice::Auto) {
-        if let Some(previous) = previous.filter(|previous| !matches!(previous, BackendChoice::Auto))
-        {
-            if let Ok(resolved) = resolve(previous) {
-                return Ok(resolved);
-            }
-        }
+    if matches!(requested, BackendChoice::Auto)
+        && let Some(previous) = previous.filter(|previous| !matches!(previous, BackendChoice::Auto))
+        && let Ok(resolved) = resolve(previous)
+    {
+        return Ok(resolved);
     }
     resolve(requested)
 }
@@ -301,6 +299,10 @@ fn load_cuda_driver() -> std::result::Result<libloading::Library, String> {
     Err("CUDA driver library is unavailable".into())
 }
 /// Backends compiled into this binary. Hardware availability is checked when opening a session.
+#[allow(
+    clippy::vec_init_then_push,
+    reason = "every push is gated on a backend cfg"
+)]
 pub fn compiled_backends() -> Vec<&'static str> {
     let mut result = Vec::new();
     #[cfg(ml_backend_cpu)]

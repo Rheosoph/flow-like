@@ -417,6 +417,7 @@ impl Coordinator {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn claim(
         &self,
         bot: &str,
@@ -483,6 +484,7 @@ impl Coordinator {
         Ok(response)
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn held_call(
         &self,
         bot: &str,

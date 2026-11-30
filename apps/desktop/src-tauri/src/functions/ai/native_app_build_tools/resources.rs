@@ -721,11 +721,10 @@ pub(super) async fn read(
             if event["event_type"] != cfg["event_type"] {
                 issues.push("Event type differs from the contract.".into());
             }
-            if let Some(page) = cfg["page"].as_str() {
-                if event["default_page_id"] != resource_id(plan, page)? {
+            if let Some(page) = cfg["page"].as_str()
+                && event["default_page_id"] != resource_id(plan, page)? {
                     issues.push("Event targets the wrong page.".into());
                 }
-            }
             if let Some(board) = cfg["board"].as_str() {
                 let board = resource_id(plan, board)?;
                 if event["board_id"] != board {
@@ -753,11 +752,10 @@ pub(super) async fn read(
                     issues.push(format!("Event config '{key}' differs from the contract."));
                 }
             }
-            if let Some(path) = cfg["route"].as_str() {
-                if route_event(session, app, path).await?.as_deref() != Some(id) {
+            if let Some(path) = cfg["route"].as_str()
+                && route_event(session, app, path).await?.as_deref() != Some(id) {
                     issues.push("Event route is missing or targets another Event.".into());
                 }
-            }
             snapshot(
                 json!({
                 "id":event["id"],"name":event["name"],"event_type":event["event_type"],"board_id":event["board_id"],"node_id":event["node_id"],"board_version":event["board_version"],"default_page_id":event["default_page_id"],"config":config,"route":cfg["route"],"execution_mode":event["execution_mode"],"variables":event["variables"],"inputs":event["inputs"]}
@@ -1145,11 +1143,9 @@ pub(super) async fn apply(
                     if let Some(id) = action["context"]["actionId"]
                         .as_str()
                         .filter(|id| !id.is_empty())
-                    {
-                        if !actions.iter().any(|existing| existing == id) {
+                        && !actions.iter().any(|existing| existing == id) {
                             actions.push(id.to_owned());
                         }
-                    }
                 }
             }
             definition.actions = actions
@@ -1243,11 +1239,10 @@ pub(super) async fn apply(
                     "Event '{id}' did not read back with its exact inactive target."
                 ));
             }
-            if let Some(path) = cfg["route"].as_str() {
-                if route_event(session, app, path).await?.as_deref() != Some(id) {
+            if let Some(path) = cfg["route"].as_str()
+                && route_event(session, app, path).await?.as_deref() != Some(id) {
                     return Err(format!("Event '{id}' route did not read back."));
                 }
-            }
         }
         kind => return Err(format!("Unsupported app build resource '{kind}'.")),
     }

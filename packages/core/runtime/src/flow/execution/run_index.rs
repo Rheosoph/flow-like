@@ -249,7 +249,7 @@ impl RunIndex for RecordingRunIndex {
             .into_iter()
             .filter(|row| query.matches(row))
             .collect();
-        rows.sort_by(|a, b| b.start.cmp(&a.start));
+        rows.sort_by_key(|row| std::cmp::Reverse(row.start));
         Ok(rows
             .into_iter()
             .skip(query.offset)

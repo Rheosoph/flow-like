@@ -1890,6 +1890,15 @@ fn status_sync_state_derivation() {
     assert_eq!(sync_state(0, TransportStatus::Idle, 0), Idle);
 }
 
+type StatusCase<'a> = (
+    u16,
+    Value,
+    ReplayErrorKind,
+    Option<&'a str>,
+    String,
+    TransportStatus,
+);
+
 fn probe_request() -> OfflineReplayRequest {
     let bytes = b"x";
     OfflineReplayRequest {
@@ -1940,14 +1949,7 @@ async fn http_status_mapping_matches_contract() {
     assert_eq!(received.request.as_ref(), Some(&request));
 
     let long = "m".repeat(3000);
-    let cases: Vec<(
-        u16,
-        Value,
-        ReplayErrorKind,
-        Option<&str>,
-        String,
-        TransportStatus,
-    )> = vec![
+    let cases: Vec<StatusCase> = vec![
         (
             400,
             envelope(

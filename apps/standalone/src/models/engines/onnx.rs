@@ -182,7 +182,7 @@ fn load(config: &WorkerConfig) -> Result<Worker> {
         .map_err(|error| anyhow::anyhow!("Load the tokenizer of {}: {error}", config.model_id))?;
     let pooling = native_pooling(config.pooling)?;
     let max_tokens = max_tokens(&config.dir);
-    let model = session(config, files, pooling.clone(), max_tokens)?;
+    let model = session(config, files, pooling, max_tokens)?;
     Ok(Worker {
         model_id: config.model_id.clone(),
         key: Zeroizing::new(config.key.clone()),

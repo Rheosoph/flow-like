@@ -1295,7 +1295,8 @@ export function UsePageContent({
 	useEffect(() => {
 		if (!bootstrapEnabled || typeof window === "undefined") return;
 		const revalidate = () => {
-			if (document.visibilityState === "hidden") return;
+			// A parked page asks when it is shown again, not on every return to the window.
+			if (!active || document.visibilityState === "hidden") return;
 			revalidateBootstrap();
 		};
 		window.addEventListener("focus", revalidate);
@@ -1309,7 +1310,16 @@ export function UsePageContent({
 			document.removeEventListener("visibilitychange", revalidate);
 			unsubscribe();
 		};
-	}, [bootstrapEnabled, appId, pageEventId, revalidateBootstrap]);
+	}, [bootstrapEnabled, appId, pageEventId, revalidateBootstrap, active]);
+
+	// A page kept mounted behind another route missed whatever was edited there, the flow
+	// editor and the page builder included. Shown again, it asks once whether it still holds.
+	const wasActiveRef = useRef(active);
+	useEffect(() => {
+		const shownAgain = active && !wasActiveRef.current;
+		wasActiveRef.current = active;
+		if (shownAgain) revalidateBootstrap();
+	}, [active, revalidateBootstrap]);
 
 	// A restored event catalog can render a page before the session is: the query cache is
 	// persisted, so a cold start replays the events while sign-in is still in flight, and every

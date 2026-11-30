@@ -550,6 +550,10 @@ fn secret_ask(tool: &str, args: &Value) -> Option<SecretAsk> {
 
 /// What a headless host does with a call that asks the owner.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "public type matched and built in the api, bot-host and editor crates; answers are short-lived"
+)]
 pub enum HeadlessAnswer {
     Run,
     Refuse(String),

@@ -529,19 +529,19 @@ fn validate_tool_pairs(history: &[Message], prompt: &Message) -> Result<()> {
                     return Err(anyhow!("Checkpoint has incomplete tool results"));
                 }
                 for item in content.iter() {
-                    if let AssistantContent::ToolCall(call) = item {
-                        if !pending.insert(call.id.clone()) {
-                            return Err(anyhow!("Checkpoint has repeated tool call ids"));
-                        }
+                    if let AssistantContent::ToolCall(call) = item
+                        && !pending.insert(call.id.clone())
+                    {
+                        return Err(anyhow!("Checkpoint has repeated tool call ids"));
                     }
                 }
             }
             Message::User { content } => {
                 for item in content.iter() {
-                    if let UserContent::ToolResult(result) = item {
-                        if !pending.remove(&result.id) {
-                            return Err(anyhow!("Checkpoint has an orphan tool result"));
-                        }
+                    if let UserContent::ToolResult(result) = item
+                        && !pending.remove(&result.id)
+                    {
+                        return Err(anyhow!("Checkpoint has an orphan tool result"));
                     }
                 }
             }
@@ -707,6 +707,7 @@ impl RecoverySession {
         chrono::Utc::now().timestamp_millis() >= self.deadline_at_ms()
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub async fn record_result(
         &mut self,
         id: &str,

@@ -142,7 +142,12 @@ async fn server_rejects_offline_logic_despite_forged_placed_metadata() {
     for mapped in [false, true] {
         let logic = CountingLogic::new("offline_action", true, false);
         let node = internal(&logic);
-        let mut context = context(ExecutionEnvironment::Server, &node, &[node.clone()]).await;
+        let mut context = context(
+            ExecutionEnvironment::Server,
+            &node,
+            std::slice::from_ref(&node),
+        )
+        .await;
 
         let error = trigger(&mut context, mapped, false, &AHashMap::new())
             .await
@@ -167,7 +172,12 @@ async fn public_parts_constructor_preserves_the_logic_restriction() {
         source.lookup.clone(),
         source.logic.clone(),
     ));
-    let mut context = context(ExecutionEnvironment::Server, &node, &[node.clone()]).await;
+    let mut context = context(
+        ExecutionEnvironment::Server,
+        &node,
+        std::slice::from_ref(&node),
+    )
+    .await;
     assert!(
         trigger(&mut context, false, false, &AHashMap::new())
             .await
@@ -187,7 +197,7 @@ async fn local_environments_preserve_offline_node_execution() {
         for mapped in [false, true] {
             let logic = CountingLogic::new("offline_action", true, false);
             let node = internal(&logic);
-            let mut context = context(environment, &node, &[node.clone()]).await;
+            let mut context = context(environment, &node, std::slice::from_ref(&node)).await;
             trigger(&mut context, mapped, false, &AHashMap::new())
                 .await
                 .unwrap();
@@ -201,7 +211,12 @@ async fn server_preserves_unrestricted_node_execution() {
     for mapped in [false, true] {
         let logic = CountingLogic::new("portable_action", false, false);
         let node = internal(&logic);
-        let mut context = context(ExecutionEnvironment::Server, &node, &[node.clone()]).await;
+        let mut context = context(
+            ExecutionEnvironment::Server,
+            &node,
+            std::slice::from_ref(&node),
+        )
+        .await;
         trigger(&mut context, mapped, false, &AHashMap::new())
             .await
             .unwrap();

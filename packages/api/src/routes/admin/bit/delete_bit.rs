@@ -38,7 +38,7 @@ pub async fn delete_bit(
         .await?;
 
     let mut bits = Vec::new();
-    for bit in deleted_bits {
+    if let Some(bit) = deleted_bits {
         let bit: Bit = bit.into();
         if !bit.hash.is_empty() {
             let path =

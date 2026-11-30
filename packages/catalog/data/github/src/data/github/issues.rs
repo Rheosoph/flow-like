@@ -1,4 +1,5 @@
 use super::{
+    create_issue::string_list_from_value,
     list_issues::{GitHubIssue, GitHubIssueUser, parse_issue},
     provider::{GITHUB_API_VERSION, GITHUB_PROVIDER_ID, GitHubProvider},
 };
@@ -11,27 +12,6 @@ use flow_like::flow::{
 };
 use flow_like_types::{JsonSchema, Value, async_trait, json::json};
 use serde::{Deserialize, Serialize};
-
-fn string_list_from_value(value: Value) -> Vec<String> {
-    if let Some(values) = value.as_array() {
-        return values
-            .iter()
-            .filter_map(|value| value.as_str())
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(String::from)
-            .collect();
-    }
-
-    value
-        .as_str()
-        .unwrap_or_default()
-        .split(',')
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(String::from)
-        .collect()
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct GitHubIssueComment {

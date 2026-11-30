@@ -293,13 +293,12 @@ pub fn bindings(store: &StateStore, id: &str) -> Result<Vec<CertificateBinding>>
             .get("tls_certificate_id")
             .and_then(serde_json::Value::as_str)
             == Some(id)
-        {
-            if let (Some(placement), Some(project)) = (
+            && let (Some(placement), Some(project)) = (
                 value.get("id").and_then(serde_json::Value::as_str),
                 value.get("project_id").and_then(serde_json::Value::as_str),
-            ) {
-                found.insert((placement.to_owned(), project.to_owned()));
-            }
+            )
+        {
+            found.insert((placement.to_owned(), project.to_owned()));
         }
     };
     let mut statement = store.connection.prepare("SELECT config_json FROM placements UNION ALL SELECT previous_config_json FROM placement_rollouts WHERE state IN ('staged','validating','activating','rolling_back') UNION ALL SELECT candidate_config_json FROM placement_rollouts WHERE state IN ('staged','validating','activating','rolling_back')")?;
@@ -317,6 +316,7 @@ pub fn bindings(store: &StateStore, id: &str) -> Result<Vec<CertificateBinding>>
 }
 
 /// The caller holds the management write transaction, including its durable receipt.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn put(
     store: &StateStore,
     root: &Path,
@@ -342,6 +342,7 @@ pub(crate) fn put(
     Ok(result)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn put_issued(
     store: &StateStore,
     root: &Path,

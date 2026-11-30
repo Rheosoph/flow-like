@@ -6,13 +6,14 @@
 
 use std::{collections::HashSet, future::Future, sync::Arc};
 
+#[cfg(test)]
+use flow_like::flow::compiled::prerun::page_execution_revision;
 use flow_like::{
     a2ui::{ElementDemand, Page},
     flow::{
         board::{Board, format},
         compiled::prerun::{
             PAGE_ACTION_ID_PREFIX, PageContractFacts, PrerunManifest, PrerunPageExecution,
-            page_execution_revision,
         },
         event::Event,
     },
@@ -141,6 +142,7 @@ pub struct ResolvedPageContract {
 /// The Page revision extends it with the exact Page execution map, so changing
 /// a handler, widget binding, lifecycle hook, or action order invalidates old
 /// static references and dynamic capabilities.
+#[cfg(test)]
 pub fn compile_page_contract(
     board: &Board,
     page: &Page,
@@ -1001,6 +1003,7 @@ fn sealed_page_target(
         })
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn resolve_dynamic_page_trigger(
     state: &AppState,
     caller_sub: &str,

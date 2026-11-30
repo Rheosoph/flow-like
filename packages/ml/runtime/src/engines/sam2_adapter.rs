@@ -149,6 +149,7 @@ fn predict_unpacked(
 
 /// Run a separate SAM fine-tune and publish its completed weights as an immutable source.
 /// Cancellation leaves the original source untouched and does not publish a partial result.
+#[allow(clippy::too_many_arguments)]
 pub fn fine_tune_sam2_source(
     repository: &TrainingRepository,
     project_id: &str,

@@ -12,7 +12,7 @@
 //! epochs link into one unbroken timeline. Verification starts at the watermarks, so
 //! rows still waiting for deletion are ignored and a crash anywhere is harmless.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, hash_map::Entry};
 use std::sync::{Mutex, PoisonError};
 
 use chrono::{DateTime, FixedOffset, NaiveDate, TimeDelta, Utc};
@@ -159,9 +159,7 @@ struct ArchivedMonth {
 /// registered key and whose object was uploaded count. Forged or unsigned rows are
 /// ignored, so no month is ever pruned on the strength of a row alone.
 fn archived_month(row: &audit_archive::Model) -> Option<ArchivedMonth> {
-    if row.uploaded_at.is_none() {
-        return None;
-    }
+    row.uploaded_at.as_ref()?;
     let manifest = row.manifest.as_ref()?;
     let kid = row.kid.as_deref()?;
     let signature = row.signature.as_deref()?;
@@ -440,9 +438,8 @@ async fn authentic_target(
     ) else {
         return Ok(Err("seal is not anchored in an epoch".into()));
     };
-    if !epochs.contains_key(&epoch_seq) {
-        let epoch = audit_epoch::Entity::find_by_id(epoch_seq).one(db).await?;
-        epochs.insert(epoch_seq, epoch);
+    if let Entry::Vacant(slot) = epochs.entry(epoch_seq) {
+        slot.insert(audit_epoch::Entity::find_by_id(epoch_seq).one(db).await?);
     }
     let Some(Some(epoch)) = epochs.get(&epoch_seq) else {
         return Ok(Err(format!("epoch {epoch_seq} is missing")));

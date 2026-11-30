@@ -536,8 +536,10 @@ mod tests {
                 ),
             )?;
             let golden: Vec<f32> = golden
-                .chunks_exact(4)
-                .map(|bytes| f32::from_le_bytes(bytes.try_into().unwrap()))
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|bytes| f32::from_le_bytes(*bytes))
                 .collect();
             let load_model = |limit| {
                 LocalEmbeddingModel::from_installed_assets(

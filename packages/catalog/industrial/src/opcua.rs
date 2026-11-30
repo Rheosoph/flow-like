@@ -266,7 +266,7 @@ pub(crate) async fn resolve_endpoint(
         .ok_or_else(|| anyhow!("OPC UA endpoint requires a host"))?
         .trim_start_matches('[')
         .trim_end_matches(']');
-    Ok(tokio::time::timeout(
+    tokio::time::timeout(
         std::time::Duration::from_millis(timeout_ms),
         flow_like::flow::execution::egress::resolve_socket_addrs(
             context.execution_environment(),
@@ -275,5 +275,5 @@ pub(crate) async fn resolve_endpoint(
         ),
     )
     .await
-    .map_err(|_| anyhow!("OPC UA DNS lookup timed out"))??)
+    .map_err(|_| anyhow!("OPC UA DNS lookup timed out"))?
 }

@@ -264,24 +264,24 @@ async fn capture(context: &mut ExecutionContext, combined: bool) -> flow_like_ty
         Ok(value) => value,
         Err(error) => return failure(context, "invalid_audio", error.to_string()).await,
     };
-    if context.execution_environment().is_local() && clip.audio.flow_path.is_none() {
-        if let Some(path) =
+    if context.execution_environment().is_local()
+        && clip.audio.flow_path.is_none()
+        && let Some(path) =
             crate::a2ui::elements::get_file_input_files::decode_local_file_url(&clip.audio.url)
-        {
-            let path = std::path::PathBuf::from(path);
-            let local_path = async {
-                let metadata = flow_like_types::tokio::fs::metadata(&path).await?;
-                ensure!(
-                    metadata.is_file() && metadata.len() == clip.audio.size,
-                    "The temporary audio file does not match its reported size"
-                );
-                FlowPath::from_pathbuf(path, context).await
-            }
-            .await;
-            match local_path {
-                Ok(path) => clip.audio.flow_path = Some(path),
-                Err(error) => return failure(context, "invalid_audio", error.to_string()).await,
-            }
+    {
+        let path = std::path::PathBuf::from(path);
+        let local_path = async {
+            let metadata = flow_like_types::tokio::fs::metadata(&path).await?;
+            ensure!(
+                metadata.is_file() && metadata.len() == clip.audio.size,
+                "The temporary audio file does not match its reported size"
+            );
+            FlowPath::from_pathbuf(path, context).await
+        }
+        .await;
+        match local_path {
+            Ok(path) => clip.audio.flow_path = Some(path),
+            Err(error) => return failure(context, "invalid_audio", error.to_string()).await,
         }
     }
     if let Some(frame) = frame {

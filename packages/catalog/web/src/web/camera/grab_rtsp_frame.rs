@@ -1388,7 +1388,7 @@ mod platform_hevc {
 
         for y in 0..height {
             let row = unsafe { std::slice::from_raw_parts(base.add(y * bytes_per_row), row_len) };
-            for bgra in row.chunks_exact(4) {
+            for bgra in row.as_chunks::<4>().0 {
                 rgba.push(bgra[2]);
                 rgba.push(bgra[1]);
                 rgba.push(bgra[0]);

@@ -352,11 +352,11 @@ mod tests {
         string(pickle, "0");
         string(pickle, "cpu");
         integer(pickle, storage_elements);
-        pickle.extend([b't', b'Q']);
+        pickle.extend(*b"tQ");
         integer(pickle, offset);
         pickle.push(b'(');
         integer(pickle, elements);
-        pickle.extend([b't', b'(']);
+        pickle.extend(*b"t(");
         integer(pickle, stride);
         pickle.extend([b't', 0x89, b'}', b't', b'R']);
     }

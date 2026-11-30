@@ -326,6 +326,7 @@ pub(super) fn metrics(points: &[StudioForecastPoint]) -> Vec<StudioBacktestMetri
 }
 
 #[cfg(any(feature = "inference", feature = "forecasting", test))]
+#[allow(clippy::too_many_arguments)]
 pub(super) fn finish(
     request: &StudioForecastRequest,
     prepared: PreparedForecast,

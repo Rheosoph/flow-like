@@ -9,6 +9,8 @@
 mod android_bot_runtime;
 #[cfg(target_os = "android")]
 mod android_mobile;
+#[cfg(target_os = "android")]
+mod android_tls;
 mod bot_channels;
 mod bot_host;
 #[cfg(desktop)]
@@ -1030,14 +1032,12 @@ pub fn run() {
 
                 let handle = gc_handle;
 
-                // Load developer project WASM nodes into catalog
-                functions::developer::load_all_developer_nodes(&handle).await;
-
-                // Initialize the WASM package registry so installed packages
-                // appear in the catalog immediately (without waiting for the
-                // user to visit the store page).
+                // The registry rebuild also loads developer projects. Loading them first
+                // compiled each one twice and kept the registry client from existing
+                // until the slowest developer package had compiled.
                 if let Err(e) = functions::registry::registry_init(handle.clone(), None).await {
                     tracing::warn!("Failed to initialize WASM registry at startup: {:?}", e);
+                    functions::developer::load_all_developer_nodes(&handle).await;
                 }
 
                 let (model_factory, embedding_factory) = {

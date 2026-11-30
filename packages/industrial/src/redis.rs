@@ -180,10 +180,10 @@ mod execution {
                 )
                 .await
                 .map_err(|_| Error::Timeout)?;
-                if let Err(error) = result {
-                    if error.code() != Some("BUSYGROUP") {
-                        return Err(client_error(error));
-                    }
+                if let Err(error) = result
+                    && error.code() != Some("BUSYGROUP")
+                {
+                    return Err(client_error(error));
                 }
             }
             Ok(Consumer {

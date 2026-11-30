@@ -151,7 +151,7 @@ async fn run_profile_invoke(
     let invoke = &run.nodes["invoke-model"];
     let mut context = context(&state, &run, find).await;
     trigger(&mut context).await?;
-    let selected: Bit = value(&find, "model").await?;
+    let selected: Bit = value(find, "model").await?;
     if selected.id != expected.id || selected.parameters != expected.parameters {
         return Err(anyhow!(
             "Find Model selected `{}` instead of the saved custom Bit `{}`",
@@ -160,10 +160,10 @@ async fn run_profile_invoke(
         ));
     }
     let runtime_model = verify_runtime_model(&context, &selected).await?;
-    let mut invoke_context = context.create_sub_context(&invoke).await;
+    let mut invoke_context = context.create_sub_context(invoke).await;
     trigger(&mut invoke_context).await?;
-    let response: Response = value(&invoke, "result").await?;
-    let stats: LLMUsageStats = value(&invoke, "stats").await?;
+    let response: Response = value(invoke, "result").await?;
+    let stats: LLMUsageStats = value(invoke, "stats").await?;
     let response_model_matches = response.model.as_deref() == Some(runtime_model.as_str());
     let mut evidence =
         completion_evidence(expected, &selected, marker, &runtime_model, response, stats);
@@ -218,9 +218,9 @@ async fn run_agent(
     let mut context = context(&state, &run, invoke).await;
     let runtime_model = verify_runtime_model(&context, &selected).await?;
     trigger(&mut context).await?;
-    let agent: Agent = value(&builder, "agent_out").await?;
-    let response: Response = value(&invoke, "response").await?;
-    let stats: LLMUsageStats = value(&invoke, "stats").await?;
+    let agent: Agent = value(builder, "agent_out").await?;
+    let response: Response = value(invoke, "response").await?;
+    let stats: LLMUsageStats = value(invoke, "stats").await?;
     let mut evidence = completion_evidence(
         expected,
         &agent.model,

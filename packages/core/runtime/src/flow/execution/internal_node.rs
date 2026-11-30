@@ -340,7 +340,7 @@ mod tests {
         target_node.add_input_pin("exec_in", "First", "First", VariableType::Execution);
         target_node.add_input_pin("exec_in", "Second", "Second", VariableType::Execution);
         let target = internal_node(target_node);
-        let target_pins: Vec<_> = target.pins.iter().cloned().collect();
+        let target_pins: Vec<_> = target.pins.to_vec();
 
         let mut source_node = Node::new("source", "Source", "Source", "Tests");
         let source_pin = source_node

@@ -133,7 +133,7 @@ fn a_due_task_writes_one_trigger_from_the_person_and_wakes_the_inbox() {
     assert_eq!(entries[0].envelope["body"]["source"], "schedule");
     assert_eq!(entries[0].envelope["body"]["ref_id"], task.id);
     assert_eq!(entries[0].envelope["body"]["monitoring"], false);
-    assert!(f.changes.take().len() >= 1 || !before.is_empty());
+    assert!(!f.changes.take().is_empty() || !before.is_empty());
 }
 
 #[test]

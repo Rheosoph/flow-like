@@ -10,6 +10,7 @@ import {
 } from "@flow-like/flow-like-ui";
 import { AppLocalPrincipals } from "@flow-like/flow-like-ui/components/bots-tab/app-local-principals";
 import { GuideProvider } from "@flow-like/flow-like-ui/components/guide/guide-provider";
+import { UseKeepAliveHost } from "@flow-like/flow-like-ui/components/interfaces/use-keep-alive";
 import { ThemeProvider } from "@flow-like/flow-like-ui/components/theme-provider";
 import { NetworkStatusIndicator } from "@flow-like/flow-like-ui/components/ui/network-status-indicator";
 import { Toaster } from "@flow-like/flow-like-ui/components/ui/sonner";
@@ -216,7 +217,11 @@ export function Providers({
 																				</Suspense>
 																				<BotNotchBridge />
 																				<ComposerBarcodeScanner />
-																				<AppSidebar>{children}</AppSidebar>
+																				<AppSidebar>
+																					<UseKeepAliveHost>
+																						{children}
+																					</UseKeepAliveHost>
+																				</AppSidebar>
 																				<ChatActivityProvider />
 																				<GlobalToolBridge />
 																				<GlobalChatOverlay />

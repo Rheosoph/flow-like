@@ -369,15 +369,14 @@ impl WorkloadBroker {
             self.deny_confirmed(&mut state)?;
         }
         #[cfg(feature = "runtime")]
-        if let Err(error) = &result {
-            if authorization_error(error) == AuthorizationError::Unavailable
-                && state
-                    .outage_restored_until
-                    .is_some_and(|expiry| expiry > unix_time().unwrap_or(i64::MAX))
-            {
-                state.ready = true;
-                return self.require_current_validation();
-            }
+        if let Err(error) = &result
+            && authorization_error(error) == AuthorizationError::Unavailable
+            && state
+                .outage_restored_until
+                .is_some_and(|expiry| expiry > unix_time().unwrap_or(i64::MAX))
+        {
+            state.ready = true;
+            return self.require_current_validation();
         }
         result?;
         #[cfg(feature = "runtime")]
@@ -696,7 +695,7 @@ impl WorkloadBroker {
         )?;
         self.require_current_validation()?;
         Ok(RequestAuthorization::new(
-            format!("DPoP {}", &*lease.token),
+            format!("DPoP {}", *lease.token),
             Some(proof),
             UNIX_EPOCH + Duration::from_secs(lease.expires_at.try_into()?),
         )?)
@@ -1240,15 +1239,14 @@ async fn retire_pending_once(
         else {
             break;
         };
-        if matches!(result, Ok(Ok(true))) {
-            if let Err(error) = StateStore::open(&state_dir.join("management.sqlite"))
+        if matches!(result, Ok(Ok(true)))
+            && let Err(error) = StateStore::open(&state_dir.join("management.sqlite"))
                 .and_then(|store| store.forget_instance(&id))
-            {
-                tracing::warn!(
-                    instance_id = %id,
-                    "Retired instance remains queued for another pass: {error:#}"
-                );
-            }
+        {
+            tracing::warn!(
+                instance_id = %id,
+                "Retired instance remains queued for another pass: {error:#}"
+            );
         }
     }
     Ok(())

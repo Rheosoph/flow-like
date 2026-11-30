@@ -104,45 +104,42 @@ const SUBSCHEMA_LIST_KEYWORDS: &[&str] = &["allOf", "anyOf", "oneOf"];
 /// roots are rewritten, so keywords compared verbatim still compare like with like; only
 /// structurally compared sub-schemas are visited.
 fn split_type_unions(schema: &mut Value) {
-    match schema {
-        Value::Object(fields) => {
-            for (key, value) in fields.iter_mut() {
-                let key = key.as_str();
-                if SUBSCHEMA_KEYWORDS.contains(&key) && value.is_object() {
-                    split_type_unions(value);
-                } else if SUBSCHEMA_MAP_KEYWORDS.contains(&key)
-                    && let Value::Object(members) = value
-                {
-                    members.values_mut().for_each(split_type_unions);
-                } else if SUBSCHEMA_LIST_KEYWORDS.contains(&key)
-                    && let Value::Array(members) = value
-                {
-                    members.iter_mut().for_each(split_type_unions);
-                }
+    if let Value::Object(fields) = schema {
+        for (key, value) in fields.iter_mut() {
+            let key = key.as_str();
+            if SUBSCHEMA_KEYWORDS.contains(&key) && value.is_object() {
+                split_type_unions(value);
+            } else if SUBSCHEMA_MAP_KEYWORDS.contains(&key)
+                && let Value::Object(members) = value
+            {
+                members.values_mut().for_each(split_type_unions);
+            } else if SUBSCHEMA_LIST_KEYWORDS.contains(&key)
+                && let Value::Array(members) = value
+            {
+                members.iter_mut().for_each(split_type_unions);
             }
-            let Some(Value::Array(kinds)) = fields.get("type") else {
-                return;
-            };
-            if kinds.len() < 2 {
-                return;
-            }
-            let kinds = kinds.clone();
-            let (annotations, rest): (Schema, Schema) = std::mem::take(fields)
-                .into_iter()
-                .filter(|(key, _)| key != "type")
-                .partition(|(key, _)| ANNOTATIONS.contains(&key.as_str()));
-            *fields = annotations;
-            let variants = kinds
-                .into_iter()
-                .map(|kind| {
-                    let mut variant = rest.clone();
-                    variant.insert("type".to_string(), kind);
-                    Value::Object(variant)
-                })
-                .collect();
-            fields.insert("anyOf".to_string(), Value::Array(variants));
         }
-        _ => {}
+        let Some(Value::Array(kinds)) = fields.get("type") else {
+            return;
+        };
+        if kinds.len() < 2 {
+            return;
+        }
+        let kinds = kinds.clone();
+        let (annotations, rest): (Schema, Schema) = std::mem::take(fields)
+            .into_iter()
+            .filter(|(key, _)| key != "type")
+            .partition(|(key, _)| ANNOTATIONS.contains(&key.as_str()));
+        *fields = annotations;
+        let variants = kinds
+            .into_iter()
+            .map(|kind| {
+                let mut variant = rest.clone();
+                variant.insert("type".to_string(), kind);
+                Value::Object(variant)
+            })
+            .collect();
+        fields.insert("anyOf".to_string(), Value::Array(variants));
     }
 }
 

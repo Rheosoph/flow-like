@@ -778,7 +778,7 @@ impl Display for Workload {
 /// clients of their own, always through the assigned managed identity.
 enum WorkloadContext {
     Dispatch,
-    FileTracking(FileTrackingContext),
+    FileTracking(Box<FileTrackingContext>),
     MediaTransformation(MediaTransformationContext),
 }
 
@@ -816,14 +816,14 @@ impl WorkloadContext {
                     "file tracker connected to Cosmos and PostgreSQL with managed identity"
                 );
                 Ok((
-                    Self::FileTracking(FileTrackingContext {
+                    Self::FileTracking(Box::new(FileTrackingContext {
                         cosmos,
                         files_container,
                         content_container,
                         store: Arc::new(store),
                         dialect: DbDialect::resolve(None, &managed.connection).await,
                         database: managed.connection,
-                    }),
+                    })),
                     Some(managed.lifecycle),
                 ))
             }

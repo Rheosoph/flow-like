@@ -64,6 +64,7 @@ pub struct IolinkParameter {
     pub index: u16,
     pub sub_index: Option<u8>,
 }
+#[cfg(any(feature = "execute", test))]
 fn validate_alias(alias: &str) -> Result<()> {
     require(
         !alias.is_empty()

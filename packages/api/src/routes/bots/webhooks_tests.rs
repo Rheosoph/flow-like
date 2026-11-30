@@ -99,7 +99,7 @@ async fn hooked_bot(db: &DatabaseConnection, id: &str, owner: &str) {
 }
 
 async fn hook(db: &DatabaseConnection, bot_id: &str, secret: &str) -> bot_webhook::Model {
-    let row = create_in(
+    create_in(
         db,
         "user-a",
         bot_id,
@@ -109,8 +109,7 @@ async fn hook(db: &DatabaseConnection, bot_id: &str, secret: &str) -> bot_webhoo
         &KEY,
     )
     .await
-    .unwrap();
-    row
+    .unwrap()
 }
 
 fn secret_header(secret: &str) -> HeaderMap {

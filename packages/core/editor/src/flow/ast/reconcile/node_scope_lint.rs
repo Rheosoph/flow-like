@@ -33,11 +33,9 @@ impl StructuralPlanner<'_> {
             }
             *counts.entry(helper).or_default() += 1;
         }
-        self.result.warnings.extend(counts.into_iter().filter_map(|(helper, count)| {
-            (count > 1).then(|| format!(
+        self.result.warnings.extend(counts.into_iter().filter(|&(_, count)| count > 1).map(|(helper, _)| format!(
                 "Repeated `{helper}` calls with nodeScope: true in {scope} use different directories because each path is unique to its node. Reuse one shared path variable, or set nodeScope: false."
-            ))
-        }));
+            )));
     }
 }
 

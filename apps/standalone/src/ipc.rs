@@ -1169,12 +1169,12 @@ pub(crate) async fn serve_with_drain(
                         drop(store);
                         // Offline hosted-resource grants remain lazy: local service readiness
                         // must not depend on cloud availability or resource capacity.
-                        if bootstrap.config.source == crate::config::ProjectSource::Online {
-                            if let Some(broker) = &broker {
-                                tokio::select! {
-                                    _ = cancel.cancelled() => return Ok(None),
-                                    result = broker.prepare() => result?,
-                                }
+                        if bootstrap.config.source == crate::config::ProjectSource::Online
+                            && let Some(broker) = &broker
+                        {
+                            tokio::select! {
+                                _ = cancel.cancelled() => return Ok(None),
+                                result = broker.prepare() => result?,
                             }
                         }
                         let store = StateStore::open(&state_dir.join("management.sqlite"))?;

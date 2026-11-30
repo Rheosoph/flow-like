@@ -21,7 +21,6 @@ flow-like-catalog-core.workspace = true
 flow-like-runtime = { workspace = true, features = ["flow-metadata"] }
 flow-like-types.workspace = true
 flow-like-model-provider.workspace = true
-google-cloud-auth.workspace = true
 schemars.workspace = true
 bytes.workspace = true
 serde = { workspace = true, features = ["derive", "rc"] }

@@ -1,9 +1,11 @@
+#[cfg(all(feature = "execute", not(all(feature = "local", feature = "remote"))))]
+use crate::web::message_handler::trigger_connected_exec;
 #[cfg(not(feature = "execute"))]
 use flow_like::flow::execution::context::ExecutionContext;
+#[cfg(all(feature = "execute", not(all(feature = "local", feature = "remote"))))]
+use flow_like::flow::execution::internal_node::InternalNode;
 #[cfg(feature = "execute")]
 use flow_like::flow::execution::{LogLevel, context::ExecutionContext};
-#[cfg(all(feature = "execute", not(all(feature = "local", feature = "remote"))))]
-use flow_like::flow::execution::{internal_node::InternalNode, log::LogMessage};
 use flow_like::flow::{
     node::{Node, NodeLogic},
     pin::PinOptions,
@@ -2325,24 +2327,6 @@ fn json_rpc_error(
     message: &str,
 ) -> flow_like_types::Value {
     json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
-}
-
-#[cfg(all(feature = "execute", not(all(feature = "local", feature = "remote"))))]
-async fn trigger_connected_exec(context: &mut ExecutionContext, pin_name: &str, log_name: &str) {
-    let Ok(pin) = context.get_pin_by_name(pin_name).await else {
-        return;
-    };
-
-    for node in pin.get_connected_nodes() {
-        let mut sub = context.create_sub_context(&node).await;
-        sub.delegated = true;
-        let mut message = LogMessage::new(log_name, LogLevel::Debug, None);
-        let _ = InternalNode::trigger(&mut sub, &mut None, true).await;
-        message.end();
-        sub.log(message);
-        sub.end_trace();
-        context.push_sub_context(&mut sub);
-    }
 }
 
 #[cfg(test)]

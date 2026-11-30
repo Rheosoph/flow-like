@@ -77,7 +77,7 @@ fn checked(request: &RegisterLiveActivity) -> Result<(), ApiError> {
         ));
     }
     if !(32..=512).contains(&request.push_token.len())
-        || request.push_token.len() % 2 != 0
+        || !request.push_token.len().is_multiple_of(2)
         || !request.push_token.bytes().all(|b| b.is_ascii_hexdigit())
     {
         return Err(ApiError::bad_request(

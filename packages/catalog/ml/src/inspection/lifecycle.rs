@@ -1937,16 +1937,16 @@ fn routing(
 ) -> Result<(Option<Deployment>, InspectionRoute)> {
     let key = input.inspection.key(project.clone())?;
     let deployment = deployment(repo.clone(), project, input)?;
-    if let Some(active) = &deployment {
-        if !active.paused {
-            let route = InspectionRoute {
-                mode: InspectionMode::StudentOnly,
-                active_artifact_id: Some(active.active_artifact_id.clone()),
-                candidate_artifact_id: None,
-                deployment_generation: Some(active.generation),
-            };
-            return Ok((deployment, route));
-        }
+    if let Some(active) = &deployment
+        && !active.paused
+    {
+        let route = InspectionRoute {
+            mode: InspectionMode::StudentOnly,
+            active_artifact_id: Some(active.active_artifact_id.clone()),
+            candidate_artifact_id: None,
+            deployment_generation: Some(active.generation),
+        };
+        return Ok((deployment, route));
     }
     let candidate = repo
         .list_jobs(&key)?
@@ -2537,8 +2537,12 @@ pub struct StudentInferenceNode;
 #[cfg(feature = "inference")]
 pub(crate) type CachedPredictor = std::sync::Arc<CatalogLoadedPredictor>;
 #[cfg(feature = "inference")]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "held behind an Arc in the predictor cache"
+)]
 pub(crate) enum CatalogLoadedPredictor {
-    Builtin(runtime::engines::LoadedArtifactPredictor),
+    Builtin(Box<runtime::engines::LoadedArtifactPredictor>),
     Classical {
         artifact: ModelArtifact,
         predictor: std::sync::Mutex<super::auto_training_legacy::LegacyPredictor>,
@@ -2560,9 +2564,9 @@ impl CatalogLoadedPredictor {
                 predictor: std::sync::Mutex::new(predictor),
             })
         } else {
-            Ok(Self::Builtin(
+            Ok(Self::Builtin(Box::new(
                 runtime::engines::LoadedArtifactPredictor::load(repo, artifact_id, compute)?,
-            ))
+            )))
         }
     }
     /// Loads an artifact whose blob bytes come from outside a ledger, such as a published
@@ -2581,9 +2585,9 @@ impl CatalogLoadedPredictor {
                 predictor: std::sync::Mutex::new(predictor),
             })
         } else {
-            Ok(Self::Builtin(
+            Ok(Self::Builtin(Box::new(
                 runtime::engines::LoadedArtifactPredictor::from_parts(artifact, bytes, compute)?,
-            ))
+            )))
         }
     }
     pub(crate) fn artifact(&self) -> &ModelArtifact {
@@ -3971,10 +3975,11 @@ pub(crate) mod test_device {
         app: Option<FlowLikeStore>,
         user: Option<FlowLikeStore>,
     ) -> FlowLikeStores {
-        let mut stores = FlowLikeStores::default();
-        stores.app_storage_store = app;
-        stores.user_store = user;
-        stores
+        FlowLikeStores {
+            app_storage_store: app,
+            user_store: user,
+            ..Default::default()
+        }
     }
 
     pub(crate) fn memory_store() -> FlowLikeStore {
@@ -4553,7 +4558,7 @@ mod lifecycle_tests {
                 inspection: inspection.clone(),
                 worker_limits: limits.clone(),
             };
-            recover_with(repo.clone(), PROJECT.into(), request, &dispatch)
+            recover_with(repo.clone(), PROJECT.into(), request, dispatch)
                 .unwrap()
                 .into_iter()
                 .find(|recovered| recovered.id == job.id)
@@ -4640,7 +4645,7 @@ mod lifecycle_tests {
                 worker_limits: limits.clone(),
                 compute: None,
             };
-            resume_with(repo.clone(), PROJECT.into(), request, &dispatch)
+            resume_with(repo.clone(), PROJECT.into(), request, dispatch)
         };
         for (inspection, job) in [
             (&waiting, &queued),
@@ -4778,7 +4783,7 @@ mod lifecycle_tests {
             Ok(())
         };
         let schedule = |request: ScheduleTrainingRequest| {
-            schedule_with(repo.clone(), PROJECT.into(), request, &dispatch).unwrap()
+            schedule_with(repo.clone(), PROJECT.into(), request, dispatch).unwrap()
         };
         let limits = WorkerLimits::default();
         assert!(schedule(request(4, limits.clone())).is_none());
@@ -4792,7 +4797,7 @@ mod lifecycle_tests {
                 .as_deref()
                 .is_some_and(|error| error.contains("budget is 4"))
         );
-        assert_eq!(*dispatched.borrow(), [job.id.clone()]);
+        assert_eq!(*dispatched.borrow(), std::slice::from_ref(&job.id));
         let retried = schedule(request(3, larger(&limits))).unwrap();
         assert_eq!(retried.id, job.id);
         assert_eq!(*dispatched.borrow(), [job.id.clone(), job.id.clone()]);
@@ -4825,7 +4830,7 @@ mod lifecycle_tests {
         };
         let schedule = |compute: &Value| {
             let request = forest_request(&inspection, compute.clone());
-            schedule_with(repo.clone(), PROJECT.into(), request, &dispatch)
+            schedule_with(repo.clone(), PROJECT.into(), request, dispatch)
                 .unwrap()
                 .unwrap()
         };
@@ -4833,7 +4838,7 @@ mod lifecycle_tests {
         let job = schedule(&small);
         remember_failure(&repo, &job, &WorkerLimits::default());
         assert!(schedule(&small).error.is_some());
-        assert_eq!(*dispatched.borrow(), [job.id.clone()]);
+        assert_eq!(*dispatched.borrow(), std::slice::from_ref(&job.id));
         let raised = json!({"backend": "cpu", "memory_limit_bytes": 1_073_741_824});
         let reconfigured = schedule(&raised);
         assert_eq!(reconfigured.id, job.id);
@@ -4859,7 +4864,7 @@ mod lifecycle_tests {
                 validation_fraction: 0.5,
                 seed: 7,
             };
-            schedule_with(repo.clone(), PROJECT.into(), request, &ignore)
+            schedule_with(repo.clone(), PROJECT.into(), request, ignore)
         };
         assert!(schedule().unwrap().is_none());
         record_normal(&repo, &inspection, 3..4);
@@ -4893,10 +4898,10 @@ mod lifecycle_tests {
                 inspection: inspection.clone(),
                 worker_limits: worker_limits.clone(),
             };
-            recover_with(repo.clone(), PROJECT.into(), recover, &dispatch).unwrap();
+            recover_with(repo.clone(), PROJECT.into(), recover, dispatch).unwrap();
             let mut request = forest_request(&inspection, json!({"backend": "cpu"}));
             request.worker_limits = worker_limits.clone();
-            schedule_with(repo.clone(), PROJECT.into(), request, &dispatch).unwrap();
+            schedule_with(repo.clone(), PROJECT.into(), request, dispatch).unwrap();
         };
         drive(&limits);
         assert!(dispatched.borrow().is_empty());
@@ -4932,7 +4937,7 @@ mod lifecycle_tests {
         };
         let ignore = |_: &TrainingRepository, _: &str, _: &WorkerLimits| -> Result<()> { Ok(()) };
         let schedule = |request: ScheduleTrainingRequest| {
-            schedule_with(repo.clone(), PROJECT.into(), request, &ignore)
+            schedule_with(repo.clone(), PROJECT.into(), request, ignore)
         };
         assert!(schedule(request("isolation_forest", Some(extractor.clone()))).is_err());
         let unverifiable = FeatureExtractorRef {
@@ -5018,7 +5023,7 @@ mod lifecycle_tests {
         let ignore = |_: &TrainingRepository, _: &str, _: &WorkerLimits| -> Result<()> { Ok(()) };
         let schedule = |source_id: &str| {
             let request = patch_request(&inspection, Some(source_id));
-            schedule_with(repo.clone(), PROJECT.into(), request, &ignore)
+            schedule_with(repo.clone(), PROJECT.into(), request, ignore)
         };
         let first = schedule("backbone").unwrap().unwrap();
         repo.request_cancel(&first.id, runtime::now_ms()).unwrap();
@@ -5082,11 +5087,11 @@ mod lifecycle_tests {
             feature_extractor: None,
         };
         let ignore = |_: &TrainingRepository, _: &str, _: &WorkerLimits| -> Result<()> { Ok(()) };
-        let error = schedule_with(repo.clone(), PROJECT.into(), request(0.0, 1.0), &ignore)
+        let error = schedule_with(repo.clone(), PROJECT.into(), request(0.0, 1.0), ignore)
             .unwrap_err()
             .to_string();
         assert!(error.contains("expects images normalized"), "{error}");
-        let matching = schedule_with(repo.clone(), PROJECT.into(), request(0.5, 0.25), &ignore);
+        let matching = schedule_with(repo.clone(), PROJECT.into(), request(0.5, 0.25), ignore);
         assert!(matching.unwrap().is_none());
     }
 
@@ -5297,7 +5302,7 @@ mod lifecycle_tests {
     /// The refusal of `logic` run with `request` in a new run on `device`.
     async fn refusal(logic: impl NodeLogic + 'static, request: Value, device: &Device) -> String {
         let result = run_node(logic, request, device.stores()).await;
-        result.err().expect("the node is refused").to_string()
+        result.expect_err("the node is refused").to_string()
     }
 
     #[tokio::test]

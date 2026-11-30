@@ -319,6 +319,10 @@ pub(crate) async fn create_link_in<C: ConnectionTrait>(
 
 /// What asking for an email invitation came to.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "one per invitation request, never stored"
+)]
 pub(crate) enum EmailInvite {
     /// A new link to send to the address.
     Created(conversation_invite_link::Model),

@@ -2,6 +2,10 @@
 //!
 //! Credentials stay on platform requests. Poll tokens and signed storage transfers use
 //! their own authorization. Dropping a request future or event stream cancels its I/O.
+#![allow(
+    clippy::result_large_err,
+    reason = "Error::Api carries the full server response and callers destructure it (`Error::Api { status, body, .. }`, see BOTS.md); boxing it would break that public contract"
+)]
 
 mod bots;
 mod client;

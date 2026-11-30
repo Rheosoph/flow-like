@@ -1,9 +1,7 @@
 #[cfg(not(feature = "execute"))]
 use flow_like::flow::execution::context::ExecutionContext;
 #[cfg(feature = "execute")]
-use flow_like::flow::execution::{
-    LogLevel, context::ExecutionContext, internal_node::InternalNode, log::LogMessage,
-};
+use flow_like::flow::execution::{LogLevel, context::ExecutionContext};
 use flow_like::flow::{
     node::{Node, NodeLogic},
     pin::PinOptions,
@@ -27,7 +25,8 @@ use super::{WebSocketServerConfig, WebSocketSession};
 use super::{CachedWebSocketConnection, CachedWebSocketSink};
 #[cfg(feature = "execute")]
 use crate::web::message_handler::{
-    IncomingPayload, MessageHandlerContext, create_message_handler_context, trigger_message_handler,
+    IncomingPayload, MessageHandlerContext, create_message_handler_context, trigger_connected_exec,
+    trigger_message_handler,
 };
 
 #[crate::register_node]
@@ -377,24 +376,6 @@ fn normalize_path(path: &str) -> Option<String> {
         Some(path.to_string())
     } else {
         Some(format!("/{path}"))
-    }
-}
-
-#[cfg(feature = "execute")]
-async fn trigger_connected_exec(context: &mut ExecutionContext, pin_name: &str, log_name: &str) {
-    let Ok(pin) = context.get_pin_by_name(pin_name).await else {
-        return;
-    };
-
-    for node in pin.get_connected_nodes() {
-        let mut sub = context.create_sub_context(&node).await;
-        sub.delegated = true;
-        let mut message = LogMessage::new(log_name, LogLevel::Debug, None);
-        let _ = InternalNode::trigger(&mut sub, &mut None, true).await;
-        message.end();
-        sub.log(message);
-        sub.end_trace();
-        context.push_sub_context(&mut sub);
     }
 }
 

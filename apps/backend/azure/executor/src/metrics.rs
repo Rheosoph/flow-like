@@ -1,29 +1,12 @@
-use axum::{
-    body::Body,
-    extract::MatchedPath,
-    http::Request,
-    middleware::Next,
-    response::{IntoResponse, Response},
+use axum::{body::Body, extract::MatchedPath, http::Request, middleware::Next, response::Response};
+use flow_like_telemetry::{
+    missing_otlp_endpoint_reason, resolve_otlp_endpoint, resolve_otlp_export_timeout,
 };
-use metrics_exporter_prometheus::{Matcher, PrometheusBuilder, PrometheusHandle};
 use opentelemetry::trace::TracerProvider as _;
 use opentelemetry_otlp::WithExportConfig;
 use opentelemetry_sdk::trace::SdkTracerProvider;
-use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 use tracing_subscriber::{EnvFilter, layer::SubscriberExt, util::SubscriberInitExt};
-
-static PROMETHEUS_HANDLE: OnceLock<PrometheusHandle> = OnceLock::new();
-
-const OTLP_ENDPOINT_VARS: [&str; 2] = [
-    "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
-    "OTEL_EXPORTER_OTLP_ENDPOINT",
-];
-const OTLP_TIMEOUT_VARS: [&str; 2] = [
-    "OTEL_EXPORTER_OTLP_TRACES_TIMEOUT",
-    "OTEL_EXPORTER_OTLP_TIMEOUT",
-];
-const DEFAULT_OTLP_EXPORT_TIMEOUT: Duration = Duration::from_millis(10_000);
 
 struct EnabledTracing {
     tracer: opentelemetry_sdk::trace::Tracer,
@@ -68,9 +51,8 @@ pub fn init_telemetry() -> Result<(), TelemetryError> {
             timeout.as_millis()
         ),
         None => tracing::info!(
-            "OpenTelemetry tracing disabled (neither {} nor {} is set)",
-            OTLP_ENDPOINT_VARS[0],
-            OTLP_ENDPOINT_VARS[1]
+            "OpenTelemetry tracing disabled ({})",
+            missing_otlp_endpoint_reason()
         ),
     }
 
@@ -114,60 +96,19 @@ fn init_tracing() -> Result<(Option<EnabledTracing>, Option<String>), TelemetryE
     ))
 }
 
-fn resolve_otlp_endpoint() -> Option<(&'static str, String)> {
-    OTLP_ENDPOINT_VARS.into_iter().find_map(|name| {
-        let value = std::env::var(name).ok()?;
-        let value = value.trim();
-        (!value.is_empty()).then(|| (name, value.to_string()))
-    })
-}
-
-/// The OTel specification, and opentelemetry-otlp since 0.28, read these as
-/// milliseconds; 0.27 read them as seconds. Resolved here and passed to the
-/// builder explicitly so the value cannot change meaning under the process.
-fn resolve_otlp_export_timeout() -> (Duration, Option<String>) {
-    for name in OTLP_TIMEOUT_VARS {
-        let Ok(raw) = std::env::var(name) else {
-            continue;
-        };
-        let raw = raw.trim();
-        if raw.is_empty() {
-            continue;
-        }
-        return match raw.parse::<u64>() {
-            Ok(millis) => (Duration::from_millis(millis), None),
-            Err(_) => (
-                DEFAULT_OTLP_EXPORT_TIMEOUT,
-                Some(format!(
-                    "{name}={raw:?} is not a whole number of milliseconds; using {}ms",
-                    DEFAULT_OTLP_EXPORT_TIMEOUT.as_millis()
-                )),
-            ),
-        };
-    }
-    (DEFAULT_OTLP_EXPORT_TIMEOUT, None)
-}
-
 fn init_metrics() {
-    let handle = PrometheusBuilder::new()
-        .set_buckets_for_metric(
-            Matcher::Full("http_request_duration_seconds".to_string()),
+    flow_like_telemetry::init_prometheus(&[
+        (
+            "http_request_duration_seconds",
             &[
                 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0,
             ],
-        )
-        .expect("Prometheus histogram buckets must be valid")
-        .set_buckets_for_metric(
-            Matcher::Full("flow_execution_duration_seconds".to_string()),
+        ),
+        (
+            "flow_execution_duration_seconds",
             &[0.1, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0, 120.0, 300.0],
-        )
-        .expect("Prometheus histogram buckets must be valid")
-        .install_recorder()
-        .expect("Prometheus recorder must initialize once");
-
-    PROMETHEUS_HANDLE
-        .set(handle)
-        .expect("Prometheus recorder must initialize once");
+        ),
+    ]);
     metrics::describe_counter!("http_requests_total", "Total number of HTTP requests");
     metrics::describe_histogram!(
         "http_request_duration_seconds",
@@ -181,11 +122,8 @@ fn init_metrics() {
     metrics::describe_gauge!("executor_active_jobs", "Number of currently executing jobs");
 }
 
-pub async fn handler() -> impl IntoResponse {
-    PROMETHEUS_HANDLE
-        .get()
-        .expect("Prometheus recorder must be initialized")
-        .render()
+pub async fn handler() -> String {
+    flow_like_telemetry::render_metrics()
 }
 
 /// Same names as the docker-compose runtime so its dashboards and alert rules

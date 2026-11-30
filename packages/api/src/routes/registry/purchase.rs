@@ -17,6 +17,10 @@ use serde_json::json;
 use utoipa::ToSchema;
 
 #[derive(Debug, Clone, Deserialize, ToSchema)]
+#[allow(
+    dead_code,
+    reason = "accepted from older clients and kept in the OpenAPI schema; return URLs are built server-side"
+)]
 pub struct WasmPurchaseParams {
     #[serde(alias = "successUrl")]
     pub success_url: Option<String>,

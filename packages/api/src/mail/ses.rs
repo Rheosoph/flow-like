@@ -18,7 +18,7 @@ pub struct SesMailClient {
 
 impl SesMailClient {
     pub async fn new(config: &MailConfig) -> Result<Self> {
-        let aws_config = aws_config::load_from_env().await;
+        let aws_config = aws_config::load_defaults(aws_config::BehaviorVersion::latest()).await;
         let client = aws_sdk_sesv2::Client::new(&aws_config);
 
         Ok(Self {

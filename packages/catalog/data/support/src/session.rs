@@ -76,8 +76,11 @@ pub struct CachedDataFusionSession {
     pub ctx: Arc<SessionContext>,
     lance_tables: Arc<Mutex<HashMap<String, LanceTableRegistration>>>,
     pending_mounts: Arc<Mutex<Vec<Arc<dyn DeferredMount>>>>,
-    applied_mounts: Arc<Mutex<Vec<(Option<String>, String)>>>,
+    applied_mounts: Arc<Mutex<Vec<AppliedMount>>>,
 }
+
+#[cfg(feature = "execute")]
+type AppliedMount = (Option<String>, String);
 
 #[cfg(feature = "execute")]
 #[derive(Clone)]

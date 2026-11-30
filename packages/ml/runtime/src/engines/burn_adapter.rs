@@ -1461,9 +1461,10 @@ mod tests {
             width: 8,
             height: 8,
         };
-        let error = validate_burn_pretrained_preprocessing(&imagenet, &[resize.clone()])
-            .unwrap_err()
-            .to_string();
+        let error =
+            validate_burn_pretrained_preprocessing(&imagenet, std::slice::from_ref(&resize))
+                .unwrap_err()
+                .to_string();
         assert!(error.contains("expects images normalized"), "{error}");
         assert!(
             validate_burn_pretrained_preprocessing(

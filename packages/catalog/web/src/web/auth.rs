@@ -494,7 +494,7 @@ fn decode_hex_signature(signature: &str) -> Option<Vec<u8>> {
         return None;
     }
     let mut bytes = Vec::with_capacity(signature.len() / 2);
-    for pair in signature.as_bytes().chunks_exact(2) {
+    for pair in signature.as_bytes().as_chunks::<2>().0 {
         let high = hex_value(pair[0])?;
         let low = hex_value(pair[1])?;
         bytes.push((high << 4) | low);

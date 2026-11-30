@@ -543,7 +543,7 @@ impl StateStore {
                 let cohort = serde_json::to_string(&current.replicas.iter().filter(|replica| replica.slot < current.desired_replicas).map(|replica| (replica.slot,replica.process_id)).collect::<Vec<_>>())?;
                 if rollout.cohort.as_ref() != Some(&cohort) || rollout.stable_since.is_none() || rollout.stable_since.is_some_and(|since| now < since) {
                     store.connection.execute("UPDATE placement_rollouts SET stable_since=?2,cohort=?3,updated_at=?2 WHERE rollout_id=?1", params![rollout.rollout_id,now,cohort])?;
-                } else if now.saturating_sub(rollout.stable_since.unwrap()) >= i64::from(rollout.stabilization_seconds) {
+                } else if let Some(since) = rollout.stable_since && now.saturating_sub(since) >= i64::from(rollout.stabilization_seconds) {
                     store.finish_rollout(&rollout.rollout_id, if rollout.state == "rolling_back" { "rolled_back" } else { "healthy" }, None, now)?;
                 }
             }

@@ -18,14 +18,9 @@ azure_identity = "0.32.0"
 sea-orm.workspace = true
 serde = { workspace = true, features = ["derive"] }
 tracing.workspace = true
-tracing-subscriber = { workspace = true, features = ["env-filter"] }
 tower-http.workspace = true
 metrics.workspace = true
-metrics-exporter-prometheus.workspace = true
-opentelemetry.workspace = true
-opentelemetry_sdk.workspace = true
-opentelemetry-otlp.workspace = true
-tracing-opentelemetry.workspace = true
+flow-like-telemetry.workspace = true
 tokio = { workspace = true, features = ["full"] }
 url = "2.5"
 uuid.workspace = true

@@ -255,14 +255,14 @@ async fn poll_data_preparation(
     version: (u64, u64),
     cancel: &CancellationToken,
 ) -> Result<Option<PathBuf>> {
-    if let Some(job) = jobs.get(&config.id) {
-        if job.version != version {
-            job.cancel.cancel();
-            if job.task.as_ref().is_some_and(|task| !task.is_finished()) {
-                return Ok(None);
-            }
-            jobs.remove(&config.id);
+    if let Some(job) = jobs.get(&config.id)
+        && job.version != version
+    {
+        job.cancel.cancel();
+        if job.task.as_ref().is_some_and(|task| !task.is_finished()) {
+            return Ok(None);
         }
+        jobs.remove(&config.id);
     }
     if !jobs.contains_key(&config.id)
         && jobs
@@ -702,10 +702,10 @@ impl Reconciler<'_> {
     }
 
     async fn reconcile_placement(&mut self, record: &PlacementRecord) {
-        if record.desired_state != DesiredState::Running {
-            if let Some(job) = self.data_preparations.get(&record.id) {
-                job.cancel.cancel();
-            }
+        if record.desired_state != DesiredState::Running
+            && let Some(job) = self.data_preparations.get(&record.id)
+        {
+            job.cancel.cancel();
         }
         let parsed =
             serde_json::from_value::<PlacementConfig>(record.config.clone()).and_then(|c| {
@@ -1329,6 +1329,7 @@ async fn reap_children_until(
 }
 
 #[cfg(unix)]
+#[allow(clippy::too_many_arguments)]
 fn spawn_child(
     program: &Path,
     state_dir: &Path,

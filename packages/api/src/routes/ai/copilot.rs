@@ -2055,8 +2055,10 @@ mod tests {
 
     #[test]
     fn ontology_query_prompt_budget_has_room_for_the_bounded_schema() {
-        assert!(MAX_ONTOLOGY_QUERY_PROMPT_CHARS >= 60_000);
-        assert!(MAX_ONTOLOGY_QUERY_PROMPT_CHARS > MAX_PROMPT_CHARS);
+        const {
+            assert!(MAX_ONTOLOGY_QUERY_PROMPT_CHARS >= 60_000);
+            assert!(MAX_ONTOLOGY_QUERY_PROMPT_CHARS > MAX_PROMPT_CHARS);
+        };
         assert_eq!(
             user_prompt_char_limit(&CopilotScope::DataStudio, true),
             MAX_ONTOLOGY_QUERY_PROMPT_CHARS

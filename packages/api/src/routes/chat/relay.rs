@@ -1184,7 +1184,7 @@ pub(super) async fn handle_non_streaming(
         Err(e) => {
             tracing::error!(error=%e, "Upstream request failed");
             let _ = settle_hosted_usage_invocation(
-                &state,
+                state,
                 invocation_id,
                 UsageInvocationSettlement {
                     status: crate::usage_accounting::STATUS_UNKNOWN_USAGE,
@@ -1202,7 +1202,7 @@ pub(super) async fn handle_non_streaming(
     let status = resp.status();
     let headers = resp.headers().clone();
     let body_result: Result<Bytes, ApiError> = async {
-        if systemone_payload.is_some() {
+        if let Some(systemone_payload) = systemone_payload {
             let mut response = resp;
             let mut bytes = Vec::new();
             while let Some(chunk) = response
@@ -1217,11 +1217,7 @@ pub(super) async fn handle_non_streaming(
             }
             let bytes = Bytes::from(bytes);
             if status.is_success() {
-                return super::systemone::normalize_response(
-                    &bytes,
-                    systemone_payload.unwrap(),
-                    provider,
-                );
+                return super::systemone::normalize_response(&bytes, systemone_payload, provider);
             }
             Ok(bytes)
         } else {

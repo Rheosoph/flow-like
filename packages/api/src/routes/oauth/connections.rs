@@ -413,15 +413,15 @@ impl<'a> Connections<'a> {
             let mut connection_token = connection.token;
             connection_token.response.refresh_token = token.response.refresh_token.take();
             // Bound the cache even when a workflow visits many resource audiences.
-            if connection_token.scoped.len() >= 32 && !connection_token.scoped.contains_key(scope) {
-                if let Some(oldest) = connection_token
+            if connection_token.scoped.len() >= 32
+                && !connection_token.scoped.contains_key(scope)
+                && let Some(oldest) = connection_token
                     .scoped
                     .iter()
                     .min_by_key(|(_, value)| value.expires_at.unwrap_or(i64::MAX))
                     .map(|(key, _)| key.clone())
-                {
-                    connection_token.scoped.remove(&oldest);
-                }
+            {
+                connection_token.scoped.remove(&oldest);
             }
             connection_token.scoped.insert(
                 scope.to_owned(),

@@ -28,10 +28,6 @@ pub struct PublishedSegment {
 
 /// Where a bot's host writes the summaries of its conversation, as the bot.
 #[async_trait]
-#[allow(
-    clippy::double_must_use,
-    reason = "async_trait marks the boxed future it already returns as must_use"
-)]
 pub trait SegmentSink: Send + Sync {
     /// Client ids the bot has written already.
     async fn published(&self) -> Result<HashSet<String>>;

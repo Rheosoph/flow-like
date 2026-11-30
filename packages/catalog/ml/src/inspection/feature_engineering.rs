@@ -373,7 +373,7 @@ pub(crate) fn prepare_feature_rows_within(
         }
     }
     prepared.preprocessing = TablePreprocessing::Engineered {
-        pipeline: fitted,
+        pipeline: Box::new(fitted),
         preprocessing: Box::new(prepared.preprocessing),
         projection,
         plan: Some(Box::new(plan.clone())),

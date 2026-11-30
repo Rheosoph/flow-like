@@ -35,7 +35,7 @@ use flow_like::flow::{
     board::Board,
     event::{Event, EventVariant, EventVariantMode},
     node::Node,
-    pin::{Pin, PinType, ValueType},
+    pin::{Pin, PinType},
     variable::VariableType,
 };
 use futures::StreamExt;
@@ -64,6 +64,10 @@ use crate::{
     },
     middleware::{deadline::DeadlineClass, jwt::AppUser},
     permission::role_permission::RolePermissions,
+    routes::inbound::{
+        normalize_rest_file_mount_path, pin_schema, resolve_mcp_text_ref, resolved_mcp_description,
+        sanitize_identifier, unique_tool_argument_name,
+    },
     state::AppState,
 };
 
@@ -2262,15 +2266,6 @@ fn rest_file_route_prefix(path: &str) -> Option<String> {
     })
 }
 
-fn normalize_rest_file_mount_path(path: String) -> String {
-    let trimmed = path.trim_end_matches('/');
-    if trimmed.is_empty() {
-        "/".to_string()
-    } else {
-        trimmed.to_string()
-    }
-}
-
 fn rest_file_mount_path(path: &str) -> String {
     normalize_rest_file_mount_path(
         rest_file_route_prefix(path).unwrap_or_else(|| normalize_route_path(path)),
@@ -2393,7 +2388,7 @@ fn mcp_tool_metadata(
     } else {
         node.friendly_name.as_str()
     };
-    let name = sanitize_mcp_identifier(name_source);
+    let name = sanitize_identifier(name_source);
     let description = resolved_mcp_description(&node.description, board_refs);
     let mut properties = serde_json::Map::new();
     let mut required = Vec::new();
@@ -2405,7 +2400,7 @@ fn mcp_tool_metadata(
         if pin.name == "_client" || pin.name == "payload" {
             continue;
         }
-        let argument_name = unique_mcp_tool_argument_name(pin, &used_argument_names);
+        let argument_name = unique_tool_argument_name(pin, &used_argument_names);
         used_argument_names.insert(argument_name.clone());
         let mut schema = pin_schema(
             &pin.data_type,
@@ -2456,101 +2451,6 @@ fn object_schema_with_required(
         schema["required"] = json!(required);
     }
     schema
-}
-
-fn sanitize_mcp_identifier(input: &str) -> String {
-    let mut output = String::with_capacity(input.len());
-    for ch in input.chars() {
-        if ch.is_ascii_alphanumeric() || ch == '_' || ch == '-' {
-            output.push(ch.to_ascii_lowercase());
-        } else if ch.is_whitespace() {
-            output.push('_');
-        }
-    }
-    let output = output.trim_matches('_').to_string();
-    if output.is_empty() {
-        "function".to_string()
-    } else {
-        output
-    }
-}
-
-fn resolve_mcp_text_ref(value: &str, board_refs: &HashMap<String, String>) -> String {
-    let trimmed = value.trim();
-    if trimmed == "16248035215404677707" {
-        return String::new();
-    }
-    board_refs
-        .get(trimmed)
-        .cloned()
-        .unwrap_or_else(|| trimmed.to_string())
-}
-
-fn resolved_mcp_description(value: &str, board_refs: &HashMap<String, String>) -> Option<String> {
-    let resolved = resolve_mcp_text_ref(value, board_refs);
-    let trimmed = resolved.trim();
-    if trimmed.is_empty() || trimmed.chars().all(|ch| ch.is_ascii_digit()) {
-        None
-    } else {
-        Some(trimmed.to_string())
-    }
-}
-
-fn unique_mcp_tool_argument_name(pin: &Pin, used: &std::collections::HashSet<String>) -> String {
-    let friendly = sanitize_mcp_identifier(pin.friendly_name.trim());
-    let raw = sanitize_mcp_identifier(pin.name.trim());
-    for candidate in [&friendly, &raw] {
-        if !candidate.is_empty() && !used.contains(candidate) {
-            return candidate.clone();
-        }
-    }
-    let base = if !friendly.is_empty() {
-        friendly
-    } else if !raw.is_empty() {
-        raw
-    } else {
-        "arg".to_string()
-    };
-    let mut candidate = base.clone();
-    let mut suffix = 2u32;
-    while used.contains(&candidate) {
-        candidate = format!("{}_{}", base, suffix);
-        suffix += 1;
-    }
-    candidate
-}
-
-fn pin_schema(
-    data_type: &VariableType,
-    value_type: &ValueType,
-    schema: Option<&str>,
-    description: &str,
-) -> Value {
-    let mut base = match data_type {
-        VariableType::String | VariableType::PathBuf | VariableType::Date => {
-            json!({"type": "string"})
-        }
-        VariableType::Integer | VariableType::Byte => json!({"type": "integer"}),
-        VariableType::Float => json!({"type": "number"}),
-        VariableType::Boolean => json!({"type": "boolean"}),
-        VariableType::Geometry => flow_like::flow::variable::geometry_kind_from_schema(schema)
-            .map(flow_like_types::geometry::geometry_json_schema)
-            .unwrap_or_else(|_| json!(false)),
-        VariableType::Struct | VariableType::Generic => schema
-            .and_then(|schema| serde_json::from_str::<Value>(schema).ok())
-            .unwrap_or_else(|| json!({"type": "object"})),
-        VariableType::Execution => json!({"type": "null"}),
-    };
-    if let Some(obj) = base.as_object_mut()
-        && !description.is_empty()
-    {
-        obj.insert("description".to_string(), json!(description));
-    }
-    match value_type {
-        ValueType::Array | ValueType::HashSet => json!({"type": "array", "items": base}),
-        ValueType::HashMap => json!({"type": "object", "additionalProperties": base}),
-        ValueType::Normal => base,
-    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2937,9 +2837,9 @@ fn rest_route_request_body_schema(board: Option<&Board>, function_refs: &[&str])
 fn rest_pin_property_name(pin: &Pin) -> String {
     let friendly = pin.friendly_name.trim();
     if friendly.is_empty() {
-        sanitize_mcp_identifier(&pin.name)
+        sanitize_identifier(&pin.name)
     } else {
-        sanitize_mcp_identifier(friendly)
+        sanitize_identifier(friendly)
     }
 }
 

@@ -292,7 +292,7 @@ fn dangling_pin_refs(board: &Board) -> Vec<String> {
 /// silently does nothing. That reads as a clean no-op to R3, which is why it needs its own check.
 fn duplicate_declarations(ast: &flow_like_ast::BoardAst) -> Vec<String> {
     let mut duplicates = Vec::new();
-    let mut note = |kind: &str, scope: &str, names: Vec<String>, out: &mut Vec<String>| {
+    let note = |kind: &str, scope: &str, names: Vec<String>, out: &mut Vec<String>| {
         let mut seen = BTreeSet::new();
         for name in names {
             if !seen.insert(name.clone()) {

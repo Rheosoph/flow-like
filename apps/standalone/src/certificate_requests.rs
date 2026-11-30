@@ -97,6 +97,7 @@ pub(crate) fn check_revision(store: &StateStore, id: &str, expected_revision: u6
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn create(
     store: &StateStore,
     root: &Path,
@@ -123,6 +124,7 @@ pub(crate) fn create(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn create_with_purpose(
     store: &StateStore,
     root: &Path,
@@ -391,7 +393,7 @@ mod tests {
         let id = uuid::Uuid::new_v4().to_string();
         let request = request(&store, &root, &id, 0, now)?;
         assert_eq!(request.dns_names, ["api.example.test"]);
-        assert_eq!(list(&store)?, [request.clone()]);
+        assert_eq!(list(&store)?, std::slice::from_ref(&request));
         let public_json = serde_json::to_string(&request)?;
         assert!(!public_json.contains("PRIVATE KEY"));
         let saved: String = store.connection.query_row(
@@ -408,7 +410,7 @@ mod tests {
         store.connection.execute_batch("ROLLBACK")?;
         certificates::collect_unused(&root)?;
         assert!(certificates::metadata(&store, &id).is_err());
-        assert_eq!(list(&store)?, [request.clone()]);
+        assert_eq!(list(&store)?, std::slice::from_ref(&request));
         store.connection.execute_batch("BEGIN IMMEDIATE")?;
         let installed = install(&store, &root, &request.request_id, &chain, now)?;
         store.connection.execute_batch("COMMIT")?;

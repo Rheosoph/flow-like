@@ -432,6 +432,7 @@ async fn token(
     })
 }
 
+#[allow(clippy::result_large_err, reason = "test support")]
 fn device_session(
     hub: &mut Hub,
     id: &str,
@@ -441,6 +442,7 @@ fn device_session(
     device_request(hub, id, headers, "POST", path)
 }
 
+#[allow(clippy::result_large_err, reason = "test support")]
 fn device_request(
     hub: &mut Hub,
     id: &str,

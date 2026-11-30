@@ -409,7 +409,10 @@ mod tests {
         assert!(!Arc::ptr_eq(&first, &other));
 
         let _opening = first.lock().await;
-        assert!(second.try_lock().is_err(), "a second open waits for the first");
+        assert!(
+            second.try_lock().is_err(),
+            "a second open waits for the first"
+        );
         assert!(other.try_lock().is_ok(), "other tables open independently");
     }
 }

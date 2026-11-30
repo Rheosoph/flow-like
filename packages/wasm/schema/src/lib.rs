@@ -17,3 +17,12 @@ pub mod widget_sources;
 
 #[cfg(feature = "bundle")]
 pub mod widget_bundle;
+
+/// sha256 of raw bytes as lowercase hex
+pub fn sha256_hex(data: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(data)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}

@@ -19,7 +19,7 @@ use utoipa::ToSchema;
 const MAX_SUFFIX: u32 = 9_999;
 
 fn lowered_handle() -> SimpleExpr {
-    Expr::expr(Func::lower(Expr::col(user::Column::PreferredUsername))).into()
+    Expr::expr(Func::lower(Expr::col(user::Column::PreferredUsername)))
 }
 
 pub(crate) fn is_unique_violation(err: &DbErr) -> bool {
@@ -229,9 +229,9 @@ mod tests {
     use super::*;
     use sea_orm::{Database, DatabaseConnection};
 
-    async fn database(
-        rows: &[(&str, Option<&str>, Option<&str>, Option<&str>)],
-    ) -> DatabaseConnection {
+    type UserRow<'a> = (&'a str, Option<&'a str>, Option<&'a str>, Option<&'a str>);
+
+    async fn database(rows: &[UserRow<'_>]) -> DatabaseConnection {
         let db = Database::connect("sqlite::memory:").await.unwrap();
         db.execute_unprepared("ATTACH DATABASE ':memory:' AS public")
             .await

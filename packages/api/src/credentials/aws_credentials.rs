@@ -1,6 +1,6 @@
 use super::RuntimeCredentialsTrait;
 #[cfg(feature = "aws")]
-use crate::credentials::CredentialsAccess;
+use crate::credentials::{CredentialsAccess, scoped_content_path_prefixes};
 use crate::state::{AppState, State};
 #[cfg(feature = "aws")]
 use aws_sdk_sts::operation::RequestId;
@@ -715,46 +715,6 @@ mod device_policy_tests {
         assert!(!read.contains("s3:PutObject"));
         assert!(!read.contains("s3:DeleteObject"));
     }
-}
-
-#[cfg(feature = "aws")]
-fn scoped_content_path_prefixes(
-    apps_prefix: &str,
-    user_prefix: &str,
-    mode: &CredentialsAccess,
-) -> (Option<String>, Option<String>) {
-    let app = matches!(
-        mode,
-        CredentialsAccess::EditApp
-            | CredentialsAccess::ReadApp
-            | CredentialsAccess::ReadAppContent
-            | CredentialsAccess::EditAppContent
-            | CredentialsAccess::ReadAppFiles
-            | CredentialsAccess::EditAppFiles
-            | CredentialsAccess::ReadAppDb
-            | CredentialsAccess::EditAppDb
-            | CredentialsAccess::InvokeRead
-            | CredentialsAccess::InvokeWrite
-            | CredentialsAccess::ServerExecute
-            | CredentialsAccess::DeviceExecute { .. }
-            | CredentialsAccess::ShadowExecute
-    )
-    .then(|| apps_prefix.to_string());
-
-    let user = matches!(
-        mode,
-        CredentialsAccess::EditUser
-            | CredentialsAccess::ReadUser
-            | CredentialsAccess::InvokeNone
-            | CredentialsAccess::InvokeRead
-            | CredentialsAccess::InvokeWrite
-            | CredentialsAccess::ServerExecute
-            | CredentialsAccess::DeviceExecute { .. }
-            | CredentialsAccess::ShadowExecute
-    )
-    .then(|| user_prefix.to_string());
-
-    (app, user)
 }
 
 /// STS caps a session policy at 2048 characters of plaintext.

@@ -843,11 +843,11 @@ impl LanceDBVectorStore {
         let compact = fragments_need_compaction(fragments);
         let mut index = false;
         for config in table.list_indices().await? {
-            if let Some(stats) = table.index_stats(&config.name).await? {
-                if index_needs_update(stats.num_indexed_rows, stats.num_unindexed_rows) {
-                    index = true;
-                    break;
-                }
+            if let Some(stats) = table.index_stats(&config.name).await?
+                && index_needs_update(stats.num_indexed_rows, stats.num_unindexed_rows)
+            {
+                index = true;
+                break;
             }
         }
         Ok(MaintenanceNeeds { compact, index })

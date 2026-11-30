@@ -10,8 +10,8 @@ fn location_timeout(options: &Value) -> Result<std::time::Duration, String> {
         return Err("invalid_input: Invalid location options".into());
     }
     for (key, minimum, maximum) in [("maximumAgeMs", 0, 300_000), ("timeoutMs", 100, 120_000)] {
-        if let Some(value) = options.get(key) {
-            if !value
+        if let Some(value) = options.get(key)
+            && !value
                 .as_u64()
                 .is_some_and(|number| (minimum..=maximum).contains(&number))
             {
@@ -19,7 +19,6 @@ fn location_timeout(options: &Value) -> Result<std::time::Duration, String> {
                     "invalid_input: {key} is outside the supported range"
                 ));
             }
-        }
     }
     let mut timeout = options
         .get("timeoutMs")

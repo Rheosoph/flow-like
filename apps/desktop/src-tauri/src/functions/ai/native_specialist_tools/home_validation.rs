@@ -419,9 +419,9 @@ fn field(value: &Value, contract: &Value, path: &str, issues: &mut Vec<Value>) {
                 );
             }
             if kind == "object_list" && contract["item"].is_object() {
-                if let Some(key) = contract["item"]["unique_by"].as_str() {
-                    if let Some(id) = item.get(key).filter(|v| **v != json!("")) {
-                        if !seen.insert(id.to_string()) {
+                if let Some(key) = contract["item"]["unique_by"].as_str()
+                    && let Some(id) = item.get(key).filter(|v| **v != json!(""))
+                        && !seen.insert(id.to_string()) {
                             push(
                                 issues,
                                 "home_widget_config_item_id_duplicate",
@@ -429,8 +429,6 @@ fn field(value: &Value, contract: &Value, path: &str, issues: &mut Vec<Value>) {
                                 "Item identity values must be unique.",
                             );
                         }
-                    }
-                }
                 object(item, &contract["item"], &item_path, issues);
             }
         }
@@ -455,11 +453,10 @@ fn object(config: &Value, contract: &Value, path: &str, issues: &mut Vec<Value>)
         }
     }
     for (key, contract_field) in contract["fields"].as_object().into_iter().flatten() {
-        if let Some(value) = config.get(key) {
-            if condition_matches(&contract_field["when"], config, &contract["fields"]) {
+        if let Some(value) = config.get(key)
+            && condition_matches(&contract_field["when"], config, &contract["fields"]) {
                 field(value, contract_field, &format!("{path}.{key}"), issues);
             }
-        }
     }
     requirements(config, contract, path, issues);
 }
@@ -885,12 +882,10 @@ pub(super) fn validate(raw: &Value, current: &Value) -> Value {
                     "home_widget_config_list_option_invalid",
                 ]
                 .contains(&entry["code"].as_str().unwrap_or(""))
-                {
-                    if let Some(relative) = entry["path"]
+                    && let Some(relative) = entry["path"]
                         .as_str()
                         .and_then(|p| p.strip_prefix(&format!("{path}.")))
-                    {
-                        if at_path(widget, relative).is_some()
+                        && at_path(widget, relative).is_some()
                             && at_path(widget, relative) == at_path(previous, relative)
                         {
                             entry["severity"] = json!("warning");
@@ -899,8 +894,6 @@ pub(super) fn validate(raw: &Value, current: &Value) -> Value {
                                 "This unsupported value is unchanged. Preserve it exactly or choose an advertised value."
                             );
                         }
-                    }
-                }
             }
             for field in ["className", "css"] {
                 if previous["appearance"][field]
@@ -1010,7 +1003,9 @@ fn surface_selector(selector: &str) -> bool {
     let (pseudo, combinator) = selector_flags(selector);
     root_selector(selector) && !pseudo && combinator.is_none()
 }
-fn css_problems(css: &str) -> Result<(Vec<String>, Vec<String>, Vec<String>), String> {
+type CssProblems = (Vec<String>, Vec<String>, Vec<String>);
+
+fn css_problems(css: &str) -> Result<CssProblems, String> {
     let mut out = Vec::new();
     let mut tailwind = Vec::new();
     let mut wrapped = Vec::new();
@@ -1106,8 +1101,8 @@ fn css_problems(css: &str) -> Result<(Vec<String>, Vec<String>, Vec<String>), St
         }
         let segment = text.trim().to_owned();
         text.clear();
-        if segment.starts_with('@') {
-            let name = segment[1..]
+        if let Some(at_rule) = segment.strip_prefix('@') {
+            let name = at_rule
                 .split(|c: char| !c.is_ascii_alphabetic() && c != '-')
                 .next()
                 .unwrap_or("")

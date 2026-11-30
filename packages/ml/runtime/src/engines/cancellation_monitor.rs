@@ -51,12 +51,11 @@ impl BurnCancellationMonitor {
     /// Join before reading the reason so a deadline or lost lease remains distinguishable.
     pub(crate) fn finish(mut self) -> Option<Error> {
         self.shutdown();
-        let reason = self
-            .reason
+
+        self.reason
             .lock()
             .unwrap_or_else(|error| error.into_inner())
-            .take();
-        reason
+            .take()
     }
 
     fn shutdown(&mut self) {

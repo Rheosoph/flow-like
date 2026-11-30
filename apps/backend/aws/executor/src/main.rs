@@ -108,8 +108,10 @@ mod tests {
     use lambda_http::{Body, aws_lambda_events::apigw::ApiGatewayV2httpRequestContext};
 
     fn request_with_api_id(path: &str, api_id: &str) -> Request {
-        let mut context = ApiGatewayV2httpRequestContext::default();
-        context.apiid = Some(api_id.to_string());
+        let context = ApiGatewayV2httpRequestContext {
+            apiid: Some(api_id.to_string()),
+            ..Default::default()
+        };
 
         let mut request = Request::new(Body::Empty);
         *request.uri_mut() = path.parse().unwrap();

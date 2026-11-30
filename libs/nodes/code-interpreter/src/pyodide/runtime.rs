@@ -308,7 +308,7 @@ pub async fn workspace_file_server(
             Err(_) => continue,
         };
 
-        let mut entries = tokio::fs::ReadDir::from(dir);
+        let mut entries = dir;
         loop {
             let entry = match entries.next_entry().await {
                 Ok(Some(e)) => e,
@@ -554,10 +554,10 @@ impl PyodideRuntime {
     // ── Module loading ────────────────────────────────────────────────────
 
     fn probe_wasm_path(&self) -> Option<PathBuf> {
-        if let Some(p) = &self.config.wasm_binary_path {
-            if p.exists() {
-                return Some(p.clone());
-            }
+        if let Some(p) = &self.config.wasm_binary_path
+            && p.exists()
+        {
+            return Some(p.clone());
         }
         let candidates: &[Option<PathBuf>] = &[
             dirs_next::data_local_dir().map(|d| d.join("flow-like").join("python.wasm")),
@@ -938,6 +938,42 @@ impl PyodideRuntime {
     }
 }
 
+// ─── Helpers ──────────────────────────────────────────────────────────────────
+
+/// Canonical object key for `relative` under the workspace `prefix`. Both may
+/// be raw names or keys that came out of a list response.
+fn workspace_object_path(prefix: &str, relative: &str) -> ObjPath {
+    join_object_path(&normalize_object_path(prefix), relative)
+}
+
+/// List all object paths under `prefix` and return them as relative strings.
+/// The entries are canonical (percent-encoded) keys, which `Workspace.get()`
+/// sends back verbatim. Returns an empty list on error (workspace simply
+/// appears empty to Python).
+pub async fn list_workspace_files(store: &Arc<dyn ObjectStore>, prefix: &str) -> Vec<String> {
+    let obj_prefix = normalize_object_path(prefix);
+    let mut stream = store.list(Some(&obj_prefix));
+    let mut manifest = Vec::new();
+
+    while let Some(result) = stream.next().await {
+        match result {
+            Ok(meta) => {
+                let full = meta.location.as_ref();
+                let relative = full
+                    .strip_prefix(obj_prefix.as_ref())
+                    .unwrap_or(full)
+                    .trim_start_matches('/');
+                if !relative.is_empty() {
+                    manifest.push(relative.to_string());
+                }
+            }
+            Err(e) => warn!("workspace list error: {}", e),
+        }
+    }
+
+    manifest
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1141,40 +1177,4 @@ mod tests {
             "Python WASM inherited variables from the credential-bearing host process (errno, count, bytes)"
         );
     }
-}
-
-// ─── Helpers ──────────────────────────────────────────────────────────────────
-
-/// Canonical object key for `relative` under the workspace `prefix`. Both may
-/// be raw names or keys that came out of a list response.
-fn workspace_object_path(prefix: &str, relative: &str) -> ObjPath {
-    join_object_path(&normalize_object_path(prefix), relative)
-}
-
-/// List all object paths under `prefix` and return them as relative strings.
-/// The entries are canonical (percent-encoded) keys, which `Workspace.get()`
-/// sends back verbatim. Returns an empty list on error (workspace simply
-/// appears empty to Python).
-pub async fn list_workspace_files(store: &Arc<dyn ObjectStore>, prefix: &str) -> Vec<String> {
-    let obj_prefix = normalize_object_path(prefix);
-    let mut stream = store.list(Some(&obj_prefix));
-    let mut manifest = Vec::new();
-
-    while let Some(result) = stream.next().await {
-        match result {
-            Ok(meta) => {
-                let full = meta.location.as_ref();
-                let relative = full
-                    .strip_prefix(obj_prefix.as_ref())
-                    .unwrap_or(full)
-                    .trim_start_matches('/');
-                if !relative.is_empty() {
-                    manifest.push(relative.to_string());
-                }
-            }
-            Err(e) => warn!("workspace list error: {}", e),
-        }
-    }
-
-    manifest
 }

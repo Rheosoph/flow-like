@@ -115,61 +115,6 @@ pub fn remaining_refund(
         })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn fee_rounding_and_limits_are_checked() {
-        assert_eq!(fee(11900, 1000).unwrap(), 1190);
-        assert_eq!(fee(10000, 1000).unwrap(), 1000);
-        assert_eq!(fee(51, 100).unwrap(), 1);
-        assert!(fee(1, 100).is_err());
-        assert!(fee(i64::MAX, 1000).is_err());
-        assert!(fee(100, 10000).is_err());
-    }
-
-    #[test]
-    fn deadline_uses_claimed_runtime_without_bookkeeping_grace() {
-        assert_eq!(
-            request_deadline(1_000_000, 900, 1_420_000, 2000).unwrap(),
-            1_270_000
-        );
-        assert!(request_deadline(1_300_000, 900, 1_420_000, 2000).is_err());
-        assert_eq!(
-            request_deadline(1_000_000, 900, 1_420_000, 1100).unwrap(),
-            1_100_000
-        );
-    }
-
-    #[test]
-    fn later_success_cannot_replace_accepted_payment() {
-        assert_eq!(
-            classify_paid(Some("first"), "second", false, false),
-            PaidDisposition::Duplicate
-        );
-        assert_eq!(
-            classify_paid(Some("first"), "first", true, true),
-            PaidDisposition::Accept
-        );
-        assert_eq!(
-            classify_paid(None, "first", true, false),
-            PaidDisposition::Orphan
-        );
-        assert_eq!(
-            classify_paid(None, "first", false, true),
-            PaidDisposition::Orphan
-        );
-    }
-
-    #[test]
-    fn pending_refunds_reserve_the_remaining_charge() {
-        assert!(remaining_refund(100, 30, 50, 21).is_err());
-        assert_eq!(remaining_refund(100, 30, 50, 20).unwrap(), 20);
-        assert!(remaining_refund(100, 100, 0, 1).is_err());
-    }
-}
-
 /// A package price is free, or within the marketplace range. Private packages
 /// may carry a price ahead of publication; packages whose maintainers grant
 /// access by request are never sold.
@@ -224,4 +169,59 @@ pub fn listing_price(
         ));
     }
     validate_amount(amount, "eur", minimum, maximum)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fee_rounding_and_limits_are_checked() {
+        assert_eq!(fee(11900, 1000).unwrap(), 1190);
+        assert_eq!(fee(10000, 1000).unwrap(), 1000);
+        assert_eq!(fee(51, 100).unwrap(), 1);
+        assert!(fee(1, 100).is_err());
+        assert!(fee(i64::MAX, 1000).is_err());
+        assert!(fee(100, 10000).is_err());
+    }
+
+    #[test]
+    fn deadline_uses_claimed_runtime_without_bookkeeping_grace() {
+        assert_eq!(
+            request_deadline(1_000_000, 900, 1_420_000, 2000).unwrap(),
+            1_270_000
+        );
+        assert!(request_deadline(1_300_000, 900, 1_420_000, 2000).is_err());
+        assert_eq!(
+            request_deadline(1_000_000, 900, 1_420_000, 1100).unwrap(),
+            1_100_000
+        );
+    }
+
+    #[test]
+    fn later_success_cannot_replace_accepted_payment() {
+        assert_eq!(
+            classify_paid(Some("first"), "second", false, false),
+            PaidDisposition::Duplicate
+        );
+        assert_eq!(
+            classify_paid(Some("first"), "first", true, true),
+            PaidDisposition::Accept
+        );
+        assert_eq!(
+            classify_paid(None, "first", true, false),
+            PaidDisposition::Orphan
+        );
+        assert_eq!(
+            classify_paid(None, "first", false, true),
+            PaidDisposition::Orphan
+        );
+    }
+
+    #[test]
+    fn pending_refunds_reserve_the_remaining_charge() {
+        assert!(remaining_refund(100, 30, 50, 21).is_err());
+        assert_eq!(remaining_refund(100, 30, 50, 20).unwrap(), 20);
+        assert!(remaining_refund(100, 100, 0, 1).is_err());
+    }
 }

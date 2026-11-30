@@ -140,6 +140,10 @@ pub struct PlaygroundFrame {
 
 /// Device to viewer.
 #[derive(Clone, Debug, PartialEq)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "public wire type matched in bot-machine and the desktop app; events are transient"
+)]
 pub enum PlaygroundEvent {
     State(PlaygroundState),
     Frame(PlaygroundFrame),

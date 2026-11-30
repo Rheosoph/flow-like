@@ -392,12 +392,12 @@ fn validate_prompt(prompt: &SamPrompt) -> Result<()> {
     if prompt.points.iter().any(|point| !valid(point.x, point.y)) {
         return Err(anyhow!("SAM point lies outside the original image"));
     }
-    if let Some([x0, y0, x1, y1]) = prompt.box_xyxy {
-        if !valid(x0, y0) || !valid(x1, y1) || x1 <= x0 || y1 <= y0 {
-            return Err(anyhow!(
-                "SAM box must have positive area inside the original image"
-            ));
-        }
+    if let Some([x0, y0, x1, y1]) = prompt.box_xyxy
+        && (!valid(x0, y0) || !valid(x1, y1) || x1 <= x0 || y1 <= y0)
+    {
+        return Err(anyhow!(
+            "SAM box must have positive area inside the original image"
+        ));
     }
     Ok(())
 }

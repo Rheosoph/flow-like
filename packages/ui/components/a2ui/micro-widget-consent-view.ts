@@ -32,6 +32,7 @@ export const WIDGET_CAPABILITY_TONE: Readonly<
 	media: "known",
 	microphone: "shared",
 	downloads: "broad",
+	links: "broad",
 	uploads: "known",
 };
 
@@ -39,6 +40,7 @@ export const WIDGET_CAPABILITY_TONE: Readonly<
 export const WIDGET_FULL_ROW_CAPABILITIES: readonly MicroWidgetCapability[] = [
 	"microphone",
 	"downloads",
+	"links",
 	"uploads",
 ];
 

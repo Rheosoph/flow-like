@@ -1,4 +1,6 @@
 #[cfg(feature = "execute")]
+use super::xml::xml_escape;
+#[cfg(feature = "execute")]
 use crate::document::openxml::{read_zip, write_zip};
 
 use flow_like::flow::{
@@ -194,13 +196,4 @@ fn count_shape_ids(xml: &str) -> u32 {
         }
     }
     max
-}
-
-#[cfg(feature = "execute")]
-fn xml_escape(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&apos;")
 }

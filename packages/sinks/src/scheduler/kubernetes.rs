@@ -66,9 +66,14 @@ pub struct KubernetesScheduler {
 
 #[cfg(not(feature = "kubernetes"))]
 pub struct KubernetesScheduler {
+    #[allow(
+        dead_code,
+        reason = "the stub validates and keeps the same config as the kube build"
+    )]
     config: KubernetesConfig,
 }
 
+#[cfg(feature = "kubernetes")]
 impl KubernetesScheduler {
     /// Generate CronJob name from event ID
     fn cronjob_name(&self, event_id: &str) -> String {

@@ -237,7 +237,7 @@ impl SideEffectCommandQueue {
         if self.commit_claim.is_some() {
             return Vec::new();
         }
-        self.commands.drain(..).collect()
+        std::mem::take(&mut self.commands)
     }
 
     /// Atomically transfer the final command tail and its exact Apply/Dismiss token under one host
@@ -250,7 +250,7 @@ impl SideEffectCommandQueue {
             self.abandon();
             return (Vec::new(), None);
         }
-        let commands = self.commands.drain(..).collect();
+        let commands = std::mem::take(&mut self.commands);
         let token = self.commit_claim.take().map(|claim| claim.acknowledge());
         (commands, token)
     }

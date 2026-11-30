@@ -114,10 +114,10 @@ pub async fn request_input_capability() -> flow_like_types::Result<()> {
     tokio::task::spawn_blocking(|| start().map(|_| ())).await?
 }
 pub fn release_input_capability() {
-    if let Ok(mut slot) = slot().lock() {
-        if let Some(worker) = slot.take() {
-            worker.alive.store(false, Ordering::Release);
-        }
+    if let Ok(mut slot) = slot().lock()
+        && let Some(worker) = slot.take()
+    {
+        worker.alive.store(false, Ordering::Release);
     }
 }
 

@@ -13,9 +13,11 @@ use geo::{
 };
 
 macro_rules! ensure {
-    ($condition:expr, $($message:tt)*) => {
-        if !$condition { bail!($($message)*); }
-    };
+    ($condition:expr, $($message:tt)*) => {{
+        #[allow(clippy::neg_cmp_op_on_partial_ord, reason = "a NaN operand must fail the check")]
+        let failed = !$condition;
+        if failed { bail!($($message)*); }
+    }};
 }
 
 fn input<'a>(inputs: &'a Value, name: &str) -> Result<&'a Value> {

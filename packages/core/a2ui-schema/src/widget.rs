@@ -563,6 +563,10 @@ pub struct CanvasSettings {
 /// Content that can be placed on a page
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "boxing Widget/Component touches match sites in packages/api and apps/standalone"
+)]
 pub enum PageContent {
     Widget(WidgetInstance),
     Component(SurfaceComponent),

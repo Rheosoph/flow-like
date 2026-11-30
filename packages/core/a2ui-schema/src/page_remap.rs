@@ -229,7 +229,7 @@ fn remap_byte_array(value: &mut Value, translators: &mut IdTranslators) -> Resul
         return Ok(());
     }
     remap_value_blob(&mut bytes, translators)?;
-    *value = Value::Array(bytes.into_iter().map(|byte| Value::from(byte)).collect());
+    *value = Value::Array(bytes.into_iter().map(Value::from).collect());
     Ok(())
 }
 

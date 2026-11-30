@@ -701,6 +701,7 @@ fn checked_csr(
     Ok((csr, dns, ips))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn signed_request(
     mut csr: CertificateSigningRequestParams,
     request: &CertificateSigningRequest,

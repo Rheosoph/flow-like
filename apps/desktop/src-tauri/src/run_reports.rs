@@ -820,16 +820,13 @@ async fn send<T: Serialize + ?Sized>(
             .json(body)
             .send()
             .await;
-        if let Ok(response) = &response {
-            if response.status() == StatusCode::UNAUTHORIZED
+        if let Ok(response) = &response
+            && response.status() == StatusCode::UNAUTHORIZED
                 && attempt == 0
                 && let Some(binding) = native_auth
-            {
-                if binding.access_token(Some(&token)).await.is_ok() {
+                && binding.access_token(Some(&token)).await.is_ok() {
                     continue;
                 }
-            }
-        }
         if native_auth.is_some_and(|binding| !binding.is_current()) {
             return Outcome::Retry {
                 error: "profile authentication changed while reporting the run".into(),

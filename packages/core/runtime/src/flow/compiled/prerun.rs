@@ -1826,10 +1826,10 @@ fn redact_page_value(value: &mut Value, path: &mut Vec<String>) {
                 if let Some(context) = map.get_mut("context").and_then(Value::as_object_mut) {
                     remove_page_routing_keys(context);
                 }
-            } else if is_page_binding_slot(path) {
-                if let Some(workflow) = page_workflow_binding_mut(map) {
-                    remove_page_routing_keys(workflow);
-                }
+            } else if is_page_binding_slot(path)
+                && let Some(workflow) = page_workflow_binding_mut(map)
+            {
+                remove_page_routing_keys(workflow);
             }
 
             for (key, child) in map.iter_mut() {

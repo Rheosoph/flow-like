@@ -92,6 +92,10 @@ impl ReaderSpec {
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "public wire type built in the api and query crates; one value per query request"
+)]
 pub enum SourceLocation {
     /// An app's LanceDB: the project database, or `owner`'s personal one.
     Lance {

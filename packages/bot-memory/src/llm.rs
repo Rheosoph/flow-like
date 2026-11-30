@@ -31,10 +31,6 @@ pub struct LlmRequest {
 }
 
 #[async_trait]
-#[allow(
-    clippy::double_must_use,
-    reason = "async_trait marks the boxed future it already returns as must_use"
-)]
 pub trait MemoryLlm: Send + Sync {
     async fn complete(&self, request: LlmRequest) -> Result<String>;
 
@@ -48,10 +44,6 @@ pub trait MemoryLlm: Send + Sync {
 }
 
 #[async_trait]
-#[allow(
-    clippy::double_must_use,
-    reason = "async_trait marks the boxed future it already returns as must_use"
-)]
 pub trait Embedder: Send + Sync {
     /// Stored next to every vector, so a model change is detected and re-embedded.
     fn model_id(&self) -> &str;

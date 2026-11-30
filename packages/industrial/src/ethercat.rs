@@ -406,100 +406,6 @@ mod runtime {
             wait_loop_delay: Duration::from_millis(1),
         }
     }
-    #[cfg(test)]
-    mod cancellation_tests {
-        use super::*;
-        use std::cell::RefCell;
-
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
-        #[test]
-        fn operation_deadlines_allow_configured_responses_and_preserve_longer_defaults() {
-            let short = protocol_timeouts(Duration::from_millis(1));
-            assert_eq!(short.pdu, Duration::from_millis(1));
-            assert_eq!(short.eeprom, Duration::from_millis(10));
-            assert_eq!(short.mailbox_echo, Duration::from_millis(100));
-            assert_eq!(short.mailbox_response, Duration::from_secs(1));
-            assert_eq!(short.state_transition, Duration::from_secs(5));
-
-            let delayed = protocol_timeouts(Duration::from_millis(250));
-            assert_eq!(delayed.eeprom, Duration::from_millis(250));
-            assert_eq!(delayed.mailbox_echo, Duration::from_millis(250));
-            assert_eq!(delayed.mailbox_response, Duration::from_secs(1));
-
-            let long = protocol_timeouts(Duration::from_secs(10));
-            for deadline in [
-                long.eeprom,
-                long.mailbox_echo,
-                long.mailbox_response,
-                long.state_transition,
-            ] {
-                assert_eq!(deadline, Duration::from_secs(10));
-            }
-        }
-
-        #[tokio::test]
-        async fn cancellation_drops_the_active_phase_skips_later_writes_and_runs_shutdown() {
-            // Two SDO writes, mapping, and the OP request share the same cancellation boundary.
-            for cancel_at in 0..4 {
-                let stop = CancellationToken::new();
-                let issued = RefCell::new(Vec::new());
-                let result = with_bus_shutdown(
-                    async {
-                        for phase in 0..4 {
-                            startup_step(&stop, async {
-                                issued.borrow_mut().push(phase);
-                                if phase == cancel_at {
-                                    stop.cancel();
-                                    std::future::pending::<()>().await;
-                                }
-                                Ok::<_, Error>(())
-                            })
-                            .await?;
-                        }
-                        Ok(())
-                    },
-                    async {
-                        issued.borrow_mut().push(4);
-                        Ok(())
-                    },
-                )
-                .await;
-                assert!(result.unwrap_err().to_string().contains("cancelled"));
-                assert_eq!(
-                    *issued.borrow(),
-                    (0..=cancel_at).chain([4]).collect::<Vec<_>>()
-                );
-            }
-        }
-
-        #[tokio::test]
-        async fn an_already_cancelled_phase_never_starts() {
-            let stop = CancellationToken::new();
-            stop.cancel();
-            assert!(
-                startup_step(&stop, async {
-                    panic!("Cancelled startup issued another device operation");
-                    #[allow(unreachable_code)]
-                    Ok::<_, Error>(())
-                })
-                .await
-                .is_err()
-            );
-        }
-
-        #[tokio::test]
-        async fn startup_and_shutdown_errors_are_both_reported() {
-            let error =
-                with_bus_shutdown(async { Err::<(), _>(failure("mapping failed")) }, async {
-                    Err(failure("INIT failed"))
-                })
-                .await
-                .unwrap_err()
-                .to_string();
-            assert!(error.contains("mapping failed"));
-            assert!(error.contains("INIT failed"));
-        }
-    }
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     async fn return_to_init(device: &ethercrab::MainDevice<'_>) -> Result<()> {
         // State-transition methods consume the group. A cancelled mapping or OP transition
@@ -714,6 +620,100 @@ mod runtime {
             result = &mut io => { result.map_err(failure)?; Err(failure("EtherCAT network task stopped")) },
         }
     }
+    #[cfg(test)]
+    mod cancellation_tests {
+        use super::*;
+        use std::cell::RefCell;
+
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[test]
+        fn operation_deadlines_allow_configured_responses_and_preserve_longer_defaults() {
+            let short = protocol_timeouts(Duration::from_millis(1));
+            assert_eq!(short.pdu, Duration::from_millis(1));
+            assert_eq!(short.eeprom, Duration::from_millis(10));
+            assert_eq!(short.mailbox_echo, Duration::from_millis(100));
+            assert_eq!(short.mailbox_response, Duration::from_secs(1));
+            assert_eq!(short.state_transition, Duration::from_secs(5));
+
+            let delayed = protocol_timeouts(Duration::from_millis(250));
+            assert_eq!(delayed.eeprom, Duration::from_millis(250));
+            assert_eq!(delayed.mailbox_echo, Duration::from_millis(250));
+            assert_eq!(delayed.mailbox_response, Duration::from_secs(1));
+
+            let long = protocol_timeouts(Duration::from_secs(10));
+            for deadline in [
+                long.eeprom,
+                long.mailbox_echo,
+                long.mailbox_response,
+                long.state_transition,
+            ] {
+                assert_eq!(deadline, Duration::from_secs(10));
+            }
+        }
+
+        #[tokio::test]
+        async fn cancellation_drops_the_active_phase_skips_later_writes_and_runs_shutdown() {
+            // Two SDO writes, mapping, and the OP request share the same cancellation boundary.
+            for cancel_at in 0..4 {
+                let stop = CancellationToken::new();
+                let issued = RefCell::new(Vec::new());
+                let result = with_bus_shutdown(
+                    async {
+                        for phase in 0..4 {
+                            startup_step(&stop, async {
+                                issued.borrow_mut().push(phase);
+                                if phase == cancel_at {
+                                    stop.cancel();
+                                    std::future::pending::<()>().await;
+                                }
+                                Ok::<_, Error>(())
+                            })
+                            .await?;
+                        }
+                        Ok(())
+                    },
+                    async {
+                        issued.borrow_mut().push(4);
+                        Ok(())
+                    },
+                )
+                .await;
+                assert!(result.unwrap_err().to_string().contains("cancelled"));
+                assert_eq!(
+                    *issued.borrow(),
+                    (0..=cancel_at).chain([4]).collect::<Vec<_>>()
+                );
+            }
+        }
+
+        #[tokio::test]
+        async fn an_already_cancelled_phase_never_starts() {
+            let stop = CancellationToken::new();
+            stop.cancel();
+            assert!(
+                startup_step(&stop, async {
+                    panic!("Cancelled startup issued another device operation");
+                    #[allow(unreachable_code)]
+                    Ok::<_, Error>(())
+                })
+                .await
+                .is_err()
+            );
+        }
+
+        #[tokio::test]
+        async fn startup_and_shutdown_errors_are_both_reported() {
+            let error =
+                with_bus_shutdown(async { Err::<(), _>(failure("mapping failed")) }, async {
+                    Err(failure("INIT failed"))
+                })
+                .await
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("mapping failed"));
+            assert!(error.contains("INIT failed"));
+        }
+    }
 }
 #[cfg(feature = "execute")]
 pub use runtime::*;
@@ -787,8 +787,14 @@ mod tests {
             revision: None,
             serial: Some(99),
         };
-        assert!(validate_inventory(&[expected.clone()], &[actual.clone()]).is_ok());
-        assert!(validate_inventory(&[expected.clone()], &[]).is_err());
+        assert!(
+            validate_inventory(
+                std::slice::from_ref(&expected),
+                std::slice::from_ref(&actual)
+            )
+            .is_ok()
+        );
+        assert!(validate_inventory(std::slice::from_ref(&expected), &[]).is_err());
         assert!(
             validate_inventory(
                 &[ExpectedDevice {

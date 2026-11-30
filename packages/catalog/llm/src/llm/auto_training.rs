@@ -694,7 +694,7 @@ fn reserve_consultation(
 #[cfg(feature = "training")]
 type ConsultantReply = std::result::Result<
     (flow_like_types::Value, LLMUsageStats),
-    super::llm_extractor_history::ExtractionFailure,
+    Box<super::llm_extractor_history::ExtractionFailure>,
 >;
 
 /// Settles the charged call with its reported usage and records the decision. A reply that is
@@ -1123,10 +1123,12 @@ pub(crate) mod test_support {
             None,
         )
         .await;
-        let mut stores = FlowLikeStores::default();
-        stores.app_storage_store = Some(FlowLikeStore::Local(Arc::new(
-            LocalObjectStore::new(directory.0.clone()).unwrap(),
-        )));
+        let stores = FlowLikeStores {
+            app_storage_store: Some(FlowLikeStore::Local(Arc::new(
+                LocalObjectStore::new(directory.0.clone()).unwrap(),
+            ))),
+            ..Default::default()
+        };
         context.execution_cache = Some(ExecutionContextCache {
             stores,
             app_id: "auto-train-agent-test".into(),
@@ -1592,14 +1594,14 @@ mod agent_tests {
         // The extractor rejects a reply outside the decision schema; the usage the provider
         // reported for it still replaces the reservation.
         let invalid = reserve_consultation(&repo, &id, &limits, 10_000, &mut agent).unwrap();
-        let reply = Some(Err(
+        let reply = Some(Err(Box::new(
             super::super::llm_extractor_history::ExtractionFailure {
                 error: flow_like_types::anyhow!(
                     "Extracted data does not match the schema: 'delete_rows' is not a known action"
                 ),
                 usage: Some(usage(400, 100, 500)),
             },
-        ));
+        )));
         assert!(
             conclude_consultation(&repo, &id, &limits, &invalid, reply, &mut agent)
                 .unwrap()

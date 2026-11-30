@@ -429,7 +429,7 @@ impl CorpusScope {
         cache.candidates.extend(candidates);
         let mut candidates = cache.candidates.clone();
         drop(cache);
-        candidates.sort_by(|a, b| b.start.cmp(&a.start));
+        candidates.sort_by_key(|candidate| std::cmp::Reverse(candidate.start));
         Ok(candidates)
     }
 

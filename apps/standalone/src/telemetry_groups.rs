@@ -41,10 +41,10 @@ fn storage_key(root: &Path) -> Result<Zeroizing<[u8; 32]>> {
     if !path.try_exists()? {
         let mut key = Zeroizing::new([0; 32]);
         OsRng.fill_bytes(key.as_mut());
-        if let Err(error) = vault::write_new_private(&path, key.as_ref()) {
-            if !path.try_exists()? {
-                return Err(error);
-            }
+        if let Err(error) = vault::write_new_private(&path, key.as_ref())
+            && !path.try_exists()?
+        {
+            return Err(error);
         }
     }
     let key = vault::read_private(&path)?;
@@ -490,6 +490,7 @@ pub fn apply_policy(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn read(
     root: &Path,
     device: &DeviceSession,

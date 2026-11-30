@@ -1242,7 +1242,7 @@ fn yolo_v3_selected_boxes(
     }
 
     let mut bboxes = Vec::new();
-    for idx in indices.chunks_exact(3) {
+    for idx in indices.as_chunks::<3>().0 {
         if idx.iter().any(|value| *value < 0) {
             continue;
         }

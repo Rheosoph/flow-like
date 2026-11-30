@@ -406,8 +406,8 @@ pub(crate) fn validate_anchor_buffers(
         .to_data()
         .try_to_vec::<f32>()
         .map_err(|e| Error::Record(e.to_string()))?;
-    for (index, (bytes, expected)) in bytes.chunks_exact(4).zip(expected).enumerate() {
-        let actual = f32::from_le_bytes(bytes.try_into().unwrap());
+    for (index, (bytes, expected)) in bytes.as_chunks::<4>().0.iter().zip(expected).enumerate() {
+        let actual = f32::from_le_bytes(*bytes);
         // Released checkpoints contain rounded cached anchors (up to 3e-4 in logit space).
         // These derived buffers are checked here and regenerated for each actual input size.
         if actual.is_nan() || (actual != expected && (actual - expected).abs() > 1e-3) {

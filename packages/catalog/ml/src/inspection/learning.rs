@@ -466,10 +466,10 @@ async fn pause(
         repo.get_learning_project(&request.project_id)?.generation,
         flow_like_ml_runtime::now_ms(),
     )?;
-    if let Some(cycle_id) = project.active_cycle_id {
-        if let Some(experiment_id) = repo.get_learning_cycle(&cycle_id)?.experiment_id {
-            repo.cancel_experiment(&experiment_id, flow_like_ml_runtime::now_ms())?;
-        }
+    if let Some(cycle_id) = project.active_cycle_id
+        && let Some(experiment_id) = repo.get_learning_cycle(&cycle_id)?.experiment_id
+    {
+        repo.cancel_experiment(&experiment_id, flow_like_ml_runtime::now_ms())?;
     }
     let paused = result(&repo, &request.project_id)?;
     published_champion(
@@ -950,19 +950,18 @@ fn audit_champion(
         if previous.artifact_id.as_ref() != Some(artifact_id) {
             continue;
         }
-        if let Some(id) = previous.experiment_id {
-            if let Some(trial) = repo
+        if let Some(id) = previous.experiment_id
+            && let Some(trial) = repo
                 .experiment_result(&id)?
                 .trials
                 .iter()
                 .find(|trial| trial.artifact_id.as_ref() == Some(artifact_id))
-            {
-                anomaly_scale = trial
-                    .validation_metrics
-                    .get("anomaly_scale")
-                    .copied()
-                    .unwrap_or(1.);
-            }
+        {
+            anomaly_scale = trial
+                .validation_metrics
+                .get("anomaly_scale")
+                .copied()
+                .unwrap_or(1.);
         }
     }
     let mut predictor = None;
@@ -1267,18 +1266,16 @@ async fn finish_with(
     if comparison.eligible
         && can_promote
         && fresh.request.source["automatic_promotion"].as_bool() == Some(true)
-    {
-        if let Err(error) =
+        && let Err(error) =
             repo.promote_learning_cycle(&cycle.id, deployment_generation(&repo, &fresh)?, now_ms())
-        {
-            let current = repo.get_learning_project(id)?;
-            let audited = repo.get_learning_comparison(&cycle.id)?;
-            if current.candidate_artifact_id.is_some() || audited.eligible {
-                return Err(error.into());
-            }
-            // A failed canary gate is a recorded decision; the champion continues serving.
-            return result(&repo, id);
+    {
+        let current = repo.get_learning_project(id)?;
+        let audited = repo.get_learning_comparison(&cycle.id)?;
+        if current.candidate_artifact_id.is_some() || audited.eligible {
+            return Err(error.into());
         }
+        // A failed canary gate is a recorded decision; the champion continues serving.
+        return result(&repo, id);
     }
     let mut output = result(&repo, id)?;
     if comparison.eligible && !can_promote {

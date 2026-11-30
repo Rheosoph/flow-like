@@ -5,7 +5,7 @@
 
 use crate::credentials::{
     CredentialsAccess, RuntimeCredentials, RuntimeCredentialsTrait,
-    mixed_credentials::MixedRuntimeCredentials,
+    mixed_credentials::MixedRuntimeCredentials, scoped_content_path_prefixes,
 };
 use crate::state::{AppState, State};
 use flow_like::credentials::{
@@ -515,45 +515,6 @@ fn scoped_permission_and_prefixes(
             unreachable!("device credentials are minted separately")
         }
     }
-}
-
-fn scoped_content_path_prefixes(
-    apps_prefix: &str,
-    user_prefix: &str,
-    mode: &CredentialsAccess,
-) -> (Option<String>, Option<String>) {
-    let app = matches!(
-        mode,
-        CredentialsAccess::EditApp
-            | CredentialsAccess::ReadApp
-            | CredentialsAccess::ReadAppContent
-            | CredentialsAccess::EditAppContent
-            | CredentialsAccess::ReadAppFiles
-            | CredentialsAccess::EditAppFiles
-            | CredentialsAccess::ReadAppDb
-            | CredentialsAccess::EditAppDb
-            | CredentialsAccess::InvokeRead
-            | CredentialsAccess::InvokeWrite
-            | CredentialsAccess::ServerExecute
-            | CredentialsAccess::DeviceExecute { .. }
-            | CredentialsAccess::ShadowExecute
-    )
-    .then(|| apps_prefix.to_string());
-
-    let user = matches!(
-        mode,
-        CredentialsAccess::EditUser
-            | CredentialsAccess::ReadUser
-            | CredentialsAccess::InvokeNone
-            | CredentialsAccess::InvokeRead
-            | CredentialsAccess::InvokeWrite
-            | CredentialsAccess::ServerExecute
-            | CredentialsAccess::DeviceExecute { .. }
-            | CredentialsAccess::ShadowExecute
-    )
-    .then(|| user_prefix.to_string());
-
-    (app, user)
 }
 
 #[async_trait]

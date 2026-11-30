@@ -475,8 +475,10 @@ mod tests {
             let golden_vectors = if golden.is_some() {
                 Some(
                     std::fs::read(fixtures.join(format!("{id}.f32")))?
-                        .chunks_exact(4)
-                        .map(|bytes| f32::from_le_bytes(bytes.try_into().unwrap()))
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .map(|bytes| f32::from_le_bytes(*bytes))
                         .collect::<Vec<_>>(),
                 )
             } else {
@@ -624,8 +626,10 @@ mod tests {
             let bytes = std::fs::read(directory.join(format!("{id}.f32")))?;
             assert_eq!(bytes.len() % 4, 0);
             let vectors = bytes
-                .chunks_exact(4)
-                .map(|bytes| f32::from_le_bytes(bytes.try_into().unwrap()))
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|bytes| f32::from_le_bytes(*bytes))
                 .collect::<Vec<_>>();
             let mut offset = 0;
             let cases = model["cases"].as_array().unwrap();

@@ -23,3 +23,6 @@
 # The release instrumentation runner calls these shared classes by name.
 -keep class androidx.tracing.** { *; }
 -keep class kotlin.Lazy* { *; }
+
+# rustls-platform-verifier reaches its TrustManager bridge only through JNI.
+-keep, includedescriptorclasses class org.rustls.platformverifier.** { *; }

@@ -141,7 +141,7 @@ fn select_subscription_price<'a>(
         .iter()
         .filter(|price| {
             super::pricing::eligible_price(price, display, interval)
-                && price_id.is_none_or(|id| price.id.to_string() == id)
+                && price_id.is_none_or(|id| price.id == id)
         })
         .min_by(|left, right| left.id.as_str().cmp(right.id.as_str()))
 }

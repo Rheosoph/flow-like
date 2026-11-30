@@ -168,6 +168,7 @@ pub(crate) async fn detach_bot_in<C: ConnectionTrait>(
 }
 
 /// Makes the bot active in `team` and out of any other team, with the limits its owner chose.
+#[allow(clippy::too_many_arguments)]
 async fn activate_in<C: ConnectionTrait>(
     db: &C,
     team: &bot_team::Model,

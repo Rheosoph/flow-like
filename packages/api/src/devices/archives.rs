@@ -368,6 +368,7 @@ fn storage_refused(code: &'static str, message: &'static str) -> ApiError {
     ApiError::coded(axum::http::StatusCode::PAYMENT_REQUIRED, code, message)
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn retain_verified(
     db: &sea_orm::DatabaseConnection,
     dialect: crate::db::DbDialect,

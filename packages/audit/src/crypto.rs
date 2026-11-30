@@ -309,7 +309,8 @@ mod tests {
     #[test]
     fn every_record_field_changes_the_hash() {
         let base = record_hash(&fields(None, None));
-        let mutations: Vec<Box<dyn Fn(&mut RecordFields<'static>)>> = vec![
+        type FieldMutation = Box<dyn Fn(&mut RecordFields<'static>)>;
+        let mutations: Vec<FieldMutation> = vec![
             Box::new(|f| f.id = "other"),
             Box::new(|f| f.chain_id = "other"),
             Box::new(|f| f.timestamp_ms += 1),

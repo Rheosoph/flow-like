@@ -669,7 +669,7 @@ impl NodeLogic for DownloadSharePointFileNode {
             Ok(body) => {
                 if let Some(download_url) = body["@microsoft.graph.downloadUrl"].as_str() {
                     // Download the actual content
-                    let content_response = client.get(&download_url)?.send().await;
+                    let content_response = client.get(download_url)?.send().await;
 
                     match content_response {
                         Ok(content_resp) if content_resp.status().is_success() => {

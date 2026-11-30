@@ -795,7 +795,7 @@ mod tests {
         let fixture = case();
         let good = observation(&fixture);
         assert!(
-            grade_workflow_benchmark_checks(&fixture, &[good.clone()])
+            grade_workflow_benchmark_checks(&fixture, std::slice::from_ref(&good))
                 .unwrap()
                 .passed
         );

@@ -95,11 +95,6 @@ pub struct InvokeBoardResponse {
     pub poll_token: Option<String>,
 }
 
-/// Get credentials access for remote server-side execution.
-fn get_credentials_access() -> crate::credentials::CredentialsAccess {
-    crate::credentials::CredentialsAccess::ServerExecute
-}
-
 /// POST /apps/{app_id}/board/{board_id}/invoke
 ///
 /// Invoke board execution. Use `?local=true` to track locally without dispatch.
@@ -319,8 +314,11 @@ pub async fn invoke_board(
     // Resolve independent dispatch inputs concurrently: STS scoped
     // credentials, user profile, and WASM package URLs do not depend on each
     // other and are all on the hot invoke path.
-    let (credential_sub, access) =
-        crate::bot_flow::credential_target(bot_run.as_ref(), &sub, get_credentials_access());
+    let (credential_sub, access) = crate::bot_flow::credential_target(
+        bot_run.as_ref(),
+        &sub,
+        crate::credentials::CredentialsAccess::ServerExecute,
+    );
     let (credentials_result, (profile, custom_bit_owner), wasm_packages) = {
         use flow_like_types::tokio;
         tokio::join!(
@@ -594,16 +592,16 @@ fn proxy_lambda_sse_response(
 }
 
 /// Parsed SSE event
-struct ParsedSseEvent {
-    event_type: String,
-    data: String,
+pub(crate) struct ParsedSseEvent {
+    pub(crate) event_type: String,
+    pub(crate) data: String,
 }
 
 /// Extract the next complete SSE event carrying data from the buffer, if
 /// available. Data-less frames (comment keep-alives such as `:ping`) are
 /// consumed and skipped rather than ending the caller's drain loop — returning
 /// `None` for them would strand every complete frame still behind them.
-fn extract_sse_event(buffer: &mut Vec<u8>) -> Option<ParsedSseEvent> {
+pub(crate) fn extract_sse_event(buffer: &mut Vec<u8>) -> Option<ParsedSseEvent> {
     loop {
         // Find the double newline that terminates a complete SSE frame by scanning
         // raw bytes. Decoding the whole (partial) buffer here would replace the lead

@@ -67,6 +67,10 @@ impl From<Option<connected_account::Model>> for ConnectView {
 
 /// The recipient is resolved from the owner's current global role for each new payment.
 #[derive(Clone, Debug)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "resolved once per payment, never stored"
+)]
 pub enum PaymentRecipient {
     Platform,
     Connected(connected_account::Model),

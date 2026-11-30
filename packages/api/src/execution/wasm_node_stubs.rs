@@ -179,7 +179,8 @@ mod tests {
         let cached =
             cached_artifact_registry(&base, &cache, &revision, vec![original.clone()]).unwrap();
 
-        let changes: [(&str, fn(&mut Node)); 5] = [
+        type Repair = (&'static str, fn(&mut Node));
+        let changes: [Repair; 5] = [
             ("pin description", |node| {
                 node.pins.values_mut().next().unwrap().description = "Repaired pin".into();
             }),

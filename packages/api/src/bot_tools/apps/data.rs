@@ -391,7 +391,7 @@ impl AppTools {
             }
             TableChange::Insert(items) => {
                 let inserted = items.len();
-                add_to_table(
+                let _ = add_to_table(
                     state,
                     user,
                     path(),
@@ -401,36 +401,32 @@ impl AppTools {
                     Json(AddToDBPayload { items }),
                 )
                 .await
-                .map_err(failed)?
-                .0;
+                .map_err(failed)?;
                 Ok(json!({ "status": "ok", "table_name": table, "inserted": inserted }))
             }
             TableChange::Delete(payload) => {
                 let filter = payload.query.clone();
-                delete_from_table(state, user, path(), scope(), selector(), Json(payload))
+                let _ = delete_from_table(state, user, path(), scope(), selector(), Json(payload))
                     .await
-                    .map_err(failed)?
-                    .0;
+                    .map_err(failed)?;
                 Ok(json!({ "status": "ok", "table_name": table, "filter": filter }))
             }
             TableChange::Update(payload) => {
                 let filter = payload.filter.clone();
-                update_table(state, user, path(), scope(), selector(), Json(payload))
+                let _ = update_table(state, user, path(), scope(), selector(), Json(payload))
                     .await
-                    .map_err(failed)?
-                    .0;
+                    .map_err(failed)?;
                 Ok(json!({ "status": "ok", "table_name": table, "filter": filter }))
             }
             TableChange::BuildIndex(payload) => {
                 let column = payload.column.clone();
-                build_index(state, user, path(), scope(), selector(), Json(payload))
+                let _ = build_index(state, user, path(), scope(), selector(), Json(payload))
                     .await
-                    .map_err(failed)?
-                    .0;
+                    .map_err(failed)?;
                 Ok(json!({ "status": "ok", "table_name": table, "column": column }))
             }
             TableChange::DropIndex(index_name) => {
-                drop_index(
+                let _ = drop_index(
                     state,
                     user,
                     Path((app_id.to_string(), table.clone(), index_name.clone())),
@@ -438,8 +434,7 @@ impl AppTools {
                     selector(),
                 )
                 .await
-                .map_err(failed)?
-                .0;
+                .map_err(failed)?;
                 Ok(json!({ "status": "ok", "table_name": table, "index_name": index_name }))
             }
             TableChange::Optimize(payload) => {
@@ -457,14 +452,13 @@ impl AppTools {
             }
             TableChange::AddColumn(payload) => {
                 let column = payload.name.clone();
-                add_column(state, user, path(), scope(), selector(), Json(payload))
+                let _ = add_column(state, user, path(), scope(), selector(), Json(payload))
                     .await
-                    .map_err(failed)?
-                    .0;
+                    .map_err(failed)?;
                 Ok(json!({ "status": "ok", "table_name": table, "column": column }))
             }
             TableChange::DropColumns(columns) => {
-                drop_columns(
+                let _ = drop_columns(
                     state,
                     user,
                     path(),
@@ -475,16 +469,14 @@ impl AppTools {
                     }),
                 )
                 .await
-                .map_err(failed)?
-                .0;
+                .map_err(failed)?;
                 Ok(json!({ "status": "ok", "table_name": table, "columns": columns }))
             }
             TableChange::AlterColumn(payload) => {
                 let column = payload.column.clone();
-                alter_column(state, user, path(), scope(), selector(), Json(payload))
+                let _ = alter_column(state, user, path(), scope(), selector(), Json(payload))
                     .await
-                    .map_err(failed)?
-                    .0;
+                    .map_err(failed)?;
                 Ok(json!({ "status": "ok", "table_name": table, "column": column }))
             }
             TableChange::SetColumnMetadata(column, payload) => {

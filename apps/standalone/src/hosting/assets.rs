@@ -577,9 +577,11 @@ async fn open(
     }
     let (range, partial) =
         range(headers, meta.size).map_err(|_| StatusCode::RANGE_NOT_SATISFIABLE)?;
-    let mut options = GetOptions::default();
-    options.range = (meta.size > 0).then(|| GetRange::Bounded(range.clone()));
-    options.if_match = meta.e_tag;
+    let options = GetOptions {
+        range: (meta.size > 0).then(|| GetRange::Bounded(range.clone())),
+        if_match: meta.e_tag,
+        ..Default::default()
+    };
     let result = store
         .get_opts(&target.path, options)
         .await

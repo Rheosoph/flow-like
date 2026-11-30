@@ -518,7 +518,7 @@ impl CopilotToolAccess {
             })
             .to_string()
         };
-        tool_arguments::canonicalize(name, &mut arguments).map_err(&invalid_arguments)?;
+        tool_arguments::canonicalize(name, &mut arguments).map_err(invalid_arguments)?;
         validator.validate(&arguments).map_err(|error| {
             invalid_arguments(format!(
                 "Tool arguments do not match the advertised schema: {error}"

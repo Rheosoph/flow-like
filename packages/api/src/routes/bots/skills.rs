@@ -254,6 +254,7 @@ pub(crate) fn origin_of(source: Option<&str>, status: Option<&str>) -> Result<Or
 }
 
 impl Origin {
+    #[cfg(test)]
     pub(crate) fn owner() -> Self {
         Self {
             source: SkillSource::Owner,

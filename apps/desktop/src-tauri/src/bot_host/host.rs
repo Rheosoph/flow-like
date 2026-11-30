@@ -477,12 +477,11 @@ impl Inner {
         let hold = super::interactive::hold_now(bot_id, &conversation.id);
         let mentioned_only = self.mentioned_only(conversation, bot_id).await;
         let decision_state = {
-            if bot.model.decision.is_none() {
-                if let Err(error) = self.store.clear_room_wait(bot_id, &conversation.id).await {
+            if bot.model.decision.is_none()
+                && let Err(error) = self.store.clear_room_wait(bot_id, &conversation.id).await {
                     tracing::warn!(%error, bot_id, "Bot host: participant wait could not be cleared");
                     return Err(StoreUnreadable);
                 }
-            }
             match self
                 .store
                 .room_decision_state(bot_id, &conversation.id)
@@ -564,13 +563,12 @@ impl Inner {
                 return Err(StoreUnreadable);
             }
         }
-        if let Some(state) = decision_state {
-            if waiting.seq.is_none_or(|seq| seq <= state.handled_through)
-                || (state.participant_id.is_some() && !state.ready && !waiting.addressed)
+        if let Some(state) = decision_state
+            && (waiting.seq.is_none_or(|seq| seq <= state.handled_through)
+                || (state.participant_id.is_some() && !state.ready && !waiting.addressed))
             {
                 return Ok(None);
             }
-        }
         Ok(Some((bot, waiting)))
     }
 
@@ -589,18 +587,14 @@ impl Inner {
                 continue;
             }
             seen.insert(member.principal_id.clone());
-            match self
+            if let Ok(waiting) = self
                 .waiting_for(&conversation, &entries, &member.principal_id)
-                .await
-            {
-                Ok(waiting) => {
-                    self.apply(
-                        &member.principal_id,
-                        conversation_id,
-                        waiting.map(|(_, waiting)| waiting),
-                    );
-                }
-                Err(StoreUnreadable) => {}
+                .await {
+                self.apply(
+                    &member.principal_id,
+                    conversation_id,
+                    waiting.map(|(_, waiting)| waiting),
+                );
             }
         }
         self.cancel_conversation(conversation_id, &seen);
@@ -1265,15 +1259,13 @@ impl Inner {
         }
         if (conversation.kind == ConversationKind::Group || call_utterance)
             && bot.model.decision.is_some()
-        {
-            if let Err(error) = self.store.clear_room_wait(bot_id, conversation_id).await {
+            && let Err(error) = self.store.clear_room_wait(bot_id, conversation_id).await {
                 tracing::warn!(%error, bot_id, "Bot host: previous participant wait could not be cleared");
                 if parallel.is_some() {
                     self.runner.cancel(&run_id);
                 }
                 return End::abandoned(CODE_SETUP);
             }
-        }
         let approval_recovery = job.recovery.clone();
         let acknowledgement = job.acknowledgement;
         let event_job = delivery_state.map(|_| job.clone());
@@ -1735,6 +1727,33 @@ fn explicitly_delegated(bot_id: &str, trigger: &str, entries: &[InboxEntry]) -> 
     })
 }
 
+fn retarget(live: &mut Live, bot_id: &str, waiting: &Waiting) {
+    live.info.id = turn_id(bot_id, &waiting.message_id);
+    live.info.trigger_message_id = waiting.message_id.clone();
+    live.info.hops = waiting.hops;
+    live.info.requester_id.clone_from(&waiting.requester_id);
+    live.info.audience = waiting.audience;
+    live.trigger_seq = waiting.seq;
+}
+
+fn reply_request(
+    message_id: String,
+    waiting: &Waiting,
+    text: &str,
+    error_code: Option<&str>,
+) -> SendEntryRequest {
+    let mut body = reply_body(&waiting.message_id, waiting.hops, text, error_code);
+    if let Some(hops) = waiting.discussion_hops {
+        body["discussion_hops"] = serde_json::json!(hops);
+    }
+    SendEntryRequest {
+        message_id,
+        kind: InboxEntryKind::Message,
+        envelope: Some(plain_envelope(body)),
+        envelopes: None,
+    }
+}
+
 #[cfg(test)]
 mod participation_guards {
     use super::*;
@@ -1772,32 +1791,5 @@ mod participation_guards {
         entry.sender_id = "peer".into();
         entry.envelope["body"]["ask"]["id"] = json!("");
         assert!(!delegated(&entry));
-    }
-}
-
-fn retarget(live: &mut Live, bot_id: &str, waiting: &Waiting) {
-    live.info.id = turn_id(bot_id, &waiting.message_id);
-    live.info.trigger_message_id = waiting.message_id.clone();
-    live.info.hops = waiting.hops;
-    live.info.requester_id.clone_from(&waiting.requester_id);
-    live.info.audience = waiting.audience;
-    live.trigger_seq = waiting.seq;
-}
-
-fn reply_request(
-    message_id: String,
-    waiting: &Waiting,
-    text: &str,
-    error_code: Option<&str>,
-) -> SendEntryRequest {
-    let mut body = reply_body(&waiting.message_id, waiting.hops, text, error_code);
-    if let Some(hops) = waiting.discussion_hops {
-        body["discussion_hops"] = serde_json::json!(hops);
-    }
-    SendEntryRequest {
-        message_id,
-        kind: InboxEntryKind::Message,
-        envelope: Some(plain_envelope(body)),
-        envelopes: None,
     }
 }

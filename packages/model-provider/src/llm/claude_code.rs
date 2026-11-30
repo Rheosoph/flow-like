@@ -432,14 +432,13 @@ fn validate_request(request: &CompletionRequest) -> Result<()> {
         jsonschema::validator_for(&tool.parameters)
             .map_err(|error| anyhow!("Invalid parameter schema for tool {}: {error}", tool.name))?;
     }
-    if let Some(ToolChoice::Specific { function_names }) = &request.tool_choice {
-        if function_names.is_empty()
+    if let Some(ToolChoice::Specific { function_names }) = &request.tool_choice
+        && (function_names.is_empty()
             || function_names
                 .iter()
-                .any(|name| !names.contains(name.as_str()))
-        {
-            bail!("Claude Code tool_choice names an unregistered tool");
-        }
+                .any(|name| !names.contains(name.as_str())))
+    {
+        bail!("Claude Code tool_choice names an unregistered tool");
     }
     if matches!(request.tool_choice, Some(ToolChoice::Required)) && names.is_empty() {
         bail!("Claude Code tool_choice requires a tool but no tools are registered");
@@ -1599,7 +1598,7 @@ case "$run" in
         })
         .to_string();
         for code in [0, 1] {
-            let (_dir, client) = scripted_cli(&[too_long.clone()], &[code]);
+            let (_dir, client) = scripted_cli(std::slice::from_ref(&too_long), &[code]);
             let error = client
                 .completion_model("sonnet")
                 .completion(request())

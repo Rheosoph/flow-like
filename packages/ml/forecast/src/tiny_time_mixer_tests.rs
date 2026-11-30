@@ -151,6 +151,7 @@ impl Reference {
             })
             .collect()
     }
+    #[allow(clippy::too_many_arguments)]
     fn mixer(
         &self,
         name: &str,
@@ -202,6 +203,7 @@ impl Reference {
             .map(|(residual, value)| residual + value)
             .collect()
     }
+    #[allow(clippy::too_many_arguments)]
     fn block(
         &self,
         name: &str,

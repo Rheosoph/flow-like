@@ -2156,40 +2156,41 @@ impl MockCloud {
         let suffix = path
             .strip_prefix("/api/v1/instances/")
             .context("instance endpoint")?;
-        if let Some((id, action)) = suffix.split_once('/') {
-            if id != "project" && method == "POST" {
-                let request: InstanceTokenRequest = serde_json::from_slice(body)?;
-                let mut instances = self.instances.lock().unwrap();
-                let instance = instances.get_mut(id).context("token instance")?;
-                ensure!(!instance.retired, "retired instance requested a token");
-                let endpoint = format!("{}/instances/{id}/{action}", self.base);
-                verify_workload_assertion(
-                    &request.client_assertion,
-                    &instance.registration.workload_key,
-                    id,
-                    &endpoint,
-                    unix_time()?,
-                )?;
-                if action == "receipt" {
-                    return Ok(serde_json::to_value(&instance.receipt)?);
-                }
-                instance.resources.push((method.into(), path.into()));
-                ensure!(action == "project-token", "unexpected model token request");
-                instance.project_tokens += 1;
-                let now = unix_time()?;
-                let token = format!("project-{id}.{}", instance.project_tokens);
-                instance
-                    .issued_tokens
-                    .insert(token.clone(), now + self.project_token_seconds);
-                return Ok(serde_json::to_value(InstanceTokenResponse {
-                    access_token: token,
-                    token_type: "DPoP".into(),
-                    expires_in: self.project_token_seconds as u64,
-                    expires_at: now + self.project_token_seconds,
-                    dpop_nonce: "online-rollout-test-nonce".into(),
-                    lease_expires_at: now + 600,
-                })?);
+        if let Some((id, action)) = suffix.split_once('/')
+            && id != "project"
+            && method == "POST"
+        {
+            let request: InstanceTokenRequest = serde_json::from_slice(body)?;
+            let mut instances = self.instances.lock().unwrap();
+            let instance = instances.get_mut(id).context("token instance")?;
+            ensure!(!instance.retired, "retired instance requested a token");
+            let endpoint = format!("{}/instances/{id}/{action}", self.base);
+            verify_workload_assertion(
+                &request.client_assertion,
+                &instance.registration.workload_key,
+                id,
+                &endpoint,
+                unix_time()?,
+            )?;
+            if action == "receipt" {
+                return Ok(serde_json::to_value(&instance.receipt)?);
             }
+            instance.resources.push((method.into(), path.into()));
+            ensure!(action == "project-token", "unexpected model token request");
+            instance.project_tokens += 1;
+            let now = unix_time()?;
+            let token = format!("project-{id}.{}", instance.project_tokens);
+            instance
+                .issued_tokens
+                .insert(token.clone(), now + self.project_token_seconds);
+            return Ok(serde_json::to_value(InstanceTokenResponse {
+                access_token: token,
+                token_type: "DPoP".into(),
+                expires_in: self.project_token_seconds as u64,
+                expires_at: now + self.project_token_seconds,
+                dpop_nonce: "online-rollout-test-nonce".into(),
+                lease_expires_at: now + 600,
+            })?);
         }
         let registration = self.authorize_resource(method, path, headers)?;
         if suffix == "project/storage" {

@@ -70,11 +70,6 @@ pub struct InvokeBoardAsyncResponse {
     pub backend: String,
 }
 
-/// Get credentials access for remote server-side execution.
-fn get_credentials_access() -> crate::credentials::CredentialsAccess {
-    crate::credentials::CredentialsAccess::ServerExecute
-}
-
 /// POST /apps/{app_id}/board/{board_id}/invoke/async
 ///
 /// Invoke async execution of a board workflow via queue.
@@ -263,8 +258,11 @@ pub async fn invoke_board_async(
     // Resolve independent dispatch inputs concurrently: STS scoped
     // credentials, user profile, and WASM package URLs do not depend on each
     // other and are all on the hot invoke path.
-    let (credential_sub, access) =
-        crate::bot_flow::credential_target(bot_run.as_ref(), &sub, get_credentials_access());
+    let (credential_sub, access) = crate::bot_flow::credential_target(
+        bot_run.as_ref(),
+        &sub,
+        crate::credentials::CredentialsAccess::ServerExecute,
+    );
     let (credentials_result, (profile, custom_bit_owner), wasm_packages) = {
         use flow_like_types::tokio;
         tokio::join!(

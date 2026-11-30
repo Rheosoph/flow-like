@@ -138,14 +138,14 @@ pub struct SendMailResponse {
 
 /// An API error that may tell the caller when a retry can succeed.
 pub struct MailError {
-    pub(crate) error: ApiError,
+    pub(crate) error: Box<ApiError>,
     pub(crate) retry_after: Option<u64>,
 }
 
 impl From<ApiError> for MailError {
     fn from(error: ApiError) -> Self {
         Self {
-            error,
+            error: Box::new(error),
             retry_after: None,
         }
     }
@@ -153,7 +153,7 @@ impl From<ApiError> for MailError {
 
 impl IntoResponse for MailError {
     fn into_response(self) -> Response {
-        let mut response = self.error.into_response();
+        let mut response = (*self.error).into_response();
         if let Some(seconds) = self.retry_after {
             response
                 .headers_mut()
@@ -165,7 +165,7 @@ impl IntoResponse for MailError {
 
 pub(crate) fn too_many(message: impl Into<String>, retry_after_secs: u64) -> MailError {
     MailError {
-        error: ApiError::too_many_requests(message),
+        error: Box::new(ApiError::too_many_requests(message)),
         retry_after: Some(retry_after_secs.max(1)),
     }
 }
@@ -1391,10 +1391,12 @@ mod tests {
     fn a_full_message_fits_the_route_body_limit() {
         let encoded_attachments = (MAX_MAIL_ATTACHMENT_BYTES as usize).div_ceil(3) * 4;
         assert!(MAX_REQUEST_BYTES > MAX_BODY_BYTES + encoded_attachments);
-        assert!(
-            MAX_REQUEST_BYTES > 2 * 1024 * 1024,
-            "never below axum's default"
-        );
+        const {
+            assert!(
+                MAX_REQUEST_BYTES > 2 * 1024 * 1024,
+                "never below axum's default"
+            )
+        };
     }
 
     #[test]

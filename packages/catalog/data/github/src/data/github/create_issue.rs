@@ -11,7 +11,8 @@ use flow_like::flow::{
 };
 use flow_like_types::{Value, async_trait, json::json};
 
-fn string_list_from_value(value: Value) -> Vec<String> {
+/// A JSON array of strings, or one comma-separated string, as trimmed non-empty entries.
+pub(super) fn string_list_from_value(value: Value) -> Vec<String> {
     if let Some(values) = value.as_array() {
         return values
             .iter()

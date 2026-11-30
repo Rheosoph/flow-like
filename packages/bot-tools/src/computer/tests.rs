@@ -15,9 +15,11 @@ struct FakeScreen {
     fail_act: Mutex<Option<String>>,
     window_ops: Mutex<Vec<(String, WindowOp, WindowBounds)>>,
     launches: Mutex<Vec<(String, Vec<String>)>>,
-    reads: Mutex<Vec<(TextSource, Option<(f64, f64)>)>>,
+    reads: Mutex<Vec<TextRead>>,
     text: Mutex<String>,
 }
+
+type TextRead = (TextSource, Option<(f64, f64)>);
 
 #[async_trait]
 impl ComputerBackend for FakeScreen {

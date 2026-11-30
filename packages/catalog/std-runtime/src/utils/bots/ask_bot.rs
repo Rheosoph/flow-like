@@ -94,6 +94,7 @@ impl NodeLogic for AskBotNode {
             "Sends a message to one of your bots, as if a flow event had woken it, and optionally waits for its answer. The exchange lands in the bot's chat with you. Works for bots on a server or on a desktop that is online; a bot that only lives in a local store can't be reached.",
             "Bots",
         );
+        node.set_flowscript_name("bots", "askBot");
         node.set_version(1);
         node.add_icon("/flow/icons/bot.svg");
         node.set_scores(

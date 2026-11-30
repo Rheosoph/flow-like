@@ -179,7 +179,7 @@ async fn seed_provider(
         .iter()
         .filter(concrete)
         .find(|model| model.is_default)
-        .or_else(|| models.iter().filter(concrete).next())
+        .or_else(|| models.iter().find(concrete))
         .ok_or_else(|| format!("{provider} returned no specific model"))?;
     let bit_id = flow_like_types::create_id();
     let bit_name = format!("E2E {} ({provider})", model.name);

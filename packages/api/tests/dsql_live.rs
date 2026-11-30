@@ -540,9 +540,7 @@ async fn a_3001_row_transaction_fails_with_54000() {
         .collect();
     execute(
         db,
-        &format!(
-            r#"CREATE TABLE "_dsql_live_rows" (id BIGINT PRIMARY KEY, payload TEXT NOT NULL)"#
-        ),
+        r#"CREATE TABLE "_dsql_live_rows" (id BIGINT PRIMARY KEY, payload TEXT NOT NULL)"#,
     )
     .await;
     let txn = db.begin().await.expect("begin");

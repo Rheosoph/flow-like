@@ -30,6 +30,8 @@ use flow_like_storage_contracts::column_metadata::{ColumnMetadata, ColumnReader}
 use flow_like_types::{Result, json::json};
 use std::{path::PathBuf, sync::Arc};
 
+type Mutation<T> = (&'static str, fn(&mut T));
+
 struct TemporaryDatabase(PathBuf);
 
 impl TemporaryDatabase {
@@ -235,7 +237,7 @@ fn snapshot_validation_preserves_nulls_and_rejects_inconsistent_outputs() {
     crossed.result.forecasts[0].quantiles = vec![3.0, 2.0, 1.0];
     validation::payload(&crossed).unwrap();
 
-    let mutations: &[(&str, fn(&mut CreateStudioForecast))] = &[
+    let mutations: &[Mutation<CreateStudioForecast>] = &[
         ("missing name", |p| p.name.clear()),
         ("different model", |p| {
             p.result.model.bit_id = "another-model".into()
@@ -335,7 +337,7 @@ fn snapshot_metrics_allow_json_rounding_but_reject_changed_values_or_identity() 
         serde_json::to_value(&original.result.backtest.as_ref().unwrap().forecasts).unwrap()
     );
 
-    let mutations: &[(&str, fn(&mut StudioBacktestMetric))] = &[
+    let mutations: &[Mutation<StudioBacktestMetric>] = &[
         ("changed metric", |m| m.mae = Some(m.mae.unwrap() + 1e-10)),
         ("nonfinite mae", |m| m.mae = Some(f64::NAN)),
         ("nonfinite rmse", |m| m.rmse = Some(f64::INFINITY)),
@@ -382,7 +384,7 @@ fn saved_holdout_must_fit_model_capabilities_even_when_the_outlook_fits() {
 fn historical_snapshot_validation_uses_only_the_selected_holdout_window() {
     let original = historical_payload();
     validation::payload(&original).unwrap();
-    let mutations: &[(&str, fn(&mut CreateStudioForecast))] = &[
+    let mutations: &[Mutation<CreateStudioForecast>] = &[
         ("different result offset", |p| {
             p.result.backtest.as_mut().unwrap().offset = 0
         }),

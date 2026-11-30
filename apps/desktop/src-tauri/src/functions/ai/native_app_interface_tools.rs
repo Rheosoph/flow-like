@@ -519,7 +519,7 @@ mod tests {
                 fold.run_id.as_deref(),
                 &json!({"run_id":"app-run"}),
                 std::time::Duration::from_millis(5),
-                || std::future::pending::<Result<(), String>>(),
+                std::future::pending::<Result<(), String>>,
             ),
         )
         .await

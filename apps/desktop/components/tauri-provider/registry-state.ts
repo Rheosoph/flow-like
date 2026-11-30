@@ -595,8 +595,8 @@ export class RegistryState implements IRegistryState {
 		}
 	}
 
+	/** Native initializes on demand; `ensureInit` would queue behind a catalog rebuild. */
 	async getInstalledPackages(): Promise<InstalledPackage[]> {
-		await this.ensureInit();
 		return invoke("registry_get_installed_packages");
 	}
 

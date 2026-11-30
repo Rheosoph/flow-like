@@ -271,6 +271,10 @@ pub async fn evaluate_once(
 }
 
 /// What one transaction attempt did with a listed rule.
+#[allow(
+    clippy::large_enum_variant,
+    reason = "one per transaction attempt, never stored"
+)]
 enum RuleOutcome {
     /// The rule vanished, was disabled or edited, or another replica evaluated
     /// it since the pass listed it.

@@ -208,6 +208,50 @@ impl ProxyEmbeddingModel {
     }
 }
 
+#[async_trait]
+impl EmbeddingModelLogic for ProxyEmbeddingModel {
+    async fn get_splitter(
+        &self,
+        capacity: Option<usize>,
+        overlap: Option<usize>,
+    ) -> Result<(GeneralTextSplitter, GeneralTextSplitter)> {
+        let params = &self.provider;
+        let max_tokens = capacity.unwrap_or(params.input_length as usize);
+        let max_tokens = std::cmp::min(max_tokens, params.input_length as usize);
+        let overlap = overlap.unwrap_or(20);
+
+        // Use character-based splitter for proxy mode (no tokenizer needed)
+        let config_md = ChunkConfig::new(max_tokens)
+            .with_sizer(Characters)
+            .with_overlap(overlap)?;
+
+        let config = ChunkConfig::new(max_tokens)
+            .with_sizer(Characters)
+            .with_overlap(overlap)?;
+
+        let text_splitter = Arc::new(TextSplitter::new(config));
+        let text_splitter = GeneralTextSplitter::TextCharacters(text_splitter);
+        let markdown_splitter = Arc::new(MarkdownSplitter::new(config_md));
+        let markdown_splitter = GeneralTextSplitter::MarkdownCharacter(markdown_splitter);
+
+        Ok((text_splitter, markdown_splitter))
+    }
+
+    async fn text_embed_query(&self, texts: &Vec<String>) -> Result<Vec<Vec<f32>>> {
+        // Note: prefix is applied by the API server, not here
+        self.call_api(texts, "query").await
+    }
+
+    async fn text_embed_document(&self, texts: &Vec<String>) -> Result<Vec<Vec<f32>>> {
+        // Note: prefix is applied by the API server, not here
+        self.call_api(texts, "document").await
+    }
+
+    fn as_cacheable(&self) -> Arc<dyn Cacheable> {
+        Arc::new(self.clone())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -358,49 +402,5 @@ mod tests {
             normalize_api_base_url("api.flow-like.com"),
             "https://api.flow-like.com"
         );
-    }
-}
-
-#[async_trait]
-impl EmbeddingModelLogic for ProxyEmbeddingModel {
-    async fn get_splitter(
-        &self,
-        capacity: Option<usize>,
-        overlap: Option<usize>,
-    ) -> Result<(GeneralTextSplitter, GeneralTextSplitter)> {
-        let params = &self.provider;
-        let max_tokens = capacity.unwrap_or(params.input_length as usize);
-        let max_tokens = std::cmp::min(max_tokens, params.input_length as usize);
-        let overlap = overlap.unwrap_or(20);
-
-        // Use character-based splitter for proxy mode (no tokenizer needed)
-        let config_md = ChunkConfig::new(max_tokens)
-            .with_sizer(Characters)
-            .with_overlap(overlap)?;
-
-        let config = ChunkConfig::new(max_tokens)
-            .with_sizer(Characters)
-            .with_overlap(overlap)?;
-
-        let text_splitter = Arc::new(TextSplitter::new(config));
-        let text_splitter = GeneralTextSplitter::TextCharacters(text_splitter);
-        let markdown_splitter = Arc::new(MarkdownSplitter::new(config_md));
-        let markdown_splitter = GeneralTextSplitter::MarkdownCharacter(markdown_splitter);
-
-        Ok((text_splitter, markdown_splitter))
-    }
-
-    async fn text_embed_query(&self, texts: &Vec<String>) -> Result<Vec<Vec<f32>>> {
-        // Note: prefix is applied by the API server, not here
-        self.call_api(texts, "query").await
-    }
-
-    async fn text_embed_document(&self, texts: &Vec<String>) -> Result<Vec<Vec<f32>>> {
-        // Note: prefix is applied by the API server, not here
-        self.call_api(texts, "document").await
-    }
-
-    fn as_cacheable(&self) -> Arc<dyn Cacheable> {
-        Arc::new(self.clone())
     }
 }

@@ -382,7 +382,7 @@ mod tests {
         assert!(!records(&minimal, REQUEST_ATTEMPT_ACTION));
         let standard = config(AuditLevel::Standard, true, false);
         assert!(records(&standard, "pat.delete"));
-        assert!(records(&standard, "board.update".to_string()));
+        assert!(records(&standard, "board.update"));
         assert!(!records(&standard, REQUEST_FINISH_ACTION));
         let verbose = config(AuditLevel::Verbose, true, false);
         assert!(records(&verbose, "board.commands.execute"));

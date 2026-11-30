@@ -745,9 +745,15 @@ fn decode_text(body: &[u8]) -> Result<Cow<'_, str>> {
 }
 
 fn decode_utf16(units: &[u8], unit: fn([u8; 2]) -> u16) -> String {
-    char::decode_utf16(units.chunks_exact(2).map(|pair| unit([pair[0], pair[1]])))
-        .map(|decoded| decoded.unwrap_or(char::REPLACEMENT_CHARACTER))
-        .collect()
+    char::decode_utf16(
+        units
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| unit([pair[0], pair[1]])),
+    )
+    .map(|decoded| decoded.unwrap_or(char::REPLACEMENT_CHARACTER))
+    .collect()
 }
 
 const WINDOWS_1252_C1: [char; 32] = [

@@ -597,7 +597,7 @@ mod security_tests {
         let server = tokio::spawn(async move {
             let (mut socket, _) = listener.accept().await.unwrap();
             let mut request = [0; 1024];
-            socket.read(&mut request).await.unwrap();
+            let _request_len = socket.read(&mut request).await.unwrap();
             socket.write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n4\r\n1234\r\n4\r\n5678\r\n0\r\n\r\n").await.unwrap();
         });
         let client = GuardedHttpClient::configured(
@@ -629,7 +629,7 @@ mod security_tests {
             for _ in 0..2 {
                 let (mut socket, _) = listener.accept().await.unwrap();
                 let mut request = [0; 1024];
-                socket.read(&mut request).await.unwrap();
+                let _request_len = socket.read(&mut request).await.unwrap();
                 socket
                     .write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
                     .await

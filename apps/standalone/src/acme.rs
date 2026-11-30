@@ -188,6 +188,7 @@ pub(crate) fn delete(store: &StateStore, id: &str, expected_revision: u64) -> Re
     disable(store, id)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn configure(
     store: &StateStore,
     id: &str,

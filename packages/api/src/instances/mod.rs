@@ -137,7 +137,7 @@ fn validate_usage(
     require_live_proof: bool,
 ) -> Result<(), ApiError> {
     let grant = &graph.grant.info;
-    let billing = &require_billing(&graph)?.info;
+    let billing = &require_billing(graph)?.info;
     let instance = &graph.instance.receipt;
     if usage.instance_id != instance.instance_id
         || usage.device_id != instance.device_id
@@ -759,12 +759,12 @@ pub(super) async fn authenticate_model_request_with_context(
     if headers.get_all("x-flow-like-app-id").iter().count() > 1 {
         return Err(ApiError::bad_request("Duplicate project attribution"));
     }
-    if let Some(app) = headers.get("x-flow-like-app-id") {
-        if app.to_str().ok() != claims.app_id.as_deref() {
-            return Err(ApiError::forbidden(
-                "Project attribution differs from the instance grant",
-            ));
-        }
+    if let Some(app) = headers.get("x-flow-like-app-id")
+        && app.to_str().ok() != claims.app_id.as_deref()
+    {
+        return Err(ApiError::forbidden(
+            "Project attribution differs from the instance grant",
+        ));
     }
     for name in [
         "x-flow-like-payer-id",

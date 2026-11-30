@@ -1,5 +1,8 @@
 extern crate flow_like_runtime as flow_like;
 
+pub mod pins;
+pub mod provider;
+pub mod request;
 mod vertex;
 pub use vertex::validate_vertex_endpoint;
 

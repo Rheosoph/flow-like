@@ -6942,6 +6942,10 @@ fn is_streaming_data_output_pin_name(name: &str) -> bool {
 }
 
 #[derive(Debug, Clone)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "private enum with 25+ construct/match sites; boxing meta would churn the reconciler"
+)]
 enum NodeEntity {
     Existing(String),
     New {
@@ -7230,6 +7234,10 @@ fn closed_platform_struct_field_name(schema: &str, field: &str) -> Option<&'stat
 }
 
 #[derive(Debug, Clone)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "private enum with 30+ construct/match sites; boxing the source would churn the reconciler"
+)]
 enum SymbolValue {
     Source(ValueSource),
     Literal(flow_like_types::Value),
@@ -7779,6 +7787,10 @@ fn render_use_decl(decl: &UseDecl) -> String {
 
 /// What a FlowScript call resolved to.
 #[derive(Debug, Clone)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "private enum matched at 8+ sites that clone or move the metadata; boxing buys little"
+)]
 enum CallTarget {
     Catalog(NodeMetadata),
     /// A FlowScript `function`, by its (module, name) identity.
@@ -10587,13 +10599,11 @@ impl<'a> StructuralPlanner<'a> {
             .as_deref()
             .filter(|anchor| !board_contains_entity_id(self.existing, anchor))
             .map(str::to_string);
-        if block_has_no_executable_statements(&event.body) {
-            if event.anchor.is_none() {
-                self.result.diagnostics.push(format!(
+        if block_has_no_executable_statements(&event.body) && event.anchor.is_none() {
+            self.result.diagnostics.push(format!(
                     "new event `{}` has no executable body nodes; an Event entry is a registration target, not a complete workflow",
                     event.name
                 ));
-            }
         }
         let entry = match &event.anchor {
             Some(anchor) => match find_board_node(self.existing, anchor) {

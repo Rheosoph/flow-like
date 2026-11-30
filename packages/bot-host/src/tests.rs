@@ -470,7 +470,14 @@ fn a_local_call_transcript_wakes_the_direct_bot_or_the_named_group_bot() {
     use flow_like_types::inbox::ConversationKind;
     let check = |kind, mentions: &[&str], bot| {
         let line = spoken(mentions);
-        crate::rule::waiting(kind, bot, &[line.clone()], line.created_at, false, false)
+        crate::rule::waiting(
+            kind,
+            bot,
+            std::slice::from_ref(&line),
+            line.created_at,
+            false,
+            false,
+        )
     };
     assert!(
         check(ConversationKind::Direct, &[], "bot")
@@ -494,7 +501,7 @@ fn a_group_call_transcript_wakes_only_a_bot_with_a_decision_model_to_read_along(
         crate::rule::waiting(
             ConversationKind::Group,
             bot,
-            &[line.clone()],
+            std::slice::from_ref(&line),
             line.created_at,
             false,
             has_decision_model,
@@ -506,7 +513,7 @@ fn a_group_call_transcript_wakes_only_a_bot_with_a_decision_model_to_read_along(
         crate::rule::waiting(
             ConversationKind::Group,
             "bot",
-            &[line.clone()],
+            std::slice::from_ref(&line),
             line.created_at,
             true,
             true,

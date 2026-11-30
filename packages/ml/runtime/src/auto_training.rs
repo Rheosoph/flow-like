@@ -485,7 +485,11 @@ pub fn generate_candidates(
                 } else {
                     128
                 }),
-            learning_rate: if rng.next() % 2 == 0 { 0.003 } else { 0.01 },
+            learning_rate: if rng.next().is_multiple_of(2) {
+                0.003
+            } else {
+                0.01
+            },
             seed: search.seed,
             gradient_clip: 5.0,
         };
@@ -2240,6 +2244,7 @@ impl AutoTrainingController {
         Ok(scores)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn observe(
         &self,
         id: &str,

@@ -253,7 +253,7 @@ mod execution {
                         && actual.ack_wait >= Duration::from_millis(js.ack_wait_ms),
                         "Existing JetStream consumer must use explicit acknowledgements, one pending message, the requested filter and sufficient acknowledgement wait")?;
                     let messages = consumer.stream().max_messages_per_batch(1).messages().await.map_err(client_error)?;
-                    Ok::<_, Error>(Source::JetStream(messages))
+                    Ok::<_, Error>(Source::JetStream(Box::new(messages)))
                 } else {
                     let subscriber = match &request.queue_group {
                         Some(group) => self.client.queue_subscribe(request.subject.clone(), group.clone()).await,
@@ -280,7 +280,7 @@ mod execution {
 
     enum Source {
         Core(async_nats::Subscriber),
-        JetStream(async_nats::jetstream::consumer::pull::Stream),
+        JetStream(Box<async_nats::jetstream::consumer::pull::Stream>),
     }
 
     pub struct Consumer {

@@ -27,6 +27,8 @@ export interface InitCapabilities {
 	mediaIds?: string[];
 	uploads?: boolean;
 	resources?: boolean;
+	/** Links open in a new tab (the `links` capability was granted); else a click on an external link does nothing. */
+	links?: boolean;
 }
 
 export interface InitPayload {

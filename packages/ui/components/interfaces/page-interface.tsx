@@ -59,6 +59,7 @@ import {
 	type A2UINavigationMessageInterceptor,
 	interceptA2UINavigationMessage,
 } from "../a2ui/navigation-message";
+import { PageActiveProvider } from "../a2ui/page-active-context";
 import type {
 	A2UIServerMessage,
 	Surface,
@@ -211,6 +212,8 @@ function PageInterfaceInner({
 	const isDisposedRef = useRef(false);
 	const executionPendingRef = useRef(executionPending);
 	executionPendingRef.current = executionPending;
+	const activeRef = useRef(active);
+	activeRef.current = active;
 	const markLoadRevealed = useCallback(() => {
 		const trace = loadRunTraceRef.current;
 		if (!trace) return;
@@ -416,6 +419,9 @@ function PageInterfaceInner({
 
 			// Handle open dialog
 			if (message.type === "openDialog") {
+				// A dialog is drawn over the whole window; a page nobody is looking at must not
+				// put one over the route that is on screen.
+				if (!activeRef.current) return;
 				const { route, title, queryParams, dialogId } = message as {
 					route: string;
 					title?: string;
@@ -871,74 +877,76 @@ function PageInterfaceInner({
 				style={canvasStyle}
 			>
 				<DataProvider initialData={[]}>
-					<A2UIRenderer
-						surface={activeSurfaceForRenderer}
-						widgetRefs={page.widgetRefs}
-						className="w-full flex-1"
-						appId={appId}
-						boardId={pageExecutionBoardId}
-						boardVersion={pageExecutionVersion}
-						eventId={event.id}
-						governedPage={isGovernedPage}
-						elementDemand={pageElementDemand}
-						onA2UIMessage={handleA2UIMessage}
-						onNavigationMessage={onNavigationMessage}
-						isPreviewMode={!executionPending}
-						executionPending={executionPending}
-						openDialog={openDialog}
-						closeDialog={closeDialog}
-						agentBridge={
-							appId ? (
-								<>
-									<NativeWidgetPageCaptureBridge
-										key={JSON.stringify([
-											appId,
-											page.id,
-											pageRevision ?? page.updatedAt,
-											pageExecutionRevision,
-										])}
-										appId={appId}
-										page={page}
-										surface={activeSurface}
-										path={pageRoute}
-										search={
-											providedQueryParams
-												? search
-												: nativeWidgetPageQuery(hostSearch)
-										}
-										pageRevision={
-											pageSurfaceRevision(
+					<PageActiveProvider value={active}>
+						<A2UIRenderer
+							surface={activeSurfaceForRenderer}
+							widgetRefs={page.widgetRefs}
+							className="w-full flex-1"
+							appId={appId}
+							boardId={pageExecutionBoardId}
+							boardVersion={pageExecutionVersion}
+							eventId={event.id}
+							governedPage={isGovernedPage}
+							elementDemand={pageElementDemand}
+							onA2UIMessage={handleA2UIMessage}
+							onNavigationMessage={onNavigationMessage}
+							isPreviewMode={!executionPending}
+							executionPending={executionPending}
+							openDialog={openDialog}
+							closeDialog={closeDialog}
+							agentBridge={
+								appId ? (
+									<>
+										<NativeWidgetPageCaptureBridge
+											key={JSON.stringify([
+												appId,
+												page.id,
 												pageRevision ?? page.updatedAt,
 												pageExecutionRevision,
-											) ?? page.updatedAt
-										}
-										ready={
-											active &&
-											!executionPending &&
-											!auth?.isLoading &&
-											!isLoadEventRunning &&
-											(!page.onLoadEventId ||
-												Boolean(
-													loadEventExecutionKey &&
-														successfulLoadEventKey === loadEventExecutionKey,
-												))
-										}
-									/>
-									{!executionPending && (
-										<LivePageAgentBridge
+											])}
 											appId={appId}
-											pageId={activeSurface.id}
-											eventId={event.id}
-											getSurface={() => surfaceRef.current}
-											getContainer={() => pageContainerRef.current}
-											applyServerMessage={handleA2UIMessage}
-											loading={isLoadEventRunning}
+											page={page}
+											surface={activeSurface}
+											path={pageRoute}
+											search={
+												providedQueryParams
+													? search
+													: nativeWidgetPageQuery(hostSearch)
+											}
+											pageRevision={
+												pageSurfaceRevision(
+													pageRevision ?? page.updatedAt,
+													pageExecutionRevision,
+												) ?? page.updatedAt
+											}
+											ready={
+												active &&
+												!executionPending &&
+												!auth?.isLoading &&
+												!isLoadEventRunning &&
+												(!page.onLoadEventId ||
+													Boolean(
+														loadEventExecutionKey &&
+															successfulLoadEventKey === loadEventExecutionKey,
+													))
+											}
 										/>
-									)}
-								</>
-							) : undefined
-						}
-					/>
+										{!executionPending && (
+											<LivePageAgentBridge
+												appId={appId}
+												pageId={activeSurface.id}
+												eventId={event.id}
+												getSurface={() => surfaceRef.current}
+												getContainer={() => pageContainerRef.current}
+												applyServerMessage={handleA2UIMessage}
+												loading={isLoadEventRunning}
+											/>
+										)}
+									</>
+								) : undefined
+							}
+						/>
+					</PageActiveProvider>
 				</DataProvider>
 			</div>
 		</div>

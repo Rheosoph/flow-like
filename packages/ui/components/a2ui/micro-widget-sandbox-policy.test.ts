@@ -1,11 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { WidgetPolicy } from "./micro-widget-policy";
+import { type WidgetPolicy, readWidgetPolicy } from "./micro-widget-policy";
 import {
 	describeMicroWidgetSandbox,
 	isMicroWidgetLocalSource,
 	isMicroWidgetNetworkSource,
+	microWidgetFrameSandbox,
 	serializeMicroWidgetCsp,
 } from "./micro-widget-sandbox-policy";
 
@@ -236,5 +237,26 @@ describe("describeMicroWidgetSandbox", () => {
 		for (const keyword of ["'none'", "blob:", "data:", "bundle"]) {
 			expect(isMicroWidgetNetworkSource(keyword)).toBe(false);
 		}
+	});
+	test("links open popups that escape the sandbox, on the frame as in the document", () => {
+		expect(microWidgetFrameSandbox(null)).toBe("allow-scripts allow-forms");
+		expect(microWidgetFrameSandbox({ downloads: true })).toBe(
+			"allow-scripts allow-forms allow-downloads",
+		);
+		expect(microWidgetFrameSandbox({ links: true })).toBe(
+			"allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox",
+		);
+		expect(
+			describeMicroWidgetSandbox({ downloads: true, links: true }).sandbox,
+		).toEqual([
+			{ token: "allow-scripts" },
+			{ token: "allow-forms" },
+			{ token: "allow-downloads", grantedBy: "downloads" },
+			{ token: "allow-popups", grantedBy: "links" },
+			{ token: "allow-popups-to-escape-sandbox", grantedBy: "links" },
+		]);
+		// a stored or received policy may carry it; unknown keys stay rejected
+		expect(readWidgetPolicy({ links: true })).toEqual({ links: true });
+		expect(readWidgetPolicy({ popups: true })).toBeNull();
 	});
 });

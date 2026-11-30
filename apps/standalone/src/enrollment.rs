@@ -283,6 +283,7 @@ pub async fn create_release_package(
     .await
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn create_package_inner(
     controller_dir: &Path,
     api_url: &str,
@@ -1206,10 +1207,6 @@ impl DeviceSession {
         &self.manifest.device_id
     }
 
-    pub(crate) fn http_client(&self) -> &Client {
-        &self.client
-    }
-
     /// One DPoP-authorized call to `path` below the API base; answers the status and the body
     /// (at most `max_bytes`) of any response so a caller can map hub errors itself. A query
     /// after `?` is sent but not signed: the proof names the endpoint without it.
@@ -1289,7 +1286,7 @@ impl DeviceSession {
         }
         let token = &lease.as_ref().context("Missing session lease")?.token;
         let proof = self.keys.dpop(method, endpoint, token)?;
-        Ok((Zeroizing::new(format!("DPoP {}", &**token)), proof))
+        Ok((Zeroizing::new(format!("DPoP {}", **token)), proof))
     }
 
     pub async fn heartbeat(&self, heartbeat: &DeviceHeartbeat) -> Result<()> {

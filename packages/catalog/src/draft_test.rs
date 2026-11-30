@@ -670,9 +670,8 @@ impl NodeLogic for BoundedNode {
             return Err(error);
         }
         if context.node.node_name() == "struct_set" {
-            let field: String = context.evaluate_pin("field").await.map_err(|e| {
+            let field: String = context.evaluate_pin("field").await.inspect_err(|e| {
                 self.evidence.error(e.to_string());
-                e
             })?;
             // The native setter can create an object for every missing path segment.
             if field.chars().filter(|c| matches!(c, '.' | '[')).count() >= 32 {
@@ -686,9 +685,8 @@ impl NodeLogic for BoundedNode {
                 context
                     .evaluate_pin("function_layer_id")
                     .await
-                    .map_err(|e| {
+                    .inspect_err(|e| {
                         self.evidence.error(e.to_string());
-                        e
                     })?,
             )
         } else {

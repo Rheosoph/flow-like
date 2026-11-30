@@ -112,7 +112,7 @@ async fn main() -> Result<(), Error> {
 
     let db = connect_database().await;
 
-    let config = aws_config::load_from_env().await;
+    let config = aws_config::load_defaults(aws_config::BehaviorVersion::latest()).await;
     let dynamo = create_dynamo_client(&config);
     let s3 = S3Client::new(&config);
     let legacy = event_handler::LegacyBaseline::from_env()

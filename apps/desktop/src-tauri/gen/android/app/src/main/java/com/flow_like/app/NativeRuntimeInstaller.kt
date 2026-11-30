@@ -60,13 +60,17 @@ object NativeRuntimeInstaller {
                     throw error
                 }
             }
-            nativeLoaded = true
         } catch (error: LinkageError) {
             throw IllegalStateException("Flow-Like could not load its runtime. Restart the app, or reinstall it from Google Play or the complete APK.", error)
         } catch (error: RuntimeException) {
             throw IllegalStateException("Flow-Like could not prepare its runtime. Check available storage and try again.", error)
         }
+        // rustls-platform-verifier panics on the first TLS handshake without the JVM and context.
+        nativeInitTls(fresh.applicationContext)
+        nativeLoaded = true
     }
+
+    @JvmStatic private external fun nativeInitTls(context: Context)
 
     internal fun removeFailedExtraction(directory: File, library: String, version: String): Boolean {
         if (library !in nativeLibraries || version.isEmpty() || version.any { it !in '0'..'9' }) return false

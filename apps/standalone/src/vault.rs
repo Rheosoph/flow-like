@@ -44,13 +44,14 @@ pub fn write_new_private(path: &Path, bytes: &[u8]) -> Result<()> {
         });
         let temporary = parent.join(format!(".{name}.{}.tmp", uuid::Uuid::new_v4()));
         let result = publish_private(&temporary, path, parent, bytes);
-        if let Err(error) = std::fs::remove_file(&temporary) {
-            if error.kind() != std::io::ErrorKind::NotFound && result.is_ok() {
-                tracing::warn!(
-                    "Private file {} was published, but its staging file remains: {error}",
-                    path.display()
-                );
-            }
+        if let Err(error) = std::fs::remove_file(&temporary)
+            && error.kind() != std::io::ErrorKind::NotFound
+            && result.is_ok()
+        {
+            tracing::warn!(
+                "Private file {} was published, but its staging file remains: {error}",
+                path.display()
+            );
         }
         result
     }
@@ -225,10 +226,10 @@ pub fn load_or_create_key<const N: usize>(path: &Path, label: &str) -> Result<Ze
     if missing {
         let mut key = Zeroizing::new([0; N]);
         OsRng.fill_bytes(key.as_mut());
-        if let Err(error) = write_new_private(path, key.as_ref()) {
-            if std::fs::symlink_metadata(path).map_or(true, |metadata| metadata.len() == 0) {
-                return Err(error);
-            }
+        if let Err(error) = write_new_private(path, key.as_ref())
+            && std::fs::symlink_metadata(path).map_or(true, |metadata| metadata.len() == 0)
+        {
+            return Err(error);
         }
     }
     let bytes = read_private(path)?;

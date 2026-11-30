@@ -320,8 +320,10 @@ mod tests {
     fn fixture_vectors(fixtures: &std::path::Path, entry: &serde_json::Value) -> Result<Vec<f32>> {
         let bytes = std::fs::read(fixtures.join(entry["vector_file"].as_str().unwrap()))?;
         Ok(bytes
-            .chunks_exact(4)
-            .map(|bytes| f32::from_le_bytes(bytes.try_into().unwrap()))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|bytes| f32::from_le_bytes(*bytes))
             .collect())
     }
 

@@ -53,7 +53,7 @@ impl NodeLogic for CallReferenceNode {
         context.deactivate_exec_pin("exec_out").await?;
         let fn_ref: String = context.evaluate_pin("fn_ref").await?;
 
-        let pins_to_evaluate: Vec<_> = context.node.pins.iter().cloned().collect();
+        let pins_to_evaluate: Vec<_> = context.node.pins.to_vec();
         let mut content_pins = HashMap::with_capacity(pins_to_evaluate.len());
         let mut failed_pins = Vec::new();
 

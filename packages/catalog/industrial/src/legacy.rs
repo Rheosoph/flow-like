@@ -254,6 +254,33 @@ impl NodeLogic for ReadOpcUaSensorNode {
     }
 }
 
+fn operation_node<I: JsonSchema + Serialize, O: JsonSchema + Serialize>(
+    id: &str,
+    name: &str,
+    description: &str,
+    function: &str,
+    category: &str,
+    sensitive_input: bool,
+) -> flow_like::flow::node::Node {
+    crate::node::operation_node::<I, O>(
+        id,
+        name,
+        description,
+        "inspection",
+        function,
+        category,
+        sensitive_input,
+    )
+}
+
+#[cfg(feature = "execute")]
+async fn decode_operation(
+    _: &mut ExecutionContext,
+    request: DecodeRegistersRequest,
+) -> Result<Vec<SensorValue>> {
+    decode(request)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -281,31 +308,4 @@ mod tests {
         config.validate().unwrap();
         assert_eq!(config.pki_dir, "/executor/app/opcua-pki");
     }
-}
-
-fn operation_node<I: JsonSchema + Serialize, O: JsonSchema + Serialize>(
-    id: &str,
-    name: &str,
-    description: &str,
-    function: &str,
-    category: &str,
-    sensitive_input: bool,
-) -> flow_like::flow::node::Node {
-    crate::node::operation_node::<I, O>(
-        id,
-        name,
-        description,
-        "inspection",
-        function,
-        category,
-        sensitive_input,
-    )
-}
-
-#[cfg(feature = "execute")]
-async fn decode_operation(
-    _: &mut ExecutionContext,
-    request: DecodeRegistersRequest,
-) -> Result<Vec<SensorValue>> {
-    decode(request)
 }

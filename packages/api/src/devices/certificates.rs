@@ -2348,7 +2348,7 @@ mod tests {
         policy.policy_version = 2;
         policy.previous_policy_digest = Some(compact_digest(&first_policy));
         policy.grants.retain(|grant| grant.user_id == "reader");
-        let second_policy = sign_management_policy(&policy, &invitation).unwrap();
+        let second_policy = sign_management_policy(policy, invitation).unwrap();
         db.execute_raw(sql(r#"INSERT INTO "DeviceManagementPolicy"("deviceId",version,digest,"policyJws","expiresAt","createdAt") VALUES('device',2,$1,$2,$3,$4)"#, [compact_digest(&second_policy).into(), second_policy.into(), policy.expires_at.into(), now.into()])).await.unwrap();
         let sink = FakeDelivery {
             db: Some(db.clone()),

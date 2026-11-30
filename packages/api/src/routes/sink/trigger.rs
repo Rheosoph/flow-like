@@ -1868,18 +1868,18 @@ pub async fn trigger_http(
     };
 
     // Check auth token if set
-    if let Some(expected_token) = &sink.auth_token {
-        if !http_auth_token_matches(&headers, expected_token) {
-            return Ok((
-                StatusCode::UNAUTHORIZED,
-                Json(TriggerResponse {
-                    triggered: false,
-                    run_id: None,
-                    message: "Invalid or missing auth token".to_string(),
-                }),
-            )
-                .into_response());
-        }
+    if let Some(expected_token) = &sink.auth_token
+        && !http_auth_token_matches(&headers, expected_token)
+    {
+        return Ok((
+            StatusCode::UNAUTHORIZED,
+            Json(TriggerResponse {
+                triggered: false,
+                run_id: None,
+                message: "Invalid or missing auth token".to_string(),
+            }),
+        )
+            .into_response());
     }
 
     // Create the run id before parsing so multipart files can be staged under

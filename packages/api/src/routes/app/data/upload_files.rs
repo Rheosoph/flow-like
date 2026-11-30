@@ -47,7 +47,7 @@ async fn sign_uploads(
     let mut reservations = Vec::new();
     for (_, path, bytes) in &entries {
         if let Some(form) =
-            super::upload_policy::bounded_form(credentials, &path.to_string(), *bytes, ttl)?
+            super::upload_policy::bounded_form(credentials, path.as_ref(), *bytes, ttl)?
         {
             reservations.push((form.bucket, path.to_string(), *bytes));
         }
@@ -63,7 +63,7 @@ async fn sign_uploads(
     }
     Ok(stream::iter(entries)
         .map(|(prefix, upload_path, bytes)| async move {
-            match super::upload_policy::bounded_form(credentials, &upload_path.to_string(), bytes, ttl) {
+            match super::upload_policy::bounded_form(credentials, upload_path.as_ref(), bytes, ttl) {
                 Ok(Some(form)) => return json::json!({ "prefix": prefix, "url": form.url, "method": form.method, "fields": form.fields }),
                 Err(error) => return json::json!({ "prefix": prefix, "error": error.public_message().unwrap_or("Unable to authorize this upload.") }),
                 Ok(None) => {},

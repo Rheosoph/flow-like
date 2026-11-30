@@ -401,6 +401,7 @@ impl DeviceRunner {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn env_factory(
         &self,
         grant: &DeviceTurnGrant,

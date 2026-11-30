@@ -24,7 +24,8 @@ use flow_like_wasm::widget_bundle::{
     BUNDLE_MANIFEST_PATH, WidgetBundleManifest, widget_entry_path, widget_store_dir,
 };
 use flow_like_wasm::widget_frame::{
-    BASELINE_GRANT_SEGMENT, WIDGET_ASSET_CSP, inject_document_csp_meta, is_desktop_grant_id,
+    BASELINE_GRANT_SEGMENT, FrameSandbox, WIDGET_ASSET_CSP, inject_document_csp_meta,
+    is_desktop_grant_id,
     is_valid_bundle_hash, is_valid_package_id, widget_child_document_urls, widget_document_csp,
     widget_frame_csp, widget_frame_document, widget_frame_meta_csp,
 };
@@ -259,16 +260,12 @@ pub(crate) fn serve_from_store(
     match route {
         WidgetRoute::Frame { widget_id, grant } => {
             let granted = grant.and_then(|grant| {
-                resolve(widget_id, grant).map(|granted| (grant, granted.effective.downloads))
+                resolve(widget_id, grant)
+                    .map(|granted| (grant, FrameSandbox::of(&granted.effective)))
             });
-            let (child_grant, allow_downloads) = granted.unwrap_or((BASELINE_GRANT_SEGMENT, false));
-            frame_response(
-                &bundle,
-                widget_id,
-                child_grant,
-                grant.is_none(),
-                allow_downloads,
-            )
+            let (child_grant, sandbox) =
+                granted.unwrap_or((BASELINE_GRANT_SEGMENT, FrameSandbox::default()));
+            frame_response(&bundle, widget_id, child_grant, grant.is_none(), sandbox)
         }
         WidgetRoute::Document { widget_id, grant } => {
             let policy = resolve(widget_id, grant)
@@ -293,12 +290,12 @@ fn frame_response(
     widget_id: &str,
     child_grant: &str,
     legacy: bool,
-    allow_downloads: bool,
+    sandbox: FrameSandbox,
 ) -> http::Response<Vec<u8>> {
     let relative = if legacy { "../" } else { "../../" };
     let child_urls =
         widget_child_document_urls(&[bundle.to_string()], widget_id, child_grant, None);
-    let body = widget_frame_document(relative, widget_id, child_grant, None, allow_downloads);
+    let body = widget_frame_document(relative, widget_id, child_grant, None, sandbox);
     let Some(body) = body.filter(|_| !child_urls.is_empty()) else {
         return status_response(http::StatusCode::BAD_REQUEST);
     };
@@ -308,7 +305,7 @@ fn frame_response(
         .header(http::header::CONTENT_TYPE, "text/html; charset=utf-8")
         .header(
             http::header::CONTENT_SECURITY_POLICY,
-            widget_frame_csp(&child_urls, allow_downloads),
+            widget_frame_csp(&child_urls, sandbox),
         )
         .header(http::header::CACHE_CONTROL, "no-store")
         .header(http::header::X_CONTENT_TYPE_OPTIONS, "nosniff")

@@ -166,6 +166,8 @@ flow-like = { workspace = true, features = ["copilot", "app-runtime", "tauri", "
 
 [target."cfg(target_os = \"android\")".dependencies]
 jni = "0.21.1"
+jni_0_22 = { package = "jni", version = "0.22", default-features = false }
+rustls-platform-verifier = "0.7"
 flow-like-catalog = { workspace = true, default-features = false, features = ["mobile", "draft-testing"] }
 
 [target."cfg(target_os = \"linux\")".dependencies]

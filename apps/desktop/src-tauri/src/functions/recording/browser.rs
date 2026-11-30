@@ -401,15 +401,14 @@ async fn record_page(
                         }
                     }
                 }
-                if message["method"] == "Page.navigatedWithinDocument" && message["params"]["frameId"] == page.main_frame_id {
-                    if let Some(url) = message["params"]["url"].as_str() {
+                if message["method"] == "Page.navigatedWithinDocument" && message["params"]["frameId"] == page.main_frame_id
+                    && let Some(url) = message["params"]["url"].as_str() {
                         let kind = if message["params"]["navigationType"] == "historyApi" || last_user_action.take().is_some_and(|at| at.elapsed() < Duration::from_secs(2)) { BrowserActionKind::WaitForUrl } else { BrowserActionKind::Navigate };
                         if let Ok(mut action) = serde_json::from_value::<BrowserAction>(json!({"kind": kind, "url": url})) {
                             action.tab_id = tab_id.clone();
                             let _ = tx.send(CaptureMessage::Input(InputEvent::browser(ActionType::Browser { action }, Utc::now())));
                         }
                     }
-                }
                 if message["method"] == "Runtime.bindingCalled" && message["params"]["name"] == BINDING {
                     let Some(payload) = message["params"]["payload"].as_str() else { continue; };
                     match binding_action(payload) {

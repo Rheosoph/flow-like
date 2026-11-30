@@ -1823,6 +1823,40 @@ pub fn validate_polynomial_degree(degree: f64) -> Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "execute")]
+pub fn is_positive_finite(value: f64) -> bool {
+    value.is_finite() && value > 0.0
+}
+
+/// Applies the SVM nodes' `Kernel` / `Kernel Parameter` pins to `params`: the
+/// parameter is the Gaussian width or the polynomial degree, and unused for
+/// `Linear`.
+#[cfg(feature = "execute")]
+pub fn apply_svm_kernel<T>(
+    params: linfa_svm::SvmParams<f64, T>,
+    kernel: &str,
+    kernel_param: f64,
+) -> Result<linfa_svm::SvmParams<f64, T>> {
+    match kernel {
+        "Gaussian" => {
+            if !is_positive_finite(kernel_param) {
+                return Err(anyhow!(
+                    "Gaussian kernel parameter must be a finite value > 0, got {kernel_param}"
+                ));
+            }
+            Ok(params.gaussian_kernel(kernel_param))
+        }
+        "Linear" => Ok(params.linear_kernel()),
+        "Polynomial" => {
+            validate_polynomial_degree(kernel_param)?;
+            Ok(params.polynomial_kernel(POLYNOMIAL_KERNEL_CONSTANT, kernel_param))
+        }
+        other => Err(anyhow!(
+            "Unknown kernel `{other}`. Expected `Gaussian`, `Linear` or `Polynomial`"
+        )),
+    }
+}
+
 /// How the level order of an ordinal target column was established.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub enum OrdinalOrdering {

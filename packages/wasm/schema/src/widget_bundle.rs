@@ -12,7 +12,6 @@ use crate::widget::{WIDGET_PROTOCOL, WidgetContract, is_valid_widget_id};
 use crate::widget_frame::is_valid_package_id;
 use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{Cursor, Read, Seek, Write};
 use std::path::{Component, Path, PathBuf};
@@ -28,7 +27,7 @@ pub const WIDGET_BUNDLE_EXTENSION: &str = "flwb";
 pub const WIDGET_BUNDLE_MEDIA_TYPE: &str = "application/vnd.flow-like.widget-bundle";
 /// Largest uncompressed archive entry a reader accepts. The size a ZIP
 /// declares for an entry only bounds preallocation, never the read.
-pub const MAX_WIDGET_BUNDLE_ENTRY_BYTES: u64 = 64 * 1024 * 1024;
+pub const MAX_WIDGET_BUNDLE_ENTRY_BYTES: u64 = 500 * 1024 * 1024;
 
 /// A shared content-hashed chunk referenced by one or more widgets
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -93,20 +92,11 @@ pub struct WidgetBundleManifest {
     pub widgets: Vec<BundleWidgetEntry>,
 }
 
-/// sha256 of raw bytes as lowercase hex
-pub fn sha256_hex(data: &[u8]) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(data);
-    hex_encode(&hasher.finalize())
-}
+pub use crate::sha256_hex;
 
 /// Per-entry hash format used inside `bundle.json`
 pub fn entry_hash(data: &[u8]) -> String {
     format!("sha256:{}", sha256_hex(data))
-}
-
-fn hex_encode(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{:02x}", b)).collect()
 }
 
 /// Content-addressed unpack location of an installed widget bundle.
