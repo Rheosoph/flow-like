@@ -88,14 +88,18 @@ class NativeSurfaceActionActivity : NativeUnlockedActivity() {
     }
 }
 
-class NativeWidgetConfigureActivity : NativeUnlockedActivity() {
+open class NativeWidgetConfigureActivity : NativeUnlockedActivity() {
     private var widgetId = AppWidgetManager.INVALID_APPWIDGET_ID
+    /** Entity kinds this widget can show; null offers everything. */
+    protected open val kinds: Set<String>? = null
+    protected open val heading = "Choose widget content"
+    protected open val explanation = "Choose what appears on your home screen. You can change it from the widget later."
     override fun unlocked() {
         widgetId = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
         setResult(RESULT_CANCELED, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId))
         try {
             val snapshot = BotNativeStore(this).snapshot() ?: return unavailable()
-            val page = NativeUi.page(this, "Choose widget content", "Choose what appears on your home screen. You can change it from the widget later.")
+            val page = NativeUi.page(this, heading, explanation)
             page.root.tag = "widget_configuration_page"
         val search = NativeUi.input(this, "Search content").apply {
                 tag = "widget_content_search"
@@ -106,7 +110,7 @@ class NativeWidgetConfigureActivity : NativeUnlockedActivity() {
             NativeUi.add(page.content, count)
             val choices = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
             NativeUi.add(page.content, choices, top = 0)
-            val all = NativeSurfacePolicy.choices(snapshot)
+            val all = NativeSurfacePolicy.choices(snapshot).filter { choice -> kinds?.contains(choice.kind) ?: true }
             fun populate(filter: String) {
                 choices.removeAllViews()
                 val matches = all.filter { it.title.contains(filter, true) || it.kind.contains(filter, true) }
@@ -123,7 +127,8 @@ class NativeWidgetConfigureActivity : NativeUnlockedActivity() {
                         "custom" -> "App widget"
                         else -> "Workspace view"
                     }
-                    NativeUi.add(choices, NativeUi.button(this@NativeWidgetConfigureActivity, "${choice.title} · $type") {
+                    val label = if (kinds?.size == 1) choice.title else "${choice.title} · $type"
+                    NativeUi.add(choices, NativeUi.button(this@NativeWidgetConfigureActivity, label) {
                         if (choice.kind == "app") choosePath(snapshot, choice) else save(snapshot, choice)
                     })
                 }
@@ -133,11 +138,11 @@ class NativeWidgetConfigureActivity : NativeUnlockedActivity() {
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { populate(s?.toString() ?: "") }
                 override fun afterTextChanged(s: Editable?) {}
             })
-            NativeUi.add(page.content, NativeUi.button(this, "Continue on another device") {
+            if (kinds == null) NativeUi.add(page.content, NativeUi.button(this, "Continue on another device") {
                 try { NativeSurfaceLauncher.shareCurrentPage(this) }
                 catch (_: Exception) { Toast.makeText(this, "Open a bot conversation or app page first.", Toast.LENGTH_LONG).show() }
             }, top = 24)
-            NativeUi.add(page.content, NativeUi.button(this, "Cancel") { finish() })
+            NativeUi.add(page.content, NativeUi.button(this, "Cancel") { finish() }, top = if (kinds == null) 0 else 24)
             populate("")
         } catch (_: Exception) { unavailable() }
     }
@@ -161,13 +166,21 @@ class NativeWidgetConfigureActivity : NativeUnlockedActivity() {
     private fun save(snapshot: JSONObject, choice: NativeSurfaceChoice, path: String? = null) {
         try {
             require(widgetId != AppWidgetManager.INVALID_APPWIDGET_ID)
-            require(AppWidgetManager.getInstance(this).getAppWidgetInfo(widgetId)?.provider == android.content.ComponentName(this, BotWidgetProvider::class.java))
+            val provider = AppWidgetManager.getInstance(this).getAppWidgetInfo(widgetId)?.provider
+            require(NativeWidgets.specs.any { it.configure == this::class.java && android.content.ComponentName(this, it.provider) == provider })
+            require(kinds?.contains(choice.kind) ?: true)
             require(BotNativeStore(this).snapshot()?.optString("scope") == snapshot.getString("scope"))
             NativeSurfaceStore(this).put(widgetId, snapshot.getString("scope"), choice, path)
             NativeWidgets.update(this)
             setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)); finish()
         } catch (_: Exception) { unavailable() }
     }
+}
+
+class BotChatWidgetConfigureActivity : NativeWidgetConfigureActivity() {
+    override val kinds = setOf("bot")
+    override val heading = "Choose a bot"
+    override val explanation = "The widget shows your latest messages with this bot and opens the chat."
 }
 
 class NativeContinueActivity : NativeUnlockedActivity() {

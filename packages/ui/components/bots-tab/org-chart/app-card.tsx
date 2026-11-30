@@ -110,8 +110,9 @@ function useFamilyLabel() {
 
 const FILTER_LOOK = {
 	segmented: {
-		group: "gap-0.5 rounded-lg bg-muted p-0.5",
-		item: "h-6 rounded-md px-2.5",
+		group:
+			"max-w-full gap-0.5 overflow-x-auto rounded-lg bg-muted p-0.5 [scrollbar-width:none]",
+		item: "h-6 shrink-0 whitespace-nowrap rounded-md px-2.5",
 		on: "bg-card font-medium shadow-xs",
 		off: "text-muted-foreground hover:text-foreground",
 	},
@@ -137,7 +138,7 @@ export function AppFilterPicker({
 	const familyLabel = useFamilyLabel();
 	const style = FILTER_LOOK[look];
 	return (
-		<fieldset className={cn("flex items-center", style.group)}>
+		<fieldset className={cn("m-0 flex min-w-0 items-center", style.group)}>
 			<legend className="sr-only">
 				{t("teams.org.apps.filterLabel", "Which apps to show")}
 			</legend>

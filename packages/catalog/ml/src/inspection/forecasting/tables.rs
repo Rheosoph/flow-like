@@ -80,7 +80,9 @@ pub struct ForecastTableMetadata {
 pub(crate) mod preparation {
     use super::*;
     use crate::inspection::auto_training_tables::TemporalUnit;
-    use flow_like_ml_forecast::{ForecastRequest, ForecastResult, ForecastSeries};
+    #[cfg(any(feature = "inference", feature = "forecasting", test))]
+    use flow_like_ml_forecast::ForecastResult;
+    use flow_like_ml_forecast::{ForecastRequest, ForecastSeries};
     use flow_like_types::{Value, anyhow};
     use std::collections::BTreeSet;
 
@@ -382,6 +384,7 @@ pub(crate) mod preparation {
         })
     }
 
+    #[cfg(any(feature = "inference", feature = "forecasting", test))]
     pub(super) fn quantile_columns(levels: &[f32]) -> BTreeMap<String, f32> {
         levels
             .iter()
@@ -389,6 +392,7 @@ pub(crate) mod preparation {
             .collect()
     }
 
+    #[cfg(any(feature = "inference", feature = "forecasting", test))]
     pub(super) fn output_rows(
         prepared: &PreparedForecast,
         result: &ForecastResult,

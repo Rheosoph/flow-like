@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" android:padding="14dp" android:background="@drawable/native_widget_background"
+    android:clipToOutline="true">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="40dp"
+        android:orientation="horizontal" android:gravity="center_vertical">
+        <ImageView android:layout_width="32dp" android:layout_height="32dp" android:layout_marginEnd="10dp"
+            android:padding="6dp" android:background="@drawable/widget_icon_tile" android:src="@drawable/widget_glyph_bell"
+            android:importantForAccessibility="no" />
+        <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+            style="@style/FlowLikeWidgetTitle" android:maxLines="1" android:text="Notifications" />
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+            style="@style/FlowLikeWidgetBadge" android:text="3" />
+    </LinearLayout>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp"
+        android:layout_marginTop="6dp" android:orientation="horizontal" android:gravity="center_vertical" android:padding="9dp"
+        android:background="@drawable/native_widget_row_background">
+        <ImageView android:layout_width="30dp" android:layout_height="30dp" android:layout_marginEnd="10dp" android:padding="6dp"
+            android:background="@drawable/widget_icon_tile" android:src="@drawable/widget_glyph_checks"
+            android:importantForAccessibility="no" />
+        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+            android:orientation="vertical">
+            <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+                style="@style/FlowLikeWidgetRowTitle" android:maxLines="1" android:text="Invoice approved" />
+            <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="2dp"
+                style="@style/FlowLikeWidgetCaption" android:maxLines="1" android:text="Finance · 2 new items" />
+        </LinearLayout>
+    </LinearLayout>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp"
+        android:layout_marginTop="6dp" android:orientation="horizontal" android:gravity="center_vertical" android:padding="9dp"
+        android:background="@drawable/native_widget_row_background">
+        <ImageView android:layout_width="30dp" android:layout_height="30dp" android:layout_marginEnd="10dp" android:padding="6dp"
+            android:background="@drawable/widget_icon_tile" android:src="@drawable/widget_glyph_zap"
+            android:importantForAccessibility="no" />
+        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+            android:orientation="vertical">
+            <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+                style="@style/FlowLikeWidgetRowTitle" android:maxLines="1" android:text="Nightly sync finished" />
+            <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="2dp"
+                style="@style/FlowLikeWidgetCaption" android:maxLines="1" android:text="Inventory" />
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>

@@ -20,6 +20,13 @@ for (let index = 0; index < options.length; index++) {
 const environment = {
 	...process.env,
 	ANDROID_REQUIRE_SIGNING: "1",
+	// Play caps each feature module at 500 MB compressed and libapp.so ships in the runtime module.
+	// At opt-level 3 rustc instantiates generics (mostly async drop glue) once per crate; "s" shares them.
+	CARGO_PROFILE_RELEASE_OPT_LEVEL:
+		process.env.CARGO_PROFILE_RELEASE_OPT_LEVEL ?? "s",
+	// One codegen unit per crate. No LTO: the `lib` crate type makes Cargo skip it and only embed bitcode.
+	CARGO_PROFILE_RELEASE_CODEGEN_UNITS:
+		process.env.CARGO_PROFILE_RELEASE_CODEGEN_UNITS ?? "1",
 	ORT_LIB_LOCATION:
 		process.env.ORT_LIB_LOCATION ??
 		resolve(desktop, "src-tauri/thirdparty/onnxruntime/android/arm64-v8a"),

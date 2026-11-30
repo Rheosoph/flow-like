@@ -1,9 +1,11 @@
+#[cfg(all(not(test), not(target_os = "android")))]
 use chacha20poly1305::{
     XChaCha20Poly1305, XNonce,
     aead::{Aead, AeadCore, KeyInit, OsRng, Payload},
 };
 use zeroize::Zeroizing;
 
+#[cfg(all(not(test), not(target_os = "android")))]
 const SERVICE: &str = "com.flow-like.native-auth.v1";
 const MAX_STORED_BYTES: u64 = 512 * 1024;
 
@@ -15,6 +17,7 @@ fn validate_length(bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(all(not(test), not(target_os = "android")))]
 fn path(hub: &str) -> std::path::PathBuf {
     crate::settings::execution_authority_dir()
         .join("sessions")

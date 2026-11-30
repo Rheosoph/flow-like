@@ -10,3 +10,4 @@ GoogleService-Info.plist
 /binaries/odbc/
 /apple/FlowLikeNative/.build/
 /gen/apple/assets/frontend-wasm/
+/assets/frontend-wasm/

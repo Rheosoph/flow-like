@@ -141,14 +141,14 @@ mise run build:android:release
 
 This builds ARM64 release artifacts through the shared Cargo queue. The Play
 bundle is `apps/desktop/src-tauri/gen/android/app/build/outputs/bundle/universalRelease/app-universal-release.aab`.
-Its small base opens a setup screen that downloads the `runtime` and `editors`
-feature modules from Google Play before starting the app. The installed modules
-remain available offline; features that connect to online services still need
-internet access.
+Its small base opens a setup screen that downloads the `runtime` feature module
+from Google Play before starting the app. The installed module remains available
+offline; features that connect to online services still need internet access.
+File editors load from the CDN like on the web; see [File editors](#file-editors).
 
 For installation without Google Play, use
 `apps/desktop/src-tauri/gen/android/app/build/outputs/apk/standalone/release/app-standalone-release.apk`.
-It includes both modules and skips the download. An APK produced by the ordinary
+It includes the runtime module and skips the download. An APK produced by the ordinary
 Gradle app assembly task contains only the base and cannot replace this complete
 APK. Development builds continue to bundle their native runtime directly.
 
@@ -168,77 +168,81 @@ runs `apps/desktop/scripts/sync-version.ts` explicitly. It does not install the
 desktop workspace, so it cannot rely on the desktop postinstall script to
 synchronize versions.
 
-## Build and upgrade the file editors
+## File editors
 
-Web and desktop development and build scripts prepare the pinned Storytold
-editor runtimes automatically. Development starts the app immediately and prepares
-missing runtimes in the background. Progress and failures are logged in
-`target/craft-viewers/development/build.log`. Production builds wait for all
-runtimes. The first run downloads their source and builds
-it with Rust's `wasm32-unknown-unknown` target and the matching `wasm-bindgen`
-CLI. This is a substantial build. Later runs reuse verified assets from
-`target/wordcraft` and `target/craft-viewers`. Generated files in each app's
-`public/wordcraft` and `public/craft` directories are excluded from Git.
+[flow-like-editors](https://github.com/Rheosoph/flow-like-editors) builds and
+publishes the file editors: WordCraft and the Craft runtimes. Each build has an
+immutable CDN address, `https://cdn.flow-like.com/editors/<editor>/<fingerprint>/`,
+next to its license notices and MPL source archives. Flow-Like doesn't build
+editors. It pins published builds in `packages/ui/editors/editors.lock.json` and
+loads them from the CDN on the web, desktop and mobile. Source pins, adapters,
+MCP bridges, codec and license checks, and upgrade steps live in that
+repository.
 
-All editors, including WordCraft, share `target/craft-viewers/cargo` by default.
-Cargo serializes compilation in this directory and reuses dependencies when
-their versions, features and compiler settings match. Preparation and packaging
-can overlap. Each editor produces its own WASM package. The suite also shares
-versioned `wasm-bindgen` installations.
+The web and desktop dev and build scripts run
+`packages/ui/editors/build-shells.mjs`. It writes one page per editor to each
+app's `public/editors/<editor>/index.html`, which Git ignores. The app serves
+this page itself, so the editor's message channel stays same-origin. The page
+loads the pinned files from the CDN:
 
-The suite runs up to four editor workers, allowing one per four available CPU
-threads and 4 GiB of memory, with a minimum of one worker. Each Cargo invocation
-uses up to four jobs by default. Set `CRAFT_BUILD_CONCURRENCY` to choose the
-worker count, or `CARGO_BUILD_JOBS` to override Cargo jobs. Use
-`CRAFT_BUILD_CONCURRENCY=1` to run every stage sequentially. These settings also
-apply to web and desktop builds and background development builds. Automatic
-concurrency accounts for a positive `CARGO_BUILD_JOBS` override; a relative
-negative job count keeps automatic concurrency at one. A failed editor stops
-the remaining queue; active builds finish before the suite reports failure.
+- The lock pins the SHA-256 of each editor's `runtime.json` and of every
+  JavaScript module. The page's import map carries the module hashes. Its
+  Content Security Policy allows only its own inline scripts and the CDN.
+- The page downloads the WASM parts in parallel and verifies each one against
+  `runtime.json`. It keeps verified files in Cache Storage, so later opens skip
+  the download. The JavaScript modules come from the HTTP cache, where the CDN
+  marks them immutable. Older builds of the same editor are removed from the
+  cache.
+- The page reports download progress and failures to the app. Failures are
+  offline, network error, server unavailable, damaged download and unsupported
+  browser. The app shows a progress bar or an explanation. It offers retry,
+  download and, where the browser can show the format, a native preview.
 
-Use `--report DIR` to record suite and editor timings. Add `--rebuild` to run
-the build steps even when packaged assets are cached, and `--no-stage` to leave
-the apps' public assets unchanged. Compile timing includes Cargo lock and queue
-waits. `--cache auto` restores the previous cache selection for comparison.
-Shared mode is the default. `CRAFT_BUILD_CACHE` sets an alternative default, and
-`--cache` overrides it.
-
-The browser loads only the selected viewer. PDFs and common media files use
-native previews and load their editing runtime after **Edit**. The
-container builds prepare these same assets before building the Next.js export.
-WASM payloads are compressed and split into files below the static hosting size
-limit; the host verifies their hashes before loading them.
-
-Audio, Slides and Video use browser/OS codecs for compressed media. Audio imports
-decode through Web Audio into PCM. Slides use browser media elements for embedded
-audio and video. Video uses browser media decoding and WebCodecs encoders for MP4
-export. Codec availability depends on the browser or desktop system webview. An
-unsupported format produces an error and leaves the document open; these editors
-have no bundled software codec fallback. PCM handling and lossless file writers
-remain in Rust.
-
-Each integration keeps its source pin and adapter separate from the upstream
-repository. WordCraft lives in `packages/wordcraft`; the other adapters live in
-`packages/craft-viewers/<runtime>`. To upgrade one, update its `upstream.json`
-with the exact commit, workspace version and `wasm-bindgen` version from the
-upstream `Cargo.lock`. Review changes to its readers and writers before changing
-the format registry in `packages/ui/components/storage/craft-viewers.ts`.
-
-SolidCraft remains at 0.30.0. Its
-[0.48.0 interface licence](https://github.com/storytold/solidcraft/blob/f957c05f3363f134ace935db359d775ff8f9c3ec/LICENSE-BRAND)
-requires written permission to embed the UI kit, look and theme in another
-product. Resolve that requirement before upgrading its pin.
+To pin newer builds, publish them from flow-like-editors, then run:
 
 ```bash
-# Build the complete suite, or selected runtimes.
-bun run build:craft-viewers
-bun run build:craft-viewers wordcraft gridcraft
+# Pin the latest published editors, or the builds of one flow-like-editors commit.
+bun run editors:update
+bun run editors:update <flow-like-editors commit>
 
+# Validate the lock, the generated pages and the loader.
+bun run test:editors
+```
+
+Review changes to each editor's readers and writers before changing the format
+registry in `packages/ui/components/storage/craft-viewers.ts`. SolidCraft
+remains at 0.30.0. Its
+[0.48.0 interface licence](https://github.com/storytold/solidcraft/blob/f957c05f3363f134ace935db359d775ff8f9c3ec/LICENSE-BRAND)
+requires written permission to embed the UI kit, look and theme in another
+product. Resolve that requirement before pinning a newer build.
+
+The app loads only the editor a document needs. PDFs and common media files open
+in a native preview and load their editor after **Edit**. Audio, Slides and
+Video use the browser's or system webview's codecs for compressed media, so
+codec availability depends on the platform. An unsupported format produces an
+error and leaves the document open.
+
+Each editor's **About** button shows its license page from the CDN,
+`<build>/licenses/index.html`. It lists dependency and asset notices, license
+texts and the exact MPL source archives. On desktop, source downloads open in
+the browser.
+
+### Editor browser tests
+
+These suites open the pinned editors through the generated pages, so they need
+network access to `cdn.flow-like.com`. Install the test browser with
+`bunx puppeteer browsers install chrome`, or set `CHROME_PATH` to an existing
+Chrome executable. Video tests also require `ffmpeg` and `ffprobe` on `PATH`.
+
+```bash
 # Validate storage controls, routing and the iframe protocol.
 bun run test:craft-viewers
 bun run test:wordcraft
 
-# Exercise the actual WASM readers and writers in Chrome.
+# Generate the editor pages, then run every browser suite below.
+bun run test:craft-browser
+
+# Exercise the WASM readers and writers in Chrome.
 bun tests/craft-browser/verify.ts
 bun tests/craft-office-browser/verify.ts
 bun tests/craft-media-browser/verify.ts
@@ -256,78 +260,14 @@ CRAFT_NESTED_PREVIEW=1 bun tests/craft-create-browser/verify.ts solidcraft wordc
 bun tests/a2ui-file-editor-browser/verify.ts
 ```
 
-The live editor MCP adapters reuse each pin's tool definitions and handlers.
-WordCraft, DeckCraft, GridCraft, VectorCraft, DesignCraft, SolidCraft, CADCraft
-and SoundCraft link their upstream MCP crates through `live-mcp.mjs`. PDFCraft
-runs its upstream automation server against the UI's engine session. PhotoCraft
-and FilmCraft couple their servers to native transports; `rmcp-live.mjs` takes
-the parameter types, tool attributes and bridge handlers from the pinned source
-and supplies an in-process browser bridge. No tool catalog is maintained in the
-agent node.
+The SolidCraft suite imports fixtures from an upstream checkout. Set
+`CRAFT_SOURCE_SOLIDCRAFT` to a SolidCraft checkout at the pinned revision to run
+those checks; without it they are skipped.
 
-When upgrading, check changes to MCP schemas, control methods and undo behavior
-alongside the readers and writers. The shared `mcp-policy.rs` limits operations
-to the hosted document. File lifecycle operations stay with Flow-Like, and native
-screenshots and window operations are not exposed. New upstream tools and control
-methods may need an adapter review before they can be used in the browser. Run
-the MCP tests and browser checks after each upgrade.
-
-The adapters apply checked patches to known integration points. Builds fail if
-those points have changed, so upgrades require review. `CRAFT_SOURCE_GRIDCRAFT`
-(and the equivalent variable for another runtime) can select a local checkout
-at the pinned revision. Builds rewrite the adapter-owned integration files in
-that checkout. Leave it unset for an isolated checkout under `target`.
-
-The media adapters also check the selected WASM dependency graph with
-`packages/craft-viewers/codec-policy.mjs`. Keep the software codec exclusion when
-upgrading. If an adapter needs Cargo to reconcile removed dependency edges, its
-`reconcileLock` option permits only package versions and checksums already in the
-upstream pin's lockfile. A narrow allowlist also permits the reviewed
-`craft-audio` and `craft-aaf` PCM adapters to replace their exact Git revisions
-with local copies. The build checks their versions, original revisions and paths.
-
-Word, PDF, Photo and Vector use a reviewed `inventory` 0.3.25 patch so beta Rust
-compilers retain their UI command registrations. This override checks the
-original registry checksum and pinned source revision. The browser initializes
-the registrations before starting the editor.
-
-Each runtime includes a license page at `/craft/<runtime>/licenses/index.html`
-or `/wordcraft/licenses/index.html`, available from its **About** button. Keep
-the complete `licenses` directory with the runtime in both web and desktop
-distributions. It contains dependency and asset notices, license texts, and
-exact MPL source archives as `.crate` or `.tar.gz` files. Archives larger than
-25 MiB are split into 8 MiB parts. The license page links every part and provides
-commands to reconstruct and verify the complete archive. Desktop source links
-use the native Save dialog to copy an archive or part to a user-selected folder.
-They work without fetching source from an upstream site.
-MPL-covered files retain those terms; other files keep their stated licenses.
-Flow-Like's license does not restrict rights granted by third-party licenses.
-
-Normal builds run `cargo tree --offline --locked --target wasm32-unknown-unknown`
-with normal dependency edges and the runtime's build feature flags. The generated
-`licenses/manifest.json` records the resolved dependencies, selected licenses,
-source locations, and archive and part checksums. Reviewed SPDX license choices
-live in `packages/craft-viewers/licenses.mjs`. When a package omits notices,
-`packages/craft-viewers/license-data/overrides.json` supplies them for an exact
-`package@version`, with pinned upstream sources. It also records obligations
-disclosed in upstream notices that are missing from Cargo's license field.
-
-Builds stop for missing or unreviewed license expressions, missing notice texts,
-unavailable checksum-verified MPL archives, or local changes to MPL dependencies.
-To ship a modified MPL dependency, extend the packaging to include its modified
-source; the current check rejects it instead of publishing the original archive.
-Review dependency and embedded-asset changes during each upgrade, including
-changes that pass these checks. Update license choices or pinned notice overrides
-only after reviewing their terms, then rebuild and check the generated page and
-source downloads. These checks cover license packaging; they do not establish
-codec patent clearance.
-
-Install the test browser with `bunx puppeteer browsers install chrome`, or set
-`CHROME_PATH` to an existing Chrome executable. Video browser tests also require
-`ffmpeg` and `ffprobe` on `PATH`. Review representative saved files
-in their original applications after an upgrade, including complex formatting,
-formulas, layers and codec-dependent media. Browser smoke tests establish that
-imports and exports run; they do not establish complete format fidelity.
+Browser smoke tests establish that imports and exports run; they do not
+establish complete format fidelity. After pinning new builds, review
+representative saved files in their original applications, including complex
+formatting, formulas, layers and codec-dependent media.
 
 ## Other useful tasks
 

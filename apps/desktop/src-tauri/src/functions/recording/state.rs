@@ -209,18 +209,9 @@ impl RecordedAction {
         self
     }
 
+    #[cfg(test)]
     pub fn with_screenshot_ref(mut self, screenshot_ref: impl Into<String>) -> Self {
         self.screenshot_ref = Some(screenshot_ref.into());
-        self
-    }
-
-    pub fn with_fingerprint(mut self, fingerprint: RecordedFingerprint) -> Self {
-        self.fingerprint = Some(fingerprint);
-        self
-    }
-
-    pub fn with_metadata(mut self, metadata: ActionMetadata) -> Self {
-        self.metadata = metadata;
         self
     }
 }
@@ -329,10 +320,6 @@ pub struct RecordingStateInner {
 const SECURE_KEYSTROKE: char = '\u{2022}';
 
 impl RecordingStateInner {
-    pub fn keystroke_buffer_len(&self) -> usize {
-        self.keystroke_buffer.len()
-    }
-
     /// Whether the pending keystrokes target a password field; `None` when nothing is buffered.
     pub fn typing_secure(&self) -> Option<bool> {
         (!self.keystroke_buffer.is_empty()).then_some(self.keystroke_secure)

@@ -1,0 +1,365 @@
+{
+	"schema": 1,
+	"cdn": "https://cdn.flow-like.com/editors/",
+	"repository": "https://github.com/Rheosoph/flow-like-editors",
+	"commit": "01dd5eed4264bdc3a01b829b1458b739036c47a1",
+	"editors": {
+		"cadcraft": {
+			"version": "0.21.0",
+			"fingerprint": "31221b193f12265fde999db49643455de04b7e5a57ee50da14e21ba8b906407d",
+			"label": "Flows CAD",
+			"canvasId": "craft_canvas",
+			"extensions": ["dxf"],
+			"maxBytes": 104857600,
+			"runtime": {
+				"sha256": "e43480a04b18e9896da891983e55d93e28bc7147c2e684df790f05426d8e8eec",
+				"size": 86820
+			},
+			"entry": "host.js",
+			"modules": {
+				"craft.js": "7b7f20947a76b800d6461c2b426c5f30f1b2b884bc6ba4b6708a0c1f4f6dd94f",
+				"host.js": "b0ac0356bc7c1d5d34cf0662bab84a92c29289837f37ff90d16feae733e9512b",
+				"mcp.mjs": "4013ca0c7edfde335cfec445d3fce580965de35ed49baaf1bd8617b261223303",
+				"protocol.js": "29d3d7a2af090c2ca825e743365b6dc928d395e48fda2735a4c0a6f727d2700d",
+				"snippets/eframe-d31a8450ea12dfc1/inline0.js": "22a98f9d0c5a0532d291bdc9a3050439420b3d11143b4568fcfd3c66fff36995"
+			}
+		},
+		"deckcraft": {
+			"version": "0.19.0",
+			"fingerprint": "4d48a4c8af3d9dca6728171dfabc4222fd4a55c39d5d97c056e1bd0b05b0fa8d",
+			"label": "Flows Slides",
+			"canvasId": "craft_canvas",
+			"extensions": ["pptx", "potx", "ppsx"],
+			"maxBytes": 52428800,
+			"runtime": {
+				"sha256": "5e59ec2f6c99c7dd931a4e1af5dc4b1b2fdc2d2cb3ad00cd5c237168b47e92ca",
+				"size": 119973
+			},
+			"entry": "host.js",
+			"modules": {
+				"craft.js": "2cda059b7859fc4d87bf64b52864c14bf97df2b099e2f6b1628b7c927a8a5566",
+				"host.js": "b0ac0356bc7c1d5d34cf0662bab84a92c29289837f37ff90d16feae733e9512b",
+				"mcp.mjs": "4013ca0c7edfde335cfec445d3fce580965de35ed49baaf1bd8617b261223303",
+				"protocol.js": "29d3d7a2af090c2ca825e743365b6dc928d395e48fda2735a4c0a6f727d2700d",
+				"snippets/deckcraft-media-810960ab853a086f/src/browser-media.js": "21baa74705404b32cb111e577cc1b5da4fac9b4c70682a8f7975316d69c55384",
+				"snippets/eframe-d31a8450ea12dfc1/inline0.js": "22a98f9d0c5a0532d291bdc9a3050439420b3d11143b4568fcfd3c66fff36995"
+			}
+		},
+		"designcraft": {
+			"version": "0.21.1",
+			"fingerprint": "d1bf55e60499bb7cc90ac65b815c999e26cefcf623794045afc29ed1acff5172",
+			"label": "Flows Design",
+			"canvasId": "craft_canvas",
+			"extensions": ["designcraft", "idml", "indd", "indt"],
+			"maxBytes": 52428800,
+			"runtime": {
+				"sha256": "8ba860a1eaaf972640cc6c71bcaf387110488874c898365a8d80fc1df8e1b989",
+				"size": 95223
+			},
+			"entry": "host.js",
+			"modules": {
+				"craft.js": "4378f6672ff1eed3234390f04be764b791345316062f5e73f879d8a9cd50bd22",
+				"host.js": "b0ac0356bc7c1d5d34cf0662bab84a92c29289837f37ff90d16feae733e9512b",
+				"mcp.mjs": "4013ca0c7edfde335cfec445d3fce580965de35ed49baaf1bd8617b261223303",
+				"protocol.js": "29d3d7a2af090c2ca825e743365b6dc928d395e48fda2735a4c0a6f727d2700d",
+				"snippets/eframe-d31a8450ea12dfc1/inline0.js": "22a98f9d0c5a0532d291bdc9a3050439420b3d11143b4568fcfd3c66fff36995"
+			}
+		},
+		"filmcraft": {
+			"version": "0.20.1",
+			"fingerprint": "26fce1e4f58a39749da0bb223a2fe1743e560e5f003207bfc0dfb766fc7de75f",
+			"label": "Flows Video",
+			"canvasId": "craft_canvas",
+			"extensions": [
+				"fcproj",
+				"mp4",
+				"m4v",
+				"mov",
+				"webm",
+				"mkv",
+				"avi",
+				"mxf",
+				"mts",
+				"m2ts"
+			],
+			"maxBytes": 209715200,
+			"runtime": {
+				"sha256": "9e9a5d4d13b9d061b783ca77f76e0391ee1dc08cd88ddcc6fe3bbb1d4d0ff219",
+				"size": 80231
+			},
+			"entry": "host.js",
+			"modules": {
+				"audio-worklet.js": "e3d3272a30eafe34505e5676eb3543d7248870835a5569f314f388c89b807524",
+				"craft.js": "23b30577353a3aa59bc3b4ccdc6363ef797cca882e88c461cda516d508b95e95",
+				"host.js": "b0ac0356bc7c1d5d34cf0662bab84a92c29289837f37ff90d16feae733e9512b",
+				"mcp.mjs": "4013ca0c7edfde335cfec445d3fce580965de35ed49baaf1bd8617b261223303",
+				"protocol.js": "29d3d7a2af090c2ca825e743365b6dc928d395e48fda2735a4c0a6f727d2700d",
+				"snippets/eframe-d31a8450ea12dfc1/inline0.js": "22a98f9d0c5a0532d291bdc9a3050439420b3d11143b4568fcfd3c66fff36995",
+				"snippets/filmcraft-web-47c41fb3a9139390/src/browser-codecs.js": "7f30ed1016408cd144199e5996096abf5baa74268068d8ff903e154b910a7c5a"
+			}
+		},
+		"gridcraft": {
+			"version": "0.19.1",
+			"fingerprint": "734378f41eaa7a81bedd1228548bfbb12c7ac605a31e61de0f2923cf289c5096",
+			"label": "Flows Sheets",
+			"canvasId": "craft_canvas",
+			"extensions": [
+				"xlsx",
+				"xlsm",
+				"xltx",
+				"xltm",
+				"xls",
+				"xlt",
+				"xlsb",
+				"ods",
+				"csv",
+				"tsv",
+				"tab"
+			],
+			"maxBytes": 52428800,
+			"runtime": {
+				"sha256": "1706cfd3598b1247260fe5a5495d5fe4317112712e25b30e7c57fa19cdce3755",
+				"size": 143472
+			},
+			"entry": "host.js",
+			"modules": {
+				"craft.js": "aec0b8979ecf9899aabf35be4f39f23ee9f67a9f6ce4e98e9454f7edfcbdafce",
+				"host.js": "b0ac0356bc7c1d5d34cf0662bab84a92c29289837f37ff90d16feae733e9512b",
+				"mcp.mjs": "4013ca0c7edfde335cfec445d3fce580965de35ed49baaf1bd8617b261223303",
+				"protocol.js": "29d3d7a2af090c2ca825e743365b6dc928d395e48fda2735a4c0a6f727d2700d",
+				"snippets/eframe-d31a8450ea12dfc1/inline0.js": "22a98f9d0c5a0532d291bdc9a3050439420b3d11143b4568fcfd3c66fff36995"
+			}
+		},
+		"pdfcraft": {
+			"version": "0.22.0",
+			"fingerprint": "f99a1c6ea07e7e13b58a1bab6e2733b309ae4e9f873ba349ab871205642a4366",
+			"label": "Flows PDF",
+			"canvasId": "craft_canvas",
+			"extensions": ["pdf"],
+			"maxBytes": 209715200,
+			"runtime": {
+				"sha256": "aa513add4f0605301d3a9d3ca0a39bbe2bccee7422df9bfce6a57d03b3c116a2",
+				"size": 128377
+			},
+			"entry": "host.js",
+			"modules": {
+				"craft.js": "d468983c0671bb60a8312a1436c6a0228f11c35ee023e5075bf9dcfbdd015aef",
+				"host.js": "b0ac0356bc7c1d5d34cf0662bab84a92c29289837f37ff90d16feae733e9512b",
+				"mcp.mjs": "4013ca0c7edfde335cfec445d3fce580965de35ed49baaf1bd8617b261223303",
+				"protocol.js": "29d3d7a2af090c2ca825e743365b6dc928d395e48fda2735a4c0a6f727d2700d",
+				"snippets/eframe-d31a8450ea12dfc1/inline0.js": "22a98f9d0c5a0532d291bdc9a3050439420b3d11143b4568fcfd3c66fff36995"
+			}
+		},
+		"photocraft": {
+			"version": "0.23.1",
+			"fingerprint": "a730583cc3398b562b0b413ff1a0d7859afb2b1ff36902c85aee4110317ec1f5",
+			"label": "Flows Photo",
+			"canvasId": "craft_canvas",
+			"extensions": [
+				"pcraft",
+				"ora",
+				"psd",
+				"psb",
+				"psdt",
+				"png",
+				"apng",
+				"jpg",
+				"jpeg",
+				"jpe",
+				"jfif",
+				"tif",
+				"tiff",
+				"webp",
+				"gif",
+				"bmp",
+				"dib",
+				"tga",
+				"icb",
+				"vda",
+				"vst",
+				"ico",
+				"qoi",
+				"exr",
+				"hdr",
+				"pnm",
+				"pbm",
+				"pgm",
+				"ppm",
+				"pam",
+				"pfm",
+				"fits",
+				"fit",
+				"fts",
+				"pdn",
+				"pcx",
+				"kra",
+				"dng",
+				"cr2",
+				"cr3",
+				"nef",
+				"nrw",
+				"arw",
+				"pef",
+				"orf",
+				"rw2",
+				"raf",
+				"afphoto",
+				"xcf",
+				"xpm",
+				"dds",
+				"dpx",
+				"cin",
+				"dcm",
+				"dicom",
+				"dc3",
+				"iff",
+				"lbm",
+				"ilbm"
+			],
+			"maxBytes": 52428800,
+			"runtime": {
+				"sha256": "05d4a9e20105aee3e5cfcde8e648911bb7b0492deeeb2b09feaec316f71ffb13",
+				"size": 120665
+			},
+			"entry": "host.js",
+			"modules": {
+				"craft.js": "002b90c91c612d24feafdac476372a754822477e2204c09e954e58c0d64fd5be",
+				"host.js": "b0ac0356bc7c1d5d34cf0662bab84a92c29289837f37ff90d16feae733e9512b",
+				"mcp.mjs": "4013ca0c7edfde335cfec445d3fce580965de35ed49baaf1bd8617b261223303",
+				"protocol.js": "29d3d7a2af090c2ca825e743365b6dc928d395e48fda2735a4c0a6f727d2700d",
+				"snippets/eframe-d31a8450ea12dfc1/inline0.js": "22a98f9d0c5a0532d291bdc9a3050439420b3d11143b4568fcfd3c66fff36995"
+			}
+		},
+		"solidcraft": {
+			"version": "0.30.0",
+			"fingerprint": "c029f321c6974e95e8f1de0a23124bdfe0507e14fe69ff6e7c9784236d6492f2",
+			"label": "Flows CAD",
+			"canvasId": "craft_canvas",
+			"extensions": [
+				"solidcraft",
+				"fcstd",
+				"3dm",
+				"step",
+				"stp",
+				"iges",
+				"igs",
+				"stl",
+				"obj",
+				"3mf",
+				"glb",
+				"gltf"
+			],
+			"maxBytes": 104857600,
+			"runtime": {
+				"sha256": "785bfcb55b8258e1e5c26bd8500fb4b996f7dc9af73ffbd518953b0ddc17fc62",
+				"size": 68619
+			},
+			"entry": "host.js",
+			"modules": {
+				"craft.js": "c2d9bcc5338d6cae75d2d02537fd5cf138c9ccaf4ad64c1594c2dc6b5aadc890",
+				"host.js": "b0ac0356bc7c1d5d34cf0662bab84a92c29289837f37ff90d16feae733e9512b",
+				"mcp.mjs": "4013ca0c7edfde335cfec445d3fce580965de35ed49baaf1bd8617b261223303",
+				"protocol.js": "29d3d7a2af090c2ca825e743365b6dc928d395e48fda2735a4c0a6f727d2700d"
+			}
+		},
+		"soundcraft": {
+			"version": "0.20.1",
+			"fingerprint": "cb9c77f9123c5d89062d69c3e0e90c1265661dcfdf5090bcaa08dc25bfdbd476",
+			"label": "Flows Audio",
+			"canvasId": "craft_canvas",
+			"extensions": [
+				"wav",
+				"wave",
+				"bwf",
+				"aif",
+				"aiff",
+				"aifc",
+				"flac",
+				"mp3",
+				"ogg",
+				"oga",
+				"m4a",
+				"aac",
+				"caf",
+				"mid",
+				"midi",
+				"smf",
+				"scraft",
+				"scraftz"
+			],
+			"maxBytes": 104857600,
+			"runtime": {
+				"sha256": "3360b605829a828daf8f244ffea0254f91934d3c3241d6f3d5fb26dc81912301",
+				"size": 59515
+			},
+			"entry": "host.js",
+			"modules": {
+				"craft.js": "0f267632825e44ab08c7e1734888faeac0cfb5ce0487c4f413cdbaecc404c490",
+				"host.js": "b0ac0356bc7c1d5d34cf0662bab84a92c29289837f37ff90d16feae733e9512b",
+				"mcp.mjs": "4013ca0c7edfde335cfec445d3fce580965de35ed49baaf1bd8617b261223303",
+				"protocol.js": "29d3d7a2af090c2ca825e743365b6dc928d395e48fda2735a4c0a6f727d2700d",
+				"snippets/eframe-d31a8450ea12dfc1/inline0.js": "22a98f9d0c5a0532d291bdc9a3050439420b3d11143b4568fcfd3c66fff36995",
+				"snippets/soundcraft-web-5227446e03850704/src/audio.js": "a34fc1834a99c05bd14d32fd8b22bc30416db7f6e607167f1c4a4c23cc6dfe7c"
+			}
+		},
+		"vectorcraft": {
+			"version": "0.24.1",
+			"fingerprint": "a1b4cd58fda60b847a008345071916d7393736f1482759f8c0484b46663e8c7e",
+			"label": "Flows Vector",
+			"canvasId": "craft_canvas",
+			"extensions": [
+				"svg",
+				"svgz",
+				"ai",
+				"ait",
+				"eps",
+				"dxf",
+				"emf",
+				"wmf",
+				"vectorcraft",
+				"drawcraft",
+				"vctemplate",
+				"af",
+				"afdesign",
+				"afpub",
+				"jpf",
+				"jpx",
+				"jp2",
+				"j2k",
+				"j2c",
+				"jpc"
+			],
+			"maxBytes": 52428800,
+			"runtime": {
+				"sha256": "8a1ea02d0aab1a9807a9488210b1b4b252247b7ddc1ff605d94ed80c07bda2fc",
+				"size": 102772
+			},
+			"entry": "host.js",
+			"modules": {
+				"craft.js": "210ce2addffb397cb9a2fd2a7a6322b83cc8d12262cff556170a9471eeec19ae",
+				"host.js": "b0ac0356bc7c1d5d34cf0662bab84a92c29289837f37ff90d16feae733e9512b",
+				"mcp.mjs": "4013ca0c7edfde335cfec445d3fce580965de35ed49baaf1bd8617b261223303",
+				"protocol.js": "29d3d7a2af090c2ca825e743365b6dc928d395e48fda2735a4c0a6f727d2700d",
+				"snippets/eframe-d31a8450ea12dfc1/inline0.js": "22a98f9d0c5a0532d291bdc9a3050439420b3d11143b4568fcfd3c66fff36995"
+			}
+		},
+		"wordcraft": {
+			"version": "0.18.1",
+			"fingerprint": "57f17236136af7676ff82eeda72a135f5866b968270fa5f9a07c85a16e37a6e3",
+			"label": "Flows Word",
+			"canvasId": "wordcraft_canvas",
+			"runtime": {
+				"sha256": "8410eb69a8ba77b24f29beaefd9419f9b422dfa1ce7c1272f5d8c2ba6f48d191",
+				"size": 93271
+			},
+			"entry": "host.js",
+			"modules": {
+				"host.js": "2bf8c807ba8d6a4dece74fd4332af86ded560be140ec6c3815e6e4869f219c03",
+				"mcp.mjs": "4013ca0c7edfde335cfec445d3fce580965de35ed49baaf1bd8617b261223303",
+				"protocol.js": "8e4bacedcfd34479a49fc6afece8b8f5ddcf0c960b2b9af825b4bd1426488c22",
+				"snippets/eframe-d31a8450ea12dfc1/inline0.js": "22a98f9d0c5a0532d291bdc9a3050439420b3d11143b4568fcfd3c66fff36995",
+				"wordcraft.js": "61592520ec1408293d0d886341f3abb7dc059a9015edb9641c8e535235d776a0"
+			}
+		}
+	}
+}

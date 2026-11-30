@@ -39,7 +39,7 @@ internal object NativeSurfacePolicy {
         }
         return result.filter { it.title.isNotBlank() && (it.id.isNotBlank() || it.kind in sections) }
     }
-    private fun arrayStrings(array: JSONArray?) = (0 until (array?.length() ?: 0)).map { array!!.optString(it) }
+    fun arrayStrings(array: JSONArray?) = (0 until (array?.length() ?: 0)).map { array!!.optString(it) }
     fun section(snapshot: JSONObject, kind: String): JSONObject? = array(snapshot.optJSONArray("sections")).firstOrNull { it.optString("kind") == kind }
     fun custom(snapshot: JSONObject, id: String): JSONObject? = array(snapshot.optJSONArray("customWidgets"))
         .firstOrNull { it.optString("id") == id && validCustom(it, snapshot) }
@@ -49,17 +49,35 @@ internal object NativeSurfacePolicy {
 
     fun action(snapshot: JSONObject, choice: NativeSurfaceChoice, itemId: String? = null): JSONObject? {
         val action = when (choice.kind) {
-            "bot" -> array(snapshot.optJSONArray("bots")).firstOrNull { it.optString("id") == choice.id }?.let { JSONObject().put("kind", "open_bot").put("botId", choice.id) }
+            "bot" -> botAction(snapshot, choice.id, itemId)
             "app" -> array(snapshot.optJSONArray("apps")).firstOrNull { it.optString("id") == choice.id }?.let { JSONObject().put("kind", "open_app").put("appId", choice.id) }
             "event" -> array(snapshot.optJSONArray("events")).firstOrNull { it.optString("id") == choice.id }?.optJSONObject("action")
             "custom" -> custom(snapshot, choice.id)?.optJSONObject("action")
-            "flowpilot" -> JSONObject().put("kind", "flowpilot")
+            "flowpilot" -> JSONObject().put("kind", "flowpilot").apply { if (itemId == "voice") put("voice", true) }
             "inbox" -> if (itemId == null) JSONObject().put("kind", "open_inbox") else item(snapshot, choice.kind, itemId)
             "bots" -> if (itemId == null) JSONObject().put("kind", "open_bot") else item(snapshot, choice.kind, itemId)
             else -> if (itemId == null) JSONObject().put("kind", "open_home") else item(snapshot, choice.kind, itemId)
         } ?: return null
         return action.takeIf { validAction(it, snapshot) }?.let { JSONObject(it.toString()) }
     }
+    /** A bot widget opens the bot, its own direct chat, or voice input for it; never another conversation. */
+    private fun botAction(snapshot: JSONObject, botId: String, itemId: String?): JSONObject? {
+        if (array(snapshot.optJSONArray("bots")).none { it.optString("id") == botId }) return null
+        val open = JSONObject().put("botId", botId)
+        return when {
+            itemId == null -> open.put("kind", "open_bot")
+            itemId == "voice" -> open.put("kind", "capture_bot_voice")
+            itemId.startsWith("conversation:") -> {
+                val id = itemId.removePrefix("conversation:")
+                array(snapshot.optJSONArray("conversations")).firstOrNull { it.optString("id") == id && ownBotChat(it, botId) }
+                    ?.let { open.put("kind", "open_conversation").put("conversationId", id) }
+            }
+            else -> null
+        }
+    }
+    fun ownBotChat(conversation: JSONObject, botId: String): Boolean =
+        conversation.optString("id").isNotBlank() && conversation.optString("botId") == botId &&
+            conversation.optString("kind", "direct") == "direct" && !conversation.optBoolean("watching")
     private fun item(snapshot: JSONObject, kind: String, id: String): JSONObject? {
         val section = section(snapshot, kind) ?: return null
         if (section.has("expiresAt") && BotNativeStore.expired(section.getString("expiresAt"))) return null

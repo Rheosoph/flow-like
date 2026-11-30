@@ -691,6 +691,10 @@
 			"morning": "",
 			"morningAnonymous": ""
 		},
+		"header": {
+			"create": "",
+			"more": ""
+		},
 		"intro": {
 			"capabilities": "",
 			"noCapabilities": ""

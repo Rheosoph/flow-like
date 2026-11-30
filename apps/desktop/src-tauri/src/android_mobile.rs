@@ -68,6 +68,10 @@ pub fn publish(snapshot: Value) -> Result<(), String> {
     call("publishSnapshot", json!({"snapshot": snapshot})).map(drop)
 }
 
+pub fn publish_app_icons(payload: Value) -> Result<(), String> {
+    call("publishAppIcons", payload).map(drop)
+}
+
 pub fn clear() -> Result<(), String> {
     call("clearSnapshot", json!({})).map(drop)
 }

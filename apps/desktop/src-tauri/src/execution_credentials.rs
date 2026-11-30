@@ -283,6 +283,7 @@ impl Sessions {
         }
     }
 
+    #[cfg(any(desktop, test))]
     fn current_token(&self, hub: &str, subject: &str) -> Option<String> {
         self.bridges
             .values()
@@ -301,28 +302,10 @@ impl Sessions {
 
 /// The token a signed-in window currently holds for `subject`, for background
 /// work that outlives the run which captured an older one.
+#[cfg(desktop)]
 pub(crate) fn session_token(hub: &str, subject: &str) -> Option<String> {
     let hub = canonical_hub(hub).ok()?;
     SESSIONS.lock().ok()?.current_token(&hub, subject)
-}
-
-/// The signed-in webview session of `subject` as (session id, webview label, token), so
-/// background work can `prepare` through that session when the account is signed in in
-/// several webviews.
-pub(crate) fn session_binding(hub: &str, subject: &str) -> Option<(String, String, String)> {
-    let hub = canonical_hub(hub).ok()?;
-    let sessions = SESSIONS.lock().ok()?;
-    sessions.bridges.iter().find_map(|(webview, bridge)| {
-        let session = bridge.authority.as_ref()?;
-        if session.hub != hub
-            || session.subject != subject
-            || session.revoked.load(Ordering::Acquire)
-        {
-            return None;
-        }
-        let token = session.token.lock().ok()?.clone();
-        (!token.is_empty()).then(|| (bridge.id.clone(), webview.clone(), token))
-    })
 }
 
 /// The (hub, subject) the webview's session is signed in as, unless it was revoked.
@@ -822,6 +805,7 @@ struct Source {
 }
 
 impl Source {
+    #[cfg(test)]
     fn token(&self) -> Result<String, AuthorizationError> {
         self.authorization_current()?;
         self.authority.token()

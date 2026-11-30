@@ -29,7 +29,7 @@ plist = "1.8.0"
 [features]
 aws-developer-auth = ["dep:aws-config", "aws-config/sso", "aws-config/credentials-login", "aws-config/credentials-process"]
 default = ["code-sandbox", "aws-developer-auth"]
-code-sandbox = ["dep:flow-like-catalog-code-interpreter", "flow-like-bot-tools/code"]
+code-sandbox = ["flow-like-bot-tools/code"]
 devtools = ["dep:tauri-plugin-devtools"]
 local-ml-cuda = ["flow-like/local-ml-cuda", "flow-like-catalog/local-ml-cuda"]
 local-ml-tensorrt = ["local-ml-cuda", "flow-like/local-ml-tensorrt", "flow-like-catalog/local-ml-tensorrt"]
@@ -56,7 +56,6 @@ jsonschema.workspace = true
 flow-like = { workspace = true, features = ["copilot", "app-runtime", "tauri", "local-ml", "local-tts", "local-stt"] }
 flow-like-types.workspace = true
 flow-like-catalog-ml = { workspace = true, default-features = false, features = ["studio"] }
-flow-like-catalog-code-interpreter = { workspace = true, features = ["execute"], optional = true }
 flow-like-wasm = { workspace = true, features = ["model"] }
 flow-like-offline-writes = { workspace = true, features = ["runtime"] }
 flow-like-device-protocol.workspace = true
@@ -132,6 +131,7 @@ rmcp.workspace = true
 uuid.workspace = true
 once_cell = "1.21.3"
 tokio.workspace = true
+tokio-util = "0.7"
 rayon = "1.11.0"
 tauri-plugin-remote-push = { git = "https://github.com/Rheosoph/tauri-plugin-remote-push.git", branch = "main" }
 
@@ -143,7 +143,6 @@ flow-like-device-client.workspace = true
 flow-like-device-crypto.workspace = true
 aes-gcm.workspace = true
 bytes.workspace = true
-tokio-util = "0.7"
 webrtc = "=0.20.5"
 hkdf = "0.12"
 hmac = "0.12"
@@ -167,8 +166,6 @@ flow-like = { workspace = true, features = ["copilot", "app-runtime", "tauri", "
 
 [target."cfg(target_os = \"android\")".dependencies]
 jni = "0.21.1"
-ndk-context = "0.1.1"
-ndk-sys = "0.6"
 flow-like-catalog = { workspace = true, default-features = false, features = ["mobile", "draft-testing"] }
 
 [target."cfg(target_os = \"linux\")".dependencies]

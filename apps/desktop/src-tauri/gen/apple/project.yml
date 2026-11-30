@@ -103,7 +103,7 @@ targets:
         LIBRARY_SEARCH_PATHS[arch=arm64]: $(inherited) $(PROJECT_DIR)/Externals/arm64/$(CONFIGURATION) $(SDKROOT)/usr/lib/swift $(TOOLCHAIN_DIR)/usr/lib/swift/$(PLATFORM_NAME) $(TOOLCHAIN_DIR)/usr/lib/swift-5.0/$(PLATFORM_NAME)
         ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES: true
         EXCLUDED_ARCHS[sdk=iphoneos*]: x86_64
-        OTHER_LDFLAGS: ["-lz"]
+        OTHER_LDFLAGS: ["-lz", "-liconv"]
       groups: [app]
     dependencies:
       - package: Firebase
@@ -138,10 +138,18 @@ targets:
       - sdk: VideoToolbox.framework
       - sdk: WebKit.framework
     preBuildScripts:
-      # Xcode archives cannot reliably connect to a user-level sccache daemon.
-      # Empty environment overrides keep Cargo from loading wrappers configured
-      # in ~/.cargo/config.toml while leaving normal developer builds unchanged.
       - script: |
+          # ---- Build Rust Code (Xcode Run Script) ----
+          set -euo pipefail
+
+          # Tools in PATH (Bun, Homebrew, Cargo)
+          export PATH="$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$HOME/.nvm/versions/node/v22.11.0/bin:$HOME/.cargo/bin:$PATH"
+
+          # Xcode archives cannot reliably connect to a user-level compiler cache daemon.
+          # Empty overrides disable wrappers from ~/.cargo/config.toml for this build only.
+          export RUSTC_WRAPPER=""
+          export RUSTC_WORKSPACE_WRAPPER=""
+
           # Finish Git maintenance before SwiftPM copies cached repositories.
           git_config_count=${GIT_CONFIG_COUNT:-0}
           for git_config_key in gc.autoDetach maintenance.autoDetach; do
@@ -151,8 +159,75 @@ targets:
           done
           export GIT_CONFIG_COUNT=$git_config_count
 
-          RUSTC_WRAPPER= RUSTC_WORKSPACE_WRAPPER= bun tauri ios xcode-script -v --platform ${PLATFORM_DISPLAY_NAME:?} --sdk-root ${SDKROOT:?} --framework-search-paths "${FRAMEWORK_SEARCH_PATHS:?}" --header-search-paths "${HEADER_SEARCH_PATHS:?}" --gcc-preprocessor-definitions "${GCC_PREPROCESSOR_DEFINITIONS:-}" --configuration ${CONFIGURATION:?} ${FORCE_COLOR} ${ARCHS:?}
+          # Required by Xcode
+          PLATFORM_DISPLAY_NAME="${PLATFORM_DISPLAY_NAME:?}"
+          SDKROOT="${SDKROOT:?}"
+          CONFIGURATION="${CONFIGURATION:?}"
+          CURRENT_ARCH="${CURRENT_ARCH:-arm64}"
+
+          # Build for iOS Simulator explicitly (avoid darwin artifacts)
+          case "$PLATFORM_DISPLAY_NAME" in
+            *Simulator*|*simulator*)
+              export CARGO_BUILD_TARGET="aarch64-apple-ios-sim"
+              export TARGET="aarch64-apple-ios-sim"
+              export ORT_IOS_XCFWK_LOCATION="$(pwd)/thirdparty/onnxruntime.xcframework"
+              echo "ONNX-Framework Location: $ORT_IOS_XCFWK_LOCATION"
+              test -f "$ORT_IOS_XCFWK_LOCATION/ios-arm64/onnxruntime.framework/onnxruntime" \
+                  || echo "xcframework path/subdir is wrong"
+              ;;
+            *)
+              export CARGO_BUILD_TARGET="aarch64-apple-ios"
+              export TARGET="aarch64-apple-ios"
+              export ORT_IOS_XCFWK_LOCATION="$(pwd)/thirdparty/onnxruntime.xcframework"
+              echo "ONNX-Framework Location: $ORT_IOS_XCFWK_LOCATION"
+              test -f "$ORT_IOS_XCFWK_LOCATION/ios-arm64/onnxruntime.framework/onnxruntime" \
+                  || echo "xcframework path/subdir is wrong"
+              # export ORT_STRATEGY=system
+              # export ORT_LIB_LOCATION="./thirdparty/onnxruntime/onnxruntime.xcframework/ios-arm64"
+              # export ORT_LIB_PROFILE=Release
+              ;;
+          esac
+
+          # Make optional envs safe under `set -u`
+          export FORCE_COLOR="${FORCE_COLOR:-1}"             # or "" if you don't want color
+          FRAMEWORK_SEARCH_PATHS="${FRAMEWORK_SEARCH_PATHS:-}"
+          HEADER_SEARCH_PATHS="${HEADER_SEARCH_PATHS:-}"
+          GCC_PREPROCESSOR_DEFINITIONS="${GCC_PREPROCESSOR_DEFINITIONS:-}"
+          ARCHS="${ARCHS:-${CURRENT_ARCH:-}}"
+
+          # Required envs (fail early if Xcode didn't set them)
+          PLATFORM_DISPLAY_NAME="${PLATFORM_DISPLAY_NAME:?}"
+          SDKROOT="${SDKROOT:?}"
+          CONFIGURATION="${CONFIGURATION:?}"
+
+          if [[ "${CONFIGURATION}" =~ ^[Dd]ebug ]]; then
+            export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS } -C debug-assertions=yes"
+          else
+            export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS } -C debug-assertions=no -C opt-level=z -C panic=unwind -C strip=symbols -C debuginfo=0"
+            # App Store rejects an executable whose __TEXT exceeds 500 MB.
+            # No LTO: the `lib` crate type makes Cargo skip it and only embed bitcode, which pushes
+            # libapp.a past 4 GiB, and tauri-cli then fails with "Unknown file magic".
+            export CARGO_PROFILE_RELEASE_CODEGEN_UNITS="${CARGO_PROFILE_RELEASE_CODEGEN_UNITS:-1}"
+          fi
+
+          # Sanity logs
+          echo "bun: $(which bun)"; bun --version || true
+          echo "cargo: $(which cargo)"; cargo --version || true
+          echo "target: ${CARGO_BUILD_TARGET}";
+
+          # Call tauri helper with safe quoting
+          # Do not leak Xcode's iPhoneOS SDKROOT into Cargo host build dependencies.
+          env -u SDKROOT bun tauri ios xcode-script -v \
+            --platform "$PLATFORM_DISPLAY_NAME" \
+            --sdk-root "$SDKROOT" \
+            --framework-search-paths "$FRAMEWORK_SEARCH_PATHS" \
+            --header-search-paths "$HEADER_SEARCH_PATHS" \
+            --gcc-preprocessor-definitions "$GCC_PREPROCESSOR_DEFINITIONS" \
+            --configuration ${CONFIGURATION:?} \
+            -v \
+            ${ARCHS:?}
         name: Build Rust Code
+        shell: /bin/zsh
         basedOnDependencyAnalysis: false
         outputFiles:
           - $(SRCROOT)/Externals/x86_64/${CONFIGURATION}/libapp.a

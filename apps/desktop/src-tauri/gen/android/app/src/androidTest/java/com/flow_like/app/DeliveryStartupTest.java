@@ -25,7 +25,6 @@ import org.json.JSONObject;
 import org.json.JSONTokener;
 import org.junit.Test;
 import org.junit.runner.RunWith;
-import java.io.IOException;
 import java.util.Collection;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
@@ -45,40 +44,32 @@ import static org.junit.Assert.assertTrue;
 @RunWith(AndroidJUnit4.class)
 public class DeliveryStartupTest {
     @Test(timeout = 210_000)
-    public void launcherOpensRuntimeAndServesVerifiedEditorAssets() throws Exception {
+    public void launcherOpensRuntimeAndReachesHostedEditors() throws Exception {
         long deadline = SystemClock.elapsedRealtime() + 180_000;
         RunningRuntime runtime = launchRuntime(deadline);
         WebView webView = runtime.webView;
-        for (String module : new String[]{"runtime", "editors"}) {
-            try {
-                ((FlowLikeApplication) runtime.application).getFrontendAssets().open(module + "/install.marker").close();
-            } catch (IOException error) {
-                throw new AssertionError("RuntimeActivity cannot access the installed " + module + " module marker", error);
-            }
-        }
         String key = "__flowLikeDeliverySmoke_" + SystemClock.elapsedRealtime();
-        evaluate(webView, assetProbe(JSONObject.quote(key)), deadline);
-        String last = "The asset probe has not reported progress.";
+        evaluate(webView, editorProbe(JSONObject.quote(key)), deadline);
+        String last = "The editor probe has not reported progress.";
         while (SystemClock.elapsedRealtime() < deadline) {
             JSONObject result = jsonResult(evaluate(webView,
                 "JSON.stringify(window[" + JSONObject.quote(key) + "] || null)", deadline));
             if (result != null) {
                 last = result.toString();
                 if ("done".equals(result.optString("state"))) {
-                    assertTrue("Editor asset probe failed: " + result, result.optBoolean("ok"));
-                    assertEquals("A missing editor chunk must not fall back to HTML", 404, result.getInt("missingStatus"));
-                    for (String name : new String[]{"pdf", "word"}) {
-                        JSONObject chunk = result.getJSONObject(name);
-                        assertTrue(name + " returned an empty chunk", chunk.getLong("bytes") > 0);
-                        assertEquals(name + " returned the wrong chunk size", chunk.getLong("expectedBytes"), chunk.getLong("bytes"));
-                        assertEquals(name + " returned the wrong chunk hash", chunk.getString("expectedSha256"), chunk.getString("sha256"));
+                    assertTrue("Editor probe failed: " + result, result.optBoolean("ok"));
+                    assertTrue("Cache Storage is unavailable on the app origin: " + result, result.optBoolean("cacheStorage"));
+                    for (String name : new String[]{"pdfcraft", "wordcraft"}) {
+                        JSONObject editor = result.getJSONObject(name);
+                        assertEquals(name + " returned the wrong runtime manifest size", editor.getLong("expectedBytes"), editor.getLong("bytes"));
+                        assertEquals(name + " returned the wrong runtime manifest hash", editor.getString("expectedSha256"), editor.getString("sha256"));
                     }
                     return;
                 }
             }
             Thread.sleep(250);
         }
-        throw new AssertionError("Editor asset probe exceeded the 180-second startup deadline. Last result: " + last);
+        throw new AssertionError("Editor probe exceeded the 180-second startup deadline. Last result: " + last);
     }
 
     @Test(timeout = 210_000)
@@ -344,53 +335,45 @@ public class DeliveryStartupTest {
             completed.await(remaining, TimeUnit.MILLISECONDS));
     }
 
-    private String assetProbe(String key) {
+    private String editorProbe(String key) {
         return (
             "(() => {\n" +
             "const key = __PROBE_KEY__;\n" +
             "const state = window[key] = {state: 'running', step: 'checking local origin'};\n" +
             "(async () => {\n" +
             "if (!['tauri.localhost', 'localhost'].includes(location.hostname)) {\n" +
-            "throw new Error('Refusing to fetch editor assets from a nonlocal origin');\n" +
+            "throw new Error('Refusing to probe editors from a nonlocal origin');\n" +
             "}\n" +
             "if (!globalThis.crypto || !crypto.subtle) throw new Error('WebView crypto.subtle is unavailable');\n" +
-            "const localFetch = async (url) => {\n" +
-            "if (url.origin !== location.origin) throw new Error('Editor URL escaped the local origin');\n" +
-            "return fetch(url.href, {cache: 'no-store', credentials: 'omit', redirect: 'error'});\n" +
-            "};\n" +
-            "const verify = async (manifestPath) => {\n" +
-            "state.step = 'fetching ' + manifestPath;\n" +
-            "const manifestUrl = new URL(manifestPath, location.href);\n" +
-            "const response = await localFetch(manifestUrl);\n" +
-            "if (response.status !== 200) throw new Error(manifestPath + ': HTTP ' + response.status);\n" +
-            "const manifest = await response.json();\n" +
-            "const part = manifest.wasm && manifest.wasm.parts && manifest.wasm.parts[0];\n" +
-            "if (!part || !/^[a-z]+\\.wasm\\.gz\\.\\d{3}$/.test(part.file) ||\n" +
-            "!Number.isSafeInteger(part.byteLength) || part.byteLength <= 0 ||\n" +
-            "!/^[0-9a-f]{64}$/.test(part.sha256)) {\n" +
-            "throw new Error(manifestPath + ': invalid first WASM part');\n" +
-            "}\n" +
-            "const partUrl = new URL(part.file, manifestUrl);\n" +
-            "state.step = 'fetching ' + partUrl.pathname;\n" +
-            "const chunk = await localFetch(partUrl);\n" +
-            "if (chunk.status !== 200) throw new Error(partUrl.pathname + ': HTTP ' + chunk.status);\n" +
-            "const bytes = await chunk.arrayBuffer();\n" +
-            "if (bytes.byteLength !== part.byteLength) {\n" +
-            "throw new Error(partUrl.pathname + ': expected ' + part.byteLength + ' bytes, got ' + bytes.byteLength);\n" +
-            "}\n" +
-            "state.step = 'hashing ' + partUrl.pathname;\n" +
-            "const hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)))\n" +
+            "const verify = async (editor) => {\n" +
+            "state.step = 'fetching the ' + editor + ' page';\n" +
+            "const page = await fetch(new URL('/editors/' + editor + '/index.html', location.href).href,\n" +
+            "{cache: 'no-store', credentials: 'omit', redirect: 'error'});\n" +
+            "if (page.status !== 200) throw new Error(editor + ' page: HTTP ' + page.status);\n" +
+            "const html = new DOMParser().parseFromString(await page.text(), 'text/html');\n" +
+            "const config = JSON.parse(html.getElementById('flow-like-editor').textContent);\n" +
+            "if (!/^https:\\/\\//.test(config.base)) throw new Error(editor + ' page: invalid CDN base ' + config.base);\n" +
+            "state.step = 'fetching the ' + editor + ' runtime manifest';\n" +
+            "const response = await fetch(config.base + 'runtime.json', {mode: 'cors', credentials: 'omit'});\n" +
+            "if (response.status !== 200) throw new Error(editor + ' runtime.json: HTTP ' + response.status);\n" +
+            "const bytes = await response.arrayBuffer();\n" +
+            "const sha256 = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)))\n" +
             ".map(byte => byte.toString(16).padStart(2, '0')).join('');\n" +
-            "if (hash !== part.sha256) throw new Error(partUrl.pathname + ': SHA-256 mismatch, got ' + hash);\n" +
-            "return {path: partUrl.pathname, bytes: bytes.byteLength, expectedBytes: part.byteLength,\n" +
-            "sha256: hash, expectedSha256: part.sha256};\n" +
+            "return {bytes: bytes.byteLength, expectedBytes: config.runtime.size, sha256,\n" +
+            "expectedSha256: config.runtime.sha256};\n" +
             "};\n" +
-            "const pdf = await verify('/craft/pdfcraft/runtime.json');\n" +
-            "const word = await verify('/wordcraft/runtime.json');\n" +
-            "state.step = 'checking missing editor chunk';\n" +
-            "const missing = await localFetch(new URL('/craft/pdfcraft/craft.wasm.gz.999', location.href));\n" +
-            "if (missing.status !== 404) throw new Error('Missing editor chunk returned HTTP ' + missing.status + ', expected 404');\n" +
-            "window[key] = {state: 'done', ok: true, pdf, word, missingStatus: missing.status};\n" +
+            "const pdfcraft = await verify('pdfcraft');\n" +
+            "const wordcraft = await verify('wordcraft');\n" +
+            "state.step = 'opening Cache Storage';\n" +
+            "let cacheStorage = false;\n" +
+            "if (globalThis.caches) {\n" +
+            "const probe = new URL('/__flow-like-delivery-probe', location.href).href;\n" +
+            "const cache = await caches.open('flow-like-delivery-probe');\n" +
+            "await cache.put(probe, new Response('ok'));\n" +
+            "cacheStorage = (await (await cache.match(probe)).text()) === 'ok';\n" +
+            "await caches.delete('flow-like-delivery-probe');\n" +
+            "}\n" +
+            "window[key] = {state: 'done', ok: true, pdfcraft, wordcraft, cacheStorage};\n" +
             "})().catch(error => {\n" +
             "window[key] = {state: 'done', ok: false, step: state.step, error: String(error && error.message || error)};\n" +
             "});\n" +

@@ -12,8 +12,25 @@
     <style name="FlowLikeWidgetRowTitle" parent="FlowLikeWidgetTitle">
         <item name="android:textSize">14sp</item>
     </style>
+    <style name="FlowLikeWidgetBody" parent="FlowLikeWidgetText">
+        <item name="android:textSize">14sp</item>
+        <item name="android:lineSpacingMultiplier">1.15</item>
+    </style>
     <style name="FlowLikeWidgetCaption" parent="FlowLikeWidgetText">
         <item name="android:textColor">@color/setup_muted</item>
         <item name="android:textSize">12sp</item>
+    </style>
+    <style name="FlowLikeWidgetBadge" parent="FlowLikeWidgetTitle">
+        <item name="android:textColor">@color/setup_on_accent</item>
+        <item name="android:textSize">11sp</item>
+        <item name="android:gravity">center</item>
+        <item name="android:minWidth">20dp</item>
+        <item name="android:minHeight">20dp</item>
+        <item name="android:paddingStart">6dp</item>
+        <item name="android:paddingEnd">6dp</item>
+        <item name="android:background">@drawable/widget_badge</item>
+    </style>
+    <style name="FlowLikeWidgetMetric" parent="FlowLikeWidgetTitle">
+        <item name="android:textSize">26sp</item>
     </style>
 </resources>

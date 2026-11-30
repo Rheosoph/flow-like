@@ -58,7 +58,7 @@ android {
     compileSdk = if (enableBotAppFunctions) 37 else 36
     ndkVersion = "29.0.14206865"
     namespace = "com.flow_like.app"
-    dynamicFeatures += setOf(":runtime", ":editors")
+    dynamicFeatures += setOf(":runtime")
     testBuildType = if (providers.gradleProperty("testReleaseDelivery").orNull == "true") "release" else "debug"
     defaultConfig {
         manifestPlaceholders["usesCleartextTraffic"] = "false"
@@ -214,10 +214,10 @@ apply(from = "tauri.build.gradle.kts")
 val bundletool = configurations.create("bundletool")
 dependencies.add(bundletool.name, "com.android.tools.build:bundletool:1.18.1")
 
-// A normal assemble task emits the base APK only. Fuse both download modules for sideloading.
+// A normal assemble task emits the base APK only. Fuse the runtime module for sideloading.
 tasks.register("packageStandaloneUniversalRelease") {
     group = "build"
-    description = "Build a signed APK containing the runtime and editors for installation without Play"
+    description = "Build a signed APK containing the runtime for installation without Play"
     dependsOn("bundleUniversalRelease")
     doLast {
         check(hasReleaseSigning) { "The standalone release APK requires the release signing key" }
@@ -229,9 +229,6 @@ tasks.register("packageStandaloneUniversalRelease") {
             }
             check(names.none { it.startsWith("base/lib/") && it.endsWith("/libapp.so") }) {
                 "The native runtime is still included in the base module"
-            }
-            check("editors/assets/editors/install.marker" in names && names.any { it.startsWith("editors/assets/frontend-wasm/") }) {
-                "The bundle is missing its downloadable editor payloads"
             }
         }
         val output = layout.buildDirectory.dir("outputs/apk/standalone/release").get().asFile

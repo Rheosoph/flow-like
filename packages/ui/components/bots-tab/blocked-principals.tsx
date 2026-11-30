@@ -1,8 +1,7 @@
 "use client";
 
 import { useTranslation } from "@flow-like/locales";
-import { BanIcon } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { useInboxBlocks } from "../../hooks/use-inbox-blocks";
 import { IdentityAvatar } from "../identity/identity-avatar";
 import { Button } from "../ui/button";
@@ -16,28 +15,7 @@ import {
 import { PrincipalBlockButton } from "./principal-block-action";
 import { useCrewDirectory } from "./use-crew-directory";
 
-export function BlockedPrincipalsButton() {
-	const { t } = useTranslation("bots");
-	const [open, setOpen] = useState(false);
-	return (
-		<>
-			<Button
-				type="button"
-				variant="outline"
-				size="icon"
-				className="size-10 shrink-0 rounded-[10px]"
-				onClick={() => setOpen(true)}
-				aria-label={t("crew.blocks.title", "Blocked users and bots")}
-				title={t("crew.blocks.title", "Blocked users and bots")}
-			>
-				<BanIcon aria-hidden />
-			</Button>
-			{open && <BlockedPrincipalsDialog onOpenChange={setOpen} />}
-		</>
-	);
-}
-
-function BlockedPrincipalsDialog({
+export function BlockedPrincipalsDialog({
 	onOpenChange,
 }: Readonly<{ onOpenChange: (open: boolean) => void }>) {
 	const { t } = useTranslation("bots");

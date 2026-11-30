@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/metric_root"
+    android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+    android:layout_marginStart="6dp" android:orientation="vertical" android:padding="10dp"
+    android:background="@drawable/native_widget_row_background">
+    <TextView android:id="@+id/metric_value" android:layout_width="match_parent" android:layout_height="wrap_content"
+        style="@style/FlowLikeWidgetMetric" android:maxLines="1" android:ellipsize="end" />
+    <TextView android:id="@+id/metric_label" android:layout_width="match_parent" android:layout_height="wrap_content"
+        style="@style/FlowLikeWidgetCaption" android:layout_marginTop="2dp" android:maxLines="2" android:ellipsize="end" />
+</LinearLayout>

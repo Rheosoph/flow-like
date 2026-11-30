@@ -58,7 +58,7 @@ mod tests;
 pub use account::AccountHost;
 pub(crate) use gate::ApprovalGate;
 pub use host::BotHost;
-pub(crate) use owner_notify::{notifier_for, notifier_for_turn};
+pub(crate) use owner_notify::notifier_for_turn;
 
 use account::AccountConfig;
 use flow_like_bot_host::live_reply::ReplyOutlet;

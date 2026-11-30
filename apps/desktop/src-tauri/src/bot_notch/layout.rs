@@ -14,6 +14,13 @@ impl Rect {
         x >= self.x && x < self.x + self.width && y >= self.y && y < self.y + self.height
     }
 
+    pub(crate) fn intersects(&self, other: &Rect) -> bool {
+        self.x < other.x + other.width
+            && other.x < self.x + self.width
+            && self.y < other.y + other.height
+            && other.y < self.y + self.height
+    }
+
     pub(crate) fn distance_to(&self, x: f64, y: f64) -> f64 {
         let dx = (self.x - x).max(0.0).max(x - (self.x + self.width));
         let dy = (self.y - y).max(0.0).max(y - (self.y + self.height));

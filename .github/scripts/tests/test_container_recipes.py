@@ -42,17 +42,19 @@ class RecipeCoverageTests(unittest.TestCase):
                 self.assertNotIn("/target/release/", text)
                 self.assertRegex(text, rf"strip (?:-s|--strip-all) /(?:app/target/server|tmp)/{re.escape(package[1])}\b")
 
-    def test_web_bundle_stages_bound_cargo_and_editor_parallelism(self):
+    def test_web_bundle_stages_bound_cargo_and_generate_hosted_editor_pages(self):
         for cloud in ("docker-compose", "kubernetes"):
             with self.subTest(cloud=cloud):
                 text = (ROOT / f"apps/backend/{cloud}/web/Dockerfile").read_text()
                 stage = re.search(r"(?ms)^FROM [^\n]+ AS device-crypto\n(.*?)(?=^FROM )", text)[1]
                 self.assertIn("ARG CARGO_BUILD_JOBS=2\n", stage)
-                self.assertIn("ARG CRAFT_BUILD_CONCURRENCY=1\n", stage)
-                # Both controls must reach the Node scripts and their Cargo children.
+                # The control must reach the Node script and its Cargo children.
                 before_build = stage.split("node packages/device-crypto/build-web.mjs", 1)[0]
                 self.assertIn("CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS}", before_build)
-                self.assertIn("CRAFT_BUILD_CONCURRENCY=${CRAFT_BUILD_CONCURRENCY}", before_build)
+                # Editors come from the CDN; the image only generates their same-origin pages.
+                builder = text.split(" AS builder\n", 1)[1]
+                self.assertIn("packages/ui/editors/build-shells.mjs", builder)
+                self.assertNotIn("craft-viewers", text)
 
 
 if __name__ == "__main__":

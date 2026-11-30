@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { strFromU8, unzipSync } from "fflate";
 import { PDFDocument } from "pdf-lib";
 import puppeteer from "puppeteer";
+import { editorBaseUrl } from "../../packages/ui/components/storage/editor-runtime";
 import { pdf, slides, workbook } from "./fixtures";
 
 interface HostEvent {
@@ -23,11 +25,20 @@ declare global {
 }
 
 const directory = await mkdtemp(join(tmpdir(), "flow-like-craft-office-"));
-const assets = resolve(import.meta.dir, "../../apps/web/public/craft");
+const assets = resolve(import.meta.dir, "../../apps/web/public");
+const cdnOrigin = new URL(editorBaseUrl("soundcraft")).origin;
+function requireEditorPages(ids: readonly string[]) {
+	for (const id of ids)
+		if (!existsSync(join(assets, "editors", id, "index.html")))
+			throw new Error(
+				`Missing editor page for ${id}. Run: node packages/ui/editors/build-shells.mjs`,
+			);
+}
 const selected = process.argv.slice(2);
 const runtimes = selected.length
 	? selected
 	: ["gridcraft", "deckcraft", "pdfcraft"];
+requireEditorPages(runtimes);
 const server = Bun.serve({
 	hostname: "127.0.0.1",
 	port: 0,
@@ -82,6 +93,7 @@ try {
 		page.on("request", (request) => {
 			if (
 				request.url().startsWith(server.url.origin) ||
+				request.url().startsWith(cdnOrigin) ||
 				/^(blob|data):/.test(request.url())
 			)
 				void request.continue();
@@ -152,7 +164,7 @@ try {
 			await page.goto(server.url.origin);
 			await page.evaluate((runtime) => {
 				const iframe = document.createElement("iframe");
-				iframe.src = `/${runtime}/index.html?session=smoke`;
+				iframe.src = `/editors/${runtime}/index.html?session=smoke`;
 				document.body.append(iframe);
 			}, runtime);
 			await waitEvent("ready");

@@ -128,7 +128,11 @@ class BotMobilePlugin(private val activity: Activity) : Plugin(activity) {
         ready()
         JSONObject()
     }
-    @Command fun clearSnapshot(invoke: Invoke) = execute(invoke) {
+    @Command fun publishAppIcons(invoke: Invoke) = execute(invoke) {
+        NativeAppIcons.publish(activity, invoke.getArgs())
+        BotSurfaces.updateWidgets(activity)
+        JSONObject()
+    }    @Command fun clearSnapshot(invoke: Invoke) = execute(invoke) {
         store.clear(); BotSurfaces.clear(activity)
         NativeGeofences.clear(activity); NativeDeviceClipboard.clearPrivate(activity)
         JSONObject()

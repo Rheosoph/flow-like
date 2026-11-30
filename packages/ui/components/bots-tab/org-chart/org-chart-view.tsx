@@ -137,8 +137,8 @@ function Toolbar({
 	const { t } = useTranslation("bots");
 	const { setDialog } = useOrgChart();
 	return (
-		<div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b px-4 py-2">
-			<h2 className="text-sm font-semibold">
+		<div className="@container/org-toolbar flex flex-wrap items-center gap-x-4 gap-y-2 border-b px-4 py-2">
+			<h2 className="text-sm font-semibold @max-[560px]/org-toolbar:sr-only">
 				{t("teams.org.title", "Org chart")}
 			</h2>
 			<div className="flex items-center gap-2">

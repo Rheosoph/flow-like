@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="horizontal" android:gravity="center_vertical" android:paddingStart="12dp"
+    android:paddingEnd="8dp" android:background="@drawable/native_widget_background" android:clipToOutline="true">
+    <ImageView android:id="@+id/widget_icon" android:layout_width="36dp" android:layout_height="36dp"
+        android:layout_marginEnd="10dp" android:scaleType="fitCenter" android:importantForAccessibility="no" />
+    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+        android:orientation="vertical">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="horizontal" android:gravity="center_vertical">
+            <TextView android:id="@+id/widget_title" android:layout_width="0dp" android:layout_height="wrap_content"
+                android:layout_weight="1" style="@style/FlowLikeWidgetRowTitle" android:maxLines="1" android:ellipsize="end" />
+            <TextView android:id="@+id/widget_time" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                style="@style/FlowLikeWidgetCaption" android:layout_marginStart="6dp" android:maxLines="1"
+                android:visibility="gone" />
+        </LinearLayout>
+        <TextView android:id="@+id/widget_subtitle" android:layout_width="match_parent" android:layout_height="wrap_content"
+            style="@style/FlowLikeWidgetCaption" android:layout_marginTop="2dp" android:maxLines="1"
+            android:ellipsize="end" android:visibility="gone" />
+    </LinearLayout>
+    <TextView android:id="@+id/widget_badge" android:layout_width="wrap_content" android:layout_height="wrap_content"
+        style="@style/FlowLikeWidgetBadge" android:layout_marginStart="8dp" android:visibility="gone" />
+    <ImageButton android:id="@+id/widget_action" android:layout_width="40dp" android:layout_height="40dp"
+        android:layout_marginStart="6dp" android:padding="10dp" android:scaleType="fitCenter"
+        android:background="@drawable/widget_action_secondary" android:visibility="gone" />
+</LinearLayout>

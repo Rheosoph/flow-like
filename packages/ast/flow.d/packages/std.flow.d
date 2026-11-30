@@ -5465,6 +5465,17 @@ declare namespace ui {
     function navigateTo({ route: string, queryParams?: Struct, replace?: bool }): void;
 
     /**
+     * Opens a page in another app, with optional query parameters
+     * @node a2ui_navigate_to_app @alias a2uiNavigateToApp
+     * @param appId — The app to open. Viewers without access to it see its no-access screen.
+     * @param route (optional) — The page route inside the target app (e.g., /detail)
+     * @param queryParams (optional) — Optional query parameters for the target page (e.g., {"page": 3}). 'id' and 'route' are reserved.
+     * @param replace (optional) — If true, replaces the current history entry instead of adding a new one
+     * @impure has side effects / drives control flow
+     */
+    function navigateToApp({ appId: string, route?: string, queryParams?: Struct, replace?: bool }): void;
+
+    /**
      * Opens a route/page as a modal dialog overlay
      * @node a2ui_open_dialog @alias a2uiOpenDialog
      * @param route — The route path to open in the dialog (e.g., /settings, /edit/123)

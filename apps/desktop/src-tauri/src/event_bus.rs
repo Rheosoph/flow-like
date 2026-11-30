@@ -67,8 +67,6 @@ pub struct EventBusEvent {
     pub app_id: String,
     pub event_id: String,
 
-    pub offline: bool,
-
     // Either Access Token or PAT
     pub token: Option<String>,
     /// Whom the trigger's PAT was verified for. An online app's run starts
@@ -584,7 +582,6 @@ impl EventBus {
             token: registration.personal_access_token,
             token_owner,
             profile_binding: registration.profile_binding,
-            offline: registration.offline,
             callback,
             request_control,
             oauth_tokens: registration.oauth_tokens,

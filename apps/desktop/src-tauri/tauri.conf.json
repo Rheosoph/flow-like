@@ -90,7 +90,8 @@
 			},
 			"rpm": {
 				"compression": {
-					"type": "none"
+					"type": "zstd",
+					"level": 3
 				},
 				"depends": ["unixODBC"]
 			}

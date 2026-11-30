@@ -323,6 +323,15 @@
     "class": null,
     "category": "UI/Navigation"
   },
+  "a2ui_navigate_to_app": {
+    "qualified": "ui::navigateToApp",
+    "namespace": "ui",
+    "alias": "navigateToApp",
+    "flat": "a2uiNavigateToApp",
+    "receiver": null,
+    "class": null,
+    "category": "UI/Navigation"
+  },
   "a2ui_open_dialog": {
     "qualified": "ui::openDialog",
     "namespace": "ui",

@@ -22,6 +22,7 @@ pub mod get_route_params;
 pub mod get_select_value;
 pub mod get_tooltip_content;
 pub mod navigate_to;
+pub mod navigate_to_app;
 pub mod open_dialog;
 pub mod push_child;
 pub mod push_child_at_index;

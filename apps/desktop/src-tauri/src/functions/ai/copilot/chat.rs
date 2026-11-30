@@ -6,7 +6,6 @@ use super::agent_surface::{
 use super::backend_types::{
     FlowPilotAgentBackendKind, FlowPilotChatBackend, FlowPilotModelSelection,
 };
-use super::backends::agent_backend;
 use super::catalog::{DesktopCatalogProvider, authoritative_app_catalog_nodes};
 use super::client_pool::{
     acquire_nested_copilot_run_permit, nested_copilot_run_gate, nested_copilot_run_gate_key,

@@ -1796,7 +1796,7 @@ declare namespace github {
         function serverClientConfig({ url: string, logLevel?: string }): Struct;
 
         /**
-         * Starts a local Copilot client using stdio. Requires 'copilot' CLI installed.
+         * Starts a local Copilot client using stdio. Requires 'copilot' CLI installed. Desktop only: not available in the cloud (use the Copilot server client there).
          * @node copilot_local_client_start @alias copilotLocalClientStart
          * @param clientConfig — Local client configuration
          * @returns client — Running client handle
@@ -1878,7 +1878,7 @@ declare namespace github {
         function mcpHttpServer({ url: string, tools?: string[], timeout?: int }): Struct;
 
         /**
-         * Configures a local/stdio MCP server for tool integration
+         * Configures a local/stdio MCP server for tool integration. Desktop only: not available in the cloud.
          * @node copilot_mcp_local_server @alias copilotMcpLocalServer
          * @param command — Command to execute (e.g., npx, python)
          * @param args (optional) — Command arguments

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -7,10 +8,19 @@ import { strToU8, zipSync } from "fflate";
 import { PDFDocument } from "pdf-lib";
 import puppeteer from "puppeteer";
 import sharp from "sharp";
+import { editorBaseUrl } from "../../packages/ui/components/storage/editor-runtime";
 import { pdf, slides, workbook } from "../craft-office-browser/fixtures";
 
 const directory = await mkdtemp(join(tmpdir(), "flow-like-craft-mcp-"));
 const assets = resolve(import.meta.dir, "../../apps/web/public");
+const cdnOrigin = new URL(editorBaseUrl("soundcraft")).origin;
+function requireEditorPages(ids: readonly string[]) {
+	for (const id of ids)
+		if (!existsSync(join(assets, "editors", id, "index.html")))
+			throw new Error(
+				`Missing editor page for ${id}. Run: node packages/ui/editors/build-shells.mjs`,
+			);
+}
 const formats: Record<string, string> = {
 	wordcraft: "docx",
 	gridcraft: "xlsx",
@@ -149,6 +159,7 @@ function countClips(value: unknown): number {
 	);
 }
 
+requireEditorPages(runtimes);
 const server = Bun.serve({
 	hostname: "127.0.0.1",
 	port: 0,
@@ -184,6 +195,7 @@ try {
 		page.on("request", (request) => {
 			if (
 				request.url().startsWith(server.url.origin) ||
+				request.url().startsWith(cdnOrigin) ||
 				/^(blob|data):/.test(request.url())
 			)
 				void request.continue();
@@ -291,16 +303,11 @@ try {
 		};
 		try {
 			await page.goto(server.url.origin);
-			await page.evaluate(
-				(path) => {
-					const frame = document.createElement("iframe");
-					frame.src = path;
-					document.body.append(frame);
-				},
-				runtime === "wordcraft"
-					? "/wordcraft/index.html?session=mcp-smoke"
-					: `/craft/${runtime}/index.html?session=mcp-smoke`,
-			);
+			await page.evaluate((path) => {
+				const frame = document.createElement("iframe");
+				frame.src = path;
+				document.body.append(frame);
+			}, `/editors/${runtime}/index.html?session=mcp-smoke`);
 			await wait("ready");
 			const sample = await fixture(runtime);
 			await page.evaluate(

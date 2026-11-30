@@ -226,8 +226,7 @@ pub type FlowIrDraftMutationHook = Arc<dyn Fn() + Send + Sync + 'static>;
 /// leaving the functional stream protocol and returned errors untouched.
 macro_rules! flowpilot_debug_log {
     ($($arg:tt)*) => {
-        #[cfg(debug_assertions)]
-        {
+        if cfg!(debug_assertions) {
             println!($($arg)*);
         }
     };

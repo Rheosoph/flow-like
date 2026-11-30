@@ -14,7 +14,7 @@ internal data class NativeInstallSession(
 )
 
 internal object NativeInstallPolicy {
-    val modules: Set<String> = linkedSetOf("runtime", "editors")
+    val modules: Set<String> = linkedSetOf("runtime")
 
     fun missingModules(playDelivery: Boolean, installed: Set<String>, markers: Set<String>): Set<String> =
         if (playDelivery) modules - installed - markers else emptySet()

@@ -684,6 +684,10 @@
 			"morning": "Good morning, {{name}}",
 			"morningAnonymous": "Good morning"
 		},
+		"header": {
+			"create": "Create",
+			"more": "More"
+		},
 		"intro": {
 			"capabilities": "What it may do",
 			"noCapabilities": "No abilities switched on yet"

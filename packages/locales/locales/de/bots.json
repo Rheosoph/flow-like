@@ -684,6 +684,10 @@
 			"morning": "Guten Morgen, {{name}}",
 			"morningAnonymous": "Guten Morgen"
 		},
+		"header": {
+			"create": "Erstellen",
+			"more": "Mehr"
+		},
 		"intro": {
 			"capabilities": "Was er tun darf",
 			"noCapabilities": "Noch keine Fähigkeiten eingeschaltet"

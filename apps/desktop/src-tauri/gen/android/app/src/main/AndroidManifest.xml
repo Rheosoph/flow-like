@@ -138,6 +138,9 @@
         <activity android:name=".NativeWidgetConfigureActivity" android:exported="true" android:label="Configure Flow-Like widget">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" /></intent-filter>
         </activity>
+        <activity android:name=".BotChatWidgetConfigureActivity" android:exported="true" android:label="Choose a bot">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" /></intent-filter>
+        </activity>
         <activity android:name=".NativeSurfaceActionActivity" android:exported="false" />
         <activity android:name=".NativeSearchActivity" android:exported="true">
             <intent-filter>
@@ -171,9 +174,21 @@
         <service android:name=".FlowInboxTileService" android:label="Notifications" android:icon="@drawable/ic_notification" android:exported="true" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
         </service>
-        <receiver android:name=".BotWidgetProvider" android:exported="false">
+        <receiver android:name=".BotWidgetProvider" android:exported="false" android:label="@string/widget_generic_label">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/bot_widget" />
+        </receiver>
+        <receiver android:name=".BotChatWidgetProvider" android:exported="false" android:label="@string/widget_bot_label">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/bot_chat_widget" />
+        </receiver>
+        <receiver android:name=".InboxWidgetProvider" android:exported="false" android:label="@string/widget_inbox_label">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/inbox_widget" />
+        </receiver>
+        <receiver android:name=".FlowPilotWidgetProvider" android:exported="false" android:label="@string/widget_flowpilot_label">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/flowpilot_widget" />
         </receiver>
 
         <meta-data
