@@ -3,8 +3,26 @@ use flow_like::flow::{
     node::{Node, NodeLogic},
     variable::VariableType,
 };
-use flow_like_types::async_trait;
-use std::collections::HashMap;
+use flow_like_types::{Value, async_trait};
+
+/// Flattens a query-params struct into string pairs. Numbers and booleans keep their JSON text,
+/// nulls are dropped, and anything other than an object yields no pairs.
+pub(super) fn query_pairs(params: &Value) -> Vec<(String, String)> {
+    let Some(object) = params.as_object() else {
+        return Vec::new();
+    };
+    object
+        .iter()
+        .filter(|(_, value)| !value.is_null())
+        .map(|(key, value)| {
+            let text = match value {
+                Value::String(text) => text.clone(),
+                other => other.to_string(),
+            };
+            (key.clone(), text)
+        })
+        .collect()
+}
 
 /// Navigates to a different page/route in the application.
 #[crate::register_node]
@@ -66,29 +84,27 @@ impl NodeLogic for NavigateTo {
         context.deactivate_exec_pin("exec_out").await?;
 
         let route: String = context.evaluate_pin("route").await?;
-        let query_params: Option<HashMap<String, String>> =
-            context.evaluate_pin("query_params").await.ok();
+        let query_params: Value = context
+            .evaluate_pin("query_params")
+            .await
+            .unwrap_or(Value::Null);
         let replace: bool = context.evaluate_pin("replace").await.unwrap_or(false);
 
-        // Build route with query params if provided
-        let final_route = if let Some(params) = query_params {
-            if params.is_empty() {
-                route
-            } else {
-                let query_string: String = params
-                    .iter()
-                    .map(|(k, v)| format!("{}={}", urlencoding::encode(k), urlencoding::encode(v)))
-                    .collect::<Vec<_>>()
-                    .join("&");
-
-                if route.contains('?') {
-                    format!("{}&{}", route, query_string)
-                } else {
-                    format!("{}?{}", route, query_string)
-                }
-            }
-        } else {
+        let params = query_pairs(&query_params);
+        let final_route = if params.is_empty() {
             route
+        } else {
+            let query_string: String = params
+                .iter()
+                .map(|(k, v)| format!("{}={}", urlencoding::encode(k), urlencoding::encode(v)))
+                .collect::<Vec<_>>()
+                .join("&");
+
+            if route.contains('?') {
+                format!("{}&{}", route, query_string)
+            } else {
+                format!("{}?{}", route, query_string)
+            }
         };
 
         context.navigate_to(&final_route, replace).await?;
@@ -125,5 +141,20 @@ mod tests {
         );
         assert_eq!(pin_default(&node, "query_params"), Some(json!({})));
         assert_eq!(pin_default(&node, "replace"), Some(json!(false)));
+    }
+
+    #[test]
+    fn query_pairs_keep_non_string_values() {
+        let mut pairs = query_pairs(&json!({"page": 3, "open": true, "tab": "a", "skip": null}));
+        pairs.sort();
+        assert_eq!(
+            pairs,
+            vec![
+                ("open".to_string(), "true".to_string()),
+                ("page".to_string(), "3".to_string()),
+                ("tab".to_string(), "a".to_string()),
+            ]
+        );
+        assert!(query_pairs(&json!("not an object")).is_empty());
     }
 }

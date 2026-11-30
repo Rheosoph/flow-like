@@ -15,6 +15,7 @@ import type { IPin } from "../../../lib/schema/flow/pin";
 import useFlowControlState from "../../../state/flow-control-state";
 import type { FlowSelectorDataRef } from "../flow-selector-data";
 import { resolvePinEditorKind } from "./pin-editor-kind";
+import { AppSelect } from "./variable-types/app-select";
 import { BitVariable } from "./variable-types/bit-select";
 import { BooleanVariable } from "./variable-types/boolean-variable";
 import { BotSelect } from "./variable-types/bot-select";
@@ -188,6 +189,15 @@ export const PinEdit: FC<PinEditProps> = memo(function PinEdit({
 				<BotSelect
 					pin={pin}
 					value={cachedDefaultValue}
+					setValue={updateDefaultValue}
+				/>
+			);
+		case "app":
+			return (
+				<AppSelect
+					pin={pin}
+					value={cachedDefaultValue}
+					appId={appId}
 					setValue={updateDefaultValue}
 				/>
 			);

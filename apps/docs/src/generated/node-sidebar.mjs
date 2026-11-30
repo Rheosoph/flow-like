@@ -9475,6 +9475,10 @@ export const generatedNodeSidebar = [
             "slug": "nodes/ui/navigation/a2ui-navigate-to"
           },
           {
+            "label": "Navigate To App",
+            "slug": "nodes/ui/navigation/a2ui-navigate-to-app"
+          },
+          {
             "label": "Open Dialog",
             "slug": "nodes/ui/navigation/a2ui-open-dialog"
           },
