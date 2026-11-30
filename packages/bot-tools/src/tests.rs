@@ -2536,7 +2536,7 @@ mod data {
         assert_eq!(text, "id,region\n1,north\n2,north\n3,south\n");
         let json_file = call(&env, "data_query", json!({ "sql": "SELECT id FROM ws.orders", "save_as": { "file": "bot/exports/o.json", "format": "json" } })).await;
         ok(&json_file);
-        assert_eq!(env.get(WORKSPACE, "bot/exports/o.json").is_some(), true);
+        assert!(env.get(WORKSPACE, "bot/exports/o.json").is_some());
     }
 
     async fn salary_table(env: &FakeEnv) {
@@ -2910,7 +2910,7 @@ mod code {
             ]
         );
         assert_eq!(
-            env.get(WORKSPACE, &paths[1]).expect("file").to_vec(),
+            env.get(WORKSPACE, paths[1]).expect("file").to_vec(),
             b"a,b\n1,2\n"
         );
         assert_eq!(outcome.result["stdout"], "hello\n");

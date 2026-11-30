@@ -149,6 +149,7 @@ async fn profile_hub(app: &tauri::AppHandle, profile_id: &str) -> Result<String,
         .ok_or_else(|| "This profile has no valid hub origin".into())
 }
 
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub(crate) async fn realtime_subscribe(
     app_handle: tauri::AppHandle,

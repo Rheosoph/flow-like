@@ -1214,7 +1214,7 @@ async fn sends_expected_json_and_provider_authentication_to_http_stub() {
         let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
         let mut payload = payload();
         payload.input = vec!["private test input".into()];
-        let body = request_body(&provider(), &config(implementation.clone()), &payload);
+        let body = request_body(&provider(), &config(implementation), &payload);
         let result = send_request(
             &implementation,
             Url::parse(&format!("http://{address}/v1/embeddings")).unwrap(),

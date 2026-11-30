@@ -280,7 +280,7 @@ pub(crate) fn normalized_bottom_left_to_pixels(
     let right = ((x + width) * w).ceil().clamp(0.0, w);
     let top = ((1.0 - y - height) * h).floor().clamp(0.0, h);
     let bottom = ((1.0 - y) * h).ceil().clamp(0.0, h);
-    (right > left && bottom > top).then(|| PixelBox {
+    (right > left && bottom > top).then_some(PixelBox {
         x: left as u32,
         y: top as u32,
         width: (right - left) as u32,
@@ -1055,18 +1055,17 @@ impl NodeLogic for ComputerOcrNode {
         let (picture, frame) = match image {
             Some(image) => {
                 let picture = image.get_image(context).await?.lock().await.clone();
-                if let Some(frame) = &frame {
-                    if (frame.pixel_width, frame.pixel_height)
+                if let Some(frame) = &frame
+                    && (frame.pixel_width, frame.pixel_height)
                         != (picture.width(), picture.height())
-                    {
-                        return Err(flow_like_types::anyhow!(
-                            "The frame describes a {}x{} image but the image is {}x{}; connect the frame produced with this image",
-                            frame.pixel_width,
-                            frame.pixel_height,
-                            picture.width(),
-                            picture.height()
-                        ));
-                    }
+                {
+                    return Err(flow_like_types::anyhow!(
+                        "The frame describes a {}x{} image but the image is {}x{}; connect the frame produced with this image",
+                        frame.pixel_width,
+                        frame.pixel_height,
+                        picture.width(),
+                        picture.height()
+                    ));
                 }
                 (picture, frame)
             }

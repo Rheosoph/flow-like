@@ -465,10 +465,9 @@ impl TableOverlay {
                 if !manager.queue.has_pending(&self.key)?
                     && self.local_view(manager)?.2 == Some(head)
                     && table.version().await? == head
+                    && let Err(error) = offline_replay::compact_idle_local(&table).await
                 {
-                    if let Err(error) = offline_replay::compact_idle_local(&table).await {
-                        tracing::warn!(%error, "Could not prune acknowledged local table history");
-                    }
+                    tracing::warn!(%error, "Could not prune acknowledged local table history");
                 }
             }
             return Ok(());
@@ -784,18 +783,14 @@ impl TableOverlay {
             };
         if let OfflineMutation::TableInsert { rows } | OfflineMutation::TableUpsert { rows, .. } =
             &mutation
+            && !rows.is_empty()
         {
-            if !rows.is_empty() {
-                let fields = match table {
-                    Some(table) => Some(table.schema().await?.fields().to_vec()),
-                    None => None,
-                };
-                flow_like_storage::arrow_utils::value_to_batch_reader_with_fields(
-                    rows.clone(),
-                    fields,
-                )
+            let fields = match table {
+                Some(table) => Some(table.schema().await?.fields().to_vec()),
+                None => None,
+            };
+            flow_like_storage::arrow_utils::value_to_batch_reader_with_fields(rows.clone(), fields)
                 .context("Offline rows do not match the table schema")?;
-            }
         }
         Ok((mutation, coalesce))
     }

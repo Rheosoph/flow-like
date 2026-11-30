@@ -214,12 +214,12 @@ async fn run_location(
     let cancellation = context.cancellation_token().unwrap_or_default();
     let is_local = context.execution_environment().is_local();
     let operation = async {
-        if is_local {
-            if let Some(response) = local_device_command("location.current", args.clone()).await {
-                let response = response?;
-                if response["error"]["code"] != "unsupported" {
-                    return Ok(response);
-                }
+        if is_local
+            && let Some(response) = local_device_command("location.current", args.clone()).await
+        {
+            let response = response?;
+            if response["error"]["code"] != "unsupported" {
+                return Ok(response);
             }
         }
         context

@@ -416,6 +416,10 @@ pub struct ParkTurnRequest {
 }
 
 /// What a host parks a turn behind, checked: exactly one of a plain card and a sealed one.
+#[allow(
+    clippy::large_enum_variant,
+    reason = "one per parked turn, never stored"
+)]
 pub(crate) enum ParkCard {
     Plain(ApprovalRequest),
     Sealed(SealedApprovalCard),

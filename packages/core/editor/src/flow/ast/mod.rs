@@ -3350,7 +3350,8 @@ mod scoped_flowscript {
             assert!(!section_anchors.is_empty(), "{file_name}: no sections");
 
             for anchor in section_anchors {
-                let scoped = board_to_flowscript_scoped(&board, &[anchor.clone()], &anchored());
+                let scoped =
+                    board_to_flowscript_scoped(&board, std::slice::from_ref(&anchor), &anchored());
                 assert!(
                     scoped.scope_anchors.contains(&anchor),
                     "{file_name}: {anchor} missing from its own scope"
@@ -3549,7 +3550,8 @@ mod scoped_flowscript {
             .and_then(|event| event.anchor.clone())
             .expect("onMessage anchor");
 
-        let scoped = board_to_flowscript_scoped(&board, &[on_message.clone()], &anchored());
+        let scoped =
+            board_to_flowscript_scoped(&board, std::slice::from_ref(&on_message), &anchored());
         assert!(
             scoped.text.contains("one") && !scoped.text.contains("two"),
             "scoped render must keep only onMessage:\n{}",

@@ -61,6 +61,25 @@ describe("widget capabilities", () => {
 		expect(json).toContain('"uploads": true');
 		expect(buildCsp(null, { uploads: true })).toBe(buildCsp(null));
 	});
+	test("links is accepted and serialized between downloads and uploads", () => {
+		const path = join(tmpDir("widget-caps-links"), "widget.config.ts");
+		writeFileSync(
+			path,
+			HELLO_WIDGET_CONFIG.replace(
+				'id: "hello-widget",',
+				'id: "hello-widget", capabilities: {uploads:true,links:true,downloads:true},',
+			),
+		);
+		const json = contractToJson(extractContract(path).contract);
+		expect(Object.keys(JSON.parse(json).capabilities)).toEqual([
+			"downloads",
+			"links",
+			"uploads",
+		]);
+		expect(json).toContain('"links": true');
+		// popups are a sandbox flag; a packed document's <meta> CSP cannot carry sandbox
+		expect(buildCsp(null, { links: true })).toBe(buildCsp(null));
+	});
 	test("rejects the removed resources capability", () => {
 		const path = join(tmpDir("widget-caps-resources"), "widget.config.ts");
 		writeFileSync(

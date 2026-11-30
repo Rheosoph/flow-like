@@ -153,13 +153,13 @@ pub async fn start(
             "The previous checkout is being reconciled. Retry shortly.",
         ));
     }
-    if let Some(session_id) = checkout.stripe_session_id.as_deref() {
-        if checkout.request_digest != digest || checkout.expires_at <= now {
-            resolve_previous(state, &checkout, &scope, session_id).await?;
-            return Err(ApiError::conflict(
-                "The previous checkout has been resolved. Retry to use the current offer.",
-            ));
-        }
+    if let Some(session_id) = checkout.stripe_session_id.as_deref()
+        && (checkout.request_digest != digest || checkout.expires_at <= now)
+    {
+        resolve_previous(state, &checkout, &scope, session_id).await?;
+        return Err(ApiError::conflict(
+            "The previous checkout has been resolved. Retry to use the current offer.",
+        ));
     }
 
     // An unresolved create always uses the original parameters, even after an offer changes.

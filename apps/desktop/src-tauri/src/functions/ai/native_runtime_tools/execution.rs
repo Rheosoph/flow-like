@@ -385,11 +385,10 @@ async fn execute_run(
         }));
         let output = events.clone();
         let channel = Channel::new(move |body| {
-            if let InvokeResponseBody::Json(text) = body {
-                if let Ok(value) = serde_json::from_str::<Value>(&text) {
+            if let InvokeResponseBody::Json(text) = body
+                && let Ok(value) = serde_json::from_str::<Value>(&text) {
                     output.lock().unwrap_or_else(|e| e.into_inner()).push(value);
                 }
-            }
             Ok(())
         });
         session.assert_current_profile().await?;
@@ -806,8 +805,8 @@ async fn run_tests(
                     .get("run_id")
                     .and_then(Value::as_str)
                     .map(str::to_owned);
-                if let Some(id) = &run_id {
-                    if let Ok(meta) = metadata(
+                if let Some(id) = &run_id
+                    && let Ok(meta) = metadata(
                         session,
                         &json!({"run_metadata":value.get("metadata")}),
                         app_id,
@@ -836,7 +835,6 @@ async fn run_tests(
                             })
                             .collect();
                     }
-                }
             }
             Err(error) => evidence.execution_error = Some(error),
         }

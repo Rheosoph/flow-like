@@ -1858,7 +1858,7 @@ impl PlatformCopilot {
                     }
                     if recovery.is_some()
                         && model_calls_reserved.saturating_sub(room_drafts_replaced)
-                            >= max_tool_rounds + 1
+                            > max_tool_rounds
                     {
                         stop_reason = Some(WorkStopReason::Budget);
                         full_response = "The original model-step budget is exhausted. I have not started another model request.".into();
@@ -4547,7 +4547,7 @@ mod tests {
         merge_room_note_into_prompt(
             &mut prompt,
             &mut history,
-            room_update_note(&[update.clone()]).unwrap(),
+            room_update_note(std::slice::from_ref(&update)).unwrap(),
         );
 
         assert_eq!(history.len(), 1);

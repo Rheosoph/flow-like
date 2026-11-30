@@ -6,6 +6,10 @@ use std::{
 };
 
 pub fn private_directory(path: &Path) -> Result<()> {
+    #[cfg_attr(
+        not(unix),
+        allow(unused_mut, reason = "only the unix branch sets the mode")
+    )]
     let mut builder = std::fs::DirBuilder::new();
     #[cfg(unix)]
     {

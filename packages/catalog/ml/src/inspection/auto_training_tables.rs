@@ -305,7 +305,7 @@ pub struct TableProfile {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum TablePreprocessing {
     Engineered {
-        pipeline: FittedFeaturePipeline,
+        pipeline: Box<FittedFeaturePipeline>,
         preprocessing: Box<TablePreprocessing>,
         #[serde(default)]
         projection: Option<flow_like_ml_native::reduction::FittedPca>,
@@ -3356,10 +3356,12 @@ mod tests {
             None,
         )
         .await;
-        let mut stores = FlowLikeStores::default();
-        stores.app_storage_store = Some(FlowLikeStore::Local(Arc::new(
-            LocalObjectStore::new(directory.0.clone()).unwrap(),
-        )));
+        let stores = FlowLikeStores {
+            app_storage_store: Some(FlowLikeStore::Local(Arc::new(
+                LocalObjectStore::new(directory.0.clone()).unwrap(),
+            ))),
+            ..Default::default()
+        };
         context.execution_cache = Some(ExecutionContextCache {
             stores,
             app_id: "table-test".into(),
@@ -3867,7 +3869,7 @@ mod tests {
 
     #[cfg(feature = "execute")]
     fn kept_comment(index: usize) -> Option<String> {
-        (index % 3 != 0).then(|| format!("comment {index}"))
+        (!index.is_multiple_of(3)).then(|| format!("comment {index}"))
     }
 
     /// The fixture rows plus the source's own `sample_id` and two unmapped columns: notes

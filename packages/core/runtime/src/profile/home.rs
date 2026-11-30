@@ -89,9 +89,11 @@ mod tests {
 
     #[test]
     fn home_layout_roundtrip_preserves_query_parameters_and_default_lineage() {
-        let mut profile = super::super::Profile::default();
-        profile.home_layout = Some(layout());
-        profile.home_default_id = Some("template".into());
+        let mut profile = super::super::Profile {
+            home_layout: Some(layout()),
+            home_default_id: Some("template".into()),
+            ..Default::default()
+        };
         validate_home_layout(profile.home_layout.as_ref().unwrap()).unwrap();
         let restored: super::super::Profile =
             flow_like_types::json::from_slice(&flow_like_types::json::to_vec(&profile).unwrap())

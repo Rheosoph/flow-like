@@ -31,7 +31,7 @@ pub struct GitHubRepository {
     pub pushed_at: Option<String>,
 }
 
-fn parse_repo(repo: &Value) -> Option<GitHubRepository> {
+pub(super) fn parse_repo(repo: &Value) -> Option<GitHubRepository> {
     Some(GitHubRepository {
         id: repo["id"].as_i64()?,
         name: repo["name"].as_str()?.to_string(),

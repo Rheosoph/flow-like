@@ -443,10 +443,10 @@ async fn run_function_context(
         }
         Err(error) => Err(anyhow!("Registered function failed: {:?}", error)),
     };
-    if let Some(observer) = observer {
-        if let Ok(value) = &result {
-            observer.response_bytes(json::to_vec(value).map_or(0, |bytes| bytes.len()));
-        }
+    if let Some(observer) = observer
+        && let Ok(value) = &result
+    {
+        observer.response_bytes(json::to_vec(value).map_or(0, |bytes| bytes.len()));
     }
     if let Some(invocation) = invocation {
         invocation.finish(if result.is_ok() {

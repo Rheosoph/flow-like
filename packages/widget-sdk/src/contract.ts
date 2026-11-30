@@ -46,6 +46,13 @@ export interface WidgetCapabilities {
 	microphone?: boolean;
 	wasm?: boolean;
 	downloads?: boolean;
+	/**
+	 * Open http(s) links in a new browser tab. Grants `allow-popups` and
+	 * `allow-popups-to-escape-sandbox`; plain `<a href target="_blank"
+	 * rel="noopener">` and `window.open` then work. The viewer approves it
+	 * like downloads: a link's address can carry data to any site.
+	 */
+	links?: boolean;
 	uploads?: boolean;
 }
 

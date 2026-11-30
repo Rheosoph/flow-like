@@ -25,29 +25,9 @@ axum.workspace = true
 sea-orm.workspace = true
 serde = { workspace = true, features = ["derive"] }
 tracing.workspace = true
-tracing-subscriber = { workspace = true, features = ["env-filter"] }
 tower-http.workspace = true
 metrics.workspace = true
-metrics-exporter-prometheus.workspace = true
-opentelemetry.workspace = true
-opentelemetry_sdk.workspace = true
-# `tls-roots` compiles TLS with the image's ca-certificates bundle into the
-# tonic channel; telemetry.googleapis.com is https-only, and without a tls
-# feature the exporter fails every flush with HttpsUriWithoutTlsSupport.
-# `tls-ring` names the rustls crypto provider: since tonic 0.13 the roots
-# feature no longer implies one, and a channel built without a provider panics
-# unless the process installed a rustls default.
-opentelemetry-otlp = { workspace = true, features = ["tls-roots", "tls-ring"] }
-# Direct on purpose, pinned to the exact version the workspace already carries
-# transitively through opentelemetry-otlp: the OTLP auth interceptor in main.rs
-# names tonic's Interceptor, Status and ClientTlsConfig types, which the otlp
-# crate does not re-export. Default features off — only the TLS surface the
-# exporter's channel needs is compiled in.
-tonic = { version = "0.14.5", default-features = false, features = [
-    "tls-native-roots",
-    "tls-ring",
-] }
-tracing-opentelemetry.workspace = true
+flow-like-telemetry = { workspace = true, features = ["gcp"] }
 tokio = { workspace = true, features = ["full"] }
 url = "2.5"
 uuid.workspace = true

@@ -6,6 +6,7 @@ import {
 	QueryClientProvider,
 } from "@flow-like/flow-like-ui";
 import { GuideProvider } from "@flow-like/flow-like-ui/components/guide/guide-provider";
+import { UseKeepAliveHost } from "@flow-like/flow-like-ui/components/interfaces/use-keep-alive";
 import { ThemeProvider } from "@flow-like/flow-like-ui/components/theme-provider";
 import { NetworkStatusIndicator } from "@flow-like/flow-like-ui/components/ui/network-status-indicator";
 import { Toaster } from "@flow-like/flow-like-ui/components/ui/sonner";
@@ -137,7 +138,11 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
 													<ExecutionEngineProviderComponent>
 														<SpotlightWrapper>
 															<TelemetryProvider>
-																<AppSidebar>{children}</AppSidebar>
+																<AppSidebar>
+																	<UseKeepAliveHost>
+																		{children}
+																	</UseKeepAliveHost>
+																</AppSidebar>
 																<ChatActivityProvider />
 																<GlobalToolBridge />
 																<GlobalChatOverlay />

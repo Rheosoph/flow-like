@@ -3773,6 +3773,8 @@
 	"widgetCapabilityEffectiveSandbox": "",
 	"widgetCapabilityGrantedBy": "",
 	"widgetCapabilityIframeSandbox": "",
+	"widgetCapabilityLinks": "",
+	"widgetCapabilityLinksDescription": "",
 	"widgetCapabilityMedia": "",
 	"widgetCapabilityMediaDescription": "",
 	"widgetCapabilityMicrophone": "",

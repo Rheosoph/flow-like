@@ -249,8 +249,7 @@ impl MailAutomationConfig {
             bounce_address,
             ..
         }) = &self.outbound
-        {
-            if host.is_empty()
+            && (host.is_empty()
                 || host.len() > 253
                 || host
                     .bytes()
@@ -266,10 +265,9 @@ impl MailAutomationConfig {
                     .is_some_and(|name| name.len() > 256 || name.chars().any(char::is_control))
                 || bounce_address
                     .as_deref()
-                    .is_some_and(|address| !valid_mailbox(address))
-            {
-                return Err(MailConfigError::Smtp);
-            }
+                    .is_some_and(|address| !valid_mailbox(address)))
+        {
+            return Err(MailConfigError::Smtp);
         }
         Ok(())
     }

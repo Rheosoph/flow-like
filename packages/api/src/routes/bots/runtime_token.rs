@@ -292,7 +292,7 @@ mod tests {
         set("DONE", 60).await;
         assert!(ensure_token_live(&db, &token).await.is_ok());
         set("DONE", 600).await;
-        assert!(600 > TOKEN_GRACE_SECONDS);
+        const { assert!(600 > TOKEN_GRACE_SECONDS) };
         assert!(ensure_token_live(&db, &token).await.is_err());
         let direct = BotUser {
             turn_id: "direct:x".into(),

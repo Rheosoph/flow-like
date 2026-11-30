@@ -246,5 +246,5 @@ async fn verified_upload_source(
     }
     let purchased = state.db.query_one_raw(Statement::from_sql_and_values(state.db.get_database_backend(),
         r#"SELECT "id" FROM "AppPurchase" WHERE "appId" = $1 AND "userId" = $2 AND "status" = 'COMPLETED' AND "completedAt" IS NOT NULL AND "refundedAt" IS NULL LIMIT 1"#, [source_id.into(),payer.into()])).await?.is_some();
-    Ok(purchased.then(|| source.id))
+    Ok(purchased.then_some(source.id))
 }

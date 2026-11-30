@@ -1311,10 +1311,10 @@ impl PreflightCache {
 
 impl Drop for PreflightCache {
     fn drop(&mut self) {
-        if let Err(error) = std::fs::remove_dir_all(&self.path) {
-            if error.kind() != std::io::ErrorKind::NotFound {
-                tracing::warn!("Unable to remove staged validation cache: {error}");
-            }
+        if let Err(error) = std::fs::remove_dir_all(&self.path)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!("Unable to remove staged validation cache: {error}");
         }
     }
 }

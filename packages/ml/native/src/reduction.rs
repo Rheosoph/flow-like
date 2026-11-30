@@ -67,6 +67,10 @@ impl FittedPca {
                 }
             }
         }
+        #[allow(
+            clippy::needless_range_loop,
+            reason = "mirrors the lower triangle into the upper one, which needs both indices"
+        )]
         for a in 0..width {
             for b in 0..a {
                 covariance[b][a] = covariance[a][b];

@@ -7,3 +7,5 @@ edition = "2024"
 flow-like-runtime = { workspace = true, features = ["flow-metadata"] }
 flow-like-types.workspace = true
 flow-like-model-provider.workspace = true
+google-cloud-auth.workspace = true
+http = "1.4.0"

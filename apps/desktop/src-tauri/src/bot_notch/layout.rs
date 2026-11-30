@@ -143,7 +143,7 @@ impl Geometry {
 }
 
 impl WindowSpace {
-    pub(crate) fn to_local(&self, rect: Rect) -> Rect {
+    pub(crate) fn to_local(self, rect: Rect) -> Rect {
         Rect {
             x: (rect.x - self.origin_x) / self.divisor,
             y: (rect.y - self.origin_y) / self.divisor,

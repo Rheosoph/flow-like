@@ -318,7 +318,7 @@ fn guard_pair_comparisons_with_limit(
     operation: &str,
     limit: usize,
 ) -> Result<()> {
-    let comparisons = a.checked_mul(b).unwrap_or(usize::MAX);
+    let comparisons = a.saturating_mul(b);
     if comparisons > limit {
         bail!(
             "{operation} requires {comparisons} coordinate-pair comparisons, exceeding the limit of {limit}"

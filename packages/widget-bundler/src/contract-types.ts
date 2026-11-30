@@ -69,6 +69,7 @@ export const WIDGET_CAPABILITY_KEYS = [
 	"microphone",
 	"wasm",
 	"downloads",
+	"links",
 	"uploads",
 ] as const satisfies readonly (keyof WidgetCapabilities)[];
 

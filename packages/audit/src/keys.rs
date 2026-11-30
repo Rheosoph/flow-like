@@ -180,7 +180,7 @@ mod tests {
         assert!(kid.bytes().all(|byte| byte.is_ascii_hexdigit()));
         assert_eq!(kid, entry_kid(&[4; 32]));
         assert_ne!(kid, entry_kid(&[5; 32]));
-        assert_ne!(kid, hex::encode(&[4u8; 8]));
+        assert_ne!(kid, hex::encode([4u8; 8]));
         assert_ne!(
             kid,
             hex::encode(&blake3::derive_key(BACKEND_DERIVE_CONTEXT, &[4; 32])[..8])

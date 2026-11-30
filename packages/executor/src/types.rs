@@ -337,8 +337,7 @@ mod tests {
         let payload: DispatchPayload =
             serde_json::from_value(json).expect("the wire field is optional");
         let error = ExecutionRequest::try_from(payload)
-            .err()
-            .expect("an executor cannot run without an artifact reference");
+            .expect_err("an executor cannot run without an artifact reference");
         assert!(
             error.to_string().contains("compiled artifact reference"),
             "{error}"

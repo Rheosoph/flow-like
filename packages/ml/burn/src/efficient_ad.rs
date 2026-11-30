@@ -819,8 +819,8 @@ fn read_state(dir: &Path) -> Result<State> {
             "Invalid EfficientAD artifact metadata".into(),
         ));
     }
-    if let Some(c) = &state.calibration {
-        if [
+    if let Some(c) = &state.calibration
+        && ([
             c.teacher_student_low,
             c.teacher_student_high,
             c.autoencoder_low,
@@ -829,10 +829,9 @@ fn read_state(dir: &Path) -> Result<State> {
         .iter()
         .any(|x| !x.is_finite())
             || c.teacher_student_high < c.teacher_student_low
-            || c.autoencoder_high < c.autoencoder_low
-        {
-            return Err(Error::Invalid("Invalid EfficientAD map calibration".into()));
-        }
+            || c.autoencoder_high < c.autoencoder_low)
+    {
+        return Err(Error::Invalid("Invalid EfficientAD map calibration".into()));
     }
     Ok(state)
 }
@@ -914,7 +913,9 @@ impl EfficientAdPredictor {
             autoencoder.extend(to_data(display(ae))?.values);
         }
         let scores = anomaly
-            .chunks_exact(MAP_SIZE)
+            .as_chunks::<MAP_SIZE>()
+            .0
+            .iter()
             .map(|x| x.iter().copied().fold(f32::NEG_INFINITY, f32::max))
             .collect();
         let shape = vec![count, 1, 256, 256];
@@ -1050,7 +1051,9 @@ mod tests {
                         .penalty_images
                         .unwrap()
                         .values
-                        .chunks_exact(256 * 256)
+                        .as_chunks::<{ 256 * 256 }>()
+                        .0
+                        .iter()
                         .map(|pixels| pixels[0] as usize),
                 );
             }

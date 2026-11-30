@@ -21,42 +21,6 @@ pub struct SolutionUploadResponse {
 
 #[derive(Clone, Deserialize, Serialize, Debug, ToSchema)]
 #[serde(rename_all = "camelCase")]
-pub struct SolutionSubmission {
-    pub name: String,
-    pub email: String,
-    pub company: String,
-    pub application_type: String,
-    pub data_security: String,
-    pub description: String,
-    pub example_input: String,
-    pub expected_output: String,
-    pub files: Vec<UploadedFile>,
-    pub user_count: String,
-    pub user_type: String,
-    pub technical_level: String,
-    pub timeline: Option<String>,
-    pub additional_notes: Option<String>,
-    pub pricing_tier: String,
-    pub pay_deposit: bool,
-}
-
-#[derive(Clone, Deserialize, Serialize, Debug, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct UploadedFile {
-    pub name: String,
-    pub key: String,
-    pub download_url: String,
-    pub size: u64,
-}
-
-#[derive(Deserialize, Debug, ToSchema, utoipa::IntoParams)]
-pub struct UploadParams {
-    pub extension: Option<String>,
-    pub content_type: Option<String>,
-}
-
-#[derive(Clone, Deserialize, Serialize, Debug, ToSchema)]
-#[serde(rename_all = "camelCase")]
 pub struct SubmissionResponse {
     pub success: bool,
     pub id: String,
@@ -218,7 +182,9 @@ pub async fn track_solution(
     }))
 }
 
-fn status_to_string(status: &crate::entity::sea_orm_active_enums::SolutionStatus) -> String {
+pub(crate) fn status_to_string(
+    status: &crate::entity::sea_orm_active_enums::SolutionStatus,
+) -> String {
     use crate::entity::sea_orm_active_enums::SolutionStatus;
     match status {
         SolutionStatus::AwaitingDeposit => "AWAITING_DEPOSIT".to_string(),

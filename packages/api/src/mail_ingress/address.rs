@@ -337,6 +337,35 @@ pub(super) async fn release_quarantined(state: &AppState, timestamp: i64) -> Res
         .rows_affected())
 }
 
+/// Resolve From using the server's registry: the event's current alias, else its primary address.
+pub(crate) async fn sending_address(
+    state: &AppState,
+    session: &flow_like_catalog_core::MailSession,
+) -> Result<String, ApiError> {
+    let domain = domain(state).ok_or_else(|| {
+        ApiError::service_unavailable("Inbound email is not configured on this server")
+    })?;
+    sync_address(state, &session.app_id, &session.event_id).await?;
+    let addresses = Address::find_by_statement(statement(
+        r#"SELECT * FROM "InboundMailAddress" WHERE "appId"=$1 AND "eventId"=$2 AND "active"=TRUE"#,
+        vec![
+            session.app_id.clone().into(),
+            session.event_id.clone().into(),
+        ],
+    ))
+    .all(&state.db)
+    .await?;
+    if let Some(alias) = current_alias(&addresses, &domain) {
+        return Ok(alias.to_owned());
+    }
+    let expected = primary(&session.app_id, &session.event_id, &domain);
+    addresses
+        .into_iter()
+        .find(|a| a.kind == "primary" && a.address == expected)
+        .map(|a| a.address)
+        .ok_or_else(|| ApiError::service_unavailable("This event has no sending address"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -438,33 +467,4 @@ mod tests {
             primary("a", "bc", "mail.example.com")
         );
     }
-}
-
-/// Resolve From using the server's registry: the event's current alias, else its primary address.
-pub(crate) async fn sending_address(
-    state: &AppState,
-    session: &flow_like_catalog_core::MailSession,
-) -> Result<String, ApiError> {
-    let domain = domain(state).ok_or_else(|| {
-        ApiError::service_unavailable("Inbound email is not configured on this server")
-    })?;
-    sync_address(state, &session.app_id, &session.event_id).await?;
-    let addresses = Address::find_by_statement(statement(
-        r#"SELECT * FROM "InboundMailAddress" WHERE "appId"=$1 AND "eventId"=$2 AND "active"=TRUE"#,
-        vec![
-            session.app_id.clone().into(),
-            session.event_id.clone().into(),
-        ],
-    ))
-    .all(&state.db)
-    .await?;
-    if let Some(alias) = current_alias(&addresses, &domain) {
-        return Ok(alias.to_owned());
-    }
-    let expected = primary(&session.app_id, &session.event_id, &domain);
-    addresses
-        .into_iter()
-        .find(|a| a.kind == "primary" && a.address == expected)
-        .map(|a| a.address)
-        .ok_or_else(|| ApiError::service_unavailable("This event has no sending address"))
 }

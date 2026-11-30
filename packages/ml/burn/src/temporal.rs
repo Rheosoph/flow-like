@@ -25,6 +25,10 @@ impl Mlp {
 }
 
 #[derive(Module, Debug)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "burn Module derive: the layer holds its LSTM or GRU module directly"
+)]
 pub enum RecurrentLayer {
     Lstm(Lstm),
     Gru(Gru),

@@ -2,8 +2,8 @@
 //!
 //! `google_storage_notification` splits one event across two places: the routing
 //! facts (`eventType`, `bucketId`, `objectId`, `objectGeneration`) travel as
-//! Pub/Sub message *attributes*, and the object resource — where `size` and
-//! `etag` live — travels as the message body in JSON API v1 form. The
+//! Pub/Sub message *attributes*, and the object resource — where `size`
+//! lives — travels as the message body in JSON API v1 form. The
 //! attributes are authoritative for everything they carry, because the body is
 //! absent entirely when a notification is created with
 //! `payload_format = "NONE"`.
@@ -42,7 +42,6 @@ pub struct GcsEvent {
     /// Azure has to become **numeric** here: as text, `"9"` sorts above `"10"`,
     /// and every carry into a new digit would make a fresh event look stale.
     pub generation: Option<i64>,
-    pub etag: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -64,8 +63,6 @@ struct ObjectResource {
     size: Option<Value>,
     #[serde(default)]
     generation: Option<Value>,
-    #[serde(default)]
-    etag: Option<String>,
 }
 
 impl GcsEvent {
@@ -114,7 +111,6 @@ impl GcsEvent {
             object,
             size: lenient_i64(resource.size.as_ref()),
             generation,
-            etag: resource.etag,
         })
     }
 
@@ -182,7 +178,6 @@ mod tests {
         assert_eq!(event.object, "apps/app1/storage/db/data.lance");
         assert_eq!(event.size, Some(524_288));
         assert_eq!(event.generation, Some(1_755_254_400_000_001));
-        assert_eq!(event.etag.as_deref(), Some("CIGl8fjX2/oCEAE="));
         assert!(!event.is_deletion());
     }
 

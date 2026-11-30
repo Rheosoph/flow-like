@@ -6,7 +6,7 @@ pub use flow_like_db::*;
 #[cfg(feature = "db-chaos")]
 pub mod testing;
 
-pub(crate) mod coordination;
+pub mod coordination;
 
 #[cfg(test)]
 mod consistency_tests;

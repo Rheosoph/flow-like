@@ -82,10 +82,10 @@ impl TelemetryStore {
         if !path.try_exists()? {
             let mut key = Zeroizing::new([0; 32]);
             OsRng.fill_bytes(key.as_mut());
-            if let Err(error) = vault::write_new_private(&path, key.as_ref()) {
-                if !path.try_exists()? {
-                    return Err(error);
-                }
+            if let Err(error) = vault::write_new_private(&path, key.as_ref())
+                && !path.try_exists()?
+            {
+                return Err(error);
             }
         }
         let bytes = vault::read_private(&path)?;
@@ -97,10 +97,10 @@ impl TelemetryStore {
             )?,
             key: Zeroizing::new(bytes.as_slice().try_into()?),
         };
-        if telemetry.store.seal_repair_pending {
-            if let Err(error) = telemetry.repair_legacy_seals() {
-                tracing::warn!("Sealed telemetry repair after enrollment will retry: {error:#}");
-            }
+        if telemetry.store.seal_repair_pending
+            && let Err(error) = telemetry.repair_legacy_seals()
+        {
+            tracing::warn!("Sealed telemetry repair after enrollment will retry: {error:#}");
         }
         Ok(telemetry)
     }

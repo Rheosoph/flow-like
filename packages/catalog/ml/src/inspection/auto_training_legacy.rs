@@ -655,7 +655,7 @@ mod execution {
                 .unwrap();
             assert_eq!(result["classes"], json!([0, 1, 2]));
             let values: Vec<f64> = json::from_value(result["output"]["values"].clone()).unwrap();
-            for (class, row) in values.chunks_exact(3).enumerate() {
+            for (class, row) in values.as_chunks::<3>().0.iter().enumerate() {
                 assert!(row[class] > 0.9);
                 assert!((row.iter().sum::<f64>() - 1.).abs() < 1e-6);
             }

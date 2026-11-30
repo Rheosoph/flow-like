@@ -361,7 +361,7 @@ const exportDesign = async (requestId: string, purpose?: "download") => {
 		"solidcraft-container/1",
 	);
 	const document = JSON.parse(entry("document.json").toString());
-	assert.equal(document.format, "solidcraft/47");
+	assert.equal(document.format, "solidcraft/75");
 	return {
 		bytes,
 		revision: exported.revision,
@@ -387,8 +387,8 @@ const assertLoading = async (after: number) => {
 	}
 };
 const command = async (text: string) => {
-	// The current editor accepts command JSON in the ribbon's search box.
-	await page.mouse.click(1190, 56);
+	// SolidCraft accepts `command.id {json}` in the title bar's command search.
+	await page.mouse.click(1200, 15);
 	await settle();
 	await page.keyboard.type(text);
 	await page.keyboard.press("Enter");
@@ -633,12 +633,21 @@ try {
 	const freshBox = await exportDesign("created-box");
 	assert.equal(freshBox.document.features.length, 1);
 	assert.equal(freshBox.document.features[0].type, "box");
-	// Native app-bar Undo and Redo operate on the newly created live document.
-	await page.mouse.click(239, 17);
-	await settle();
+	// The embedded editor has no application bar; its Undo and Redo shortcuts act on the live document.
+	const modifier = await page.evaluate(() =>
+		navigator.platform.includes("Mac") ? "Meta" : "Control",
+	);
+	const shortcut = async (key: string, shift = false) => {
+		await page.keyboard.down(modifier);
+		if (shift) await page.keyboard.down("Shift");
+		await page.keyboard.press(key);
+		if (shift) await page.keyboard.up("Shift");
+		await page.keyboard.up(modifier);
+		await settle();
+	};
+	await shortcut("KeyZ");
 	assert.deepEqual((await exportDesign("created-undo")).document.features, []);
-	await page.mouse.click(272, 17);
-	await settle();
+	await shortcut("KeyZ", true);
 	const freshRedo = await exportDesign("created-redo");
 	assert.deepEqual(freshRedo.document.features, freshBox.document.features);
 	await page.keyboard.press("F6");
@@ -665,26 +674,16 @@ try {
 	);
 	await send({ type: "set-read-only", readOnly: false });
 	await settle();
-	// Change theme through the native Preferences dialog, then inspect the preview.
-	await page.mouse.click(1054, 17);
-	await settle();
-	await page.mouse.click(620, 254);
-	await settle();
-	await page.mouse.click(889, 615);
-	await settle();
-	await page.screenshot({
-		path: join(directory, "solidcraft-editing-light.png"),
-	});
 	await send({ type: "set-read-only", readOnly: true });
 	await settle();
 	await page.mouse.click(623, 878);
 	await new Promise((resolve) => setTimeout(resolve, 700));
 	await page.screenshot({
-		path: join(directory, "solidcraft-preview-light.png"),
+		path: join(directory, "solidcraft-preview-refit.png"),
 	});
-	const lightPreview = await exportDesign("light-preview-download", "download");
-	assert.deepEqual(lightPreview.document.features, freshRedo.document.features);
-	assert.equal(lightPreview.revision, freshRedo.revision);
+	const refitPreview = await exportDesign("refit-preview-download", "download");
+	assert.deepEqual(refitPreview.document.features, freshRedo.document.features);
+	assert.equal(refitPreview.revision, freshRedo.revision);
 	console.log(
 		"solidcraft: blank creation, native sketch dialog/undo/redo, download and save acknowledgement verified",
 	);
@@ -699,7 +698,7 @@ try {
 	assert.deepEqual(
 		(await exportDesign("created-reopened")).document.features,
 		freshRedo.document.features,
-		"A new format 47 model must reopen with its feature history",
+		"A new format 75 model must reopen with its feature history",
 	);
 	const nativeFixtures = source
 		? join(source, "crates/io/src/native_cad/fixtures")
@@ -729,15 +728,28 @@ try {
 			`${extension} import must explain that it preserves geometry rather than the original design history`,
 		);
 		const imported = await exportDesign(`native-${extension}`);
-		const feature = imported.document.features.find(
-			(feature: { type: string }) => feature.type === "import",
-		);
-		assert.ok(
-			feature?.step_blob,
-			`${extension} must preserve imported STEP geometry`,
-		);
-		const step = imported.entry(feature.step_blob);
-		assert.match(step.toString(), /MANIFOLD_SOLID_BREP/);
+		const features: {
+			type: string;
+			step_blob?: string;
+			length?: string;
+			width?: string;
+			height?: string;
+		}[] = imported.document.features;
+		// Geometry arrives as preserved STEP, or as native features SolidCraft recognised.
+		const stepBlob = features.find((feature) => feature.step_blob)?.step_blob;
+		const step = stepBlob ? imported.entry(stepBlob) : undefined;
+		if (step) assert.match(step.toString(), /MANIFOLD_SOLID_BREP/);
+		else
+			assert.deepEqual(
+				features.map(({ type, length, width, height }) => [
+					type,
+					length,
+					width,
+					height,
+				]),
+				[["box", "10 mm", "20 mm", "30 mm"]],
+				`${extension} must import the 10 × 20 × 30 mm block`,
+			);
 		await load();
 		await waitEvent(
 			"opened",
@@ -746,9 +758,9 @@ try {
 		);
 		const reopened = await exportDesign(`native-${extension}-reopened`);
 		assert.deepEqual(reopened.document.features, imported.document.features);
-		assert.deepEqual(reopened.entry(feature.step_blob), step);
+		if (stepBlob) assert.deepEqual(reopened.entry(stepBlob), step);
 		console.log(
-			`solidcraft: ${extension} geometry import, warning, format 47 save and reopen verified`,
+			`solidcraft: ${extension} geometry import, warning, format 75 save and reopen verified`,
 		);
 	}
 	const stepFixture = source

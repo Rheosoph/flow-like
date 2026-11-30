@@ -1,3 +1,11 @@
+#![cfg_attr(
+    not(feature = "execute"),
+    allow(
+        dead_code,
+        reason = "operation handlers only run with the execute feature"
+    )
+)]
+
 use super::operation;
 use flow_like_ml_core::BoundingBox;
 use flow_like_ml_native::{calibration::*, drift::*, evaluation::*};

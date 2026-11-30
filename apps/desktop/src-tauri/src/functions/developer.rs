@@ -1893,11 +1893,18 @@ async fn loaded_node_permissions(
     })
 }
 
+/// Lists the project as an installed package so apps can add it. Without a
+/// registry client yet this does nothing: `registry_init` registers every
+/// developer project once the client exists.
 async fn register_developer_package(
     app_handle: &AppHandle,
     wasm_path: &Path,
     mut manifest: PackageManifest,
-) {
+) -> Result<(), TauriFunctionError> {
+    let Ok(client) = TauriRegistryState::get_client(app_handle).await else {
+        return Ok(());
+    };
+
     // The store lists capabilities from the nodes, exactly as the registry does
     // after compilation; the manifest keeps tiers, hosts and OAuth scopes.
     if let Some(node_permissions) = loaded_node_permissions(app_handle, &manifest.id).await {
@@ -1912,16 +1919,18 @@ async fn register_developer_package(
         manifest.permissions = derived;
     }
 
-    if let Ok(client) = TauriRegistryState::get_client(app_handle).await
-        && let Err(e) = client.register_local_package(wasm_path, manifest).await
-    {
-        tracing::debug!("Failed to register developer package in registry: {}", e);
-    }
+    let package_id = manifest.id.clone();
+    client
+        .register_local_package(wasm_path, manifest)
+        .await
+        .map_err(|e| {
+            TauriFunctionError::new(&format!(
+                "Could not register developer package '{package_id}': {e}"
+            ))
+        })?;
+    Ok(())
 }
 
-/// Re-registers all developer projects in the RegistryClient.
-/// Called from `registry_init` to handle the timing gap where
-/// `load_all_developer_nodes` runs before the RegistryClient is available.
 pub async fn register_all_developer_packages(app_handle: &AppHandle) {
     let user_dir = match TauriSettingsState::construct(app_handle).await {
         Ok(settings) => {
@@ -1946,8 +1955,9 @@ pub async fn register_all_developer_packages(app_handle: &AppHandle) {
         let project_path = PathBuf::from(&project.path);
         if let Ok(wasm_path) = find_wasm_file(&project_path)
             && let Some(manifest) = load_manifest_for_registration(&project_path, &wasm_path)
+            && let Err(e) = register_developer_package(app_handle, &wasm_path, manifest).await
         {
-            register_developer_package(app_handle, &wasm_path, manifest).await;
+            tracing::warn!(project = %project.name, "{e}");
         }
     }
 
@@ -2013,8 +2023,11 @@ pub async fn developer_load_into_catalog(
         emit_catalog_updated(&app_handle);
     }
 
-    if let Some(manifest) = manifest {
-        register_developer_package(&app_handle, &wasm_path, manifest).await;
+    if let Some(manifest) = manifest
+        && let Err(e) = register_developer_package(&app_handle, &wasm_path, manifest).await
+    {
+        emit_package_status(&app_handle, &package_id, "error");
+        return Err(e);
     }
 
     emit_package_status(&app_handle, &package_id, "ready");

@@ -1426,6 +1426,7 @@ impl Inner {
 
     /// A failure no tool with side effects preceded: the hub takes the turn back for another
     /// attempt while it has attempts left, else the failure is reported to the conversation.
+    #[allow(clippy::too_many_arguments)]
     async fn retry_or_fail(
         &self,
         key: &Key,
@@ -1607,6 +1608,7 @@ impl Inner {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn post(
         &self,
         key: &Key,
@@ -1621,6 +1623,7 @@ impl Inner {
             .await
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn post_with_delivery(
         &self,
         key: &Key,

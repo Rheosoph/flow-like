@@ -404,6 +404,29 @@ pub async fn resolve_for_event_type(
     resolve_event_id(db, slug_or_id, app_hint).await
 }
 
+async fn resolve_event_id(
+    db: &DatabaseConnection,
+    event_id: &str,
+    app_hint: Option<&str>,
+) -> Result<ResolvedAlias, ApiError> {
+    let mut q = event::Entity::find_by_id(event_id);
+    if let Some(app_id) = app_hint {
+        q = q.filter(event::Column::AppId.eq(app_id));
+    }
+    let model = q
+        .one(db)
+        .await
+        .map_err(|e| {
+            ApiError::internal_error(flow_like_types::anyhow!("alias resolve db error: {e}"))
+        })?
+        .ok_or_else(|| ApiError::not_found(format!("alias or event '{event_id}' not found")))?;
+    Ok(ResolvedAlias {
+        event_id: model.id.clone(),
+        app_id: model.app_id.clone(),
+        event: Some(model),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -433,27 +456,4 @@ mod tests {
         assert_eq!(alias_event_type("quick_action", None), "generic_form");
         assert!(validate_slug("frontend").is_err());
     }
-}
-
-async fn resolve_event_id(
-    db: &DatabaseConnection,
-    event_id: &str,
-    app_hint: Option<&str>,
-) -> Result<ResolvedAlias, ApiError> {
-    let mut q = event::Entity::find_by_id(event_id);
-    if let Some(app_id) = app_hint {
-        q = q.filter(event::Column::AppId.eq(app_id));
-    }
-    let model = q
-        .one(db)
-        .await
-        .map_err(|e| {
-            ApiError::internal_error(flow_like_types::anyhow!("alias resolve db error: {e}"))
-        })?
-        .ok_or_else(|| ApiError::not_found(format!("alias or event '{event_id}' not found")))?;
-    Ok(ResolvedAlias {
-        event_id: model.id.clone(),
-        app_id: model.app_id.clone(),
-        event: Some(model),
-    })
 }

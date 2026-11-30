@@ -87,13 +87,13 @@ fn geometry_interface_fields_expand_and_round_trip_without_dangling_definitions(
         } else {
             root
         };
-        if let Some(reference) = value.get("$ref").and_then(serde_json::Value::as_str) {
-            if let Some(pointer) = reference.strip_prefix('#') {
-                assert!(
-                    root.pointer(pointer).is_some(),
-                    "unresolved geometry schema ref {reference}"
-                );
-            }
+        if let Some(reference) = value.get("$ref").and_then(serde_json::Value::as_str)
+            && let Some(pointer) = reference.strip_prefix('#')
+        {
+            assert!(
+                root.pointer(pointer).is_some(),
+                "unresolved geometry schema ref {reference}"
+            );
         }
         match value {
             serde_json::Value::Object(object) => {

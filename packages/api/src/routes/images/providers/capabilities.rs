@@ -64,14 +64,13 @@ pub(super) async fn get(model: &str) -> Result<ImageCapabilities, ApiError> {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     cache.retain(|_, (loaded, _)| loaded.elapsed() < TTL);
-    if cache.len() >= MAX_MODELS {
-        if let Some(oldest) = cache
+    if cache.len() >= MAX_MODELS
+        && let Some(oldest) = cache
             .iter()
             .min_by_key(|(_, (loaded, _))| *loaded)
             .map(|(key, _)| key.clone())
-        {
-            cache.remove(&oldest);
-        }
+    {
+        cache.remove(&oldest);
     }
     cache.insert(model.to_owned(), (Instant::now(), capabilities.clone()));
     Ok(capabilities)

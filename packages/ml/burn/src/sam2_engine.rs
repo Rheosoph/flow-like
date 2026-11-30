@@ -322,8 +322,10 @@ fn consume_video_weights(reader: &mut SafeTensorReader<'_>) -> Result<()> {
         if dtype != safetensors::Dtype::F32
             || actual != shape
             || bytes
-                .chunks_exact(4)
-                .any(|chunk| !f32::from_le_bytes(chunk.try_into().expect("F32 chunk")).is_finite())
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|chunk| !f32::from_le_bytes(*chunk).is_finite())
         {
             return Err(Error::Invalid(format!(
                 "Invalid SAM video-only tensor {name}; expected finite F32 {shape:?}"
@@ -1143,9 +1145,8 @@ mod tests {
                 .unwrap();
                 assert_eq!(bytes.len(), actual.len() * 4);
                 let mut max_error = 0.0f32;
-                for (actual, expected) in actual.iter().zip(bytes.chunks_exact(4)) {
-                    max_error = max_error
-                        .max((actual - f32::from_le_bytes(expected.try_into().unwrap())).abs());
+                for (actual, expected) in actual.iter().zip(bytes.as_chunks::<4>().0) {
+                    max_error = max_error.max((actual - f32::from_le_bytes(*expected)).abs());
                 }
                 eprintln!(
                     "SAM2 {name}: {} values, max absolute error {max_error}",

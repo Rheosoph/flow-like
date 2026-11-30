@@ -48,13 +48,15 @@ fn safe_id(value: &str) -> bool {
 pub(super) fn supports(tool: &str) -> bool {
     tool == "app_build"
 }
+type ExecuteFuture<'a> = Pin<Box<dyn Future<Output = Option<Result<Value, String>>> + Send + 'a>>;
+
 pub(super) fn execute<'a>(
     app: &'a AppHandle,
     tool: &'a str,
     args: &'a Value,
     context: Option<&'a FrontendToolContext>,
     request_id: &'a str,
-) -> Pin<Box<dyn Future<Output = Option<Result<Value, String>>> + Send + 'a>> {
+) -> ExecuteFuture<'a> {
     Box::pin(async move {
         if !supports(tool) {
             return None;
@@ -314,11 +316,10 @@ pub(super) fn validate_state(build: &Value) -> Result<Value, String> {
     {
         return Err("The build has conflicting operation leases.".into());
     }
-    if let Some(active) = promotion.get("active_operation") {
-        if active["expires_at_ms"].as_u64() <= active["started_at_ms"].as_u64() {
+    if let Some(active) = promotion.get("active_operation")
+        && active["expires_at_ms"].as_u64() <= active["started_at_ms"].as_u64() {
             return Err("The promotion lease is invalid.".into());
         }
-    }
     if build.get("validation_revision").is_some()
         && (values(&build["resources"]).any(|r| r["status"] != "applied")
             || values(&build["retired_resources"]).any(|r| r["cleanup_status"] == "required")

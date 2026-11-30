@@ -11,6 +11,7 @@ use crate::error::ApiError;
 use crate::middleware::jwt::AppUser;
 use crate::permission::global_permission::GlobalPermission;
 use crate::state::AppState;
+use crate::telemetry::BACKEND_ANON_ID;
 use axum::extract::{Query, State};
 use axum::{Extension, Json};
 use chrono::{DateTime, Duration, FixedOffset, Utc};
@@ -24,8 +25,6 @@ use sea_orm::{
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use utoipa::{IntoParams, ToSchema};
-
-const BACKEND_ANON_ID: &str = "backend";
 
 #[derive(Debug, Deserialize, IntoParams)]
 pub struct TelemetryTimeseriesQuery {

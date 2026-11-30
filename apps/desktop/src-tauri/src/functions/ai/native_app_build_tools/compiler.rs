@@ -321,9 +321,9 @@ fn semantic(spec: &Value) -> Vec<Value> {
                     "Page Events require page; workflow Events require board and exact entry_node.",
                 ));
             }
-            if page {
-                if let Some(target) = keys.get(text(&config["page"])) {
-                    if target["kind"] == "page"
+            if page
+                && let Some(target) = keys.get(text(&config["page"]))
+                    && target["kind"] == "page"
                         && (config["route"] != target["config"]["route"]
                             || config
                                 .get("board")
@@ -335,8 +335,6 @@ fn semantic(spec: &Value) -> Vec<Value> {
                             "Page Event route and optional board must match its page.",
                         ));
                     }
-                }
-            }
         }
         if kind == "table" {
             unique(
@@ -363,8 +361,8 @@ fn semantic(spec: &Value) -> Vec<Value> {
     let mut event_routes = HashMap::new();
     let mut table_names = HashMap::new();
     for (index, resource) in resources.iter().enumerate() {
-        if resource["kind"] == "page" {
-            if page_routes
+        if resource["kind"] == "page"
+            && page_routes
                 .insert(text(&resource["config"]["route"]), text(&resource["key"]))
                 .is_some()
             {
@@ -374,15 +372,14 @@ fn semantic(spec: &Value) -> Vec<Value> {
                     "Two pages claim the same route.",
                 ));
             }
-        }
     }
     for (index, resource) in resources.iter().enumerate() {
-        if resource["kind"] == "event" {
-            if let Some(route) = resource["config"]["route"].as_str() {
-                if event_routes.insert(route, text(&resource["key"])).is_some()
+        if resource["kind"] == "event"
+            && let Some(route) = resource["config"]["route"].as_str()
+                && (event_routes.insert(route, text(&resource["key"])).is_some()
                     || page_routes
                         .get(route)
-                        .is_some_and(|page| resource["config"]["page"] != *page)
+                        .is_some_and(|page| resource["config"]["page"] != *page))
                 {
                     issues.push(issue(
                         "duplicate_route",
@@ -390,8 +387,6 @@ fn semantic(spec: &Value) -> Vec<Value> {
                         "Event route collides with another page or Event.",
                     ));
                 }
-            }
-        }
         if resource["kind"] == "table"
             && table_names
                 .insert(text(&resource["config"]["name"]), text(&resource["key"]))

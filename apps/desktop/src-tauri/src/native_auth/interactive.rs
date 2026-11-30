@@ -324,15 +324,13 @@ fn request_login_inner(profile_id: String, generation: Option<String>) {
     tokio::spawn(async move {
         if let Err(error) =
             begin_login_for_generation(app.clone(), profile_id.clone(), generation.as_deref()).await
-        {
-            if error != "The authentication session changed" {
+            && error != "The authentication session changed" {
                 crate::utils::emit_to_ui(
                     &app,
                     "native-auth-required",
                     json!({"profileId":profile_id}),
                 );
             }
-        }
     });
 }
 
@@ -532,7 +530,7 @@ fn callback_matches(received: &reqwest::Url, redirect: &str) -> bool {
 enum CallbackClaim {
     Unmatched,
     Replayed,
-    Pending(PendingLogin, String),
+    Pending(Box<PendingLogin>, String),
 }
 
 async fn claim_callback(
@@ -592,7 +590,7 @@ async fn claim_callback(
             },
         )
         .await?;
-    Ok(CallbackClaim::Pending(pending, generation))
+    Ok(CallbackClaim::Pending(Box::new(pending), generation))
 }
 
 pub(crate) async fn handle_callback(app: &AppHandle, raw: &str) -> Result<bool, String> {
@@ -628,7 +626,7 @@ pub(crate) async fn handle_callback(app: &AppHandle, raw: &str) -> Result<bool, 
             match claim_callback(&key, &session, &url, &fields, state).await? {
                 CallbackClaim::Unmatched => continue,
                 CallbackClaim::Replayed => return Ok(true),
-                CallbackClaim::Pending(pending, generation) => (pending, generation),
+                CallbackClaim::Pending(pending, generation) => (*pending, generation),
             };
         if fields.contains_key("error") {
             return Err("Sign-in was cancelled or refused by the identity provider".into());

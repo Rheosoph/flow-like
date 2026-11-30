@@ -2275,7 +2275,7 @@ pub async fn execute_agent_streaming(
                     );
                     (output, Vec::new())
                 } else if name == CHAT_UI_PATTERNS_TOOL && agent.generative_ui {
-                    (ui_patterns_result(&arguments), Vec::new())
+                    (ui_patterns_result(arguments), Vec::new())
                 } else if name.starts_with("_memory_") && agent.memory.is_some() {
                     let output = handle_memory_tool_call(context, agent, name, arguments)
                         .await

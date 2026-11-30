@@ -1582,13 +1582,13 @@ checksum = "8b75356056920673b02621b35afd0f7dda9306d03c79a30f5c56c44cf256e3de"
 
 [[package]]
 name = "async-trait"
-version = "0.1.89"
+version = "0.1.92"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9035ad2d096bed7955a320ee7e2230574d28fd3c3a0f186cbea1ff3c7eed5dbb"
+checksum = "82f6aeea286b8eb4dd3431a1be1b59d290ace00f5bfd8e2a159bc2a05e2c1667"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 2.0.117",
+ "syn 3.0.6",
 ]
 
 [[package]]
@@ -3265,19 +3265,14 @@ dependencies = [
  "flow-like-catalog",
  "flow-like-secrets",
  "flow-like-storage",
+ "flow-like-telemetry",
  "metrics",
- "metrics-exporter-prometheus",
  "mimalloc",
- "opentelemetry",
- "opentelemetry-otlp",
- "opentelemetry_sdk",
  "sea-orm",
  "serde",
  "tokio",
  "tower-http",
  "tracing",
- "tracing-opentelemetry",
- "tracing-subscriber",
  "url",
  "uuid 1.29.3",
 ]
@@ -3290,9 +3285,9 @@ dependencies = [
  "base64 0.22.1",
  "flow-like-catalog",
  "flow-like-executor",
+ "flow-like-telemetry",
  "jsonwebtoken",
  "metrics",
- "metrics-exporter-prometheus",
  "mimalloc",
  "opentelemetry",
  "opentelemetry-otlp",
@@ -9129,23 +9124,18 @@ dependencies = [
  "flow-like-api",
  "flow-like-catalog",
  "flow-like-storage",
+ "flow-like-telemetry",
  "flow-like-types",
  "hyper 1.10.1",
  "hyper-util",
  "metrics",
- "metrics-exporter-prometheus",
  "mimalloc",
- "opentelemetry",
- "opentelemetry-otlp",
- "opentelemetry_sdk",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
  "tokio",
  "tower-http",
  "tracing",
- "tracing-opentelemetry",
- "tracing-subscriber",
  "url",
 ]
 
@@ -9158,19 +9148,15 @@ dependencies = [
  "flow-like-execution-queue",
  "flow-like-executor",
  "flow-like-storage",
+ "flow-like-telemetry",
  "futures-util",
  "metrics",
- "metrics-exporter-prometheus",
  "mimalloc",
- "opentelemetry",
- "opentelemetry-otlp",
- "opentelemetry_sdk",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
  "tokio",
  "tracing",
- "tracing-opentelemetry",
  "tracing-subscriber",
 ]
 
@@ -11522,7 +11508,6 @@ dependencies = [
  "flow-like-model-provider",
  "flow-like-runtime",
  "flow-like-types",
- "google-cloud-auth",
  "http 1.5.0",
  "schemars 1.2.1",
  "serde",
@@ -11561,7 +11546,6 @@ dependencies = [
  "flow-like-model-provider",
  "flow-like-runtime",
  "flow-like-types",
- "google-cloud-auth",
  "hayro",
  "http 1.5.0",
  "imageproc",
@@ -11579,6 +11563,8 @@ dependencies = [
  "flow-like-model-provider",
  "flow-like-runtime",
  "flow-like-types",
+ "google-cloud-auth",
+ "http 1.5.0",
 ]
 
 [[package]]
@@ -11595,7 +11581,6 @@ dependencies = [
  "flow-like-runtime",
  "flow-like-storage",
  "flow-like-types",
- "google-cloud-auth",
  "http 1.5.0",
  "re_mp4",
  "schemars 1.2.1",
@@ -12082,6 +12067,7 @@ dependencies = [
  "icu_collator",
  "image",
  "jni 0.21.1",
+ "jni 0.22.4",
  "jsonschema",
  "jsonwebtoken",
  "keyring",
@@ -12101,6 +12087,7 @@ dependencies = [
  "rmcp",
  "rusqlite",
  "rustix 1.1.6",
+ "rustls-platform-verifier",
  "security-framework 3.7.0",
  "serde",
  "serde_json",
@@ -12999,6 +12986,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "flow-like-telemetry"
+version = "0.1.0"
+dependencies = [
+ "flow-like-gcp-data",
+ "metrics-exporter-prometheus",
+ "opentelemetry",
+ "opentelemetry-otlp",
+ "opentelemetry_sdk",
+ "tokio",
+ "tonic",
+ "tracing",
+ "tracing-opentelemetry",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "flow-like-types"
 version = "0.1.0"
 dependencies = [
@@ -13703,20 +13706,14 @@ dependencies = [
  "flow-like-gcp-data",
  "flow-like-secrets",
  "flow-like-storage",
+ "flow-like-telemetry",
  "metrics",
- "metrics-exporter-prometheus",
  "mimalloc",
- "opentelemetry",
- "opentelemetry-otlp",
- "opentelemetry_sdk",
  "sea-orm",
  "serde",
  "tokio",
- "tonic",
  "tower-http",
  "tracing",
- "tracing-opentelemetry",
- "tracing-subscriber",
  "url",
  "uuid 1.29.3",
 ]
@@ -13762,18 +13759,13 @@ dependencies = [
  "flow-like-catalog",
  "flow-like-executor",
  "flow-like-gcp-data",
+ "flow-like-telemetry",
  "jsonwebtoken",
  "metrics",
- "metrics-exporter-prometheus",
  "mimalloc",
- "opentelemetry",
- "opentelemetry-otlp",
- "opentelemetry_sdk",
  "serde",
  "tokio",
- "tonic",
  "tracing",
- "tracing-opentelemetry",
  "tracing-subscriber",
 ]
 
@@ -17671,21 +17663,16 @@ dependencies = [
  "flow-like-api",
  "flow-like-catalog",
  "flow-like-storage",
+ "flow-like-telemetry",
  "flow-like-types",
  "metrics",
- "metrics-exporter-prometheus",
  "mimalloc",
- "opentelemetry",
- "opentelemetry-otlp",
- "opentelemetry_sdk",
  "sea-orm",
  "serde",
  "serde_json",
  "tokio",
  "tower-http",
  "tracing",
- "tracing-opentelemetry",
- "tracing-subscriber",
  "url",
 ]
 
@@ -17695,18 +17682,13 @@ version = "0.1.0"
 dependencies = [
  "axum 0.8.8",
  "flow-like-compiler",
+ "flow-like-telemetry",
  "metrics",
- "metrics-exporter-prometheus",
  "mimalloc",
- "opentelemetry",
- "opentelemetry-otlp",
- "opentelemetry_sdk",
  "serde",
  "serde_json",
  "tokio",
  "tracing",
- "tracing-opentelemetry",
- "tracing-subscriber",
 ]
 
 [[package]]
@@ -17719,20 +17701,16 @@ dependencies = [
  "flow-like-executor",
  "flow-like-runtime",
  "flow-like-storage",
+ "flow-like-telemetry",
  "flow-like-types",
  "futures-util",
  "metrics",
- "metrics-exporter-prometheus",
  "mimalloc",
- "opentelemetry",
- "opentelemetry-otlp",
- "opentelemetry_sdk",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
  "tokio",
  "tracing",
- "tracing-opentelemetry",
  "tracing-subscriber",
  "url",
 ]

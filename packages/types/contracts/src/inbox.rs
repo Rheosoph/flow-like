@@ -1464,7 +1464,7 @@ mod tests {
         assert_eq!(cursor.to_string(), "1800000000123000:ckabc123");
         assert_eq!(EntryCursor::parse(&cursor.to_string()), Ok(cursor.clone()));
 
-        let mut cursors = vec![
+        let mut cursors = [
             EntryCursor::parse("10:a").unwrap(),
             EntryCursor::parse("9:z").unwrap(),
             EntryCursor::parse("10:B").unwrap(),

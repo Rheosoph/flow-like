@@ -115,9 +115,9 @@ impl Config {
             ));
         }
         let rotary = self.rope_dim();
-        if self.head_dim() % 2 != 0
+        if !self.head_dim().is_multiple_of(2)
             || rotary == 0
-            || rotary % 2 != 0
+            || !rotary.is_multiple_of(2)
             || rotary > self.head_dim()
             || !self.rope_partial_factor.is_finite()
             || self.rope_partial_factor <= 0.0
@@ -480,8 +480,7 @@ impl Attention {
                 .swap_dims(1, 2)
                 .reshape([batch, qlen, width])
         };
-        let mut out = if self.time && enc_len.is_some() {
-            let n = enc_len.unwrap();
+        let mut out = if let Some(n) = enc_len.filter(|_| self.time) {
             Tensor::cat(
                 vec![
                     attend(
@@ -1272,6 +1271,10 @@ fn refine(
     }
 }
 
+#[allow(
+    clippy::needless_range_loop,
+    reason = "query and key index several masks at once"
+)]
 fn build_masks(
     observed: &[Vec<bool>],
     roles: &[u8],

@@ -81,10 +81,8 @@ fn operation_node<I: JsonSchema + serde::Serialize, O: JsonSchema + serde::Seria
         if item == flow_like_types::json::json!(true) {
             result.set_open_schema();
         } else {
-            if is_array {
-                if let Some(defs) = schema.get("$defs") {
-                    item["$defs"] = defs.clone();
-                }
+            if is_array && let Some(defs) = schema.get("$defs") {
+                item["$defs"] = defs.clone();
             }
             result.schema = flow_like_types::json::to_string(&item).ok();
         }

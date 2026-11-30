@@ -544,10 +544,10 @@ mod execution {
         fn close(&mut self) -> Result<()> {
             let mut failure = None;
             let mut record = |result: Result<()>| {
-                if let Err(error) = result {
-                    if failure.is_none() {
-                        failure = Some(error);
-                    }
+                if let Err(error) = result
+                    && failure.is_none()
+                {
+                    failure = Some(error);
                 }
             };
             if !self.channel.is_null() {

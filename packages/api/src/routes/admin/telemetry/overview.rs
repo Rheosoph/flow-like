@@ -13,6 +13,7 @@ use crate::error::ApiError;
 use crate::middleware::jwt::AppUser;
 use crate::permission::global_permission::GlobalPermission;
 use crate::state::AppState;
+use crate::telemetry::BACKEND_ANON_ID;
 use crate::telemetry::rollup::day_start;
 use axum::extract::{Query, State};
 use axum::{Extension, Json};
@@ -39,8 +40,6 @@ const DIMENSION_SOURCE: &str = "source";
 const DIMENSION_PLATFORM: &str = "platform";
 const DIMENSION_APP_VERSION: &str = "app_version";
 const DIMENSION_COUNTRY: &str = "country";
-
-const BACKEND_ANON_ID: &str = "backend";
 
 pub(super) fn reads_raw(hours: i64) -> bool {
     hours <= RAW_WINDOW_HOURS
@@ -149,7 +148,7 @@ async fn group_counts<C: ConnectionTrait>(
             Alias::new("installs"),
         )
         .and_where(Expr::col(telemetry_event::Column::CreatedAt).gte(cutoff))
-        .add_group_by([Expr::col(column).into()])
+        .add_group_by([Expr::col(column)])
         .order_by_expr(
             Expr::col(telemetry_event::Column::Id).count(),
             SeaOrder::Desc,

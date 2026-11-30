@@ -1351,7 +1351,7 @@ mod tests {
         .with_coordinates(10, 20);
         assert!(
             try_generate(
-                &[action.clone()],
+                std::slice::from_ref(&action),
                 GeneratorOptions {
                     use_pattern_matching: true,
                     ..Default::default()
@@ -1362,7 +1362,7 @@ mod tests {
         );
         assert!(
             try_generate(
-                &[action.clone()],
+                std::slice::from_ref(&action),
                 GeneratorOptions {
                     use_pattern_matching: false,
                     use_fingerprints: true,

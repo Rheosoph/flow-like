@@ -31,6 +31,7 @@ use crate::{
 
 #[path = "marketplace_settlement.rs"]
 mod settlement;
+#[cfg(test)]
 pub(crate) use settlement::reserve_refund_txn;
 pub use settlement::{
     handle_effect, handle_event, observe_refund, reconcile, reconcile_node_tax, reconcile_order,
@@ -689,7 +690,7 @@ async fn start_checkout(
         .append_pair("order", &id);
     let success_url = success.to_string();
     success.query_pairs_mut().append_pair("canceled", "1");
-    let parameters = checkout_parameters(&offer, &id, expires, &success_url, &success.to_string())?;
+    let parameters = checkout_parameters(&offer, &id, expires, &success_url, success.as_ref())?;
     let request = StripeRequest::post(
         scope.clone(),
         "/v1/checkout/sessions",

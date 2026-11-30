@@ -110,7 +110,7 @@ pub async fn change_appearance(
     };
 
     if custom_css.len() > MAX_CUSTOM_CSS_BYTES {
-        return Err(ApiError::bad_request(&format!(
+        return Err(ApiError::bad_request(format!(
             "stylesheet is {} bytes; the limit is {MAX_CUSTOM_CSS_BYTES}",
             custom_css.len()
         )));

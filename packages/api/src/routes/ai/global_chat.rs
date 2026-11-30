@@ -1623,6 +1623,7 @@ pub(crate) fn assistant_rate(
     rate
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn reserve_assistant_usage_with_max_runtime(
     state: &AppState,
     sub: &str,
@@ -1664,9 +1665,8 @@ pub(crate) async fn reserve_assistant_usage_with_max_runtime(
         occupied.ai_cost_micros = used.ai_cost_micros.saturating_add(reserved.ai_cost_micros);
     }
     let rate = assistant_rate(max_runtime_ms, use_worker);
-    let runtime_ms = if funding == "hosted" || !crate::quota::enforcing() {
-        max_runtime_ms
-    } else if tier.max_runtime_ms < 0 {
+    let runtime_ms = if funding == "hosted" || !crate::quota::enforcing() || tier.max_runtime_ms < 0
+    {
         max_runtime_ms
     } else {
         tier.max_runtime_ms
@@ -1795,7 +1795,6 @@ pub(crate) async fn run_global_chat(
         .map_err(|_| ApiError::bad_request("Invalid assistant request"))?;
     validate(&payload)?;
     let request_started = std::time::Instant::now();
-    let token = Some(token);
     let (profile, model_access) =
         load_user_profile_access(&state, &sub, payload.profile_id.as_deref())
             .await?
@@ -1954,7 +1953,7 @@ pub(crate) async fn run_global_chat(
             )
             .ok_or_else(|| ApiError::internal("The bot model token could not be signed"))?,
         ),
-        None => token.clone(),
+        None => Some(token.clone()),
     };
     let usage = match reserved {
         Some(usage) if usage.funding_class == funding => usage,
@@ -1991,7 +1990,7 @@ pub(crate) async fn run_global_chat(
                 crate::routes::chat::hosted_worker::HostedWork::GlobalAssistant {
                     payload: raw_payload,
                     sub,
-                    token: token.unwrap_or_default(),
+                    token,
                     usage: worker_usage,
                 },
                 usage.deadline,

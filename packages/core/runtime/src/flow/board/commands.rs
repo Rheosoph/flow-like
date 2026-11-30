@@ -116,6 +116,10 @@ pub trait Command: Send + Sync {
 
 #[derive(Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "command_type")]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "public command enum constructed and matched across crates; commands are short-lived"
+)]
 pub enum GenericCommand {
     RemoveComment(comments::remove_comment::RemoveCommentCommand),
     UpsertComment(comments::upsert_comment::UpsertCommentCommand),

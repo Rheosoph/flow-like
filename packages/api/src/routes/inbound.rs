@@ -1705,7 +1705,7 @@ fn rest_file_route_prefix(path: &str) -> Option<String> {
     })
 }
 
-fn normalize_rest_file_mount_path(path: String) -> String {
+pub(crate) fn normalize_rest_file_mount_path(path: String) -> String {
     let trimmed = path.trim_end_matches('/');
     if trimmed.is_empty() {
         "/".to_string()
@@ -4376,7 +4376,7 @@ fn tool_metadata(
     (name, description, schema, argument_aliases)
 }
 
-fn sanitize_identifier(input: &str) -> String {
+pub(crate) fn sanitize_identifier(input: &str) -> String {
     let mut output = String::with_capacity(input.len());
     for ch in input.chars() {
         if ch.is_ascii_alphanumeric() || ch == '_' || ch == '-' {
@@ -4393,7 +4393,7 @@ fn sanitize_identifier(input: &str) -> String {
     }
 }
 
-fn resolve_mcp_text_ref(value: &str, board_refs: &HashMap<String, String>) -> String {
+pub(crate) fn resolve_mcp_text_ref(value: &str, board_refs: &HashMap<String, String>) -> String {
     let trimmed = value.trim();
     if trimmed == "16248035215404677707" {
         return String::new();
@@ -4404,7 +4404,10 @@ fn resolve_mcp_text_ref(value: &str, board_refs: &HashMap<String, String>) -> St
         .unwrap_or_else(|| trimmed.to_string())
 }
 
-fn resolved_mcp_description(value: &str, board_refs: &HashMap<String, String>) -> Option<String> {
+pub(crate) fn resolved_mcp_description(
+    value: &str,
+    board_refs: &HashMap<String, String>,
+) -> Option<String> {
     let resolved = resolve_mcp_text_ref(value, board_refs);
     let trimmed = resolved.trim();
     if trimmed.is_empty() || trimmed.chars().all(|ch| ch.is_ascii_digit()) {
@@ -4414,7 +4417,10 @@ fn resolved_mcp_description(value: &str, board_refs: &HashMap<String, String>) -
     }
 }
 
-fn unique_tool_argument_name(pin: &Pin, used: &std::collections::HashSet<String>) -> String {
+pub(crate) fn unique_tool_argument_name(
+    pin: &Pin,
+    used: &std::collections::HashSet<String>,
+) -> String {
     let friendly = sanitize_identifier(pin.friendly_name.trim());
     let raw = sanitize_identifier(pin.name.trim());
     for candidate in [&friendly, &raw] {
@@ -4463,7 +4469,7 @@ fn register_tool_argument_alias(
     }
 }
 
-fn pin_schema(
+pub(crate) fn pin_schema(
     data_type: &VariableType,
     value_type: &ValueType,
     schema: Option<&str>,

@@ -261,22 +261,27 @@ async fn pruning_after_a_delete_stops_at_links_and_never_reaches_outside() {
 async fn listings_never_expose_objects_behind_symlinks() {
     let fixture = Fixture::new();
     for prefix in [Path::from("project"), Path::from("project/link")] {
-        for item in fixture.store.list(Some(&prefix)).collect::<Vec<_>>().await {
-            if let Ok(metadata) = item {
-                assert!(!metadata.location.as_ref().starts_with("project/link/"));
-                assert_ne!(metadata.location.as_ref(), "project/file-link");
-            }
+        for metadata in fixture
+            .store
+            .list(Some(&prefix))
+            .collect::<Vec<_>>()
+            .await
+            .into_iter()
+            .flatten()
+        {
+            assert!(!metadata.location.as_ref().starts_with("project/link/"));
+            assert_ne!(metadata.location.as_ref(), "project/file-link");
         }
-        for item in fixture
+        for metadata in fixture
             .store
             .list_with_offset(Some(&prefix), &Path::from("project/a"))
             .collect::<Vec<_>>()
             .await
+            .into_iter()
+            .flatten()
         {
-            if let Ok(metadata) = item {
-                assert!(!metadata.location.as_ref().starts_with("project/link/"));
-                assert_ne!(metadata.location.as_ref(), "project/file-link");
-            }
+            assert!(!metadata.location.as_ref().starts_with("project/link/"));
+            assert_ne!(metadata.location.as_ref(), "project/file-link");
         }
         if let Ok(list) = fixture.store.list_with_delimiter(Some(&prefix)).await {
             for metadata in list.objects {
@@ -383,10 +388,9 @@ async fn concurrent_directory_swaps_never_return_outside_bytes() {
             .store
             .get(&Path::from("project/live/secret.txt"))
             .await
+            && let Ok(bytes) = result.bytes().await
         {
-            if let Ok(bytes) = result.bytes().await {
-                escaped |= bytes.as_ref() != b"inside";
-            }
+            escaped |= bytes.as_ref() != b"inside";
         }
     }
     worker.join().unwrap();

@@ -54,6 +54,7 @@ pub enum CipValue {
     String(String),
     Udt { symbol_id: i32, data: Vec<u8> },
 }
+#[cfg(any(feature = "execute", test))]
 fn validate_tag(tag: &str) -> Result<()> {
     require(
         !tag.trim().is_empty() && tag.len() <= 1024 && !tag.contains('\0'),

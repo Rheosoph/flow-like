@@ -230,6 +230,7 @@ pub(crate) fn bootstrap_event(event: Event) -> Event {
     event
 }
 
+#[allow(clippy::too_many_arguments)]
 fn bootstrap_response(
     event: Event,
     page: Option<Page>,

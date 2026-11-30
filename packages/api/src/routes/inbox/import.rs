@@ -186,6 +186,10 @@ impl ImportPlan {
 
 /// Where one import call writes.
 #[derive(Debug, Clone, PartialEq)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "one per import call, never stored"
+)]
 pub(super) enum Destination {
     /// The conversation an earlier call with this `local_id` made, or the pair's direct one.
     Existing(conversation::Model),

@@ -127,6 +127,10 @@ impl Drop for ReadLatency {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "one per queued job, serialized right away"
+)]
 pub(crate) enum HostedWork {
     Chat {
         // Old API-key jobs remain readable, but cannot gain IAM access without
@@ -668,9 +672,9 @@ async fn read_response(
     if let Some(retry_after) = retry_after {
         response = response.header("retry-after", retry_after);
     }
-    Ok(response
+    response
         .body(Body::from_stream(stream))
-        .map_err(|error| ApiError::internal(error.to_string()))?)
+        .map_err(|error| ApiError::internal(error.to_string()))
 }
 
 async fn flush(

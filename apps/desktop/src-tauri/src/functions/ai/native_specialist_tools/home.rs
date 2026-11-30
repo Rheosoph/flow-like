@@ -360,20 +360,16 @@ async fn snapshot(session: &NativePlatformSession) -> Result<Snapshot, String> {
     let mut editing = false;
     match tokio::fs::read(proposal_path(session)?).await {
         Ok(bytes) => {
-            if bytes.len() <= 160 * 1024 {
-                if let Ok(proposal) = serde_json::from_slice::<Value>(&bytes) {
-                    if proposal["base_fingerprint"] == fingerprint(&base)
+            if bytes.len() <= 160 * 1024
+                && let Ok(proposal) = serde_json::from_slice::<Value>(&bytes)
+                    && proposal["base_fingerprint"] == fingerprint(&base)
                         && proposal["profile_id"] == profile.id
-                    {
-                        if let Some(candidate) =
+                        && let Some(candidate) =
                             super::home_validation::normalize_layout(&proposal["layout"])
                         {
                             layout = candidate;
                             editing = true;
                         }
-                    }
-                }
-            }
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => {

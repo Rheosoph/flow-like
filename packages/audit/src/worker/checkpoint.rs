@@ -260,7 +260,7 @@ pub(super) async fn write_daily(
     else {
         return Ok(());
     };
-    if verify::check_epoch(&epoch).map_err(|error| anyhow!(error))? != true {
+    if !verify::check_epoch(&epoch).map_err(|error| anyhow!(error))? {
         return Err(anyhow!("cannot checkpoint an unverifiable epoch"));
     }
     // One row per chain. Include signed watermarks for chains already fully pruned.

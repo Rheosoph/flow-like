@@ -86,12 +86,12 @@ async fn consume(
             "Set a positive idle timeout up to one day and handler timeout up to five minutes"
         ));
     }
-    if let Some(js) = &input.subscription.jetstream {
-        if js.ack_wait_ms <= input.handler_timeout_ms + 5000 {
-            return Err(flow_like_types::anyhow!(
-                "JetStream acknowledgement wait must exceed the handler timeout by more than five seconds"
-            ));
-        }
+    if let Some(js) = &input.subscription.jetstream
+        && js.ack_wait_ms <= input.handler_timeout_ms + 5000
+    {
+        return Err(flow_like_types::anyhow!(
+            "JetStream acknowledgement wait must exceed the handler timeout by more than five seconds"
+        ));
     }
     let connection = crate::runtime::get::<flow_like_industrial::nats::Connection>(
         context,

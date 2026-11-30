@@ -765,11 +765,10 @@ impl HttpSink {
 
         println!("[HTTP] Route found: event_id: {}", event_id);
 
-        if let Some(auth_token) = auth_token {
-            if !http_auth_token_matches(&headers, &auth_token) {
+        if let Some(auth_token) = auth_token
+            && !http_auth_token_matches(&headers, &auth_token) {
                 return (StatusCode::UNAUTHORIZED, "Invalid auth token").into_response();
             }
-        }
 
         println!("[HTTP] Authentication passed");
 

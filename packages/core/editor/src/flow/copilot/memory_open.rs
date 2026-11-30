@@ -105,7 +105,7 @@ pub fn budget_for(model: &Bit) -> (ModelBudget, CompactionConfig) {
 fn budget_for_context(context: u32) -> (ModelBudget, CompactionConfig) {
     let (mut budget, config) = match context {
         ..=4_096 => (ModelBudget::mlx_4k(), CompactionConfig::small_model()),
-        ..=8_192 => (ModelBudget::llama_cpp_8k(), CompactionConfig::small_model()),
+        4_097..=8_192 => (ModelBudget::llama_cpp_8k(), CompactionConfig::small_model()),
         context => (
             ModelBudget::hosted(context.min(MAX_CONTEXT), OUTPUT_TOKENS),
             CompactionConfig::default(),

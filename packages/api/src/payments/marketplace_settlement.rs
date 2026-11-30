@@ -420,13 +420,12 @@ async fn settle_paid_txn(
     if let (Some(previous), Some(observed)) = (
         latest_snapshot["invoiceId"].as_str(),
         snapshot["invoiceId"].as_str(),
-    ) {
-        if previous != observed {
-            return Err(error(
-                "PAYMENT_BINDING_MISMATCH",
-                "The captured payment invoice changed",
-            ));
-        }
+    ) && previous != observed
+    {
+        return Err(error(
+            "PAYMENT_BINDING_MISMATCH",
+            "The captured payment invoice changed",
+        ));
     }
     for key in [
         "taxAmount",
@@ -2046,18 +2045,17 @@ async fn adjust_attempt(state: &AppState, id: &str) -> Result<(), ApiError> {
     {
         return Err(error("PAYMENT_BINDING_MISMATCH", "Charge details changed"));
     }
-    if offer.platform_owned {
-        if charge.application_fee_amount.is_some()
+    if offer.platform_owned
+        && (charge.application_fee_amount.is_some()
             || charge.application_fee.is_some()
             || charge.transfer.is_some()
             || attempt.connected_account_id.is_some()
-            || attempt.application_fee_amount != 0
-        {
-            return Err(error(
-                "PAYMENT_BINDING_MISMATCH",
-                "A platform sale has connected-account movements",
-            ));
-        }
+            || attempt.application_fee_amount != 0)
+    {
+        return Err(error(
+            "PAYMENT_BINDING_MISMATCH",
+            "A platform sale has connected-account movements",
+        ));
     }
     let tax = if offer.tax_mode == flow_like::hub::PaymentTaxMode::PlatformSupplier {
         attempt

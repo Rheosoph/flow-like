@@ -1,11 +1,12 @@
 use std::collections::HashSet;
 
-use super::catalog::{CatalogFile, MatchType, Provider, parse_catalog, sha256_hex};
+use super::catalog::{CatalogFile, MatchType, Provider, parse_catalog};
 use super::rules::{
     RuleForm, RuleSection, SuffixRules, label_count, last_labels, parse_rules_file,
     strict_ancestors,
 };
 use super::{SourceProvenance, WidgetSourceClass, WidgetSourceKind, WidgetSourceLevel};
+use crate::sha256_hex;
 
 #[derive(Debug)]
 pub(super) struct CatalogEntry {

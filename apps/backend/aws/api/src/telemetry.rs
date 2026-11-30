@@ -52,11 +52,11 @@ impl SpanProcessor for InvocationSpans {
 
     fn on_end(&self, mut span: SpanData) {
         sanitize(&mut span);
-        if let Ok(mut queue) = self.queue.lock() {
-            if queue.len() < MAX_QUEUED_SPANS {
-                queue.push(span);
-                return;
-            }
+        if let Ok(mut queue) = self.queue.lock()
+            && queue.len() < MAX_QUEUED_SPANS
+        {
+            queue.push(span);
+            return;
         }
         self.dropped.fetch_add(1, Ordering::Relaxed);
     }

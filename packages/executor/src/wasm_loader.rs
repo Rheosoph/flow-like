@@ -424,14 +424,14 @@ async fn load_package_nodes(
         .map(|def| {
             let node_security = WasmSecurityConfig::from_node_permissions(&def.permissions)
                 .with_package_settings(&manifest_security);
-            let logic = WasmNodeLogic::from_loaded_with_target(
+
+            WasmNodeLogic::from_loaded_with_target(
                 loaded.clone(),
                 engine.clone(),
                 node_security,
                 def,
             )
-            .with_package_id(package_id.to_string());
-            logic
+            .with_package_id(package_id.to_string())
         })
         .collect();
 
@@ -482,6 +482,60 @@ async fn deserialize_cwasm(
             }
         }
     }
+}
+
+async fn download_raw_wasm(
+    http: &reqwest::Client,
+    package_id: &str,
+    pkg_ref: &WasmPackageRef,
+) -> Result<Vec<u8>, ExecutorError> {
+    let wasm_resp = http.get(&pkg_ref.wasm_url).send().await.map_err(|e| {
+        ExecutorError::Storage(format!(
+            "Failed to download raw wasm for {}: {}",
+            package_id,
+            e.without_url()
+        ))
+    })?;
+
+    if !wasm_resp.status().is_success() {
+        return Err(ExecutorError::Storage(format!(
+            "raw wasm download failed for {} v{}: HTTP {}",
+            package_id,
+            pkg_ref.version,
+            wasm_resp.status()
+        )));
+    }
+
+    let wasm_bytes = wasm_resp.bytes().await.map_err(|e| {
+        ExecutorError::Storage(format!(
+            "Failed to read raw wasm bytes: {}",
+            e.without_url()
+        ))
+    })?;
+
+    let actual = blake3::hash(&wasm_bytes).to_hex().to_string();
+    if actual != pkg_ref.wasm_hash {
+        return Err(ExecutorError::Execution(format!(
+            "Checksum mismatch for raw wasm {} v{}: expected {}, got {}",
+            package_id, pkg_ref.version, pkg_ref.wasm_hash, actual
+        )));
+    }
+
+    Ok(wasm_bytes.to_vec())
+}
+
+async fn compile_raw_wasm(
+    engine: &Arc<WasmEngine>,
+    package_id: &str,
+    pkg_ref: &WasmPackageRef,
+    wasm_bytes: &[u8],
+) -> Result<LoadedWasm, ExecutorError> {
+    engine.load_auto(wasm_bytes).await.map_err(|e| {
+        ExecutorError::Execution(format!(
+            "Failed to compile raw wasm for {} v{}: {}",
+            package_id, pkg_ref.version, e
+        ))
+    })
 }
 
 #[cfg(test)]
@@ -676,58 +730,4 @@ mod tests {
             );
         }
     }
-}
-
-async fn download_raw_wasm(
-    http: &reqwest::Client,
-    package_id: &str,
-    pkg_ref: &WasmPackageRef,
-) -> Result<Vec<u8>, ExecutorError> {
-    let wasm_resp = http.get(&pkg_ref.wasm_url).send().await.map_err(|e| {
-        ExecutorError::Storage(format!(
-            "Failed to download raw wasm for {}: {}",
-            package_id,
-            e.without_url()
-        ))
-    })?;
-
-    if !wasm_resp.status().is_success() {
-        return Err(ExecutorError::Storage(format!(
-            "raw wasm download failed for {} v{}: HTTP {}",
-            package_id,
-            pkg_ref.version,
-            wasm_resp.status()
-        )));
-    }
-
-    let wasm_bytes = wasm_resp.bytes().await.map_err(|e| {
-        ExecutorError::Storage(format!(
-            "Failed to read raw wasm bytes: {}",
-            e.without_url()
-        ))
-    })?;
-
-    let actual = blake3::hash(&wasm_bytes).to_hex().to_string();
-    if actual != pkg_ref.wasm_hash {
-        return Err(ExecutorError::Execution(format!(
-            "Checksum mismatch for raw wasm {} v{}: expected {}, got {}",
-            package_id, pkg_ref.version, pkg_ref.wasm_hash, actual
-        )));
-    }
-
-    Ok(wasm_bytes.to_vec())
-}
-
-async fn compile_raw_wasm(
-    engine: &Arc<WasmEngine>,
-    package_id: &str,
-    pkg_ref: &WasmPackageRef,
-    wasm_bytes: &[u8],
-) -> Result<LoadedWasm, ExecutorError> {
-    engine.load_auto(wasm_bytes).await.map_err(|e| {
-        ExecutorError::Execution(format!(
-            "Failed to compile raw wasm for {} v{}: {}",
-            package_id, pkg_ref.version, e
-        ))
-    })
 }

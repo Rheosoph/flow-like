@@ -666,7 +666,7 @@ impl SkipReason {
 }
 
 enum Planned {
-    Ready(FolderPlan),
+    Ready(Box<FolderPlan>),
     Skip(SkipReason),
 }
 
@@ -740,12 +740,12 @@ fn finish_plan(
     if json::to_vec(&manifest)?.len() as u64 > MAXIMUM_MANIFEST_BYTES {
         return Ok(Planned::Skip(SkipReason::ManifestTooLarge));
     }
-    Ok(Planned::Ready(FolderPlan {
+    Ok(Planned::Ready(Box::new(FolderPlan {
         weights: Bytes::from(weights),
         preprocessing: preprocessing.map(Bytes::from),
         manifest,
         dependency: None,
-    }))
+    })))
 }
 
 /// A preprocessing file and the read limit of its feature pipeline.
@@ -870,7 +870,7 @@ fn source_plan(
 }
 
 enum DependencyLookup {
-    Found(FolderPlan),
+    Found(Box<FolderPlan>),
     Missing,
     /// Only the executing user's private ledger holds it, and the model goes to app storage.
     Private,
@@ -1023,7 +1023,7 @@ async fn attach_dependency(
         lookup_dependency(context, repo, scope, storage, &dependency, &base, limit).await?;
     let problem = match lookup {
         DependencyLookup::Found(found) => {
-            plan.dependency = Some(Box::new(found));
+            plan.dependency = Some(found);
             return Ok(());
         }
         DependencyLookup::Missing => "is in no training ledger of this app".to_owned(),
@@ -1683,7 +1683,7 @@ impl Publication {
 
 enum FolderOutcome {
     Written {
-        reference: PublishedModelRef,
+        reference: Box<PublishedModelRef>,
         written: FolderWrite,
     },
     Skipped(SkipReason),
@@ -1720,7 +1720,7 @@ async fn publish_artifact_folder(
     let folder = target.file(&artifact_dir(plan.artifact_id()));
     let written = write_model_folder(target, &folder, &plan, FolderMode::Model, mirrors).await?;
     Ok(FolderOutcome::Written {
-        reference: plan.model_ref(&folder, Some(publication.storage)),
+        reference: Box::new(plan.model_ref(&folder, Some(publication.storage))),
         written,
     })
 }
@@ -1773,7 +1773,7 @@ async fn write_pointer<T: Serialize>(
 
 enum Winner {
     Published {
-        reference: PublishedModelRef,
+        reference: Box<PublishedModelRef>,
         weights_e_tag: Option<String>,
     },
     Unchanged,
@@ -1822,7 +1822,7 @@ async fn publish_winner(
     let spec = PlanSpec::published(metadata, provenance, limits.serving_weights_bytes);
     let (reference, written) =
         match publish_artifact_folder(context, &publication, artifact, spec, mirrors).await? {
-            FolderOutcome::Written { reference, written } => (reference, written),
+            FolderOutcome::Written { reference, written } => (*reference, written),
             FolderOutcome::Skipped(reason) => return Ok(Winner::Skipped(reason)),
         };
     let target = &publication.target;
@@ -1842,7 +1842,7 @@ async fn publish_winner(
     .await?;
     Ok(if pointer_written {
         Winner::Published {
-            reference,
+            reference: Box::new(reference),
             weights_e_tag: written.weights_e_tag,
         }
     } else {
@@ -1880,7 +1880,7 @@ async fn record_outcome(
                 body,
             )
             .await;
-            PublishOutcome::Published(reference)
+            PublishOutcome::Published(*reference)
         }
         Ok(Winner::Unchanged) => PublishOutcome::Unchanged,
         Ok(Winner::Skipped(reason)) => {
@@ -2113,7 +2113,7 @@ async fn champion_folder(
     let outcome = publish_artifact_folder(context, publication, artifact, spec, mirrors).await?;
     let reason = match outcome {
         FolderOutcome::Written { reference, written } => {
-            return Ok((PublishOutcome::Published(reference), Some(written)));
+            return Ok((PublishOutcome::Published(*reference), Some(written)));
         }
         FolderOutcome::Skipped(reason) => reason.code().to_owned(),
     };
@@ -2392,7 +2392,7 @@ async fn deployment_folder(
     let outcome = publish_artifact_folder(context, publication, artifact, spec, mirrors).await?;
     let skipped = match outcome {
         FolderOutcome::Written { reference, written } => {
-            return Ok((PublishOutcome::Published(reference), Some(written)));
+            return Ok((PublishOutcome::Published(*reference), Some(written)));
         }
         FolderOutcome::Skipped(reason) => reason,
     };
@@ -2578,7 +2578,7 @@ pub(crate) async fn publish_pretrained_source(
 
 fn exported(planned: Planned, model: &LedgerModel) -> Result<FolderPlan> {
     match planned {
-        Planned::Ready(plan) => Ok(plan),
+        Planned::Ready(plan) => Ok(*plan),
         Planned::Skip(reason) => Err(anyhow!(
             "{model:?} cannot be exported: {}",
             reason.export_text()

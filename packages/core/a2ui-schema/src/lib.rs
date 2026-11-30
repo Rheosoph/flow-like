@@ -12,6 +12,7 @@ pub mod element_cache;
 pub mod element_key;
 pub mod element_ref;
 pub mod id_refs;
+pub mod page_action_routing;
 pub mod page_remap;
 pub mod page_targets;
 pub mod protobuf;

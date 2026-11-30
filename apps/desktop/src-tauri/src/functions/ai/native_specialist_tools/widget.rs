@@ -98,11 +98,10 @@ pub(super) async fn execute(
             "create"
         });
     let mut resolved_args = args.clone();
-    if mode == "edit" && string(args, "app_id", "appId").is_none() {
-        if let Some(app_id) = captured.as_ref().and_then(|s| s["appId"].as_str()) {
+    if mode == "edit" && string(args, "app_id", "appId").is_none()
+        && let Some(app_id) = captured.as_ref().and_then(|s| s["appId"].as_str()) {
             resolved_args["app_id"] = json!(app_id);
         }
-    }
     let app_id = specialist_app_id(session, &resolved_args)?;
     session.require_visible(&app_id)?;
     let requested_board = string(args, "board_id", "boardId");
@@ -130,14 +129,13 @@ pub(super) async fn execute(
         return Err("Unknown flowpilot_widget mode.".into());
     }
     let instruction = required(args, "instruction")?.to_owned();
-    if mode == "edit" {
-        if let Some(surface) = captured
+    if mode == "edit"
+        && let Some(surface) = captured
             .as_ref()
             .filter(|surface| matches_surface(surface, &app_id, args))
         {
             return generate_mounted(session, args, surface, request_id).await;
         }
-    }
     let inventory = page_list(session, &app_id).await?;
     let explicit_id = string(args, "page_id", "pageId");
     let page_name = string(args, "page_name", "pageName").or_else(|| string(args, "name", "name"));
@@ -189,14 +187,13 @@ pub(super) async fn execute(
     } else {
         None
     };
-    if let (Some(original), Some(surface)) = (&original, &captured) {
-        if surface["kind"] == "page"
+    if let (Some(original), Some(surface)) = (&original, &captured)
+        && surface["kind"] == "page"
             && surface["appId"] == app_id
             && surface["pageId"] == original.id
         {
             return generate_mounted(session, args, surface, request_id).await;
         }
-    }
     let page_id = original
         .as_ref()
         .map(|p| p.id.clone())
@@ -258,13 +255,12 @@ pub(super) async fn execute(
     let _board_guard =
         target_lock(format!("{}:board:{app_id}:{board_id}", session.profile.id)).await;
     session.assert_current_profile().await?;
-    if mode == "edit" {
-        if let Some(surface) = widget_surface::snapshot(session).filter(|surface| {
+    if mode == "edit"
+        && let Some(surface) = widget_surface::snapshot(session).filter(|surface| {
             surface["kind"] == "page" && surface["appId"] == app_id && surface["pageId"] == page_id
         }) {
             return widget_surface::stage(session, &surface, &response, request_id).await;
         }
-    }
     let mut page = if let Some(original) = original {
         let fresh = load_page(session, &app_id, &page_id, Some(&board_id)).await?;
         if serde_json::to_value(&original).map_err(|e| e.to_string())?

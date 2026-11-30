@@ -97,14 +97,14 @@ fn owner_of(windows: &[StackedWindow], index: usize) -> Option<&StackedWindow> {
 /// The front-most window under a window-local point; a part of a window answers for its owner.
 /// The overlay itself is skipped; another window of `own_pid` there (Flow-Like's own) is no
 /// target and hides the windows behind it.
-pub(crate) fn window_at<'a>(
-    windows: &'a [StackedWindow],
+pub(crate) fn window_at(
+    windows: &[StackedWindow],
     space: WindowSpace,
     own_pid: u32,
     overlay: Option<Rect>,
     x: f64,
     y: f64,
-) -> Option<&'a StackedWindow> {
+) -> Option<&StackedWindow> {
     let (px, py) = space.point_from_local(x, y);
     let (index, hit) = windows
         .iter()

@@ -494,12 +494,14 @@ mod tests {
 
     // Small static Identity graph encoded as ONNX IR 8/opset 13. Keeping it inline makes
     // the runtime smoke test hermetic on desktop and mobile CI targets.
+    #[cfg(feature = "local-ml")]
     const SMOKE_MODEL_BASE64: &str = "CAgSDmZsb3ctbGlrZS10ZXN0OlgKGQoFaW5wdXQSBm91dHB1dCIISWRlbnRpdHkSCGlkZW50aXR5WhcKBWlucHV0Eg4KDAgBEggKAggBCgIIAWIYCgZvdXRwdXQSDgoMCAESCAoCCAEKAggBQgIQDQ==";
 
     // Softmax(axis=1) over a rank-2 tensor with two symbolic dimensions, encoded as ONNX IR
     // 7/opset 11 — the graph shape ORT's XNNPACK EP wrongly claims. With that provider
     // registered the first inference reads past the end of the tensor, so a regression here
     // takes the test process down with a segfault rather than failing an assertion.
+    #[cfg(all(feature = "local-ml", not(feature = "xnnpack")))]
     const DYNAMIC_SOFTMAX_MODEL_BASE64: &str = "CAcSDmZsb3ctbGlrZS10ZXN0Oo4BCi4KBWlucHV0EgZvdXRwdXQaB3NvZnRtYXgiB1NvZnRtYXgqCwoEYXhpcxgBoAECEg9keW5hbWljLXNvZnRtYXhaJAoFaW5wdXQSGwoZCAESFQoHEgViYXRjaAoKEghmZWF0dXJlc2IlCgZvdXRwdXQSGwoZCAESFQoHEgViYXRjaAoKEghmZWF0dXJlc0IECgAQCw==";
 
     #[test]

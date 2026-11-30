@@ -32,17 +32,6 @@ impl<'a> SafeTensorReader<'a> {
     pub(crate) fn has(&self, name: &str) -> bool {
         self.tensors.names().contains(&name)
     }
-    #[cfg(test)]
-    pub(crate) fn names(&self) -> Vec<String> {
-        let mut names = self
-            .tensors
-            .names()
-            .into_iter()
-            .map(str::to_string)
-            .collect::<Vec<_>>();
-        names.sort_unstable();
-        names
-    }
     pub(crate) fn raw(&mut self, name: &str) -> Result<(Dtype, Vec<usize>, Vec<u8>)> {
         let tensor = self
             .tensors
@@ -75,8 +64,10 @@ impl<'a> SafeTensorReader<'a> {
         }
         let values = source
             .data()
-            .chunks_exact(4)
-            .map(|value| f32::from_le_bytes(value.try_into().expect("four-byte chunk")))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|value| f32::from_le_bytes(*value))
             .collect::<Vec<_>>();
         if values.iter().any(|value| !value.is_finite()) {
             return Err(Error::Invalid(format!(

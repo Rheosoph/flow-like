@@ -197,8 +197,8 @@ fn reference_layer(f: &Fixture, inputs: &[Vec<f64>], masked: usize) -> Vec<Vec<f
         }
         let scales = &f[&format!("{p}.attn.per_dim_scale.per_dim_scale")].1;
         for (i, value) in q.iter_mut().enumerate() {
-            *value *=
-                1.442_695_041 / (head as f64).sqrt() * (scales[i % head] as f64).exp().ln_1p();
+            *value *= std::f64::consts::LOG2_E / (head as f64).sqrt()
+                * (scales[i % head] as f64).exp().ln_1p();
         }
         queries.push(q);
         keys.push(k);

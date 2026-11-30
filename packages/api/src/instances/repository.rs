@@ -49,6 +49,10 @@ pub(super) struct Billing {
 #[derive(Clone)]
 pub(super) struct Instance {
     pub receipt: InstanceReceipt,
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "tests assert the stored lifecycle state")
+    )]
     pub status: String,
     pub device_auth_epoch: u64,
     pub grant_authz_version: u64,

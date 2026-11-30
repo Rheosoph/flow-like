@@ -456,10 +456,10 @@ mod execution {
 
     impl Drop for Consumer {
         fn drop(&mut self) {
-            if let Some(consumer) = self.consumer.take() {
-                if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-                    runtime.spawn_blocking(move || drop(consumer));
-                }
+            if let Some(consumer) = self.consumer.take()
+                && let Ok(runtime) = tokio::runtime::Handle::try_current()
+            {
+                runtime.spawn_blocking(move || drop(consumer));
             }
         }
     }

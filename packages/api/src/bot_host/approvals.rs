@@ -692,6 +692,7 @@ fn unknown_approval(turn_id: &str, approval_id: &str) -> ApiError {
 
 /// Stores what the owner answered, records the answer in `conversation` (whose lock the caller
 /// holds) and queues the waiting turn again.
+#[cfg(test)]
 pub(crate) async fn answer_in<C: ConnectionTrait + Send + Sync>(
     txn: &C,
     owner_id: &str,

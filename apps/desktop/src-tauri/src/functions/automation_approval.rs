@@ -227,8 +227,8 @@ async fn has_approval(
     identity: &str,
 ) -> anyhow::Result<bool> {
     let revision = revision(board)?;
-    let board_key = key(&identity, app_id, &board.id, &revision, None);
-    let event_key = key(&identity, app_id, &board.id, &revision, event_id);
+    let board_key = key(identity, app_id, &board.id, &revision, None);
+    let event_key = key(identity, app_id, &board.id, &revision, event_id);
     {
         let _guard = GRANT_LOCK
             .lock()
@@ -329,6 +329,7 @@ pub async fn get_rpa_requirements(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 #[tauri::command(async)]
 pub async fn grant_rpa_automation(
     handler: AppHandle,
@@ -360,6 +361,7 @@ pub async fn grant_rpa_automation(
 }
 
 /// Called by a native host only after the user accepts the displayed revision and capabilities.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn grant_native_automation(
     handler: &AppHandle,
     app_id: &str,
@@ -370,12 +372,12 @@ pub(crate) async fn grant_native_automation(
     expected_identity: &str,
     scope: ApprovalScope,
 ) -> Result<(), TauriFunctionError> {
-    if identity(&handler).await? != expected_identity {
+    if identity(handler).await? != expected_identity {
         return Err(TauriFunctionError::new(
             "The active profile changed while approval was open. Review it again.",
         ));
     }
-    let template = resolve(&handler, &app_id, &board_id, version).await?;
+    let template = resolve(handler, app_id, board_id, version).await?;
     let actual_revision = revision(&template.board)?;
     if actual_revision != expected_revision {
         return Err(TauriFunctionError::new(
@@ -385,7 +387,7 @@ pub(crate) async fn grant_native_automation(
     if matches!(scope, ApprovalScope::Event) && event_id.is_none() {
         return Err(TauriFunctionError::new("Event approval requires an event"));
     }
-    let identity = identity(&handler).await?;
+    let identity = identity(handler).await?;
     if identity != expected_identity {
         return Err(TauriFunctionError::new(
             "The active profile changed while approval was open. Review it again.",
@@ -396,7 +398,7 @@ pub(crate) async fn grant_native_automation(
     } else {
         event_id
     };
-    let grant = key(&identity, &app_id, &board_id, &actual_revision, event);
+    let grant = key(&identity, app_id, board_id, &actual_revision, event);
     if matches!(scope, ApprovalScope::Once) {
         ONCE.lock()
             .map_err(|_| TauriFunctionError::new("Automation grant lock failed"))?
@@ -404,7 +406,7 @@ pub(crate) async fn grant_native_automation(
             .or_default()
             .push(Instant::now() + ONCE_LIFETIME);
     } else {
-        persist_grant(&handler, grant)?;
+        persist_grant(handler, grant)?;
     }
     Ok(())
 }

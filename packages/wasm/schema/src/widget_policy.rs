@@ -1313,6 +1313,9 @@ pub struct WidgetPolicy {
     pub microphone: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub downloads: bool,
+    /// Opening http(s) links in a new tab (popups that escape the sandbox).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub links: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub uploads: bool,
     #[serde(default, skip_serializing_if = "WidgetCsp::is_empty")]
@@ -1331,6 +1334,7 @@ impl WidgetPolicy {
             media: !preview && enabled(capabilities.media),
             microphone: !preview && enabled(capabilities.microphone),
             downloads: enabled(capabilities.downloads),
+            links: enabled(capabilities.links),
             uploads: !preview && enabled(capabilities.uploads),
             csp: if preview {
                 WidgetCsp::default()
@@ -1346,6 +1350,7 @@ impl WidgetPolicy {
             && !self.media
             && !self.microphone
             && !self.downloads
+            && !self.links
             && !self.uploads
             && self.csp.is_empty()
     }
@@ -2662,6 +2667,7 @@ mod tests {
             microphone: Some(true),
             wasm: Some(true),
             downloads: Some(true),
+            links: Some(true),
             uploads: Some(true),
         }
     }
@@ -3478,6 +3484,7 @@ mod tests {
                 && live.media
                 && live.microphone
                 && live.downloads
+                && live.links
                 && live.uploads
         );
         assert_eq!(
@@ -3487,7 +3494,7 @@ mod tests {
         assert_eq!(live.csp.img_src, strings(&["https://b.maptiler.com"]));
 
         let preview = WidgetPolicy::from_contract(&contract, true);
-        assert!(preview.workers && preview.wasm && preview.downloads);
+        assert!(preview.workers && preview.wasm && preview.downloads && preview.links);
         assert!(!preview.media && !preview.microphone && !preview.uploads);
         assert!(preview.csp.is_empty());
 

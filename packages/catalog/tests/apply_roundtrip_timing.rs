@@ -57,7 +57,7 @@ async fn state_with_catalog() -> Arc<FlowLikeState> {
 #[tokio::test]
 #[ignore]
 async fn scoped_sweep_matches_full_sweep() {
-    use flow_like_storage::object_store::{ObjectStore, memory::InMemory};
+    use flow_like_storage::object_store::memory::InMemory;
 
     let fixture = repo_root()
         .join(BOARD_DIR)

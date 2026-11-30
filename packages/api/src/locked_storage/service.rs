@@ -1031,17 +1031,15 @@ pub async fn abort(
         .backend
         .inspect(&version.object_key, &expected)
         .await?
-    {
-        if let Err(error) = storage
+        && let Err(error) = storage
             .backend
             .delete(&version.object_key, stored.version_id.as_deref())
             .await
-        {
-            tracing::info!(%error, version_id = %version.id, "Aborted locked upload is retained by the bucket");
-            return Err(ApiError::conflict(
-                "The uploaded bytes are already retained by the bucket policy; commit the upload instead.",
-            ));
-        }
+    {
+        tracing::info!(%error, version_id = %version.id, "Aborted locked upload is retained by the bucket");
+        return Err(ApiError::conflict(
+            "The uploaded bytes are already retained by the bucket policy; commit the upload instead.",
+        ));
     }
     discard_pending(state, &item, &version).await?;
     audit_branch!(

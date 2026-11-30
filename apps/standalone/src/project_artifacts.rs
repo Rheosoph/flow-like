@@ -1483,6 +1483,7 @@ fn file_sha256(file: &mut File, size: u64) -> Result<Option<String>> {
     }
     Ok((received == size).then(|| format!("{:x}", hash.finalize())))
 }
+#[allow(clippy::too_many_arguments)]
 pub fn chunk(
     store: &StateStore,
     root: &Path,
@@ -1517,6 +1518,7 @@ pub fn chunk(
 }
 
 /// Tunnel uploads use raw bytes and retain the same durable offsets and checksum checks.
+#[allow(clippy::too_many_arguments)]
 pub fn chunk_bytes(
     store: &StateStore,
     root: &Path,

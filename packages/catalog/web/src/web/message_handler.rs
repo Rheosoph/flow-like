@@ -220,10 +220,10 @@ pub async fn trigger_message_handler_checked(
         log_message.end();
         context.log(log_message);
         context.end_trace();
-        if context.try_get_run().is_ok() {
-            if let Err(error) = context.flush_logs().await {
-                tracing::warn!("Failed to flush {} logs: {:?}", log_name, error);
-            }
+        if context.try_get_run().is_ok()
+            && let Err(error) = context.flush_logs().await
+        {
+            tracing::warn!("Failed to flush {} logs: {:?}", log_name, error);
         }
         result?;
         if context.is_cancelled() {
@@ -231,6 +231,31 @@ pub async fn trigger_message_handler_checked(
         }
     }
     Ok(())
+}
+
+/// Runs every node wired to the exec pin `pin_name` as a delegated sub-context,
+/// ignoring their results; used for the servers' `on_listening`, `on_connect`
+/// and `on_close` pins.
+#[cfg(feature = "execute")]
+pub(crate) async fn trigger_connected_exec(
+    context: &mut ExecutionContext,
+    pin_name: &str,
+    log_name: &str,
+) {
+    let Ok(pin) = context.get_pin_by_name(pin_name).await else {
+        return;
+    };
+
+    for node in pin.get_connected_nodes() {
+        let mut sub = context.create_sub_context(&node).await;
+        sub.delegated = true;
+        let mut message = LogMessage::new(log_name, LogLevel::Debug, None);
+        let _ = InternalNode::trigger(&mut sub, &mut None, true).await;
+        message.end();
+        sub.log(message);
+        sub.end_trace();
+        context.push_sub_context(&mut sub);
+    }
 }
 
 #[cfg(feature = "execute")]

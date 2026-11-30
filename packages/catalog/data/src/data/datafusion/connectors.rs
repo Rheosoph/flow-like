@@ -402,6 +402,20 @@ async fn ensure_odbc_allowed(policy: ConnectPolicy, connection_string: &str) -> 
     ensure_connection_allowed(policy, "ODBC", &host, port.unwrap_or(0)).await
 }
 
+#[cfg_attr(
+    all(
+        feature = "postgres",
+        feature = "mysql",
+        feature = "clickhouse",
+        feature = "flight",
+        feature = "odbc",
+        feature = "sqlite",
+        feature = "duckdb",
+        feature = "bigquery",
+        feature = "athena"
+    ),
+    allow(dead_code, reason = "fallback for builds missing a connector feature")
+)]
 pub(super) fn not_enabled(driver: &str, feature: &str) -> flow_like_types::Error {
     flow_like_types::anyhow!(
         "{driver} support is not enabled. Rebuild with the '{feature}' feature flag."
@@ -1037,6 +1051,9 @@ pub fn csv_provider(bytes: &[u8], source: &CsvSource) -> Result<Provider> {
     Ok(table)
 }
 
+#[cfg(feature = "execute")]
+type WorkbookProviders = (Vec<(String, Provider)>, Vec<String>);
+
 /// In-memory tables over the tables detected in a workbook, as `(table name, provider)`, plus
 /// the detector's warnings. Names follow `extract_workbook_tables`.
 #[cfg(feature = "execute")]
@@ -1046,7 +1063,7 @@ pub fn workbook_providers(
     config: &crate::data::excel::table_detect::ExtractConfig,
     mode: crate::data::excel::table_detect::SheetTableMode,
     name_prefix: &str,
-) -> Result<(Vec<(String, Provider)>, Vec<String>)> {
+) -> Result<WorkbookProviders> {
     let extracted = crate::data::excel::table_detect::extract_workbook_tables(
         bytes,
         sheet_filter,

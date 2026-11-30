@@ -64,7 +64,7 @@ fn person(user: &AppUser) -> Result<String, ApiError> {
     if !matches!(user, AppUser::OpenID(_) | AppUser::PAT(_)) {
         return Err(ApiError::UNAUTHORIZED);
     }
-    Ok(user.sub()?)
+    user.sub()
 }
 
 fn credential(headers: &HeaderMap) -> Option<String> {

@@ -113,7 +113,7 @@ fn observation_content(observation: &Observation, zoom: Option<&ZoomView>) -> Ve
 }
 
 enum Attempt {
-    Reply(Reply),
+    Reply(Box<Reply>),
     TimedOut,
     Failed(String),
 }
@@ -143,10 +143,10 @@ async fn attempt(
     };
     Ok(match result {
         Err(_) => Attempt::TimedOut,
-        Ok(Ok(response)) => Attempt::Reply(Reply {
+        Ok(Ok(response)) => Attempt::Reply(Box::new(Reply {
             choice: response.choice,
             message_id: response.message_id,
-        }),
+        })),
         Ok(Err(error)) => Attempt::Failed(error.to_string()),
     })
 }
@@ -172,7 +172,7 @@ async fn ask(
             return Ok(None);
         }
         match attempt(agent, prompt, history, remaining, token.clone()).await? {
-            Attempt::Reply(reply) => return Ok(Some(reply)),
+            Attempt::Reply(reply) => return Ok(Some(*reply)),
             Attempt::TimedOut => return Ok(None),
             Attempt::Failed(error) if !retried => {
                 retried = true;
@@ -612,15 +612,15 @@ async fn turn(
         ),
         None => (None, None),
     };
-    if call.is_none() {
-        if let Some(trace) = &mut decision {
-            let note = trace.fallback_reason.get_or_insert_with(|| {
+    if call.is_none()
+        && let Some(trace) = &mut decision
+    {
+        let note = trace.fallback_reason.get_or_insert_with(|| {
                 "The decision model could not provide an executable action. Inspect the screenshot and continue.".into()
             });
-            state
-                .messages
-                .push(user(text(format!("Decision routing: {note}")), Vec::new()));
-        }
+        state
+            .messages
+            .push(user(text(format!("Decision routing: {note}")), Vec::new()));
     }
     let Some(source) = resolve_reply(call, ask(context, agent, &state.messages, deadline)).await?
     else {

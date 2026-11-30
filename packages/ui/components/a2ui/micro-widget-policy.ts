@@ -8,6 +8,7 @@
 export const MICRO_WIDGET_CAPABILITIES = [
 	"microphone",
 	"downloads",
+	"links",
 	"uploads",
 	"media",
 	"workers",
@@ -43,6 +44,7 @@ export interface WidgetPolicy {
 	media?: boolean;
 	microphone?: boolean;
 	downloads?: boolean;
+	links?: boolean;
 	uploads?: boolean;
 	csp?: WidgetCsp;
 }

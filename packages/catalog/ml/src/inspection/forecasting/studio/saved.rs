@@ -46,5 +46,5 @@ mod persistence;
 pub use persistence::{create, delete, get, list};
 #[cfg(all(test, feature = "studio"))]
 mod tests;
-#[cfg(any(feature = "studio", test))]
+#[cfg(feature = "studio")]
 mod validation;

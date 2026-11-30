@@ -283,6 +283,14 @@ export const WIDGET_CAPABILITY_COPY: Readonly<
 				"The widget may save files to your device through the browser's download flow. A download can be fetched from any site, so the widget can also use it to send data to any site.",
 			),
 	},
+	links: {
+		label: (t) => t("widgetCapabilityLinks", "Open links"),
+		description: (t) =>
+			t(
+				"widgetCapabilityLinksDescription",
+				"The widget may open web pages in a new browser tab, for example when you click a link in it. A link's address can carry data, so the widget can also use it to send data to any site.",
+			),
+	},
 	media: {
 		label: (t) => t("widgetCapabilityMedia", "Audio playback"),
 		description: (t) =>

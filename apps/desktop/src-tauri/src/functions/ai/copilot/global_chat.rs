@@ -75,7 +75,7 @@ impl RootModelAnnouncement {
         }
     }
 
-    fn from_resolution(&self, frame: &str) -> Option<String> {
+    fn announce_resolution(&self, frame: &str) -> Option<String> {
         let run_id = self.run_id.as_deref()?;
         let body = frame
             .strip_prefix("<model_resolved>")?
@@ -1357,7 +1357,7 @@ pub async fn global_chat_native(
                 let model_announcement = RootModelAnnouncement::new(run_id.clone());
                 let on_token = move |token: String| {
                     token_timing.first_token(call_started);
-                    if let Some(announcement) = model_announcement.from_resolution(&token) {
+                    if let Some(announcement) = model_announcement.announce_resolution(&token) {
                         let _ = sink.send(announcement);
                     }
                     if let Some(reply) = &reply_stream {
@@ -1541,7 +1541,7 @@ mod lifecycle_tests {
             "<model_resolved>invalid</model_resolved>",
             "<model_resolved>{\"bit_id\":\"\"}</model_resolved>",
         ] {
-            assert!(announcement.from_resolution(frame).is_none());
+            assert!(announcement.announce_resolution(frame).is_none());
         }
         let resolved = |bit_id: &str| {
             flow_like::flow::copilot::stream::stream_frame(
@@ -1555,7 +1555,7 @@ mod lifecycle_tests {
             )
         };
         let frame = announcement
-            .from_resolution(&resolved("actual-bit"))
+            .announce_resolution(&resolved("actual-bit"))
             .unwrap();
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&frame).unwrap(),
@@ -1565,12 +1565,12 @@ mod lifecycle_tests {
         );
         assert!(
             announcement
-                .from_resolution(&resolved("nested-bit"))
+                .announce_resolution(&resolved("nested-bit"))
                 .is_none()
         );
         assert!(
             RootModelAnnouncement::new(None)
-                .from_resolution(&resolved("actual-bit"))
+                .announce_resolution(&resolved("actual-bit"))
                 .is_none()
         );
     }

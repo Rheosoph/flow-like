@@ -1,5 +1,5 @@
+use crate::sha256_hex;
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
 
 pub(super) const MAX_PROVIDERS: usize = 300;
 pub(super) const MAX_PROVIDER_NAME_CHARS: usize = 40;
@@ -78,13 +78,6 @@ pub(super) fn parse_catalog(text: &str) -> Result<(CatalogFile, String), String>
     let catalog = serde_json::from_value(value)
         .map_err(|error| format!("widget_source_catalog.json is malformed: {error}"))?;
     Ok((catalog, providers_sha256))
-}
-
-pub(super) fn sha256_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
 }
 
 /// Object keys sorted, no whitespace; mirrors `canonicalJson` in

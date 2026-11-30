@@ -284,15 +284,11 @@ where
     let mut updated = 0u64;
     let mut after: Option<<E::PrimaryKey as PrimaryKeyTrait>::ValueType> = None;
     loop {
-        let ids: Vec<<E::PrimaryKey as PrimaryKeyTrait>::ValueType> = key_page::<E>(
-            &condition,
-            key_column,
-            after.clone().map(|last| Expr::val(last).into()),
-            chunk,
-        )
-        .into_tuple()
-        .all(db)
-        .await?;
+        let ids: Vec<<E::PrimaryKey as PrimaryKeyTrait>::ValueType> =
+            key_page::<E>(&condition, key_column, after.clone().map(Expr::val), chunk)
+                .into_tuple()
+                .all(db)
+                .await?;
         let Some(last) = ids.last().cloned() else {
             return Ok(updated);
         };
@@ -529,14 +525,9 @@ mod tests {
             first,
             r#"SELECT "Row"."id" FROM "Row" WHERE "Row"."expires_at" < 100 ORDER BY "Row"."id" ASC LIMIT 500"#
         );
-        let next = key_page::<row::Entity>(
-            &expired(),
-            row::Column::Id,
-            Some(Expr::val("k").into()),
-            500,
-        )
-        .build(DatabaseBackend::Postgres)
-        .to_string();
+        let next = key_page::<row::Entity>(&expired(), row::Column::Id, Some(Expr::val("k")), 500)
+            .build(DatabaseBackend::Postgres)
+            .to_string();
         assert_eq!(
             next,
             r#"SELECT "Row"."id" FROM "Row" WHERE "Row"."expires_at" < 100 AND "id" > 'k' ORDER BY "Row"."id" ASC LIMIT 500"#
@@ -560,7 +551,7 @@ mod tests {
             &expired(),
             row::Column::Id,
             vec!["a".to_string()],
-            &[(row::Column::Status, Expr::val("timeout").into())],
+            &[(row::Column::Status, Expr::val("timeout"))],
         )
         .build(DatabaseBackend::Postgres)
         .to_string();

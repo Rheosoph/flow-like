@@ -886,10 +886,10 @@ impl WriteManager {
                 QueueLanes::PerResource => Self::drain_lanes(weak).await,
             }
         });
-        if let Ok(mut drain) = self.drain.lock() {
-            if let Some(previous) = drain.replace(handle) {
-                previous.abort();
-            }
+        if let Ok(mut drain) = self.drain.lock()
+            && let Some(previous) = drain.replace(handle)
+        {
+            previous.abort();
         }
     }
 

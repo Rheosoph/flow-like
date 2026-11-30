@@ -420,11 +420,23 @@ pub async fn registry_uninstall_package(
     Ok(())
 }
 
+/// Initializing waits on the gate `registry_init` holds while it compiles the
+/// whole catalog, so a listing initializes only when no client exists yet.
+async fn current_or_initialized_client(
+    app_handle: &AppHandle,
+) -> Result<RegistryClient, TauriFunctionError> {
+    if let Ok(client) = TauriRegistryState::get_client(app_handle).await {
+        return Ok(client);
+    }
+    registry_init(app_handle.clone(), None).await?;
+    Ok(TauriRegistryState::get_client(app_handle).await?)
+}
+
 #[tauri::command]
 pub async fn registry_get_installed_packages(
     app_handle: AppHandle,
 ) -> Result<Vec<InstalledPackage>, TauriFunctionError> {
-    let registry_client: RegistryClient = TauriRegistryState::get_client(&app_handle).await?;
+    let registry_client = current_or_initialized_client(&app_handle).await?;
     let packages = registry_client.list_installed().await?;
     Ok(packages)
 }

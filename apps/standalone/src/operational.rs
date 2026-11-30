@@ -521,10 +521,10 @@ impl TelemetryStore {
             .query_map([], |row| row.get(0))?
             .collect::<std::result::Result<_, _>>()?;
         for run in runs {
-            if let Some(process) = self.process(&run)? {
-                if !self.process_is_bound(&process.binding)? {
-                    self.finish_usage(&run)?;
-                }
+            if let Some(process) = self.process(&run)?
+                && !self.process_is_bound(&process.binding)?
+            {
+                self.finish_usage(&run)?;
             }
         }
         self.prune_usage_checkpoints(unix_time()?)

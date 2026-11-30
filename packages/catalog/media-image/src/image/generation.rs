@@ -14,6 +14,17 @@ use flow_like::{
     models::custom_bit_relay::refuse_relayed_media,
 };
 use flow_like_catalog_core::FlowPath;
+use flow_like_catalog_media_support::{
+    pins::{
+        add_negative_prompt_pin, add_select_pin, eval_optional_text_pin, eval_string_pin,
+        option_node_scores, optional_clean,
+    },
+    provider::{
+        get_bool_param, get_param, get_required_param, google_authorization_header,
+        normalize_base_endpoint, provider_project_id,
+    },
+    request::{insert_if_some, insert_string_if_some, merge_options},
+};
 use flow_like_model_provider::{
     history::History,
     image_generation::openrouter::{ImageCapabilities, capabilities_url, prepare_request},
@@ -22,11 +33,10 @@ use flow_like_model_provider::{
 use flow_like_types::{
     Value, anyhow, async_trait, bail,
     base64::{Engine as _, engine::general_purpose::STANDARD},
-    json::{Deserialize, Serialize, from_str, from_value, json},
+    json::{Deserialize, Serialize, from_value, json},
     reqwest,
 };
-use google_cloud_auth::credentials::{self as google_credentials, CacheableResource};
-use http::{Extensions, header::AUTHORIZATION};
+use http::header::AUTHORIZATION;
 use schemars::JsonSchema;
 
 mod capped;
@@ -383,15 +393,6 @@ impl ImageGenerationProviderOptions {
     }
 }
 
-fn optional_clean(value: String) -> Option<String> {
-    let value = value.trim().to_string();
-    if value.is_empty() || value.eq_ignore_ascii_case("auto") {
-        None
-    } else {
-        Some(value)
-    }
-}
-
 fn normalize_output_format(value: String) -> String {
     let value = value.trim().to_lowercase();
     match value.as_str() {
@@ -416,34 +417,6 @@ fn extension_from_mime(mime_type: Option<&str>, fallback_format: &str) -> String
         "image/png" => "png".to_string(),
         _ => normalize_output_format(fallback_format.to_string()),
     }
-}
-
-fn get_param(provider: &ModelProvider, key: &str) -> Option<String> {
-    provider
-        .params
-        .as_ref()
-        .and_then(|params| params.get(key))
-        .and_then(|value| value.as_str())
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(ToOwned::to_owned)
-}
-
-fn get_required_param(provider: &ModelProvider, key: &str) -> flow_like_types::Result<String> {
-    get_param(provider, key).ok_or_else(|| anyhow!("Missing required provider parameter: {key}"))
-}
-
-fn get_bool_param(provider: &ModelProvider, key: &str) -> bool {
-    let Some(value) = provider.params.as_ref().and_then(|params| params.get(key)) else {
-        return false;
-    };
-
-    value.as_bool().unwrap_or_else(|| {
-        value
-            .as_str()
-            .map(|value| value.eq_ignore_ascii_case("true"))
-            .unwrap_or(false)
-    })
 }
 
 fn get_provider_model(provider: &ModelProvider, default_model: &str) -> String {
@@ -476,15 +449,6 @@ fn looks_like_image_model(model_id: &str) -> bool {
     .any(|needle| model_id.contains(needle))
 }
 
-fn normalize_base_endpoint(endpoint: &str, suffix: &str) -> String {
-    let endpoint = endpoint.trim_end_matches('/');
-    if endpoint.ends_with(suffix) {
-        endpoint.to_string()
-    } else {
-        format!("{endpoint}{suffix}")
-    }
-}
-
 fn parse_data_url(data_url: &str) -> Option<(Vec<u8>, Option<String>)> {
     let (header, data) = data_url.split_once(',')?;
     if !header.starts_with("data:") || !header.contains(";base64") {
@@ -499,66 +463,6 @@ fn parse_data_url(data_url: &str) -> Option<(Vec<u8>, Option<String>)> {
         .map(ToOwned::to_owned);
     let bytes = STANDARD.decode(data.as_bytes()).ok()?;
     Some((bytes, mime_type))
-}
-
-fn service_account_project_id(service_account_json: &str) -> Option<String> {
-    from_str::<Value>(service_account_json)
-        .ok()
-        .and_then(|value| {
-            value
-                .get("project_id")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|project_id| !project_id.is_empty())
-                .map(ToOwned::to_owned)
-        })
-}
-
-fn provider_project_id(provider: &ModelProvider) -> Option<String> {
-    get_param(provider, "project_id")
-        .or_else(|| get_param(provider, "project"))
-        .or_else(|| {
-            get_param(provider, "service_account_json")
-                .or_else(|| get_param(provider, "service_account_key"))
-                .as_deref()
-                .and_then(service_account_project_id)
-        })
-        .or_else(|| std::env::var("GOOGLE_CLOUD_PROJECT").ok())
-}
-
-async fn google_authorization_header(provider: &ModelProvider) -> flow_like_types::Result<String> {
-    if let Some(access_token) = get_param(provider, "access_token") {
-        return Ok(format!("Bearer {access_token}"));
-    }
-
-    let credentials = if let Some(service_account_json) =
-        get_param(provider, "service_account_json")
-            .or_else(|| get_param(provider, "service_account_key"))
-    {
-        let key = from_str::<Value>(&service_account_json)
-            .map_err(|err| anyhow!("Invalid Vertex service account JSON: {err}"))?;
-        google_credentials::service_account::Builder::new(key)
-            .build()
-            .map_err(|err| anyhow!("Failed to build Vertex service account credentials: {err}"))?
-    } else {
-        google_credentials::Builder::default()
-            .with_scopes(["https://www.googleapis.com/auth/cloud-platform"])
-            .build()
-            .map_err(|err| {
-                anyhow!("Failed to load Google application default credentials: {err}")
-            })?
-    };
-
-    match credentials.headers(Extensions::new()).await? {
-        CacheableResource::New { data, .. } => data
-            .get(AUTHORIZATION)
-            .and_then(|value| value.to_str().ok())
-            .map(ToOwned::to_owned)
-            .ok_or_else(|| anyhow!("Google credentials did not produce an Authorization header")),
-        CacheableResource::NotModified => Err(anyhow!(
-            "Google credentials unexpectedly returned unchanged headers"
-        )),
-    }
 }
 
 fn provider_from_bit(bit: &Bit) -> flow_like_types::Result<ModelProvider> {
@@ -579,37 +483,6 @@ fn provider_from_bit(bit: &Bit) -> flow_like_types::Result<ModelProvider> {
             "Generate Image expected an ImageGeneration, Vlm, or Llm provider Bit, got {:?}",
             bit_type
         ),
-    }
-}
-
-fn insert_string_if_some(
-    object: &mut flow_like_types::json::Map<String, Value>,
-    key: &str,
-    value: Option<String>,
-) {
-    if let Some(value) = value
-        && !value.trim().is_empty()
-    {
-        object.insert(key.to_string(), json!(value));
-    }
-}
-
-fn insert_u64_if_some(
-    object: &mut flow_like_types::json::Map<String, Value>,
-    key: &str,
-    value: Option<u64>,
-) {
-    if let Some(value) = value {
-        object.insert(key.to_string(), json!(value));
-    }
-}
-
-fn merge_options(
-    object: &mut flow_like_types::json::Map<String, Value>,
-    options: &HashMap<String, Value>,
-) {
-    for (key, value) in options {
-        object.insert(key.clone(), value.clone());
     }
 }
 
@@ -1111,7 +984,7 @@ fn google_imagen_body(req: &ImageGenerationRequest, vertex: bool) -> Value {
         "negativePrompt",
         req.negative_prompt.clone(),
     );
-    insert_u64_if_some(&mut parameters, "seed", req.seed);
+    insert_if_some(&mut parameters, "seed", req.seed);
 
     if vertex {
         parameters.insert(
@@ -1358,7 +1231,7 @@ async fn generate_together(
     body.insert("n".to_string(), json!(req.count.min(4)));
     body.insert("response_format".to_string(), json!("base64"));
     insert_string_if_some(&mut body, "negative_prompt", req.negative_prompt.clone());
-    insert_u64_if_some(&mut body, "seed", req.seed);
+    insert_if_some(&mut body, "seed", req.seed);
 
     if let Some((width, height)) = parse_size(req.size.as_deref()) {
         body.insert("width".to_string(), json!(width));
@@ -1425,7 +1298,7 @@ async fn generate_huggingface(
         "negative_prompt",
         req.negative_prompt.clone(),
     );
-    insert_u64_if_some(&mut parameters, "seed", req.seed);
+    insert_if_some(&mut parameters, "seed", req.seed);
     if let Some((width, height)) = parse_size(req.size.as_deref()) {
         parameters.insert("width".to_string(), json!(width));
         parameters.insert("height".to_string(), json!(height));
@@ -1477,7 +1350,7 @@ fn openrouter_fields(
     insert_string_if_some(&mut body, "size", req.size.clone());
     insert_string_if_some(&mut body, "quality", req.quality.clone());
     insert_string_if_some(&mut body, "background", req.background.clone());
-    insert_u64_if_some(&mut body, "seed", req.seed);
+    insert_if_some(&mut body, "seed", req.seed);
     // Generic requests use the model's format. Explicit node options remain explicit.
     insert_string_if_some(
         &mut body,
@@ -1747,7 +1620,7 @@ async fn generate_aws_bedrock(
     generation_config.insert("numberOfImages".to_string(), json!(req.count.min(5)));
     generation_config.insert("height".to_string(), json!(height));
     generation_config.insert("width".to_string(), json!(width));
-    insert_u64_if_some(&mut generation_config, "seed", req.seed);
+    insert_if_some(&mut generation_config, "seed", req.seed);
     merge_options(&mut generation_config, &req.provider_options);
 
     let body = json!({
@@ -1848,21 +1721,6 @@ fn media_scores() -> NodeScores {
         .build()
 }
 
-fn option_node_scores() -> NodeScores {
-    NodeScores::new()
-        .set_privacy(10)
-        .set_security(10)
-        .set_performance(9)
-        .set_governance(9)
-        .set_reliability(10)
-        .set_cost(10)
-        .build()
-}
-
-fn string_values(values: &[&str]) -> Vec<String> {
-    values.iter().map(|value| (*value).to_string()).collect()
-}
-
 fn add_options_output(node: &mut Node) {
     node.add_output_pin(
         "options",
@@ -1872,23 +1730,6 @@ fn add_options_output(node: &mut Node) {
     )
     .set_schema::<ImageGenerationProviderOptions>()
     .set_options(PinOptions::new().set_enforce_schema(true).build());
-}
-
-fn add_select_pin(
-    node: &mut Node,
-    name: &str,
-    label: &str,
-    description: &str,
-    values: &[&str],
-    default: &str,
-) {
-    node.add_input_pin(name, label, description, VariableType::String)
-        .set_options(
-            PinOptions::new()
-                .set_valid_values(string_values(values))
-                .build(),
-        )
-        .set_default_value(Some(json!(default)));
 }
 
 fn add_output_format_pin(node: &mut Node) {
@@ -1910,16 +1751,6 @@ fn add_seed_pin(node: &mut Node) {
         VariableType::Integer,
     )
     .set_default_value(Some(json!(0)));
-}
-
-fn add_negative_prompt_pin(node: &mut Node) {
-    node.add_input_pin(
-        "negative_prompt",
-        "Negative Prompt",
-        "Text describing what to avoid",
-        VariableType::String,
-    )
-    .set_default_value(Some(json!("")));
 }
 
 fn parse_output_format_option(value: &str) -> ImageOutputFormat {
@@ -1977,21 +1808,6 @@ fn parse_size_option(value: &str) -> ImageSize {
         "1173x640" => ImageSize::Landscape1173x640,
         _ => ImageSize::Auto,
     }
-}
-
-async fn eval_string_pin(context: &mut ExecutionContext, name: &str, default: &str) -> String {
-    context
-        .evaluate_pin(name)
-        .await
-        .unwrap_or_else(|_| default.to_string())
-}
-
-async fn eval_optional_text_pin(context: &mut ExecutionContext, name: &str) -> Option<String> {
-    context
-        .evaluate_pin(name)
-        .await
-        .ok()
-        .and_then(optional_clean)
 }
 
 async fn eval_seed_pin(context: &mut ExecutionContext) -> Option<u64> {

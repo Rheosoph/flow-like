@@ -314,7 +314,7 @@ impl CacheControl {
         let directory = super::private_cache(
             root,
             "read-through",
-            &blake3::hash(scope.as_bytes()).to_hex().to_string(),
+            blake3::hash(scope.as_bytes()).to_hex().as_ref(),
         )?;
         let path = directory.join("objects.sqlite");
         let mut options = std::fs::OpenOptions::new();
@@ -989,10 +989,11 @@ impl CacheControl {
             }
             Err(error) => {
                 self.handle_error(error);
-                if !is_offline(error) && !is_denied(error) {
-                    if let Err(cleanup) = self.complete_write(operation, paths) {
-                        tracing::warn!("Unable to settle a rejected device cache write: {cleanup}");
-                    }
+                if !is_offline(error)
+                    && !is_denied(error)
+                    && let Err(cleanup) = self.complete_write(operation, paths)
+                {
+                    tracing::warn!("Unable to settle a rejected device cache write: {cleanup}");
                 }
                 Ok(())
             }
@@ -1058,10 +1059,10 @@ impl CacheControl {
             // permanent authorization fence below.
             self.cloud_succeeded();
         }
-        if is_denied(error) {
-            if let Err(error) = self.revoke() {
-                tracing::error!("Unable to erase denied device read cache: {error}");
-            }
+        if is_denied(error)
+            && let Err(error) = self.revoke()
+        {
+            tracing::error!("Unable to erase denied device read cache: {error}");
         }
     }
 }
@@ -1801,9 +1802,7 @@ mod tests {
         for _ in 0..MAX_WRITE_MARKERS + 1 {
             control.begin_write(&[&path]).unwrap();
         }
-        let (markers, marker_bytes) = control
-            .transaction(|tx| CacheControl::marker_usage(tx))
-            .unwrap();
+        let (markers, marker_bytes) = control.transaction(CacheControl::marker_usage).unwrap();
         assert!(markers <= MAX_WRITE_MARKERS && marker_bytes <= control.marker_budget());
         assert!(
             control
@@ -1853,9 +1852,7 @@ mod tests {
         assert!(control.immutable_trusted(&path).unwrap());
         assert_eq!(control.read("filled").unwrap().unwrap(), payload);
         assert_eq!(
-            control
-                .transaction(|tx| CacheControl::marker_usage(tx))
-                .unwrap(),
+            control.transaction(CacheControl::marker_usage).unwrap(),
             (0, 0)
         );
     }
@@ -1893,7 +1890,7 @@ mod tests {
         assert_eq!(
             cache
                 .control
-                .transaction(|tx| CacheControl::marker_usage(tx))
+                .transaction(CacheControl::marker_usage)
                 .unwrap(),
             (0, 0)
         );
@@ -2365,7 +2362,7 @@ mod tests {
         assert_eq!(
             cache
                 .control
-                .transaction(|tx| CacheControl::marker_usage(tx))
+                .transaction(CacheControl::marker_usage)
                 .unwrap(),
             (0, 0)
         );

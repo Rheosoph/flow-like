@@ -866,10 +866,12 @@ mod tests {
                 .unwrap();
             let offset = case["offset_floats"].as_u64().unwrap() as usize;
             let expected = vectors
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .skip(offset + dimensions)
                 .take(dimensions)
-                .map(|bytes| f32::from_le_bytes(bytes.try_into().unwrap()))
+                .map(|bytes| f32::from_le_bytes(*bytes))
                 .collect::<Vec<_>>();
             assert!(
                 cosine_distance(&result.embeddings[0], &expected) < 1e-5,

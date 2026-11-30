@@ -39,10 +39,6 @@ mod tls;
 /// API-side: deliver a push the client could not send itself onto the transport the waiter
 /// listens on.
 #[async_trait]
-#[allow(
-    clippy::double_must_use,
-    reason = "async_trait marks the boxed future it already returns as must_use"
-)]
 pub trait ChannelForwarder: Send + Sync {
     fn transport(&self) -> &'static str;
     /// Fails with a [`ChannelForwardError`] when the transport answered for the waiter; any

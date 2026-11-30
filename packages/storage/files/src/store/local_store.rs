@@ -236,7 +236,7 @@ mod tests {
             .try_collect()
             .await
             .unwrap();
-        assert_eq!(listed, [key.clone()]);
+        assert_eq!(listed, std::slice::from_ref(&key));
         assert_eq!(
             store
                 .list_with_delimiter(None)

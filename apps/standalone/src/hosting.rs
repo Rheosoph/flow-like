@@ -545,6 +545,7 @@ impl PreparedHost {
         )
         .await
     }
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn bind_with_listener(
         config: &PlacementConfig,
         events: Vec<PreparedInvocation>,
@@ -838,12 +839,11 @@ async fn dispatch(State(host): State<Arc<HostState>>, request: Request) -> Respo
     let page = page_route.and_then(|(id, _)| host.pages.get(id));
     if request.method() == axum::http::Method::GET
         && page_route.is_some_and(|(_, suffix)| suffix == "bootstrap")
+        && let Some(page) = page
     {
-        if let Some(page) = page {
-            let mut bootstrap = page.bootstrap.clone();
-            host.assets.rewrite(&mut bootstrap, service_fingerprint);
-            return axum::Json(bootstrap).into_response();
-        }
+        let mut bootstrap = page.bootstrap.clone();
+        host.assets.rewrite(&mut bootstrap, service_fingerprint);
+        return axum::Json(bootstrap).into_response();
     }
     let page = page.filter(|_| {
         request.method() == axum::http::Method::POST

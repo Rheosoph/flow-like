@@ -138,8 +138,6 @@ pub struct QuotaRequest {
 #[derive(Clone, Debug, FromQueryResult)]
 struct PeriodRow {
     id: String,
-    #[sea_orm(from_alias = "payerId")]
-    payer_id: String,
     #[sea_orm(from_alias = "periodStart")]
     period_start: i64,
     #[sea_orm(from_alias = "periodEnd")]
@@ -1244,9 +1242,8 @@ async fn settle_for_payer(
             coordinate(txn, "account-quota", &[&payer]).await?;
             if txn.query_one_raw(sql("SELECT id FROM \"QuotaEvent\" WHERE id=$1", vec![event_id.clone().into()])).await?.is_some() { return Ok(()); }
             let op = operation(txn, &operation_id).await?.ok_or_else(|| ApiError::internal("quota operation missing"))?;
-            if let Some(owner) = detail.get("workerOwnerId").and_then(Value::as_str) {
-                if op.owner_id.as_deref() != Some(owner) { return Err(ApiError::forbidden("A reconciled operation rejects stale worker settlement")); }
-            }
+            if let Some(owner) = detail.get("workerOwnerId").and_then(Value::as_str)
+                && op.owner_id.as_deref() != Some(owner) { return Err(ApiError::forbidden("A reconciled operation rejects stale worker settlement")); }
             if op.status == "finalized" && !finalized { return Ok(()); }
             let period = period(txn, &op.period_id).await?;
             let used_before = decode(&op.used)?;
@@ -1345,14 +1342,12 @@ pub async fn release_unstarted_with_db(
                 vec![operation_id.into()],
             ))
             .await?
-        {
-            if matches!(
+            && matches!(
                 row.try_get::<String>("", "kind")?.as_str(),
                 "llm" | "embedding" | "image_generation" | "audio_transcription" | "audio_speech"
-            ) {
-                crate::usage_accounting::release_unstarted_hosted(db, dialect, operation_id)
-                    .await?;
-            }
+            )
+        {
+            crate::usage_accounting::release_unstarted_hosted(db, dialect, operation_id).await?;
         }
     }
     Ok(())

@@ -897,11 +897,10 @@ impl Dispatcher {
             }
             _ => return,
         };
-        if let Some(state) = self.quota_state.get().and_then(std::sync::Weak::upgrade) {
-            if let Err(error) = crate::quota::release_failed_dispatch(&state, run_id, reason).await
-            {
-                tracing::warn!(%run_id,%error,"Unstarted reservation requires scheduled recovery");
-            }
+        if let Some(state) = self.quota_state.get().and_then(std::sync::Weak::upgrade)
+            && let Err(error) = crate::quota::release_failed_dispatch(&state, run_id, reason).await
+        {
+            tracing::warn!(%run_id,%error,"Unstarted reservation requires scheduled recovery");
         }
     }
 
@@ -1705,7 +1704,7 @@ impl Dispatcher {
             .map_err(|e| DispatchError::Lambda(format!("failed to sign Lambda payload: {e}")))?;
         serde_json::to_vec(&flow_like_types::dispatch::DispatchPayloadRef::Remote {
             remote_url: claim_check
-                .sign_url(&remote_url.to_string())
+                .sign_url(remote_url.as_ref())
                 .map_err(|e| DispatchError::Serialization(e.to_string()))?,
         })
         .map_err(|e| DispatchError::Serialization(e.to_string()))
@@ -1950,7 +1949,7 @@ impl Dispatcher {
 
             let reference = flow_like_types::dispatch::DispatchPayloadRef::Remote {
                 remote_url: claim_check
-                    .sign_url(&presigned_url.to_string())
+                    .sign_url(presigned_url.as_ref())
                     .map_err(|e| DispatchError::Serialization(e.to_string()))?,
             };
             crate::storage_queue::send_json(
@@ -2059,7 +2058,7 @@ impl Dispatcher {
 
             let reference = flow_like_types::dispatch::DispatchPayloadRef::Remote {
                 remote_url: claim_check
-                    .sign_url(&presigned_url.to_string())
+                    .sign_url(presigned_url.as_ref())
                     .map_err(|e| DispatchError::Serialization(e.to_string()))?,
             };
             pubsub::send_json(
@@ -2171,7 +2170,7 @@ impl Dispatcher {
 
         let reference = flow_like_types::dispatch::DispatchPayloadRef::Remote {
             remote_url: claim_check
-                .sign_url(&presigned_url.to_string())
+                .sign_url(presigned_url.as_ref())
                 .map_err(|e| DispatchError::Serialization(e.to_string()))?,
         };
         let message_body = serde_json::to_string(&reference)

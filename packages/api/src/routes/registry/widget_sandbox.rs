@@ -45,10 +45,10 @@ use axum::response::{IntoResponse, Response};
 use flow_like::hub::hub_origin;
 use flow_like_wasm_schema::widget_bundle::widget_entry_path;
 use flow_like_wasm_schema::widget_frame::{
-    BASELINE_GRANT_SEGMENT, WIDGET_ASSET_CSP, decode_runtime_component, inject_document_csp_meta,
-    is_bundle_source, is_frame_widget_id, is_valid_package_id, is_web_grant_token,
-    split_grant_segment, widget_child_document_urls, widget_document_csp, widget_frame_csp,
-    widget_frame_document, widget_frame_meta_csp,
+    BASELINE_GRANT_SEGMENT, FrameSandbox, WIDGET_ASSET_CSP, decode_runtime_component,
+    inject_document_csp_meta, is_bundle_source, is_frame_widget_id, is_valid_package_id,
+    is_web_grant_token, split_grant_segment, widget_child_document_urls, widget_document_csp,
+    widget_frame_csp, widget_frame_document, widget_frame_meta_csp,
 };
 use flow_like_wasm_schema::widget_policy::{
     EngineGate, MAX_WIDGET_DOCUMENT_CSP_BYTES, WidgetPolicy, WidgetPolicyDescriptor,
@@ -293,25 +293,23 @@ pub fn non_iframe_refusal() -> Response {
 
 /// Wrapper framing `{child_prefix}widgets/{widget_id}/index.{segment}.html`,
 /// with `frame-src` pinned to that exact document, runtime component
-/// included, under every sandbox source.
+/// included, under every sandbox source. `sandbox` comes from the granted
+/// policy (a bare `bool` is the downloads flag).
 pub fn frame_response(
     child_prefix: &str,
     sandbox_sources: &[String],
     widget_id: &str,
     segment: &str,
-    allow_downloads: bool,
+    sandbox: impl Into<FrameSandbox>,
 ) -> Result<Response, ApiError> {
+    let sandbox = sandbox.into();
     let (grant, runtime) = split_grant_segment(segment)
         .ok_or_else(|| ApiError::not_found("Widget frame not found"))?;
-    let body = widget_frame_document(child_prefix, widget_id, grant, runtime, allow_downloads)
+    let body = widget_frame_document(child_prefix, widget_id, grant, runtime, sandbox)
         .ok_or_else(|| ApiError::not_found("Widget frame not found"))?;
     let child_urls = widget_child_document_urls(sandbox_sources, widget_id, grant, runtime);
     let body = inject_document_csp_meta(body.as_bytes(), &widget_frame_meta_csp(&child_urls));
-    Ok((
-        html_headers(widget_frame_csp(&child_urls, allow_downloads)),
-        body,
-    )
-        .into_response())
+    Ok((html_headers(widget_frame_csp(&child_urls, sandbox)), body).into_response())
 }
 
 /// Baseline wrapper for the legacy `widget-asset/{version}/frame/{widget_id}`
@@ -509,15 +507,15 @@ fn verified_claims(
     }
 }
 
-/// Whether the wrapper frames the granted document, and its `downloads`
-/// flag from the declared policy. `None` frames the baseline document.
+/// Whether the wrapper frames the granted document, and its sandbox features
+/// (downloads, links) from the declared policy. `None` frames the baseline document.
 async fn resolve_frame_grant(
     state: &AppState,
     context: &WidgetRequestContext,
     authorized: &AuthorizedWidgetVersion,
     target: WidgetTarget<'_>,
     segment: &str,
-) -> Result<Option<bool>, ApiError> {
+) -> Result<Option<FrameSandbox>, ApiError> {
     let Some((token, runtime)) = split_grant_segment(segment) else {
         return Ok(None);
     };
@@ -525,7 +523,8 @@ async fn resolve_frame_grant(
         return Ok(None);
     };
     let declared = load_widget_policy_descriptor(state, context, target, claims.preview).await?;
-    Ok(declared_grant_matches(&claims, &declared, runtime).then_some(declared.policy.downloads))
+    Ok(declared_grant_matches(&claims, &declared, runtime)
+        .then_some(FrameSandbox::of(&declared.policy)))
 }
 
 /// Re-derives the runtime component of a version 2 document URL. Any failure
@@ -690,9 +689,7 @@ pub async fn get_widget_sandbox(
                 widget_id,
             };
             match resolve_frame_grant(&state, &context, &authorized, target, grant).await? {
-                Some(downloads) => {
-                    frame_response("../../", frame_sources, widget_id, grant, downloads)
-                }
+                Some(sandbox) => frame_response("../../", frame_sources, widget_id, grant, sandbox),
                 None => frame_response(
                     "../../",
                     frame_sources,

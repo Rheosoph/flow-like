@@ -912,8 +912,10 @@ mod tests {
         reader.finish().unwrap();
         let input = std::fs::read(input)
             .unwrap()
-            .chunks_exact(4)
-            .map(|bytes| f32::from_le_bytes(bytes.try_into().unwrap()))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|bytes| f32::from_le_bytes(*bytes))
             .collect::<Vec<_>>();
         let features = model.features(Tensor::from_data(
             BurnData::new(input, [1, 3, 224, 224]),

@@ -7,6 +7,7 @@ import {
 	ChevronRightIcon,
 	CpuIcon,
 	DownloadIcon,
+	ExternalLinkIcon,
 	type LucideIcon,
 	MicIcon,
 	ShieldAlertIcon,
@@ -70,6 +71,7 @@ import { useMicroWidgetInertWindow } from "./use-micro-widget-inert-window";
 const CAPABILITY_ICONS: Readonly<Record<MicroWidgetCapability, LucideIcon>> = {
 	microphone: MicIcon,
 	downloads: DownloadIcon,
+	links: ExternalLinkIcon,
 	uploads: UploadIcon,
 	media: Volume2Icon,
 	workers: CpuIcon,

@@ -11,15 +11,14 @@ pub(super) fn validate(
     outgoing: &Outgoing,
 ) -> Result<()> {
     let body = &outgoing.envelope["body"];
-    if outgoing.kind == InboxEntryKind::Edit {
-        if let Some(target) = body_target(&outgoing.envelope)
-            && let Some(entry) = entry_by_message_id(db, target)?
-            && flow_like_types::bot_user_context::is_ephemeral_body(&entry.envelope["body"])
-        {
-            return Err(Error::invalid(
-                "Context requests and answers cannot be edited",
-            ));
-        }
+    if outgoing.kind == InboxEntryKind::Edit
+        && let Some(target) = body_target(&outgoing.envelope)
+        && let Some(entry) = entry_by_message_id(db, target)?
+        && flow_like_types::bot_user_context::is_ephemeral_body(&entry.envelope["body"])
+    {
+        return Err(Error::invalid(
+            "Context requests and answers cannot be edited",
+        ));
     }
     let Some(message) = parse_context_message(outgoing.kind, body).map_err(Error::invalid)? else {
         return Ok(());

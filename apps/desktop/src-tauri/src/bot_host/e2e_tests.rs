@@ -56,6 +56,8 @@ impl InboxKeyVault for MemVault {
     }
 }
 
+type RecordedDelete = (String, Vec<(&'static str, String)>);
+
 #[derive(Default)]
 struct Hub {
     turns: Mutex<Vec<BotTurn>>,
@@ -67,7 +69,7 @@ struct Hub {
     reads: Mutex<Vec<String>>,
     writes: Mutex<Vec<String>>,
     puts: Mutex<Vec<Value>>,
-    deletes: Mutex<Vec<(String, Vec<(&'static str, String)>)>>,
+    deletes: Mutex<Vec<RecordedDelete>>,
     plain_parks: Mutex<Vec<ApprovalRequest>>,
     sealed_parks: Mutex<Vec<SealedApprovalCard>>,
 }

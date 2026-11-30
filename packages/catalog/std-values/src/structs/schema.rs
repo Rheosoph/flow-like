@@ -413,14 +413,14 @@ fn check(
     }
 
     let declared = declared_types(fields);
-    let expects_object = declared.iter().any(|name| *name == "object")
-        || (declared.is_empty() && fields.contains_key("properties"));
+    let expects_object =
+        declared.contains(&"object") || (declared.is_empty() && fields.contains_key("properties"));
 
     // A struct pin's schema describes ONE element — a `Struct[]` pin carries the element schema
     // and says `Array` in its value type — so a value that arrives as a list of them is checked
     // element by element against that same schema.
     if expects_object
-        && !declared.iter().any(|name| *name == "array")
+        && !declared.contains(&"array")
         && let Some(elements) = value.as_array()
     {
         for (index, element) in elements.iter().enumerate() {

@@ -3644,8 +3644,7 @@ mod tests {
                 b"payload"
             );
             let error = open_import_zip(Cursor::new(inconsistent))
-                .err()
-                .expect("every local filename must match its central-directory entry");
+                .expect_err("every local filename must match its central-directory entry");
             assert!(error.to_string().contains("filename mismatch"), "{error}");
         }
     }
@@ -4213,8 +4212,7 @@ mod tests {
         for phase in expected {
             let last = log
                 .iter()
-                .filter(|p| p.phase == *phase)
-                .next_back()
+                .rfind(|p| p.phase == *phase)
                 .unwrap_or_else(|| panic!("missing phase {phase:?}"));
             assert_eq!(
                 last.done_bytes, last.total_bytes,
@@ -4264,18 +4262,10 @@ mod tests {
             .expect("export");
         let export_log = log.lock().unwrap().clone();
         assert_progress_shape(&export_log, &[Listing, Packing, Writing, Finalizing]);
-        let packing = export_log
-            .iter()
-            .filter(|p| p.phase == Packing)
-            .next_back()
-            .unwrap();
+        let packing = export_log.iter().rfind(|p| p.phase == Packing).unwrap();
         assert_eq!(packing.total_files, fixture.len() as u64 + 3);
         assert!(packing.total_bytes > 6 * 1024 * 1024);
-        let writing = export_log
-            .iter()
-            .filter(|p| p.phase == Writing)
-            .next_back()
-            .unwrap();
+        let writing = export_log.iter().rfind(|p| p.phase == Writing).unwrap();
         assert!(writing.total_bytes > 0 && writing.total_bytes < report.bytes_written);
 
         let (observer, log) = collecting_observer();
@@ -4295,11 +4285,7 @@ mod tests {
         let import_log = log.lock().unwrap().clone();
         assert_progress_shape(&import_log, &[Reading, Planning, Restoring, Finalizing]);
         assert!(!import_log.iter().any(|p| p.phase == Cleaning));
-        let restoring = import_log
-            .iter()
-            .filter(|p| p.phase == Restoring)
-            .next_back()
-            .unwrap();
+        let restoring = import_log.iter().rfind(|p| p.phase == Restoring).unwrap();
         assert_eq!(restoring.total_files, report.file_count);
         assert_eq!(restoring.total_bytes, packing.total_bytes);
     }
@@ -4318,8 +4304,7 @@ mod tests {
                 cancelled_observer(),
             )
             .await
-            .err()
-            .expect("cancelled export must fail");
+            .expect_err("cancelled export must fail");
         assert_eq!(error.to_string(), ARCHIVE_CANCELLED);
         assert!(!target.with_extension("flow-app").exists());
         assert!(std::fs::read_dir(tempdir.path()).unwrap().next().is_none());
@@ -4354,8 +4339,7 @@ mod tests {
                 cancelled_observer(),
             )
             .await
-            .err()
-            .expect("cancelled export must fail");
+            .expect_err("cancelled export must fail");
         assert_eq!(error.to_string(), ARCHIVE_CANCELLED);
         assert_eq!(std::fs::read(&target).unwrap(), b"previous archive");
     }
@@ -4370,8 +4354,7 @@ mod tests {
         let error = app
             .export_archive_with(ExportOptions::default(), target.clone(), observer)
             .await
-            .err()
-            .expect("cancelled export must fail");
+            .expect_err("cancelled export must fail");
         assert_eq!(error.to_string(), ARCHIVE_CANCELLED);
         assert!(
             log.lock()
@@ -4403,8 +4386,7 @@ mod tests {
 
         let error = assemble_archive(target.clone(), header, sources, None, 1, reporter)
             .await
-            .err()
-            .expect("short source must fail");
+            .expect_err("short source must fail");
         assert!(!is_cancelled_error(&error), "{error}");
         assert!(
             error.to_string().contains("Segment 0 copy failed"),
@@ -4557,8 +4539,7 @@ mod tests {
         let error = app
             .export_archive_with(ExportOptions::default(), target.clone(), observer)
             .await
-            .err()
-            .expect("cancelled export must fail");
+            .expect_err("cancelled export must fail");
         assert_eq!(error.to_string(), ARCHIVE_CANCELLED);
         assert_no_done(&log);
         assert_eq!(std::fs::read(&target).unwrap(), b"previous archive");
@@ -4606,8 +4587,7 @@ mod tests {
             &second_call(),
             &mut copied,
         )
-        .err()
-        .expect("copy aborts");
+        .expect_err("copy aborts");
         assert_eq!(error.to_string(), ARCHIVE_CANCELLED);
         assert_eq!(copied.len(), chunk as usize);
         assert!(is_cancelled_error(&anyhow!(
@@ -4623,8 +4603,7 @@ mod tests {
             &second_call(),
             &mut Vec::new(),
         )
-        .err()
-        .expect("encrypt aborts");
+        .expect_err("encrypt aborts");
         assert_eq!(error.to_string(), ARCHIVE_CANCELLED);
 
         let error = decrypt_segment(
@@ -4636,8 +4615,7 @@ mod tests {
             &second_call(),
             &mut Vec::new(),
         )
-        .err()
-        .expect("decrypt aborts");
+        .expect_err("decrypt aborts");
         assert_eq!(error.to_string(), ARCHIVE_CANCELLED);
         assert!(is_cancelled_error(&anyhow!(
             "Shard writer 1 failed: {error}"
@@ -4766,8 +4744,7 @@ mod tests {
             .lock()
             .unwrap()
             .iter()
-            .filter(|p| p.phase == ArchivePhase::Cleaning)
-            .next_back()
+            .rfind(|p| p.phase == ArchivePhase::Cleaning)
             .cloned()
             .expect("cleaning phase reported");
         assert_eq!((cleaning.done_files, cleaning.total_files), (2, 2));
@@ -4840,8 +4817,7 @@ mod tests {
 
         let wrong = App::inspect_archive(state.clone(), encrypted, Some("nope".into()))
             .await
-            .err()
-            .expect("wrong password");
+            .expect_err("wrong password");
         assert_eq!(wrong.to_string(), BINDING_TAG_ERROR);
 
         let v1 = App::inspect_archive(state.clone(), v1_plain, None)

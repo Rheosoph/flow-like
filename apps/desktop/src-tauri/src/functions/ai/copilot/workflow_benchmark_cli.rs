@@ -296,7 +296,7 @@ async fn run_cases(
         let progress_case = case_id.clone();
         let channel = Channel::<String>::new(move |_body: InvokeResponseBody| {
             let count = events.fetch_add(1, Ordering::Relaxed) + 1;
-            if count % 100 == 0 {
+            if count.is_multiple_of(100) {
                 eprintln!("workflow-benchmark: {progress_case}, {count} stream events");
             }
             Ok(())

@@ -1079,8 +1079,8 @@ mod tests {
         let node = placed(&catalog, None);
         let id = node.id.clone();
         let mut board = board_with(vec![node]);
-        let before =
-            BoardSyncSnapshot::from_board(&board, &[catalog.clone()]).expect("initial snapshot");
+        let before = BoardSyncSnapshot::from_board(&board, std::slice::from_ref(&catalog))
+            .expect("initial snapshot");
 
         board.nodes.get_mut(&id).unwrap().auto_reroute = Some(true);
         let after = BoardSyncSnapshot::from_board_incremental(&board, &[catalog], Some(&before))

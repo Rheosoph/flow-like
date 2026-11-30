@@ -90,33 +90,6 @@ pub(crate) async fn org_teams<C: ConnectionTrait>(
     Ok(teams)
 }
 
-/// Whether `a` and `b` are active in the same team, that team has direct asks on, and both bots'
-/// owners agreed to them.
-pub(crate) async fn direct_between<C: ConnectionTrait>(
-    db: &C,
-    a: &str,
-    b: &str,
-) -> Result<bool, DbErr> {
-    let rows = bot_team_bot::Entity::find()
-        .filter(bot_team_bot::Column::BotId.is_in([a.to_string(), b.to_string()]))
-        .filter(bot_team_bot::Column::Status.eq(active()))
-        .all(db)
-        .await?;
-    let (Some(first), Some(second)) = (
-        rows.iter().find(|row| row.bot_id == a),
-        rows.iter().find(|row| row.bot_id == b),
-    ) else {
-        return Ok(false);
-    };
-    if first.team_id != second.team_id || !first.direct_agreed || !second.direct_agreed {
-        return Ok(false);
-    }
-    Ok(bot_team::Entity::find_by_id(&first.team_id)
-        .one(db)
-        .await?
-        .is_some_and(|team| team.direct_asks))
-}
-
 /// Whether `a` and `b` are active in teams of the same org.
 pub(crate) async fn same_org<C: ConnectionTrait>(db: &C, a: &str, b: &str) -> Result<bool, DbErr> {
     let (Some(first), Some(second)) = (active_team_of(db, a).await?, active_team_of(db, b).await?)
@@ -560,13 +533,13 @@ pub(crate) async fn team_brief_on<C: ConnectionTrait>(
     let lead = if is_lead {
         None
     } else {
-        team.lead_bot_id.as_deref().and_then(|lead| brief_bot(lead))
+        team.lead_bot_id.as_deref().and_then(brief_bot)
     };
     let reports_to = if is_lead {
         parent
             .and_then(|parent| parent.lead_bot_id.as_deref())
             .filter(|lead| *lead != bot_id)
-            .and_then(|lead| brief_bot(lead))
+            .and_then(brief_bot)
     } else {
         None
     };
@@ -575,7 +548,7 @@ pub(crate) async fn team_brief_on<C: ConnectionTrait>(
             .iter()
             .filter(|candidate| candidate.parent_id.as_deref() == Some(team.id.as_str()))
             .filter_map(|candidate| candidate.lead_bot_id.as_deref())
-            .filter_map(|lead| brief_bot(lead))
+            .filter_map(brief_bot)
             .collect()
     } else {
         Vec::new()

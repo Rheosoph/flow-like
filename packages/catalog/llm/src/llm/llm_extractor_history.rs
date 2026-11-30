@@ -285,11 +285,11 @@ pub(crate) struct ExtractionFailure {
 
 #[cfg(feature = "execute")]
 impl ExtractionFailure {
-    fn before_reply(error: impl Into<flow_like_types::Error>) -> Self {
-        Self {
+    fn before_reply(error: impl Into<flow_like_types::Error>) -> Box<Self> {
+        Box::new(Self {
             error: error.into(),
             usage: None,
-        }
+        })
     }
 }
 
@@ -329,7 +329,7 @@ pub(crate) async fn extract_structured_history_with_usage(
     history: History,
     schema_str: String,
     hint: String,
-) -> Result<(Value, LLMUsageStats), ExtractionFailure> {
+) -> Result<(Value, LLMUsageStats), Box<ExtractionFailure>> {
     let prepared_schema = prepare_schema(&schema_str).map_err(ExtractionFailure::before_reply)?;
 
     context.log_message(
@@ -399,19 +399,19 @@ pub(crate) async fn extract_structured_history_with_usage(
     }
 
     let Some(args) = last_args else {
-        return Err(ExtractionFailure {
+        return Err(Box::new(ExtractionFailure {
             error: anyhow!(
                 "Model did not return a 'submit' tool call. Ensure the model supports function calling."
             ),
             usage: Some(stats),
-        });
+        }));
     };
 
     match validate_extracted_value(&prepared_schema, args) {
         Ok(extracted) => Ok((extracted, stats)),
-        Err(error) => Err(ExtractionFailure {
+        Err(error) => Err(Box::new(ExtractionFailure {
             error,
             usage: Some(stats),
-        }),
+        })),
     }
 }

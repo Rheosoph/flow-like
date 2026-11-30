@@ -208,6 +208,10 @@ impl InputEvent {
     }
 }
 
+#[allow(
+    clippy::large_enum_variant,
+    reason = "Input is the hot variant; boxing it adds an allocation per captured event"
+)]
 pub(super) enum CaptureMessage {
     Input(InputEvent),
     Flush(flow_like_types::tokio::sync::oneshot::Sender<()>),

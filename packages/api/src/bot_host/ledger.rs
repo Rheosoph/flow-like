@@ -138,6 +138,9 @@ pub(crate) struct Chain {
     pub discussion_hops: Option<u32>,
 }
 
+/// `(origin_id, requester_id, hops, discussion_hops)` of a bot turn.
+type TurnChainRow = (Option<String>, Option<String>, i32, Option<i32>);
+
 /// The chain behind a message `sender` wrote as a turn's reply, where `reply_to` names that
 /// turn's trigger: the turn's origin and discussion budget. A turn queued before origins were
 /// recorded gives its requester when a person woke it. Empty when no such turn exists.
@@ -149,18 +152,17 @@ pub(crate) async fn chain_of<C: ConnectionTrait>(
     let Some(trigger) = reply_to else {
         return Ok(Chain::default());
     };
-    let turn: Option<(Option<String>, Option<String>, i32, Option<i32>)> =
-        bot_turn::Entity::find_by_id(turn_id(sender, trigger))
-            .select_only()
-            .columns([
-                bot_turn::Column::OriginId,
-                bot_turn::Column::RequesterId,
-                bot_turn::Column::Hops,
-                bot_turn::Column::DiscussionHops,
-            ])
-            .into_tuple()
-            .one(db)
-            .await?;
+    let turn: Option<TurnChainRow> = bot_turn::Entity::find_by_id(turn_id(sender, trigger))
+        .select_only()
+        .columns([
+            bot_turn::Column::OriginId,
+            bot_turn::Column::RequesterId,
+            bot_turn::Column::Hops,
+            bot_turn::Column::DiscussionHops,
+        ])
+        .into_tuple()
+        .one(db)
+        .await?;
     Ok(
         turn.map_or_else(Chain::default, |(origin, requester, hops, discussion)| {
             Chain {
@@ -493,6 +495,7 @@ pub(crate) async fn queued_heads<C: ConnectionTrait>(
 
 /// [`queued_heads`] for one device: only turns of the owner's live bots bound to `device_id`,
 /// filtered in SQL so another device's turns never fill the scan.
+#[cfg(test)]
 pub(crate) async fn queued_device_heads<C: ConnectionTrait>(
     db: &C,
     owner_id: &str,
@@ -1335,16 +1338,6 @@ pub(crate) async fn release_for_retry_in<C: ConnectionTrait>(
     } else {
         RetryRelease::Lost
     })
-}
-
-/// Fails a turn nobody holds, whatever host it was claimed by.
-async fn fail_in<C: ConnectionTrait>(
-    db: &C,
-    turn_id: &str,
-    error_code: &str,
-    now: DateTime<FixedOffset>,
-) -> Result<(), DbErr> {
-    end_unfinished_in(db, turn_id, STORED_FAILED, error_code, now).await
 }
 
 /// Cancels a turn that is queued, running or waiting for an approval: its bot is gone, or its owner stopped it.

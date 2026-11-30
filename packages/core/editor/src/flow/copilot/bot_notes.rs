@@ -148,7 +148,7 @@ fn render_section(
     now_ms: i64,
 ) -> (String, DataSensitivity) {
     let mut open: Vec<&BotNote> = notes.iter().filter(|note| note.is_open()).collect();
-    open.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+    open.sort_by_key(|note| std::cmp::Reverse(note.updated_at));
     let mut shown = Vec::new();
     let mut listed = Vec::new();
     let mut budget = MAX_FULL_CHARS;

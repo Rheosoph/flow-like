@@ -1858,23 +1858,6 @@ impl NodeLogic for ComputerCursorPositionNode {
     }
 }
 
-#[cfg(test)]
-mod drag_tests {
-    use super::drag_path;
-
-    #[test]
-    fn drag_path_is_monotonic_and_ends_on_target() {
-        let path = drag_path((10, 20), (110, -80), 8);
-        assert_eq!(path.len(), 8);
-        assert_eq!(*path.last().unwrap(), (110, -80));
-        assert!(
-            path.windows(2)
-                .all(|pair| pair[1].0 >= pair[0].0 && pair[1].1 <= pair[0].1)
-        );
-        assert_eq!(drag_path((5, 5), (5, 5), 0), vec![(5, 5)]);
-    }
-}
-
 #[cfg(feature = "execute")]
 pub(crate) fn parse_button(value: &str) -> flow_like_types::Result<enigo::Button> {
     match value.to_lowercase().as_str() {
@@ -1907,5 +1890,22 @@ pub(crate) fn interruptible_sleep(
             return Ok(());
         }
         std::thread::sleep(remaining.min(std::time::Duration::from_millis(10)));
+    }
+}
+
+#[cfg(test)]
+mod drag_tests {
+    use super::drag_path;
+
+    #[test]
+    fn drag_path_is_monotonic_and_ends_on_target() {
+        let path = drag_path((10, 20), (110, -80), 8);
+        assert_eq!(path.len(), 8);
+        assert_eq!(*path.last().unwrap(), (110, -80));
+        assert!(
+            path.windows(2)
+                .all(|pair| pair[1].0 >= pair[0].0 && pair[1].1 <= pair[0].1)
+        );
+        assert_eq!(drag_path((5, 5), (5, 5), 0), vec![(5, 5)]);
     }
 }

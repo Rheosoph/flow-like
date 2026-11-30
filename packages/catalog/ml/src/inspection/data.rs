@@ -1,3 +1,11 @@
+#![cfg_attr(
+    not(feature = "execute"),
+    allow(
+        dead_code,
+        reason = "operation handlers only run with the execute feature"
+    )
+)]
+
 use super::operation;
 use flow_like_ml_core::{
     Annotation, DatasetSnapshot, InspectionSpec, LabelProvenance, Outcome, Sample, TensorData,

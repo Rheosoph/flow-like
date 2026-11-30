@@ -363,10 +363,10 @@ pub async fn focus_window(
         if cancellation.as_ref().is_some_and(|t| t.is_cancelled()) {
             return Err(anyhow!("Automation cancelled"));
         }
-        if let Some(window) = select_window_async(id, "", "", true).await? {
-            if window.is_focused().unwrap_or(false) {
-                return Ok(window_info(&window));
-            }
+        if let Some(window) = select_window_async(id, "", "", true).await?
+            && window.is_focused().unwrap_or(false)
+        {
+            return Ok(window_info(&window));
         }
         if std::time::Instant::now() >= deadline {
             return Err(anyhow!("The operating system did not focus window {}", id));

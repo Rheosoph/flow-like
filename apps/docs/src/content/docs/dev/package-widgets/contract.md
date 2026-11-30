@@ -139,8 +139,11 @@ keep transport values finite and serializable.
 ## Capabilities and contract versions
 
 The `capabilities` object opts into `workers`, `wasm`, `media`, `microphone`,
-`downloads`, and `uploads`. `uploads` lets the widget hand files to the host
-with `bridge.uploadFile()`. These declarations affect the host sandbox and
+`downloads`, `links`, and `uploads`. `uploads` lets the widget hand files to the host
+with `bridge.uploadFile()`. `links` lets external links open in a new browser
+tab (`<a href="https://…" target="_blank" rel="noopener noreferrer">` or
+`window.open` on a click); `$capabilities.links` tells the widget whether it was
+granted. These declarations affect the host sandbox and
 user consent. They do not grant network destinations. Declare those in `csp`
 purpose groups as described in [Network access](/dev/package-widgets/network/).
 

@@ -107,6 +107,13 @@ export function describeMicroWidgetSandbox(
 	if (has("downloads")) {
 		sandbox.push({ token: "allow-downloads", grantedBy: "downloads" });
 	}
+	// Opened links are ordinary tabs, not sandboxed copies of this frame.
+	if (has("links")) {
+		sandbox.push(
+			{ token: "allow-popups", grantedBy: "links" },
+			{ token: "allow-popups-to-escape-sandbox", grantedBy: "links" },
+		);
+	}
 
 	const csp: MicroWidgetCspDirective[] = [
 		{ directive: "default-src", sources: ["'none'"] },
@@ -140,6 +147,15 @@ export function describeMicroWidgetSandbox(
 	];
 
 	return { sandbox, csp };
+}
+
+/** The `sandbox` attribute of the frame that hosts a widget under `policy` (the document's sandbox tokens). */
+export function microWidgetFrameSandbox(
+	policy: WidgetPolicy | null | undefined,
+): string {
+	return describeMicroWidgetSandbox(policy)
+		.sandbox.map(({ token }) => token)
+		.join(" ");
 }
 
 /** Render the described policy the way the backend serializes it for these bundle sources. */

@@ -5,20 +5,17 @@
 //! transaction so the retry starts with a fresh snapshot. No external work belongs
 //! inside the transaction.
 
+pub use flow_like_db::coordination::*;
 use sea_orm::{DatabaseTransaction, DbErr};
 
 /// Domain and length prefixes keep distinct resources in separate namespaces.
 /// A hash collision only serializes unrelated operations; it cannot weaken exclusion.
-pub(crate) fn transaction_lock_id(domain: &str, parts: &[&str]) -> i64 {
-    flow_like_db::coordination::transaction_lock_id(domain, parts)
-}
-
 pub(crate) async fn coordinate(
     txn: &DatabaseTransaction,
     domain: &str,
     parts: &[&str],
 ) -> Result<(), DbErr> {
-    super::lease::touch_lock_row(txn, transaction_lock_id(domain, parts)).await
+    touch_lock_row(txn, transaction_lock_id(domain, parts)).await
 }
 
 #[cfg(test)]

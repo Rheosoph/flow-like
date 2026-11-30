@@ -1,4 +1,6 @@
 #[cfg(feature = "execute")]
+use super::xml::{max_id, xml_escape};
+#[cfg(feature = "execute")]
 use crate::document::openxml::{read_zip, write_zip};
 
 use flow_like::flow::{
@@ -221,27 +223,4 @@ fn build_cell(text: &str, bg_color: &str, text_color: &str, bold: bool) -> Strin
         bg = bg_color,
         text = text,
     )
-}
-
-#[cfg(feature = "execute")]
-fn xml_escape(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&apos;")
-}
-
-#[cfg(feature = "execute")]
-fn max_id(xml: &str) -> u32 {
-    let mut max = 0u32;
-    for cap in xml.match_indices("id=\"") {
-        let rest = &xml[cap.0 + 4..];
-        if let Some(end) = rest.find('"')
-            && let Ok(n) = rest[..end].parse::<u32>()
-        {
-            max = max.max(n);
-        }
-    }
-    max
 }

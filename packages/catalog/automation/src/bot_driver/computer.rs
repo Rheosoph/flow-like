@@ -728,7 +728,7 @@ impl BotComputer {
             Err(error) => {
                 let failed: flow_like_types::Result<()> = Err(error);
                 self.finish_action(&failed);
-                return Err(failed.unwrap_err());
+                return failed.map(|()| String::new());
             }
         };
         let enigo_button = match button {
@@ -922,11 +922,11 @@ mod tests {
         let captured = CapturedDesktop::new(
             original.clone(),
             CapturedSurface::Display(original.clone()),
-            Some(&[window.clone()]),
+            Some(std::slice::from_ref(&window)),
         );
         assert!(
             captured
-                .validate(Some(&original), Some(&[window.clone()]))
+                .validate(Some(&original), Some(std::slice::from_ref(&window)))
                 .is_ok()
         );
         let mut moved = window.clone();
@@ -950,9 +950,13 @@ mod tests {
         let captured = CapturedDesktop::new(
             frame(),
             CapturedSurface::Window(WindowState::from(&window)),
-            Some(&[window.clone()]),
+            Some(std::slice::from_ref(&window)),
         );
-        assert!(captured.validate(None, Some(&[window.clone()])).is_ok());
+        assert!(
+            captured
+                .validate(None, Some(std::slice::from_ref(&window)))
+                .is_ok()
+        );
         let mut resized = window.clone();
         resized.width += 1;
         assert!(captured.validate(None, Some(&[resized])).is_err());

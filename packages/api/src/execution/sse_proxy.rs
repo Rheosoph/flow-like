@@ -508,7 +508,7 @@ fn create_sse_stream(
 
                     let event = Event::default()
                         .event(&sse_event.event)
-                        .data(data.to_owned());
+                        .data(data);
 
                     yield Ok(event);
                 }

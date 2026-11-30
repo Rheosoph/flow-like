@@ -228,8 +228,10 @@ pub trait SessionCache: Send + Sync {
 /// A [`SessionCache`] in memory: what a host keeps per bot and conversation.
 #[derive(Default)]
 pub struct MemorySessions {
-    entries: Mutex<HashMap<String, (Arc<dyn Any + Send + Sync>, Instant)>>,
+    entries: Mutex<HashMap<String, SessionEntry>>,
 }
+
+type SessionEntry = (Arc<dyn Any + Send + Sync>, Instant);
 
 impl SessionCache for MemorySessions {
     fn get(&self, name: &str) -> Option<Arc<dyn Any + Send + Sync>> {

@@ -465,7 +465,7 @@ async fn tunnel_http_mode_authenticates_hosting_and_named_https_listeners() -> R
     let mut store = StateStore::open(&root.join("management.sqlite"))?;
     let certificate_id = uuid::Uuid::new_v4().to_string();
     crate::certificates::put(
-        &mut store,
+        &store,
         root,
         &certificate_id,
         "hosting",

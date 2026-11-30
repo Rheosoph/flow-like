@@ -414,7 +414,7 @@ mod tests {
         assert!(needs_eviction(MAX_OPEN_REQUESTS_PER_SUB));
         assert!(!inbound_is_full(MAX_PENDING_INBOUND_PER_CHANNEL - 1));
         assert!(inbound_is_full(MAX_PENDING_INBOUND_PER_CHANNEL));
-        assert!(MAX_INBOUND_PER_DRAIN >= MAX_PENDING_INBOUND_PER_CHANNEL);
+        const { assert!(MAX_INBOUND_PER_DRAIN >= MAX_PENDING_INBOUND_PER_CHANNEL) };
         assert_eq!(cancel_row_id("run-1"), "cancel:run-1");
     }
 

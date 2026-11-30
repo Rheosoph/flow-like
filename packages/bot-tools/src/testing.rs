@@ -948,18 +948,10 @@ impl DataBackend for FakeDataBackend {
 }
 
 /// Answers every run with `reply` (or a small successful default) and records the requests.
+#[derive(Default)]
 pub struct FakeSandbox {
     pub requests: Mutex<Vec<RunRequest>>,
     pub reply: Mutex<Option<RunResponse>>,
-}
-
-impl Default for FakeSandbox {
-    fn default() -> Self {
-        Self {
-            requests: Mutex::default(),
-            reply: Mutex::default(),
-        }
-    }
 }
 
 impl FakeSandbox {

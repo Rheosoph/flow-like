@@ -108,12 +108,7 @@ pub fn decode_proof(bytes: &[u8]) -> Option<Vec<Hash>> {
     if !bytes.len().is_multiple_of(32) {
         return None;
     }
-    Some(
-        bytes
-            .chunks_exact(32)
-            .map(|chunk| <[u8; 32]>::try_from(chunk).expect("32-byte chunk"))
-            .collect(),
-    )
+    Some(bytes.as_chunks::<32>().0.to_vec())
 }
 
 #[cfg(test)]

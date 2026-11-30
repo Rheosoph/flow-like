@@ -184,7 +184,7 @@ impl Config {
             Error::Invalid("TinyTimeMixer adaptive patch dimensions overflow".into())
         })?;
         let factor = if width / factor <= 4 { 1 } else { factor };
-        if width % factor != 0 {
+        if !width.is_multiple_of(factor) {
             return Err(Error::Invalid(
                 "TinyTimeMixer hidden dimension must be divisible by each adaptive patch factor"
                     .into(),

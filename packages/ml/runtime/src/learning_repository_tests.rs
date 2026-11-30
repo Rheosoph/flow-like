@@ -1327,7 +1327,7 @@ fn canary_review_comparison_accepts_typed_numeric_serialization() {
     }
     assert!(
         !review_annotation_matches(
-            Some(&json!({"kind":"scalar","value":0.10000000000000001})),
+            Some(&json!({"kind":"scalar","value":0.1})),
             &json!({"kind":"scalar","value":0.10000000000000002}),
         )
         .unwrap()

@@ -109,7 +109,7 @@ impl StableDiffusionVideoOptions {
         }
         if self.video_frames == 0
             || self.video_frames > i32::MAX as u32
-            || (self.video_frames - 1) % 4 != 0
+            || !(self.video_frames - 1).is_multiple_of(4)
         {
             bail!(
                 "stable-diffusion.cpp video_frames must be a positive 4n + 1 frame count, such as 33 or 81, within the 32-bit integer range"

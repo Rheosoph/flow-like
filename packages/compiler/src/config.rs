@@ -127,8 +127,10 @@ fn default_storage_timeout_secs() -> u64 {
 fn default_max_wasm_bytes() -> u64 {
     256 * 1024 * 1024
 }
+/// Engine-sized packages compile to about three times their wasm code with fuel metering on
+/// (a 224 MiB CAD package: 692 MiB for aarch64), so the default is the hard cap.
 fn default_max_artifact_bytes() -> u64 {
-    512 * 1024 * 1024
+    HARD_MAX_ARTIFACT_BYTES
 }
 
 impl Default for CompilerConfig {

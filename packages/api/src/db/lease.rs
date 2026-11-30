@@ -318,10 +318,6 @@ impl MutationLease {
         Ok(())
     }
 
-    pub(crate) fn owner(&self) -> &str {
-        &self.shared.owner
-    }
-
     /// `Err` once the heartbeat has proven the rows are no longer ours. Call immediately before
     /// each canonical write; the window between this check and the write is bounded by the
     /// remaining [`LEASE_TTL`], which is what the lease can guarantee at all.

@@ -165,8 +165,10 @@ async fn each_call_gets_fresh_logs_and_a_full_fuel_budget() {
 
 #[test]
 fn host_call_permissions_do_not_split_package_state_but_wasi_grants_do() {
-    let mut first = WasmSecurityConfig::default();
-    first.capabilities = WasmCapabilities::WEBSOCKET;
+    let first = WasmSecurityConfig {
+        capabilities: WasmCapabilities::WEBSOCKET,
+        ..Default::default()
+    };
     let mut second = first.clone();
     second.capabilities |= WasmCapabilities::CACHE_ALL;
     let key = |security: &WasmSecurityConfig| {

@@ -2,7 +2,7 @@ use super::{
     context::ExecutionContext,
     internal_node::{InternalNode, InternalNodeError},
 };
-use flow_like_types::{tokio, tokio_util::sync::CancellationToken};
+use flow_like_types::tokio;
 use futures::FutureExt;
 use std::{panic::AssertUnwindSafe, time::Duration};
 
@@ -25,7 +25,7 @@ pub async fn run_branch(
     let cancellation = context
         .get_cancellation_token()
         .map(|token| token.child_token())
-        .unwrap_or_else(CancellationToken::new);
+        .unwrap_or_default();
     let deadline = timeout
         .map(|duration| {
             tokio::time::Instant::now()

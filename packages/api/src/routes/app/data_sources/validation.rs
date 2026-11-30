@@ -340,7 +340,7 @@ pub fn secret(driver: DataSourceDriver, secret: &SecretFields) -> Result<(), Str
 }
 
 /// Credentials stored for one driver that another driver would not read.
-pub fn foreign_secret_fields<'a>(driver: DataSourceDriver, stored: &'a [String]) -> Vec<&'a str> {
+pub fn foreign_secret_fields(driver: DataSourceDriver, stored: &[String]) -> Vec<&str> {
     stored
         .iter()
         .map(String::as_str)

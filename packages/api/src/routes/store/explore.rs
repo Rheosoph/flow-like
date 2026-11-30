@@ -811,7 +811,10 @@ fn package_hit(
 fn app_items(ids: &[String], apps: &AppMap) -> Vec<ResolvedItem> {
     hydrate::in_id_order(ids, apps)
         .into_iter()
-        .map(|(app, metadata)| ResolvedItem::App { app, metadata })
+        .map(|(app, metadata)| ResolvedItem::App {
+            app: Box::new(app),
+            metadata: metadata.map(Box::new),
+        })
         .collect()
 }
 
@@ -1252,7 +1255,7 @@ async fn open_collection(
         .iter()
         .filter_map(|item| match item {
             ResolvedItem::Package { package } => Some(SearchPackageHit {
-                package: package.clone(),
+                package: (**package).clone(),
                 matched_via: MatchedVia::Collection,
                 collection_title: Some(collection.title.clone()),
             }),

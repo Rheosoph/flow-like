@@ -13,10 +13,10 @@ impl UserManagement {
     pub async fn new(state: &AppState) -> Self {
         #[cfg(feature = "cognito")]
         {
-            return Self::from_cognito_configuration(
+            Self::from_cognito_configuration(
                 state.platform_config.authentication.as_ref(),
                 &state.aws_client,
-            );
+            )
         }
 
         #[cfg(not(feature = "cognito"))]

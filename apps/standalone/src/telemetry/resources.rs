@@ -59,6 +59,11 @@ impl NetworkWindow {
     }
 }
 
+#[allow(
+    clippy::useless_conversion,
+    clippy::unnecessary_fallible_conversions,
+    reason = "statvfs field widths differ between Linux and macOS"
+)]
 pub(crate) fn volume_space(path: &Path) -> Option<serde_json::Value> {
     #[cfg(unix)]
     {

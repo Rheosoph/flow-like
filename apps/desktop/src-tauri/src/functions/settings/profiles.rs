@@ -904,11 +904,10 @@ pub async fn change_profile_image(
             .values()
             .filter(|p| p.hub_profile.icon == Some(icon.clone()))
             .count();
-        if profiles_using_icon == 0 {
-            if let Err(error) = std::fs::remove_file(&icon) {
+        if profiles_using_icon == 0
+            && let Err(error) = std::fs::remove_file(&icon) {
                 tracing::warn!(%error, "Could not remove the previous profile image");
             }
-        }
     }
 
     Ok(())

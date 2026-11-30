@@ -163,6 +163,7 @@ pub(crate) async fn authorize_credentials(
 }
 
 /// Signed downloads are bearer grants too. Record their batch without URLs or filenames.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn authorize_downloads(
     state: &State,
     user: &AppUser,

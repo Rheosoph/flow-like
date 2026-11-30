@@ -1,6 +1,6 @@
 use crate::{
     error::ApiError, middleware::jwt::AppUser, permission::global_permission::GlobalPermission,
-    state::AppState,
+    routes::solution::status_to_string, state::AppState,
 };
 use axum::{
     Extension, Json,
@@ -126,20 +126,4 @@ pub async fn get_solution(
     };
 
     Ok(Json(detail))
-}
-
-fn status_to_string(status: &crate::entity::sea_orm_active_enums::SolutionStatus) -> String {
-    use crate::entity::sea_orm_active_enums::SolutionStatus;
-    match status {
-        SolutionStatus::AwaitingDeposit => "AWAITING_DEPOSIT".to_string(),
-        SolutionStatus::PendingReview => "PENDING_REVIEW".to_string(),
-        SolutionStatus::InQueue => "IN_QUEUE".to_string(),
-        SolutionStatus::OnboardingDone => "ONBOARDING_DONE".to_string(),
-        SolutionStatus::InProgress => "IN_PROGRESS".to_string(),
-        SolutionStatus::Delivered => "DELIVERED".to_string(),
-        SolutionStatus::AwaitingPayment => "AWAITING_PAYMENT".to_string(),
-        SolutionStatus::Paid => "PAID".to_string(),
-        SolutionStatus::Cancelled => "CANCELLED".to_string(),
-        SolutionStatus::Refunded => "REFUNDED".to_string(),
-    }
 }

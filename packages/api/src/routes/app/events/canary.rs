@@ -233,6 +233,17 @@ fn live_runs_since(
         .filter(execution_run::Column::RunVariant.is_in([RunVariant::Primary, RunVariant::Canary]))
 }
 
+/// `(variant_name, requests, errors, p50_us, p95_us)` per variant.
+type VariantStatsRow = (Option<String>, i64, i64, Option<i64>, Option<i64>);
+/// `(run_variant, variant_name, status, started_at, completed_at)` per run.
+type VariantRunRow = (
+    crate::entity::sea_orm_active_enums::RunVariant,
+    Option<String>,
+    crate::entity::sea_orm_active_enums::RunStatus,
+    Option<chrono::DateTime<chrono::FixedOffset>>,
+    Option<chrono::DateTime<chrono::FixedOffset>>,
+);
+
 async fn variant_stats_in_sql(
     db: &sea_orm::DatabaseConnection,
     app_id: &str,
@@ -255,17 +266,16 @@ async fn variant_stats_in_sql(
     ))
     .count();
 
-    let rows: Vec<(Option<String>, i64, i64, Option<i64>, Option<i64>)> =
-        live_runs_since(app_id, event_id, since)
-            .expr_as(variant_key.clone(), "variant_name")
-            .expr_as(Expr::cust("CAST(COUNT(*) AS BIGINT)"), "requests")
-            .expr_as(errors, "errors")
-            .expr_as(stats_percentile_us("0.5"), "p50_us")
-            .expr_as(stats_percentile_us("0.95"), "p95_us")
-            .group_by(variant_key)
-            .into_tuple()
-            .all(db)
-            .await?;
+    let rows: Vec<VariantStatsRow> = live_runs_since(app_id, event_id, since)
+        .expr_as(variant_key.clone(), "variant_name")
+        .expr_as(Expr::cust("CAST(COUNT(*) AS BIGINT)"), "requests")
+        .expr_as(errors, "errors")
+        .expr_as(stats_percentile_us("0.5"), "p50_us")
+        .expr_as(stats_percentile_us("0.95"), "p95_us")
+        .group_by(variant_key)
+        .into_tuple()
+        .all(db)
+        .await?;
 
     let mut variants: Vec<EventVariantStats> = rows
         .into_iter()
@@ -293,13 +303,7 @@ async fn variant_stats_folded(
     use crate::entity::sea_orm_active_enums::{RunStatus, RunVariant};
     use sea_orm::{QueryOrder, QuerySelect};
 
-    let rows: Vec<(
-        RunVariant,
-        Option<String>,
-        RunStatus,
-        Option<chrono::DateTime<chrono::FixedOffset>>,
-        Option<chrono::DateTime<chrono::FixedOffset>>,
-    )> = live_runs_since(app_id, event_id, since)
+    let rows: Vec<VariantRunRow> = live_runs_since(app_id, event_id, since)
         .column_as(execution_run::Column::RunVariant, "run_variant")
         .column_as(execution_run::Column::VariantName, "variant_name")
         .column_as(execution_run::Column::Status, "status")
@@ -374,8 +378,6 @@ pub async fn canary_stats(
     Path((app_id, event_id)): Path<(String, String)>,
     Query(query): Query<CanaryStatsQuery>,
 ) -> Result<Json<EventVariantStatsResponse>, ApiError> {
-    use sea_orm::ConnectionTrait;
-
     ensure_permission!(user, &app_id, &state, RolePermissions::ReadEvents);
 
     let window = match query.window.as_deref() {

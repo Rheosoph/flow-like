@@ -3658,6 +3658,8 @@
 	"widgetCapabilityEffectiveSandbox": "Effective sandbox",
 	"widgetCapabilityGrantedBy": "granted by {{capability}}",
 	"widgetCapabilityIframeSandbox": "iframe sandbox",
+	"widgetCapabilityLinks": "Open links",
+	"widgetCapabilityLinksDescription": "The widget may open web pages in a new browser tab, for example when you click a link in it. A link's address can carry data, so the widget can also use it to send data to any site.",
 	"widgetCapabilityMedia": "Audio playback",
 	"widgetCapabilityMediaDescription": "The widget may play media from its bundle and audio streams that this app's flows approved.",
 	"widgetCapabilityMicrophone": "Microphone",

@@ -10,7 +10,6 @@ use axum::{
     response::IntoResponse,
 };
 use flow_like_secrets::{ExposeSecret, SecretRef};
-use flow_like_types::anyhow;
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter,
     Statement,
@@ -859,27 +858,27 @@ fn determine_tier_from_subscription(
     use crate::entity::sea_orm_active_enums::UserTier;
 
     for item in &subscription.items.data {
-        if let Some(price) = &item.price {
-            if let Some(product) = &price.product {
-                let product_id = match product {
-                    stripe::Expandable::Id(id) => id.to_string(),
-                    stripe::Expandable::Object(p) => p.id.to_string(),
-                };
+        if let Some(price) = &item.price
+            && let Some(product) = &price.product
+        {
+            let product_id = match product {
+                stripe::Expandable::Id(id) => id.to_string(),
+                stripe::Expandable::Object(p) => p.id.to_string(),
+            };
 
-                // Check product_id against hub config tiers
-                for (tier_name, tier_config) in &state.platform_config.tiers {
-                    if let Some(config_product_id) = &tier_config.product_id
-                        && config_product_id == &product_id
-                    {
-                        return Some(match tier_name.to_uppercase().as_str() {
-                            "ENTERPRISE" => UserTier::Enterprise,
-                            "MAX" => UserTier::Max,
-                            "PRO" => UserTier::Pro,
-                            "PREMIUM" => UserTier::Premium,
-                            "FREE" => UserTier::Free,
-                            _ => return None,
-                        });
-                    }
+            // Check product_id against hub config tiers
+            for (tier_name, tier_config) in &state.platform_config.tiers {
+                if let Some(config_product_id) = &tier_config.product_id
+                    && config_product_id == &product_id
+                {
+                    return Some(match tier_name.to_uppercase().as_str() {
+                        "ENTERPRISE" => UserTier::Enterprise,
+                        "MAX" => UserTier::Max,
+                        "PRO" => UserTier::Pro,
+                        "PREMIUM" => UserTier::Premium,
+                        "FREE" => UserTier::Free,
+                        _ => return None,
+                    });
                 }
             }
         }
@@ -916,30 +915,27 @@ async fn handle_payment_intent_succeeded(
                     active.updated_at = Set(chrono::Utc::now().fixed_offset());
                     active.update(txn).await?;
                 }
-                if let Some(customer_id) = customer_id {
-                    if let Some(buyer) = user::Entity::find()
+                if let Some(customer_id) = customer_id
+                    && let Some(buyer) = user::Entity::find()
                         .filter(user::Column::StripeId.eq(customer_id))
                         .one(txn)
                         .await?
-                    {
-                        if transaction::Entity::find()
-                            .filter(transaction::Column::StripeId.eq(&intent_id))
-                            .one(txn)
-                            .await?
-                            .is_none()
-                        {
-                            let now = chrono::Utc::now().fixed_offset();
-                            transaction::ActiveModel {
-                                id: Set(format!("stripe:{}", intent_id)),
-                                user_id: Set(Some(buyer.id)),
-                                stripe_id: Set(intent_id),
-                                created_at: Set(now),
-                                updated_at: Set(now),
-                            }
-                            .insert(txn)
-                            .await?;
-                        }
+                    && transaction::Entity::find()
+                        .filter(transaction::Column::StripeId.eq(&intent_id))
+                        .one(txn)
+                        .await?
+                        .is_none()
+                {
+                    let now = chrono::Utc::now().fixed_offset();
+                    transaction::ActiveModel {
+                        id: Set(format!("stripe:{}", intent_id)),
+                        user_id: Set(Some(buyer.id)),
+                        stripe_id: Set(intent_id),
+                        created_at: Set(now),
+                        updated_at: Set(now),
                     }
+                    .insert(txn)
+                    .await?;
                 }
                 Ok::<_, ApiError>(())
             })

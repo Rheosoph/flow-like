@@ -113,7 +113,7 @@ async fn only_leading_tags_of_a_persons_own_orgs_with_a_live_lead_resolve() {
 
     assert_eq!(
         resolved(&db, "mara", "#security is the VPN down?").await,
-        [security.clone()]
+        std::slice::from_ref(&security)
     );
     assert!(
         resolved(&db, "mara", "is the VPN down? #Security")

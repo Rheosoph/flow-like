@@ -42,9 +42,9 @@ use crate::entity::{
     telemetry_session, telemetry_session_daily,
 };
 use crate::telemetry::flowpilot::{
-    FLOWPILOT_METRICS_EVENT, FailureSignature, parse_failure_signatures,
+    FLOWPILOT_METRICS_EVENT, FailureKey, FailureSignature, parse_failure_signatures,
 };
-use crate::telemetry::percentiles_in_sql;
+use crate::telemetry::{BACKEND_ANON_ID, percentiles_in_sql};
 
 const DEFAULT_INTERVAL_SECS: u64 = 3600;
 const MIN_INTERVAL_SECS: u64 = 60;
@@ -58,8 +58,6 @@ pub const ROLLUP_TOP_N: usize = 200;
 pub const OTHER_KEY: &str = "__other__";
 /// Stand-in for a `NULL` dimension value or an unknown release.
 pub const UNKNOWN_VALUE: &str = "unknown";
-/// Synthetic anon id used by server-side events; never counted as an install.
-const BACKEND_ANON_ID: &str = "backend";
 /// Dimensions broken out into `TelemetryDimensionDaily`.
 pub const ROLLUP_DIMENSIONS: [&str; 4] = ["platform", "country", "app_version", "source"];
 
@@ -756,8 +754,8 @@ async fn event_name_counts<C: ConnectionTrait>(
         .and_where(Expr::col(telemetry_event::Column::CreatedAt).gte(day))
         .and_where(Expr::col(telemetry_event::Column::CreatedAt).lt(next))
         .add_group_by([
-            Expr::col(telemetry_event::Column::Name).into(),
-            Expr::col(telemetry_event::Column::Source).into(),
+            Expr::col(telemetry_event::Column::Name),
+            Expr::col(telemetry_event::Column::Source),
         ])
         .order_by_expr(event_count_expr(), SeaOrder::Desc)
         .limit(GROUP_ROW_CAP);
@@ -819,9 +817,10 @@ async fn event_name_tail<C: ConnectionTrait>(
             Expr::col((telemetry_event::Entity, telemetry_event::Column::CreatedAt)).lt(next),
         )
         .and_where(event_name_not_kept(day))
-        .add_group_by([
-            Expr::col((telemetry_event::Entity, telemetry_event::Column::Source)).into(),
-        ]);
+        .add_group_by([Expr::col((
+            telemetry_event::Entity,
+            telemetry_event::Column::Source,
+        ))]);
 
     let stmt = db.get_database_backend().build(&query);
     BucketCount::find_by_statement(stmt).all(db).await
@@ -1158,7 +1157,7 @@ async fn session_counts<C: ConnectionTrait>(
         .and_where(Expr::col(telemetry_session::Column::CreatedAt).lt(next))
         .add_group_by([
             coalesced_key(telemetry_session::Column::Release),
-            Expr::col(telemetry_session::Column::Source).into(),
+            Expr::col(telemetry_session::Column::Source),
         ])
         .limit(GROUP_ROW_CAP);
 
@@ -1290,9 +1289,9 @@ async fn llm_counts<C: ConnectionTrait>(
         .and_where(Expr::col(telemetry_llm_call::Column::CreatedAt).gte(day))
         .and_where(Expr::col(telemetry_llm_call::Column::CreatedAt).lt(next))
         .add_group_by([
-            Expr::col(telemetry_llm_call::Column::Provider).into(),
-            Expr::col(telemetry_llm_call::Column::Model).into(),
-            Expr::col(telemetry_llm_call::Column::Source).into(),
+            Expr::col(telemetry_llm_call::Column::Provider),
+            Expr::col(telemetry_llm_call::Column::Model),
+            Expr::col(telemetry_llm_call::Column::Source),
         ])
         .limit(GROUP_ROW_CAP);
 
@@ -1560,8 +1559,7 @@ async fn rollup_flowpilot_failures(
     day: DateTime<FixedOffset>,
     rows: &[FlowPilotRow],
 ) -> Result<u64, DbErr> {
-    let mut grouped: HashMap<(String, String, String, String), (FailureSignature, HashSet<&str>)> =
-        HashMap::new();
+    let mut grouped: HashMap<FailureKey, (FailureSignature, HashSet<&str>)> = HashMap::new();
     for row in rows {
         let install = (row.anon_id != BACKEND_ANON_ID).then_some(row.anon_id.as_str());
         for signature in parse_failure_signatures(row.props.as_ref()) {

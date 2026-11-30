@@ -115,7 +115,7 @@ pub fn unpack(zip_bytes: &[u8]) -> Result<Unpacked, String> {
     let mut files: Vec<(String, Bytes)> = Vec::new();
     let mut skipped = Vec::new();
     let mut unpacked_total = 0u64;
-    for index in 0..archive.len() {
+    for (index, name) in names.iter().enumerate() {
         let (declared, compressed, is_dir, mode, encrypted) = {
             let entry = archive
                 .by_index_raw(index)
@@ -128,7 +128,6 @@ pub fn unpack(zip_bytes: &[u8]) -> Result<Unpacked, String> {
                 entry.encrypted(),
             )
         };
-        let name = &names[index];
         if is_dir || ignorable(name) {
             continue;
         }

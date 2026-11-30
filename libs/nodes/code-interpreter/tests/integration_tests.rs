@@ -19,7 +19,7 @@ use tempfile::TempDir;
 use tokio::fs;
 
 use flow_like_catalog_code_interpreter::pyodide::runtime::{
-    ExecutionRequest, ExecutionResponse, PyodideRuntime, RuntimeConfig, WorkspaceInfo,
+    ExecutionRequest, PyodideRuntime, RuntimeConfig, WorkspaceInfo,
 };
 
 // ═══════════════════════════════════════════════════════════════════════════════

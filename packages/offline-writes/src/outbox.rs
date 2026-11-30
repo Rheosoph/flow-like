@@ -999,14 +999,14 @@ impl Outbox {
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()?;
-        if let Some((state, previous_reason, _)) = &previous {
-            if state == "skipped" {
-                ensure!(
-                    previous_reason.as_deref() == Some(reason),
-                    "Skipped operation belongs to another request"
-                );
-                return Ok(());
-            }
+        if let Some((state, previous_reason, _)) = &previous
+            && state == "skipped"
+        {
+            ensure!(
+                previous_reason.as_deref() == Some(reason),
+                "Skipped operation belongs to another request"
+            );
+            return Ok(());
         }
         let head = match self.lanes {
             QueueLanes::Global => {
@@ -1737,9 +1737,11 @@ mod tests {
     #[test]
     fn full_and_over_age_queues_preserve_accepted_work() {
         let root = tempfile::tempdir().unwrap();
-        let mut config = BufferingConfig::default();
-        config.max_operations = 1;
-        config.max_age_seconds = 60;
+        let config = BufferingConfig {
+            max_operations: 1,
+            max_age_seconds: 60,
+            ..Default::default()
+        };
         let queue = Outbox::open(root.path(), "placement", &"a".repeat(64), config).unwrap();
         queue.enqueue("table", json!(1), None, 100).unwrap();
         assert!(queue.enqueue("other", json!(2), None, 101).is_err());

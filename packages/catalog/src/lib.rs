@@ -580,7 +580,7 @@ fn product_catalog_builder() -> CatalogBuilder {
     let builder = CatalogBuilder::new();
     #[cfg(feature = "runtime-catalog")]
     {
-        return builder.with_definition_filter(runtime_implementation_available);
+        builder.with_definition_filter(runtime_implementation_available)
     }
     #[cfg(not(feature = "runtime-catalog"))]
     builder
@@ -1013,12 +1013,12 @@ pub fn initialize() -> InitInfo {
                 "ONNX Runtime configuration is unavailable"
             );
         }
-        return InitInfo {
+        InitInfo {
             onnx_providers: onnx_info.active_providers,
             onnx_accelerated: onnx_info.accelerated,
             onnx_configured: onnx_info.configured,
             onnx_warnings: onnx_info.warnings,
-        };
+        }
     }
 
     #[cfg(not(feature = "local-ml"))]

@@ -1380,6 +1380,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[allow(clippy::reversed_empty_ranges)]
     async fn ranges_and_metadata_match_storage_at_block_boundaries_and_eof() {
         let (_directory, cloud, _provider, store) = setup();
         let path = Path::from(FILE);

@@ -115,7 +115,7 @@ pub(crate) async fn ask_in(
         fire_trigger(state, owner_id, bot_id, &message_id, &trigger).await?
     };
     let wait = request.wait_seconds.min(MAX_ASK_WAIT_SECS);
-    Ok(wait_for_turn(&state.db, owner_id, &turn, Duration::from_secs(wait)).await?)
+    wait_for_turn(&state.db, owner_id, &turn, Duration::from_secs(wait)).await
 }
 
 #[utoipa::path(

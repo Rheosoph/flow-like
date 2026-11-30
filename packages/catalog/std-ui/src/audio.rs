@@ -251,14 +251,13 @@ mod tests {
                 let reply = reply.clone();
                 let channel = channel.clone();
                 Box::pin(async move {
-                    if event.event_type == "a2ui" {
-                        if let flow_like::a2ui::A2UIServerMessage::DeviceCommand {request_id, command, args, timeout_ms, ..} = flow_like_types::json::from_value(event.payload)? {
+                    if event.event_type == "a2ui"
+                        && let flow_like::a2ui::A2UIServerMessage::DeviceCommand {request_id, command, args, timeout_ms, ..} = flow_like_types::json::from_value(event.payload)? {
                             assert_eq!(command, "audio.play");
                             assert_eq!(args, json!({"url":"https://files.example/sound.wav?signature=keep%2Bthis", "volume":1.0}));
                             assert_eq!(timeout_ms, 300_000, "playback must retain a timeout longer than ordinary device commands");
                             assert_eq!(channel.push(ChannelPush {channel_id:channel.channel_id().to_owned(), request_id:Some(request_id), kind:ChannelPushKind::Reply, value:reply}).await, InProcessPushResult::Delivered);
                         }
-                    }
                     Ok(())
                 }) as futures::future::BoxFuture<'static, flow_like_types::Result<()>>
             }) as Arc<_>

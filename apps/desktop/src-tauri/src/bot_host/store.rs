@@ -362,7 +362,7 @@ impl HostStore for AppStore {
                     entries.push(trigger);
                 }
             }
-            entries.sort_by(|a, b| b.seq.cmp(&a.seq));
+            entries.sort_by_key(|entry| std::cmp::Reverse(entry.seq));
             Ok(entries)
         })
         .await

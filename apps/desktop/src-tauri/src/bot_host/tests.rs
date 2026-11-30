@@ -1475,7 +1475,7 @@ async fn cancelling_a_turn_posts_nothing_and_does_not_start_it_again() {
     f.host.poke(Some(&chat.id));
     settle().await;
     assert_eq!(f.runner.started(), 1);
-    assert_eq!(*f.runner.cancelled.lock().unwrap(), [id.clone()]);
+    assert_eq!(*f.runner.cancelled.lock().unwrap(), std::slice::from_ref(&id));
     assert!(f.messages_of(&chat.id, &bot.id).is_empty());
     let turn = f.host.turns().into_iter().find(|t| t.id == id).unwrap();
     assert_eq!(turn.error_code.as_deref(), Some(CODE_CANCELLED));

@@ -1443,7 +1443,7 @@ async fn a_deleted_bot_leaves_every_conversation_with_a_leave_entry() {
 
 #[tokio::test]
 async fn retirement_batches_are_bounded_and_go_in_id_order() {
-    assert!(CONVERSATIONS_PER_RETIREMENT * (MAX_CONVERSATION_MEMBERS + 2) <= 2_000);
+    const { assert!(CONVERSATIONS_PER_RETIREMENT * (MAX_CONVERSATION_MEMBERS + 2) <= 2_000) };
     let db = database().await;
     for id in ["team-c", "team-a", "team-b"] {
         group(

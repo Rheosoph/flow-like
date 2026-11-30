@@ -8,8 +8,8 @@ pub(crate) fn metadata_limits() -> WasmLimits {
         max_instances: 4,
         // Existing packages need up to 84.5 MiB of initial linear memory and
         // 14,915 entries in a function table before get_nodes can run.
-        memory_limit: 128 * 1024 * 1024,
-        max_table_elements: 20_000,
+        memory_limit: 256 * 1024 * 1024,
+        max_table_elements: 100_000,
         ..WasmLimits::restrictive()
     }
 }

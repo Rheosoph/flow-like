@@ -1584,8 +1584,10 @@ mod tests {
                 bit_id: "model".into(),
                 metadata_sha256: artifact_sha256(&metadata),
             });
-        let mut profile = Profile::default();
-        profile.hub = "api.flow-like.com".into();
+        let mut profile = Profile {
+            hub: "api.flow-like.com".into(),
+            ..Default::default()
+        };
         profile.hubs.push("https://another.invalid".into());
         assert!(
             hydrate_bits(&config, &app, &state, &mut profile, true)

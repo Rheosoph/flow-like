@@ -327,26 +327,6 @@ mod aws {
             .map(str::to_owned)
     }
 
-    #[cfg(test)]
-    mod tests {
-        #[test]
-        fn region_comes_from_key_arns_only() {
-            assert_eq!(
-                super::arn_region("arn:aws:kms:eu-central-1:123456789012:key/abcd").as_deref(),
-                Some("eu-central-1")
-            );
-            assert_eq!(
-                super::arn_region("arn:aws:kms:us-east-1:123456789012:alias/audit").as_deref(),
-                Some("us-east-1")
-            );
-            assert_eq!(super::arn_region("alias/audit"), None);
-            assert_eq!(
-                super::arn_region("1234abcd-12ab-34cd-56ef-1234567890ab"),
-                None
-            );
-        }
-    }
-
     impl Aws {
         /// `key_id` is a key id, key ARN, alias name or alias ARN of an
         /// `ECC_NIST_P256` signing key. `known` skips reading the public key.
@@ -428,6 +408,26 @@ mod aws {
                 anyhow::anyhow!("AWS KMS returned no signature for {}", self.key_id)
             })?;
             raw_from_der(der.as_ref())
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        #[test]
+        fn region_comes_from_key_arns_only() {
+            assert_eq!(
+                super::arn_region("arn:aws:kms:eu-central-1:123456789012:key/abcd").as_deref(),
+                Some("eu-central-1")
+            );
+            assert_eq!(
+                super::arn_region("arn:aws:kms:us-east-1:123456789012:alias/audit").as_deref(),
+                Some("us-east-1")
+            );
+            assert_eq!(super::arn_region("alias/audit"), None);
+            assert_eq!(
+                super::arn_region("1234abcd-12ab-34cd-56ef-1234567890ab"),
+                None
+            );
         }
     }
 }

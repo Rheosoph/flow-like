@@ -1,15 +1,33 @@
 "use client";
 
 import { usePathname, useSearchParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import {
+	useContext,
+	useEffect,
+	useLayoutEffect,
+	useMemo,
+	useState,
+} from "react";
 import { useClientHref, useClientRouter } from "../../lib/client-navigation";
 import { readUseRoutePath } from "../../lib/use-route-url";
+import {
+	UseKeepAliveContext,
+	type UseRuntimeRenderer,
+	keptAppId,
+} from "./use-keep-alive";
 import { UsePageContent, type UsePageContentProps } from "./use-page-content";
 
-export function UseRoutePage({
+type UseRouteProps = Pick<UsePageContentProps, "eventConfig" | "notFound">;
+
+/** The app a `/use` address names, resolved from the router's location. */
+export function UseRouteRuntime({
 	eventConfig,
 	notFound,
-}: Pick<UsePageContentProps, "eventConfig" | "notFound">) {
+	active = true,
+}: UseRouteProps & {
+	/** False while a host keeps this app mounted behind another route. */
+	active?: boolean;
+}) {
 	const pathname = usePathname();
 	const searchParams = useSearchParams();
 	const clientHref = useClientHref();
@@ -78,7 +96,9 @@ export function UseRoutePage({
 	if (!ready) return null;
 	let routePath: string | undefined;
 	try {
-		routePath = readUseRoutePath(window.location.pathname);
+		// The router's path, not the window's: a kept app renders while another route owns the
+		// address bar, and the router commits a navigation before the browser shows it.
+		routePath = readUseRoutePath(pathname ?? "");
 	} catch {
 		return notFound ?? null;
 	}
@@ -87,6 +107,50 @@ export function UseRoutePage({
 			eventConfig={eventConfig}
 			routePath={routePath}
 			notFound={notFound}
+			active={active}
 		/>
 	);
+}
+
+/**
+ * The `/use` route. Under a keep-alive host it only says what to render: the host owns the
+ * app's page, so the page outlives this route. Without a host it renders the app itself.
+ */
+export function UseRoutePage({ eventConfig, notFound }: UseRouteProps) {
+	const host = useContext(UseKeepAliveContext);
+	const pathname = usePathname();
+	const searchParams = useSearchParams();
+	const appId = keptAppId({ pathname: pathname ?? "", searchParams });
+	const renderer = useMemo<UseRuntimeRenderer>(
+		() =>
+			({ active }) => (
+				<UseRouteRuntime
+					eventConfig={eventConfig}
+					notFound={notFound}
+					active={active}
+				/>
+			),
+		[eventConfig, notFound],
+	);
+	const claim = host?.claim;
+	useLayoutEffect(() => {
+		claim?.(renderer);
+	}, [claim, renderer]);
+
+	// A crash in the hosted page belongs to this route's error boundary. The failure this
+	// instance mounted with is the one its retry is for: asking again clears it.
+	const failure = host?.failure ?? null;
+	const retry = host?.retry;
+	const [mountedWith] = useState(failure);
+	useLayoutEffect(() => {
+		if (mountedWith) retry?.(mountedWith);
+	}, [mountedWith, retry]);
+	if (failure && failure !== mountedWith) throw failure.error;
+
+	if (!host) {
+		return <UseRouteRuntime eventConfig={eventConfig} notFound={notFound} />;
+	}
+	// The host renders an app only when the address names one.
+	if (!appId) return <>{notFound ?? null}</>;
+	return null;
 }
