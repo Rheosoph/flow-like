@@ -1362,8 +1362,8 @@ async fn legacy_fact_tables_gain_nullable_reference_columns_without_losing_rows(
     let another = open(&dir, "hash", 64).await;
     let filter = FactFilter::default();
     let (first, second) = tokio::join!(reopened.facts.all(&filter), another.facts.all(&filter));
-    assert_eq!(first.unwrap(), [original.clone()]);
-    assert_eq!(second.unwrap(), [original.clone()]);
+    assert_eq!(first.unwrap(), std::slice::from_ref(&original));
+    assert_eq!(second.unwrap(), std::slice::from_ref(&original));
     assert_eq!(
         ids(&reopened.facts.search(&query("tea", filter)).await.unwrap()),
         ["f_legacy"]

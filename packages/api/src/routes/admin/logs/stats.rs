@@ -140,7 +140,7 @@ async fn group_count<C: ConnectionTrait>(
             Alias::new("cnt"),
         )
         .and_where(Expr::col(error_report::Column::CreatedAt).gte(cutoff))
-        .add_group_by([Expr::col(column).into()])
+        .add_group_by([Expr::col(column)])
         .order_by_expr(Expr::col(error_report::Column::Id).count(), SeaOrder::Desc)
         .limit(limit);
 

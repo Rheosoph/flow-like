@@ -163,10 +163,10 @@ fn reconcile(
     }
     for active in &prepared.registrations {
         let mut row = active.clone().try_into_model()?;
-        if let Some(id) = row.auth_id.as_mut() {
-            if let Some(actual) = auth_ids.get(id) {
-                *id = actual.clone();
-            }
+        if let Some(id) = row.auth_id.as_mut()
+            && let Some(actual) = auth_ids.get(id)
+        {
+            *id = actual.clone();
         }
         if let Some(old) = old_routes.get_mut(&route_key(&row)).and_then(Vec::pop) {
             row.id = old.id.clone();

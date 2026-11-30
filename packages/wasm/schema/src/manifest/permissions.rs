@@ -601,8 +601,6 @@ mod tests {
         ));
     }
 
-    use super::*;
-
     #[test]
     fn memory_tiers_keep_the_wire_contract_values() {
         assert_eq!(MemoryTier::Standard.bytes(), 64 * 1024 * 1024);

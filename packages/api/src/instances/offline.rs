@@ -98,6 +98,10 @@ enum DesktopAuthority<'a> {
     Fixed(RolePermissions),
 }
 
+#[allow(
+    clippy::large_enum_variant,
+    reason = "one per replay call, never stored"
+)]
 enum ReplayPrincipal<'a> {
     /// The state records applied replays; test fixtures without one skip the audit.
     Instance(project::AuthorizedProject, Option<&'a AppState>),
@@ -1539,6 +1543,269 @@ pub(super) async fn assert_file_http_lifecycle(
     tests::file_http_lifecycle(context, session, workload).await;
 }
 
+fn table_mutation(
+    request: &OfflineReplayRequest,
+) -> Result<flow_like_storage::databases::vector::offline_replay::ReplayMutation, ApiError> {
+    use flow_like_storage::databases::vector::offline_replay::{
+        ReplayMutation, validate_expression,
+    };
+    let rows_valid = |rows: &Vec<serde_json::Value>| {
+        !rows.is_empty() && rows.iter().all(serde_json::Value::is_object)
+    };
+    match &request.mutation {
+        OfflineMutation::TableInsert { rows } if rows_valid(rows) => Ok(ReplayMutation::Insert {
+            items: rows.clone(),
+        }),
+        OfflineMutation::TableUpsert { id_field, rows } if rows_valid(rows) => {
+            validate_instance_identifier(id_field).map_err(invalid)?;
+            Ok(ReplayMutation::Upsert {
+                items: rows.clone(),
+                id_field: id_field.clone(),
+            })
+        }
+        OfflineMutation::TableUpdate { filter, updates } if !updates.is_empty() => {
+            validate_expression(filter).map_err(|_| {
+                ApiError::bad_request("Offline filters must use deterministic scalar expressions")
+            })?;
+            for (column, expression) in updates {
+                validate_instance_identifier(column).map_err(invalid)?;
+                validate_expression(expression).map_err(|_| {
+                    ApiError::bad_request(
+                        "Offline updates must use deterministic scalar expressions",
+                    )
+                })?;
+            }
+            Ok(ReplayMutation::Update {
+                filter: filter.clone(),
+                updates: updates
+                    .iter()
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect(),
+            })
+        }
+        OfflineMutation::TableDelete { filter } => {
+            validate_expression(filter).map_err(|_| {
+                ApiError::bad_request("Offline filters must use deterministic scalar expressions")
+            })?;
+            Ok(ReplayMutation::Delete {
+                filter: filter.clone(),
+            })
+        }
+        _ => Err(ApiError::bad_request(
+            "Offline table rows or mutation are invalid",
+        )),
+    }
+}
+
+fn table_outcome(
+    request: &OfflineReplayRequest,
+    digest: &str,
+    outcome: flow_like_storage::databases::vector::offline_replay::ReplayOutcome,
+) -> OfflineReplayResponse {
+    use flow_like_storage::databases::vector::offline_replay::ReplayOutcome;
+    match outcome {
+        ReplayOutcome::Applied {
+            version,
+            fingerprint,
+        } => response(
+            request,
+            digest,
+            OfflineReplayStatus::Applied,
+            Some(OfflineExpected::TableVersion {
+                version,
+                fingerprint: Some(fingerprint),
+            }),
+            None,
+        ),
+        ReplayOutcome::Conflict { actual_version } => response(
+            request,
+            digest,
+            OfflineReplayStatus::Conflict,
+            Some(OfflineExpected::TableVersion {
+                version: actual_version,
+                fingerprint: None,
+            }),
+            Some("The cloud table differs from the queued base revision"),
+        ),
+        ReplayOutcome::NotApplied | ReplayOutcome::Unknown { .. } => unknown(request, digest),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn replay_table(
+    state: &AppState,
+    context: &DeviceContext<'_>,
+    principal: &ReplayPrincipal<'_>,
+    key: &ReceiptKey,
+    master: &RuntimeCredentials,
+    mutation: ReplayMutation,
+    request: OfflineReplayRequest,
+    digest: String,
+    previous: bool,
+) -> Result<OfflineReplayResponse, ApiError> {
+    use flow_like_storage::databases::vector::offline_replay::{
+        self as lance_replay, ReplayMarker,
+    };
+    let OfflineResource::Table { purpose, table, .. } = &request.resource else {
+        unreachable!()
+    };
+    let OfflineExpected::TableVersion {
+        version,
+        fingerprint,
+    } = &request.expected
+    else {
+        unreachable!()
+    };
+    let marker = ReplayMarker {
+        operation_id: request.operation_id.clone(),
+        digest: flow_like_storage::blake3::hash(&serde_json::to_vec(&(
+            &key.grant_id,
+            key.authz_version,
+            &digest,
+        ))?)
+        .to_hex()
+        .to_string(),
+        expected_version: *version,
+        expected_fingerprint: fingerprint.clone(),
+    };
+    if (*version == 0 && fingerprint.is_some()) || (*version > 0 && fingerprint.is_none()) {
+        return Ok(response(
+            &request,
+            &digest,
+            OfflineReplayStatus::Unsupported,
+            None,
+            Some("Existing tables require their exact manifest fingerprint"),
+        ));
+    }
+    if *version == 0 && matches!(principal, ReplayPrincipal::Desktop { .. }) {
+        return Ok(response(
+            &request,
+            &digest,
+            OfflineReplayStatus::Unsupported,
+            None,
+            Some("Desktop offline changes can only modify tables that exist in the cloud"),
+        ));
+    }
+    let shared = master.into_shared_credentials();
+    let builder = match purpose {
+        StoragePurpose::Storage => shared.to_db(principal.project_id()).await,
+        StoragePurpose::User => {
+            shared
+                .to_db_scoped(principal.sub(), principal.project_id())
+                .await
+        }
+        _ => return Err(ApiError::FORBIDDEN),
+    }
+    .map_err(|_| ApiError::service_unavailable("Cannot authorize the offline replay database"))?;
+    let connection = builder
+        .execute()
+        .await
+        .map_err(|_| ApiError::service_unavailable("The offline replay database is unavailable"))?;
+    let existing = match connection.open_table(table).execute().await {
+        Ok(table) => Some(table),
+        Err(flow_like_storage::lancedb::Error::TableNotFound { .. }) => None,
+        Err(
+            flow_like_storage::lancedb::Error::InvalidTableName { .. }
+            | flow_like_storage::lancedb::Error::InvalidInput { .. }
+            | flow_like_storage::lancedb::Error::NotSupported { .. },
+        ) => {
+            return Ok(if previous {
+                unknown(&request, &digest)
+            } else {
+                response(
+                    &request,
+                    &digest,
+                    OfflineReplayStatus::Blocked,
+                    None,
+                    Some("The cloud table cannot be opened"),
+                )
+            });
+        }
+        Err(error) => return Err(retry_later("The cloud table", error)),
+    };
+    if previous {
+        let Some(existing) = existing else {
+            return Ok(unknown(&request, &digest));
+        };
+        let value = match lance_replay::reconcile(&existing, &marker).await {
+            Ok(outcome) => table_outcome(&request, &digest, outcome),
+            Err(_) => unknown(&request, &digest),
+        };
+        return finish_dispatched(context, principal, key, &request, value).await;
+    }
+    if existing.is_none() && *version != 0 {
+        return Ok(response(
+            &request,
+            &digest,
+            OfflineReplayStatus::Conflict,
+            Some(OfflineExpected::TableVersion {
+                version: 0,
+                fingerprint: None,
+            }),
+            Some("The queued table no longer exists"),
+        ));
+    }
+    if *version == 0
+        && !matches!(
+            request.mutation,
+            OfflineMutation::TableInsert { .. } | OfflineMutation::TableUpsert { .. }
+        )
+    {
+        return Ok(response(
+            &request,
+            &digest,
+            OfflineReplayStatus::Unsupported,
+            None,
+            Some("Creating an offline table requires schema-bearing insert or upsert rows"),
+        ));
+    }
+    // Lance's physical bytes include fragments, indexes and manifests. The
+    // logical payload is a quota admission floor, not an exact byte reservation.
+    if !matches!(request.mutation, OfflineMutation::TableDelete { .. }) {
+        let bytes = i64::try_from(serde_json::to_vec(&request.mutation)?.len()).map_err(invalid)?;
+        if let Err(error) = crate::capacity::check_storage_write(
+            state,
+            principal.project_id(),
+            principal.sub(),
+            bytes,
+        )
+        .await
+        {
+            return admission_refused(&request, &digest, error);
+        }
+    }
+    if !claim(context, principal, key, None).await? {
+        return Ok(receipt(context.db, key)
+            .await?
+            .flatten()
+            .unwrap_or_else(|| unknown(&request, &digest)));
+    }
+    if let Err(error) = principal.recheck(context, &request.resource).await {
+        return recheck_refused(context, key, &request, &digest, error).await;
+    }
+    let outcome = if *version == 0 {
+        let rows = match &request.mutation {
+            OfflineMutation::TableInsert { rows } | OfflineMutation::TableUpsert { rows, .. } => {
+                rows.clone()
+            }
+            _ => unreachable!(),
+        };
+        lance_replay::create(&connection, table, &marker, rows).await
+    } else {
+        lance_replay::replay(
+            existing.as_ref().expect("existing table was checked"),
+            &marker,
+            mutation,
+        )
+        .await
+    };
+    let value = match outcome {
+        Ok(outcome) => table_outcome(&request, &digest, outcome),
+        Err(_) => unknown(&request, &digest),
+    };
+    finish_dispatched(context, principal, key, &request, value).await
+}
+
 #[cfg(test)]
 #[path = "offline_desktop_tests.rs"]
 mod desktop_tests;
@@ -2002,267 +2269,4 @@ mod tests {
         };
         assert!(table_mutation(&request).is_ok());
     }
-}
-
-fn table_mutation(
-    request: &OfflineReplayRequest,
-) -> Result<flow_like_storage::databases::vector::offline_replay::ReplayMutation, ApiError> {
-    use flow_like_storage::databases::vector::offline_replay::{
-        ReplayMutation, validate_expression,
-    };
-    let rows_valid = |rows: &Vec<serde_json::Value>| {
-        !rows.is_empty() && rows.iter().all(serde_json::Value::is_object)
-    };
-    match &request.mutation {
-        OfflineMutation::TableInsert { rows } if rows_valid(rows) => Ok(ReplayMutation::Insert {
-            items: rows.clone(),
-        }),
-        OfflineMutation::TableUpsert { id_field, rows } if rows_valid(rows) => {
-            validate_instance_identifier(id_field).map_err(invalid)?;
-            Ok(ReplayMutation::Upsert {
-                items: rows.clone(),
-                id_field: id_field.clone(),
-            })
-        }
-        OfflineMutation::TableUpdate { filter, updates } if !updates.is_empty() => {
-            validate_expression(filter).map_err(|_| {
-                ApiError::bad_request("Offline filters must use deterministic scalar expressions")
-            })?;
-            for (column, expression) in updates {
-                validate_instance_identifier(column).map_err(invalid)?;
-                validate_expression(expression).map_err(|_| {
-                    ApiError::bad_request(
-                        "Offline updates must use deterministic scalar expressions",
-                    )
-                })?;
-            }
-            Ok(ReplayMutation::Update {
-                filter: filter.clone(),
-                updates: updates
-                    .iter()
-                    .map(|(k, v)| (k.clone(), v.clone()))
-                    .collect(),
-            })
-        }
-        OfflineMutation::TableDelete { filter } => {
-            validate_expression(filter).map_err(|_| {
-                ApiError::bad_request("Offline filters must use deterministic scalar expressions")
-            })?;
-            Ok(ReplayMutation::Delete {
-                filter: filter.clone(),
-            })
-        }
-        _ => Err(ApiError::bad_request(
-            "Offline table rows or mutation are invalid",
-        )),
-    }
-}
-
-fn table_outcome(
-    request: &OfflineReplayRequest,
-    digest: &str,
-    outcome: flow_like_storage::databases::vector::offline_replay::ReplayOutcome,
-) -> OfflineReplayResponse {
-    use flow_like_storage::databases::vector::offline_replay::ReplayOutcome;
-    match outcome {
-        ReplayOutcome::Applied {
-            version,
-            fingerprint,
-        } => response(
-            request,
-            digest,
-            OfflineReplayStatus::Applied,
-            Some(OfflineExpected::TableVersion {
-                version,
-                fingerprint: Some(fingerprint),
-            }),
-            None,
-        ),
-        ReplayOutcome::Conflict { actual_version } => response(
-            request,
-            digest,
-            OfflineReplayStatus::Conflict,
-            Some(OfflineExpected::TableVersion {
-                version: actual_version,
-                fingerprint: None,
-            }),
-            Some("The cloud table differs from the queued base revision"),
-        ),
-        ReplayOutcome::NotApplied | ReplayOutcome::Unknown { .. } => unknown(request, digest),
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn replay_table(
-    state: &AppState,
-    context: &DeviceContext<'_>,
-    principal: &ReplayPrincipal<'_>,
-    key: &ReceiptKey,
-    master: &RuntimeCredentials,
-    mutation: ReplayMutation,
-    request: OfflineReplayRequest,
-    digest: String,
-    previous: bool,
-) -> Result<OfflineReplayResponse, ApiError> {
-    use flow_like_storage::databases::vector::offline_replay::{
-        self as lance_replay, ReplayMarker,
-    };
-    let OfflineResource::Table { purpose, table, .. } = &request.resource else {
-        unreachable!()
-    };
-    let OfflineExpected::TableVersion {
-        version,
-        fingerprint,
-    } = &request.expected
-    else {
-        unreachable!()
-    };
-    let marker = ReplayMarker {
-        operation_id: request.operation_id.clone(),
-        digest: flow_like_storage::blake3::hash(&serde_json::to_vec(&(
-            &key.grant_id,
-            key.authz_version,
-            &digest,
-        ))?)
-        .to_hex()
-        .to_string(),
-        expected_version: *version,
-        expected_fingerprint: fingerprint.clone(),
-    };
-    if (*version == 0 && fingerprint.is_some()) || (*version > 0 && fingerprint.is_none()) {
-        return Ok(response(
-            &request,
-            &digest,
-            OfflineReplayStatus::Unsupported,
-            None,
-            Some("Existing tables require their exact manifest fingerprint"),
-        ));
-    }
-    if *version == 0 && matches!(principal, ReplayPrincipal::Desktop { .. }) {
-        return Ok(response(
-            &request,
-            &digest,
-            OfflineReplayStatus::Unsupported,
-            None,
-            Some("Desktop offline changes can only modify tables that exist in the cloud"),
-        ));
-    }
-    let shared = master.into_shared_credentials();
-    let builder = match purpose {
-        StoragePurpose::Storage => shared.to_db(principal.project_id()).await,
-        StoragePurpose::User => {
-            shared
-                .to_db_scoped(principal.sub(), principal.project_id())
-                .await
-        }
-        _ => return Err(ApiError::FORBIDDEN),
-    }
-    .map_err(|_| ApiError::service_unavailable("Cannot authorize the offline replay database"))?;
-    let connection = builder
-        .execute()
-        .await
-        .map_err(|_| ApiError::service_unavailable("The offline replay database is unavailable"))?;
-    let existing = match connection.open_table(table).execute().await {
-        Ok(table) => Some(table),
-        Err(flow_like_storage::lancedb::Error::TableNotFound { .. }) => None,
-        Err(
-            flow_like_storage::lancedb::Error::InvalidTableName { .. }
-            | flow_like_storage::lancedb::Error::InvalidInput { .. }
-            | flow_like_storage::lancedb::Error::NotSupported { .. },
-        ) => {
-            return Ok(if previous {
-                unknown(&request, &digest)
-            } else {
-                response(
-                    &request,
-                    &digest,
-                    OfflineReplayStatus::Blocked,
-                    None,
-                    Some("The cloud table cannot be opened"),
-                )
-            });
-        }
-        Err(error) => return Err(retry_later("The cloud table", error)),
-    };
-    if previous {
-        let Some(existing) = existing else {
-            return Ok(unknown(&request, &digest));
-        };
-        let value = match lance_replay::reconcile(&existing, &marker).await {
-            Ok(outcome) => table_outcome(&request, &digest, outcome),
-            Err(_) => unknown(&request, &digest),
-        };
-        return finish_dispatched(context, principal, key, &request, value).await;
-    }
-    if existing.is_none() && *version != 0 {
-        return Ok(response(
-            &request,
-            &digest,
-            OfflineReplayStatus::Conflict,
-            Some(OfflineExpected::TableVersion {
-                version: 0,
-                fingerprint: None,
-            }),
-            Some("The queued table no longer exists"),
-        ));
-    }
-    if *version == 0
-        && !matches!(
-            request.mutation,
-            OfflineMutation::TableInsert { .. } | OfflineMutation::TableUpsert { .. }
-        )
-    {
-        return Ok(response(
-            &request,
-            &digest,
-            OfflineReplayStatus::Unsupported,
-            None,
-            Some("Creating an offline table requires schema-bearing insert or upsert rows"),
-        ));
-    }
-    // Lance's physical bytes include fragments, indexes and manifests. The
-    // logical payload is a quota admission floor, not an exact byte reservation.
-    if !matches!(request.mutation, OfflineMutation::TableDelete { .. }) {
-        let bytes = i64::try_from(serde_json::to_vec(&request.mutation)?.len()).map_err(invalid)?;
-        if let Err(error) = crate::capacity::check_storage_write(
-            state,
-            principal.project_id(),
-            principal.sub(),
-            bytes,
-        )
-        .await
-        {
-            return admission_refused(&request, &digest, error);
-        }
-    }
-    if !claim(context, principal, key, None).await? {
-        return Ok(receipt(context.db, key)
-            .await?
-            .flatten()
-            .unwrap_or_else(|| unknown(&request, &digest)));
-    }
-    if let Err(error) = principal.recheck(context, &request.resource).await {
-        return recheck_refused(context, key, &request, &digest, error).await;
-    }
-    let outcome = if *version == 0 {
-        let rows = match &request.mutation {
-            OfflineMutation::TableInsert { rows } | OfflineMutation::TableUpsert { rows, .. } => {
-                rows.clone()
-            }
-            _ => unreachable!(),
-        };
-        lance_replay::create(&connection, table, &marker, rows).await
-    } else {
-        lance_replay::replay(
-            existing.as_ref().expect("existing table was checked"),
-            &marker,
-            mutation,
-        )
-        .await
-    };
-    let value = match outcome {
-        Ok(outcome) => table_outcome(&request, &digest, outcome),
-        Err(_) => unknown(&request, &digest),
-    };
-    finish_dispatched(context, principal, key, &request, value).await
 }

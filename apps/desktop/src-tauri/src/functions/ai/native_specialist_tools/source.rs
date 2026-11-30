@@ -199,8 +199,8 @@ fn bound_json_text(value: &str, budget: usize) -> String {
 fn bound_source(source: &str, locator: Option<&str>) -> Value {
     let source_chars = source.encode_utf16().count();
     let mut hit = locator.and_then(|locator| source.find(locator));
-    if hit.is_none() {
-        if let Some(locator) = locator {
+    if hit.is_none()
+        && let Some(locator) = locator {
             let mut parts = locator
                 .split(|c: char| !c.is_ascii_alphanumeric() && !"_:@./-".contains(c))
                 .filter(|s| s.len() >= 8)
@@ -208,7 +208,6 @@ fn bound_source(source: &str, locator: Option<&str>) -> Value {
             parts.sort_by_key(|part| std::cmp::Reverse(part.len()));
             hit = parts.into_iter().find_map(|part| source.find(part));
         }
-    }
     let hit_offset = hit.map(|byte| source[..byte].encode_utf16().count());
     let mut start = if source_chars > 60_000 {
         hit_offset.unwrap_or(0).saturating_sub(20_000)
@@ -217,25 +216,21 @@ fn bound_source(source: &str, locator: Option<&str>) -> Value {
     };
     let mut start_byte = utf16_byte(source, start)
         .unwrap_or_else(|| utf16_byte(source, start.saturating_sub(1)).unwrap_or(0));
-    if start > 0 {
-        if let Some(next) = source[start_byte..].find('\n') {
-            if source[start_byte..start_byte + next].encode_utf16().count() < 15_000 {
+    if start > 0
+        && let Some(next) = source[start_byte..].find('\n')
+            && source[start_byte..start_byte + next].encode_utf16().count() < 15_000 {
                 start_byte += next + 1;
                 start = source[..start_byte].encode_utf16().count();
             }
-        }
-    }
     let mut end = (start + 60_000).min(source_chars);
     let mut end_byte =
         utf16_byte(source, end).unwrap_or_else(|| utf16_byte(source, end - 1).unwrap());
-    if end < source_chars {
-        if let Some(previous) = source[..end_byte].rfind('\n') {
-            if previous > start_byte {
+    if end < source_chars
+        && let Some(previous) = source[..end_byte].rfind('\n')
+            && previous > start_byte {
                 end_byte = previous + 1;
                 end = source[..end_byte].encode_utf16().count();
             }
-        }
-    }
     let mut result = json!({"source":&source[start_byte..end_byte],"source_chars":source_chars,"returned_chars":end-start,"start_offset":start,"end_offset":end,"truncated":start>0||end<source_chars});
     if locator.is_some() {
         result["locator_matched"] = json!(hit.is_some());
@@ -399,6 +394,7 @@ fn workflow_documents(source: &str, app_id: &str, board_id: &str) -> Result<Vec<
     let tokens = tokens(source)?;
     let revision = hash(source);
     let mut result = Vec::new();
+    #[allow(clippy::too_many_arguments)]
     fn scope(
         source: &str,
         tokens: &[Token],
@@ -438,12 +434,11 @@ fn workflow_documents(source: &str, app_id: &str, board_id: &str) -> Result<Vec<
                     if source[tokens[cursor - 1].end..tokens[cursor].start].contains('\n') {
                         break;
                     }
-                    if let Some(close) = tokens[cursor].pair {
-                        if close > cursor {
+                    if let Some(close) = tokens[cursor].pair
+                        && close > cursor {
                             cursor = close + 1;
                             continue;
                         }
-                    }
                     cursor += 1;
                 }
                 continue;
@@ -777,8 +772,8 @@ async fn read_document(
                         if let Some(bound) = map.get("path").and_then(Value::as_str) {
                             bindings.push(json!({"location":path,"binding_path":bound}));
                         }
-                        if let Some(action) = map.get("name").and_then(Value::as_str) {
-                            if let Some(context) = map.get("context").filter(|v| v.is_object()) {
+                        if let Some(action) = map.get("name").and_then(Value::as_str)
+                            && let Some(context) = map.get("context").filter(|v| v.is_object()) {
                                 let mut entry = string_projection(
                                     context,
                                     &[
@@ -794,7 +789,6 @@ async fn read_document(
                                 );
                                 bindings.push(entry);
                             }
-                        }
                         for (key, item) in map.iter().take(128) {
                             if ![
                                 "context",
@@ -1583,15 +1577,14 @@ async fn search(session: &NativePlatformSession, args: &Value) -> Result<Value, 
         {
             let mut snapshots = SNAPSHOTS.lock().unwrap_or_else(|p| p.into_inner());
             snapshots.retain(|_, s| s.created.elapsed() < Duration::from_secs(120));
-            if snapshots.len() >= 128 {
-                if let Some(oldest) = snapshots
+            if snapshots.len() >= 128
+                && let Some(oldest) = snapshots
                     .iter()
                     .min_by_key(|(_, s)| s.created)
                     .map(|(id, _)| id.clone())
                 {
                     snapshots.remove(&oldest);
                 }
-            }
             snapshots.insert(id.clone(), snapshot.clone());
         }
         (id, snapshot, 0, "miss")
@@ -1662,13 +1655,13 @@ mod tests {
             "dispatch",
             "orders are shipped using carrier labels",
         );
-        let (hits, _) = rank(&[shipping.clone()], "How does it track shipped orders?");
+        let (hits, _) = rank(std::slice::from_ref(&shipping), "How does it track shipped orders?");
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0]["match_quality"], "partial");
         assert!(rank(&[shipping], "SAML shipped orders").0.is_empty());
         let lease = ranked_document("lease", "lease", "renew the database connection");
         assert!(
-            rank(&[lease.clone()], "Redis distributed lease renewal")
+            rank(std::slice::from_ref(&lease), "Redis distributed lease renewal")
                 .0
                 .is_empty()
         );

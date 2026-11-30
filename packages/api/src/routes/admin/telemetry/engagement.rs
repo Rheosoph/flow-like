@@ -18,6 +18,7 @@ use crate::error::ApiError;
 use crate::middleware::jwt::AppUser;
 use crate::permission::global_permission::GlobalPermission;
 use crate::state::AppState;
+use crate::telemetry::{BACKEND_ANON_ID, BACKEND_SOURCE};
 use crate::utils::time::utc_midnight;
 use axum::extract::{Query, State};
 use axum::{Extension, Json};
@@ -41,8 +42,6 @@ const PAGE_VIEW_ROW_CAP: u64 = 50_000;
 const DEFAULT_EVENT_RETENTION_DAYS: i64 = 30;
 const EVENT_RETENTION_VAR: &str = "FLOW_LIKE_EVENT_RETENTION_DAYS";
 
-const BACKEND_ANON_ID: &str = "backend";
-const BACKEND_SOURCE: &str = "backend";
 const PAGE_VIEW_EVENT: &str = "page_view";
 
 #[derive(Debug, Deserialize, IntoParams)]

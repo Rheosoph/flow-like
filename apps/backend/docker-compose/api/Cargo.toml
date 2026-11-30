@@ -15,17 +15,12 @@ axum.workspace = true
 serde = { workspace = true, features = ["derive", "rc"] }
 serde_json.workspace = true
 tracing.workspace = true
-tracing-subscriber = { workspace = true, features = ["env-filter"] }
 tower-http.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true
 chrono.workspace = true
 metrics.workspace = true
-metrics-exporter-prometheus.workspace = true
-opentelemetry.workspace = true
-opentelemetry_sdk.workspace = true
-opentelemetry-otlp.workspace = true
-tracing-opentelemetry.workspace = true
+flow-like-telemetry.workspace = true
 
 tokio = { version = "1", features = ["full"] }
 reqwest.workspace = true

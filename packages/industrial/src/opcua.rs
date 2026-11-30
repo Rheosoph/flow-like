@@ -978,17 +978,17 @@ impl OpcUaSubscription {
 #[cfg(feature = "opcua")]
 impl Drop for OpcUaSubscription {
     fn drop(&mut self) {
-        if let Some(id) = self.id.take() {
-            if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-                let session = self.session.clone();
-                runtime.spawn(async move {
-                    let _ = tokio::time::timeout(
-                        std::time::Duration::from_secs(5),
-                        session.delete_subscriptions(&[id]),
-                    )
-                    .await;
-                });
-            }
+        if let Some(id) = self.id.take()
+            && let Ok(runtime) = tokio::runtime::Handle::try_current()
+        {
+            let session = self.session.clone();
+            runtime.spawn(async move {
+                let _ = tokio::time::timeout(
+                    std::time::Duration::from_secs(5),
+                    session.delete_subscriptions(&[id]),
+                )
+                .await;
+            });
         }
     }
 }

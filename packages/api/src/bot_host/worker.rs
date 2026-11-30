@@ -54,7 +54,7 @@ use flow_like::{
         platform::{Clearance, PlatformToolBridge, RoomUpdatesBridge},
         run_bot_chat_with_talk,
         run_recovery::resumes_held_round,
-        tool_grants::{GrantStore, ParkedBatch, clear_tokens, resume_note},
+        tool_grants::{ParkedBatch, clear_tokens, resume_note},
         tool_spec::{MEMORY_STORE_TOOL, ToolEffect},
     },
     flow_like_model_provider::provider::is_hosted_provider_name,
@@ -156,7 +156,7 @@ pub(crate) struct Failure {
     /// The bot tells the conversation; otherwise the turn only fails.
     pub post: bool,
     /// Not a failure: the turn asked its owner to approve a call and waits for the answer.
-    pub park: Option<ApprovalRequest>,
+    pub park: Option<Box<ApprovalRequest>>,
     /// Numeric usage captured before the turn failed, without provider response text.
     pub usage_stats: Vec<serde_json::Value>,
 }
@@ -180,7 +180,7 @@ impl Failure {
 
     fn parked(card: ApprovalRequest) -> Self {
         Self {
-            park: Some(card),
+            park: Some(Box::new(card)),
             ..Self::new(CODE_FAILED, "", false, false)
         }
     }
@@ -688,6 +688,10 @@ pub(crate) struct Answer {
 
 type DecisionResult = Option<Result<flow_like::flow::copilot::decision::Decision, ApiError>>;
 
+#[allow(
+    clippy::large_enum_variant,
+    reason = "one per turn decision, never stored"
+)]
 enum Verdict {
     Proceed,
     Acknowledge,
@@ -695,10 +699,7 @@ enum Verdict {
 }
 
 enum Raced<T> {
-    Allowed {
-        outcome: T,
-        decision: DecisionResult,
-    },
+    Allowed { outcome: T },
     Withheld(DecisionResult),
 }
 
@@ -799,10 +800,7 @@ async fn race_decision<T>(
         Some(outcome) => outcome,
         None => chat.await,
     };
-    Raced::Allowed {
-        outcome,
-        decision: decided,
-    }
+    Raced::Allowed { outcome }
 }
 
 async fn apply_decision(
@@ -1135,90 +1133,87 @@ async fn attempt_with(
         in_discussion,
     )
     .await?;
-    if let Some(saved) = &checkpoint {
-        if let Some(text) = flow_like::flow::copilot::run_recovery::finished_reply(saved)
+    if let Some(saved) = &checkpoint
+        && let Some(text) = flow_like::flow::copilot::run_recovery::finished_reply(saved)
             .map_err(|error| Failure::model(&error))?
+    {
+        let failed = decision_event::failed_execution(saved);
+        let mut event_delivery = saved_delivery.and_then(|delivery| delivery.choice);
+        if !failed
+            && saved_delivery
+                .is_some_and(|delivery| delivery.monitoring && delivery.choice.is_none())
         {
-            let failed = decision_event::failed_execution(saved);
-            let mut event_delivery = saved_delivery.and_then(|delivery| delivery.choice);
-            if !failed
-                && saved_delivery
-                    .is_some_and(|delivery| delivery.monitoring && delivery.choice.is_none())
+            event_delivery = Some(
+                super::event_decision::limit_notify(&state.db, turn, EventDecision::Notify).await,
+            );
+            if let Some(event) = super::event_decision::trigger(state, turn).await?
+                && let Some(bit_id) = row
+                    .model_policy
+                    .get("decision")
+                    .and_then(serde_json::Value::as_str)
             {
-                event_delivery = Some(
-                    super::event_decision::limit_notify(&state.db, turn, EventDecision::Notify)
-                        .await,
-                );
-                if let Some(event) = super::event_decision::trigger(state, turn).await?
-                    && let Some(bit_id) = row
-                        .model_policy
-                        .get("decision")
-                        .and_then(serde_json::Value::as_str)
-                {
-                    let history: Vec<_> = transcript.history.iter().rev().take(12).rev().map(|message| json!({"role":message.role,"text":flow_like::flow::copilot::decision::excerpt(&message.content, 1_000)})).collect();
-                    let previous = super::event_decision::previous_result(state, turn).await;
-                    let context = json!({"bot_name":row.name,"instructions":row.instructions,"history":history,
+                let history: Vec<_> = transcript.history.iter().rev().take(12).rev().map(|message| json!({"role":message.role,"text":flow_like::flow::copilot::decision::excerpt(&message.content, 1_000)})).collect();
+                let previous = super::event_decision::previous_result(state, turn).await;
+                let context = json!({"bot_name":row.name,"instructions":row.instructions,"history":history,
                         "monitor_baseline":super::event_decision::baseline_note(previous.as_deref())});
-                    match super::event_decision::classify(
-                        state,
-                        turn,
-                        bit_id,
-                        &event,
-                        &context,
-                        Some(&text),
-                    )
-                    .await
-                    {
-                        Ok(choice) => {
-                            let choice = super::event_decision::guard_ignore(
-                                &state.db, turn, &event, choice,
+                match super::event_decision::classify(
+                    state,
+                    turn,
+                    bit_id,
+                    &event,
+                    &context,
+                    Some(&text),
+                )
+                .await
+                {
+                    Ok(choice) => {
+                        let choice =
+                            super::event_decision::guard_ignore(&state.db, turn, &event, choice)
+                                .await;
+                        event_delivery = Some(
+                            super::event_decision::limit_notify(
+                                &state.db,
+                                turn,
+                                choice.unwrap_or(EventDecision::Notify),
                             )
-                            .await;
-                            event_delivery = Some(
-                                super::event_decision::limit_notify(
-                                    &state.db,
-                                    turn,
-                                    choice.unwrap_or(EventDecision::Notify),
-                                )
-                                .await,
-                            )
-                        }
-                        Err(error) => {
-                            tracing::warn!(%error, turn_id = %turn.id, "Saved monitoring result could not be classified; delivering it")
-                        }
+                            .await,
+                        )
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, turn_id = %turn.id, "Saved monitoring result could not be classified; delivering it")
                     }
                 }
-                let wrapped = decision_event::EventRecovery::new(
-                    recovery.clone(),
-                    saved_delivery.expect("monitoring delivery exists"),
-                );
-                wrapped
-                    .record(event_delivery)
-                    .await
-                    .map_err(|error| Failure::model(&error))?;
             }
-            if failed {
-                event_delivery = None;
-            }
-            let usage = flow_like::flow::copilot::bot_usage::BotUsage::default();
-            usage.restore(saved);
-            return Ok(Answer {
-                acknowledgement: false,
-                silent: event_delivery.is_some_and(EventDecision::quiet)
-                    || requester.answer_is_silent(&text),
-                text,
-                resumed: true,
-                completed: false,
-                event_delivery,
-                note: None,
-                tool_calls: Vec::new(),
-                files: Vec::new(),
-                discussion_proposal: None,
-                discussion_outcome: None,
-                usage_stats: usage.snapshot(),
-                taint: Default::default(),
-            });
+            let wrapped = decision_event::EventRecovery::new(
+                recovery.clone(),
+                saved_delivery.expect("monitoring delivery exists"),
+            );
+            wrapped
+                .record(event_delivery)
+                .await
+                .map_err(|error| Failure::model(&error))?;
         }
+        if failed {
+            event_delivery = None;
+        }
+        let usage = flow_like::flow::copilot::bot_usage::BotUsage::default();
+        usage.restore(saved);
+        return Ok(Answer {
+            acknowledgement: false,
+            silent: event_delivery.is_some_and(EventDecision::quiet)
+                || requester.answer_is_silent(&text),
+            text,
+            resumed: true,
+            completed: false,
+            event_delivery,
+            note: None,
+            tool_calls: Vec::new(),
+            files: Vec::new(),
+            discussion_proposal: None,
+            discussion_outcome: None,
+            usage_stats: usage.snapshot(),
+            taint: Default::default(),
+        });
     }
 
     let (profile, access) = load_profile(state, owner, row.profile_id.as_deref()).await?;
@@ -1704,10 +1699,7 @@ async fn attempt_with(
     );
     let talk_host = Arc::new(super::talk::ServerTalkHost::for_turn(
         state.clone(),
-        super::talk::HeldTurn {
-            turn: turn.clone(),
-            host_id: host_id.to_string(),
-        },
+        super::talk::HeldTurn { turn: turn.clone() },
         ancestors,
         batch.clone(),
     ));
@@ -2638,6 +2630,16 @@ pub fn spawn_worker(state: AppState, config: WorkerConfig) -> Option<JoinHandle<
     }))
 }
 
+async fn attached_images(
+    state: &AppState,
+    conversation_id: &str,
+    message_id: &str,
+) -> Option<Vec<flow_like::flow::copilot::ChatImage>> {
+    let images =
+        crate::routes::inbox::files::message_images(state, conversation_id, message_id).await;
+    (!images.is_empty()).then_some(images)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2846,14 +2848,4 @@ mod tests {
         assert!(cut.ends_with("_(cut: too long to send)_"));
         assert_eq!(clipped("short"), "short");
     }
-}
-
-async fn attached_images(
-    state: &AppState,
-    conversation_id: &str,
-    message_id: &str,
-) -> Option<Vec<flow_like::flow::copilot::ChatImage>> {
-    let images =
-        crate::routes::inbox::files::message_images(state, conversation_id, message_id).await;
-    (!images.is_empty()).then_some(images)
 }

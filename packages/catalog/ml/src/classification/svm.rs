@@ -6,8 +6,8 @@
 use crate::ml::NodeMLModel;
 #[cfg(feature = "execute")]
 use crate::ml::{
-    MAX_ML_PREDICTION_RECORDS, MLModel, ModelWithMeta, POLYNOMIAL_KERNEL_CONSTANT,
-    validate_polynomial_degree, values_to_array1_target, values_to_array2_f64,
+    MAX_ML_PREDICTION_RECORDS, MLModel, ModelWithMeta, apply_svm_kernel, is_positive_finite,
+    values_to_array1_target, values_to_array2_f64,
 };
 use flow_like::flow::board::Board;
 #[cfg(feature = "execute")]
@@ -31,13 +31,10 @@ use linfa::DatasetBase;
 #[cfg(feature = "execute")]
 use linfa::{prelude::Pr, traits::Fit};
 #[cfg(feature = "execute")]
-use linfa_svm::{Svm, SvmError, SvmParams};
+use linfa_svm::{Svm, SvmError};
 #[cfg(feature = "execute")]
 use std::collections::HashSet;
 
-/// Constant term of the polynomial kernel `(<x, x'> + c)^degree`. Fixed so a single kernel
-/// parameter pin can serve all three kernels.
-#[cfg(feature = "execute")]
 /// The SMO solver materialises a dense `n x n` kernel matrix per class, so training cost grows
 /// quadratically with the number of rows.
 #[cfg(feature = "execute")]
@@ -47,37 +44,6 @@ const DENSE_KERNEL_WARN_ROWS: usize = 5000;
 /// tolerance. The exit reason itself is a private field, so the rendered summary is the only signal.
 #[cfg(feature = "execute")]
 const NON_CONVERGED_PREFIX: &str = "Reached maximal iterations";
-
-#[cfg(feature = "execute")]
-fn is_positive(value: f64) -> bool {
-    value.is_finite() && value > 0.0
-}
-
-#[cfg(feature = "execute")]
-fn apply_kernel<T>(
-    params: SvmParams<f64, T>,
-    kernel: &str,
-    kernel_param: f64,
-) -> Result<SvmParams<f64, T>> {
-    match kernel {
-        "Gaussian" => {
-            if !is_positive(kernel_param) {
-                return Err(anyhow!(
-                    "Gaussian kernel parameter must be a finite value > 0, got {kernel_param}"
-                ));
-            }
-            Ok(params.gaussian_kernel(kernel_param))
-        }
-        "Linear" => Ok(params.linear_kernel()),
-        "Polynomial" => {
-            validate_polynomial_degree(kernel_param)?;
-            Ok(params.polynomial_kernel(POLYNOMIAL_KERNEL_CONSTANT, kernel_param))
-        }
-        other => Err(anyhow!(
-            "Unknown kernel `{other}`. Expected `Gaussian`, `Linear` or `Polynomial`"
-        )),
-    }
-}
 
 #[crate::register_node]
 #[derive(Default)]
@@ -198,7 +164,7 @@ impl NodeLogic for FitSVMMultiClassNode {
 
         // linfa panics on an invalid parameter combination instead of returning an error, so the
         // hyperparameters are validated before they reach the solver.
-        if !is_positive(c) {
+        if !is_positive_finite(c) {
             return Err(anyhow!("C must be a finite value > 0, got {c}"));
         }
 
@@ -279,7 +245,7 @@ impl NodeLogic for FitSVMMultiClassNode {
 
         // train model
         let t0 = std::time::Instant::now();
-        let params = apply_kernel(
+        let params = apply_svm_kernel(
             Svm::<f64, Pr>::params().pos_neg_weights(c, c),
             &kernel,
             kernel_param,

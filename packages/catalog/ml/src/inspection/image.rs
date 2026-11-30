@@ -117,6 +117,7 @@ pub struct FlipSampleRequest {
     pub sample: Sample,
     pub labels: Vec<String>,
 }
+#[cfg(feature = "execute")]
 fn flip(mut input: FlipSampleRequest) -> Result<Sample> {
     input.sample.validate(input.labels.len(), 16_777_216)?;
     let [channels, height, width] = input.sample.input.shape.as_slice() else {

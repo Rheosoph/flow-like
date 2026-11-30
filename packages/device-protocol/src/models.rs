@@ -583,15 +583,13 @@ impl ModelsRequest {
             manifest_jws: Some(compact),
             ..
         } = self
-        {
-            if compact.is_empty()
+            && (compact.is_empty()
                 || compact.len() > MODEL_RUNTIME_MANIFEST_MAX_BYTES
                 || !compact
                     .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
-            {
-                return Err(ProtocolError::Invalid("runtime manifest size or encoding"));
-            }
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte)))
+        {
+            return Err(ProtocolError::Invalid("runtime manifest size or encoding"));
         }
         match self {
             Self::Overview {} | Self::Probe {} => Ok(()),

@@ -503,6 +503,7 @@ LIMIT {}"#,
 }
 
 /// A page of the conversation's segments, of `author` or of every author.
+#[cfg(test)]
 pub(super) async fn segments_page<C: ConnectionTrait>(
     db: &C,
     conversation_id: &str,

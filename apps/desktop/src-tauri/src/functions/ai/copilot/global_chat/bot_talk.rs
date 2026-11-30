@@ -592,7 +592,7 @@ mod tests {
     fn store() -> (LocalBotStore, TempDir) {
         let dir = TempDir(std::env::temp_dir().join(format!("bot-talk-{}", create_id())));
         let store =
-            LocalBotStore::open(&dir.0.join("local_bots.db"), Arc::new(Key), Arc::new(Quiet))
+            LocalBotStore::open(dir.0.join("local_bots.db"), Arc::new(Key), Arc::new(Quiet))
                 .unwrap();
         (store, dir)
     }

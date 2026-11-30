@@ -187,8 +187,8 @@ mod tests {
             );
             tracing::trace!(target: "flow_like_standalone::runtime", "probe");
         });
-        let seen = seen.0.lock().unwrap().clone();
-        seen
+
+        seen.0.lock().unwrap().clone()
     }
 
     fn limited(seen: &[(String, Level)]) -> Vec<(String, Level)> {

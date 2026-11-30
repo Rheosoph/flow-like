@@ -392,13 +392,51 @@ fn directive(name: &str, sources: &[&str]) -> String {
     }
 }
 
-// Form events need allow-forms; form-action 'none' still blocks submissions.
-fn sandbox_directive(allow_downloads: bool) -> &'static str {
-    if allow_downloads {
-        "sandbox allow-scripts allow-forms allow-downloads"
-    } else {
-        "sandbox allow-scripts allow-forms"
+/// Sandbox features a granted policy opens on every frame level: the wrapper's
+/// header, the wrapper's child frame and the widget document's header. Sandbox
+/// flags of nested frames only ever narrow, so each level must carry them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FrameSandbox {
+    /// `allow-downloads`
+    pub downloads: bool,
+    /// `allow-popups allow-popups-to-escape-sandbox`: links open in a new
+    /// tab that is an ordinary browsing context, not a sandboxed one.
+    pub links: bool,
+}
+
+impl FrameSandbox {
+    pub fn of(policy: &WidgetPolicy) -> Self {
+        Self {
+            downloads: policy.downloads,
+            links: policy.links,
+        }
     }
+
+    // Form events need allow-forms; form-action 'none' still blocks submissions.
+    fn tokens(self) -> String {
+        let mut tokens = vec!["allow-scripts", "allow-forms"];
+        if self.downloads {
+            tokens.push("allow-downloads");
+        }
+        if self.links {
+            tokens.extend(["allow-popups", "allow-popups-to-escape-sandbox"]);
+        }
+        tokens.join(" ")
+    }
+}
+
+/// A bare flag is the downloads flag (callers from before `links`).
+impl From<bool> for FrameSandbox {
+    fn from(downloads: bool) -> Self {
+        Self {
+            downloads,
+            links: false,
+        }
+    }
+}
+
+fn sandbox_directive(sandbox: FrameSandbox) -> String {
+    format!("sandbox {}", sandbox.tokens())
 }
 
 /// CSP of a widget entry document. `bundle_sources` are the widget's own
@@ -480,7 +518,7 @@ pub fn widget_document_csp(
         "form-action 'none'".to_string(),
     ];
     if include_sandbox {
-        directives.push(sandbox_directive(policy.downloads).to_string());
+        directives.push(sandbox_directive(FrameSandbox::of(policy)));
     }
     directives.join("; ")
 }
@@ -498,10 +536,11 @@ fn frame_directives(child_urls: &[String]) -> Vec<String> {
 }
 
 /// CSP of the wrapper document. `child_urls` are the exact absolute widget
-/// document URLs it may frame (see [`is_child_document_url`]).
-pub fn widget_frame_csp(child_urls: &[String], allow_downloads: bool) -> String {
+/// document URLs it may frame (see [`is_child_document_url`]); `sandbox` comes
+/// from the granted policy ([`FrameSandbox::of`]; a bare `bool` is downloads).
+pub fn widget_frame_csp(child_urls: &[String], sandbox: impl Into<FrameSandbox>) -> String {
     let mut directives = frame_directives(child_urls);
-    directives.push(sandbox_directive(allow_downloads).to_string());
+    directives.push(sandbox_directive(sandbox.into()));
     directives.join("; ")
 }
 
@@ -524,7 +563,7 @@ pub fn widget_frame_document(
     widget_id: &str,
     grant: &str,
     runtime: Option<&str>,
-    allow_downloads: bool,
+    sandbox: impl Into<FrameSandbox>,
 ) -> Option<String> {
     if !child_base.is_empty() && !child_base.ends_with('/') {
         return None;
@@ -536,11 +575,7 @@ pub fn widget_frame_document(
     if !is_relative_document_path(&child_src) && !is_child_document_url(&child_src) {
         return None;
     }
-    let sandbox = if allow_downloads {
-        "allow-scripts allow-forms allow-downloads"
-    } else {
-        "allow-scripts allow-forms"
-    };
+    let sandbox = sandbox.into().tokens();
     Some(format!(
         "<!doctype html><html><head><meta charset=\"utf-8\">\
 <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
@@ -1109,6 +1144,15 @@ mod tests {
             widget_frame_csp(std::slice::from_ref(&child), true)
                 .ends_with("sandbox allow-scripts allow-forms allow-downloads")
         );
+        let links = FrameSandbox {
+            downloads: false,
+            links: true,
+        };
+        assert!(
+            widget_frame_csp(std::slice::from_ref(&child), links).ends_with(
+                "sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox"
+            )
+        );
 
         let prefixes: Vec<String> = vec![
             format!("flow-widget://localhost/com.example.maps/{HASH}/"),
@@ -1151,6 +1195,30 @@ mod tests {
         assert!(downloads.contains(
             "frame.setAttribute('sandbox','allow-scripts allow-forms allow-downloads');"
         ));
+        let policy = WidgetPolicy {
+            downloads: true,
+            links: true,
+            ..WidgetPolicy::default()
+        };
+        let both = FrameSandbox::of(&policy);
+        assert_eq!(
+            both,
+            FrameSandbox {
+                downloads: true,
+                links: true
+            }
+        );
+        let linked = widget_frame_document("../../", "live-map", &grant, None, both).unwrap();
+        assert!(linked.contains(
+            "frame.setAttribute('sandbox','allow-scripts allow-forms allow-downloads allow-popups allow-popups-to-escape-sandbox');"
+        ));
+        assert_eq!(
+            FrameSandbox::from(true),
+            FrameSandbox {
+                downloads: true,
+                links: false
+            }
+        );
         assert!(downloads.contains(&format!(
             "frame.setAttribute('src','../../widgets/live-map/index.{grant}.html');"
         )));

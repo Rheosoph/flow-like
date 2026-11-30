@@ -96,7 +96,7 @@ fn metadata_resource_budget_preserves_guest_limits() {
     let limits = metadata_limits();
     assert_eq!(limits.max_instances, 4);
     assert_eq!(limits.memory_limit, 128 * 1024 * 1024);
-    assert_eq!(limits.max_table_elements, 20_000);
+    assert_eq!(limits.max_table_elements, 100_000);
     assert_eq!(
         limits.fuel_limit,
         flow_like_wasm::compilation::WasmLimits::restrictive().fuel_limit

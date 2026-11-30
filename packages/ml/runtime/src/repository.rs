@@ -1616,6 +1616,7 @@ impl TrainingRepository {
         Ok(deployment)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn promote_in_transaction(
         &self,
         tx: &Connection,
@@ -1629,13 +1630,10 @@ impl TrainingRepository {
         if deployment_id.is_empty() || expected_generation < 0 {
             return Err(invalid("deployment ID and nonnegative generation required"));
         }
-        let report: EvaluationReport = read_json(
-            &tx,
-            "SELECT body FROM evaluations WHERE id=?",
-            evaluation_id,
-        )?;
+        let report: EvaluationReport =
+            read_json(tx, "SELECT body FROM evaluations WHERE id=?", evaluation_id)?;
         let artifact: ModelArtifact = read_json(
-            &tx,
+            tx,
             "SELECT body FROM artifacts WHERE id=?",
             &report.artifact_id,
         )?;
@@ -1712,7 +1710,7 @@ impl TrainingRepository {
             metric_policy,
             updated_at_ms: at_ms,
         };
-        save_deployment(&tx, &deployment)?;
+        save_deployment(tx, &deployment)?;
         Ok(deployment)
     }
 
@@ -1772,11 +1770,8 @@ impl TrainingRepository {
         expected_generation: i64,
         at_ms: i64,
     ) -> Result<Deployment> {
-        let mut deployment: Deployment = read_json(
-            &tx,
-            "SELECT body FROM deployments WHERE id=?",
-            deployment_id,
-        )?;
+        let mut deployment: Deployment =
+            read_json(tx, "SELECT body FROM deployments WHERE id=?", deployment_id)?;
         if deployment.generation != expected_generation {
             return Err(Error::Conflict("deployment generation changed".into()));
         }
@@ -1792,7 +1787,7 @@ impl TrainingRepository {
             ));
         }
         let artifact: ModelArtifact =
-            read_json(&tx, "SELECT body FROM artifacts WHERE id=?", &previous)?;
+            read_json(tx, "SELECT body FROM artifacts WHERE id=?", &previous)?;
         self.read_blob(&artifact.blob)?;
         deployment.previous_artifact_id = Some(deployment.active_artifact_id);
         deployment.active_artifact_id = previous;
@@ -1802,7 +1797,7 @@ impl TrainingRepository {
         deployment.paused = previous_state.paused;
         deployment.generation += 1;
         deployment.updated_at_ms = at_ms;
-        save_deployment(&tx, &deployment)?;
+        save_deployment(tx, &deployment)?;
         Ok(deployment)
     }
 
@@ -3671,14 +3666,14 @@ pub(crate) fn training_ready(snapshot: &DatasetSnapshot, recipe: &Value) -> Resu
                 }
             }
         }
-        if classes.is_empty() {
-            if let Some(label) = sample.payload["label"].as_str() {
-                let class = labels
-                    .iter()
-                    .position(|candidate| candidate.as_str() == Some(label))
-                    .ok_or_else(|| invalid("accepted label is absent from recipe label order"))?;
-                classes.insert(class);
-            }
+        if classes.is_empty()
+            && let Some(label) = sample.payload["label"].as_str()
+        {
+            let class = labels
+                .iter()
+                .position(|candidate| candidate.as_str() == Some(label))
+                .ok_or_else(|| invalid("accepted label is absent from recipe label order"))?;
+            classes.insert(class);
         }
         for class in classes {
             if class >= labels.len() {

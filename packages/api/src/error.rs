@@ -49,7 +49,7 @@ pub struct ApiError {
     report_summary: Option<String>,
     report_details: Option<String>,
     db_conflict: Option<crate::db::DbConflict>,
-    quota: Option<QuotaLimitDetails>,
+    quota: Option<Box<QuotaLimitDetails>>,
 }
 
 // Associated constants for enum-like usage without parentheses
@@ -321,7 +321,7 @@ impl ApiError {
             Some(message),
             ReportPolicy::Ignore,
         );
-        error.quota = Some(details);
+        error.quota = Some(Box::new(details));
         error
     }
 
@@ -482,7 +482,7 @@ impl IntoResponse for ApiError {
                     code,
                     id: error_id.as_deref(),
                     message: public_message,
-                    quota: self.quota.as_ref(),
+                    quota: self.quota.as_deref(),
                 },
             }),
         )

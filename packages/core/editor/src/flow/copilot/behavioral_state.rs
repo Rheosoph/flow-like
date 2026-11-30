@@ -157,18 +157,17 @@ impl TryFrom<BehavioralStateSnapshot> for FlowScriptBehavioralState {
                     "Stored check fingerprints do not match its fixed expectation",
                 ));
             }
-            if let Some(input) = &check.input {
-                if flowscript_behavioral_payload_fingerprint(&input.payload)
+            if let Some(input) = &check.input
+                && (flowscript_behavioral_payload_fingerprint(&input.payload)
                     != check.payload_fingerprint
                     || serde_json::to_vec(&input.payload)
                         .expect("JSON serializes")
                         .len()
-                        > MAX_EXPECTED_BYTES
-                {
-                    return Err(malformed(
-                        "Stored input does not match its fingerprint or exceeds 16 KiB",
-                    ));
-                }
+                        > MAX_EXPECTED_BYTES)
+            {
+                return Err(malformed(
+                    "Stored input does not match its fingerprint or exceeds 16 KiB",
+                ));
             }
             if let Some(observation) = &check.observation {
                 observation.revision.validate()?;

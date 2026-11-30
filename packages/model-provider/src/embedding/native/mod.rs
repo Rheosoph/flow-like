@@ -32,11 +32,11 @@ impl SessionOptions {
             .map(Ok)
             .unwrap_or_else(|| std::thread::available_parallelism().map(usize::from))?;
         anyhow::ensure!(threads > 0, "intra_threads must be greater than zero");
-        Ok(crate::ml::ort_runtime::configured_session_builder()?
+        crate::ml::ort_runtime::configured_session_builder()?
             .with_optimization_level(GraphOptimizationLevel::Level3)
             .map_err(|error| anyhow::anyhow!(error.to_string()))?
             .with_intra_threads(threads)
-            .map_err(|error| anyhow::anyhow!(error.to_string()))?)
+            .map_err(|error| anyhow::anyhow!(error.to_string()))
     }
 
     pub fn load_file(&self, path: impl AsRef<Path>) -> Result<Session> {

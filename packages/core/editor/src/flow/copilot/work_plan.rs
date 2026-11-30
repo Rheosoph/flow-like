@@ -27,7 +27,7 @@ pub(super) fn update_work_plan_tool_spec() -> PlatformToolSpec {
     PlatformToolSpec {
         name: UPDATE_WORK_PLAN_TOOL,
         description: "Record or revise this run's work plan and continuation checkpoint. Pass the full plan and the last returned revision (0 initially). Only one step may be in_progress. Completed steps need verification describing observed evidence. Use blocked with a concrete checkpoint when input, approval or an external dependency is needed. The record survives context compaction and can be saved by a host with durable recovery. It grants no permissions.",
-        schema: schema,
+        schema,
         approval: ToolApprovalSpec::None,
         timeout_secs: 5,
     }

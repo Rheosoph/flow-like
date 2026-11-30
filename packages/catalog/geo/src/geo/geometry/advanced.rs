@@ -638,9 +638,11 @@ mod runtime {
     const INTERSECTION_BATCH_SIZE: usize = 256;
 
     macro_rules! ensure {
-        ($condition:expr, $($message:tt)*) => {
-            if !$condition { bail!($($message)*); }
-        };
+        ($condition:expr, $($message:tt)*) => {{
+            #[allow(clippy::neg_cmp_op_on_partial_ord, reason = "a NaN operand must fail the check")]
+            let failed = !$condition;
+            if failed { bail!($($message)*); }
+        }};
     }
 
     fn input<'a>(inputs: &'a Value, name: &str) -> Result<&'a Value> {
@@ -1521,17 +1523,17 @@ mod runtime {
             Some(LineIntersection::SinglePoint { intersection, .. }) => {
                 push_unique_point(points, point_keys, intersection.into(), budget)?;
             }
-            Some(LineIntersection::Collinear { intersection }) => {
-                if intersection.start != intersection.end {
-                    push_unique_line(
-                        lines,
-                        line_keys,
-                        LineString::new(vec![intersection.start, intersection.end]),
-                        budget,
-                    )?;
-                }
+            Some(LineIntersection::Collinear { intersection })
+                if intersection.start != intersection.end =>
+            {
+                push_unique_line(
+                    lines,
+                    line_keys,
+                    LineString::new(vec![intersection.start, intersection.end]),
+                    budget,
+                )?;
             }
-            None => {}
+            Some(LineIntersection::Collinear { .. }) | None => {}
         }
         Ok(())
     }

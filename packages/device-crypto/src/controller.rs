@@ -699,8 +699,8 @@ pub fn verify_device_receipt(
             .split('.')
             .nth(1)
             .context("Invalid signed identity")?;
-        Ok(serde_json::from_slice(&URL_SAFE_NO_PAD.decode(encoded)?)
-            .map_err(|_| anyhow::anyhow!("Invalid signed identity"))?)
+        serde_json::from_slice(&URL_SAFE_NO_PAD.decode(encoded)?)
+            .map_err(|_| anyhow::anyhow!("Invalid signed identity"))
     }
     let template: OnboardingManifest = payload(expected_manifest)?;
     let manifest = verify_manifest(expected_manifest, controller_key, template.issued_at)?;

@@ -114,7 +114,7 @@ pub(super) async fn context_with_logic(logic: Arc<dyn NodeLogic>) -> ExecutionCo
         HTTPClient::new_without_refetch(),
     ));
     let run: Weak<Mutex<Run>> = Weak::new();
-    let context = ExecutionContext::new(
+    ExecutionContext::new(
         nodes,
         &run,
         &state,
@@ -131,8 +131,7 @@ pub(super) async fn context_with_logic(logic: Arc<dyn NodeLogic>) -> ExecutionCo
         Arc::new(AHashMap::new()),
         None,
     )
-    .await;
-    context
+    .await
 }
 
 #[tokio::test]

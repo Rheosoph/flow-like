@@ -345,8 +345,10 @@ fn built_in_rates_are_valid_and_reserve_the_estimated_cost() {
 
 #[test]
 fn request_bodies_are_bounded() {
-    assert!(MAX_TRANSCRIPTION_BODY_BYTES > MAX_AUDIO_BYTES * 4 / 3);
-    assert!(MAX_SPEECH_BODY_BYTES >= 4096 * 4);
+    const {
+        assert!(MAX_TRANSCRIPTION_BODY_BYTES > MAX_AUDIO_BYTES * 4 / 3);
+        assert!(MAX_SPEECH_BODY_BYTES >= 4096 * 4);
+    };
 }
 
 #[tokio::test]

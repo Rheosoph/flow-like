@@ -711,7 +711,7 @@ impl flow_like_bot_tools::user_context::UserContextBackend for HubUserContext {
             .hub
             .read(
                 &self.0.path("user-context/available"),
-                vec![("conversation_id".into(), room.clone())],
+                vec![("conversation_id", room.clone())],
             )
             .await
             .map_err(|error| anyhow!("Could not list context participants: {error}"))?;

@@ -731,18 +731,17 @@ async fn execute_prepared(
             crate::event_sink::oauth::capture_authority(&profile.hub_profile, token.as_deref())
                 .await?;
     }
-    if let Some(binding) = overrides.native_auth.as_ref() {
-        if !binding.is_current()
+    if let Some(binding) = overrides.native_auth.as_ref()
+        && (!binding.is_current()
             || profile.hub_profile.id != binding.profile_id
             || flow_like::hub::hub_origin(&profile.hub_profile.hub, profile.hub_profile.secure)
                 .as_deref()
-                != Some(binding.hub.as_str())
+                != Some(binding.hub.as_str()))
         {
             return Err(TauriFunctionError::new(
                 "The execution profile or authentication session changed",
             ));
         }
-    }
     if let Some(hub) = &overrides.execution_hub {
         profile.hub_profile.hub = hub.clone();
     }

@@ -5,7 +5,15 @@ use ValType::{I32, I64};
 
 // The core SDK uses integer pointers and handles. Empty handles and failed writes
 // preserve that ABI while granting no capability during metadata extraction.
-pub(super) const IMPORTS: &[(&str, &str, &[ValType], Option<ValType>, i64)] = &[
+type CoreImport = (
+    &'static str,
+    &'static str,
+    &'static [ValType],
+    Option<ValType>,
+    i64,
+);
+
+pub(super) const IMPORTS: &[CoreImport] = &[
     ("env", "abort", &[I32, I32, I32, I32], None, 0),
     ("env", "host_log", &[I32, I32, I32], None, 0),
     ("env", "host_stream", &[I32, I32, I32, I32], None, 0),

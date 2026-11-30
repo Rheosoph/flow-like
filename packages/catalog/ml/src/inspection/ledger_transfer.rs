@@ -963,7 +963,7 @@ mod transfer {
         }
 
         fn refusal(outcome: Result<TrainingLedgerTransfer>) -> String {
-            outcome.err().expect("the transfer is refused").to_string()
+            outcome.expect_err("the transfer is refused").to_string()
         }
 
         /// The first `.export-` or `.import-` staging folder in `folder`.

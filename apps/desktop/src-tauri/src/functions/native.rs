@@ -395,7 +395,7 @@ pub async fn native_read_shared_file(path: String) -> Result<Value, String> {
         let root = apple::shared_files_directory()?;
         #[cfg(target_os = "android")]
         let root = crate::android_mobile::shared_files_directory()?;
-        return tokio::task::spawn_blocking(move || {
+        tokio::task::spawn_blocking(move || {
             let (bytes, name) = shared_files::read(&root, std::path::Path::new(&path))?;
             let mime_type = flow_like_types::mime_guess::from_path(&name)
                 .first_or_octet_stream()
@@ -403,7 +403,7 @@ pub async fn native_read_shared_file(path: String) -> Result<Value, String> {
             Ok(json!({"bytes":bytes,"name":name,"mimeType":mime_type}))
         })
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| e.to_string())?
     }
     #[cfg(not(any(target_os = "ios", target_os = "macos", target_os = "android")))]
     {
@@ -433,7 +433,7 @@ pub async fn native_write_clipboard(app: AppHandle, payload: Value) -> Result<Va
             let _ = tx.send(apple::write_clipboard(payload));
         })
         .map_err(|e| e.to_string())?;
-        return rx.await.map_err(|e| e.to_string())?;
+        rx.await.map_err(|e| e.to_string())?
     }
     #[cfg(target_os = "android")]
     {

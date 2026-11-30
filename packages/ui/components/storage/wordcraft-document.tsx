@@ -19,7 +19,11 @@ import {
 	editorLicensesUrl,
 	readEditorRuntimeMessage,
 } from "./editor-runtime";
-import { EditorLoadFailure, EditorLoading } from "./editor-runtime-status";
+import {
+	EditorFrameArea,
+	EditorLoadFailure,
+	EditorLoading,
+} from "./editor-runtime-status";
 import {
 	FileSaveProgress,
 	type FileSaveStatus,
@@ -533,7 +537,7 @@ function WordcraftSession({
 					)}
 				</div>
 			)}
-			<div className="relative flex-1 min-h-0">
+			<EditorFrameArea>
 				{status !== "failed" && (
 					<iframe
 						ref={frame}
@@ -558,7 +562,7 @@ function WordcraftSession({
 						downloadName={filename}
 					/>
 				)}
-			</div>
+			</EditorFrameArea>
 		</div>
 	);
 }

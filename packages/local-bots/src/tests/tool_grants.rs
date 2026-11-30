@@ -361,12 +361,11 @@ fn a_grant_lapses_after_ninety_days_unused_and_a_use_slides_it_once_a_day() {
     set_expiry(&fixture, &bot.id, Some(now - DAY));
     assert!(fixture.store.tool_grants(&bot.id).unwrap().is_empty());
     assert!(fixture.store.tool_keys(&bot.id).unwrap().is_empty());
-    assert_eq!(
-        fixture
+    assert!(
+        !fixture
             .store
             .delete_tool_key(&bot.id, "code_run", "host:example.com")
             .unwrap(),
-        false,
         "the lapsed row was swept"
     );
     fixture.store.touch_tool_keys(&bot.id, &used).unwrap();

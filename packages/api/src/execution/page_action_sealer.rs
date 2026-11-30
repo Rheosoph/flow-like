@@ -8,6 +8,9 @@
 
 use std::collections::HashSet;
 
+use flow_like::a2ui::page_action_routing::{
+    bound_string, is_workflow_action, strip_action_routing, strip_binding_routing, workflow_binding,
+};
 use serde_json::{Map, Value};
 
 use super::{PageActionJwtParams, sign_page_action_capability};
@@ -632,74 +635,6 @@ impl PageActionSealingContext {
             "capabilityJwt": capability_jwt,
             "manifestRevision": self.source_manifest_revision,
         })))
-    }
-}
-
-fn is_workflow_action(map: &Map<String, Value>) -> bool {
-    map.get("name").and_then(Value::as_str) == Some("workflow_event")
-}
-
-fn workflow_binding(map: &Map<String, Value>) -> Option<&Map<String, Value>> {
-    ["workflow", "workflowEvent", "workflow_event"]
-        .iter()
-        .find_map(|key| map.get(*key).and_then(Value::as_object))
-}
-
-fn bound_string(value: Option<&Value>) -> Option<String> {
-    match value? {
-        Value::String(value) => Some(value.clone()),
-        Value::Object(value) => value
-            .get("literalString")
-            .or_else(|| value.get("literal_string"))
-            .and_then(Value::as_str)
-            .map(ToOwned::to_owned),
-        _ => None,
-    }
-}
-
-fn strip_binding_routing(binding: &mut Map<String, Value>) {
-    for binding_key in ["workflow", "workflowEvent", "workflow_event"] {
-        let Some(workflow) = binding.get_mut(binding_key).and_then(Value::as_object_mut) else {
-            continue;
-        };
-        for route_key in [
-            "flowId",
-            "flow_id",
-            "eventId",
-            "event_id",
-            "nodeId",
-            "node_id",
-            "appId",
-            "app_id",
-            "boardId",
-            "board_id",
-            "boardVersion",
-            "board_version",
-        ] {
-            workflow.remove(route_key);
-        }
-    }
-}
-
-fn strip_action_routing(action: &mut Map<String, Value>) {
-    let Some(context) = action.get_mut("context").and_then(Value::as_object_mut) else {
-        return;
-    };
-    for key in [
-        "nodeId",
-        "node_id",
-        "flowId",
-        "flow_id",
-        "eventId",
-        "event_id",
-        "appId",
-        "app_id",
-        "boardId",
-        "board_id",
-        "boardVersion",
-        "board_version",
-    ] {
-        context.remove(key);
     }
 }
 

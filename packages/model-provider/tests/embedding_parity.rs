@@ -321,8 +321,10 @@ fn read_vectors(model: &Model) -> Result<Vec<f32>> {
     )?;
     ensure!(bytes.len() % 4 == 0, "Invalid f32 fixture length");
     Ok(bytes
-        .chunks_exact(4)
-        .map(|bytes| f32::from_le_bytes(bytes.try_into().unwrap()))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|bytes| f32::from_le_bytes(*bytes))
         .collect())
 }
 

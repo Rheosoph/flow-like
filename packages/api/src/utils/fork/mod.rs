@@ -1750,7 +1750,7 @@ pub(crate) async fn materialize_meta(
                 continue;
             }
         };
-        overlay_board_page_ids_from_rows(&mut board_proto, src_board_id, &src_page_rows);
+        overlay_board_page_ids_from_rows(&mut board_proto, src_board_id, src_page_rows);
         let new_board_id = maps.translate_board(src_board_id);
         let mut remapped = remap_board(board_proto, &mut maps)?;
         remapped.id = new_board_id.clone();
@@ -1765,11 +1765,11 @@ pub(crate) async fn materialize_meta(
     // to the canonical board-scoped binary path
     // (`apps/{app}/_{board_id}/{page_id}.page`).
     let shipped_pages = fork_pages_db_driven(
-        &src_meta_store,
-        &dst_meta_store,
-        &src_prefix,
-        &dst_prefix,
-        &src_page_rows,
+        src_meta_store,
+        dst_meta_store,
+        src_prefix,
+        dst_prefix,
+        src_page_rows,
         &maps,
         &shipped_boards,
         &mut skipped,
@@ -2002,10 +2002,10 @@ pub(crate) async fn materialize_meta(
     // bindings (event_id / page_id) live inside `Page` JSON, not here.
     let shipped_widgets = if policy.widgets {
         fork_widgets(
-            &src_meta_store,
-            &dst_meta_store,
-            &src_prefix,
-            &dst_prefix,
+            src_meta_store,
+            dst_meta_store,
+            src_prefix,
+            dst_prefix,
             &maps,
             &mut skipped,
         )
@@ -2033,10 +2033,10 @@ pub(crate) async fn materialize_meta(
     // we use for live boards. The template id rewrite is layered on top.
     let shipped_templates = if policy.templates {
         fork_templates(
-            &src_meta_store,
-            &dst_meta_store,
-            &src_prefix,
-            &dst_prefix,
+            src_meta_store,
+            dst_meta_store,
+            src_prefix,
+            dst_prefix,
             &mut maps,
             &mut skipped,
         )
@@ -2065,8 +2065,8 @@ pub(crate) async fn materialize_meta(
     // per-user working data, not part of the app, and the destination
     // starts them empty.
     copy_metadata_with_translation(
-        &src_content_store,
-        &dst_content_store,
+        src_content_store,
+        dst_content_store,
         &src_prefix.clone().join("metadata"),
         &dst_prefix.clone().join("metadata"),
         &maps,
@@ -3155,6 +3155,7 @@ async fn write_destination_page(
 /// A page that cannot travel is reported, not just logged: the
 /// destination is missing an interface its board still expects, and
 /// only the caller can tell the user.
+#[allow(clippy::too_many_arguments)]
 async fn fork_pages_db_driven(
     src_store: &Arc<dyn flow_like_storage::object_store::ObjectStore>,
     dst_store: &Arc<dyn flow_like_storage::object_store::ObjectStore>,
@@ -3288,18 +3289,6 @@ where
         }
     }
     out
-}
-
-fn app_visibility_to_proto(v: &flow_like::app::AppVisibility) -> i32 {
-    match v {
-        flow_like::app::AppVisibility::Public => proto::AppVisibility::Public as i32,
-        flow_like::app::AppVisibility::PublicRequestAccess => {
-            proto::AppVisibility::PublicRequestAccess as i32
-        }
-        flow_like::app::AppVisibility::Private => proto::AppVisibility::Private as i32,
-        flow_like::app::AppVisibility::Prototype => proto::AppVisibility::Prototype as i32,
-        flow_like::app::AppVisibility::Offline => proto::AppVisibility::Offline as i32,
-    }
 }
 
 fn app_visibility_to_db(v: &flow_like::app::AppVisibility) -> Visibility {

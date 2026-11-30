@@ -1,6 +1,6 @@
 use super::RuntimeCredentialsTrait;
 #[cfg(feature = "gcp")]
-use crate::credentials::CredentialsAccess;
+use crate::credentials::{CredentialsAccess, scoped_content_path_prefixes};
 use crate::state::{AppState, State};
 #[cfg(feature = "gcp")]
 use flow_like::credentials::{SharedCredentials, gcp_credentials::GcpSharedCredentials};
@@ -637,46 +637,6 @@ fn scoped_prefixes(sub: &str, app_id: &str, mode: &CredentialsAccess) -> (Vec<St
             unreachable!("device credentials are minted separately")
         }
     }
-}
-
-#[cfg(feature = "gcp")]
-fn scoped_content_path_prefixes(
-    apps_prefix: &str,
-    user_prefix: &str,
-    mode: &CredentialsAccess,
-) -> (Option<String>, Option<String>) {
-    let app = matches!(
-        mode,
-        CredentialsAccess::EditApp
-            | CredentialsAccess::ReadApp
-            | CredentialsAccess::ReadAppContent
-            | CredentialsAccess::EditAppContent
-            | CredentialsAccess::ReadAppFiles
-            | CredentialsAccess::EditAppFiles
-            | CredentialsAccess::ReadAppDb
-            | CredentialsAccess::EditAppDb
-            | CredentialsAccess::InvokeRead
-            | CredentialsAccess::InvokeWrite
-            | CredentialsAccess::ServerExecute
-            | CredentialsAccess::DeviceExecute { .. }
-            | CredentialsAccess::ShadowExecute
-    )
-    .then(|| apps_prefix.to_string());
-
-    let user = matches!(
-        mode,
-        CredentialsAccess::EditUser
-            | CredentialsAccess::ReadUser
-            | CredentialsAccess::InvokeNone
-            | CredentialsAccess::InvokeRead
-            | CredentialsAccess::InvokeWrite
-            | CredentialsAccess::ServerExecute
-            | CredentialsAccess::DeviceExecute { .. }
-            | CredentialsAccess::ShadowExecute
-    )
-    .then(|| user_prefix.to_string());
-
-    (app, user)
 }
 
 /// Where the base OAuth2 token that the STS Credential Access Boundary exchange

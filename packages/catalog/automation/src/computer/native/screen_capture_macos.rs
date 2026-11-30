@@ -191,7 +191,7 @@ fn rgba(image: &CGImage) -> Captured {
     let [red, green, blue, alpha] = offsets;
     let mut buffer = Vec::with_capacity(width * height * 4);
     for row in data.chunks_exact(bytes_per_row).take(height) {
-        for pixel in row[..width * 4].chunks_exact(4) {
+        for pixel in row[..width * 4].as_chunks::<4>().0 {
             buffer.extend_from_slice(&[
                 pixel[red],
                 pixel[green],

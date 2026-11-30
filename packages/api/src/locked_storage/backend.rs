@@ -212,10 +212,11 @@ pub(crate) fn attachment_disposition(file_name: &str) -> String {
 #[cfg(test)]
 #[derive(Default)]
 pub struct MemoryLocked {
-    pub objects: parking_lot::Mutex<
-        std::collections::HashMap<String, (Vec<u8>, Option<DateTime<Utc>>, bool)>,
-    >,
+    pub objects: parking_lot::Mutex<std::collections::HashMap<String, MemoryObject>>,
 }
+
+#[cfg(test)]
+type MemoryObject = (Vec<u8>, Option<DateTime<Utc>>, bool);
 
 #[cfg(test)]
 impl MemoryLocked {

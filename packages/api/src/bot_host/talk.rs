@@ -509,7 +509,6 @@ pub(crate) async fn headless_verdict(
 #[derive(Clone)]
 pub(crate) struct HeldTurn {
     pub turn: bot_turn::Model,
-    pub host_id: String,
 }
 
 #[derive(Default)]

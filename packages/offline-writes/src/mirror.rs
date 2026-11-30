@@ -104,7 +104,7 @@ struct Retained {
 enum Step {
     Missing,
     Unchanged,
-    Snapshot(String, LazySnapshot),
+    Snapshot(String, Box<LazySnapshot>),
 }
 
 /// Lazy mode state of a manager.
@@ -1034,7 +1034,7 @@ impl TableOverlay {
                 self.confirm_lazy(manager, lazy, files, now)?;
                 return Ok(RefreshOutcome::Unchanged);
             }
-            Step::Snapshot(name, snapshot) => (name, snapshot),
+            Step::Snapshot(name, snapshot) => (name, *snapshot),
         };
         let prefetch = manager.queue.prefetch(&self.key)?;
         lazy.prepare(&name, &snapshot.files, prefetch);
@@ -1122,7 +1122,7 @@ impl TableOverlay {
             .mirror
             .snapshot(&remote, &manager.local()?, &name, previous_files)
             .await?;
-        Ok(Step::Snapshot(name, snapshot))
+        Ok(Step::Snapshot(name, Box::new(snapshot)))
     }
 
     #[allow(clippy::too_many_arguments)]

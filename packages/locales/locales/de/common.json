@@ -3651,6 +3651,8 @@
 	"widgetCapabilityEffectiveSandbox": "Effektive Sandbox",
 	"widgetCapabilityGrantedBy": "gewährt durch {{capability}}",
 	"widgetCapabilityIframeSandbox": "iframe-Sandbox",
+	"widgetCapabilityLinks": "Links öffnen",
+	"widgetCapabilityLinksDescription": "Das Widget kann Webseiten in einem neuen Browser-Tab öffnen, zum Beispiel wenn du auf einen Link darin klickst. Die Adresse eines Links kann Daten enthalten, sodass das Widget ihn auch nutzen kann, um Daten an jede Website zu senden.",
 	"widgetCapabilityMedia": "Audiowiedergabe",
 	"widgetCapabilityMediaDescription": "Das Widget darf Medien aus seinem Bundle sowie Audio-Streams abspielen, die von den Flows dieser App genehmigt wurden.",
 	"widgetCapabilityMicrophone": "Mikrofon",

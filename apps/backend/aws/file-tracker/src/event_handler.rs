@@ -361,8 +361,10 @@ mod tests {
     use std::sync::Arc;
 
     fn record(event_name: &str, key: &str, sequencer: &str) -> S3EventRecord {
-        let mut event = S3EventRecord::default();
-        event.event_name = Some(event_name.into());
+        let mut event = S3EventRecord {
+            event_name: Some(event_name.into()),
+            ..Default::default()
+        };
         event.s3.bucket.name = Some("content".into());
         event.s3.object.key = Some(key.into());
         event.s3.object.sequencer = Some(sequencer.into());
@@ -380,8 +382,10 @@ mod tests {
     #[test]
     fn archive_notifications_are_acknowledged_without_storage_or_database_access() {
         for event_name in ["ObjectCreated:Put", "ObjectRemoved:Delete"] {
-            let mut event = S3EventRecord::default();
-            event.event_name = Some(event_name.into());
+            let mut event = S3EventRecord {
+                event_name: Some(event_name.into()),
+                ..Default::default()
+            };
             event.s3.bucket.name = Some("content".into());
             event.s3.object.key = Some("device-archives%2Fowner%2Farchive.json".into());
             // A missing sequencer would fail accounting.

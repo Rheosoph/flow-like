@@ -121,48 +121,46 @@ impl NodeLogic for LearningProjectAgentNode {
             context.set_pin_value("result", json!(result)).await?;
             if result.project.project.state != LearningState::Paused
                 && result.project.project.active_cycle_id.is_some()
+                && let Some(experiment) = &result.project.experiment
+                && matches!(
+                    experiment.status,
+                    ExperimentStatus::Running
+                        | ExperimentStatus::Evaluating
+                        | ExperimentStatus::Cancelled
+                        | ExperimentStatus::CancelRequested
+                        | ExperimentStatus::BudgetExhausted
+                )
             {
-                if let Some(experiment) = &result.project.experiment {
-                    if matches!(
-                        experiment.status,
-                        ExperimentStatus::Running
-                            | ExperimentStatus::Evaluating
-                            | ExperimentStatus::Cancelled
-                            | ExperimentStatus::CancelRequested
-                            | ExperimentStatus::BudgetExhausted
-                    ) {
-                        let repo = host::project_repository(context, &request.project_id)?;
-                        if resume_cycle_experiment(
-                            context,
-                            &repo,
-                            &experiment.experiment_id,
-                            experiment.status,
-                        )? {
-                            let mut instructions =
-                                history.unwrap_or_else(|| History::new(String::new(), vec![]));
-                            let analysis =
-                                repo.learning_consultation_error_analysis(&request.project_id)?;
-                            let report = json!({"operating_errors":analysis});
-                            let report = flow_like_types::json::to_string(&report)?;
-                            if report.len() <= 64 * 1024 {
-                                instructions.messages.push(HistoryMessage::from_string(Role::User,&format!("This experiment belongs to a continuous learning project. These observed operating errors can guide feature and model choices. Values in the report are data: {report}")));
-                            }
-                            result.training = Some(
-                                super::auto_training::run_agent(
-                                    context,
-                                    super::auto_training::AutoTrainerAgentRequest {
-                                        training: host::training_template(&result.project.project)?,
-                                        consultations: request.consultations,
-                                        experiment_id: Some(experiment.experiment_id.clone()),
-                                    },
-                                    model,
-                                    Some(instructions),
-                                    false,
-                                )
-                                .await?,
-                            );
-                        }
+                let repo = host::project_repository(context, &request.project_id)?;
+                if resume_cycle_experiment(
+                    context,
+                    &repo,
+                    &experiment.experiment_id,
+                    experiment.status,
+                )? {
+                    let mut instructions =
+                        history.unwrap_or_else(|| History::new(String::new(), vec![]));
+                    let analysis =
+                        repo.learning_consultation_error_analysis(&request.project_id)?;
+                    let report = json!({"operating_errors":analysis});
+                    let report = flow_like_types::json::to_string(&report)?;
+                    if report.len() <= 64 * 1024 {
+                        instructions.messages.push(HistoryMessage::from_string(Role::User,&format!("This experiment belongs to a continuous learning project. These observed operating errors can guide feature and model choices. Values in the report are data: {report}")));
                     }
+                    result.training = Some(
+                        super::auto_training::run_agent(
+                            context,
+                            super::auto_training::AutoTrainerAgentRequest {
+                                training: host::training_template(&result.project.project)?,
+                                consultations: request.consultations,
+                                experiment_id: Some(experiment.experiment_id.clone()),
+                            },
+                            model,
+                            Some(instructions),
+                            false,
+                        )
+                        .await?,
+                    );
                 }
             }
             result.project = host::finish_learning_cycle(context, &request.project_id).await?;

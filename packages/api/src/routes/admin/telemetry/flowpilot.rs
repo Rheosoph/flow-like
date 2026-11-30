@@ -19,7 +19,7 @@ use crate::error::ApiError;
 use crate::middleware::jwt::AppUser;
 use crate::permission::global_permission::GlobalPermission;
 use crate::state::AppState;
-use crate::telemetry::flowpilot::{FLOWPILOT_METRICS_EVENT, parse_failure_signatures};
+use crate::telemetry::flowpilot::{FLOWPILOT_METRICS_EVENT, FailureKey, parse_failure_signatures};
 use axum::extract::{Query, State};
 use axum::{Extension, Json};
 use chrono::{DateTime, Duration, FixedOffset, Utc};
@@ -256,8 +256,7 @@ fn rank_failures(mut groups: Vec<FlowPilotFailureGroup>) -> Vec<FlowPilotFailure
 /// Group the failure signatures carried by raw counter events. Install counts
 /// are exact here because every contributing event's `anon_id` is in hand.
 fn fold_flowpilot_failures(rows: &[FlowPilotRow]) -> Vec<FlowPilotFailureGroup> {
-    let mut grouped: HashMap<(String, String, String, String), (i64, HashSet<&str>)> =
-        HashMap::new();
+    let mut grouped: HashMap<FailureKey, (i64, HashSet<&str>)> = HashMap::new();
     for row in rows {
         for signature in parse_failure_signatures(row.props.as_ref()) {
             let entry = grouped
@@ -289,7 +288,7 @@ fn fold_flowpilot_failures(rows: &[FlowPilotRow]) -> Vec<FlowPilotFailureGroup> 
 fn fold_daily_failures(
     rows: Vec<telemetry_flowpilot_failure_daily::Model>,
 ) -> Vec<FlowPilotFailureGroup> {
-    let mut grouped: HashMap<(String, String, String, String), (i64, i64)> = HashMap::new();
+    let mut grouped: HashMap<FailureKey, (i64, i64)> = HashMap::new();
     for row in rows {
         let entry = grouped
             .entry((row.kind, row.tool, row.code, row.message))

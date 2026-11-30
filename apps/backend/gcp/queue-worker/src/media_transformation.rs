@@ -348,7 +348,6 @@ mod tests {
             object: key.into(),
             size: None,
             generation: Some(1),
-            etag: None,
         }
     }
 

@@ -147,6 +147,10 @@ pub struct WidgetCapabilities {
     pub wasm: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub downloads: Option<bool>,
+    /// Open http(s) links in a new browser tab (`allow-popups` and
+    /// `allow-popups-to-escape-sandbox` on every frame level).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub links: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub uploads: Option<bool>,
 }
@@ -355,10 +359,11 @@ mod tests {
 
     #[test]
     fn widget_capabilities_roundtrip_and_reject_unknown_fields() {
-        let value = serde_json::json!({"contractVersion":1,"id":"globe","capabilities":{"workers":true,"media":true,"microphone":true,"wasm":true,"downloads":true,"uploads":true}});
+        let value = serde_json::json!({"contractVersion":1,"id":"globe","capabilities":{"workers":true,"media":true,"microphone":true,"wasm":true,"downloads":true,"links":true,"uploads":true}});
         let contract: WidgetContract = serde_json::from_value(value).unwrap();
         let serialized = serde_json::to_value(contract).unwrap();
         assert_eq!(serialized["capabilities"]["downloads"], true);
+        assert_eq!(serialized["capabilities"]["links"], true);
         assert_eq!(serialized["capabilities"]["uploads"], true);
         assert!(serde_json::from_value::<WidgetContract>(serde_json::json!({"contractVersion":1,"id":"globe","capabilities":{"sameOrigin":true}})).is_err());
         assert!(serde_json::from_value::<WidgetContract>(serde_json::json!({"contractVersion":1,"id":"globe","capabilities":{"resources":true}})).is_err());

@@ -7,8 +7,8 @@
 use crate::ml::NodeMLModel;
 #[cfg(feature = "execute")]
 use crate::ml::{
-    MAX_ML_PREDICTION_RECORDS, MLModel, ModelWithMeta, POLYNOMIAL_KERNEL_CONSTANT,
-    validate_polynomial_degree, values_to_array1_f64, values_to_array2_f64,
+    MAX_ML_PREDICTION_RECORDS, MLModel, ModelWithMeta, apply_svm_kernel, is_positive_finite,
+    values_to_array1_f64, values_to_array2_f64,
 };
 use flow_like::flow::board::Board;
 #[cfg(feature = "execute")]
@@ -32,13 +32,10 @@ use linfa::DatasetBase;
 #[cfg(feature = "execute")]
 use linfa::traits::Fit;
 #[cfg(feature = "execute")]
-use linfa_svm::{Svm, SvmError, SvmParams};
+use linfa_svm::{Svm, SvmError};
 #[cfg(feature = "execute")]
 use std::collections::HashSet;
 
-/// Constant term of the polynomial kernel `(<x, x'> + c)^degree`. Fixed so a single kernel
-/// parameter pin can serve all three kernels.
-#[cfg(feature = "execute")]
 /// The SMO solver materialises a dense `n x n` kernel matrix, so training cost grows quadratically.
 #[cfg(feature = "execute")]
 const DENSE_KERNEL_WARN_ROWS: usize = 5000;
@@ -47,37 +44,6 @@ const DENSE_KERNEL_WARN_ROWS: usize = 5000;
 /// tolerance. The exit reason itself is a private field, so the rendered summary is the only signal.
 #[cfg(feature = "execute")]
 const NON_CONVERGED_PREFIX: &str = "Reached maximal iterations";
-
-#[cfg(feature = "execute")]
-fn is_positive(value: f64) -> bool {
-    value.is_finite() && value > 0.0
-}
-
-#[cfg(feature = "execute")]
-fn apply_kernel<T>(
-    params: SvmParams<f64, T>,
-    kernel: &str,
-    kernel_param: f64,
-) -> Result<SvmParams<f64, T>> {
-    match kernel {
-        "Gaussian" => {
-            if !is_positive(kernel_param) {
-                return Err(anyhow!(
-                    "Gaussian kernel parameter must be a finite value > 0, got {kernel_param}"
-                ));
-            }
-            Ok(params.gaussian_kernel(kernel_param))
-        }
-        "Linear" => Ok(params.linear_kernel()),
-        "Polynomial" => {
-            validate_polynomial_degree(kernel_param)?;
-            Ok(params.polynomial_kernel(POLYNOMIAL_KERNEL_CONSTANT, kernel_param))
-        }
-        other => Err(anyhow!(
-            "Unknown kernel `{other}`. Expected `Gaussian`, `Linear` or `Polynomial`"
-        )),
-    }
-}
 
 #[crate::register_node]
 #[derive(Default)]
@@ -247,10 +213,10 @@ impl NodeLogic for FitSVMRegressionNode {
 
         // linfa panics on an unset/invalid parameter combination instead of returning an error,
         // so every hyperparameter is validated before it reaches the solver.
-        if !is_positive(c) {
+        if !is_positive_finite(c) {
             return Err(anyhow!("C must be a finite value > 0, got {c}"));
         }
-        if !is_positive(tolerance) {
+        if !is_positive_finite(tolerance) {
             return Err(anyhow!(
                 "Solver tolerance must be a finite value > 0, got {tolerance}"
             ));
@@ -324,13 +290,13 @@ impl NodeLogic for FitSVMRegressionNode {
         let params = Svm::<f64, f64>::params();
         let params = match mode.as_str() {
             "Epsilon-SVR" => {
-                if !is_positive(epsilon) {
+                if !is_positive_finite(epsilon) {
                     return Err(anyhow!("Epsilon must be a finite value > 0, got {epsilon}"));
                 }
                 params.c_svr(c, Some(epsilon))
             }
             "Nu-SVR" => {
-                if !is_positive(nu) || nu > 1.0 {
+                if !is_positive_finite(nu) || nu > 1.0 {
                     return Err(anyhow!("Nu must be in (0, 1], got {nu}"));
                 }
                 params.nu_svr(nu, Some(c))
@@ -341,7 +307,7 @@ impl NodeLogic for FitSVMRegressionNode {
                 ));
             }
         };
-        let params = apply_kernel(params, &kernel, kernel_param)?.eps(tolerance);
+        let params = apply_svm_kernel(params, &kernel, kernel_param)?.eps(tolerance);
 
         let fitted: std::result::Result<Svm<f64, f64>, SvmError> = params.fit(&ds);
         let svm_model = fitted.map_err(|err| anyhow!("SVM regression fit failed: {err}"))?;

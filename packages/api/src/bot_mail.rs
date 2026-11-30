@@ -33,7 +33,7 @@ use flow_like_bot_tools::email::{
     MailFailure, MailFile, OutgoingMail, ReplyMail, SentMail, failure,
 };
 use flow_like_catalog_core::MailAttachment;
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
 use serde_json::{Value, json};
 
 const MAX_RECIPIENTS: usize = 20;

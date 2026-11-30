@@ -1109,6 +1109,7 @@ export function TauriProvider({
 			queryClient.invalidateQueries({ queryKey: ["getCatalog"] });
 			queryClient.invalidateQueries({ queryKey: ["app-catalog-nodes"] });
 			queryClient.invalidateQueries({ queryKey: ["getBoard"] });
+			queryClient.invalidateQueries({ queryKey: ["local-installed-packages"] });
 		});
 		return () => {
 			unlisten.then((fn) => fn());

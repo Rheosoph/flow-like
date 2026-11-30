@@ -13,8 +13,7 @@ use flow_like::hub::{Environment, Hub};
 use flow_like::state::{FlowLikeState, FlowNodeRegistryInner};
 use flow_like::utils::compression::ConditionalRead;
 use flow_like_secrets::{
-    EnvProviderConfig, ExposeSecret, ProviderConfig, SecretError, SecretRef, SecretStore,
-    SecretStoreConfig,
+    EnvProviderConfig, ExposeSecret, ProviderConfig, SecretRef, SecretStore, SecretStoreConfig,
 };
 use flow_like_types::bail;
 use flow_like_types::dispatch::WasmPackageRef;
@@ -1216,7 +1215,7 @@ struct CloudClients {
 async fn cloud_clients(secrets: &SecretStore) -> CloudClients {
     #[cfg(feature = "aws")]
     {
-        let aws = Arc::new(aws_config::load_from_env().await);
+        let aws = Arc::new(aws_config::load_defaults(aws_config::BehaviorVersion::latest()).await);
         let channels = Arc::new(ChannelIssuer::from_env(secrets, aws.clone()).await);
         CloudClients { aws, channels }
     }
@@ -1910,10 +1909,10 @@ impl State {
     ) -> flow_like_types::Result<Arc<RuntimeCredentials>> {
         let key = format!("{}:{}:{}:{}:{}", sub.len(), sub, app_id.len(), app_id, mode);
         let minimum_lifetime = scoped_credential_minimum_lifetime(&mode)?;
-        if let Some(credentials) = self.credentials_cache.get(&key) {
-            if !credentials.expires_soon(minimum_lifetime) {
-                return Ok(credentials);
-            }
+        if let Some(credentials) = self.credentials_cache.get(&key)
+            && !credentials.expires_soon(minimum_lifetime)
+        {
+            return Ok(credentials);
         }
         let refresh_lock = keyed_local_lock(&self.credential_refresh_locks, key.clone());
         let _refresh = refresh_lock.lock().await;

@@ -570,10 +570,12 @@ mod lance {
             None,
         )
         .await;
-        let mut stores = FlowLikeStores::default();
-        stores.app_storage_store = Some(FlowLikeStore::Local(Arc::new(
-            LocalObjectStore::new(directory.path().to_path_buf()).unwrap(),
-        )));
+        let stores = FlowLikeStores {
+            app_storage_store: Some(FlowLikeStore::Local(Arc::new(
+                LocalObjectStore::new(directory.path().to_path_buf()).unwrap(),
+            ))),
+            ..Default::default()
+        };
         context.execution_cache = Some(ExecutionContextCache {
             stores,
             app_id: "forecast-test".into(),

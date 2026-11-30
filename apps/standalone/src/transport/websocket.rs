@@ -446,6 +446,7 @@ fn socket_failure(error: &anyhow::Error) -> TaskFailure {
         .unwrap_or_else(|| TaskFailure::classify(error))
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn connection(
     url: &str,
     device_id: &str,
@@ -643,6 +644,10 @@ mod tests {
         Ok(())
     }
 
+    #[allow(
+        clippy::result_large_err,
+        reason = "the handshake callback's Err type is fixed by tungstenite"
+    )]
     async fn accept(listener: &TcpListener, expires_at: i64) -> Result<WebSocketStream<TcpStream>> {
         let (stream, _) = timeout(Duration::from_secs(10), listener.accept()).await??;
         let mut socket = accept_hdr_async(stream, |request: &Request, mut response: Response| {

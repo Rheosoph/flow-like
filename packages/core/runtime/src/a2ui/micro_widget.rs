@@ -883,8 +883,7 @@ mod package_widget_source_tests {
 
         let error = load_package_widgets("app-1", state)
             .await
-            .err()
-            .expect("the source's failure is the caller's to surface");
+            .expect_err("the source's failure is the caller's to surface");
         assert!(error.to_string().contains("hub unreachable"), "{error}");
     }
 
@@ -954,7 +953,7 @@ mod board_widget_scope_tests {
             let revision = self.revision.load(Ordering::SeqCst);
             Ok(Arc::new(vec![Widget::new(
                 "widget",
-                &format!("{app_id}-{revision}"),
+                format!("{app_id}-{revision}"),
                 "root",
             )]))
         }

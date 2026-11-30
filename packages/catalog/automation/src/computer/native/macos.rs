@@ -644,11 +644,10 @@ fn window_element(w: &NativeWindow) -> Result<(Owned, Owned)> {
                 && (bounds.3 - w.bounds.3).abs() <= 1.0
         })
         .collect();
-    if matches.len() > 1 {
-        if let Some(title) = w.cg_title.as_deref() {
-            matches
-                .retain(|element| attribute_text(element.0, "AXTitle").as_deref() == Some(title));
-        }
+    if matches.len() > 1
+        && let Some(title) = w.cg_title.as_deref()
+    {
+        matches.retain(|element| attribute_text(element.0, "AXTitle").as_deref() == Some(title));
     }
     if matches.len() != 1 {
         return Err(anyhow!(

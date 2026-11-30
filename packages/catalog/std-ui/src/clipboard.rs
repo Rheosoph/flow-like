@@ -232,7 +232,7 @@ async fn write_local(
         not(any(target_os = "ios", target_os = "android"))
     ))]
     {
-        return tokio::task::spawn_blocking(move || -> flow_like_types::Result<Value> {
+        tokio::task::spawn_blocking(move || -> flow_like_types::Result<Value> {
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis() as u64;
             if cancellation.is_cancelled() || args["requestDeadline"].as_u64().is_some_and(|deadline| deadline <= now) {
                 return Ok(json!({"ok":false,"error":{"code":"cancelled","message":"Clipboard request ended before writing"}}));
@@ -251,7 +251,7 @@ async fn write_local(
                 clipboard.set_text(args["text"].as_str().unwrap_or_default())?;
             }
             Ok(json!({"ok":true,"value":{"format":args["format"]}}))
-        }).await?;
+        }).await?
     }
     #[cfg(not(all(
         feature = "local-clipboard",

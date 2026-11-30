@@ -243,7 +243,6 @@ mod tests {
             object: object.into(),
             size: Some(10),
             generation,
-            etag: None,
         }
     }
 

@@ -154,10 +154,12 @@ fn fixture(repo: &TrainingRepository, options: Fixture) -> (ExperimentRequest, I
             excluded: vec![],
         })
         .unwrap();
-    let mut budget = ExperimentBudget::default();
-    budget.maximum_trials = 4;
+    let mut budget = ExperimentBudget {
+        maximum_trials: 4,
+        maximum_training_time_ms: 40_000,
+        ..Default::default()
+    };
     budget.worker_limits.maximum_duration_ms = 10_000;
-    budget.maximum_training_time_ms = 40_000;
     let compute = ComputeConfig {
         backend: ComputeBackend::Cpu,
         ..Default::default()

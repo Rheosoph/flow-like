@@ -614,7 +614,7 @@ mod tests {
             let model = NativeModel::HistogramGradientBoosting(
                 HistogramGradientBoosting::fit(
                     &rows,
-                    &vec![version as f64 * 10.0; 3],
+                    &[version as f64 * 10.0; 3],
                     &BoostConfig::default(),
                 )
                 .unwrap(),

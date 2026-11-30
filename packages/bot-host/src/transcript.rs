@@ -788,7 +788,7 @@ mod tests {
             crate::rule::waiting(
                 ConversationKind::Group,
                 "other-bot",
-                &[card.clone()],
+                std::slice::from_ref(&card),
                 card.created_at,
                 false,
                 false
@@ -805,7 +805,7 @@ mod tests {
             crate::rule::waiting(
                 ConversationKind::Group,
                 "bot",
-                &[answer.clone()],
+                std::slice::from_ref(&answer),
                 answer.created_at,
                 false,
                 false
@@ -816,7 +816,7 @@ mod tests {
             crate::rule::waiting(
                 ConversationKind::Group,
                 "other-bot",
-                &[answer.clone()],
+                std::slice::from_ref(&answer),
                 answer.created_at,
                 false,
                 false
@@ -833,7 +833,7 @@ mod tests {
             crate::rule::waiting(
                 ConversationKind::Group,
                 "other-bot",
-                &[reply.clone()],
+                std::slice::from_ref(&reply),
                 reply.created_at,
                 false,
                 false

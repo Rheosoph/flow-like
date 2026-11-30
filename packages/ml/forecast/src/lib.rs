@@ -36,6 +36,10 @@ pub enum Error {
 }
 
 #[cfg(feature = "engine")]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "public enum delegating at 15+ sites to engine models that are loaded once and held for the session"
+)]
 pub enum ForecastModel {
     Timestral(timestral::Timestral),
     Chronos2(chronos::Chronos2),

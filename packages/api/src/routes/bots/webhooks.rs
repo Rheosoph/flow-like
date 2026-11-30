@@ -434,6 +434,7 @@ fn legacy_signature_presented(secret_hash: &str, headers: &HeaderMap, body: &[u8
 
 /// Whether the call carries the secret or the body's signature keyed by the secret's hash, the
 /// way hooks without a stored secret verify.
+#[cfg(test)]
 pub(crate) fn authorized(
     secret_hash: &str,
     headers: &HeaderMap,

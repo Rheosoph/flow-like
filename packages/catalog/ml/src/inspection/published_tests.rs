@@ -130,9 +130,11 @@ mod fixtures {
     /// A desktop-shaped run whose app storage and user directory share one Local store.
     pub(super) async fn local_context(directory: &std::path::Path) -> ExecutionContext {
         let store = local(directory);
-        let mut stores = FlowLikeStores::default();
-        stores.app_storage_store = Some(store.clone());
-        stores.user_store = Some(store);
+        let stores = FlowLikeStores {
+            app_storage_store: Some(store.clone()),
+            user_store: Some(store),
+            ..Default::default()
+        };
         context_with(stores, FlowLikeConfig::new()).await
     }
 
@@ -591,8 +593,10 @@ mod loading {
             &json::to_vec(&manifest_of(&artifact)).unwrap(),
         )
         .await;
-        let mut stores = FlowLikeStores::default();
-        stores.app_storage_store = Some(FlowLikeStore::Other(memory));
+        let stores = FlowLikeStores {
+            app_storage_store: Some(FlowLikeStore::Other(memory)),
+            ..Default::default()
+        };
         let mut context = context_with(stores, FlowLikeConfig::new()).await;
         let model = resolve_model(&mut context, &artifact_source(&artifact.id, None))
             .await
@@ -716,8 +720,7 @@ mod loading {
             .unwrap();
         let error = published_preprocessing(&mut context, &model)
             .await
-            .err()
-            .expect("preprocessing above its cap is refused")
+            .expect_err("preprocessing above its cap is refused")
             .to_string();
         assert!(error.contains("above its limit"), "{error}");
         assert!(!fetched(&log, &format!("{folder}/{PREPROCESSING_FILE}")));
@@ -1001,8 +1004,10 @@ mod loading {
             )
             .await
         );
-        let mut stores = FlowLikeStores::default();
-        stores.app_storage_store = Some(FlowLikeStore::Memory(Arc::new(InMemory::new())));
+        let stores = FlowLikeStores {
+            app_storage_store: Some(FlowLikeStore::Memory(Arc::new(InMemory::new()))),
+            ..Default::default()
+        };
         let mut online = context_with(stores, FlowLikeConfig::new()).await;
         assert!(
             !newer_published_generation(
@@ -1388,8 +1393,7 @@ mod loading {
         let image: TensorData = json::from_value(image).unwrap();
         let error = published_sam2_prediction(&mut context, &sam2.id, &image, &[], &compute)
             .await
-            .err()
-            .expect("SAM 2 weights above a quarter of the memory are refused")
+            .expect_err("SAM 2 weights above a quarter of the memory are refused")
             .to_string();
         let limit = weights.len() / 2;
         assert!(
@@ -1530,8 +1534,7 @@ mod loading {
         for model in in_user_storage.clone() {
             let refused = import_model(&mut context, request(model, false))
                 .await
-                .err()
-                .expect("a model in private storage stays out of the shared ledger")
+                .expect_err("a model in private storage stays out of the shared ledger")
                 .to_string();
             assert!(
                 refused.contains("is read from your private (user-scoped) storage"),
@@ -1558,8 +1561,7 @@ mod loading {
             request(artifact_source(&source.id, None), false),
         )
         .await
-        .err()
-        .expect("a privately trained model needs app storage named explicitly")
+        .expect_err("a privately trained model needs app storage named explicitly")
         .to_string();
         assert!(
             refused.contains("was trained on private (user-scoped) data"),
@@ -1689,9 +1691,11 @@ mod publishing {
             flow_like_storage::lancedb::connect(&user_db)
         }));
         let store = local(&scratch.path().join("store"));
-        let mut stores = FlowLikeStores::default();
-        stores.app_storage_store = Some(store.clone());
-        stores.user_store = Some(store);
+        let stores = FlowLikeStores {
+            app_storage_store: Some(store.clone()),
+            user_store: Some(store),
+            ..Default::default()
+        };
         let context = context_with(stores, config).await;
         let connection = flow_like_storage::lancedb::connect(&project_db)
             .execute()
@@ -3389,8 +3393,7 @@ mod publishing {
             },
         )
         .await
-        .err()
-        .expect("isolation forests are not pretrained sources")
+        .expect_err("isolation forests are not pretrained sources")
         .to_string();
         assert!(refused.contains("Burn and SAM 2"), "{refused}");
     }
@@ -3436,8 +3439,7 @@ mod publishing {
     async fn refused_import(context: &mut ExecutionContext, folder: &str) -> String {
         import_training_ledger(context, import_request(folder, false))
             .await
-            .err()
-            .expect("the import is refused")
+            .expect_err("the import is refused")
             .to_string()
     }
 
@@ -3516,8 +3518,7 @@ mod publishing {
         let mut private = device(scratch.path(), "private").await;
         let mismatch = import_training_ledger(&mut private, import_request("ledger", true))
             .await
-            .err()
-            .expect("an app ledger does not fill a private ledger")
+            .expect_err("an app ledger does not fill a private ledger")
             .to_string();
         assert!(mismatch.contains("set private to match"), "{mismatch}");
     }

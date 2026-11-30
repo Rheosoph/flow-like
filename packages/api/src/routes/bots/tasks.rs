@@ -316,6 +316,7 @@ pub(crate) async fn scope_of_turn<C: ConnectionTrait>(
     })
 }
 
+#[allow(clippy::large_enum_variant, reason = "one per task turn, never stored")]
 enum TurnSite {
     OwnersChat,
     Foreign(TaskOrigin, conversation::Model),
@@ -541,6 +542,7 @@ fn set_place(task: &mut bot_task::ActiveModel, place: Option<&TaskPlace>) {
     }));
 }
 
+#[cfg(test)]
 pub(crate) async fn list_in<C: ConnectionTrait>(
     db: &C,
     owner_id: &str,
@@ -933,6 +935,7 @@ fn arm_event_update(
 }
 
 /// The owner's change to a task, from the task list in the app.
+#[cfg(test)]
 pub(crate) async fn update_in<C: ConnectionTrait>(
     db: &C,
     owner_id: &str,
@@ -1081,6 +1084,7 @@ pub(crate) async fn update_scoped_in<C: ConnectionTrait>(
     Ok(active.update(db).await?)
 }
 
+#[cfg(test)]
 pub(crate) async fn delete_in<C: ConnectionTrait>(
     db: &C,
     owner_id: &str,

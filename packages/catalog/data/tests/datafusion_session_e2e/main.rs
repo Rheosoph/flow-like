@@ -14,6 +14,21 @@
 //! starts them and runs everything with `--include-ignored`. The ODBC feature links the
 //! unixODBC driver manager, and the ODBC suites use the PostgreSQL ODBC driver
 //! (`brew install unixodbc psqlodbc`, or `apt install unixodbc-dev odbc-postgresql`).
+#![cfg_attr(
+    not(all(
+        feature = "postgres",
+        feature = "mysql",
+        feature = "clickhouse",
+        feature = "flight",
+        feature = "odbc",
+        feature = "sqlite",
+        feature = "duckdb"
+    )),
+    allow(
+        dead_code,
+        reason = "shared scenarios are only reached through the enabled backends"
+    )
+)]
 
 mod fixture;
 mod harness;

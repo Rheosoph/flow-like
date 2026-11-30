@@ -598,21 +598,21 @@ fn prepare_endpoint(
         }
         body.insert(name.into(), value.clone());
     }
-    if !body.contains_key("output_format") {
-        if let Some(formats) = caps.get("output_format").and_then(Capability::values) {
-            let raster = RASTER_FORMATS
-                .iter()
-                .find(|format| formats.iter().any(|value| value == **format));
-            ensure!(
-                raster.is_some(),
-                "The selected image endpoint does not produce a supported raster format"
-            );
-            if formats
-                .iter()
-                .any(|format| !RASTER_FORMATS.contains(&format.as_str()))
-            {
-                body.insert("output_format".into(), json!(raster.unwrap()));
-            }
+    if !body.contains_key("output_format")
+        && let Some(formats) = caps.get("output_format").and_then(Capability::values)
+    {
+        let raster = RASTER_FORMATS
+            .iter()
+            .find(|format| formats.iter().any(|value| value == **format));
+        ensure!(
+            raster.is_some(),
+            "The selected image endpoint does not produce a supported raster format"
+        );
+        if formats
+            .iter()
+            .any(|format| !RASTER_FORMATS.contains(&format.as_str()))
+        {
+            body.insert("output_format".into(), json!(raster.unwrap()));
         }
     }
     if body
@@ -624,17 +624,17 @@ fn prepare_endpoint(
                 .is_none_or(|value| value != "jpeg"),
             "Transparent image output requires PNG or WebP"
         );
-        if !body.contains_key("output_format") {
-            if let Some(formats) = caps.get("output_format").and_then(Capability::values) {
-                let format = ["png", "webp"]
-                    .into_iter()
-                    .find(|format| formats.iter().any(|value| value == format));
-                ensure!(
-                    format.is_some(),
-                    "The selected image endpoint does not support a transparent output format"
-                );
-                body.insert("output_format".into(), json!(format.unwrap()));
-            }
+        if !body.contains_key("output_format")
+            && let Some(formats) = caps.get("output_format").and_then(Capability::values)
+        {
+            let format = ["png", "webp"]
+                .into_iter()
+                .find(|format| formats.iter().any(|value| value == format));
+            ensure!(
+                format.is_some(),
+                "The selected image endpoint does not support a transparent output format"
+            );
+            body.insert("output_format".into(), json!(format.unwrap()));
         }
     }
     Ok((body, score))

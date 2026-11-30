@@ -140,15 +140,14 @@ pub(crate) async fn execute_imported_code(
         RUNTIME.get_or_try_init(|| PyodideRuntime::new(RuntimeConfig::default()).map(Arc::new))?;
     let response = runtime.execute(request).await;
 
-    if let serde_json::Value::Object(ref outputs) = response.outputs {
-        if let Ok(schema) =
+    if let serde_json::Value::Object(ref outputs) = response.outputs
+        && let Ok(schema) =
             serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&output_schema)
-        {
-            for key in schema.keys() {
-                let pin_name = format!("{DYN_OUT_PREFIX}{key}");
-                if let Some(val) = outputs.get(key) {
-                    context.set_pin_value(&pin_name, val.clone()).await?;
-                }
+    {
+        for key in schema.keys() {
+            let pin_name = format!("{DYN_OUT_PREFIX}{key}");
+            if let Some(val) = outputs.get(key) {
+                context.set_pin_value(&pin_name, val.clone()).await?;
             }
         }
     }

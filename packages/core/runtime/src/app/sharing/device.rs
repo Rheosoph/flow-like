@@ -767,7 +767,7 @@ impl App {
             .join(user_sub)
             .join("apps")
             .join(self.id.clone());
-        let user_before = inventory(&[user_store.clone()], &user_base)
+        let user_before = inventory(std::slice::from_ref(&user_store), &user_base)
             .await?
             .into_iter()
             .filter(|(path, _)| !path.starts_with("db/"))

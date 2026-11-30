@@ -15,13 +15,12 @@ pub(super) fn write_settings_atomically(
         drop(file);
         std::fs::rename(&temporary, path)
     })();
-    if result.is_err() {
-        if let Err(error) = std::fs::remove_file(&temporary)
+    if result.is_err()
+        && let Err(error) = std::fs::remove_file(&temporary)
             && error.kind() != std::io::ErrorKind::NotFound
         {
             tracing::warn!(%error, "Could not remove a temporary settings file");
         }
-    }
     result
 }
 

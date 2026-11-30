@@ -14,7 +14,7 @@ use super::{
 use crate::entity::conversation_file;
 use axum::http::StatusCode;
 use flow_like_storage::object_store::{
-    ObjectStore, ObjectStoreExt, PutPayload, memory::InMemory, path::Path as ObjectPath,
+    ObjectStoreExt, PutPayload, memory::InMemory, path::Path as ObjectPath,
 };
 use flow_like_types::{
     bot_message::MAX_CONVERSATION_FILE_BYTES,

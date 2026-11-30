@@ -85,13 +85,13 @@ impl Config {
             || self.num_heads == 0
             || self.num_layers == 0
             || self.layer_group_size == 0
-            || self.num_layers % self.layer_group_size != 0
+            || !self.num_layers.is_multiple_of(self.layer_group_size)
             || self.num_variate_layers_per_group > self.layer_group_size
-            || self.d_model % self.num_heads != 0
+            || !self.d_model.is_multiple_of(self.num_heads)
             || self.groups() == 0
-            || self.num_heads % self.groups() != 0
+            || !self.num_heads.is_multiple_of(self.groups())
             || self.qdim() < 4
-            || self.qdim() % 4 != 0
+            || !self.qdim().is_multiple_of(4)
             || self.vdim() == 0
             || self.ffdim() == 0
             || !self.norm_eps.is_finite()
@@ -114,7 +114,7 @@ impl Config {
     }
     fn ffdim(&self) -> usize {
         self.d_ff
-            .unwrap_or(((4 * self.d_model * 2 / 3) + 7) / 8 * 8)
+            .unwrap_or((4 * self.d_model * 2 / 3).div_ceil(8) * 8)
     }
     fn variate_layer(&self, index: usize) -> bool {
         let position = index % self.layer_group_size;
@@ -929,7 +929,7 @@ impl Prepared {
                     let valid = series
                         .observed_mask
                         .as_ref()
-                        .map_or(true, |mask| mask[variable][index]);
+                        .is_none_or(|mask| mask[variable][index]);
                     data[left_pad + index] = if valid {
                         series.targets[variable][index]
                     } else {

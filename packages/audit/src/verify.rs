@@ -626,13 +626,13 @@ async fn verify_chain_inner<C: ConnectionTrait>(
             }
             start = end;
             // Saved per group, so a run cut off by a deadline keeps what it verified.
-            if report.valid {
-                if let Some(progress) = progress {
-                    VERIFIED
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .remember_chain(revision, chain_id, progress);
-                }
+            if report.valid
+                && let Some(progress) = progress
+            {
+                VERIFIED
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .remember_chain(revision, chain_id, progress);
             }
         }
         if !full_batch {

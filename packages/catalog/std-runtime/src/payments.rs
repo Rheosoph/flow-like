@@ -288,16 +288,14 @@ impl NodeLogic for RequestPaymentNode {
                         .bearer_auth(auth.token())
                         .send()
                         .await
+                    && response.status().is_success()
+                    && let Ok(value) = response.json::<Value>().await
+                    && !cancellation
+                        .as_ref()
+                        .is_some_and(|token| token.is_cancelled())
+                    && let Some((pin, reason)) = terminal(&value)
                 {
-                    if response.status().is_success()
-                        && let Ok(value) = response.json::<Value>().await
-                        && !cancellation
-                            .as_ref()
-                            .is_some_and(|token| token.is_cancelled())
-                        && let Some((pin, reason)) = terminal(&value)
-                    {
-                        return finish(context, pin, &reason).await;
-                    }
+                    return finish(context, pin, &reason).await;
                 }
                 return finish(
                     context,
@@ -321,12 +319,11 @@ impl NodeLogic for RequestPaymentNode {
             } else {
                 client.get(&url)
             };
-            if let Ok(response) = request.bearer_auth(auth.token()).send().await {
-                if response.status().is_success() {
-                    if let Ok(value) = response.json().await {
-                        status = value;
-                    }
-                }
+            if let Ok(response) = request.bearer_auth(auth.token()).send().await
+                && response.status().is_success()
+                && let Ok(value) = response.json().await
+            {
+                status = value;
             }
         }
     }

@@ -333,7 +333,7 @@ pub fn write_sample(layout: Layout, normalization: Normalization, rgb: &[u8], ou
         }
         Layout::Nchw => {
             let plane = out.len() / 3;
-            for (pixel, values) in rgb.chunks_exact(3).take(plane).enumerate() {
+            for (pixel, values) in rgb.as_chunks::<3>().0.iter().take(plane).enumerate() {
                 for (channel, value) in values.iter().enumerate() {
                     out[channel * plane + pixel] = normalization.apply(channel, *value);
                 }

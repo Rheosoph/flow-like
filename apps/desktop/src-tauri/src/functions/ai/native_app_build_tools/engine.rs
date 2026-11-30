@@ -245,14 +245,14 @@ pub(super) async fn execute(
             let build = &build;
             let operation_id = &operation_id;
             futures::future::join_all(ready.iter().map(|key| async move {
-            let compiled = planned(&plan,key)?;
+            let compiled = planned(plan,key)?;
             let state=&build["resources"][key];
             let diagnostics = [state.get("last_error"),state.pointer("/last_inspection/message"),array(state,"receipts").last().and_then(|r|r.get("message"))].into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect::<Vec<_>>();
             let resource_request_id = format!("{request_id}:resource:{key}");
-            let applied = resources::apply(session,&plan,compiled,&diagnostics,&resource_request_id).await;
+            let applied = resources::apply(session,plan,compiled,&diagnostics,&resource_request_id).await;
             let mut receipt=json!({"receipt_id":flow_like_types::create_id(),"operation_id":operation_id,"physical_id":compiled["physical_id"],"desired_fingerprint":compiled["desired_fingerprint"],"recorded_at_ms":now()});
             match applied {
-                Ok(()) => match resources::read(session,&plan,compiled).await {
+                Ok(()) => match resources::read(session,plan,compiled).await {
                     Ok(read) => {
                         receipt["status"]=json!(if read.exists && read.fingerprint.is_some() && read.issues.is_empty(){"applied"}else{"partial"});
                         if let Some(fp)=read.fingerprint{receipt["observed_fingerprint"]=json!(fp);}

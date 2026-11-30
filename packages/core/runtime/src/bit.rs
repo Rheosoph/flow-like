@@ -1295,7 +1295,7 @@ async fn missing_artifacts(
         let installed = bits_store
             .head(&bit_path)
             .await
-            .is_ok_and(|meta| meta.size as u64 == bit.size.unwrap_or(0));
+            .is_ok_and(|meta| meta.size == bit.size.unwrap_or(0));
 
         if !installed {
             missing.push(bit.id.clone());
@@ -2142,12 +2142,11 @@ impl Bit {
                     from_compressed_json::<BitPack>(store.clone(), candidate.clone()).await
                     && let Ok(cached) = self.validated_forecasting_pack(&parameters, cached)
                 {
-                    if candidate != cache_path {
-                        if let Err(error) =
+                    if candidate != cache_path
+                        && let Err(error) =
                             compress_to_file_json(store.clone(), cache_path.clone(), &cached).await
-                        {
-                            tracing::warn!(bit_id = %self.id, %error, "Could not cache forecasting assets");
-                        }
+                    {
+                        tracing::warn!(bit_id = %self.id, %error, "Could not cache forecasting assets");
                     }
                     return Ok(cached);
                 }

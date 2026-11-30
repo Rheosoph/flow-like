@@ -2,17 +2,17 @@
 	"schema": 1,
 	"cdn": "https://cdn.flow-like.com/editors/",
 	"repository": "https://github.com/Rheosoph/flow-like-editors",
-	"commit": "01dd5eed4264bdc3a01b829b1458b739036c47a1",
+	"commit": "b02ea9e95271810c0f11a62e4202f96de210611c",
 	"editors": {
 		"cadcraft": {
 			"version": "0.21.0",
-			"fingerprint": "31221b193f12265fde999db49643455de04b7e5a57ee50da14e21ba8b906407d",
+			"fingerprint": "711fb7bbd1fdac622529e4f4a590da9ca3f0213a4e0d6a3c0cefcc8e1a1b4cb9",
 			"label": "Flows CAD",
 			"canvasId": "craft_canvas",
 			"extensions": ["dxf"],
 			"maxBytes": 104857600,
 			"runtime": {
-				"sha256": "e43480a04b18e9896da891983e55d93e28bc7147c2e684df790f05426d8e8eec",
+				"sha256": "8a3171cd380616f8d42813d60133b882184da3a5720adf0461272eeb7d715811",
 				"size": 86820
 			},
 			"entry": "host.js",
@@ -26,13 +26,13 @@
 		},
 		"deckcraft": {
 			"version": "0.19.0",
-			"fingerprint": "4d48a4c8af3d9dca6728171dfabc4222fd4a55c39d5d97c056e1bd0b05b0fa8d",
+			"fingerprint": "5cdabf7ebadfe2cb5584434fb93f4b41f1f28aca9625b4802dc2b8835e919526",
 			"label": "Flows Slides",
 			"canvasId": "craft_canvas",
 			"extensions": ["pptx", "potx", "ppsx"],
 			"maxBytes": 52428800,
 			"runtime": {
-				"sha256": "5e59ec2f6c99c7dd931a4e1af5dc4b1b2fdc2d2cb3ad00cd5c237168b47e92ca",
+				"sha256": "45d1c15c8faccdfec8c3f57a6c238f8ca4049179b1e9d3c0ea5a1595df0eaf10",
 				"size": 119973
 			},
 			"entry": "host.js",
@@ -47,13 +47,13 @@
 		},
 		"designcraft": {
 			"version": "0.21.1",
-			"fingerprint": "d1bf55e60499bb7cc90ac65b815c999e26cefcf623794045afc29ed1acff5172",
+			"fingerprint": "94c02b1c89ab66a044645d99de849a59eecb4be61f48eddec1097e629ac19745",
 			"label": "Flows Design",
 			"canvasId": "craft_canvas",
 			"extensions": ["designcraft", "idml", "indd", "indt"],
 			"maxBytes": 52428800,
 			"runtime": {
-				"sha256": "8ba860a1eaaf972640cc6c71bcaf387110488874c898365a8d80fc1df8e1b989",
+				"sha256": "9119e543154ddc774f5709c86503259072222c323c9c94a2e9bc748d5b5dc5a4",
 				"size": 95223
 			},
 			"entry": "host.js",
@@ -67,7 +67,7 @@
 		},
 		"filmcraft": {
 			"version": "0.20.1",
-			"fingerprint": "26fce1e4f58a39749da0bb223a2fe1743e560e5f003207bfc0dfb766fc7de75f",
+			"fingerprint": "d622e89530b00742e82f39e8d1fff6e5693d16d9e8b58ad358f00ea766d9b7ca",
 			"label": "Flows Video",
 			"canvasId": "craft_canvas",
 			"extensions": [
@@ -84,7 +84,7 @@
 			],
 			"maxBytes": 209715200,
 			"runtime": {
-				"sha256": "9e9a5d4d13b9d061b783ca77f76e0391ee1dc08cd88ddcc6fe3bbb1d4d0ff219",
+				"sha256": "06e7fa58f2449ae44dcea649c36a9a15f04dcb20cf65b711c51412cef2e537a9",
 				"size": 80231
 			},
 			"entry": "host.js",
@@ -100,7 +100,7 @@
 		},
 		"gridcraft": {
 			"version": "0.19.1",
-			"fingerprint": "734378f41eaa7a81bedd1228548bfbb12c7ac605a31e61de0f2923cf289c5096",
+			"fingerprint": "f15bb300f0fe42de02e22a2babccbe5cd270e626d48aef56f82f5960d6f242b6",
 			"label": "Flows Sheets",
 			"canvasId": "craft_canvas",
 			"extensions": [
@@ -118,7 +118,7 @@
 			],
 			"maxBytes": 52428800,
 			"runtime": {
-				"sha256": "1706cfd3598b1247260fe5a5495d5fe4317112712e25b30e7c57fa19cdce3755",
+				"sha256": "e19854023af5139399a02d548193ba7bf525d678bd0104401587cacce1539684",
 				"size": 143472
 			},
 			"entry": "host.js",
@@ -132,13 +132,13 @@
 		},
 		"pdfcraft": {
 			"version": "0.22.0",
-			"fingerprint": "f99a1c6ea07e7e13b58a1bab6e2733b309ae4e9f873ba349ab871205642a4366",
+			"fingerprint": "ddf2c01a6fccc2aec675c5eac072a810f2efc1cabe3e83d3b6175c18fb025a41",
 			"label": "Flows PDF",
 			"canvasId": "craft_canvas",
 			"extensions": ["pdf"],
 			"maxBytes": 209715200,
 			"runtime": {
-				"sha256": "aa513add4f0605301d3a9d3ca0a39bbe2bccee7422df9bfce6a57d03b3c116a2",
+				"sha256": "c344b6a9a6d49f26ee682fa588b208452d08bee818e179bc7fcea1e354e7378a",
 				"size": 128377
 			},
 			"entry": "host.js",
@@ -152,7 +152,7 @@
 		},
 		"photocraft": {
 			"version": "0.23.1",
-			"fingerprint": "a730583cc3398b562b0b413ff1a0d7859afb2b1ff36902c85aee4110317ec1f5",
+			"fingerprint": "46fb8ca9bedb8fd62e2e413cdaf15918ade19b16b8ec60a79b25f3fc25f1e202",
 			"label": "Flows Photo",
 			"canvasId": "craft_canvas",
 			"extensions": [
@@ -218,7 +218,7 @@
 			],
 			"maxBytes": 52428800,
 			"runtime": {
-				"sha256": "05d4a9e20105aee3e5cfcde8e648911bb7b0492deeeb2b09feaec316f71ffb13",
+				"sha256": "babdbd5f2dd9ee2ee07aa7562852335cbbd0fc87d5e63487019b28a200473988",
 				"size": 120665
 			},
 			"entry": "host.js",
@@ -231,8 +231,8 @@
 			}
 		},
 		"solidcraft": {
-			"version": "0.30.0",
-			"fingerprint": "c029f321c6974e95e8f1de0a23124bdfe0507e14fe69ff6e7c9784236d6492f2",
+			"version": "0.52.0",
+			"fingerprint": "325c2bfdb14bfefb8b6ca45d65d9b974b1bdb0856d3bcd3cf99d883bf21c2b19",
 			"label": "Flows CAD",
 			"canvasId": "craft_canvas",
 			"extensions": [
@@ -251,12 +251,12 @@
 			],
 			"maxBytes": 104857600,
 			"runtime": {
-				"sha256": "785bfcb55b8258e1e5c26bd8500fb4b996f7dc9af73ffbd518953b0ddc17fc62",
-				"size": 68619
+				"sha256": "78ea84d22bfd580a9d86ce33e7549faf3a870211c0280bfeca9957f73f51a55f",
+				"size": 99241
 			},
 			"entry": "host.js",
 			"modules": {
-				"craft.js": "c2d9bcc5338d6cae75d2d02537fd5cf138c9ccaf4ad64c1594c2dc6b5aadc890",
+				"craft.js": "a95db4d57fdc63534454bc94cafa0b7d29520d32af57262650360673ddba35c4",
 				"host.js": "b0ac0356bc7c1d5d34cf0662bab84a92c29289837f37ff90d16feae733e9512b",
 				"mcp.mjs": "4013ca0c7edfde335cfec445d3fce580965de35ed49baaf1bd8617b261223303",
 				"protocol.js": "29d3d7a2af090c2ca825e743365b6dc928d395e48fda2735a4c0a6f727d2700d"
@@ -264,7 +264,7 @@
 		},
 		"soundcraft": {
 			"version": "0.20.1",
-			"fingerprint": "cb9c77f9123c5d89062d69c3e0e90c1265661dcfdf5090bcaa08dc25bfdbd476",
+			"fingerprint": "6edbdd058866cae98a095c9b8c6184c11a07021a674edab0559d094949f2eff0",
 			"label": "Flows Audio",
 			"canvasId": "craft_canvas",
 			"extensions": [
@@ -289,7 +289,7 @@
 			],
 			"maxBytes": 104857600,
 			"runtime": {
-				"sha256": "3360b605829a828daf8f244ffea0254f91934d3c3241d6f3d5fb26dc81912301",
+				"sha256": "028eeb9525ea9c1478dd2778e03b0da6231f3a06ca6e5f475da564a3abc44b19",
 				"size": 59515
 			},
 			"entry": "host.js",
@@ -304,7 +304,7 @@
 		},
 		"vectorcraft": {
 			"version": "0.24.1",
-			"fingerprint": "a1b4cd58fda60b847a008345071916d7393736f1482759f8c0484b46663e8c7e",
+			"fingerprint": "c751d28196f45171f9eb53820f442f2c8a5240b9e9d4843f37ef7430cbaa779e",
 			"label": "Flows Vector",
 			"canvasId": "craft_canvas",
 			"extensions": [
@@ -331,7 +331,7 @@
 			],
 			"maxBytes": 52428800,
 			"runtime": {
-				"sha256": "8a1ea02d0aab1a9807a9488210b1b4b252247b7ddc1ff605d94ed80c07bda2fc",
+				"sha256": "6f009509c4aa5bbc2af8c883c07d2db6447f744375cdabf3938c1a78d345bfcb",
 				"size": 102772
 			},
 			"entry": "host.js",
@@ -345,11 +345,11 @@
 		},
 		"wordcraft": {
 			"version": "0.18.1",
-			"fingerprint": "57f17236136af7676ff82eeda72a135f5866b968270fa5f9a07c85a16e37a6e3",
+			"fingerprint": "275e43652f940f2235ba77d843437698be4f41be7e8aba94eccac7de6d38ec4c",
 			"label": "Flows Word",
 			"canvasId": "wordcraft_canvas",
 			"runtime": {
-				"sha256": "8410eb69a8ba77b24f29beaefd9419f9b422dfa1ce7c1272f5d8c2ba6f48d191",
+				"sha256": "ea83ce063568d94e67221ecd2be813eed735b016a7f2d0f877ef1108635dcf08",
 				"size": 93271
 			},
 			"entry": "host.js",

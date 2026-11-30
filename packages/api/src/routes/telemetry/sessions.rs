@@ -194,13 +194,13 @@ fn validate_sessions(
 }
 
 fn excluded_col(column: telemetry_session::Column) -> SimpleExpr {
-    Expr::col((Alias::new("excluded"), column)).into()
+    Expr::col((Alias::new("excluded"), column))
 }
 
 // Inside `ON CONFLICT DO UPDATE` a bare column name is ambiguous between the
 // target row and `excluded`, so the stored side must be table-qualified.
 fn stored_col(column: telemetry_session::Column) -> SimpleExpr {
-    Expr::col((telemetry_session::Entity, column)).into()
+    Expr::col((telemetry_session::Entity, column))
 }
 
 fn status_rank_expr(column: SimpleExpr) -> SimpleExpr {

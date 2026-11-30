@@ -1186,7 +1186,7 @@ fn bot_memory_setup_is_saved_atomically_when_creating_or_joining_a_group() {
     );
     assert_eq!(
         f.store.shared_memory_rooms(&scout.id).unwrap(),
-        [group.id.clone()]
+        std::slice::from_ref(&group.id)
     );
     f.store
         .add_members_with_limits(

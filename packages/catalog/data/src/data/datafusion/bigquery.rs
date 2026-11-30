@@ -439,6 +439,7 @@ fn sync_registration_mode_pins(node: &mut Node, registration_mode: &str) {
 }
 
 #[cfg(feature = "bigquery")]
+#[allow(clippy::too_many_arguments)]
 async fn run_bigquery_registration(
     cached_session: &crate::data::datafusion::session::CachedDataFusionSession,
     client: &gcp_bigquery_client::Client,

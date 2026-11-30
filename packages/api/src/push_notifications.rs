@@ -327,6 +327,10 @@ pub(crate) struct GoogleServiceAccount {
     pub(crate) client_email: String,
     pub(crate) private_key: String,
     #[serde(default)]
+    #[cfg_attr(
+        not(feature = "channel-gcp"),
+        allow(dead_code, reason = "read by the GCP channel signer")
+    )]
     pub(crate) private_key_id: Option<String>,
     #[serde(default)]
     pub(crate) token_uri: Option<String>,
@@ -961,11 +965,7 @@ fn fit_push_payload(mut payload: serde_json::Value) -> flow_like_types::Result<s
 
 /// Fields the iOS notification service extension reads to present the app as sender.
 /// `thread-id` gives each app its own notification stack.
-fn apply_apns_sender(
-    payload: &mut serde_json::Value,
-    input: &DispatchNotificationInput,
-    sender: Option<&PushSender>,
-) {
+fn apply_apns_sender(payload: &mut serde_json::Value, sender: Option<&PushSender>) {
     let Some(sender) = sender else {
         return;
     };
@@ -1018,7 +1018,7 @@ fn apns_payload(
         payload["aps"]["category"] = serde_json::json!(context.category());
         payload["aps"]["content-available"] = serde_json::json!(1);
     }
-    apply_apns_sender(&mut payload, input, sender);
+    apply_apns_sender(&mut payload, sender);
     fit_push_payload(payload)
 }
 
@@ -1395,7 +1395,7 @@ fn fcm_message_body(
             apns["payload"]["aps"]["category"] = serde_json::json!(context.category());
             apns["payload"]["aps"]["content-available"] = serde_json::json!(1);
         }
-        apply_apns_sender(&mut apns["payload"], input, sender);
+        apply_apns_sender(&mut apns["payload"], sender);
 
         body["message"]["apns"] = apns;
         // The native client reads custom fields from APNs userInfo. Keeping a

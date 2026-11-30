@@ -27,7 +27,9 @@ use flow_like_wasm_schema::manifest::{
     PackageManifest, PackageNodeEntry, PackagePermissions, PackageSkillEntry, PackageWidgetEntry,
 };
 use flow_like_wasm_schema::widget::WidgetContract;
-use flow_like_wasm_schema::widget_bundle::{WidgetBundleReader, sha256_hex};
+use flow_like_wasm_schema::widget_bundle::WidgetBundleReader;
+#[cfg(test)]
+use flow_like_wasm_schema::widget_bundle::sha256_hex;
 use flow_like_wasm_schema::widget_sources::{reason_contains_address, validate_wildcard_bases};
 use sea_orm::sea_query::ExprTrait;
 use sea_orm::{
@@ -204,7 +206,7 @@ fn valid_compiled_checksum(checksum: &str) -> bool {
 #[cfg(test)]
 mod checksum_cache_tests {
     use super::*;
-    use flow_like_storage::object_store::{ObjectStore, memory::InMemory};
+    use flow_like_storage::object_store::memory::InMemory;
 
     #[flow_like_types::tokio::test]
     async fn generations_share_checksums_and_isolate_recompiles_and_stores() {
@@ -309,6 +311,7 @@ pub fn manifest_has_wasm(manifest: &PackageManifest) -> bool {
 ///   serialization of both parsed `WidgetContract`s)
 ///
 /// Returns `(widget_bundle_hash, widget_bundle_size)` on success.
+#[cfg(test)]
 pub fn validate_manifest_widget_bundle(
     manifest: &PackageManifest,
     bundle_bytes: &[u8],
@@ -481,6 +484,7 @@ fn stored_widgets_json(
 ///
 /// Entries are verified by `WidgetBundleReader::unpack` before upload.
 /// Returns the number of uploaded objects.
+#[cfg(test)]
 pub async fn unpack_widget_bundle_to_assets(
     store: &FlowLikeStore,
     package_id: &str,
@@ -3376,7 +3380,7 @@ mod tests {
             instructions: Some("1. Fill".into()),
             tools: vec!["fill_form".into()],
         };
-        let stored = super::stored_skills_json(&[entry.clone()])
+        let stored = super::stored_skills_json(std::slice::from_ref(&entry))
             .unwrap()
             .unwrap();
         let back: Vec<PackageSkillEntry> = serde_json::from_value(stored).unwrap();
@@ -3384,7 +3388,6 @@ mod tests {
     }
 
     use super::*;
-    use flow_like_storage::object_store::ObjectStore;
     use flow_like_wasm_schema::widget::{ContractInput, ContractInputType, WidgetContract};
     use flow_like_wasm_schema::widget_bundle::{BuilderWidget, WidgetBundleBuilder};
     use flow_like_wasm_schema::widget_policy::{

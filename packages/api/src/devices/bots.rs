@@ -340,6 +340,7 @@ pub(crate) fn next_poll_ms(waiting: usize) -> u64 {
 }
 
 /// Reports the device's bots online and lists their queued turns.
+#[cfg(test)]
 pub(crate) async fn poll_in<C: ConnectionTrait>(
     db: &C,
     owner: &str,

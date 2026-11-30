@@ -25,8 +25,10 @@ impl<T> Entry<T> {
     }
 }
 
+type CacheEntries<T> = HashMap<[u8; 32], (Arc<Entry<T>>, Instant)>;
+
 pub(super) struct ConnectionCache<T> {
-    entries: Mutex<HashMap<[u8; 32], (Arc<Entry<T>>, Instant)>>,
+    entries: Mutex<CacheEntries<T>>,
 }
 
 impl<T> Default for ConnectionCache<T> {

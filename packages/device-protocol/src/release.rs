@@ -112,10 +112,10 @@ fn version(value: &str) -> bool {
     let Some(main) = metadata.next() else {
         return false;
     };
-    if let Some(build) = metadata.next() {
-        if !identifiers(build, false) {
-            return false;
-        }
+    if let Some(build) = metadata.next()
+        && !identifiers(build, false)
+    {
+        return false;
     }
     if metadata.next().is_some() {
         return false;

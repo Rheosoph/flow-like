@@ -72,7 +72,7 @@ impl Config {
         let c = &self.chronos_config;
         if self.d_model == 0
             || self.d_kv == 0
-            || self.d_kv % 2 != 0
+            || !self.d_kv.is_multiple_of(2)
             || self.d_ff == 0
             || self.num_heads == 0
             || self.num_layers == 0
@@ -713,6 +713,10 @@ impl Chronos2 {
                     if values.len() > retained_history {
                         values.drain(..values.len() - retained_history);
                     }
+                    #[allow(
+                        clippy::needless_range_loop,
+                        reason = "t indexes the future offset and the prediction alike"
+                    )]
                     for t in previous_length - retained_previous..previous_length {
                         let known = future[channel]
                             .get(previous_offset + t)

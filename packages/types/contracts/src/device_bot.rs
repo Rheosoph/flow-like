@@ -442,8 +442,10 @@ mod tests {
 
     #[test]
     fn polling_never_outlasts_the_presence_window() {
-        assert!(
-            MAX_POLL_MS <= 60_000 && IDLE_POLL_MS <= MAX_POLL_MS && BUSY_POLL_MS < IDLE_POLL_MS
-        );
+        const {
+            assert!(
+                MAX_POLL_MS <= 60_000 && IDLE_POLL_MS <= MAX_POLL_MS && BUSY_POLL_MS < IDLE_POLL_MS
+            )
+        };
     }
 }

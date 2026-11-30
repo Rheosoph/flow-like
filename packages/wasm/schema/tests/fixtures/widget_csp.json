@@ -1051,6 +1051,24 @@
 			},
 			"includeSandbox": true,
 			"expected": "default-src 'none'; script-src 'unsafe-inline' flow-widget://localhost/com.example.maps/a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90/; style-src 'unsafe-inline' flow-widget://localhost/com.example.maps/a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90/; img-src data: blob: flow-widget://localhost/com.example.maps/a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90/; font-src data: blob: flow-widget://localhost/com.example.maps/a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90/; connect-src data: blob:; worker-src 'none'; media-src data: blob:; frame-src 'none'; child-src 'none'; object-src 'none'; manifest-src 'none'; base-uri 'none'; form-action 'none'; sandbox allow-scripts allow-forms allow-downloads"
+		},
+		{
+			"name": "links open popups that escape the sandbox",
+			"bundleSources": [
+				"flow-widget://localhost/com.example.maps/a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90/"
+			],
+			"policy": { "links": true },
+			"includeSandbox": true,
+			"expected": "default-src 'none'; script-src 'unsafe-inline' flow-widget://localhost/com.example.maps/a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90/; style-src 'unsafe-inline' flow-widget://localhost/com.example.maps/a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90/; img-src data: blob: flow-widget://localhost/com.example.maps/a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90/; font-src data: blob: flow-widget://localhost/com.example.maps/a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90/; connect-src data: blob:; worker-src 'none'; media-src data: blob:; frame-src 'none'; child-src 'none'; object-src 'none'; manifest-src 'none'; base-uri 'none'; form-action 'none'; sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox"
+		},
+		{
+			"name": "downloads and links",
+			"bundleSources": [
+				"flow-widget://localhost/com.example.maps/a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90/"
+			],
+			"policy": { "downloads": true, "links": true },
+			"includeSandbox": true,
+			"expected": "default-src 'none'; script-src 'unsafe-inline' flow-widget://localhost/com.example.maps/a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90/; style-src 'unsafe-inline' flow-widget://localhost/com.example.maps/a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90/; img-src data: blob: flow-widget://localhost/com.example.maps/a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90/; font-src data: blob: flow-widget://localhost/com.example.maps/a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90/; connect-src data: blob:; worker-src 'none'; media-src data: blob:; frame-src 'none'; child-src 'none'; object-src 'none'; manifest-src 'none'; base-uri 'none'; form-action 'none'; sandbox allow-scripts allow-forms allow-downloads allow-popups allow-popups-to-escape-sandbox"
 		}
 	],
 	"digest": [
@@ -1144,6 +1162,14 @@
 				}
 			},
 			"digest": "sha256:b9468b4ee9b719bbf072354f1dcca92a608341e8c05b4709ca340a28e0194163"
+		},
+		{
+			"policy": { "links": true },
+			"digest": "sha256:454ba070551d9852c03370fe07a4826bce368ebdc06f529d208c3cb803ec84b2"
+		},
+		{
+			"policy": { "downloads": true, "links": true },
+			"digest": "sha256:0d44950d2a625e400dab509d114eab7847f7fb1b04ef5f0093f3add9a65dd081"
 		}
 	],
 	"unicodeVersion": "15.1.0",

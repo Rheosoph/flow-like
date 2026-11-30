@@ -8,9 +8,7 @@ use flow_like_types::Result;
 use flow_like_types::bot_restrictions::BotPermission;
 
 use crate::{
-    bot_permission::bot_grant_in,
-    credentials::{CredentialsAccess, RuntimeCredentialsTrait},
-    middleware::jwt::BotUser,
+    bot_permission::bot_grant_in, credentials::CredentialsAccess, middleware::jwt::BotUser,
     state::AppState,
 };
 

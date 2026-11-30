@@ -229,7 +229,52 @@ impl Display for CredentialsAccess {
     }
 }
 
+/// The content-bucket prefixes `mode` may reach: the app's prefix, the user's prefix, or both.
+#[cfg(any(feature = "aws", feature = "gcp", feature = "r2"))]
+pub(crate) fn scoped_content_path_prefixes(
+    apps_prefix: &str,
+    user_prefix: &str,
+    mode: &CredentialsAccess,
+) -> (Option<String>, Option<String>) {
+    let app = matches!(
+        mode,
+        CredentialsAccess::EditApp
+            | CredentialsAccess::ReadApp
+            | CredentialsAccess::ReadAppContent
+            | CredentialsAccess::EditAppContent
+            | CredentialsAccess::ReadAppFiles
+            | CredentialsAccess::EditAppFiles
+            | CredentialsAccess::ReadAppDb
+            | CredentialsAccess::EditAppDb
+            | CredentialsAccess::InvokeRead
+            | CredentialsAccess::InvokeWrite
+            | CredentialsAccess::ServerExecute
+            | CredentialsAccess::DeviceExecute { .. }
+            | CredentialsAccess::ShadowExecute
+    )
+    .then(|| apps_prefix.to_string());
+
+    let user = matches!(
+        mode,
+        CredentialsAccess::EditUser
+            | CredentialsAccess::ReadUser
+            | CredentialsAccess::InvokeNone
+            | CredentialsAccess::InvokeRead
+            | CredentialsAccess::InvokeWrite
+            | CredentialsAccess::ServerExecute
+            | CredentialsAccess::DeviceExecute { .. }
+            | CredentialsAccess::ShadowExecute
+    )
+    .then(|| user_prefix.to_string());
+
+    (app, user)
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "variants are feature-gated, so the size gap depends on the build; one per run"
+)]
 pub enum RuntimeCredentials {
     #[cfg(feature = "aws")]
     Aws(AwsRuntimeCredentials),

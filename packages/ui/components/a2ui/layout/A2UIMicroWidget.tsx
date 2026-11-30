@@ -72,6 +72,7 @@ import {
 	resolveAppResource,
 } from "../micro-widget-resource";
 import { MicroWidgetNoticeSlot } from "../micro-widget-runtime-banner";
+import { microWidgetFrameSandbox } from "../micro-widget-sandbox-policy";
 import {
 	type MicroWidgetUpload,
 	type WidgetFileResolution,
@@ -80,6 +81,7 @@ import {
 	resolveWidgetFileHandles,
 	uploadWidgetFile,
 } from "../micro-widget-upload";
+import { usePageActive } from "../page-active-context";
 import type {
 	Action,
 	ActionBinding,
@@ -485,6 +487,7 @@ function MicroWidgetFrame({
 		mediaIds: mediaGrants.map((mediaGrant) => mediaGrant.id),
 		microphone: framePolicy?.microphone === true,
 		uploads: preview !== true && framePolicy?.uploads === true,
+		links: framePolicy?.links === true,
 	};
 	const capabilitiesRef = useRef(hostCapabilities);
 	capabilitiesRef.current = hostCapabilities;
@@ -836,6 +839,15 @@ function MicroWidgetFrame({
 		};
 	}, [instanceId, nonce, post, src]);
 
+	// The frame keeps running while its page is parked behind another route. What the host
+	// plays or records for it is audible and live outside the frame, so that stops.
+	const pageActive = usePageActive();
+	useEffect(() => {
+		if (pageActive) return;
+		mediaRef.current?.pause();
+		microphoneRef.current?.stop();
+	}, [pageActive]);
+
 	const mediaGrantsKey = JSON.stringify(mediaGrants);
 	const capabilitiesKey = JSON.stringify(hostCapabilities);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: serialized capability changes revoke outstanding work
@@ -1040,11 +1052,7 @@ function MicroWidgetFrame({
 					ref={iframeRef}
 					src={src}
 					title={t("widgetWidgetid", "Widget {{widgetId}}", { widgetId })}
-					sandbox={
-						framePolicy?.downloads === true
-							? "allow-scripts allow-forms allow-downloads"
-							: "allow-scripts allow-forms"
-					}
+					sandbox={microWidgetFrameSandbox(framePolicy)}
 					referrerPolicy="no-referrer"
 					onLoad={handleFrameLoad}
 					onError={onIframeError}

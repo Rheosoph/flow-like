@@ -1,3 +1,11 @@
+#![cfg_attr(
+    not(feature = "execute"),
+    allow(
+        dead_code,
+        reason = "operation handlers only run with the execute feature"
+    )
+)]
+
 use super::{cancellable_operation, cancellation::CancelFlag, operation};
 use flow_like_ml_native::{dataset::StandardScaler, models::*};
 use flow_like_types::Result;

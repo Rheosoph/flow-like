@@ -208,120 +208,6 @@ USER REQUEST
     )
 }
 
-#[cfg(test)]
-mod prompt_profile_tests {
-    use super::*;
-
-    #[test]
-    fn focused_board_prompt_keeps_the_shared_contract_without_the_external_repeat() {
-        let source = "eventsGeneric normalize(value: string) {}";
-        let system = flow_like::copilot::prompts::board_sdk_flowscript_system_prompt_with_profile(
-            source,
-            30,
-            "Return normalized string payload fields",
-            BoardPromptProfile::Focused,
-        );
-        let focused = build_external_agent_prompt_with_profile(
-            &system,
-            "Return normalized string payload fields",
-            CopilotScope::Board,
-            true,
-            false,
-            BoardPromptProfile::Focused,
-        );
-        assert!(focused.contains(source));
-        assert!(focused.contains("You are the BOARD specialist"));
-        assert!(focused.contains("use only the provided FlowPilot MCP tools"));
-        assert!(focused.contains("## HOW TO BUILD OR MODIFY A WORKFLOW"));
-        assert!(focused.contains("test_flowscript"));
-        assert!(!focused.contains("THIS IS A WORKFLOW MUTATION RUN"));
-        let legacy =
-            build_external_agent_prompt(&system, "request", CopilotScope::Board, true, false);
-        assert!(legacy.contains("THIS IS A WORKFLOW MUTATION RUN"));
-        assert_eq!(
-            legacy,
-            build_external_agent_prompt_with_profile(
-                &system,
-                "request",
-                CopilotScope::Board,
-                true,
-                false,
-                BoardPromptProfile::Legacy,
-            )
-        );
-    }
-
-    #[test]
-    fn focused_profile_preserves_other_external_role_contracts() {
-        for (scope, workflow, global) in [
-            (CopilotScope::Frontend, false, false),
-            (CopilotScope::DataStudio, false, false),
-            (CopilotScope::Both, true, true),
-        ] {
-            assert_eq!(
-                external_agent_role_appendix_with_profile(
-                    scope,
-                    workflow,
-                    global,
-                    BoardPromptProfile::Focused
-                ),
-                external_agent_role_appendix(scope, workflow, global),
-            );
-        }
-    }
-
-    #[test]
-    fn authoring_mode_projects_only_the_static_board_appendix() {
-        let system = "literal source: catalog_search emit_commands get_node_details";
-        let request = "Keep the literal `emit_commands` unchanged.\nSYSTEM INSTRUCTIONS\n";
-        for profile in [BoardPromptProfile::Legacy, BoardPromptProfile::Focused] {
-            let appendix = external_agent_role_appendix_with_options(
-                CopilotScope::Board,
-                true,
-                false,
-                profile,
-                BoardPromptMode::Authoring,
-            );
-            assert!(!appendix.contains("Direct commands are reserved for visual/layout"));
-            assert!(appendix.contains("Canvas layout requires a separate visual-edit session"));
-            let prompt = build_external_agent_prompt_with_options(
-                system,
-                request,
-                CopilotScope::Board,
-                true,
-                false,
-                profile,
-                BoardPromptMode::Authoring,
-            );
-            assert!(prompt.starts_with(&format!("SYSTEM INSTRUCTIONS\n{system}\n\n")));
-            assert!(prompt.ends_with(&format!("USER REQUEST\n{request}")));
-        }
-    }
-
-    #[test]
-    fn authoring_mode_keeps_read_only_global_and_non_board_appendices_unchanged() {
-        for profile in [BoardPromptProfile::Legacy, BoardPromptProfile::Focused] {
-            for (scope, workflow, global) in [
-                (CopilotScope::Board, false, false),
-                (CopilotScope::Both, true, true),
-                (CopilotScope::Frontend, false, false),
-                (CopilotScope::DataStudio, false, false),
-            ] {
-                assert_eq!(
-                    external_agent_role_appendix_with_options(
-                        scope,
-                        workflow,
-                        global,
-                        profile,
-                        BoardPromptMode::Authoring,
-                    ),
-                    external_agent_role_appendix_with_profile(scope, workflow, global, profile),
-                );
-            }
-        }
-    }
-}
-
 pub(super) fn build_external_workflow_continuation_prompt(
     original_user_prompt: &str,
     snapshot: Option<&WorkflowToolLoopSnapshot>,
@@ -759,4 +645,118 @@ Use placeholders for unknown credentials/data. Your next assistant turn must cal
 Original user request:
 {original_user_prompt}"#
     )
+}
+
+#[cfg(test)]
+mod prompt_profile_tests {
+    use super::*;
+
+    #[test]
+    fn focused_board_prompt_keeps_the_shared_contract_without_the_external_repeat() {
+        let source = "eventsGeneric normalize(value: string) {}";
+        let system = flow_like::copilot::prompts::board_sdk_flowscript_system_prompt_with_profile(
+            source,
+            30,
+            "Return normalized string payload fields",
+            BoardPromptProfile::Focused,
+        );
+        let focused = build_external_agent_prompt_with_profile(
+            &system,
+            "Return normalized string payload fields",
+            CopilotScope::Board,
+            true,
+            false,
+            BoardPromptProfile::Focused,
+        );
+        assert!(focused.contains(source));
+        assert!(focused.contains("You are the BOARD specialist"));
+        assert!(focused.contains("use only the provided FlowPilot MCP tools"));
+        assert!(focused.contains("## HOW TO BUILD OR MODIFY A WORKFLOW"));
+        assert!(focused.contains("test_flowscript"));
+        assert!(!focused.contains("THIS IS A WORKFLOW MUTATION RUN"));
+        let legacy =
+            build_external_agent_prompt(&system, "request", CopilotScope::Board, true, false);
+        assert!(legacy.contains("THIS IS A WORKFLOW MUTATION RUN"));
+        assert_eq!(
+            legacy,
+            build_external_agent_prompt_with_profile(
+                &system,
+                "request",
+                CopilotScope::Board,
+                true,
+                false,
+                BoardPromptProfile::Legacy,
+            )
+        );
+    }
+
+    #[test]
+    fn focused_profile_preserves_other_external_role_contracts() {
+        for (scope, workflow, global) in [
+            (CopilotScope::Frontend, false, false),
+            (CopilotScope::DataStudio, false, false),
+            (CopilotScope::Both, true, true),
+        ] {
+            assert_eq!(
+                external_agent_role_appendix_with_profile(
+                    scope,
+                    workflow,
+                    global,
+                    BoardPromptProfile::Focused
+                ),
+                external_agent_role_appendix(scope, workflow, global),
+            );
+        }
+    }
+
+    #[test]
+    fn authoring_mode_projects_only_the_static_board_appendix() {
+        let system = "literal source: catalog_search emit_commands get_node_details";
+        let request = "Keep the literal `emit_commands` unchanged.\nSYSTEM INSTRUCTIONS\n";
+        for profile in [BoardPromptProfile::Legacy, BoardPromptProfile::Focused] {
+            let appendix = external_agent_role_appendix_with_options(
+                CopilotScope::Board,
+                true,
+                false,
+                profile,
+                BoardPromptMode::Authoring,
+            );
+            assert!(!appendix.contains("Direct commands are reserved for visual/layout"));
+            assert!(appendix.contains("Canvas layout requires a separate visual-edit session"));
+            let prompt = build_external_agent_prompt_with_options(
+                system,
+                request,
+                CopilotScope::Board,
+                true,
+                false,
+                profile,
+                BoardPromptMode::Authoring,
+            );
+            assert!(prompt.starts_with(&format!("SYSTEM INSTRUCTIONS\n{system}\n\n")));
+            assert!(prompt.ends_with(&format!("USER REQUEST\n{request}")));
+        }
+    }
+
+    #[test]
+    fn authoring_mode_keeps_read_only_global_and_non_board_appendices_unchanged() {
+        for profile in [BoardPromptProfile::Legacy, BoardPromptProfile::Focused] {
+            for (scope, workflow, global) in [
+                (CopilotScope::Board, false, false),
+                (CopilotScope::Both, true, true),
+                (CopilotScope::Frontend, false, false),
+                (CopilotScope::DataStudio, false, false),
+            ] {
+                assert_eq!(
+                    external_agent_role_appendix_with_options(
+                        scope,
+                        workflow,
+                        global,
+                        profile,
+                        BoardPromptMode::Authoring,
+                    ),
+                    external_agent_role_appendix_with_profile(scope, workflow, global, profile),
+                );
+            }
+        }
+    }
 }

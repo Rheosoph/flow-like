@@ -101,6 +101,7 @@ impl StateStore {
     /// The replica row and the placement summary commit together. An error
     /// leaves both unchanged, so a dropped worker never leaves its PID behind to
     /// block the slot's next claim.
+    #[allow(clippy::too_many_arguments)]
     pub fn record_replica(
         &self,
         id: &str,

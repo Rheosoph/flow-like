@@ -19,8 +19,10 @@ use flow_like_bot_tools_host::{
     AppAccess, ConversationFiles, HostEnv, JobConnector, JobFile, JobModels, JobScope, JobSecrets,
     ModelSource, SecretSource, ToolJob,
 };
+#[cfg(test)]
+use flow_like_types::bot_message::ApprovalRequest;
 use flow_like_types::tokio::sync::OnceCell;
-use flow_like_types::{bot_message::ApprovalRequest, tool_grant::ApprovalDecision};
+use flow_like_types::tool_grant::ApprovalDecision;
 use serde_json::{Value, json};
 
 use crate::middleware::jwt::BotUser;
@@ -381,6 +383,7 @@ impl BotToolsHost {
     }
 
     /// The approval card of this attempt's calls that wait for the owner, once there is one.
+    #[cfg(test)]
     pub(crate) fn parked(&self) -> Option<ApprovalRequest> {
         self.batch.card()
     }

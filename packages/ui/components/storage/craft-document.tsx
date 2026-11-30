@@ -18,9 +18,14 @@ import {
 	type EditorRuntimeState,
 	editorFrameUrl,
 	editorLicensesUrl,
+	pinnedEditor,
 	readEditorRuntimeMessage,
 } from "./editor-runtime";
-import { EditorLoadFailure, EditorLoading } from "./editor-runtime-status";
+import {
+	EditorFrameArea,
+	EditorLoadFailure,
+	EditorLoading,
+} from "./editor-runtime-status";
 import {
 	FileSaveProgress,
 	type FileSaveStatus,
@@ -633,13 +638,13 @@ function CraftSession({
 			</div>
 			{saving && saveProgress && <FileSaveProgress {...saveProgress} />}
 			{viewer.id === "solidcraft" && editing && (
-				<p className="border-b px-3 py-2 text-xs text-muted-foreground">
-					Saved projects require SolidCraft 0.30 or later. Keep the original
-					file if you need to use an older version.
+				<p className="shrink-0 border-b px-3 py-2 text-xs text-muted-foreground">
+					Saved projects require SolidCraft {pinnedEditor(viewer.id)?.version}{" "}
+					or later. Keep the original file if you need to use an older version.
 				</p>
 			)}
 			{warnings.length > 0 && (
-				<output className="max-h-20 overflow-auto border-b px-3 py-2 text-xs text-muted-foreground">
+				<output className="max-h-20 shrink-0 overflow-auto border-b px-3 py-2 text-xs text-muted-foreground">
 					{warnings.join(" ")}
 				</output>
 			)}
@@ -667,7 +672,7 @@ function CraftSession({
 					)}
 				</div>
 			)}
-			<div className="relative flex-1 min-h-0">
+			<EditorFrameArea>
 				{runtimeRequested && status !== "failed" && (
 					<iframe
 						ref={frame}
@@ -706,7 +711,7 @@ function CraftSession({
 						downloadName={downloadName}
 					/>
 				)}
-			</div>
+			</EditorFrameArea>
 		</div>
 	);
 }

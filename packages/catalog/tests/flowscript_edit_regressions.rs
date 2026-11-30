@@ -102,7 +102,7 @@ fn info<'a>(board: &'a Board, message: &str) -> &'a Node {
         .unwrap_or_else(|| panic!("no log::info with message {message:?}"))
 }
 
-fn exec_pin<'a>(node: &'a Node, pin_type: PinType) -> &'a Pin {
+fn exec_pin(node: &Node, pin_type: PinType) -> &Pin {
     node.pins
         .values()
         .find(|pin| pin.pin_type == pin_type && pin.data_type == VariableType::Execution)

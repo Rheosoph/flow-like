@@ -1,5 +1,5 @@
 use super::{
-    list_repos::GitHubRepository,
+    list_repos::{GitHubRepository, parse_repo},
     provider::{GITHUB_API_VERSION, GITHUB_PROVIDER_ID, GitHubProvider},
 };
 use flow_like::flow::execution::egress::GuardedHttpClient;
@@ -10,32 +10,6 @@ use flow_like::flow::{
     variable::VariableType,
 };
 use flow_like_types::{Value, async_trait, json::json};
-
-fn parse_repo(repo: &Value) -> Option<GitHubRepository> {
-    Some(GitHubRepository {
-        id: repo["id"].as_i64()?,
-        name: repo["name"].as_str()?.to_string(),
-        full_name: repo["full_name"].as_str()?.to_string(),
-        description: repo["description"].as_str().map(String::from),
-        html_url: repo["html_url"].as_str()?.to_string(),
-        clone_url: repo["clone_url"].as_str().unwrap_or_default().to_string(),
-        ssh_url: repo["ssh_url"].as_str().unwrap_or_default().to_string(),
-        private: repo["private"].as_bool().unwrap_or(false),
-        fork: repo["fork"].as_bool().unwrap_or(false),
-        archived: repo["archived"].as_bool().unwrap_or(false),
-        default_branch: repo["default_branch"]
-            .as_str()
-            .unwrap_or("main")
-            .to_string(),
-        language: repo["language"].as_str().map(String::from),
-        stargazers_count: repo["stargazers_count"].as_i64().unwrap_or(0),
-        forks_count: repo["forks_count"].as_i64().unwrap_or(0),
-        open_issues_count: repo["open_issues_count"].as_i64().unwrap_or(0),
-        created_at: repo["created_at"].as_str()?.to_string(),
-        updated_at: repo["updated_at"].as_str()?.to_string(),
-        pushed_at: repo["pushed_at"].as_str().map(String::from),
-    })
-}
 
 #[crate::register_node]
 #[derive(Default)]

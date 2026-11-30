@@ -172,11 +172,13 @@ impl AppWidgetSource for BundledWidgetSource {
 /// One hub list per app, kept for the life of the run.
 type PerApp<T> = Mutex<HashMap<String, Arc<Vec<T>>>>;
 
+type ResolvedWidgets = Mutex<HashMap<(String, String), Option<Arc<Widget>>>>;
+
 pub struct HubWidgetSource {
     base_url: String,
     jwt: String,
     cache: PerApp<Widget>,
-    resolved: Mutex<HashMap<(String, String), Option<Arc<Widget>>>>,
+    resolved: ResolvedWidgets,
     package_cache: PerApp<PackageWidgetRef>,
 }
 
@@ -357,8 +359,7 @@ mod tests {
         let error = source
             .list_app_widgets("app-2")
             .await
-            .err()
-            .expect("connection refused");
+            .expect_err("connection refused");
         let message = error.to_string();
         assert!(message.contains("app-2"), "{message}");
         assert!(!message.contains("secret-jwt"), "{message}");
@@ -580,8 +581,7 @@ mod tests {
         let error = source
             .list_widgets("app-2", Arc::new(state()))
             .await
-            .err()
-            .expect("connection refused");
+            .expect_err("connection refused");
         let message = error.to_string();
         assert!(message.contains("app-2"), "{message}");
         assert!(!message.contains("secret-jwt"), "{message}");
@@ -655,8 +655,7 @@ mod tests {
             let error = source
                 .list_widgets("app-9", state.clone())
                 .await
-                .err()
-                .expect("the hub answers 403");
+                .expect_err("the hub answers 403");
             let message = error.to_string();
             assert!(message.contains("app-9"), "{message}");
             assert!(!message.contains("secret-jwt"), "{message}");

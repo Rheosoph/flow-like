@@ -2572,11 +2572,11 @@ fn submit_trial(
         .get(candidate_index)
         .ok_or_else(|| invalid("unknown experiment candidate"))?
         .clone();
-    let dataset = validate_candidate_dataset(&tx, experiment, &request)?;
+    let dataset = validate_candidate_dataset(tx, experiment, &request)?;
     request.recipe["preprocessing_manifest"] = dataset.preprocessing_manifest.clone();
     let mut spec = experiment.request.spec.clone();
     let training: DatasetSnapshot = read(
-        &tx,
+        tx,
         "SELECT body FROM snapshots WHERE id=?",
         &dataset.training_snapshot_id,
     )?;
@@ -2675,6 +2675,6 @@ fn submit_trial(
     experiment.usage.reserved_artifact_bytes += reserved_artifact;
     activate_clock(experiment, at_ms);
     touch(experiment, at_ms);
-    save_experiment(&tx, experiment)?;
+    save_experiment(tx, experiment)?;
     Ok(trial)
 }

@@ -226,11 +226,20 @@ runtime and is treated as valid.
 ## Host media and microphone
 
 Widgets can declare `capabilities` in `defineWidget`: `workers`, `wasm`,
-`media`, `microphone`, `downloads`, and `uploads` (see
+`media`, `microphone`, `downloads`, `links`, and `uploads` (see
 [Host uploads](#host-uploads)). Each is opt-in. Workers, media, and
 WebAssembly access stay restricted to bundled assets and local Blob URLs. The
 iframe retains its opaque origin. Downloads add only `allow-downloads` to its
 sandbox policy.
+
+`links` lets external links open in a new browser tab: the sandbox gains
+`allow-popups` and `allow-popups-to-escape-sandbox`, so a plain
+`<a href="https://…" target="_blank" rel="noopener noreferrer">` (or
+`window.open` on a click) opens an ordinary tab. The viewer approves it like
+downloads, because a link's address can carry data to any site.
+`$capabilities.links` says whether it was granted; without it a click on an
+external link does nothing, so offer the address another way (for example as
+text to copy).
 
 Widgets cannot start workflows directly. To request bytes owned by a workflow,
 emit a declared contract event and let a page-defined action handle it. That

@@ -545,6 +545,7 @@ impl LanceGraphStore {
     /// budget is spent; with `None`, rows whose endpoints are not already in the
     /// result are dropped. Either way no edge is kept unless both of its
     /// endpoints are, so the result never carries a dangling edge.
+    #[allow(clippy::too_many_arguments)]
     fn absorb_edge_rows(
         &self,
         state: &mut ExpansionState,

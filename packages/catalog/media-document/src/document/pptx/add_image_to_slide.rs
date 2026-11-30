@@ -1,4 +1,6 @@
 #[cfg(feature = "execute")]
+use super::xml::{max_id, next_rel_id};
+#[cfg(feature = "execute")]
 use crate::document::openxml::{read_zip, write_zip};
 
 use flow_like::flow::{
@@ -192,23 +194,6 @@ fn next_image_number(files: &std::collections::HashMap<String, Vec<u8>>) -> u32 
 }
 
 #[cfg(feature = "execute")]
-fn next_rel_id(files: &std::collections::HashMap<String, Vec<u8>>, rels_path: &str) -> String {
-    let mut max = 0u32;
-    if let Some(data) = files.get(rels_path) {
-        let content = String::from_utf8_lossy(data);
-        for cap in content.match_indices("rId") {
-            let rest = &content[cap.0 + 3..];
-            if let Some(end) = rest.find('"')
-                && let Ok(n) = rest[..end].parse::<u32>()
-            {
-                max = max.max(n);
-            }
-        }
-    }
-    format!("rId{}", max + 1)
-}
-
-#[cfg(feature = "execute")]
 fn add_relationship(
     files: &mut std::collections::HashMap<String, Vec<u8>>,
     rels_path: &str,
@@ -260,18 +245,4 @@ fn update_content_types_for_image(
         }
         files.insert("[Content_Types].xml".to_string(), updated.into_bytes());
     }
-}
-
-#[cfg(feature = "execute")]
-fn max_id(xml: &str) -> u32 {
-    let mut max = 0u32;
-    for cap in xml.match_indices("id=\"") {
-        let rest = &xml[cap.0 + 4..];
-        if let Some(end) = rest.find('"')
-            && let Ok(n) = rest[..end].parse::<u32>()
-        {
-            max = max.max(n);
-        }
-    }
-    max
 }

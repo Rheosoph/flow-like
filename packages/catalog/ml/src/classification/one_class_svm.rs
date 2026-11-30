@@ -8,8 +8,8 @@
 use crate::ml::NodeMLModel;
 #[cfg(feature = "execute")]
 use crate::ml::{
-    MAX_ML_PREDICTION_RECORDS, MLModel, ModelWithMeta, POLYNOMIAL_KERNEL_CONSTANT,
-    validate_polynomial_degree, values_to_array2_f64,
+    MAX_ML_PREDICTION_RECORDS, MLModel, ModelWithMeta, apply_svm_kernel, is_positive_finite,
+    values_to_array2_f64,
 };
 use flow_like::flow::board::Board;
 #[cfg(feature = "execute")]
@@ -33,15 +33,12 @@ use linfa::DatasetBase;
 #[cfg(feature = "execute")]
 use linfa::{prelude::Pr, traits::Fit};
 #[cfg(feature = "execute")]
-use linfa_svm::{Svm, SvmError, SvmParams};
+use linfa_svm::{Svm, SvmError};
 #[cfg(feature = "execute")]
 use ndarray::{Array1, Array2};
 #[cfg(feature = "execute")]
 use std::collections::HashSet;
 
-/// Constant term of the polynomial kernel `(<x, x'> + c)^degree`. Fixed so a single kernel
-/// parameter pin can serve all three kernels.
-#[cfg(feature = "execute")]
 /// The SMO solver materialises a dense `n x n` kernel matrix, so training cost grows quadratically.
 #[cfg(feature = "execute")]
 const DENSE_KERNEL_WARN_ROWS: usize = 5000;
@@ -50,37 +47,6 @@ const DENSE_KERNEL_WARN_ROWS: usize = 5000;
 /// tolerance. The exit reason itself is a private field, so the rendered summary is the only signal.
 #[cfg(feature = "execute")]
 const NON_CONVERGED_PREFIX: &str = "Reached maximal iterations";
-
-#[cfg(feature = "execute")]
-fn is_positive(value: f64) -> bool {
-    value.is_finite() && value > 0.0
-}
-
-#[cfg(feature = "execute")]
-fn apply_kernel<T>(
-    params: SvmParams<f64, T>,
-    kernel: &str,
-    kernel_param: f64,
-) -> Result<SvmParams<f64, T>> {
-    match kernel {
-        "Gaussian" => {
-            if !is_positive(kernel_param) {
-                return Err(anyhow!(
-                    "Gaussian kernel parameter must be a finite value > 0, got {kernel_param}"
-                ));
-            }
-            Ok(params.gaussian_kernel(kernel_param))
-        }
-        "Linear" => Ok(params.linear_kernel()),
-        "Polynomial" => {
-            validate_polynomial_degree(kernel_param)?;
-            Ok(params.polynomial_kernel(POLYNOMIAL_KERNEL_CONSTANT, kernel_param))
-        }
-        other => Err(anyhow!(
-            "Unknown kernel `{other}`. Expected `Gaussian`, `Linear` or `Polynomial`"
-        )),
-    }
-}
 
 #[crate::register_node]
 #[derive(Default)]
@@ -216,10 +182,10 @@ impl NodeLogic for FitOneClassSVMNode {
 
         // The one-class fit multiplies nu by the sample count and unwraps the conversion to usize,
         // so an out-of-range nu would panic inside linfa rather than return an error.
-        if !is_positive(nu) || nu > 1.0 {
+        if !is_positive_finite(nu) || nu > 1.0 {
             return Err(anyhow!("Nu must be in (0, 1], got {nu}"));
         }
-        if !is_positive(tolerance) {
+        if !is_positive_finite(tolerance) {
             return Err(anyhow!(
                 "Solver tolerance must be a finite value > 0, got {tolerance}"
             ));
@@ -284,7 +250,7 @@ impl NodeLogic for FitOneClassSVMNode {
         // The unit targets pick the one-class `Fit` impl; a bool/Pr target would train a binary
         // classifier instead.
         let ds: DatasetBase<Array2<f64>, Array1<()>> = DatasetBase::from(train_array);
-        let params = apply_kernel(
+        let params = apply_svm_kernel(
             Svm::<f64, Pr>::params().nu_weight(nu),
             &kernel,
             kernel_param,

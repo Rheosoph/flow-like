@@ -38,6 +38,7 @@ use crate::{
     },
     middleware::jwt::AppUser,
     permission::role_permission::RolePermissions,
+    routes::app::board::invoke_board::extract_sse_event,
     routes::execution::progress::get_state_store,
     routes::sink::trigger::{
         OAuthTokens, PinnedFire, SinkUse, pin_fire_for, recheck_fire_for, run_oauth_tokens,
@@ -257,11 +258,6 @@ pub struct InvokeEventResponse {
     /// User JWT for polling (only for async/local mode)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub poll_token: Option<String>,
-}
-
-/// Get credentials access for remote server-side execution.
-fn get_credentials_access() -> crate::credentials::CredentialsAccess {
-    crate::credentials::CredentialsAccess::ServerExecute
 }
 
 /// Encrypts and stores a run's input payload so the run can be re-run, and
@@ -844,7 +840,7 @@ async fn invoke_event_impl(
                 let (credential_sub, mode) = crate::bot_flow::credential_target(
                     bot_run.as_ref(),
                     &sub,
-                    get_credentials_access(),
+                    crate::credentials::CredentialsAccess::ServerExecute,
                 );
                 Some(
                     state
@@ -1656,51 +1652,6 @@ fn lambda_sse_response(
             .text("keep-alive")
             .interval(Duration::from_secs(1)),
     )
-}
-
-/// Parsed SSE event
-struct ParsedSseEvent {
-    event_type: String,
-    data: String,
-}
-
-/// Extract the next complete SSE event carrying data from the buffer, if
-/// available. Data-less frames (comment keep-alives such as `:ping`) are
-/// consumed and skipped rather than ending the caller's drain loop — returning
-/// `None` for them would strand every complete frame still behind them.
-fn extract_sse_event(buffer: &mut Vec<u8>) -> Option<ParsedSseEvent> {
-    loop {
-        // Find the double newline that terminates a complete SSE frame by scanning
-        // raw bytes. Decoding the whole (partial) buffer here would replace the lead
-        // bytes of a multi-byte codepoint straddling a chunk boundary with U+FFFD
-        // and persist that corruption back into the tail.
-        let end_pos = buffer.windows(2).position(|window| window == b"\n\n")?;
-
-        // Split the complete frame off the buffer, keeping the raw undecoded tail.
-        let tail = buffer.split_off(end_pos + 2);
-        let frame = std::mem::replace(buffer, tail);
-
-        // Only the complete frame is decoded — it is a whole, valid UTF-8 region.
-        let event_str = String::from_utf8_lossy(&frame[..end_pos]);
-
-        let mut event_type = "message".to_string();
-        let mut data_parts = Vec::new();
-
-        for line in event_str.lines() {
-            if let Some(value) = line.strip_prefix("event:") {
-                event_type = value.trim().to_string();
-            } else if let Some(value) = line.strip_prefix("data:") {
-                data_parts.push(value.trim_start().to_string());
-            }
-        }
-
-        if !data_parts.is_empty() {
-            return Some(ParsedSseEvent {
-                event_type,
-                data: data_parts.join("\n"),
-            });
-        }
-    }
 }
 
 #[cfg(test)]

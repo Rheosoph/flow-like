@@ -53,6 +53,7 @@ members = [
     "apps/backend/gcp/queue-worker",
     "packages/gcp-data",
     "packages/scheduler-tick",
+    "packages/telemetry",
     "apps/backend/azure/executor",
     "apps/backend/azure/maintenance",
     "apps/backend/azure/scheduler",
@@ -252,6 +253,7 @@ flow-like-device-crypto = { path = "packages/device-crypto" }
 flow-like-azure-data = { path = "packages/azure-data" }
 flow-like-gcp-data = { path = "packages/gcp-data" }
 flow-like-scheduler-tick = { path = "packages/scheduler-tick" }
+flow-like-telemetry = { path = "packages/telemetry" }
 tauri-plugin-flow-like-dexie-blob-offload = { path = "packages/dexie-tauri-adapter/backend" }
 lambda_http = "0.15.1"
 futures = "0.3.31"

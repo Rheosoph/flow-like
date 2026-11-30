@@ -26,6 +26,10 @@ pub use sweeper::{TelemetrySweepResult, TelemetrySweeperConfig, spawn_telemetry_
 
 use crate::{entity::telemetry_event, state::AppState};
 
+/// Anon id of events the API records itself; never counted as an install.
+pub const BACKEND_ANON_ID: &str = "backend";
+pub const BACKEND_SOURCE: &str = "backend";
+
 const DEFAULT_TRACE_SAMPLE_RATE: f64 = 0.05;
 
 /// Whether percentiles may be computed with `percentile_cont(…) WITHIN GROUP`
@@ -75,7 +79,7 @@ pub fn record_backend_event(state: &AppState, name: impl Into<String>, props: Op
     let name = name.into();
 
     if sink == "log" {
-        tracing::info!(source = "backend", event = %name, "telemetry event");
+        tracing::info!(source = BACKEND_SOURCE, event = %name, "telemetry event");
         return;
     }
 
@@ -84,8 +88,8 @@ pub fn record_backend_event(state: &AppState, name: impl Into<String>, props: Op
         let model = telemetry_event::ActiveModel {
             id: Set(flow_like_types::create_id()),
             name: Set(name),
-            source: Set("backend".to_string()),
-            anon_id: Set("backend".to_string()),
+            source: Set(BACKEND_SOURCE.to_string()),
+            anon_id: Set(BACKEND_ANON_ID.to_string()),
             props: Set(props),
             app_version: Set(None),
             platform: Set(None),

@@ -1665,6 +1665,10 @@ impl FlowIrDraftStore {
 
     /// Capture the checked commands for an isolated test without claiming or queueing an edit.
     /// The caller supplies a host-owned board snapshot and request binding, never model source.
+    #[allow(
+        clippy::result_large_err,
+        reason = "the Err carries the full check response the caller returns to the model"
+    )]
     pub fn prepare_flowscript_test(
         &self,
         board: &Board,

@@ -191,6 +191,7 @@ impl MemoryEngine {
         Ok(Some(rewritten))
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn rewrite_level_zero(
         &self,
         draft: &mut SegmentDraft,

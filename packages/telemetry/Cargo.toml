@@ -1,0 +1,41 @@
+[package]
+name = "flow-like-telemetry"
+version = "0.1.0"
+edition = "2024"
+description = "Process telemetry shared by the container backends: OTLP trace export from the standard OTEL_EXPORTER_OTLP_* variables and a Prometheus recorder"
+
+[features]
+default = []
+# OTLP export to telemetry.googleapis.com, authorized with the workload's
+# metadata-server token. `tls-roots` compiles TLS with the image's
+# ca-certificates bundle into the tonic channel; the endpoint is https-only, and
+# without a tls feature every flush fails with HttpsUriWithoutTlsSupport.
+# `tls-ring` names the rustls crypto provider: since tonic 0.13 the roots
+# feature no longer implies one, and a channel built without a provider panics
+# unless the process installed a rustls default.
+gcp = [
+    "dep:flow-like-gcp-data",
+    "dep:tokio",
+    "dep:tonic",
+    "opentelemetry-otlp/tls-roots",
+    "opentelemetry-otlp/tls-ring",
+]
+
+[dependencies]
+metrics-exporter-prometheus.workspace = true
+opentelemetry.workspace = true
+opentelemetry_sdk.workspace = true
+opentelemetry-otlp.workspace = true
+tracing.workspace = true
+tracing-opentelemetry.workspace = true
+tracing-subscriber = { workspace = true, features = ["env-filter"] }
+
+flow-like-gcp-data = { workspace = true, optional = true }
+tokio = { workspace = true, features = ["rt", "time"], optional = true }
+# Pinned to the version opentelemetry-otlp carries: the GCP auth interceptor
+# names tonic's Interceptor, Status and ClientTlsConfig, which the otlp crate
+# does not re-export.
+tonic = { version = "0.14.5", default-features = false, features = [
+    "tls-native-roots",
+    "tls-ring",
+], optional = true }

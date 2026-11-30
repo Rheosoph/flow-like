@@ -41,6 +41,7 @@ struct IssuerMaterial {
     private_key_pem: SecretValue,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn create_request(
     store: &StateStore,
     root: &Path,

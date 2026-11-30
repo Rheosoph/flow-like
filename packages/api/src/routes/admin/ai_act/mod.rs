@@ -415,6 +415,17 @@ async fn load_inventory_items(
     Ok(items)
 }
 
+/// `(app_id, model_id, provider, dynamic_selector, last_seen_at, vetted, posture)`.
+type ModelObservationRow = (
+    String,
+    String,
+    Option<String>,
+    bool,
+    chrono::DateTime<chrono::FixedOffset>,
+    bool,
+    AiGpaiPosture,
+);
+
 async fn refresh_inventory_scores(
     state: &AppState,
     assessments: &mut HashMap<String, AssessmentSummary>,
@@ -436,15 +447,7 @@ async fn refresh_inventory_scores(
     if signals_by_app.is_empty() {
         return Ok(());
     }
-    let observations: Vec<(
-        String,
-        String,
-        Option<String>,
-        bool,
-        chrono::DateTime<chrono::FixedOffset>,
-        bool,
-        AiGpaiPosture,
-    )> = ai_act_model_observation::Entity::find()
+    let observations: Vec<ModelObservationRow> = ai_act_model_observation::Entity::find()
         .filter(
             ai_act_model_observation::Column::AppId
                 .is_in(signals_by_app.keys().cloned().collect::<Vec<_>>()),

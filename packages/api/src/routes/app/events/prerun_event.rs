@@ -113,7 +113,11 @@ pub(crate) fn build_response(
 }
 
 fn page_board_id_for_response(board_id: String, can_execute_locally: bool) -> String {
-    can_execute_locally.then_some(board_id).unwrap_or_default()
+    if can_execute_locally {
+        board_id
+    } else {
+        Default::default()
+    }
 }
 
 /// What the page prerun route answers for a lifecycle (`Special`) trigger of a resolved Page

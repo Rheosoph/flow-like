@@ -2558,6 +2558,10 @@ async fn load_draft_prerun_manifest(
     ensure_draft_prerun_manifest(state, app_id, board_id, &cached).await
 }
 
+#[allow(
+    clippy::large_enum_variant,
+    reason = "one per manifest read, never stored"
+)]
 enum PersistedVersionManifest {
     Current(PrerunManifest),
     Legacy,

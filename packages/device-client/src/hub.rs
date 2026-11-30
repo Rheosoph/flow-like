@@ -9,10 +9,6 @@ const MAX_ERROR_CHARS: usize = 512;
 /// Rendezvous only: an admission lets the relay route frames, never read them. The device
 /// verifies the controller certificate itself.
 #[async_trait]
-#[allow(
-    clippy::double_must_use,
-    reason = "async_trait marks the boxed future it already returns as must_use"
-)]
 pub trait HubClient: Send + Sync {
     async fn controller_admission(
         &self,
@@ -24,10 +20,6 @@ pub trait HubClient: Send + Sync {
 /// The API token of the signed-in profile. It is read for every admission, so refreshed
 /// tokens apply without rebuilding the client.
 #[async_trait]
-#[allow(
-    clippy::double_must_use,
-    reason = "async_trait marks the boxed future it already returns as must_use"
-)]
 pub trait AccessToken: Send + Sync {
     async fn access_token(&self) -> Result<String>;
 }

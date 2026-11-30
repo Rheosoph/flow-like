@@ -125,7 +125,9 @@ impl Predictions {
                 .iter()
                 .any(|value| !value.is_finite() || value.abs() > maximum_coordinate)
             || boxes
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .any(|value| value[2] < 0.0 || value[3] < 0.0)
         {
             return Err(Error::Invalid(

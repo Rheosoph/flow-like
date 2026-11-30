@@ -39,10 +39,6 @@ pub struct StoredEntry {
 
 /// Reads the bot's copy of its conversation by position. Pages are oldest first.
 #[async_trait]
-#[allow(
-    clippy::double_must_use,
-    reason = "async_trait marks the boxed future it already returns as must_use"
-)]
 pub trait EntrySource: Send + Sync {
     async fn at(&self, seq: Seq) -> Result<Option<StoredEntry>>;
     /// Up to `limit` entries right before `seq`, oldest first.
@@ -62,10 +58,6 @@ pub trait EntrySource: Send + Sync {
 
 /// Reads a part stored in the bot's workspace.
 #[async_trait]
-#[allow(
-    clippy::double_must_use,
-    reason = "async_trait marks the boxed future it already returns as must_use"
-)]
 pub trait HandleReader: Send + Sync {
     async fn read(&self, handle: &WorkspaceHandle) -> Result<Option<String>>;
 }
@@ -424,10 +416,7 @@ impl<S: EntrySource> HistoryReader for InboxReader<S> {
             if want == 0 || edge <= 1 {
                 break;
             }
-            let entries = self
-                .source
-                .before(edge, (want * 2).max(8).min(PAGE))
-                .await?;
+            let entries = self.source.before(edge, (want * 2).clamp(8, PAGE)).await?;
             let Some(oldest) = entries.first().map(|entry| entry.seq) else {
                 break;
             };
@@ -450,7 +439,7 @@ impl<S: EntrySource> HistoryReader for InboxReader<S> {
             if want == 0 {
                 break;
             }
-            let entries = self.source.after(edge, (want * 2).max(8).min(PAGE)).await?;
+            let entries = self.source.after(edge, (want * 2).clamp(8, PAGE)).await?;
             let Some(newest) = entries.last().map(|entry| entry.seq) else {
                 break;
             };

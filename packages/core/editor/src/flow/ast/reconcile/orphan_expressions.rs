@@ -188,12 +188,12 @@ pub(super) fn remove_orphans(
         let mut readers: Vec<String> = index
             .nodes
             .values()
-            .filter_map(|node| {
-                (node.name == "variable_get"
+            .filter(|&node| {
+                node.name == "variable_get"
                     && node_pin_literal_string(node, "var_ref")
-                        .is_some_and(|id| removed_variables.contains(id.as_str())))
-                .then(|| node.id.clone())
+                        .is_some_and(|id| removed_variables.contains(id.as_str()))
             })
+            .map(|node| node.id.clone())
             .collect();
         let mut visited = HashSet::new();
         while let Some(id) = readers.pop() {

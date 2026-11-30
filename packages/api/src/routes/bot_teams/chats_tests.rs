@@ -650,8 +650,8 @@ async fn a_watching_owner_is_pushed_only_when_named() {
         notify_message(db, &sink, &InboxEntry::from(copy))
             .await
             .unwrap();
-        let sent = sink.0.lock().unwrap().clone();
-        sent
+
+        sink.0.lock().unwrap().clone()
     }
 
     let db = world().await;

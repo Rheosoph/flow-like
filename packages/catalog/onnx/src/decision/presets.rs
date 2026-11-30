@@ -2,6 +2,8 @@
 use super::super::model_cache::{DECISION_MODELS, ModelSpec};
 use flow_like_types::Result;
 
+type PresetFile = (&'static str, &'static str, u64, &'static str);
+
 pub(super) struct Preset {
     pub assets: Vec<ModelSpec>,
     pub layout: PresetLayout,
@@ -18,7 +20,7 @@ pub(super) fn preset(model: &str) -> Result<Option<Preset>> {
     if let Some(preset) = cdn_preset(model)? {
         return Ok(Some(preset));
     }
-    let (repo, revision, files): (&str, &str, &[(&str, &str, u64, &str)]) = match model {
+    let (repo, revision, files): (&str, &str, &[PresetFile]) = match model {
         "fastino/GLiNER2.5-Decide" => (
             "nishparadox/gliner2.5-decide-onnx",
             "bbbcdb01c406b4f9a44b3a8102c96edb91c1f47d",
@@ -134,7 +136,7 @@ pub(super) fn preset(model: &str) -> Result<Option<Preset>> {
 }
 
 fn cdn_preset(model: &str) -> Result<Option<Preset>> {
-    let (base, files): (&str, &[(&str, &str, u64, &str)]) = match model {
+    let (base, files): (&str, &[PresetFile]) = match model {
         "fastino/GLiNER2.5-Decide-1B" => (
             "https://cdn.flow-like.com/models/decision/gliner2.5-decide-1b/688cd7ba8917a0855ad3ce929cba5a9998932e79/fp32-v1",
             &[

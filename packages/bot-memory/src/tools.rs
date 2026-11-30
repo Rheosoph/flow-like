@@ -33,10 +33,6 @@ use crate::text::{
 
 /// The history, as the host stores it (the inbox). Items come oldest first.
 #[async_trait]
-#[allow(
-    clippy::double_must_use,
-    reason = "async_trait marks the boxed future it already returns as must_use"
-)]
 pub trait HistoryReader: Send + Sync {
     /// The item at `seq`, a tombstone if it was deleted.
     async fn message(&self, seq: Seq) -> Result<Option<HistoryItem>>;

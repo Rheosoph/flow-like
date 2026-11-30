@@ -461,15 +461,15 @@ async fn app_issues<C: ConnectionTrait>(
                     format!("App '{app_id}' is a bot's workspace, so your bot can't use it"),
                     Some(app_id),
                 ))
-            } else if let Some(name) = refusing.get(app_id) {
-                Some(ImportIssue::new(
-                    ImportIssuePart::App,
-                    APP_REFUSES_BOTS,
-                    app_refuses_bots_message(name),
-                    Some(app_id),
-                ))
             } else {
-                None
+                refusing.get(app_id).map(|name| {
+                    ImportIssue::new(
+                        ImportIssuePart::App,
+                        APP_REFUSES_BOTS,
+                        app_refuses_bots_message(name),
+                        Some(app_id),
+                    )
+                })
             }
         })
         .collect())

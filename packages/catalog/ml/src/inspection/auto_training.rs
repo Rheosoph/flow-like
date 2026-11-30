@@ -1044,6 +1044,12 @@ fn locate_pretrained_source(
     })
 }
 
+#[cfg(feature = "training")]
+type StartCandidates = (
+    Vec<flow_like_ml_runtime::TrainingRequest>,
+    Vec<(usize, Value)>,
+);
+
 /// Explicit, pretrained, classical and generated candidates, validated before anything is
 /// written to the ledger, and by index the fine-tunes whose input normalization went unchecked.
 #[cfg(feature = "training")]
@@ -1052,10 +1058,7 @@ fn start_candidates(
     project_id: &str,
     spec: &flow_like_ml_core::InspectionSpec,
     request: &AutoTrainRequest,
-) -> Result<(
-    Vec<flow_like_ml_runtime::TrainingRequest>,
-    Vec<(usize, Value)>,
-)> {
+) -> Result<StartCandidates> {
     let mut candidates = request.initial_candidates.clone();
     if let Some(pretrained) = &request.pretrained {
         candidates.insert(
@@ -4173,8 +4176,10 @@ mod tests {
             backend: flow_like_ml_core::ComputeBackend::Cpu,
             ..Default::default()
         };
-        let mut budget = ExperimentBudget::default();
-        budget.maximum_trials = 2;
+        let budget = ExperimentBudget {
+            maximum_trials: 2,
+            ..Default::default()
+        };
         let experiment = repo
             .create_experiment(
                 flow_like_ml_runtime::experiment::ExperimentRequest {
@@ -4430,13 +4435,15 @@ mod tests {
                 None,
             )
             .await;
-            let mut stores = FlowLikeStores::default();
-            stores.app_storage_store = Some(FlowLikeStore::Local(Arc::new(
-                LocalObjectStore::new(scratch.0.clone()).unwrap(),
-            )));
-            stores.user_store = Some(FlowLikeStore::Local(Arc::new(
-                LocalObjectStore::new(user_store).unwrap(),
-            )));
+            let stores = FlowLikeStores {
+                app_storage_store: Some(FlowLikeStore::Local(Arc::new(
+                    LocalObjectStore::new(scratch.0.clone()).unwrap(),
+                ))),
+                user_store: Some(FlowLikeStore::Local(Arc::new(
+                    LocalObjectStore::new(user_store).unwrap(),
+                ))),
+                ..Default::default()
+            };
             context.execution_cache = Some(ExecutionContextCache {
                 stores,
                 app_id: "auto-test".into(),

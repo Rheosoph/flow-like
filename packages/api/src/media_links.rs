@@ -144,8 +144,10 @@ pub(crate) fn guarded_client(
 /// Why a fetch failed, without the URL.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum FetchError {
+    #[cfg(test)]
     TimedOut,
     TooLarge,
+    #[cfg(test)]
     Status(u16),
     Transport(String),
 }
@@ -170,8 +172,10 @@ impl FetchError {
 impl fmt::Display for FetchError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            #[cfg(test)]
             Self::TimedOut => formatter.write_str("timed out"),
             Self::TooLarge => formatter.write_str("exceeds the size limit"),
+            #[cfg(test)]
             Self::Status(status) => write!(formatter, "answered HTTP {status}"),
             Self::Transport(error) => formatter.write_str(error),
         }
@@ -180,7 +184,9 @@ impl fmt::Display for FetchError {
 
 impl std::error::Error for FetchError {}
 
-/// One GET, bounded by `timeout` from connecting to the last body byte.
+/// One GET, bounded by `timeout` from connecting to the last body byte. The tests drive the
+/// guarded client through it.
+#[cfg(test)]
 pub(crate) async fn fetch(
     client: &Client,
     url: Url,

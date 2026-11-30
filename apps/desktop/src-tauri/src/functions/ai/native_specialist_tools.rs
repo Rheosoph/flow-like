@@ -121,13 +121,15 @@ pub(super) fn approval(
     }))
 }
 
+type ExecuteFuture<'a> = Pin<Box<dyn Future<Output = Option<Result<Value, String>>> + Send + 'a>>;
+
 pub(crate) fn execute<'a>(
     app: &'a AppHandle,
     tool: &'a str,
     args: &'a Value,
     context: Option<&'a FrontendToolContext>,
     request_id: &'a str,
-) -> Pin<Box<dyn Future<Output = Option<Result<Value, String>>> + Send + 'a>> {
+) -> ExecuteFuture<'a> {
     Box::pin(async move {
         if !supports(tool) {
             return None;
@@ -231,12 +233,11 @@ async fn execute_inner(
                 attachments,
             )
             .await?;
-            if scope == CopilotScope::Home {
-                if let Some(mut receipt) = home::staged_receipt(request_id) {
+            if scope == CopilotScope::Home
+                && let Some(mut receipt) = home::staged_receipt(request_id) {
                     receipt["message"] = json!(response.message);
                     return Ok(receipt);
                 }
-            }
             Ok(
                 json!({"status":"ok", "message":response.message, "app_id":app_id, "runtime_verified":false}),
             )
@@ -368,11 +369,10 @@ async fn run_specialist_with_selection(
     let stream_child = child_id.clone();
     let stream_parent = request_id.to_owned();
     let channel = Channel::new(move |body: tauri::ipc::InvokeResponseBody| {
-        if let tauri::ipc::InvokeResponseBody::Json(json) = body {
-            if let Ok(frame) = serde_json::from_str::<String>(&json) {
+        if let tauri::ipc::InvokeResponseBody::Json(json) = body
+            && let Ok(frame) = serde_json::from_str::<String>(&json) {
                 super::native_tool_bridge::emit_run_frame(parent_context.as_ref(),json!({"type":"native_specialist_event","requestId":stream_child,"parentRequestId":stream_parent,"toolName":tool_name,"frame":frame}).to_string());
             }
-        }
         Ok(())
     });
     let assistant_model = {

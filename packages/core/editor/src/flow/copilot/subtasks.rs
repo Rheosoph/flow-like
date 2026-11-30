@@ -1516,7 +1516,8 @@ mod tests {
             let _running = Running(&self.running);
             self.peak.fetch_max(now, Ordering::SeqCst);
             self.started.notify_one();
-            let result = match behavior {
+
+            match behavior {
                 Behavior::Reply(text) => Ok(text),
                 Behavior::Fail => Err(flow_like_types::anyhow!("model unavailable")),
                 Behavior::Sleep(duration) => {
@@ -1550,8 +1551,7 @@ mod tests {
                     Ok("finished".into())
                 }
                 Behavior::Surface(_) => unreachable!("surface wrappers are unwrapped above"),
-            };
-            result
+            }
         }
     }
 

@@ -44,9 +44,12 @@ pub struct FailureSignature {
     pub count: i64,
 }
 
+/// `(kind, tool, code, message)`, the daily table's unique index.
+pub type FailureKey = (String, String, String, String);
+
 impl FailureSignature {
     /// Group identity, matching the daily table's unique index.
-    pub fn key(&self) -> (String, String, String, String) {
+    pub fn key(&self) -> FailureKey {
         (
             self.kind.clone(),
             self.tool.clone(),

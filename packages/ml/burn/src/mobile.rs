@@ -8,7 +8,7 @@ use burn::{
 };
 
 fn channels(value: usize, width: f64) -> usize {
-    (((value as f64 * width) as usize + 7) / 8 * 8).max(8)
+    (((value as f64 * width) as usize).div_ceil(8) * 8).max(8)
 }
 #[derive(Module, Debug)]
 struct ConvBn {

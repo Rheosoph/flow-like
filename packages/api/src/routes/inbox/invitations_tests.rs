@@ -201,8 +201,7 @@ async fn group_creation_rolls_back_when_initial_memory_limits_are_refused() {
             BTreeMap::from([(bot_id.into(), limits)]),
         )
         .await
-        .err()
-        .expect("invalid initial limits must reject group creation");
+        .expect_err("invalid initial limits must reject group creation");
         assert_eq!(error.status(), StatusCode::BAD_REQUEST);
         assert!(says(&error, reason));
         assert!(

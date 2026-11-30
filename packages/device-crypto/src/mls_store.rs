@@ -84,11 +84,11 @@ impl MlsPins {
 
     #[cfg(feature = "sqlite")]
     fn namespace(&self) -> Result<String> {
-        Ok(digest(&serde_json::to_vec(&(
+        digest(&serde_json::to_vec(&(
             &self.device_id,
             &self.scope,
             &self.local,
-        ))?)?)
+        ))?)
     }
 
     fn group_scope(&self) -> Result<String> {

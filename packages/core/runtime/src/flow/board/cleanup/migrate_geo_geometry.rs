@@ -473,10 +473,11 @@ fn apply_changes(
                 native.id
             ));
         }
-        if native.pin_type == PinType::Input && !change.native_supplied {
-            if let Ok(default) = &change.converted_default {
-                native.default_value = default.clone();
-            }
+        if native.pin_type == PinType::Input
+            && !change.native_supplied
+            && let Ok(default) = &change.converted_default
+        {
+            native.default_value = default.clone();
         }
         if let Some(live) = board.get_pin_by_id(&native.id) {
             native.depends_on = live.depends_on.clone();

@@ -308,7 +308,7 @@ pub(crate) async fn complete_in<C: ConnectionTrait>(
         }
     };
     if size > file.bytes.max(0) as u64 || size > MAX_CONVERSATION_FILE_BYTES {
-        mark_deleted(db, &[file.id.clone()], super::now_millis()).await?;
+        mark_deleted(db, std::slice::from_ref(&file.id), super::now_millis()).await?;
         return Err(ApiError::coded(
             StatusCode::PAYLOAD_TOO_LARGE,
             INBOX_FILE_TOO_LARGE,
@@ -342,7 +342,7 @@ pub(super) async fn hash_object(
 
 /// A ready file in a conversation the reader belongs to. Attached files require a visible
 /// message copy, so clearing history also removes that reader's access to its attachments.
-pub(crate) async fn readable_file<C: ConnectionTrait>(
+pub(super) async fn readable_file<C: ConnectionTrait>(
     db: &C,
     conversation_id: &str,
     reader: &Reader,

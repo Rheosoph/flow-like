@@ -16,7 +16,7 @@ flow-like-executor = { workspace = true, features = ["server", "channel-azure"] 
 # request, so a bad key fails the revision instead of every run.
 jsonwebtoken.workspace = true
 metrics.workspace = true
-metrics-exporter-prometheus.workspace = true
+flow-like-telemetry.workspace = true
 mimalloc.workspace = true
 opentelemetry.workspace = true
 opentelemetry_sdk.workspace = true

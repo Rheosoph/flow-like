@@ -156,8 +156,8 @@ impl NodeLogic for FindTemplateNode {
 
         let match_result = TemplateMatchResult {
             found,
-            x: x as i32,
-            y: y as i32,
+            x,
+            y,
             confidence: matched_confidence,
             template_path: template.path.clone(),
         };

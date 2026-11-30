@@ -196,6 +196,10 @@ fn workspace_app(bot: &bot::Model) -> NewApp {
 
 /// What a bot's workspace claim found.
 #[derive(Debug, Clone)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "one per workspace claim, never stored"
+)]
 pub(super) enum Claim {
     /// The bot's workspace.
     Existing(String),

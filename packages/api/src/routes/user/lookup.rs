@@ -435,7 +435,7 @@ fn shown_text_contains(column: user::Column, pattern: &str) -> Condition {
 fn shown_email(lookup: &Lookup) -> SimpleExpr {
     let email = Expr::col(user::Column::Email);
     if lookup.email {
-        return email.into();
+        return email;
     }
     Expr::case(user::Column::ShareEmail.eq(true), email).into()
 }
@@ -492,7 +492,7 @@ fn word_prefix_pattern(value: &str) -> String {
 /// What a result is ranked on, with the weights. A hidden address or login name
 /// ranks nothing, or the order of the results would say whose it is.
 fn ranked_fields(lookup: &Lookup) -> Vec<(SimpleExpr, i32)> {
-    let column = |column: user::Column| -> SimpleExpr { Expr::col(column).into() };
+    let column = |column: user::Column| -> SimpleExpr { Expr::col(column) };
     let mut fields = vec![
         (column(user::Column::Name), WEIGHT_NAME),
         (

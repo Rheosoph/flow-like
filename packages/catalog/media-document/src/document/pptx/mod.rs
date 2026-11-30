@@ -17,3 +17,5 @@ pub mod replace_image;
 pub mod replace_table_data;
 pub mod replace_text;
 pub mod slide_count;
+#[cfg(feature = "execute")]
+mod xml;

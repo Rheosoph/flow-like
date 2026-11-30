@@ -387,6 +387,10 @@ mod tests {
                 Ok(Response::new(body))
             }
         }
+        #[allow(
+            clippy::manual_async_fn,
+            reason = "the trait wants a 'static future; an async fn would borrow self"
+        )]
         fn send_multipart<U>(
             &self,
             _request: Request<MultipartForm>,

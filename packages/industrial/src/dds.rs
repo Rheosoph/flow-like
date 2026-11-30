@@ -869,7 +869,7 @@ mod secure;
 
 #[cfg(any(feature = "execute", feature = "dds"))]
 pub enum DdsClient {
-    Plain(runtime::DdsClient),
+    Plain(Box<runtime::DdsClient>),
     Secure(secure::SecureDdsClient),
 }
 
@@ -882,7 +882,9 @@ impl DdsClient {
                 .await
                 .map(Self::Secure)
         } else {
-            runtime::DdsClient::connect(config).await.map(Self::Plain)
+            runtime::DdsClient::connect(config)
+                .await
+                .map(|client| Self::Plain(Box::new(client)))
         }
     }
     pub async fn wait_for_match(&self) -> Result<u32> {

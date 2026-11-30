@@ -157,14 +157,14 @@ async fn session(desk: &Desk, budget: ModelBudget) -> Arc<MemorySession> {
         .unwrap();
     let mut options = SessionOptions::new(budget, Tz::UTC);
     options.config = CompactionConfig::default();
-    let session = Arc::new(MemorySession::new(
+
+    Arc::new(MemorySession::new(
         stores,
         Arc::new(SwitchLlm::new(Arc::new(StubLlm::new()))),
         embedder,
         Arc::new(desk.sink()),
         options,
-    ));
-    session
+    ))
 }
 
 #[tokio::test]
@@ -243,7 +243,7 @@ async fn group_memory_access_follows_settings_and_membership_changes() {
         .await
         .unwrap();
     assert!(direct.use_owner_memory);
-    assert_eq!(direct.shared_room_keys, [source.id.clone()]);
+    assert_eq!(direct.shared_room_keys, std::slice::from_ref(&source.id));
     let group = source_for(&desk.host, &destination, &desk.bot.id, Some(&trigger))
         .await
         .unwrap();
@@ -262,7 +262,7 @@ async fn group_memory_access_follows_settings_and_membership_changes() {
         .await
         .unwrap();
     assert!(!group.use_owner_memory);
-    assert_eq!(group.shared_room_keys, [source.id.clone()]);
+    assert_eq!(group.shared_room_keys, std::slice::from_ref(&source.id));
     desk.store
         .set_member_limits(
             &destination.id,

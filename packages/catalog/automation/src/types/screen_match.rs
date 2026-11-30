@@ -713,9 +713,9 @@ pub mod zncc {
             let (width, height) = (self.width / 2, self.height / 2);
             let mut pixels = Vec::with_capacity(width * height);
             for y in 0..height {
-                let upper = self.row(2 * y).chunks_exact(2);
-                let lower = self.row(2 * y + 1).chunks_exact(2);
-                pixels.extend(upper.zip(lower).map(|(top, bottom)| {
+                let (upper, _) = self.row(2 * y).as_chunks::<2>();
+                let (lower, _) = self.row(2 * y + 1).as_chunks::<2>();
+                pixels.extend(upper.iter().zip(lower).map(|(top, bottom)| {
                     let total: u16 = top.iter().chain(bottom).map(|&p| u16::from(p)).sum();
                     ((total + 2) / 4) as u8
                 }));
@@ -947,15 +947,15 @@ pub mod zncc {
     }
 
     fn weighted_sum(weights: &[f32], pixels: &[u8]) -> f32 {
-        let (weight_chunks, pixel_chunks) = (weights.chunks_exact(8), pixels.chunks_exact(8));
-        let tail: f32 = weight_chunks
-            .remainder()
+        let (weight_chunks, weight_tail) = weights.as_chunks::<8>();
+        let (pixel_chunks, pixel_tail) = pixels.as_chunks::<8>();
+        let tail: f32 = weight_tail
             .iter()
-            .zip(pixel_chunks.remainder())
+            .zip(pixel_tail)
             .map(|(&weight, &pixel)| weight * f32::from(pixel))
             .sum();
         let mut lanes = [0.0f32; 8];
-        for (weight_chunk, pixel_chunk) in weight_chunks.zip(pixel_chunks) {
+        for (weight_chunk, pixel_chunk) in weight_chunks.iter().zip(pixel_chunks) {
             for ((lane, &weight), &pixel) in lanes.iter_mut().zip(weight_chunk).zip(pixel_chunk) {
                 *lane += weight * f32::from(pixel);
             }
@@ -1022,7 +1022,7 @@ pub mod zncc {
                 let border = x < 2 || y < 2 || x > 61 || y > 61;
                 let text = (10..54).contains(&x)
                     && (24..40).contains(&y)
-                    && hash(x / 2, y / 3, 77) % 3 == 0;
+                    && hash(x / 2, y / 3, 77).is_multiple_of(3);
                 let fill = (8..56).contains(&x) && (12..52).contains(&y);
                 Luma([match (border, text, fill) {
                     (true, _, _) => 40,

@@ -469,7 +469,7 @@ impl CompilationDispatcher {
 
         let reference = CompilationJobRef::Remote {
             remote_url: claim_check
-                .sign_url(&presigned_url.to_string())
+                .sign_url(presigned_url.as_ref())
                 .map_err(|e| CompilationDispatchError::Serialization(e.to_string()))?,
         };
         let message_body = serde_json::to_string(&reference)
@@ -563,7 +563,7 @@ impl CompilationDispatcher {
 
             let reference = CompilationJobRef::Remote {
                 remote_url: claim_check
-                    .sign_url(&presigned_url.to_string())
+                    .sign_url(presigned_url.as_ref())
                     .map_err(|e| CompilationDispatchError::Serialization(e.to_string()))?,
             };
 
@@ -1059,6 +1059,38 @@ pub(crate) fn compiled_artifact_paths(
     )
 }
 
+/// Declares which signing scheme authenticated the presigned URLs in a job.
+///
+/// The provider describes *how the URL was signed*, not where it points — the
+/// worker must never infer it from the (untrusted) URL, so this mapping stays
+/// keyed on the configured store.
+///
+/// Note that every S3-compatible endpoint (Cloudflare R2, self-hosted MinIO,
+/// Ceph, …) is configured as `FlowLikeStore::AWS` and is therefore stamped
+/// `AwsS3`, which makes the compiler hold its URLs to the AWS public-S3 host
+/// rules. Such deployments must allowlist their endpoint host on the compiler
+/// worker via `COMPILER_ALLOWED_STORAGE_HOSTS`, otherwise every job is rejected
+/// as an untrusted storage host.
+fn compilation_storage_provider(
+    store: &FlowLikeStore,
+) -> Result<CompilationStorageProvider, CompilationDispatchError> {
+    match store {
+        FlowLikeStore::AWS(_) => Ok(CompilationStorageProvider::AwsS3),
+        FlowLikeStore::Azure(_) => Ok(CompilationStorageProvider::AzureBlob),
+        FlowLikeStore::Google(_) => Ok(CompilationStorageProvider::GoogleCloudStorage),
+        other => {
+            let kind = match other {
+                FlowLikeStore::Local(_) => "local filesystem",
+                FlowLikeStore::Memory(_) => "in-memory",
+                _ => "configured",
+            };
+            Err(CompilationDispatchError::Configuration(format!(
+                "External compilation is enabled (COMPILATION_BACKEND is not `inline`), but the {kind} store cannot issue presigned URLs. Configure S3-compatible storage (AWS S3, Cloudflare R2, MinIO — all use the AWS store), Azure Blob, or Google Cloud Storage, or set COMPILATION_BACKEND=inline to compile in-process."
+            )))
+        }
+    }
+}
+
 #[cfg(test)]
 mod artifact_generation_tests {
     use super::{
@@ -1130,38 +1162,6 @@ mod artifact_generation_tests {
             first.1.as_ref(),
             "wasm-compiled/p/1.0.0/generations/job-one/linux-wt48.cwasm.b3"
         );
-    }
-}
-
-/// Declares which signing scheme authenticated the presigned URLs in a job.
-///
-/// The provider describes *how the URL was signed*, not where it points — the
-/// worker must never infer it from the (untrusted) URL, so this mapping stays
-/// keyed on the configured store.
-///
-/// Note that every S3-compatible endpoint (Cloudflare R2, self-hosted MinIO,
-/// Ceph, …) is configured as `FlowLikeStore::AWS` and is therefore stamped
-/// `AwsS3`, which makes the compiler hold its URLs to the AWS public-S3 host
-/// rules. Such deployments must allowlist their endpoint host on the compiler
-/// worker via `COMPILER_ALLOWED_STORAGE_HOSTS`, otherwise every job is rejected
-/// as an untrusted storage host.
-fn compilation_storage_provider(
-    store: &FlowLikeStore,
-) -> Result<CompilationStorageProvider, CompilationDispatchError> {
-    match store {
-        FlowLikeStore::AWS(_) => Ok(CompilationStorageProvider::AwsS3),
-        FlowLikeStore::Azure(_) => Ok(CompilationStorageProvider::AzureBlob),
-        FlowLikeStore::Google(_) => Ok(CompilationStorageProvider::GoogleCloudStorage),
-        other => {
-            let kind = match other {
-                FlowLikeStore::Local(_) => "local filesystem",
-                FlowLikeStore::Memory(_) => "in-memory",
-                _ => "configured",
-            };
-            Err(CompilationDispatchError::Configuration(format!(
-                "External compilation is enabled (COMPILATION_BACKEND is not `inline`), but the {kind} store cannot issue presigned URLs. Configure S3-compatible storage (AWS S3, Cloudflare R2, MinIO — all use the AWS store), Azure Blob, or Google Cloud Storage, or set COMPILATION_BACKEND=inline to compile in-process."
-            )))
-        }
     }
 }
 

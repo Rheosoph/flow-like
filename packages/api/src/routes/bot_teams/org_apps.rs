@@ -175,11 +175,15 @@ pub(crate) fn org_app(facts: &AppFacts, stats: Option<OrgAppStats>) -> OrgApp {
     }
 }
 
+/// `(app_id, icon, thumbnail)` slots that [`sign_media`] rewrites in place.
+pub(crate) type MediaSlots<'a> = Vec<(
+    &'a str,
+    &'a mut Option<String>,
+    Option<&'a mut Option<String>>,
+)>;
+
 /// Replaces stored media names with signed links, in place. Without a media store the names stay.
-pub(crate) async fn sign_media(
-    state: &AppState,
-    items: Vec<(&str, &mut Option<String>, Option<&mut Option<String>>)>,
-) {
+pub(crate) async fn sign_media(state: &AppState, items: MediaSlots<'_>) {
     let Some(store) = media_store(state).await else {
         return;
     };
@@ -225,7 +229,8 @@ struct LiveRow {
     cnt: i64,
 }
 
-#[derive(Default)]
+/// Built only with [`Counts::new`]: `add` ignores a day outside the zero-filled window, so an
+/// empty value would drop every count.
 struct Counts {
     runs: Vec<u32>,
     failed: Vec<u32>,

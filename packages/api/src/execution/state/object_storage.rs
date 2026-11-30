@@ -854,7 +854,7 @@ mod stateless_import_tests {
             .await
             .expect("first event write should succeed");
         store
-            .mark_events_delivered("run-1", &[base.id.clone()])
+            .mark_events_delivered("run-1", std::slice::from_ref(&base.id))
             .await
             .expect("event should be marked delivered");
 

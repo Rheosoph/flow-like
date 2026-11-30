@@ -118,7 +118,7 @@ fn epoch_override(format: Option<ForecastTimestampFormat>) -> Option<EpochUnit> 
 }
 
 fn date_milliseconds(date: DateTime<Utc>) -> Result<i64> {
-    if date.timestamp_subsec_nanos() % 1_000_000 != 0 {
+    if !date.timestamp_subsec_nanos().is_multiple_of(1_000_000) {
         bail!("Forecast timestamps must have whole-millisecond precision");
     }
     Ok(date.timestamp_millis())

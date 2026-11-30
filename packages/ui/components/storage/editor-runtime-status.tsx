@@ -9,6 +9,7 @@ import {
 	RotateCcwIcon,
 	WifiOffIcon,
 } from "lucide-react";
+import type { ReactNode } from "react";
 import { humanFileSize } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { Progress } from "../ui/progress";
@@ -16,6 +17,17 @@ import type {
 	EditorRuntimeErrorCode,
 	EditorRuntimeState,
 } from "./editor-runtime";
+
+// Pages size their content by min-height only, where `h-full` falls back to the
+// iframe's 150px default. Flex layout sizes this area instead, and the basis is
+// its height wherever the parent's height is not definite.
+export function EditorFrameArea({ children }: { children: ReactNode }) {
+	return (
+		<div className="relative min-h-0 flex-[1_1_max(24rem,calc(100dvh_-_8rem))]">
+			<div className="absolute inset-0">{children}</div>
+		</div>
+	);
+}
 
 export function EditorLoading({
 	label,

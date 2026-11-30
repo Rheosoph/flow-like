@@ -21,6 +21,7 @@ use std::path::Path;
 
 const QUANTILES: [f32; 9] = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9];
 const CHANNELS: usize = 10;
+type ChannelRows = Vec<[f32; CHANNELS]>;
 const MEDIAN: usize = 5;
 
 fn invalid(message: impl Into<String>) -> Error {
@@ -63,7 +64,7 @@ impl Config {
             || self.intermediate_size == 0
             || self.num_attention_heads == 0
             || self.head_dim == 0
-            || self.head_dim % 2 != 0
+            || !self.head_dim.is_multiple_of(2)
             || self.num_attention_heads.checked_mul(self.head_dim) != Some(self.hidden_size)
             || self.num_hidden_layers == 0
             || self.num_hidden_layers > 64
@@ -568,10 +569,7 @@ impl TimesFm {
         if values.iter().any(|x| !x.is_finite()) {
             return Err(invalid("TimesFM produced non-finite forecast values"));
         }
-        Ok(values
-            .chunks_exact(CHANNELS)
-            .map(|x| x.try_into().unwrap())
-            .collect())
+        Ok(values.as_chunks::<CHANNELS>().0.to_vec())
     }
 
     fn decode(
@@ -579,7 +577,7 @@ impl TimesFm {
         values: &[f32],
         missing: &[bool],
         horizon: usize,
-    ) -> Result<(Vec<[f32; CHANNELS]>, Vec<[f32; CHANNELS]>)> {
+    ) -> Result<(ChannelRows, ChannelRows)> {
         let mut caches: Vec<Option<Cache>> = (0..self.layers.len()).map(|_| None).collect();
         let mut stats = Stats::default();
         let (embedding, current) = self.embed(values, missing, &mut stats, &mut caches);

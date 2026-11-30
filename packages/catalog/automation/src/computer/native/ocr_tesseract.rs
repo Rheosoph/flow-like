@@ -81,7 +81,7 @@ fn scaled_box(
     let y1 = ((top + height) / scale)
         .ceil()
         .clamp(0.0, image_height as f64);
-    (x1 > x0 && y1 > y0).then(|| PixelBox {
+    (x1 > x0 && y1 > y0).then_some(PixelBox {
         x: x0 as u32,
         y: y0 as u32,
         width: (x1 - x0) as u32,

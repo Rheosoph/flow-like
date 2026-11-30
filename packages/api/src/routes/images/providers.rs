@@ -194,7 +194,7 @@ pub(super) fn prepared_body(
     let capabilities = connection
         .capabilities
         .as_ref()
-        .ok_or_else(|| capabilities::unavailable())?;
+        .ok_or_else(capabilities::unavailable)?;
     prepare_request(model, body, capabilities).map_err(|error| {
         ApiError::coded(
             axum::http::StatusCode::BAD_REQUEST,

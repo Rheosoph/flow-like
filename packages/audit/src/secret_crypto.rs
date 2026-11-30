@@ -43,33 +43,6 @@ pub fn decrypt_secret(encrypted: &str, key: &[u8; 32]) -> Option<String> {
     String::from_utf8(plaintext).ok()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn roundtrip() {
-        let key = [42u8; 32];
-        let encrypted = encrypt_secret("my-api-key", &key);
-        assert_eq!(
-            decrypt_secret(&encrypted, &key).as_deref(),
-            Some("my-api-key")
-        );
-    }
-
-    #[test]
-    fn wrong_key_returns_none() {
-        let encrypted = encrypt_secret("my-api-key", &[1u8; 32]);
-        assert_eq!(decrypt_secret(&encrypted, &[2u8; 32]), None);
-    }
-
-    #[test]
-    fn garbage_returns_none() {
-        assert_eq!(decrypt_secret("not-base64!!", &[0u8; 32]), None);
-        assert_eq!(decrypt_secret("aGVsbG8=", &[0u8; 32]), None);
-    }
-}
-
 pub const DEVELOPMENT_ENCRYPTION_KEY: &str =
     "flow-like-dev-encryption-key-DO-NOT-USE-IN-PRODUCTION";
 
@@ -94,5 +67,32 @@ pub fn encryption_key_material(
         Err(error) => Err(format!(
             "SINK_TOKEN_ENCRYPTION_KEY could not be loaded ({error}); the API does not start without this key"
         )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn roundtrip() {
+        let key = [42u8; 32];
+        let encrypted = encrypt_secret("my-api-key", &key);
+        assert_eq!(
+            decrypt_secret(&encrypted, &key).as_deref(),
+            Some("my-api-key")
+        );
+    }
+
+    #[test]
+    fn wrong_key_returns_none() {
+        let encrypted = encrypt_secret("my-api-key", &[1u8; 32]);
+        assert_eq!(decrypt_secret(&encrypted, &[2u8; 32]), None);
+    }
+
+    #[test]
+    fn garbage_returns_none() {
+        assert_eq!(decrypt_secret("not-base64!!", &[0u8; 32]), None);
+        assert_eq!(decrypt_secret("aGVsbG8=", &[0u8; 32]), None);
     }
 }

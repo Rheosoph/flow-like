@@ -598,7 +598,8 @@ mod tests {
         .unwrap();
         let version_one = signed_claims();
 
-        let cases: [(&WidgetGrantClaims, fn(&mut WidgetGrantClaims)); 8] = [
+        type Case<'a> = (&'a WidgetGrantClaims, fn(&mut WidgetGrantClaims));
+        let cases: [Case; 8] = [
             (&version_two, |c| c.declared_digest = None),
             (&version_two, |c| c.runtime_digest = None),
             (&version_two, |c| {

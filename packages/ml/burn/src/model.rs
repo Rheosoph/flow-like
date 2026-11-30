@@ -18,6 +18,10 @@ use burn::{
 };
 
 #[derive(Module, Debug)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "burn Module derive: variants hold modules directly and the model is built once per session"
+)]
 pub(crate) enum Model {
     Mlp(Mlp),
     Recurrent(Recurrent),
@@ -293,7 +297,9 @@ impl Model {
             Self::DinoV2(m) => Output::Matrix(m.forward(tensor(input, device))),
             Self::RtdetrV2(m) => Output::Detr(m.forward(tensor(input, device))?),
             Self::DfineNano(m) => Output::Detr(m.forward(tensor(input, device))?),
-            Self::MaskRcnn(m) => Output::MaskRcnn(m.forward(tensor(input, device), None)?),
+            Self::MaskRcnn(m) => {
+                Output::MaskRcnn(Box::new(m.forward(tensor(input, device), None)?))
+            }
             Self::Mlp(m) => Output::Matrix(m.forward(tensor(input, device))),
             Self::Recurrent(m) => Output::Matrix(m.forward(tensor(input, device))),
             Self::Cnn1d(m) => Output::Matrix(m.forward(tensor(input, device))),
@@ -369,13 +375,17 @@ fn tensor<const D: usize>(input: &TensorData, device: &Device) -> Tensor<D> {
         device,
     )
 }
+#[allow(
+    clippy::large_enum_variant,
+    reason = "one per forward pass, consumed right away"
+)]
 pub(crate) enum Output {
     Matrix(Tensor<2>),
     Sequence(Tensor<3>),
     Image(Tensor<4>),
     Detection(YoloOutput),
     Detr(crate::DetrOutput),
-    MaskRcnn(MaskRcnnOutput),
+    MaskRcnn(Box<MaskRcnnOutput>),
 }
 impl Output {
     pub(crate) fn prediction(

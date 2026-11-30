@@ -215,7 +215,7 @@ pub(super) fn prune_images(
 }
 
 pub(super) fn text_size(message: &rig::message::Message) -> usize {
-    let value = match message {
+    match message {
         rig::message::Message::User { content } => content
             .iter()
             .filter(|item| !matches!(item, UserContent::Image(_)))
@@ -223,8 +223,7 @@ pub(super) fn text_size(message: &rig::message::Message) -> usize {
             .map(|item| item.len())
             .sum(),
         _ => serde_json::to_string(message).map_or(0, |value| value.len()),
-    };
-    value
+    }
 }
 
 fn estimated_message_tokens(message: &rig::message::Message) -> usize {
