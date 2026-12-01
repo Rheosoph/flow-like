@@ -254,6 +254,7 @@ async fn a_bot_reads_conversation_files_of_the_turns_conversation_only() {
     assert!(env.read_file("conversation_room-1", "f1.pdf", 10).await.is_ok());
     assert!(env.stat_file("conversation_room-1", "f1.pdf").await.is_ok());
     assert!(env.file_link("conversation_room-1", "f1.pdf").await.is_ok());
+    host.attach("x.txt", "text/plain", "attached to the chat");
     assert!(env.read_file("conversation_chat", "x.txt", 10).await.is_ok());
     for refused in [
         env.read_file("conversation_room-2", "f1.pdf", 10).await.map(drop),

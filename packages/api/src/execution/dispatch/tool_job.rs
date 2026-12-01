@@ -69,6 +69,10 @@ impl Dispatcher {
     /// tenant environment, like a run of that user.
     pub async fn invoke_tool(
         &self,
+        #[cfg_attr(
+            not(feature = "lambda"),
+            allow(unused_variables, reason = "picks the Lambda tenant")
+        )]
         user_id: &str,
         envelope: &ToolJobEnvelope,
         timeout: Duration,

@@ -1009,10 +1009,14 @@ pub fn run() {
                 bot_notch::init(&relay_handle);
             }
 
+            // Linux registration shells out to `xdg-mime` (xdg-utils); a missing
+            // tool must cost deep links only, never the launch.
             #[cfg(any(target_os = "linux", windows))]
-            {
-                use tauri_plugin_deep_link::DeepLinkExt;
-                app.deep_link().register_all()?;
+            if let Err(error) = app.deep_link().register_all() {
+                tracing::warn!(
+                    %error,
+                    "Deep links are unavailable: registering the flow-like:// URL scheme handler failed"
+                );
             }
 
             let start_urls = app.deep_link().get_current();

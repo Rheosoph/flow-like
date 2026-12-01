@@ -7,6 +7,7 @@ use super::types::{
     MetaSummary, PackageAccessFilter, PackageSource, PackageStatus, PackageSummary, PackageVersion,
     PublishResponse, RegistryEntry, RegistryIndex, SearchFilters, SearchResults, SortField,
 };
+use super::widget_file::WidgetFiles;
 use super::widget_policy::declared_widget_network;
 use crate::deletion::{DeletionRoot, job};
 use crate::entity::sea_orm_active_enums::{
@@ -1125,36 +1126,17 @@ impl ServerRegistry {
         Ok(Some(url.to_string()))
     }
 
-    /// Read the stored widget bundle (`.flwb`) for a package version.
-    pub async fn get_widget_bundle_bytes(
-        &self,
-        package_id: &str,
-        version: &str,
-    ) -> flow_like_types::Result<Vec<u8>> {
-        let path = Self::widget_bundle_path(package_id, version);
-        let data = self.content_bucket.as_generic().get(&path).await?;
-        Ok(data.bytes().await?.to_vec())
-    }
-
-    /// Read one unpacked widget asset object, if the post-publish unpack has
-    /// already produced it. Returns `Ok(None)` when the object does not exist.
-    pub async fn get_widget_asset_object(
-        &self,
-        package_id: &str,
-        version: &str,
-        entry_path: &str,
-    ) -> flow_like_types::Result<Option<Vec<u8>>> {
-        let mut path = Path::from(WIDGET_ASSETS_PATH)
-            .join(package_id)
-            .join(version);
-        for segment in entry_path.split('/').filter(|s| !s.is_empty()) {
-            path = path.join(segment);
-        }
-        match self.content_bucket.as_generic().get(&path).await {
-            Ok(data) => Ok(Some(data.bytes().await?.to_vec())),
-            Err(flow_like_storage::object_store::Error::NotFound { .. }) => Ok(None),
-            Err(e) => Err(e.into()),
-        }
+    /// The stored widget files of a package version: the objects the publish
+    /// unpacked and the `.flwb` they came from, whose bytes hash to `bundle_hash`.
+    pub fn widget_files(&self, package_id: &str, version: &str, bundle_hash: &str) -> WidgetFiles {
+        WidgetFiles::new(
+            self.content_bucket.as_generic(),
+            Path::from(WIDGET_ASSETS_PATH)
+                .join(package_id)
+                .join(version),
+            Self::widget_bundle_path(package_id, version),
+            bundle_hash,
+        )
     }
 
     /// Get the registry index (list of all publicly accessible packages)

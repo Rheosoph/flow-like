@@ -2,9 +2,9 @@
 //! `widget-asset` route.
 //!
 //! Widget files are read from the objects unpacked under `widget-assets/` at
-//! publish time, falling back to the stored `.flwb` while that unpack is still
-//! in flight. Access control mirrors `GET /registry/package/{id}` so store
-//! previews work pre-install.
+//! publish time, falling back to the stored `.flwb` for a version without
+//! them (see `widget_file`). Access control mirrors
+//! `GET /registry/package/{id}` so store previews work pre-install.
 //!
 //! The legacy route predates per-widget grants and never widens a widget
 //! beyond the baseline: `frame/{widget_id}` returns the baseline wrapper pinned
@@ -15,6 +15,7 @@
 
 use super::ServerRegistry;
 use super::widget_access::verify_widget_access;
+use super::widget_file::WidgetFiles;
 use super::widget_policy::request_engine_gate;
 use super::widget_sandbox::{
     WIDGET_ASSET_ROUTE, asset_response, bundle_sources, document_response,
@@ -28,9 +29,9 @@ use crate::middleware::jwt::AppUser;
 use crate::state::AppState;
 use axum::Extension;
 use axum::extract::{Path, State};
-use axum::http::HeaderMap;
+use axum::http::{HeaderMap, Method};
 use axum::response::Response;
-use flow_like_wasm_schema::widget_bundle::{WidgetBundleReader, widget_entry_path};
+use flow_like_wasm_schema::widget_bundle::widget_entry_path;
 use flow_like_wasm_schema::widget_frame::is_frame_widget_id;
 use flow_like_wasm_schema::widget_policy::WidgetPolicy;
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect};
@@ -43,6 +44,14 @@ pub struct AuthorizedWidgetVersion {
     pub bundle_hash: String,
     /// The project whose licence let the caller in, when nothing else did.
     pub through_project: Option<String>,
+}
+
+impl AuthorizedWidgetVersion {
+    /// The version's stored widget files.
+    pub fn files(&self, package_id: &str, version: &str) -> WidgetFiles {
+        self.registry
+            .widget_files(package_id, version, &self.bundle_hash)
+    }
 }
 
 /// Access checks shared by every widget route. They mirror
@@ -259,35 +268,6 @@ async fn visible_bundle_hash(
     Ok(bundle_hash)
 }
 
-/// Read one bundle file of a package version: the unpacked object when it
-/// exists, otherwise the entry of the stored bundle (which verifies its hash).
-pub async fn read_widget_entry(
-    registry: &ServerRegistry,
-    package_id: &str,
-    version: &str,
-    path: &str,
-) -> Result<Vec<u8>, ApiError> {
-    if let Ok(Some(bytes)) = registry
-        .get_widget_asset_object(package_id, version, path)
-        .await
-    {
-        return Ok(bytes);
-    }
-
-    let bundle_bytes = registry
-        .get_widget_bundle_bytes(package_id, version)
-        .await
-        .map_err(|_| ApiError::not_found("Widget bundle not found for this version"))?;
-    let entry_path = path.to_string();
-    flow_like_types::tokio::task::spawn_blocking(move || -> flow_like_types::Result<Vec<u8>> {
-        let mut reader = WidgetBundleReader::from_bytes(bundle_bytes)?;
-        reader.read_entry(&entry_path)
-    })
-    .await
-    .map_err(|e| ApiError::internal(format!("Failed to read widget asset: {}", e)))?
-    .map_err(|_| ApiError::not_found(format!("Widget asset not found: {}", path)))
-}
-
 pub fn content_type_for(path: &str) -> &'static str {
     match path.rsplit('.').next().unwrap_or_default() {
         "html" => "text/html; charset=utf-8",
@@ -397,8 +377,11 @@ fn is_refused_legacy_navigation(
     ),
     responses(
         (status = 200, description = "The widget file; documents are no-store, other files immutable-cached"),
+        (status = 206, description = "The byte range of a file that the Range header asked for"),
+        (status = 304, description = "The file the If-None-Match header names is still current"),
         (status = 403, description = "No access to this package, a wrapper or widget document requested outside an iframe, or an HTML, SVG or XML file opened as a page"),
         (status = 404, description = "Package, version, or asset not found"),
+        (status = 416, description = "The Range header asks for bytes the file does not have"),
         (status = 503, description = "WASM registry not configured")
     ),
     security(("bearer_auth" = []))
@@ -406,6 +389,7 @@ fn is_refused_legacy_navigation(
 pub async fn get_widget_asset(
     State(state): State<AppState>,
     Extension(user): Extension<AppUser>,
+    method: Method,
     headers: HeaderMap,
     Path((package_id, version, path)): Path<(String, String, String)>,
 ) -> Result<Response, ApiError> {
@@ -430,13 +414,10 @@ pub async fn get_widget_asset(
             legacy_frame_response(&origins, &package_id, &version, widget_id)
         }
         LegacyAssetPath::Entry(widget_id) => {
-            let entry = read_widget_entry(
-                &authorized.registry,
-                &package_id,
-                &version,
-                &widget_entry_path(widget_id),
-            )
-            .await?;
+            let entry = authorized
+                .files(&package_id, &version)
+                .read(&widget_entry_path(widget_id))
+                .await?;
             let sources = bundle_sources(&origins, WIDGET_ASSET_ROUTE, &package_id, &version);
             Ok(document_response(
                 &sources,
@@ -446,9 +427,11 @@ pub async fn get_widget_asset(
             ))
         }
         LegacyAssetPath::File => {
-            let bytes =
-                read_widget_entry(&authorized.registry, &package_id, &version, &path).await?;
-            Ok(asset_response(&path, bytes))
+            let file = authorized
+                .files(&package_id, &version)
+                .respond(&path, &method, &headers)
+                .await?;
+            Ok(asset_response(&path, file, false))
         }
         LegacyAssetPath::Invalid => Err(ApiError::not_found("Widget asset not found")),
     }
@@ -564,7 +547,7 @@ mod tests {
                 "{path} as {destination}"
             );
         }
-        let served = asset_response("shared/a.js", b"export {}".to_vec());
+        let served = asset_response("shared/a.js", b"export {}".to_vec(), false);
         assert_eq!(served.status(), StatusCode::OK);
 
         for path in [

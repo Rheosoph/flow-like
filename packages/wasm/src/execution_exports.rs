@@ -22,6 +22,7 @@ pub mod widget;
 pub mod widget_bundle;
 pub use flow_like_wasm_schema::widget_frame;
 pub use flow_like_wasm_schema::widget_policy;
+pub use flow_like_wasm_schema::widget_range;
 pub use flow_like_wasm_schema::widget_sources;
 pub mod widget_source;
 

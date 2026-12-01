@@ -346,13 +346,15 @@ pub async fn write_file(
             }
         }
     }
+    // The ETag pins the object this write committed. Not its version: on a versioned bucket a HEAD
+    // by version id is s3:GetObjectVersion, which a run's scoped credentials do not grant, so every
+    // committed write would fail here.
     let metadata = store
         .get_opts(
             &path,
             GetOptions {
                 head: true,
                 if_match: committed.e_tag,
-                version: committed.version,
                 ..Default::default()
             },
         )

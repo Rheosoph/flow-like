@@ -124,16 +124,11 @@ fn bound_hosted_request(
     ] {
         obj.remove(field);
     }
-    if requested.is_some() || !bills_overrun {
-        obj.insert(
-            match surface {
-                ModelApiSurface::Responses => "max_output_tokens",
-                _ => "max_completion_tokens",
-            }
-            .into(),
-            serde_json::json!(output),
-        );
-    }
+    let limit_field = match surface {
+        ModelApiSurface::Responses => "max_output_tokens",
+        _ => "max_completion_tokens",
+    };
+    obj.insert(limit_field.into(), serde_json::json!(output));
     if *provider == HostedProvider::OpenRouter && rate.provider_pricing_available {
         let routing = obj
             .entry("provider")
@@ -146,8 +141,16 @@ fn bound_hosted_request(
             "completion": rate.output_micro_usd_per_million_tokens as f64 / 1_000_000.0,
         });
     }
+    // Sized with the limit in place, so the reservation is the same whether or not the limit is
+    // forwarded.
     let serialized =
         serde_json::to_vec(body).map_err(|_| ApiError::bad_request("Unable to size request"))?;
+    if requested.is_none()
+        && bills_overrun
+        && let Some(obj) = body.as_object_mut()
+    {
+        obj.remove(limit_field);
+    }
     let hidden_input = body.get("previous_response_id").is_some()
         || body.get("conversation").is_some()
         || String::from_utf8_lossy(&serialized).contains("image")

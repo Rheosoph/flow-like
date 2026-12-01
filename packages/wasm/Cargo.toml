@@ -39,7 +39,7 @@ thiserror = "2"
 anyhow = "1"
 
 # Async
-tokio = { version = "1", features = ["sync", "rt", "fs"] }
+tokio = { version = "1", features = ["sync", "rt", "fs", "io-util"] }
 futures = "0.3"
 async-trait = "0.1"
 
