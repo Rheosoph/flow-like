@@ -1054,7 +1054,13 @@ mod tests {
             )
             .await
             .unwrap_err();
-            assert!(error.to_string().contains("timed out"));
+            // Under load the 20 ms can run out before the model is asked, which is the same
+            // outcome under a different message.
+            let message = error.to_string();
+            assert!(
+                message.contains("timed out") || message.contains("agent deadline"),
+                "{message}"
+            );
         }
 
         #[tokio::test]

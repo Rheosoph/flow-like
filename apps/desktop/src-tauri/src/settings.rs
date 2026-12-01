@@ -74,13 +74,38 @@ impl Default for BackgroundSettings {
 pub struct BotNotchSettings {
     pub enabled: bool,
     pub hidden_bots: Vec<String>,
+    /// Missing in files saved while the notch was on by default everywhere. See
+    /// [`Self::settle_platform_default`].
+    #[serde(default)]
+    platform_default_settled: bool,
+}
+
+impl BotNotchSettings {
+    /// Opt-in on Linux: a Wayland session neither lets a window place itself nor keeps it on top,
+    /// so the overlay only works on some desktops there.
+    const ON_BY_DEFAULT: bool = cfg!(not(target_os = "linux"));
+
+    /// Drops an `enabled` that an earlier build saved as its default where the notch is opt-in
+    /// now. Nobody chose it there: those builds crashed on launch with the notch on. Runs once
+    /// per settings file, so a later choice stays.
+    fn settle_platform_default(&mut self) {
+        self.settle_default(Self::ON_BY_DEFAULT);
+    }
+
+    fn settle_default(&mut self, on_by_default: bool) {
+        if std::mem::replace(&mut self.platform_default_settled, true) {
+            return;
+        }
+        self.enabled &= on_by_default;
+    }
 }
 
 impl Default for BotNotchSettings {
     fn default() -> Self {
         Self {
-            enabled: true,
+            enabled: Self::ON_BY_DEFAULT,
             hidden_bots: Vec::new(),
+            platform_default_settled: true,
         }
     }
 }
@@ -310,6 +335,7 @@ impl Settings {
                     settings.loaded = false;
                     // Normalize platform paths (on iOS: always derive from current container roots)
                     settings.normalize_platform_paths();
+                    settings.bot_notch.settle_platform_default();
                     // Make sure required directories exist after normalization.
                     let _ = ensure_app_dirs();
                     let _ = ensure_dir(&settings.logs_dir);
@@ -666,5 +692,48 @@ mod profile_selection_tests {
         assert_eq!(settings.current_profile, "foreground");
         assert!(settings.profile_by_id("missing").is_err());
         assert_eq!(settings.current_profile, "foreground");
+    }
+}
+
+#[cfg(test)]
+mod bot_notch_settings_tests {
+    use super::*;
+
+    const SAVED_BY_AN_EARLIER_BUILD: &str = r#"{"enabled":true,"hiddenBots":["bot"]}"#;
+
+    fn loaded(json: &str, on_by_default: bool) -> BotNotchSettings {
+        let mut settings: BotNotchSettings = serde_json::from_str(json).unwrap();
+        settings.settle_default(on_by_default);
+        settings
+    }
+
+    #[test]
+    fn an_earlier_default_is_dropped_once_where_the_notch_is_opt_in() {
+        let mut settings = loaded(SAVED_BY_AN_EARLIER_BUILD, false);
+        assert!(!settings.enabled);
+        assert_eq!(settings.hidden_bots, ["bot"]);
+
+        settings.enabled = true;
+        let saved = serde_json::to_string(&settings).unwrap();
+        assert!(loaded(&saved, false).enabled);
+    }
+
+    #[test]
+    fn an_earlier_default_stays_where_the_notch_is_on_by_default() {
+        assert!(loaded(SAVED_BY_AN_EARLIER_BUILD, true).enabled);
+    }
+
+    #[test]
+    fn switching_the_notch_off_is_kept() {
+        assert!(!loaded(r#"{"enabled":false}"#, true).enabled);
+        assert!(!loaded(r#"{"enabled":false}"#, false).enabled);
+    }
+
+    #[test]
+    fn new_settings_follow_the_platform_and_are_settled() {
+        let fresh = BotNotchSettings::default();
+        assert_eq!(fresh.enabled, cfg!(not(target_os = "linux")));
+        let saved = serde_json::to_string(&fresh).unwrap();
+        assert_eq!(loaded(&saved, false), fresh);
     }
 }

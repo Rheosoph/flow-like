@@ -269,7 +269,10 @@ fn split_platform_tool_output(output: String) -> (String, Vec<PlatformToolImageU
 
 /// Tools this loop runs itself, so no host bridge needs an implementation of them.
 pub fn runs_in_tool_loop(name: &str) -> bool {
-    matches!(name, RESEARCH_AGENT_TOOL | IMAGE_VIEW_TOOL) || is_public_web_tool(name)
+    matches!(
+        name,
+        RESEARCH_AGENT_TOOL | IMAGE_VIEW_TOOL | UI_PATTERNS_TOOL
+    ) || is_public_web_tool(name)
 }
 
 /// The line that introduces the images `tools` returned in one round.

@@ -61,9 +61,10 @@ async fn extracts_metadata_from_a_component_with_four_core_instances() {
 
 #[tokio::test]
 async fn extracts_metadata_with_the_largest_observed_package_footprint() {
-    // The inspected packages need up to 84.5 MiB of initial memory and
-    // 14,915 table elements before their metadata export can run.
-    let nodes = extract_nodes(&metadata_component(4, 1_352, 14_915))
+    // The inspected packages need up to 84.5 MiB of initial memory before their
+    // metadata export can run, and the CAD package (SolidCraft with every
+    // cadmpeg codec) 27,100 table elements.
+    let nodes = extract_nodes(&metadata_component(4, 1_352, 27_100))
         .await
         .expect("observed package initialization requirements must fit");
     assert_eq!(nodes[0].id, "metadata_probe");
@@ -71,10 +72,15 @@ async fn extracts_metadata_with_the_largest_observed_package_footprint() {
 
 #[tokio::test]
 async fn rejects_component_initialization_above_each_resource_budget() {
+    // One step over each budget, so the probes follow the limits.
+    let limits = metadata_limits();
+    let instances = usize::try_from(limits.max_instances).unwrap();
+    let pages_over = u32::try_from(limits.memory_limit / (64 * 1024)).unwrap() + 1;
+    let elements_over = limits.max_table_elements + 1;
     for (instances, pages, elements, resource) in [
-        (5, 1, 1, "instance"),
-        (4, 2_049, 1, "memory"),
-        (4, 1, 20_001, "table"),
+        (instances + 1, 1, 1, "instance"),
+        (instances, pages_over, 1, "memory"),
+        (instances, 1, elements_over, "table"),
     ] {
         let error = extract_nodes(&metadata_component(instances, pages, elements))
             .await
@@ -95,7 +101,7 @@ async fn rejects_component_initialization_above_each_resource_budget() {
 fn metadata_resource_budget_preserves_guest_limits() {
     let limits = metadata_limits();
     assert_eq!(limits.max_instances, 4);
-    assert_eq!(limits.memory_limit, 128 * 1024 * 1024);
+    assert_eq!(limits.memory_limit, 256 * 1024 * 1024);
     assert_eq!(limits.max_table_elements, 100_000);
     assert_eq!(
         limits.fuel_limit,

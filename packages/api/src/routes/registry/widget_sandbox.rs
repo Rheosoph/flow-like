@@ -29,7 +29,7 @@
 use super::widget_access::{WIDGET_ACCESS_SEGMENT_PREFIX, split_access_segment};
 use super::widget_asset::{
     AuthorizedWidgetVersion, authorize_widget_access_token, authorize_widget_version,
-    content_type_for, is_active_document_type, is_safe_asset_path, read_widget_entry,
+    content_type_for, is_active_document_type, is_safe_asset_path,
 };
 use super::widget_grant_jwt::{WidgetGrantCheck, WidgetGrantClaims, verify_widget_grant};
 use super::widget_policy::{
@@ -40,7 +40,7 @@ use crate::middleware::jwt::AppUser;
 use crate::state::AppState;
 use axum::Extension;
 use axum::extract::{Path, State};
-use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use flow_like::hub::hub_origin;
 use flow_like_wasm_schema::widget_bundle::widget_entry_path;
@@ -64,7 +64,9 @@ const NO_STORE: &str = "no-store";
 // Edge script rewriting can break the widget bridge under its pinned CSP.
 const DOCUMENT_CACHE: &str = "no-store, no-transform";
 const IMMUTABLE_CACHE: &str = "public, max-age=31536000, immutable, no-transform";
-const ACCESS_ASSET_CACHE: &str = "private, max-age=43200, immutable, no-transform";
+// The URL of a file reached through an access token holds that token, so the
+// file is fresh for as long as anything still asks for that URL.
+const ACCESS_ASSET_CACHE: &str = "private, max-age=31536000, immutable, no-transform";
 const SEC_FETCH_DEST: &str = "sec-fetch-dest";
 /// `Sec-Fetch-Dest` values of Fetch navigation requests, whose response the
 /// browser renders as a document.
@@ -278,12 +280,12 @@ fn html_headers(csp: String) -> [(HeaderName, String); 5] {
     ]
 }
 
-fn asset_headers(path: &str) -> [(HeaderName, &'static str); 4] {
+fn asset_headers(path: &str, cache: &'static str) -> [(HeaderName, &'static str); 4] {
     [
         (header::CONTENT_TYPE, content_type_for(path)),
         (header::CONTENT_SECURITY_POLICY, WIDGET_ASSET_CSP),
         (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-        (header::CACHE_CONTROL, IMMUTABLE_CACHE),
+        (header::CACHE_CONTROL, cache),
     ]
 }
 
@@ -366,23 +368,30 @@ pub fn access_sources(sources: &[String], access: Option<&str>) -> Vec<String> {
     }
 }
 
-/// A bundle file reached through an access token stays out of shared caches.
-fn with_private_cache(mut response: Response) -> Response {
-    response.headers_mut().insert(
-        header::CACHE_CONTROL,
-        HeaderValue::from_static(ACCESS_ASSET_CACHE),
-    );
-    response
-}
-
-/// A bundle file. Active document types vary on `Sec-Fetch-Dest`, so a cached
-/// subresource load is never replayed to a navigation the route refuses.
-pub fn asset_response(path: &str, bytes: Vec<u8>) -> Response {
-    let mut response = (asset_headers(path), bytes).into_response();
+/// A bundle file under the asset headers. `file` brings the status, the body
+/// and what describes them. A file, a part of one and the answer that a held
+/// copy is current are cached for good, out of shared caches when the file
+/// was reached through an access token; any other answer is not stored.
+/// Active document types vary on `Sec-Fetch-Dest`, so a cached subresource
+/// load is never replayed to a navigation the route refuses.
+pub fn asset_response(path: &str, file: impl IntoResponse, through_access: bool) -> Response {
+    let mut response = file.into_response();
+    let cache = match response.status() {
+        StatusCode::OK | StatusCode::PARTIAL_CONTENT | StatusCode::NOT_MODIFIED => {
+            if through_access {
+                ACCESS_ASSET_CACHE
+            } else {
+                IMMUTABLE_CACHE
+            }
+        }
+        _ => NO_STORE,
+    };
+    let headers = response.headers_mut();
+    for (name, value) in asset_headers(path, cache) {
+        headers.insert(name, HeaderValue::from_static(value));
+    }
     if is_active_document_type(content_type_for(path)) {
-        response
-            .headers_mut()
-            .insert(header::VARY, HeaderValue::from_static(SEC_FETCH_DEST));
+        headers.insert(header::VARY, HeaderValue::from_static(SEC_FETCH_DEST));
     }
     response
 }
@@ -619,8 +628,11 @@ async fn resolve_document_grant(
     ),
     responses(
         (status = 200, description = "Wrapper or widget document (no-store; documents vary on User-Agent), or a bundle file (immutable-cached)"),
+        (status = 206, description = "The byte range of a bundle file that the Range header asked for"),
+        (status = 304, description = "The bundle file the If-None-Match header names is still current"),
         (status = 403, description = "No access to this package, a wrapper or document requested outside an iframe, or an HTML, SVG or XML file opened as a page"),
         (status = 404, description = "Package, version, widget, or file not found"),
+        (status = 416, description = "The Range header asks for bytes the bundle file does not have"),
         (status = 503, description = "WASM registry not configured")
     ),
     security(("bearer_auth" = []))
@@ -628,6 +640,7 @@ async fn resolve_document_grant(
 pub async fn get_widget_sandbox(
     State(state): State<AppState>,
     Extension(user): Extension<AppUser>,
+    method: Method,
     headers: HeaderMap,
     Path((package_id, version, path)): Path<(String, String, String)>,
 ) -> Result<Response, ApiError> {
@@ -653,14 +666,10 @@ pub async fn get_widget_sandbox(
         return Ok(non_iframe_refusal());
     }
 
+    let files = authorized.files(&package_id, &version);
     if let SandboxPath::Asset(asset_path) = route {
-        let bytes =
-            read_widget_entry(&authorized.registry, &package_id, &version, asset_path).await?;
-        let response = asset_response(asset_path, bytes);
-        return Ok(match access {
-            Some(_) => with_private_cache(response),
-            None => response,
-        });
+        let file = files.respond(asset_path, &method, &headers).await?;
+        return Ok(asset_response(asset_path, file, access.is_some()));
     }
 
     let context = WidgetRequestContext::from_request(&state, &headers, &package_id, &version);
@@ -708,13 +717,7 @@ pub async fn get_widget_sandbox(
             let policy = resolve_document_grant(&state, &context, &authorized, target, grant)
                 .await?
                 .unwrap_or_default();
-            let entry = read_widget_entry(
-                &authorized.registry,
-                &package_id,
-                &version,
-                &widget_entry_path(widget_id),
-            )
-            .await?;
+            let entry = files.read(&widget_entry_path(widget_id)).await?;
             Ok(document_response(
                 sources,
                 &policy,
@@ -1331,10 +1334,10 @@ mod tests {
             "the relative child resolves under the access segment of the wrapper's own URL"
         );
 
-        let asset = with_private_cache(asset_response("assets/app.js", b"0".to_vec()));
+        let asset = asset_response("assets/app.js", b"0".to_vec(), true);
         assert_eq!(
             header(&asset, header::CACHE_CONTROL),
-            "private, max-age=43200, immutable, no-transform"
+            "private, max-age=31536000, immutable, no-transform"
         );
     }
 
@@ -1416,7 +1419,7 @@ mod tests {
 
     #[test]
     fn widget_sandbox_assets_carry_the_locked_asset_csp() {
-        let response = asset_response("shared/pin.svg", b"<svg/>".to_vec());
+        let response = asset_response("shared/pin.svg", b"<svg/>".to_vec(), false);
         assert_eq!(header(&response, header::CONTENT_TYPE), "image/svg+xml");
         assert_eq!(
             header(&response, header::CONTENT_SECURITY_POLICY),
@@ -1428,7 +1431,7 @@ mod tests {
             "public, max-age=31536000, immutable, no-transform"
         );
 
-        let html = asset_response("widgets/live-map/extra.html", b"<script>".to_vec());
+        let html = asset_response("widgets/live-map/extra.html", b"<script>".to_vec(), false);
         assert_eq!(
             header(&html, header::CONTENT_SECURITY_POLICY),
             WIDGET_ASSET_CSP
@@ -1436,16 +1439,49 @@ mod tests {
     }
 
     #[test]
+    fn widget_sandbox_caches_files_for_good_and_no_other_answer() {
+        for (status, through_access, cache) in [
+            (
+                StatusCode::OK,
+                false,
+                "public, max-age=31536000, immutable, no-transform",
+            ),
+            (
+                StatusCode::PARTIAL_CONTENT,
+                false,
+                "public, max-age=31536000, immutable, no-transform",
+            ),
+            (
+                StatusCode::NOT_MODIFIED,
+                true,
+                "private, max-age=31536000, immutable, no-transform",
+            ),
+            (StatusCode::RANGE_NOT_SATISFIABLE, false, "no-store"),
+            (StatusCode::RANGE_NOT_SATISFIABLE, true, "no-store"),
+        ] {
+            let response = asset_response("shared/app.wasm", status, through_access);
+            assert_eq!(response.status(), status);
+            assert_eq!(
+                header(&response, header::CACHE_CONTROL),
+                cache,
+                "{status} through access: {through_access}"
+            );
+            assert_eq!(header(&response, header::CONTENT_TYPE), "application/wasm");
+            assert_eq!(header(&response, header::X_CONTENT_TYPE_OPTIONS), "nosniff");
+        }
+    }
+
+    #[test]
     fn widget_sandbox_active_assets_vary_on_fetch_destination() {
         for path in ["shared/pin.svg", "widgets/live-map/extra.html"] {
-            let response = asset_response(path, b"<svg/>".to_vec());
+            let response = asset_response(path, b"<svg/>".to_vec(), false);
             assert!(
                 header(&response, header::VARY).eq_ignore_ascii_case("sec-fetch-dest"),
                 "{path}"
             );
         }
         for path in ["shared/app.js", "shared/app.css", "shared/photo.png"] {
-            let response = asset_response(path, Vec::new());
+            let response = asset_response(path, Vec::new(), false);
             assert_eq!(header(&response, header::VARY), "", "{path}");
         }
     }

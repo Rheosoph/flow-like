@@ -10,7 +10,7 @@ use flow_like_wasm::manifest::{PackageManifest, PackagePermissions};
 use flow_like_wasm::widget_frame::is_valid_package_id;
 use flow_like_wasm::{
     WasmEngine, WasmNodeLogic, WasmSecurityConfig, WidgetBundleReader, WidgetContract,
-    build_node_from_definition, sha256_hex, widget_store_dir,
+    build_node_from_definition, widget_store_dir,
 };
 use serde::{Deserialize, Serialize};
 use std::ffi::{OsStr, OsString};
@@ -1240,18 +1240,14 @@ pub async fn developer_prepare_widget_preview(
     };
 
     tokio::task::spawn_blocking(move || {
-        let bytes = std::fs::read(&bundle_path).map_err(|e| {
-            TauriFunctionError::new(&format!(
-                "Failed to read widget bundle '{}': {}",
-                bundle_path.display(),
-                e
-            ))
-        })?;
-        let bundle_hash = sha256_hex(&bytes);
-
-        let mut reader = WidgetBundleReader::from_bytes(bytes).map_err(|e| {
-            TauriFunctionError::new(&format!("Failed to open widget bundle: {}", e))
-        })?;
+        let (mut reader, bundle_hash) =
+            WidgetBundleReader::open_hashed(&bundle_path).map_err(|e| {
+                TauriFunctionError::new(&format!(
+                    "Failed to read widget bundle '{}': {:#}",
+                    bundle_path.display(),
+                    e
+                ))
+            })?;
         if let Err(errors) = reader.validate() {
             return Err(TauriFunctionError::new(&format!(
                 "Invalid widget bundle: {}",
@@ -1270,7 +1266,8 @@ pub async fn developer_prepare_widget_preview(
         }
 
         let dest = widget_store_dir(&cache_dir, &package_id, &bundle_hash);
-        if !dest.is_dir() {
+        let unpacked = !dest.is_dir();
+        if unpacked {
             reader.unpack(&dest).map_err(|e| {
                 TauriFunctionError::new(&format!(
                     "Failed to unpack widget bundle into the widget store: {}",
@@ -1280,6 +1277,18 @@ pub async fn developer_prepare_widget_preview(
         }
 
         let widgets = widget_inspections(&mut reader)?;
+
+        // The file was read entry by entry, so a build that rewrote it meanwhile
+        // would leave the store directory named after other bytes than it holds.
+        if !reader.still_hashes_to(&bundle_hash).unwrap_or(false) {
+            if unpacked {
+                let _ = std::fs::remove_dir_all(&dest);
+            }
+            return Err(TauriFunctionError::new(&format!(
+                "Widget bundle '{}' changed while it was read. Open the preview again once the build has finished.",
+                bundle_path.display()
+            )));
+        }
 
         Ok(WidgetPreviewBundle {
             package_id,
