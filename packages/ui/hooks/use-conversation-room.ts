@@ -28,7 +28,7 @@ export interface RoomAwareness {
 export interface RoomProvider {
 	room?: {
 		peerId: string;
-		webrtcConns: Map<string, { peer?: unknown }>;
+		webrtcConns: Map<string, { peer?: unknown; connected?: boolean }>;
 	} | null;
 	on(event: "peers", listener: (change: unknown) => void): void;
 	off(event: "peers", listener: (change: unknown) => void): void;

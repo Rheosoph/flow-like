@@ -1336,6 +1336,7 @@ export class BotState implements IBotState {
 		decision: BotApprovalDecision,
 		items?: readonly IBotApprovalItemDecision[],
 		sealed?: ISealedApprovalAnswer,
+		restOfRun?: boolean,
 	): Promise<void> {
 		const account = await this.accountFor(botId);
 		if (!account) {
@@ -1346,13 +1347,14 @@ export class BotState implements IBotState {
 					approvalId,
 					decision,
 					items,
+					restOfRun,
 				),
 			);
 		}
 		await post<unknown>(
 			account.profile,
 			`${botPath(account.id)}/turns/${encodeURIComponent(turnId)}/approval`,
-			approvalAnswerBody(approvalId, decision, items, sealed),
+			approvalAnswerBody(approvalId, decision, items, sealed, restOfRun),
 			account.auth,
 		);
 	}

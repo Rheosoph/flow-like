@@ -1,19 +1,8 @@
 "use client";
 
 import { useTranslation } from "@flow-like/locales";
-import {
-	AudioLinesIcon,
-	HandIcon,
-	MicIcon,
-	MicOffIcon,
-	MonitorOffIcon,
-	MonitorUpIcon,
-	PhoneIcon,
-	PhoneOffIcon,
-	VideoIcon,
-	VideoOffIcon,
-} from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { AudioLinesIcon, MicOffIcon, PhoneIcon } from "lucide-react";
+import { useCallback, useEffect } from "react";
 import type {
 	CallError,
 	ConversationCallState,
@@ -25,8 +14,8 @@ import {
 import { cn } from "../../lib/utils";
 import { IdentityAvatar } from "../identity/identity-avatar";
 import { Button } from "../ui/button";
-import { Switch } from "../ui/switch";
-import { CallVideoTile } from "./call-video-tile";
+import { type CallBarState, CallStage, useElapsed } from "./call-stage";
+import type { BotActivity } from "./conversation-activity-line";
 import type { ConversationCall } from "./fold-entries";
 import type { CrewDirectory } from "./use-crew-directory";
 
@@ -108,17 +97,6 @@ export function CallButton({
 			<PhoneIcon aria-hidden />
 		</Button>
 	);
-}
-
-function useElapsed(since: number | null): number {
-	const [origin] = useState(() => since ?? Date.now());
-	const start = since ?? origin;
-	const [now, setNow] = useState(() => Date.now());
-	useEffect(() => {
-		const timer = setInterval(() => setNow(Date.now()), 1000);
-		return () => clearInterval(timer);
-	}, []);
-	return Math.max(0, now - start);
 }
 
 function CallPerson({
@@ -206,103 +184,22 @@ function useInterruptShortcut(active: boolean, interrupt: () => void) {
 	}, [active, interrupt]);
 }
 
-function InterruptBotButton({
-	botName,
-	onInterrupt,
-}: Readonly<{ botName: string; onInterrupt: () => void }>) {
-	const { t } = useTranslation("bots");
-	const label = t("crew.call.interrupt", "Interrupt {{name}}", {
-		name: botName,
-	});
-	return (
-		<Button
-			type="button"
-			variant="secondary"
-			size="sm"
-			className="shrink-0"
-			data-slot="call-interrupt"
-			onClick={onInterrupt}
-			aria-label={label}
-			aria-keyshortcuts="Escape"
-			title={t("crew.call.interruptHint", "Interrupt {{name}} (Esc)", {
-				name: botName,
-			})}
-		>
-			<HandIcon aria-hidden />
-			<span className="@max-[820px]/bots:hidden">
-				{t("crew.call.interruptShort", "Interrupt")}
-			</span>
-		</Button>
-	);
-}
-
-/** Lets bots read your side of the call; off until you switch it on, and unavailable without a speech model. */
-export function ListeningToggle({
-	call,
-}: Readonly<{
-	call: Pick<ConversationCallState, "listening" | "canListen" | "setListening">;
-}>) {
-	const { t } = useTranslation("bots");
-	const label = t("crew.call.listen", "Let bots listen");
-	const hint = call.canListen
-		? t(
-				"crew.call.listenHint",
-				"Your microphone is transcribed on your device or your speech model and posted as text. Bots can read it, and saying a bot's name wakes it.",
-			)
-		: t(
-				"crew.call.listenNeedsModel",
-				"Add a speech-to-text model to your profile to let bots listen.",
-			);
-	return (
-		<div
-			data-slot="call-listen-toggle"
-			className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground"
-			title={hint}
-		>
-			<Switch
-				checked={call.listening}
-				disabled={!call.canListen}
-				onCheckedChange={call.setListening}
-				aria-label={label}
-				aria-description={hint}
-			/>
-			<span className="@max-[820px]/bots:hidden">{label}</span>
-		</div>
-	);
-}
-
-/** Shows participants and controls, with shared screens above camera previews. */
+/**
+ * A live call above the conversation: a strip with Join while you are out, and the call stage
+ * once you are in. `bot` marks a one-to-one call with that bot.
+ */
 export function ConversationCallBar({
 	call,
 	me,
 	directory,
+	bot,
+	activity,
 }: Readonly<{
-	call: Pick<
-		ConversationCallState,
-		| "live"
-		| "joined"
-		| "join"
-		| "leave"
-		| "toggleMute"
-		| "listening"
-		| "transcriptDraft"
-		| "canListen"
-		| "botsPresent"
-		| "setListening"
-		| "speakingBot"
-		| "interruptSpeech"
-		| "cameraOn"
-		| "screenSharing"
-		| "canUseCamera"
-		| "canShareScreen"
-		| "mediaPending"
-		| "mediaError"
-		| "toggleCamera"
-		| "toggleScreenShare"
-		| "videos"
-	>;
+	call: CallBarState;
 	me?: string | null;
 	directory: CrewDirectory;
+	bot?: string | null;
+	activity?: readonly BotActivity[];
 }>) {
 	const { t } = useTranslation("bots");
 	const elapsed = useElapsed(call.live?.startedAt ?? null);
@@ -312,37 +209,39 @@ export function ConversationCallBar({
 		call.interruptSpeech,
 	);
 	if (!call.live) return null;
-	const mine = call.live.participants.find((p) => p.sub === me);
-	const muteLabel = mine?.muted
-		? t("crew.call.unmute", "Unmute microphone")
-		: t("crew.call.mute", "Mute microphone");
-	const cameraLabel = call.cameraOn
-		? t("crew.call.cameraOff", "Turn camera off")
-		: t("crew.call.cameraOn", "Turn camera on");
-	const screenLabel = call.screenSharing
-		? t("crew.call.screenOff", "Stop sharing screen")
-		: t("crew.call.screenOn", "Share screen");
-	const mediaError = call.mediaError
-		? call.mediaError.source === "camera"
-			? call.mediaError.reason === "denied"
-				? t(
-						"crew.call.cameraDenied",
-						"Camera access was denied. Allow camera access in your browser or system settings.",
-					)
-				: t(
-						"crew.call.cameraUnavailable",
-						"The camera is unavailable. Check that it is connected and another app is not using it.",
-					)
-			: call.mediaError.reason === "denied"
-				? t(
-						"crew.call.screenDenied",
-						"Screen sharing was cancelled or denied. Choose Share screen to try again.",
-					)
-				: t(
-						"crew.call.screenUnavailable",
-						"Screen sharing is unavailable here. Open this meeting in a browser that supports screen sharing.",
-					)
-		: null;
+	if (call.joined) {
+		const mediaError = call.mediaError
+			? call.mediaError.source === "camera"
+				? call.mediaError.reason === "denied"
+					? t(
+							"crew.call.cameraDenied",
+							"Camera access was denied. Allow camera access in your browser or system settings.",
+						)
+					: t(
+							"crew.call.cameraUnavailable",
+							"The camera is unavailable. Check that it is connected and another app is not using it.",
+						)
+				: call.mediaError.reason === "denied"
+					? t(
+							"crew.call.screenDenied",
+							"Screen sharing was cancelled or denied. Choose Share screen to try again.",
+						)
+					: t(
+							"crew.call.screenUnavailable",
+							"Screen sharing is unavailable here. Open this meeting in a browser that supports screen sharing.",
+						)
+			: null;
+		return (
+			<CallStage
+				call={call}
+				me={me}
+				directory={directory}
+				bot={bot}
+				activity={activity}
+				mediaError={mediaError}
+			/>
+		);
+	}
 	return (
 		<section
 			data-slot="conversation-call-bar"
@@ -368,131 +267,11 @@ export function ConversationCallBar({
 				>
 					{formatClock(elapsed)}
 				</span>
-				{call.joined ? (
-					<>
-						{speakingBot !== null && (
-							<InterruptBotButton
-								botName={directory(speakingBot).name}
-								onInterrupt={call.interruptSpeech}
-							/>
-						)}
-						{call.botsPresent && <ListeningToggle call={call} />}
-						<Button
-							type="button"
-							variant="ghost"
-							size="icon"
-							className="shrink-0"
-							aria-label={cameraLabel}
-							aria-pressed={call.cameraOn ?? false}
-							title={
-								call.canUseCamera
-									? cameraLabel
-									: t(
-											"crew.call.cameraUnsupported",
-											"Camera sharing is unavailable on this device.",
-										)
-							}
-							disabled={!call.canUseCamera || Boolean(call.mediaPending)}
-							onClick={() => void call.toggleCamera()}
-						>
-							{call.cameraOn ? (
-								<VideoIcon aria-hidden />
-							) : (
-								<VideoOffIcon aria-hidden />
-							)}
-						</Button>
-						<Button
-							type="button"
-							variant="ghost"
-							size="icon"
-							className="shrink-0"
-							aria-label={screenLabel}
-							aria-pressed={call.screenSharing ?? false}
-							title={
-								call.canShareScreen
-									? screenLabel
-									: t(
-											"crew.call.screenUnsupported",
-											"Screen sharing is unavailable here. Use a supported desktop browser.",
-										)
-							}
-							disabled={!call.canShareScreen || Boolean(call.mediaPending)}
-							onClick={() => void call.toggleScreenShare()}
-						>
-							{call.screenSharing ? (
-								<MonitorOffIcon aria-hidden />
-							) : (
-								<MonitorUpIcon aria-hidden />
-							)}
-						</Button>
-						<Button
-							type="button"
-							variant="ghost"
-							size="icon"
-							className="shrink-0 text-muted-foreground"
-							aria-pressed={mine?.muted ?? false}
-							onClick={call.toggleMute}
-							aria-label={muteLabel}
-							title={muteLabel}
-						>
-							{mine?.muted ? (
-								<MicOffIcon aria-hidden />
-							) : (
-								<MicIcon aria-hidden />
-							)}
-						</Button>
-						<Button
-							type="button"
-							variant="destructive"
-							size="icon"
-							className="shrink-0"
-							onClick={() => void call.leave()}
-							aria-label={t("crew.call.leave", "Leave call")}
-							title={t("crew.call.leave", "Leave call")}
-						>
-							<PhoneOffIcon aria-hidden />
-						</Button>
-					</>
-				) : (
-					<Button type="button" size="sm" onClick={() => void call.join()}>
-						<PhoneIcon aria-hidden />
-						{t("crew.call.join", "Join")}
-					</Button>
-				)}
+				<Button type="button" size="sm" onClick={() => void call.join()}>
+					<PhoneIcon aria-hidden />
+					{t("crew.call.join", "Join")}
+				</Button>
 			</div>
-			{call.joined && call.listening && call.transcriptDraft && (
-				<output
-					data-slot="call-transcript-draft"
-					aria-label={t("crew.call.liveTranscript", "Live transcript")}
-					className="block max-h-24 overflow-y-auto px-4.5 pb-2 text-sm text-muted-foreground @max-[820px]/bots:px-3"
-				>
-					{call.transcriptDraft}
-				</output>
-			)}
-			{mediaError && (
-				<p role="alert" className="px-4 pb-2 text-sm text-destructive">
-					{mediaError}
-				</p>
-			)}
-			{call.joined && (call.videos?.length ?? 0) > 0 && (
-				<div
-					data-slot="call-video-grid"
-					className="grid max-h-[55vh] grid-cols-2 gap-2 overflow-y-auto px-3 pb-3 sm:grid-cols-3"
-				>
-					{[...(call.videos ?? [])]
-						.sort(
-							(a, b) =>
-								Number(b.kind === "screen") - Number(a.kind === "screen"),
-						)
-						.map((video) => (
-							<CallVideoTile
-								key={video.id}
-								video={video}
-								name={directory(video.sub).name}
-							/>
-						))}
-				</div>
-			)}
 		</section>
 	);
 }

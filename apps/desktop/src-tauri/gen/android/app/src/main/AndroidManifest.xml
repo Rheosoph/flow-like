@@ -120,6 +120,7 @@
             android:label="@string/main_activity_title"
             android:exported="false" />
         <activity android:name=".BotActionActivity" android:exported="false" android:excludeFromRecents="true" />
+        <receiver android:name=".BotCarActionReceiver" android:exported="false" />
         <activity android:name=".BotDocumentActivity" android:exported="false" android:excludeFromRecents="true" />
         <activity android:name=".NativeGeofencePermissionActivity" android:exported="false" android:excludeFromRecents="true" />
         <receiver android:name=".NativeGeofenceReceiver" android:exported="false" />
@@ -191,6 +192,10 @@
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/flowpilot_widget" />
         </receiver>
 
+        <!-- Android Auto reads bot messages aloud and sends spoken replies. -->
+        <meta-data
+            android:name="com.google.android.gms.car.application"
+            android:resource="@xml/automotive_app_desc" />
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_icon"
             android:resource="@drawable/ic_notification" />

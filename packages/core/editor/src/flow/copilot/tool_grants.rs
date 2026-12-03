@@ -40,7 +40,8 @@ use flow_like_types::bot_message::{
 };
 use flow_like_types::tool_grant::{
     AUTO_APPROVE_TOOL, ApprovalAnswer, ApprovalDecision, DENY_PREFIX, DOCUMENTS_TOOL, ONCE_PREFIX,
-    SCOPE_ALL, SCOPE_DOCUMENTS_EXPENSIVE, approval_message_id, args_hash, batch_args_hash,
+    RUN_PREFIX, SCOPE_ALL, SCOPE_DOCUMENTS_EXPENSIVE, approval_message_id, args_hash,
+    batch_args_hash,
 };
 use serde_json::Value;
 use std::collections::HashMap;
@@ -437,6 +438,7 @@ pub async fn record_card_answer(
         approval_id: card.id.clone(),
         decision,
         items: Vec::new(),
+        rest_of_run: false,
     };
     record_batch_answer(store, card, &answer).await.map(drop)
 }
@@ -469,7 +471,17 @@ pub async fn record_batch_answer(
             .collect();
         store_decision(store, &item.tool, &item.args_hash, &scopes, *decision).await?;
     }
-    Ok(ApprovalResponse::for_decisions(card.id.clone(), &decisions))
+    // A full refusal allows nothing, whatever else the answer carries.
+    let rest_of_run = answer.rest_of_run
+        && decisions
+            .iter()
+            .any(|(_, decision)| *decision != ApprovalDecision::Deny);
+    if rest_of_run {
+        store
+            .put(AUTO_APPROVE_TOOL, &token_scope(RUN_PREFIX, &card.turn_id))
+            .await?;
+    }
+    Ok(ApprovalResponse::for_decisions(card.id.clone(), &decisions).for_run(rest_of_run))
 }
 
 /// Spends the one-time token for exactly this call, if the owner left one.
@@ -885,8 +897,35 @@ impl ParkedBatch {
     ) -> HeadlessAnswer {
         let check = check_call(store, tool, args, context_app).await;
         let check = self.recall(tool, args, check, true);
+        let check = self.cleared_for_run(store, tool, args, check).await;
         self.settle(check, tool, args, context_app, description, inference)
             .await
+    }
+
+    /// The owner answered a card of this turn with "allow everything else in this run"
+    /// ([`RUN_PREFIX`]): a call that would ask runs, as far as an auto-approval grant could ever
+    /// cover it, whether or not the round read web content. A refusal of the same call stands.
+    async fn cleared_for_run(
+        &self,
+        store: &dyn GrantStore,
+        tool: &str,
+        args: &Value,
+        check: flow_like_types::Result<GrantCheck>,
+    ) -> flow_like_types::Result<GrantCheck> {
+        let open = match check {
+            Ok(open @ (GrantCheck::Missing | GrantCheck::SetAside))
+                if permits_authorization_inference(tool, args) =>
+            {
+                open
+            }
+            other => return other,
+        };
+        let allowance = token_scope(RUN_PREFIX, &self.turn_id);
+        Ok(if store.has(AUTO_APPROVE_TOOL, &allowance).await? {
+            GrantCheck::Granted
+        } else {
+            open
+        })
     }
 
     /// The gate of a call held back in a parked round, asked without running it ([`peek_call`]):
@@ -903,6 +942,7 @@ impl ParkedBatch {
     ) -> HeadlessAnswer {
         let check = peek_call(store, tool, args, context_app).await;
         let check = self.recall(tool, args, check, false);
+        let check = self.cleared_for_run(store, tool, args, check).await;
         let asks = matches!(check, Ok(GrantCheck::Missing | GrantCheck::SetAside));
         let inference = inference.filter(|_| {
             !asks || (permits_authorization_inference(tool, args) && self.reserve_inference())
@@ -1033,7 +1073,10 @@ pub async fn resume_note(store: &dyn GrantStore) -> Option<String> {
 /// Removes the answer tokens a resumed run started with, whether or not it spent them.
 pub async fn clear_tokens(store: &dyn GrantStore, seen: &[GrantKey]) {
     for key in seen {
-        if key.scope.starts_with(ONCE_PREFIX) || key.scope.starts_with(DENY_PREFIX) {
+        if [ONCE_PREFIX, DENY_PREFIX, RUN_PREFIX]
+            .iter()
+            .any(|prefix| key.scope.starts_with(prefix))
+        {
             let _ = store.delete(&key.tool, &key.scope).await;
         }
     }
@@ -1558,6 +1601,7 @@ mod tests {
             approval_id: alone.card().unwrap().id,
             decision: ApprovalDecision::Always,
             items: Vec::new(),
+            rest_of_run: false,
         };
         record_batch_answer(&store, &alone.card().unwrap(), &answer)
             .await
@@ -1790,6 +1834,123 @@ mod tests {
         assert!(matches!(answer().await, HeadlessAnswer::Park(_)));
     }
 
+    /// A bot on auto approval reads web feeds, then posts a query to a public API: the write asks
+    /// despite the grant. "Allow everything else in this run" lets the rest of that run through.
+    #[tokio::test]
+    async fn an_answer_for_the_rest_of_the_run_covers_later_calls_of_that_turn_only() {
+        let store = Memory::default();
+        store.put(AUTO_APPROVE_TOOL, SCOPE_ALL).await.unwrap();
+        let first = json!({"url": "https://api.osv.dev/v1/query", "method": "POST", "body": "a"});
+        let later =
+            json!({"url": "https://api.osv.dev/v1/querybatch", "method": "POST", "body": "b"});
+        let elsewhere = json!({"url": "https://hooks.example/notify", "method": "POST"});
+        let marked = |id: &'static str| call_scope(id, true);
+
+        let batch = ParkedBatch::new("turn-a");
+        let parked = scope_call(
+            marked("c1"),
+            batch.answer(&store, "web_request", &first, None, "post", None),
+        )
+        .await;
+        assert!(matches!(parked, HeadlessAnswer::Park(_)));
+        let card = batch.card().unwrap();
+        assert!(card.batch()[0].after_web_content);
+        let answer = ApprovalAnswer {
+            approval_id: card.id.clone(),
+            decision: ApprovalDecision::Once,
+            items: Vec::new(),
+            rest_of_run: true,
+        };
+        let response = record_batch_answer(&store, &card, &answer).await.unwrap();
+        assert!(response.rest_of_run);
+        assert_eq!(response.decision, ApprovalDecision::Once);
+
+        let resumed = ParkedBatch::new("turn-a");
+        for (id, args) in [("c2", &first), ("c3", &later), ("c4", &elsewhere)] {
+            let answer = scope_call(
+                marked(id),
+                resumed.answer(&store, "web_request", args, None, "post", None),
+            )
+            .await;
+            assert!(matches!(answer, HeadlessAnswer::Run), "{id}");
+        }
+        let held = scope_call(
+            marked("c5"),
+            resumed.clearance(&store, "web_request", &later, None, "post", None),
+        )
+        .await;
+        assert!(matches!(held, HeadlessAnswer::Run));
+        assert!(!resumed.is_parked());
+
+        let another_run = ParkedBatch::new("turn-b");
+        let asks = scope_call(
+            marked("c6"),
+            another_run.answer(&store, "web_request", &later, None, "post", None),
+        )
+        .await;
+        assert!(matches!(asks, HeadlessAnswer::Park(_)));
+    }
+
+    #[tokio::test]
+    async fn the_rest_of_the_run_covers_no_refusal_and_nothing_auto_approval_never_covers() {
+        let store = Memory::default();
+        let post = json!({"url": "https://api.osv.dev/v1/query", "method": "POST"});
+        let drop = json!({"index": "notes"});
+        let allowance = token_scope(RUN_PREFIX, "turn-a");
+
+        let batch = ParkedBatch::new("turn-a");
+        let parked = batch
+            .answer(&store, "web_request", &post, None, "post", None)
+            .await;
+        assert!(matches!(parked, HeadlessAnswer::Park(_)));
+        let card = batch.card().unwrap();
+        let refusal = ApprovalAnswer {
+            approval_id: card.id.clone(),
+            decision: ApprovalDecision::Deny,
+            items: Vec::new(),
+            rest_of_run: true,
+        };
+        let response = record_batch_answer(&store, &card, &refusal).await.unwrap();
+        assert!(!response.rest_of_run);
+        assert!(!store.has(AUTO_APPROVE_TOOL, &allowance).await.unwrap());
+
+        store.put(AUTO_APPROVE_TOOL, &allowance).await.unwrap();
+        let resumed = ParkedBatch::new("turn-a");
+        for _ in 0..2 {
+            let refused = resumed
+                .answer(&store, "web_request", &post, None, "post", None)
+                .await;
+            assert!(matches!(refused, HeadlessAnswer::Refuse(_)));
+        }
+        let deletion = resumed
+            .answer(&store, "knowledge_drop", &drop, None, "drop it", None)
+            .await;
+        assert!(matches!(deletion, HeadlessAnswer::Park(_)));
+    }
+
+    #[tokio::test]
+    async fn the_run_allowance_is_a_token_and_not_a_grant() {
+        let store = Memory::default();
+        let allowance = token_scope(RUN_PREFIX, "turn-a");
+        assert!(flow_like_types::tool_grant::is_token_scope(&allowance));
+        store.put(AUTO_APPROVE_TOOL, &allowance).await.unwrap();
+        store.put("web_request", "web:api.osv.dev:read").await.unwrap();
+        let app = json!({"app_id": "a1", "event_id": "e"});
+        assert_eq!(
+            check_call(&store, "call_app_event", &app, None)
+                .await
+                .unwrap(),
+            GrantCheck::Missing
+        );
+
+        let seen = store.list().await.unwrap();
+        clear_tokens(&store, &seen).await;
+        assert_eq!(
+            store.list().await.unwrap(),
+            vec![GrantKey::new("web_request", "web:api.osv.dev:read")]
+        );
+    }
+
     #[tokio::test]
     async fn peek_spends_no_once_token() {
         let store = Memory::default();
@@ -1889,6 +2050,7 @@ mod tests {
                 item("web_request", &b, ApprovalDecision::Always),
                 item("knowledge_drop", &notes, ApprovalDecision::Deny),
             ],
+            rest_of_run: false,
         };
         let response = record_batch_answer(&store, &card, &answer).await.unwrap();
         assert_eq!(response.decision, ApprovalDecision::Once);

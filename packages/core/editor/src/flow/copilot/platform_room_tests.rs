@@ -1,4 +1,5 @@
 use super::*;
+use crate::flow::copilot::stream::DRAFT_REPLACED_TAG;
 use crate::{state::FlowLikeConfig, utils::http::HTTPClient};
 use flow_like_model_provider::llm::{CompletionModelDyn, CompletionModelHandle};
 use rig::{
@@ -273,7 +274,7 @@ async fn a_spoken_draft_is_handed_on_once_while_it_is_written() {
         run_in(vec![text("I am Joerg.")], usize::MAX, 0, true).await;
     assert_eq!(answer, "I am Joerg.");
     assert_eq!(streamed.matches("I am Joerg.").count(), 1);
-    assert!(!streamed.contains(&draft_replaced_frame()));
+    assert!(!streamed.contains(DRAFT_REPLACED_TAG));
     assert_eq!(requests.len(), 1);
 }
 
@@ -290,7 +291,7 @@ async fn a_spoken_draft_the_room_replaces_is_marked_before_the_new_one() {
     )
     .await;
     assert_eq!(answer, "I am Joerg. Hello Flux!");
-    let replaced = draft_replaced_frame();
+    let replaced = draft_replaced_frame("Flux, please introduce yourself.");
     let heard = streamed.find("please introduce yourself").unwrap();
     let marked = streamed.find(&replaced).unwrap();
     let rewritten = streamed.find("I am Joerg. Hello Flux!").unwrap();
@@ -306,5 +307,5 @@ async fn a_spoken_lead_in_before_a_tool_is_handed_on() {
     assert_eq!(answer, "I am Joerg.");
     assert_eq!(calls, 1);
     assert!(streamed.contains("I will check the apps first."));
-    assert!(!streamed.contains(&draft_replaced_frame()));
+    assert!(!streamed.contains(DRAFT_REPLACED_TAG));
 }

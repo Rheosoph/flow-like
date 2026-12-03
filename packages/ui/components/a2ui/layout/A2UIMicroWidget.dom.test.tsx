@@ -7,10 +7,16 @@ import {
 	spyOn,
 	test,
 } from "bun:test";
+import Dexie from "dexie";
+import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { Window } from "happy-dom";
 import { act, createElement } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import type { AppPackageWidget } from "../../../lib/package-widgets";
+import {
+	getWidgetStorageValues,
+	summarizeWidgetStorage,
+} from "../../../lib/widget-storage/store";
 import type { FlwEnvelope } from "../micro-widget-host";
 import {
 	type WidgetAccessRequest,
@@ -1152,6 +1158,67 @@ describe("micro widget file uploads", () => {
 				String(message).includes("file handle this widget did not upload"),
 			),
 		).toBe(true);
+	});
+
+	test("keeps the widget's data per app, package and user after Allow", async () => {
+		Dexie.dependencies.indexedDB = new IDBFactory();
+		Dexie.dependencies.IDBKeyRange = IDBKeyRange;
+		stubRegistry(() => ({ policy: { storage: true } }));
+		await renderWidget(component(), { router: {}, appId: "app-1" });
+		expect(bodyText()).toContain("Storage in this browser");
+		await click("Allow this time");
+
+		const say = await openFrameChannel();
+		const posted = () =>
+			(
+				frame()?.contentWindow?.postMessage as unknown as {
+					mock: { calls: [FlwEnvelope][] };
+				}
+			).mock.calls.map(([envelope]) => envelope);
+		const results = () =>
+			posted()
+				.filter((envelope) => envelope.type === "storage:result")
+				.map((envelope) => envelope.payload as Record<string, unknown>);
+		expect(
+			posted().find((envelope) => envelope.type === "init")?.payload,
+		).toMatchObject({
+			capabilities: { storage: true },
+		});
+
+		await say("storage:request", {
+			requestId: "storage-1",
+			op: "batch",
+			ops: [
+				{ op: "set", key: "prefs", value: "dark" },
+				{ op: "set", key: "disk/0", value: new Uint8Array([1, 2, 3]).buffer },
+			],
+		});
+		await settle();
+		await say("storage:request", {
+			requestId: "storage-2",
+			op: "get",
+			keys: ["prefs"],
+		});
+		await settle();
+		expect(results()).toEqual([
+			{
+				requestId: "storage-1",
+				ok: true,
+				usage: { bytes: 11, entries: 2, quota: 4 * 1024 ** 3 },
+			},
+			{ requestId: "storage-2", ok: true, values: ["dark"] },
+		]);
+		const scope = {
+			userId: "anonymous",
+			appId: "app-1",
+			packageId: "com.example.sales",
+		};
+		expect((await getWidgetStorageValues(scope, ["disk/0"]))[0]).toBeInstanceOf(
+			ArrayBuffer,
+		);
+		expect(await summarizeWidgetStorage()).toMatchObject([
+			{ ...scope, bytes: 11, entries: 2 },
+		]);
 	});
 });
 

@@ -1352,7 +1352,7 @@ pub fn run() {
             functions::app::push_app_meta,
             functions::app::push_app_media,
             functions::app::remove_app_media,
-            functions::app::transform_media,
+            functions::app::encode_app_media,
             functions::app::get_app_meta,
             functions::app::get_app_board,
             functions::app::get_app_boards,

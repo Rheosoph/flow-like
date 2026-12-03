@@ -20,6 +20,10 @@ pub const DOCUMENTS_TOOL: &str = "documents";
 pub const ONCE_PREFIX: &str = "once:";
 /// Scope prefix of a refusal the owner gave: `deny:<args_hash>`.
 pub const DENY_PREFIX: &str = "deny:";
+/// Scope prefix of the owner's "allow everything else in this run": `run:<turn_id>`, stored under
+/// [`AUTO_APPROVE_TOOL`]. Only the gates of that turn honour it, for what an auto-approval grant
+/// could cover, and web content does not set it aside.
+pub const RUN_PREFIX: &str = "run:";
 /// Hours a one-time token or refusal lives when no resumed run consumes it.
 pub const TOKEN_TTL_HOURS: i64 = 24;
 /// Days a standing grant lasts after its last use before it lapses.
@@ -113,6 +117,10 @@ pub struct ApprovalAnswer {
     /// The items of a batch card answered differently from `decision`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub items: Vec<crate::bot_message::ItemDecision>,
+    /// Also allow every later call of this run that would ask ([`RUN_PREFIX`]). Counts only when
+    /// the answer allows at least one call. A host that does not know the field asks again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rest_of_run: bool,
 }
 
 /// Why a grant key was refused. Answer tokens (`once:…`, `deny:…`) pass: a host stores them for
@@ -161,7 +169,9 @@ fn is_token(scope: &str) -> bool {
 
 /// Tokens are internal rows beside the grants; they are never listed or granted by hand.
 pub fn is_token_scope(scope: &str) -> bool {
-    scope.starts_with(ONCE_PREFIX) || scope.starts_with(DENY_PREFIX)
+    [ONCE_PREFIX, DENY_PREFIX, RUN_PREFIX]
+        .iter()
+        .any(|prefix| scope.starts_with(prefix))
 }
 
 fn canonical(value: &Value, out: &mut String) {
@@ -317,6 +327,36 @@ mod tests {
             assert!(!is_grant_scope(bad), "{bad:?}");
         }
         assert!(is_token_scope("once:x") && is_token_scope("deny:x") && !is_token_scope("app:x"));
+        assert!(is_token_scope("run:turn-1") && !is_grant_scope("run:turn-1"));
+    }
+
+    /// Hosts built before the field read the answer as a plain one-time answer; an answer without
+    /// it serializes as before.
+    #[test]
+    fn the_rest_of_run_flag_is_optional_on_the_wire() {
+        let plain: ApprovalAnswer =
+            serde_json::from_value(serde_json::json!({"approval_id": "ap-1", "decision": "once"}))
+                .unwrap();
+        assert!(!plain.rest_of_run);
+        assert_eq!(
+            serde_json::to_value(&plain).unwrap(),
+            serde_json::json!({"approval_id": "ap-1", "decision": "once"})
+        );
+        let run = ApprovalAnswer {
+            rest_of_run: true,
+            ..plain
+        };
+        let wire = serde_json::to_value(&run).unwrap();
+        assert_eq!(
+            wire,
+            serde_json::json!({"approval_id": "ap-1", "decision": "once", "rest_of_run": true})
+        );
+        assert_eq!(serde_json::from_value::<ApprovalAnswer>(wire).unwrap(), run);
+        let key = ToolGrantKey {
+            tool: AUTO_APPROVE_TOOL.into(),
+            scope: format!("{RUN_PREFIX}turn-1"),
+        };
+        assert!(check_key(&key).is_ok());
     }
 
     #[test]

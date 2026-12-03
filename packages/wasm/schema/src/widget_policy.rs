@@ -1318,13 +1318,16 @@ pub struct WidgetPolicy {
     pub links: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub uploads: bool,
+    /// Data kept in the host's browser storage, per app, package and user.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub storage: bool,
     #[serde(default, skip_serializing_if = "WidgetCsp::is_empty")]
     pub csp: WidgetCsp,
 }
 
 impl WidgetPolicy {
     /// Declared policy of a contract with every purpose flattened. Previews
-    /// never get network sources, media, microphone or uploads.
+    /// never get network sources, media, microphone, uploads or storage.
     pub fn from_contract(contract: &WidgetContract, preview: bool) -> Self {
         let capabilities = contract.capabilities.clone().unwrap_or_default();
         let enabled = |flag: Option<bool>| flag == Some(true);
@@ -1336,6 +1339,7 @@ impl WidgetPolicy {
             downloads: enabled(capabilities.downloads),
             links: enabled(capabilities.links),
             uploads: !preview && enabled(capabilities.uploads),
+            storage: !preview && enabled(capabilities.storage),
             csp: if preview {
                 WidgetCsp::default()
             } else {
@@ -1352,6 +1356,7 @@ impl WidgetPolicy {
             && !self.downloads
             && !self.links
             && !self.uploads
+            && !self.storage
             && self.csp.is_empty()
     }
 
@@ -2669,6 +2674,7 @@ mod tests {
             downloads: Some(true),
             links: Some(true),
             uploads: Some(true),
+            storage: Some(true),
         }
     }
 
@@ -3486,6 +3492,7 @@ mod tests {
                 && live.downloads
                 && live.links
                 && live.uploads
+                && live.storage
         );
         assert_eq!(
             live.csp.connect_src,
@@ -3495,7 +3502,7 @@ mod tests {
 
         let preview = WidgetPolicy::from_contract(&contract, true);
         assert!(preview.workers && preview.wasm && preview.downloads && preview.links);
-        assert!(!preview.media && !preview.microphone && !preview.uploads);
+        assert!(!preview.media && !preview.microphone && !preview.uploads && !preview.storage);
         assert!(preview.csp.is_empty());
 
         let partial = contract_with(
@@ -3516,6 +3523,13 @@ mod tests {
         };
         assert!(!uploads_only.is_empty());
         assert_eq!(uploads_only.canonical_json(), r#"{"uploads":true}"#);
+
+        let storage_only = WidgetPolicy {
+            storage: true,
+            ..WidgetPolicy::default()
+        };
+        assert!(!storage_only.is_empty());
+        assert_eq!(storage_only.canonical_json(), r#"{"storage":true}"#);
     }
 
     #[test]
@@ -3573,12 +3587,13 @@ mod tests {
         moved.csp.img_src = std::mem::take(&mut moved.csp.connect_src);
         assert_ne!(base.digest(), moved.digest());
 
-        let toggles: [fn(&mut WidgetPolicy); 6] = [
+        let toggles: [fn(&mut WidgetPolicy); 7] = [
             |p| p.wasm = true,
             |p| p.media = true,
             |p| p.microphone = true,
             |p| p.downloads = true,
             |p| p.uploads = true,
+            |p| p.storage = true,
             |p| p.workers = false,
         ];
         for toggle in toggles {

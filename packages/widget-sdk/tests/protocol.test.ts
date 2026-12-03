@@ -49,6 +49,8 @@ describe("isFlwEnvelope", () => {
 			"file:upload",
 			"file:result",
 			"file:cancel",
+			"storage:request",
+			"storage:result",
 		];
 		for (const type of types) {
 			expect(isFlwEnvelope({ ...valid, type })).toBe(true);

@@ -345,13 +345,29 @@ describe("botVoiceSource", () => {
 		expect(botVoiceSource(live, "bot-1")?.sub).toBe("me");
 	});
 
-	test("a second tab cannot supply a voice for a person's admitted first tab", () => {
+	test("a person's second device is in the call too, so it can supply the voice", () => {
 		const live = read([
 			[1, member("anna", presence("c", "first"))],
 			[2, voice("anna", "second")],
 			[3, voice("me", "pm")],
 		]);
-		expect(botVoiceSource(live, "bot-1")?.sub).toBe("me");
+		expect(botVoiceSource(live, "bot-1")?.peer).toBe("second");
+	});
+
+	test("a person on two devices is one participant and two peers, and your own device stands for you", () => {
+		const live = read(
+			[
+				[1, member("me", presence("c", "phone", { muted: true }))],
+				[3, member("me", presence("c", "laptop"))],
+				[5, member("anna", presence("c", "pa"))],
+			],
+			3,
+		);
+		expect(live?.participants.map((p) => [p.sub, p.peer, p.muted])).toEqual([
+			["me", "laptop", false],
+			["anna", "pa", false],
+		]);
+		expect(live?.peers.map((p) => p.peer)).toEqual(["phone", "laptop", "pa"]);
 	});
 
 	test("voice capability and speaking updates change the live key", () => {

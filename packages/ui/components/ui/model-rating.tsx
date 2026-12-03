@@ -86,6 +86,7 @@ export function useRatingText() {
 	const noun = useModelTypeNoun();
 	return useCallback(
 		(rating: ModelRating, type: IBitTypes) => {
+			const version = rating.version ?? AA_INTELLIGENCE_VERSION;
 			const tierName = [
 				"",
 				t("ratingTierTop", "Top tier"),
@@ -113,10 +114,10 @@ export function useRatingText() {
 							? t(
 									"estimatedRatingIntelligenceVersion",
 									"Est. AA v{{version}}",
-									{ version: AA_INTELLIGENCE_VERSION },
+									{ version },
 								)
 							: t("ratingIntelligenceVersion", "AA v{{version}}", {
-									version: AA_INTELLIGENCE_VERSION,
+									version,
 								})
 						: t("ratingQuality", "Quality"),
 				heading:
@@ -126,12 +127,12 @@ export function useRatingText() {
 							? t(
 									"estimatedVersionedArtificialAnalysisIntelligenceIndex",
 									"Estimated AA v{{version}} Intelligence Index",
-									{ version: AA_INTELLIGENCE_VERSION },
+									{ version },
 								)
 							: t(
 									"ratingIntelligenceIndexVersion",
 									"AA v{{version}} Intelligence Index",
-									{ version: AA_INTELLIGENCE_VERSION },
+									{ version },
 								),
 				unit:
 					rating.kind === "quality"
@@ -151,7 +152,7 @@ export function useRatingText() {
 					: t(
 							"ratingMeasuredByVersion",
 							"Measured by Artificial Analysis (v{{version}})",
-							{ version: AA_INTELLIGENCE_VERSION },
+							{ version },
 						),
 			};
 		},

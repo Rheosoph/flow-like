@@ -34,6 +34,7 @@ export const WIDGET_CAPABILITY_TONE: Readonly<
 	downloads: "broad",
 	links: "broad",
 	uploads: "known",
+	storage: "known",
 };
 
 /** Capabilities that keep a full row; the rest share "Also asks for". */
@@ -42,6 +43,7 @@ export const WIDGET_FULL_ROW_CAPABILITIES: readonly MicroWidgetCapability[] = [
 	"downloads",
 	"links",
 	"uploads",
+	"storage",
 ];
 
 /** Declared chips shown on a card before "+N more". */

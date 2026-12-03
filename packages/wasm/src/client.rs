@@ -2189,7 +2189,10 @@ mod tests {
         assert_eq!(staged.hash, hash);
         assert_eq!(staged.size, bytes.len() as u64);
         assert_eq!(std::fs::read(&staged.path).unwrap(), bytes);
-        assert_eq!(staged_files(temp.path()), [staged.path.clone()]);
+        assert_eq!(
+            staged_files(temp.path()),
+            std::slice::from_ref(&staged.path)
+        );
 
         let target = temp
             .path()

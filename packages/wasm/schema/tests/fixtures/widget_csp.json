@@ -1097,6 +1097,14 @@
 			"digest": "sha256:ec9c5579f6d6bb3d79429fc0060276aa6fcf98f0de1172830aa1502b3331da95"
 		},
 		{
+			"policy": { "storage": true },
+			"digest": "sha256:c4a53a31b76e18b505685d07469bc9c5292e14a5fbe6950e951ce168b8d99557"
+		},
+		{
+			"policy": { "storage": false },
+			"digest": "sha256:ec9c5579f6d6bb3d79429fc0060276aa6fcf98f0de1172830aa1502b3331da95"
+		},
+		{
 			"policy": {
 				"workers": true,
 				"wasm": true,

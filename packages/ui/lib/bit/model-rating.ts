@@ -13,7 +13,14 @@ export interface IntelligenceEstimate {
 	method?: string;
 }
 
-export const AA_INTELLIGENCE_VERSION = "5.0.1";
+export const AA_INTELLIGENCE_VERSION = "5.0.2";
+
+export function intelligenceIndexVersion(
+	evals?: IntelligenceEvaluations | null,
+): "5.0.1" | "5.0.2" | null {
+	const version = evals?.artificial_analysis_intelligence_index_version;
+	return version === "5.0.1" || version === "5.0.2" ? version : null;
+}
 
 interface IntelligenceEvaluations {
 	artificial_analysis_intelligence_index?: unknown;
@@ -55,9 +62,8 @@ export function currentIntelligenceIndex(
 	evals?: IntelligenceEvaluations | null,
 ): number | null {
 	const index = evals?.artificial_analysis_intelligence_index;
-	return evals?.artificial_analysis_intelligence_index_version ===
-		AA_INTELLIGENCE_VERSION &&
-		evals.benchmark_status === "measured" &&
+	return intelligenceIndexVersion(evals) !== null &&
+		evals?.benchmark_status === "measured" &&
 		isScore(index) &&
 		index <= 100
 		? index
@@ -67,16 +73,14 @@ export function currentIntelligenceIndex(
 export function currentIntelligenceEstimate(
 	evals?: IntelligenceEvaluations | null,
 ): IntelligenceEstimate | null {
-	if (
-		evals?.artificial_analysis_intelligence_index_version !==
-			AA_INTELLIGENCE_VERSION ||
-		evals.benchmark_status !== "estimated"
-	) {
+	const version = intelligenceIndexVersion(evals);
+	if (version === null || evals?.benchmark_status !== "estimated") {
 		return null;
 	}
 	const estimate = intelligenceEstimate(evals.intelligence_estimate);
-	return estimate?.version === AA_INTELLIGENCE_VERSION &&
-		estimate.method === "paired-version-calibration"
+	return estimate?.version === version &&
+		(estimate.method === "paired-version-calibration" ||
+			estimate.method === "model-family-estimate")
 		? estimate
 		: null;
 }
@@ -96,6 +100,7 @@ export interface ModelRating {
 	reasoning?: string;
 	sources: string[];
 	updatedAt?: string;
+	version?: string;
 }
 
 /**
@@ -134,6 +139,7 @@ export function bitRating(bit: IBit): ModelRating | null {
 		if (measured !== null) {
 			return {
 				kind: "intelligence",
+				version: intelligenceIndexVersion(evaluations) ?? undefined,
 				score: measured,
 				estimated: false,
 				tier: ratingTier("intelligence", measured),
@@ -144,6 +150,7 @@ export function bitRating(bit: IBit): ModelRating | null {
 		if (!estimate) return null;
 		return {
 			kind: "intelligence",
+			version: estimate.version,
 			score: estimate.score,
 			estimated: true,
 			tier: ratingTier("intelligence", estimate.score),

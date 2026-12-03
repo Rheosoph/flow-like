@@ -26,10 +26,12 @@ export interface ApprovalAnswerState {
 	elsewhere: boolean;
 	failed: boolean;
 	pending: boolean;
+	/** `restOfRun` also allows every later call of the run that would ask. */
 	send: (
 		decision: ApprovalDecision,
 		items?: readonly IBotApprovalItemDecision[],
 		onSent?: () => void,
+		restOfRun?: boolean,
 	) => void;
 	sendAsync: (decision: ApprovalDecision) => Promise<void>;
 }
@@ -86,13 +88,18 @@ export function useApprovalAnswer(
 			code !== TURN_NOT_WAITING &&
 			code !== APPROVAL_EXPIRED,
 		pending: isPending,
-		send: (decision, items, onSent) =>
-			mutate(request(decision, items), {
-				onSuccess: () => {
-					setSent({ decision, items: items ?? [] });
-					onSent?.();
+		send: (decision, items, onSent, restOfRun) =>
+			mutate(
+				restOfRun
+					? { ...request(decision, items), restOfRun }
+					: request(decision, items),
+				{
+					onSuccess: () => {
+						setSent({ decision, items: items ?? [] });
+						onSent?.();
+					},
 				},
-			}),
+			),
 		sendAsync: async (decision) => {
 			await mutateAsync(request(decision));
 			setSent({ decision, items: [] });

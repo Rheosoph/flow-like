@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use tauri::{AppHandle, Manager, Runtime};
+use tauri::{AppHandle, Manager, Runtime, Webview};
 
 use crate::sql::{SqlQuery, SqlResult, SqlStore};
 use crate::store::{BlobEntry, BlobRef, BlobRefEntry, BlobStore};
@@ -104,9 +104,13 @@ pub async fn blob_dec_refs<R: Runtime>(
 }
 
 #[tauri::command]
-pub async fn sql_open<R: Runtime>(app: AppHandle<R>, name: String) -> Result<u64, String> {
+pub async fn sql_open<R: Runtime>(
+    app: AppHandle<R>,
+    webview: Webview<R>,
+    name: String,
+) -> Result<u64, String> {
     let store = get_sql_store(&app)?;
-    let result = store.open(&name).await;
+    let result = store.open(webview.label(), &name).await;
     if let Err(e) = &result {
         tracing::warn!("[idb-sql] open {name:?} failed: {e}");
     }

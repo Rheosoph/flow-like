@@ -15,6 +15,8 @@ include!("application.rs");
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 fn main() {
+    #[cfg(unix)]
+    raise_open_file_limit();
     #[cfg(target_os = "linux")]
     remove_webkit_adaptive_streaming_overrides();
     let args: Vec<_> = std::env::args_os().skip(1).collect();
@@ -33,6 +35,32 @@ fn main() {
         }
     }
     run()
+}
+
+/// Apps started from Finder inherit launchd's soft limit of 256 open files
+/// (Linux desktops: 1024). Lance datasets, the IndexedDB SQLite files,
+/// sockets and logs share that budget, and running out surfaces as
+/// `Too many open files (os error 24)` from whichever open comes next.
+/// 10240 is macOS's `OPEN_MAX`, the highest soft limit `setrlimit` accepts there.
+#[cfg(unix)]
+fn raise_open_file_limit() {
+    use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+    const TARGET: u64 = 10_240;
+    let limit = getrlimit(Resource::Nofile);
+    let target = limit.maximum.map_or(TARGET, |max| max.min(TARGET));
+    if limit.current.is_none_or(|current| current >= target) {
+        return;
+    }
+    let raised = Rlimit {
+        current: Some(target),
+        maximum: limit.maximum,
+    };
+    if let Err(e) = setrlimit(Resource::Nofile, raised) {
+        eprintln!(
+            "Could not raise the open file limit from {:?} to {target}: {e}",
+            limit.current
+        );
+    }
 }
 
 /// WebKitGTK's GStreamer HLS and DASH demuxers fetch playlists and segments

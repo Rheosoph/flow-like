@@ -15,18 +15,23 @@ use rig::{
         CompletionError, CompletionModel, CompletionRequest, CompletionResponse, GetTokenUsage,
         Message, Usage,
     },
-    message::{AssistantContent, ToolChoice, ToolResultContent, UserContent},
+    message::{AssistantContent, Image, ToolChoice, ToolResultContent, UserContent},
     streaming::{RawStreamingChoice, RawStreamingToolCall, StreamingCompletionResponse},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use super::user_media::{self, Source};
 use super::{ModelConstructor, ModelLogic};
 use crate::provider::ModelProvider;
 
 const MAX_OUTPUT_BYTES: usize = 8 * 1024 * 1024;
 const MAX_ERROR_BYTES: usize = 64 * 1024;
 const MAX_PROMPT_BYTES: usize = 8 * 1024 * 1024;
+/// Base64 of the inline images of one call, beside the request: the API request the CLI sends
+/// stays within 32 MB.
+const MAX_IMAGE_BYTES: usize = 20 * 1024 * 1024;
+const IMAGE_TYPES: &[&str] = &["image/jpeg", "image/png", "image/gif", "image/webp"];
 const MAX_TOOL_CALLS: usize = 32;
 /// A clean call is one round. A direct call of a host function, a rejected envelope or a reply
 /// outside the envelope each cost one, and the CLI fails the call when the rounds run out.
@@ -38,6 +43,8 @@ const OUT_OF_ROUNDS: &str = "it ended without an accepted StructuredOutput call"
 /// The closing sentences keep the model from calling the request's functions as CLI tools. A
 /// request whose own instructions demand tool calls provokes that, and the CLI rejects each one.
 const SYSTEM_PROMPT: &str = "You produce one assistant turn for the Flow-Like host. The JSON request on stdin is the complete conversation, including system instructions, prior assistant tool calls, and tool results. Respect those message roles. Answer the latest user turn using that history and the supplied documents. Return the required envelope: text is assistant response text; tool_calls contains only requested host function calls, with a fresh unique id, an exact registered name, and arguments holding a JSON object matching that tool's parameter schema. The host executes these calls and will supply their results in a later request. Never execute tools yourself or invent their results. Follow tool_choice: none forbids calls, required requires at least one, and specific restricts calls to the named functions and requires at least one. When output_schema is set and no tool call is needed, text must encode JSON conforming to it. Sampling parameters in the request are metadata, not instructions. Return only the next assistant turn. The functions listed under tools in the request belong to the host and are not tools of this session: the only tool you can call is StructuredOutput. Never call a function from the request directly. Put every call you want, including several at once, into tool_calls of a single StructuredOutput call; the tool calls in chat_history were requested the same way. When the request lists no tools, tool_calls must be empty. Text outside the StructuredOutput call is discarded.";
+/// Appended to the system prompt of a call that carries images.
+const IMAGES_PROMPT: &str = "Each image of the conversation appears in the JSON request as a note such as [Image 1, attached after the request]; the images follow the request in that order, each after its label. Read them as part of the message that names them.";
 
 pub struct ClaudeCodeModel {
     client: ClaudeCodeClient,
@@ -223,14 +230,11 @@ impl ClaudeCodeCompletion {
             let default_model = self.model.clone();
             // JSON Schema's cold meta-validator needs stack space that a nested async poll
             // cannot reliably leave available. Keep both validation phases off that stack.
-            let (request, model, prompt) = tokio::task::spawn_blocking(move || {
+            let (request, model, input) = tokio::task::spawn_blocking(move || {
                 validate_request(&request)?;
                 let model = request.model.clone().unwrap_or(default_model);
-                let prompt = serde_json::to_vec(&request)?;
-                if prompt.len() > MAX_PROMPT_BYTES {
-                    bail!("Claude Code request exceeds the 8 MiB input limit");
-                }
-                Ok::<_, anyhow::Error>((std::sync::Arc::new(request), model, prompt))
+                let input = CliInput::of(&request)?;
+                Ok::<_, anyhow::Error>((std::sync::Arc::new(request), model, input))
             })
             .await
             .context("Claude Code request validation worker failed")??;
@@ -238,14 +242,17 @@ impl ClaudeCodeCompletion {
             let mut spent: Option<Usage> = None;
             let mut attempt = 1;
             loop {
-                let args = completion_args(&model, &request, correction.as_deref())?;
-                let output = run_process(
+                let args = completion_args(&model, &request, correction.as_deref(), input.images)?;
+                let mut output = run_process(
                     &self.client.executable,
                     &args,
-                    Some(prompt.clone()),
+                    Some(input.stdin.clone()),
                     self.client.timeout,
                 )
                 .await?;
+                if input.images > 0 {
+                    output.stdout = result_line(output.stdout);
+                }
                 let (attempt_request, attempt_model) = (request.clone(), model.clone());
                 let outcome = tokio::task::spawn_blocking(move || {
                     read_attempt(&output, &attempt_request, &attempt_model)
@@ -340,25 +347,37 @@ fn read_attempt(
     }
 }
 
+/// The CLI's arguments. A call with `images` takes and answers stream-json, the only input that
+/// carries image blocks.
 fn completion_args(
     model: &str,
     request: &CompletionRequest,
     correction: Option<&str>,
+    images: usize,
 ) -> Result<Vec<String>> {
-    let system_prompt = match correction {
-        Some(correction) => format!(
-            "{SYSTEM_PROMPT} The host rejected your previous attempt at this turn because {correction}. Correct that in this attempt."
-        ),
-        None => SYSTEM_PROMPT.to_owned(),
+    let mut system_prompt = SYSTEM_PROMPT.to_owned();
+    if images > 0 {
+        system_prompt.push(' ');
+        system_prompt.push_str(IMAGES_PROMPT);
+    }
+    if let Some(correction) = correction {
+        system_prompt.push_str(&format!(
+            " The host rejected your previous attempt at this turn because {correction}. Correct that in this attempt."
+        ));
+    }
+    let (output_format, input_format) = if images > 0 {
+        ("stream-json", "stream-json")
+    } else {
+        ("json", "text")
     };
     // --bare skips OAuth/keychain login. Disable ambient settings and execution
     // capabilities individually so the CLI can retain its subscription login.
     let mut args = [
         "--print",
         "--output-format",
-        "json",
+        output_format,
         "--input-format",
-        "text",
+        input_format,
         "--tools",
         "",
         "--disallowedTools",
@@ -386,10 +405,132 @@ fn completion_args(
         "--json-schema".to_owned(),
         serde_json::to_string(&envelope_schema(request))?,
     ]);
+    if images > 0 {
+        args.push("--verbose".to_owned());
+    }
     if !model.trim().is_empty() && model != "default" {
         args.extend(["--model".to_owned(), model.to_owned()]);
     }
     Ok(args)
+}
+
+/// What the CLI reads on stdin: the request as JSON text, or, when it carries images, one
+/// stream-json user message with that text followed by the images, which the text names.
+struct CliInput {
+    stdin: Vec<u8>,
+    images: usize,
+}
+
+impl CliInput {
+    fn of(request: &CompletionRequest) -> Result<Self> {
+        let mut text_only = request.clone();
+        let images = lift_images(&mut text_only)?;
+        let prompt = serde_json::to_string(&text_only)?;
+        if prompt.len() > MAX_PROMPT_BYTES {
+            bail!("Claude Code request exceeds the 8 MiB input limit");
+        }
+        if images.is_empty() {
+            return Ok(Self {
+                stdin: prompt.into_bytes(),
+                images: 0,
+            });
+        }
+        let count = images.len();
+        let mut content = vec![json!({"type": "text", "text": prompt})];
+        for (index, image) in images.into_iter().enumerate() {
+            content.push(json!({"type": "text", "text": format!("Image {}:", index + 1)}));
+            content.push(image);
+        }
+        let message = json!({"type": "user", "message": {"role": "user", "content": content}});
+        let mut stdin = serde_json::to_vec(&message)?;
+        stdin.push(b'\n');
+        Ok(Self {
+            stdin,
+            images: count,
+        })
+    }
+}
+
+/// Puts a numbered note in place of each image of the user messages and tool results of
+/// `request`, and returns the images in that order as the CLI's image blocks.
+fn lift_images(request: &mut CompletionRequest) -> Result<Vec<Value>> {
+    let mut images = Vec::new();
+    let mut inline_bytes = 0;
+    for message in request.chat_history.iter_mut() {
+        let Message::User { content } = message else {
+            continue;
+        };
+        for part in content.iter_mut() {
+            match part {
+                UserContent::Image(image) => {
+                    images.push(image_block(image, &mut inline_bytes)?);
+                    *part = UserContent::text(image_note(images.len()));
+                }
+                UserContent::ToolResult(result) => {
+                    for item in result.content.iter_mut() {
+                        if let ToolResultContent::Image(image) = item {
+                            images.push(image_block(image, &mut inline_bytes)?);
+                            *item = ToolResultContent::text(image_note(images.len()));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    if inline_bytes > MAX_IMAGE_BYTES {
+        bail!(
+            "Claude Code request carries {} MiB of inline images, more than the {} MiB one call sends",
+            inline_bytes.div_ceil(1024 * 1024),
+            MAX_IMAGE_BYTES / (1024 * 1024)
+        );
+    }
+    Ok(images)
+}
+
+fn image_note(number: usize) -> String {
+    format!("[Image {number}, attached after the request]")
+}
+
+/// The image block the CLI forwards: a public https link the API fetches, or base64 of a type the
+/// API reads. `inline_bytes` adds up the base64 of the call.
+fn image_block(image: &Image, inline_bytes: &mut usize) -> Result<Value> {
+    let mut image = image.clone();
+    user_media::type_image_bytes(&mut image);
+    let source = Source::of(&image.data);
+    let mime = user_media::image_mime(&image, &source);
+    if let Some(mime) = mime.filter(|mime| !IMAGE_TYPES.contains(mime)) {
+        bail!("Claude Code reads JPEG, PNG, GIF and WebP images, not {mime}");
+    }
+    let source = match source {
+        Source::Link(url) => json!({"type": "url", "url": url}),
+        Source::Inline { base64, .. } => {
+            let mime = mime.ok_or_else(|| {
+                anyhow!("Claude Code cannot tell the type of an inline image; JPEG, PNG, GIF and WebP are read")
+            })?;
+            *inline_bytes += base64.len();
+            json!({"type": "base64", "media_type": mime, "data": base64})
+        }
+        Source::LocalLink(_) => bail!(
+            "Claude Code reads images inline or by public https link; an image at a local or private link reached it without being downloaded"
+        ),
+        _ => bail!("Claude Code reads images inline or by public https link"),
+    };
+    Ok(json!({"type": "image", "source": source}))
+}
+
+/// The result event of a stream-json run, the last line that is one; the output as it is when
+/// the run ended without one.
+fn result_line(stdout: Vec<u8>) -> Vec<u8> {
+    let result = stdout
+        .split(|byte| *byte == b'\n')
+        .rev()
+        .find(|line| {
+            serde_json::from_slice::<Value>(line)
+                .is_ok_and(|event| event.get("type").and_then(Value::as_str) == Some("result"))
+        })
+        .map(<[u8]>::to_vec);
+    result.unwrap_or(stdout)
 }
 
 fn envelope_schema(request: &CompletionRequest) -> Value {
@@ -449,13 +590,11 @@ fn validate_request(request: &CompletionRequest) -> Result<()> {
     }
     for message in request.chat_history.iter() {
         let media = match message {
-            Message::User { content } => content.iter().any(|content| match content {
-                UserContent::Text(_) => false,
-                UserContent::ToolResult(result) => result
-                    .content
-                    .iter()
-                    .any(|content| matches!(content, ToolResultContent::Image(_))),
-                _ => true,
+            Message::User { content } => content.iter().any(|content| {
+                !matches!(
+                    content,
+                    UserContent::Text(_) | UserContent::Image(_) | UserContent::ToolResult(_)
+                )
             }),
             Message::Assistant { content, .. } => content
                 .iter()
@@ -464,7 +603,7 @@ fn validate_request(request: &CompletionRequest) -> Result<()> {
         };
         if media {
             bail!(
-                "Claude Code model completions support text and text tool results; image, audio, video and document attachments are unsupported"
+                "Claude Code model completions support text, images and tool results; audio, video, document attachments and images in assistant turns are unsupported"
             );
         }
     }
@@ -1206,7 +1345,7 @@ mod tests {
 
     #[test]
     fn cli_does_not_receive_execution_tools_or_session_resume_flags() {
-        let args = completion_args("sonnet", &request(), None).unwrap();
+        let args = completion_args("sonnet", &request(), None, 0).unwrap();
         let value = |flag: &str| {
             args.windows(2)
                 .find(|pair| pair[0] == flag)
@@ -1664,6 +1803,144 @@ case "$run" in
         .unwrap();
         assert_eq!(input, expected);
         assert_eq!(stream.response.unwrap().usage.unwrap().total_tokens, 20);
+    }
+
+    const PIXEL_PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn images_follow_the_request_that_names_them_and_the_last_result_event_answers() {
+        use rig::message::ImageMediaType;
+        let result =
+            String::from_utf8(tool_result("weather", "call_2", json!({"city":"Berlin"}))).unwrap();
+        let events = format!(
+            "{{\"type\":\"system\",\"subtype\":\"init\"}}\n{{\"type\":\"assistant\",\"message\":{{\"content\":[]}}}}\n{result}\n"
+        );
+        let (_dir, client) = fake_cli(&format!(
+            "printf '%s\\n' \"$@\" > \"$0.args\"\ncat > \"$0.stdin\"\nprintf '%s' '{events}'"
+        ));
+        let model = client.completion_model("sonnet");
+        let link = "https://example.com/street.jpg?X-Amz-Signature=abc";
+        let prompt = Message::User {
+            content: OneOrMany::many(vec![
+                UserContent::text("And these photos?"),
+                UserContent::image_base64(PIXEL_PNG, None, None),
+                UserContent::image_url(link, None, None),
+            ])
+            .unwrap(),
+        };
+        let screenshot = UserContent::tool_result(
+            "call_1",
+            OneOrMany::many(vec![
+                ToolResultContent::text("Sunny"),
+                ToolResultContent::image_base64(PIXEL_PNG, Some(ImageMediaType::PNG), None),
+            ])
+            .unwrap(),
+        );
+        let request = model
+            .completion_request(prompt)
+            .messages(vec![
+                Message::Assistant {
+                    id: None,
+                    content: OneOrMany::one(AssistantContent::tool_call(
+                        "call_1",
+                        "weather",
+                        json!({"city":"Berlin"}),
+                    )),
+                },
+                Message::User {
+                    content: OneOrMany::one(screenshot),
+                },
+            ])
+            .tools(request().tools)
+            .build();
+
+        let response = model.completion(request).await.unwrap();
+        assert!(
+            response
+                .choice
+                .iter()
+                .any(|content| matches!(content, AssistantContent::ToolCall(_)))
+        );
+
+        let args =
+            std::fs::read_to_string(format!("{}.args", client.executable.display())).unwrap();
+        let args: Vec<&str> = args.lines().collect();
+        let value = |flag: &str| {
+            args.windows(2)
+                .find(|pair| pair[0] == flag)
+                .map(|pair| pair[1])
+        };
+        assert_eq!(value("--input-format"), Some("stream-json"));
+        assert_eq!(value("--output-format"), Some("stream-json"));
+        assert!(args.contains(&"--verbose"));
+        assert!(value("--system-prompt").unwrap().contains(IMAGES_PROMPT));
+
+        let stdin =
+            std::fs::read_to_string(format!("{}.stdin", client.executable.display())).unwrap();
+        assert_eq!(stdin.lines().count(), 1);
+        let message: Value = serde_json::from_str(&stdin).unwrap();
+        assert_eq!(message["type"], "user");
+        let content = message["message"]["content"].as_array().unwrap();
+        let conversation = content[0]["text"].as_str().unwrap();
+        for number in 1..=3 {
+            assert!(conversation.contains(&image_note(number)), "{conversation}");
+        }
+        assert!(!conversation.contains(PIXEL_PNG) && !conversation.contains("street.jpg"));
+        let base64 = |media_type: &str| json!({"type":"image","source":{"type":"base64","media_type":media_type,"data":PIXEL_PNG}});
+        assert_eq!(
+            content[1..],
+            [
+                json!({"type":"text","text":"Image 1:"}),
+                base64("image/png"),
+                json!({"type":"text","text":"Image 2:"}),
+                base64("image/png"),
+                json!({"type":"text","text":"Image 3:"}),
+                json!({"type":"image","source":{"type":"url","url":link}}),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_text_call_stays_the_request_json_and_unreadable_images_never_reach_the_cli() {
+        use rig::message::{AudioMediaType, ImageMediaType};
+        let text = CliInput::of(&request()).unwrap();
+        assert_eq!(text.images, 0);
+        assert_eq!(text.stdin, serde_json::to_vec(&request()).unwrap());
+
+        let refusal = |part: UserContent| {
+            let mut call = request();
+            call.chat_history = OneOrMany::one(Message::User {
+                content: OneOrMany::many(vec![UserContent::text("look"), part]).unwrap(),
+            });
+            validate_request(&call)
+                .and_then(|()| CliInput::of(&call).map(|_| ()))
+                .expect_err("the image is refused")
+                .to_string()
+        };
+        assert!(
+            refusal(UserContent::image_base64(
+                PIXEL_PNG,
+                Some(ImageMediaType::HEIC),
+                None
+            ))
+            .contains("not image/heic")
+        );
+        assert!(
+            refusal(UserContent::image_url(
+                "http://127.0.0.1:9/photo.png",
+                None,
+                None
+            ))
+            .contains("local or private link")
+        );
+        assert!(
+            refusal(UserContent::image_base64("AAAA", None, None)).contains("cannot tell the type")
+        );
+        assert!(
+            refusal(UserContent::audio("AAAA", Some(AudioMediaType::MP3)))
+                .contains("audio, video, document attachments")
+        );
     }
 
     #[cfg(unix)]

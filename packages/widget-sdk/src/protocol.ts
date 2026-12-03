@@ -9,6 +9,7 @@ import type {
 	RequestIdPayload,
 } from "./microphone";
 import type { ResourceRequestPayload, ResourceResultPayload } from "./resource";
+import type { StorageRequestPayload, StorageResultPayload } from "./storage";
 import type { FileResultPayload, FileUploadPayload } from "./upload";
 
 export const FLW_PROTOCOL = "flw/1";
@@ -29,6 +30,8 @@ export interface InitCapabilities {
 	resources?: boolean;
 	/** Links open in a new tab (the `links` capability was granted); else a click on an external link does nothing. */
 	links?: boolean;
+	/** `bridge.storage` works (the `storage` capability was granted in an app). */
+	storage?: boolean;
 }
 
 export interface InitPayload {
@@ -91,6 +94,8 @@ export interface FlwPayloadMap {
 	"resource:request": ResourceRequestPayload;
 	"resource:result": ResourceResultPayload;
 	"resource:cancel": RequestIdPayload;
+	"storage:request": StorageRequestPayload;
+	"storage:result": StorageResultPayload;
 	"capabilities:update": InitCapabilities;
 	init: InitPayload;
 	"props:update": PropsUpdatePayload;
@@ -110,6 +115,7 @@ export type HostToWidgetMessageType =
 	| "microphone:result"
 	| "file:result"
 	| "resource:result"
+	| "storage:result"
 	| "capabilities:update"
 	| "init"
 	| "props:update"
@@ -127,6 +133,7 @@ export type WidgetToHostMessageType =
 	| "file:cancel"
 	| "resource:request"
 	| "resource:cancel"
+	| "storage:request"
 	| "hello"
 	| "ready"
 	| "event"
@@ -160,6 +167,8 @@ const FLW_MESSAGE_TYPES: ReadonlySet<string> = new Set([
 	"resource:request",
 	"resource:result",
 	"resource:cancel",
+	"storage:request",
+	"storage:result",
 	"capabilities:update",
 	"init",
 	"props:update",

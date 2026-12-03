@@ -14,7 +14,10 @@ import {
 import { toast } from "sonner";
 import { useBotCallSpeech } from "../../hooks/use-bot-call-speech";
 import { useConversationActivity } from "../../hooks/use-conversation-activity";
-import { useConversationCall } from "../../hooks/use-conversation-call";
+import {
+	type ConversationCallState,
+	useConversationCall,
+} from "../../hooks/use-conversation-call";
 import {
 	type ConversationRoom,
 	useConversationRoom,
@@ -28,7 +31,6 @@ import type { IConversation } from "../../state/backend-state/inbox-state";
 import { botConversation } from "../../state/global-chat/bot-history";
 import { Button } from "../ui/button";
 import { CallSpeechSetup } from "./call-speech-setup";
-import { ConversationActivityLine } from "./conversation-activity-line";
 import {
 	CallButton,
 	ConversationCallBar,
@@ -208,33 +210,39 @@ export function BotDirectCall({
 	return children({
 		button,
 		bar: barShown ? (
-			<>
+			call.joined && bot ? (
+				<JoinedBotCall
+					call={{ ...call, join, leave }}
+					botId={bot.id}
+					conversation={conversation}
+					me={me}
+					newestEntryKey={pages?.[0]?.tail ?? entries[0]?.cursor}
+					room={room}
+					directory={directory}
+				/>
+			) : (
 				<ConversationCallBar
 					call={{ ...call, join, leave }}
 					directory={directory}
 					me={me}
 				/>
-				{call.joined && (
-					<BotCallActivity
-						conversation={conversation}
-						me={me}
-						newestEntryKey={pages?.[0]?.tail ?? entries[0]?.cursor}
-						room={room}
-						directory={directory}
-					/>
-				)}
-			</>
+			)
 		) : null,
 	});
 }
 
-function BotCallActivity({
+/** The stage of a call with one bot, which also follows what that bot is working on. */
+function JoinedBotCall({
+	call,
+	botId,
 	conversation,
 	me,
 	newestEntryKey,
 	room,
 	directory,
 }: {
+	call: ConversationCallState;
+	botId: string;
 	conversation: IConversation;
 	me: string | null;
 	newestEntryKey: string | undefined;
@@ -247,5 +255,13 @@ function BotCallActivity({
 		newestEntryKey,
 		room,
 	);
-	return <ConversationActivityLine {...activity} directory={directory} />;
+	return (
+		<ConversationCallBar
+			call={call}
+			directory={directory}
+			me={me}
+			bot={botId}
+			activity={activity.bots}
+		/>
+	);
 }

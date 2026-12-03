@@ -189,6 +189,7 @@ fn parking_posts_one_card_and_answering_releases_the_turn_without_waking_the_bot
         approval_id: "ap-other".into(),
         decision: ApprovalDecision::Once,
         items: Vec::new(),
+        rest_of_run: false,
     };
     assert_eq!(
         fixture
@@ -201,6 +202,7 @@ fn parking_posts_one_card_and_answering_releases_the_turn_without_waking_the_bot
         approval_id: card.id.clone(),
         decision: ApprovalDecision::Once,
         items: Vec::new(),
+        rest_of_run: false,
     };
     let released = fixture
         .store
@@ -278,6 +280,7 @@ fn clearing_a_conversation_hides_its_approval_cards_and_rejects_stale_answers() 
         approval_id: card.id,
         decision: ApprovalDecision::Once,
         items: Vec::new(),
+        rest_of_run: false,
     };
     assert!(
         f.store

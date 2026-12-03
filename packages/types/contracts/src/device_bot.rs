@@ -8,7 +8,7 @@
 
 use crate::{
     bot::{BotCapability, BotExecutionMode, BotModelPolicy, BotSystemKind},
-    bot_connector::ConnectorRule,
+    bot_connector::{ConnectorKind, ConnectorRule},
     bot_message::ApprovalRequest,
     bot_skill::SkillIndexEntry,
     bot_turn::{BotTurn, TurnAudience},
@@ -46,7 +46,45 @@ pub struct DeviceHostRequest {
     /// Bots whose runtime is ready. Omitted by older hosts, which report every compatible bot.
     #[serde(default)]
     pub ready_bot_ids: Option<Vec<String>>,
+    /// Ids of the capabilities this host can run, so the hub never answers with one it cannot
+    /// read. A host that sends them also skips what it cannot read in an answer; hosts up to
+    /// agent 0.1.17 omit them, know [`UNDECLARED_HOST_CAPABILITIES`] and fail a whole answer
+    /// on any value they do not know.
+    #[serde(default)]
+    pub capabilities: Option<Vec<String>>,
 }
+
+/// Everything agent 0.1.17 can read, the last agent that does not declare its capabilities.
+/// Frozen: a capability added later is never sent to a host that did not name it.
+pub const UNDECLARED_HOST_CAPABILITIES: [BotCapability; 27] = [
+    BotCapability::Internet,
+    BotCapability::WebRequests,
+    BotCapability::ProfileApps,
+    BotCapability::SelectedApps,
+    BotCapability::CodeExecution,
+    BotCapability::ComputerUse,
+    BotCapability::BrowserUse,
+    BotCapability::Email,
+    BotCapability::PushNotifications,
+    BotCapability::Scheduling,
+    BotCapability::Storage,
+    BotCapability::DataStudio,
+    BotCapability::Memory,
+    BotCapability::Documents,
+    BotCapability::Barcodes,
+    BotCapability::DataConnections,
+    BotCapability::Knowledge,
+    BotCapability::Connectors,
+    BotCapability::Channels,
+    BotCapability::Skills,
+    BotCapability::ImageGeneration,
+    BotCapability::Delegation,
+    BotCapability::CommandLine,
+    BotCapability::Encryption,
+    BotCapability::Webhook,
+    BotCapability::UserContext,
+    BotCapability::Flowpilot,
+];
 
 impl DeviceHostRequest {
     pub fn supports(&self, mode: BotExecutionMode) -> bool {
@@ -55,6 +93,31 @@ impl DeviceHostRequest {
         } else {
             self.execution_modes.contains(&mode)
         }
+    }
+
+    pub fn runs(&self, capability: BotCapability) -> bool {
+        match &self.capabilities {
+            Some(known) => known.iter().any(|id| id == capability.as_str()),
+            None => UNDECLARED_HOST_CAPABILITIES.contains(&capability),
+        }
+    }
+
+    /// Whether the host can be sent a connector of `kind`. A host that declares its capabilities
+    /// skips the rules it cannot read; an older one fails the whole grant on a kind it does not
+    /// know. A new kind does not compile here until it is decided for those older hosts.
+    fn reads(&self, kind: Option<ConnectorKind>) -> bool {
+        match kind {
+            None | Some(ConnectorKind::Oauth | ConnectorKind::Mcp) => true,
+            Some(ConnectorKind::Caldav) => self.capabilities.is_some(),
+        }
+    }
+
+    /// What this build of the agent declares in its poll and claim requests.
+    pub fn known_capabilities() -> Vec<&'static str> {
+        BotCapability::ALL
+            .iter()
+            .map(|capability| capability.as_str())
+            .collect()
     }
 }
 
@@ -81,6 +144,35 @@ where
         .collect())
 }
 
+/// Reads a list entry by entry and leaves out the entries this build cannot read. The hub is
+/// newer than the agents it answers: an entry with a field or value from the future costs that
+/// entry, never the rest of the answer.
+fn readable<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    Ok(Option::<Vec<Value>>::deserialize(deserializer)?
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|entry| serde_json::from_value(entry).ok())
+        .collect())
+}
+
+fn idle_poll_ms() -> u64 {
+    IDLE_POLL_MS
+}
+
+/// A poll rhythm this build cannot read is the idle one.
+fn poll_ms<'de, D>(deserializer: D) -> Result<u64, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Value::deserialize(deserializer)?
+        .as_u64()
+        .unwrap_or(IDLE_POLL_MS))
+}
+
 /// A bot bound to the polling device.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeviceBotInfo {
@@ -95,16 +187,48 @@ pub struct DeviceBotInfo {
     pub updated_at: String,
 }
 
+impl DeviceBotInfo {
+    /// The bot as `host` can read it.
+    pub fn for_host(mut self, host: &DeviceHostRequest) -> Self {
+        self.capabilities
+            .retain(|capability| host.runs(*capability));
+        self
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DevicePollResponse {
     /// All live bots bound to this device; only compatible, ready bots are reported online.
-    #[serde(default)]
+    /// A bot this build cannot read is left out, so the device does not host it.
+    #[serde(default, deserialize_with = "readable")]
     pub bots: Vec<DeviceBotInfo>,
     /// Queued turns of those bots, oldest first (one per bot and conversation, `batched` set).
-    #[serde(default)]
+    /// A turn this build cannot read is left out and stays queued.
+    #[serde(default, deserialize_with = "readable")]
     pub turns: Vec<BotTurn>,
     /// Milliseconds until the next poll: short while turns wait, at most [`MAX_POLL_MS`].
+    #[serde(default = "idle_poll_ms", deserialize_with = "poll_ms")]
     pub next_poll_ms: u64,
+}
+
+impl DevicePollResponse {
+    /// The ids of the bots and turns in the hub's `answer` that reading it left out, for the
+    /// host's log.
+    pub fn unread(&self, answer: &Value) -> Vec<String> {
+        let listed = |field: &str| {
+            answer
+                .get(field)
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .map(|entry| entry.get("id").and_then(Value::as_str).unwrap_or("?"))
+        };
+        listed("bots")
+            .filter(|id| !self.bots.iter().any(|bot| bot.id == *id))
+            .chain(listed("turns").filter(|id| !self.turns.iter().any(|turn| turn.id == *id)))
+            .map(|id| id.chars().take(64).collect())
+            .collect()
+    }
 }
 
 /// `POST /devices/{id}/bots/turns/{turn}/claim`.
@@ -171,12 +295,25 @@ pub struct DeviceBotSpec {
     pub vision_model: Option<String>,
     #[serde(default)]
     pub subtask_model: Option<String>,
-    #[serde(default)]
+    /// A skill this build cannot read is left out.
+    #[serde(default, deserialize_with = "readable")]
     pub skills: Vec<SkillIndexEntry>,
-    #[serde(default)]
+    /// A connector this build cannot read is left out; the run refuses calls to it.
+    #[serde(default, deserialize_with = "readable")]
     pub connectors: Vec<ConnectorRule>,
     #[serde(default)]
     pub model_policy: BotModelPolicy,
+}
+
+impl DeviceBotSpec {
+    /// The spec as `host` can read it: without the capabilities it cannot run and the
+    /// connectors it would fail on.
+    pub fn for_host(mut self, host: &DeviceHostRequest) -> Self {
+        self.capabilities
+            .retain(|capability| host.runs(*capability));
+        self.connectors.retain(|rule| host.reads(rule.kind));
+        self
+    }
 }
 
 /// Who woke the turn. `addressed` and `reactions` come from reading the conversation.
@@ -438,6 +575,157 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(spec.capabilities, vec![BotCapability::Scheduling]);
+    }
+
+    #[test]
+    fn a_host_is_sent_only_the_capabilities_it_can_read() {
+        let host = |body: Value| serde_json::from_value::<DeviceHostRequest>(body).unwrap();
+        let undeclared = host(serde_json::json!({"host_id": "agent-0.1.17"}));
+        let partial = host(serde_json::json!({
+            "host_id": "agent", "capabilities": ["memory", "capability_from_the_future"]
+        }));
+        let current = host(serde_json::json!({
+            "host_id": "agent", "capabilities": DeviceHostRequest::known_capabilities()
+        }));
+        assert!(BotCapability::ALL.iter().all(|all| current.runs(*all)));
+
+        let info = DeviceBotInfo {
+            id: "bot_1".into(),
+            execution_mode: BotExecutionMode::Native,
+            name: None,
+            capabilities: vec![
+                BotCapability::Memory,
+                BotCapability::Calendar,
+                BotCapability::Location,
+                BotCapability::Email,
+            ],
+            updated_at: "2026-12-03T09:00:00Z".into(),
+        };
+        assert_eq!(
+            info.clone().for_host(&undeclared).capabilities,
+            vec![BotCapability::Memory, BotCapability::Email]
+        );
+        assert_eq!(
+            info.clone().for_host(&partial).capabilities,
+            vec![BotCapability::Memory]
+        );
+        assert_eq!(info.clone().for_host(&current), info);
+
+        let mut spec: DeviceBotSpec = serde_json::from_value(serde_json::json!({
+            "bot_id": "bot_1",
+            "name": "Communi",
+            "capabilities": ["calendar", "connectors", "scheduling"]
+        }))
+        .unwrap();
+        let rule = |id: &str, kind| ConnectorRule {
+            id: id.into(),
+            kind: Some(kind),
+            ..ConnectorRule::default()
+        };
+        spec.connectors = vec![
+            rule("icloud", ConnectorKind::Caldav),
+            rule("docs", ConnectorKind::Mcp),
+        ];
+        let legacy = spec.clone().for_host(&undeclared);
+        assert_eq!(
+            legacy.capabilities,
+            vec![BotCapability::Connectors, BotCapability::Scheduling]
+        );
+        assert_eq!(legacy.connectors, vec![rule("docs", ConnectorKind::Mcp)]);
+        assert_eq!(spec.clone().for_host(&current), spec);
+    }
+
+    #[test]
+    fn a_host_that_declares_nothing_never_gets_what_came_after_agent_0_1_17() {
+        let undeclared: DeviceHostRequest =
+            serde_json::from_value(serde_json::json!({"host_id": "agent-0.1.17"})).unwrap();
+        for capability in BotCapability::ALL {
+            assert_eq!(
+                undeclared.runs(capability),
+                UNDECLARED_HOST_CAPABILITIES.contains(&capability)
+            );
+        }
+        assert!(!undeclared.runs(BotCapability::Calendar));
+        assert!(!undeclared.runs(BotCapability::Location));
+        let frozen: BTreeSet<&str> = UNDECLARED_HOST_CAPABILITIES
+            .iter()
+            .map(|capability| capability.as_str())
+            .collect();
+        assert_eq!(frozen.len(), 27, "the set agent 0.1.17 reads never changes");
+        assert!(undeclared.reads(Some(ConnectorKind::Mcp)) && undeclared.reads(None));
+        assert!(!undeclared.reads(Some(ConnectorKind::Caldav)));
+    }
+
+    #[test]
+    fn an_answer_from_a_newer_hub_costs_only_the_entries_this_build_cannot_read() {
+        let turn = |id: &str, audience: &str| {
+            serde_json::json!({
+                "id": id, "bot_id": "bot_ok", "conversation_id": "c", "trigger_message_id": "m",
+                "host_kind": "device", "status": "queued", "attempts": 0, "hops": 0,
+                "audience": audience,
+                "created_at": "2026-12-03T09:00:00Z", "updated_at": "2026-12-03T09:00:00Z"
+            })
+        };
+        let answer = serde_json::json!({
+            "bots": [
+                { "id": "bot_ok", "capabilities": ["memory"], "updated_at": "2026-12-03T09:00:00Z" },
+                { "id": "bot_future_mode", "execution_mode": "microvm", "updated_at": "2026-12-03T09:00:00Z" },
+                { "id": "bot_new_field", "execution_mode": "docker", "isolation": { "level": 3 },
+                  "updated_at": "2026-12-03T09:00:00Z" },
+                "not a bot"
+            ],
+            "turns": [turn("bt_ok", "owner"), turn("bt_future_audience", "team")],
+            "a_field_from_the_future": { "any": ["shape"] }
+        });
+        let poll = DevicePollResponse::deserialize(&answer).unwrap();
+        let ids: Vec<&str> = poll.bots.iter().map(|bot| bot.id.as_str()).collect();
+        assert_eq!(ids, ["bot_ok", "bot_new_field"]);
+        assert_eq!(poll.turns.len(), 1);
+        assert_eq!(poll.turns[0].id, "bt_ok");
+        assert_eq!(poll.next_poll_ms, IDLE_POLL_MS);
+        assert_eq!(
+            poll.unread(&answer),
+            ["bot_future_mode", "?", "bt_future_audience"]
+        );
+        let empty = DevicePollResponse::deserialize(&serde_json::json!({
+            "bots": null, "turns": null, "next_poll_ms": { "idle": 30000 }
+        }))
+        .unwrap();
+        assert!(empty.bots.is_empty() && empty.unread(&serde_json::json!({})).is_empty());
+        assert_eq!(empty.next_poll_ms, IDLE_POLL_MS);
+    }
+
+    #[test]
+    fn a_grant_keeps_what_it_can_read_and_fails_on_what_it_must_not_guess() {
+        let rule = |id: &str, kind| ConnectorRule {
+            id: id.into(),
+            kind: Some(kind),
+            ..ConnectorRule::default()
+        };
+        let mut future_connector = serde_json::to_value(rule("mail", ConnectorKind::Mcp)).unwrap();
+        future_connector["kind"] = "imap".into();
+        let spec = |mode: &str| {
+            serde_json::from_value::<DeviceBotSpec>(serde_json::json!({
+                "bot_id": "bot_1",
+                "name": "Communi",
+                "execution_mode": mode,
+                "capabilities": ["capability_from_the_future", "connectors"],
+                "connectors": [future_connector, rule("docs", ConnectorKind::Mcp)],
+                "skills": [
+                    { "name": "triage", "description": "Sort the inbox" },
+                    { "name": 7 }
+                ],
+                "a_field_from_the_future": true
+            }))
+        };
+        let read = spec("docker").unwrap();
+        assert_eq!(read.capabilities, vec![BotCapability::Connectors]);
+        assert_eq!(read.connectors, vec![rule("docs", ConnectorKind::Mcp)]);
+        assert_eq!(read.skills.len(), 1);
+        assert!(
+            spec("microvm").is_err(),
+            "an isolation the owner required is never replaced by a default"
+        );
     }
 
     #[test]

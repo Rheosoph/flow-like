@@ -156,7 +156,7 @@ arboard = "3.6.1"
 enigo = "0.6.1"
 
 [target."cfg(unix)".dependencies]
-rustix = { version = "1.1", features = ["fs"] }
+rustix = { version = "1.1", features = ["fs", "process"] }
 
 [target."cfg(any(target_os = \"macos\", windows))".dependencies]
 rdev.workspace = true

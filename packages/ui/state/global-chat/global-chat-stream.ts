@@ -29,7 +29,12 @@ import {
 } from "./agent-debug-report";
 import { loadLatest } from "./bot-history";
 import { useBotHistoryStore } from "./bot-history-store";
-import { activeBotTarget, botInbox, resolveBotTarget } from "./bot-inbox";
+import {
+	activeBotTarget,
+	botChatInInbox,
+	botInbox,
+	resolveBotTarget,
+} from "./bot-inbox";
 import {
 	applyStreamEvent,
 	createStreamAccumulator,
@@ -1191,23 +1196,38 @@ async function readBotTranscript(
 	return page.messages;
 }
 
+interface Transcript {
+	messages: IMessage[];
+	/** The bot's chat is kept in its inbox, which couldn't be read: these are this device's copy. */
+	unreached: boolean;
+}
+
 /** A conversation's saved transcript, settled for display. */
-async function readTranscript(conversationId: string): Promise<IMessage[]> {
+async function readSavedTranscript(
+	conversationId: string,
+): Promise<Transcript> {
 	const fromInbox = await readBotTranscript(conversationId).catch((error) => {
 		console.warn("[BotChat] Reading the inbox history failed:", error);
 		return null;
 	});
-	if (fromInbox) return fromInbox;
+	if (fromInbox) return { messages: fromInbox, unreached: false };
 	const restored = await globalChatDb.messages
 		.where("sessionId")
 		.equals(conversationId)
 		.sortBy("timestamp");
-	return restored.map(normalizeRestoredCheckpoint);
+	const botId = conversationBotId(conversationId);
+	return {
+		messages: restored.map(normalizeRestoredCheckpoint),
+		unreached: botId !== null && botChatInInbox(botId),
+	};
 }
 
-interface Landing {
+async function readTranscript(conversationId: string): Promise<IMessage[]> {
+	return (await readSavedTranscript(conversationId)).messages;
+}
+
+interface Landing extends Transcript {
 	conversationId: string;
-	messages: IMessage[];
 }
 
 /**
@@ -1216,12 +1236,118 @@ interface Landing {
  */
 async function readCurrentTranscript(conversationId: string): Promise<Landing> {
 	let current = currentConversationId(conversationId);
-	let messages = await readTranscript(current);
+	let transcript = await readSavedTranscript(current);
 	while (currentConversationId(current) !== current) {
 		current = currentConversationId(current);
-		messages = await readTranscript(current);
+		transcript = await readSavedTranscript(current);
 	}
-	return { conversationId: current, messages };
+	return { conversationId: current, ...transcript };
+}
+
+/** Pauses before each new read of a bot chat that would otherwise open empty. */
+const OPENING_RETRY_MS = [400, 1_200] as const;
+
+/**
+ * The transcript a switch opens. A bot chat whose inbox couldn't be read and that has nothing on
+ * this device is read again a few times first, so a session still being restored (a cold start
+ * from a notification, a token renewing after sleep) doesn't open it empty.
+ */
+async function readOpeningTranscript(
+	conversationId: string,
+	wanted: () => boolean,
+): Promise<Landing> {
+	let landing = await readCurrentTranscript(conversationId);
+	for (const pause of OPENING_RETRY_MS) {
+		if (!landing.unreached || landing.messages.length > 0) break;
+		await new Promise((resolve) => setTimeout(resolve, pause));
+		if (!wanted()) break;
+		landing = await readCurrentTranscript(landing.conversationId);
+	}
+	return landing;
+}
+
+/**
+ * Bot chats that went on screen from this device's copy because their inbox couldn't be read.
+ * Opening one reads it again, and while one is on screen it is retried until the inbox answers.
+ */
+const unreachedChats = new Set<string>();
+const RECOVERY_FIRST_MS = 2_000;
+const RECOVERY_MAX_MS = 300_000;
+let recoveryTimer: ReturnType<typeof setTimeout> | undefined;
+let recoveryDelay = RECOVERY_FIRST_MS;
+let recoveryWakeups = false;
+
+function noteReach({ conversationId, unreached }: Landing) {
+	if (!unreached) {
+		unreachedChats.delete(conversationId);
+		return;
+	}
+	unreachedChats.add(conversationId);
+	restartRecovery(RECOVERY_FIRST_MS);
+}
+
+function unreachedChatOnScreen(): string | null {
+	const { activeConversationId } = useGlobalChatStore.getState();
+	return unreachedChats.has(activeConversationId) ? activeConversationId : null;
+}
+
+/** A reply streaming in, or another conversation being read: the chat isn't touched meanwhile. */
+function chatInUse(): boolean {
+	const state = useGlobalChatStore.getState();
+	return state.isStreaming || state.conversationLoading;
+}
+
+function scheduleRecovery(delay: number) {
+	listenForRecoveryWakeups();
+	clearTimeout(recoveryTimer);
+	recoveryTimer = setTimeout(() => void recoverChatOnScreen(), delay);
+}
+
+/** Tries from the start again: after `delay`, then twice as long after each miss, up to 5 minutes. */
+function restartRecovery(delay: number) {
+	recoveryDelay = RECOVERY_FIRST_MS;
+	scheduleRecovery(delay);
+}
+
+/** Coming back to the window or online tries the chat on screen again at once. */
+function listenForRecoveryWakeups() {
+	if (recoveryWakeups || typeof window === "undefined") return;
+	recoveryWakeups = true;
+	const wake = () => {
+		if (unreachedChatOnScreen() !== null) restartRecovery(0);
+	};
+	window.addEventListener("online", wake);
+	window.addEventListener("focus", wake);
+}
+
+async function recoverChatOnScreen() {
+	recoveryTimer = undefined;
+	const conversationId = unreachedChatOnScreen();
+	if (conversationId === null) return;
+	if (await landReachedChat(conversationId)) return;
+	recoveryDelay = Math.min(recoveryDelay * 2, RECOVERY_MAX_MS);
+	scheduleRecovery(recoveryDelay);
+}
+
+/**
+ * Puts the inbox transcript of an unreached bot chat on screen once the inbox answers. True when
+ * nothing is left to try: it landed, or the chat is no longer the one on screen.
+ */
+async function landReachedChat(conversationId: string): Promise<boolean> {
+	if (chatInUse()) return false;
+	const landing = await readCurrentTranscript(conversationId).catch(() => null);
+	if (!landing || landing.unreached) return false;
+	const state = useGlobalChatStore.getState();
+	if (
+		currentConversationId(state.activeConversationId) !== landing.conversationId
+	)
+		return true;
+	if (chatInUse()) return false;
+	state.loadConversation(landing.conversationId, landing.messages);
+	noteReach(landing);
+	if (landing.messages.length > 0)
+		rememberGlobalChatConversation(landing.conversationId);
+	return true;
 }
 
 /**
@@ -1241,8 +1367,8 @@ export async function restoreGlobalChatConversation(
 	const ticket = ++conversationSwitch;
 	if (!options?.skipIfBusy) beginConversationLoading();
 	try {
-		const { conversationId, messages: restored } =
-			await readCurrentTranscript(addressedTo);
+		const landing = await readCurrentTranscript(addressedTo);
+		const { conversationId, messages: restored } = landing;
 		if (ticket !== conversationSwitch || options?.signal?.aborted) return false;
 		const state = useGlobalChatStore.getState();
 		if (
@@ -1255,6 +1381,7 @@ export async function restoreGlobalChatConversation(
 			return false;
 		}
 		state.loadConversation(conversationId, restored);
+		noteReach(landing);
 		rememberGlobalChatConversation(conversationId);
 		resumeGlobalChatStream();
 		return true;
@@ -1336,11 +1463,20 @@ export async function forgetBotChat(botId: string): Promise<void> {
 		// restore pointers are best-effort
 	}
 	removeChatActivity({ kind: "flowpilot", sessionId: conversationId });
+	unreachedChats.delete(conversationId);
 	const state = useGlobalChatStore.getState();
 	state.clearQueue(conversationId);
 	if (state.activeConversationId === conversationId) {
 		await switchGlobalChatBot(null);
 	}
+}
+
+/** The bot chat on screen reads again when opened if it shows this device's copy for lack of its inbox. */
+function readsAgain(conversationId: string): boolean {
+	return (
+		unreachedChats.has(conversationId) &&
+		!useGlobalChatStore.getState().isStreaming
+	);
 }
 
 /**
@@ -1357,19 +1493,28 @@ export async function switchGlobalChatBot(
 	const shown = useGlobalChatStore.getState().activeConversationId;
 	const target = switchTarget(botId);
 	try {
-		if (!target || target.conversationId === shown) return;
+		if (
+			!target ||
+			(target.conversationId === shown && !readsAgain(target.conversationId))
+		)
+			return;
 		let landing: Landing = {
 			conversationId: target.conversationId,
 			messages: [],
+			unreached: false,
 		};
 		if (!target.fresh) {
 			beginConversationLoading();
-			landing = await readCurrentTranscript(target.conversationId).catch(
-				() => ({
-					conversationId: currentConversationId(target.conversationId),
-					messages: [],
-				}),
-			);
+			const wanted = () =>
+				!isSuperseded(ticket, shown) && !options?.signal?.aborted;
+			landing = await readOpeningTranscript(
+				target.conversationId,
+				wanted,
+			).catch(() => ({
+				conversationId: currentConversationId(target.conversationId),
+				messages: [],
+				unreached: botId !== null && botChatInInbox(botId),
+			}));
 		}
 		if (isSuperseded(ticket, shown) || options?.signal?.aborted) return;
 		showSwitchedConversation(
@@ -1377,6 +1522,7 @@ export async function switchGlobalChatBot(
 			landing.conversationId,
 			landing.messages,
 		);
+		noteReach(landing);
 	} finally {
 		endConversationLoading(ticket);
 	}

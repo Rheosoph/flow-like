@@ -9,6 +9,9 @@ struct FakeApi {
     claim_gate: Mutex<Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>>,
     poll_status: std::sync::atomic::AtomicU16,
     held_status: std::sync::atomic::AtomicU16,
+    /// The claim answers with a grant from a newer hub: an execution mode this build lacks.
+    future_grant: AtomicBool,
+    poll_answer: Mutex<Option<Value>>,
 }
 
 fn turn(id: &str, bot: &str) -> BotTurn {
@@ -56,6 +59,9 @@ impl DeviceApi for FakeApi {
             if status != 0 {
                 return Ok((status, serde_json::to_vec(&json!({"error":"signed_out"}))?));
             }
+            if let Some(answer) = lock(&self.poll_answer).clone() {
+                return Ok((200, serde_json::to_vec(&answer)?));
+            }
         }
         if path.ends_with("/heartbeat") || path.contains("/checkpoint") {
             let status = self.held_status.load(Ordering::Acquire);
@@ -76,7 +82,12 @@ impl DeviceApi for FakeApi {
             finish.notified().await;
         }
         let value = if path.ends_with("/claim") {
-            json!({"turn":turn(if self.batched { "batched" } else { "turn" }, "bot"),"host_id":"device:device","conversation":{"id":"conversation","kind":"direct"},"bot":{"bot_id":"bot","name":"Bot","execution_mode":"docker"},"models":{"model_id":"model","completion":{}},"bot_token":{"token":"only-this-bot","expires_at":9999999999i64},"deadline":9999999999i64})
+            let mode = if self.future_grant.load(Ordering::Acquire) {
+                "microvm"
+            } else {
+                "docker"
+            };
+            json!({"turn":turn(if self.batched { "batched" } else { "turn" }, "bot"),"host_id":"device:device","conversation":{"id":"conversation","kind":"direct"},"bot":{"bot_id":"bot","name":"Bot","execution_mode":mode},"models":{"model_id":"model","completion":{}},"bot_token":{"token":"only-this-bot","expires_at":9999999999i64},"deadline":9999999999i64})
         } else if path.ends_with("/release") {
             json!({"requeued":!self.exhausted.load(Ordering::Acquire)})
         } else {
@@ -364,6 +375,70 @@ async fn a_batched_claim_tracks_the_actual_turn() {
     )
     .await
     .unwrap();
+}
+
+#[tokio::test]
+async fn a_grant_this_agent_cannot_read_fails_that_turn_and_nothing_else() {
+    let (host, api, _state, _rx) = fixture(true);
+    api.future_grant.store(true, Ordering::Release);
+    let (status, answer) = host
+        .scoped_call(
+            "bot",
+            "worker",
+            Method::POST,
+            &route("turns/turn/claim"),
+            Some(&body()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(status, 409, "the caller is refused this turn, not the hub");
+    let refusal: Value = serde_json::from_slice(&answer).unwrap();
+    assert_eq!(refusal["error"]["code"], AGENT_OUTDATED);
+    assert!(host.leases.lock().await.is_empty());
+    assert_eq!(
+        host.slots.available_permits(),
+        super::super::CONCURRENT_TURNS
+    );
+    let calls = lock(&api.calls);
+    let (_, path, released) = calls.last().unwrap();
+    assert!(
+        path.ends_with("turns/batched/release"),
+        "the turn the hub actually claimed is handed back: {path}"
+    );
+    let released = released.as_ref().unwrap();
+    assert_eq!(released["error_code"], AGENT_OUTDATED);
+    assert_eq!(released["retry"], false);
+}
+
+#[tokio::test]
+async fn a_poll_leaves_out_what_a_newer_hub_lists_and_this_agent_cannot_read() {
+    let (host, api, _state, _rx) = fixture(false);
+    // Without this the poll would probe, and could start, a real Docker daemon.
+    *host.probe.lock().await = Some((
+        Instant::now(),
+        DeviceDockerSupport {
+            installed: false,
+            available: false,
+            reason: None,
+        },
+    ));
+    let mut future_turn = json!(turn("future-turn", "bot"));
+    future_turn["audience"] = json!("an_audience_from_the_future");
+    *lock(&api.poll_answer) = Some(json!({
+        "bots": [
+            {"id":"bot","execution_mode":"docker","updated_at":"now"},
+            {"id":"future","execution_mode":"microvm","updated_at":"now"},
+        ],
+        "turns": [turn("turn", "bot"), future_turn],
+        "next_poll_ms": 30_000,
+    }));
+    let response = host.poll().await.unwrap();
+    let bots: Vec<&str> = response.bots.iter().map(|bot| bot.id.as_str()).collect();
+    assert_eq!(bots, ["bot"]);
+    assert_eq!(response.turns.len(), 1);
+    assert_eq!(*lock(&host.unread), ["future", "future-turn"]);
+    assert!(lock(&host.bots).contains_key("bot"));
+    assert!(!lock(&host.bots).contains_key("future"));
 }
 
 #[tokio::test]

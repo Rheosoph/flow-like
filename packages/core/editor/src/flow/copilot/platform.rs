@@ -79,6 +79,8 @@ use crate::state::FlowLikeState;
 
 #[path = "platform_context.rs"]
 mod context;
+#[path = "platform_model_retry.rs"]
+mod model_retry;
 
 /// Private frontend-tool result field used to carry bounded vision attachments alongside JSON.
 /// Host adapters remove it before exposing the textual result to the model or diagnostics.
@@ -1030,7 +1032,7 @@ impl PlatformCopilot {
 
     /// The reply is spoken while it is written. A room turn then hands its text to `on_token` as
     /// it comes instead of holding it until the room is checked, and a round the check replaces
-    /// sends a [`draft_replaced_frame`].
+    /// sends a [`draft_replaced_frame`] with the text it drops.
     pub fn with_spoken_drafts(mut self) -> Self {
         self.spoken_drafts = true;
         self
@@ -1508,6 +1510,7 @@ impl PlatformCopilot {
         let mut progress_seen = HashSet::new();
         let mut stop_reason = None;
         let mut model_failed = false;
+        let mut model_retries = model_retry::ModelRetries::default();
         let mut recoveries = 0;
         let mut original_tool_rounds = max_tool_rounds;
         let mut recovery = None;
@@ -1954,7 +1957,25 @@ impl PlatformCopilot {
                         break;
                     };
                     let request = request.tools(tools_for_round);
-                    let stream = context::cancellable(&bridge, request.stream()).await?;
+                    let stream = match context::cancellable(&bridge, request.stream()).await? {
+                        Err(error) => match model_retries.delay_after(&error) {
+                            Some(delay) => {
+                                model_retry::wait(
+                                    &bridge,
+                                    on_token.as_ref(),
+                                    format!("model_retry_{iteration}_{}", model_retries.attempt()),
+                                    &model_retries,
+                                    delay,
+                                    "Stream error",
+                                    &error,
+                                )
+                                .await?;
+                                continue;
+                            }
+                            None => Err(error),
+                        },
+                        stream => stream,
+                    };
                     let Some(mut stream) = context::model_result(
                         stream,
                         recover_model_failure,
@@ -1986,6 +2007,42 @@ impl PlatformCopilot {
                         };
                         let Some(item) = item else {
                             break;
+                        };
+                        let item = match item {
+                            Err(error) => match model_retries.delay_after(&error) {
+                                Some(delay) => {
+                                    if let Some(callback) = &on_token {
+                                        if !holds_drafts && !iteration_text.is_empty() {
+                                            callback(draft_replaced_frame(&iteration_text));
+                                        }
+                                        if let Some(step_id) = &reasoning_step_id {
+                                            callback(plan_step_frame(
+                                                step_id.clone(),
+                                                current_reasoning.trim().to_string(),
+                                                PlanStepStatus::Completed,
+                                                "think",
+                                            ));
+                                        }
+                                    }
+                                    partial_answer.lock().unwrap().clear();
+                                    model_retry::wait(
+                                        &bridge,
+                                        on_token.as_ref(),
+                                        format!(
+                                            "model_retry_{iteration}_{}",
+                                            model_retries.attempt()
+                                        ),
+                                        &model_retries,
+                                        delay,
+                                        "Stream chunk error",
+                                        &error,
+                                    )
+                                    .await?;
+                                    continue 'run;
+                                }
+                                None => Err(error),
+                            },
+                            item => item,
                         };
                         let Some(content) = context::model_result(
                             item,
@@ -2139,6 +2196,7 @@ impl PlatformCopilot {
                             }
                         }
                     }
+                    model_retries.round_completed();
 
                     if let (Some(callback), Some(step_id)) = (&on_token, &reasoning_step_id) {
                         callback(plan_step_frame(
@@ -2166,7 +2224,7 @@ impl PlatformCopilot {
                                 && !iteration_text.is_empty()
                                 && let Some(callback) = &on_token
                             {
-                                callback(draft_replaced_frame());
+                                callback(draft_replaced_frame(&iteration_text));
                             }
                             partial_answer.lock().unwrap().clear();
                             continue;
@@ -2917,6 +2975,20 @@ impl PlatformCopilot {
                 callback(handoff);
             }
             answer_closed = true;
+        }
+        if long_running {
+            tracing::info!(
+                ?surface,
+                rounds = iteration,
+                max_rounds = max_tool_rounds,
+                plan_revision = work_plan.revision(),
+                plan_pending = work_plan.has_pending_work(),
+                plan_completed = work_plan.is_completed(),
+                ?stop_reason,
+                model_failed,
+                closing_answer = answer_closed,
+                "Bot turn ended"
+            );
         }
 
         // Ending without a closing answer needs saying even when mid-run narration left

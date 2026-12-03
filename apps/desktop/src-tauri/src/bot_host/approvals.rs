@@ -48,6 +48,19 @@ pub async fn answer_local(
     decision: ApprovalDecision,
     items: &[ItemDecision],
 ) -> Result<(), AnswerRefused> {
+    answer_local_for(store, bot_id, turn_id, approval_id, decision, items, false).await
+}
+
+/// [`answer_local`]; `rest_of_run` also allows every later call of the run that would ask.
+pub async fn answer_local_for(
+    store: &Arc<dyn HostStore>,
+    bot_id: &str,
+    turn_id: &str,
+    approval_id: &str,
+    decision: ApprovalDecision,
+    items: &[ItemDecision],
+    rest_of_run: bool,
+) -> Result<(), AnswerRefused> {
     let card = store
         .approval_card(approval_id)
         .await
@@ -82,6 +95,7 @@ pub async fn answer_local(
         approval_id: approval_id.to_owned(),
         decision,
         items: items.to_vec(),
+        rest_of_run,
     };
     let response = record_batch_answer(&grants, &card, &answer)
         .await

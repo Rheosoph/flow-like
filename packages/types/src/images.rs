@@ -219,6 +219,87 @@ pub fn encode_as_webp(img: image::DynamicImage) -> anyhow::Result<Vec<u8>> {
     Ok(buffer)
 }
 
+/// The quality the cloud media transformers encode app artwork at.
+pub const MEDIA_WEBP_QUALITY: f32 = 92.0;
+
+/// App artwork (icon, thumbnail, preview) as every reader of it expects it: fitted by
+/// [`resize_image`] and encoded as lossy WebP, the same result the cloud media transformers
+/// produce. Uploading this directly means the stored `{id}.webp` exists the moment the upload
+/// finishes instead of once a transformer has run.
+pub fn media_webp(bytes: &[u8]) -> anyhow::Result<Vec<u8>> {
+    let decoded = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()?
+        .decode()
+        .map_err(|e| anyhow::anyhow!("Could not decode the {} byte image: {e}", bytes.len()))?;
+    let resized = resize_image(decoded);
+    let encoded = if resized.color().has_alpha() {
+        let rgba = resized.to_rgba8();
+        webp::Encoder::from_rgba(&rgba, rgba.width(), rgba.height()).encode(MEDIA_WEBP_QUALITY)
+    } else {
+        let rgb = resized.to_rgb8();
+        webp::Encoder::from_rgb(&rgb, rgb.width(), rgb.height()).encode(MEDIA_WEBP_QUALITY)
+    };
+    Ok(encoded.to_vec())
+}
+
+#[cfg(test)]
+mod media_webp_tests {
+    use super::*;
+
+    fn encoded(image: image::DynamicImage, format: image::ImageFormat) -> Vec<u8> {
+        let mut output = std::io::Cursor::new(Vec::new());
+        image.write_to(&mut output, format).unwrap();
+        output.into_inner()
+    }
+
+    #[test]
+    fn landscape_artwork_is_filled_to_the_banner_size_as_webp() {
+        let source = encoded(
+            image::DynamicImage::new_rgb8(2000, 900),
+            image::ImageFormat::Jpeg,
+        );
+        let webp = media_webp(&source).unwrap();
+        assert_eq!(
+            image::guess_format(&webp).unwrap(),
+            image::ImageFormat::WebP
+        );
+        assert_eq!(
+            image::load_from_memory(&webp).unwrap().dimensions(),
+            (1280, 720)
+        );
+    }
+
+    #[test]
+    fn square_artwork_keeps_its_transparency() {
+        let source = encoded(
+            image::DynamicImage::new_rgba8(64, 64),
+            image::ImageFormat::Png,
+        );
+        let decoded = image::load_from_memory(&media_webp(&source).unwrap()).unwrap();
+        assert_eq!(decoded.dimensions(), (1024, 1024));
+        assert!(decoded.color().has_alpha());
+    }
+
+    #[test]
+    fn webp_artwork_is_fitted_again() {
+        let source = encoded(
+            image::DynamicImage::new_rgb8(600, 2400),
+            image::ImageFormat::WebP,
+        );
+        assert_eq!(
+            image::load_from_memory(&media_webp(&source).unwrap())
+                .unwrap()
+                .dimensions(),
+            (320, 1280)
+        );
+    }
+
+    #[test]
+    fn bytes_that_are_no_image_are_refused() {
+        assert!(media_webp(b"not an image").is_err());
+    }
+}
+
 #[cfg(test)]
 mod notification_tests {
     use super::*;

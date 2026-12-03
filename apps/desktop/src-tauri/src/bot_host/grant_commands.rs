@@ -53,7 +53,8 @@ pub async fn local_bot_delete_tool_grant(
 
 /// Answers the approval card a parked local turn waits on. `decision` is `once`, `always` or
 /// `deny` for every item of a batch card that `items` does not answer otherwise; the turn runs
-/// again afterwards. Refusals carry a `code` (`BOT_TURN_NOT_WAITING` once it was answered).
+/// again afterwards. `rest_of_run` also allows every later call of that run that would ask.
+/// Refusals carry a `code` (`BOT_TURN_NOT_WAITING` once it was answered).
 #[tauri::command]
 pub async fn local_bot_answer_approval(
     app: AppHandle,
@@ -62,15 +63,17 @@ pub async fn local_bot_answer_approval(
     approval_id: String,
     decision: ApprovalDecision,
     items: Option<Vec<ItemDecision>>,
+    rest_of_run: Option<bool>,
 ) -> Result<(), approvals::AnswerRefused> {
     let store: Arc<dyn HostStore> = Arc::new(AppStore(app.clone()));
-    approvals::answer_local(
+    approvals::answer_local_for(
         &store,
         &bot_id,
         &turn_id,
         &approval_id,
         decision,
         &items.unwrap_or_default(),
+        rest_of_run.unwrap_or(false),
     )
     .await?;
     if let Some(host) = app.try_state::<super::BotHost>() {

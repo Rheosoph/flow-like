@@ -10,6 +10,7 @@ export const MICRO_WIDGET_CAPABILITIES = [
 	"downloads",
 	"links",
 	"uploads",
+	"storage",
 	"media",
 	"workers",
 	"wasm",
@@ -46,6 +47,7 @@ export interface WidgetPolicy {
 	downloads?: boolean;
 	links?: boolean;
 	uploads?: boolean;
+	storage?: boolean;
 	csp?: WidgetCsp;
 }
 

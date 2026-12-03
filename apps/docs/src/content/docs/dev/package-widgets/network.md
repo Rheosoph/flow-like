@@ -63,7 +63,7 @@ The bundler reads `csp` statically, so every group must be an object literal and
 | `styleSrc` | `style-src` | `https` | Stylesheets |
 | `inputs` | | | Widget inputs whose values carry addresses ([Addresses known only at runtime](#addresses-known-only-at-runtime)) |
 
-No other directive can be extended. That includes `default-src`, `script-src`, `worker-src`, `child-src`, `frame-src`, `object-src`, `manifest-src`, `base-uri`, `form-action` and the `sandbox` flags. Remote scripts would replace reviewed bundle code at runtime. An approved third-party frame would get its own network context outside the widget's policy. Workers, WebAssembly, audio playback, microphone, downloads, links and uploads stay under `capabilities`.
+No other directive can be extended. That includes `default-src`, `script-src`, `worker-src`, `child-src`, `frame-src`, `object-src`, `manifest-src`, `base-uri`, `form-action` and the `sandbox` flags. Remote scripts would replace reviewed bundle code at runtime. An approved third-party frame would get its own network context outside the widget's policy. Workers, WebAssembly, audio playback, microphone, downloads, links, uploads and storage stay under `capabilities`.
 
 Every widget gets `allow-scripts` and `allow-forms` on both iframe elements and in the wrapper and widget document CSPs. `allow-forms` lets a `<form>` fire its `submit` event, including Enter-to-submit. Call `event.preventDefault()` in the listener or framework `onSubmit` handler to keep the widget on screen, then send the result through the widget bridge. Both CSPs keep `form-action 'none'`, which blocks form submissions to any destination. An uncancelled submission can display a browser error page. `allow-downloads` is added only when approved, and so are `allow-popups` and `allow-popups-to-escape-sandbox` for the `links` capability: an opened link is an ordinary tab, not a sandboxed copy of the widget. The sandbox never grants `allow-same-origin` or `allow-top-navigation`.
 
@@ -141,7 +141,7 @@ Flow-Like classifies every source, declared or runtime, from the Public Suffix L
 | `shared` | Hosts user content | Many parties publish content there; they cannot receive requests. | `https://assets.ion.cesium.com`, `https://cdn.jsdelivr.net`, `https://*.github.io` | Neutral, with an info icon |
 | `broad` | Anyone can receive | Open hosting where anyone who signs up can receive what the widget sends, request-capture services and tunnels. | `https://*.s3.eu-central-1.amazonaws.com`, `https://s3.eu-central-1.amazonaws.com`, `https://storage.googleapis.com`, `https://*.pages.dev`, `https://webhook.site` | Destructive |
 
-Each group shows its highest level, and the dialog takes the highest level of all groups. The `downloads` capability counts as `broad`, because a download can be fetched from any site. So does `links`: a link's address can carry data to any site. The `uploads` capability counts as `known`: an uploaded file goes only to this app's temporary Flow-Like storage, and the widget gets back an opaque handle, never a URL.
+Each group shows its highest level, and the dialog takes the highest level of all groups. The `downloads` capability counts as `broad`, because a download can be fetched from any site. So does `links`: a link's address can carry data to any site. The `uploads` capability counts as `known`: an uploaded file goes only to this app's temporary Flow-Like storage, and the widget gets back an opaque handle, never a URL. So does `storage`: the data stays on the viewer's device, readable only by the same package in the same app for the same user.
 
 - **Up to `shared`,** the dialog stays calm: a neutral lead line, **Allow this time** as the primary button, and one sentence per card, such as "Data goes to Cesium ion." or "Cesium ion hosts content its users upload." The longer explanations (who could receive, who could publish) are in **Details**.
 - **Only `broad`** uses destructive styling: a destructive banner, **Don't allow** focused, and an inline confirmation before **Always allow for this project**.
@@ -271,7 +271,7 @@ Before install, the store shows each widget's network summary on its card and th
 
 ### Previews run without network access
 
-Widget previews, such as the live widget cards in the store, have `csp`, runtime inputs, `media`, `microphone` and `uploads` stripped on the server before a grant is issued. A preview never reaches the network or uploads files, even if the viewer approved the same widget in an app. Local `data:` and `blob:` bytes still work. Test network features in a real mount: a page, or the **Test** tab of the package workspace on desktop (**Packages › Mine**, then open the package).
+Widget previews, such as the live widget cards in the store, have `csp`, runtime inputs, `media`, `microphone`, `uploads` and `storage` stripped on the server before a grant is issued. A preview never reaches the network, uploads files or keeps data, even if the viewer approved the same widget in an app. Local `data:` and `blob:` bytes still work. Test network features in a real mount: a page, or the **Test** tab of the package workspace on desktop (**Packages › Mine**, then open the package).
 
 ### How the policy is enforced
 

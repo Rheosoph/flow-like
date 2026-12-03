@@ -12,9 +12,12 @@ use async_trait::async_trait;
 use flow_like_device_crypto::inbox::InboxKeyVault;
 use flow_like_types::{
     bot::BotExecutionMode,
-    device_bot::{DeviceBotInfo, DeviceDockerSupport, DevicePollResponse, DeviceTurnGrant},
+    device_bot::{
+        DeviceBotInfo, DeviceDockerSupport, DeviceHostRequest, DevicePollResponse, DeviceTurnGrant,
+    },
 };
 use reqwest::Method;
+use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -38,6 +41,8 @@ const PROBE_INTERVAL: Duration = Duration::from_secs(30);
 const RESTART_AFTER: Duration = Duration::from_secs(30);
 const STOP_TIMEOUT: Duration = Duration::from_secs(15);
 const KEY_LIMIT: usize = 1024 * 1024;
+/// The hub fails the turn with this code when the agent cannot read the grant of its claim.
+pub(crate) const AGENT_OUTDATED: &str = "BOT_TURN_AGENT_OUTDATED";
 const LABEL_DEVICE: &str = "io.flow-like.device";
 const LABEL_BOT: &str = "io.flow-like.bot";
 
@@ -112,6 +117,8 @@ pub struct Coordinator {
     slots: Arc<Semaphore>,
     cancel: CancellationToken,
     view_ids: AtomicU64,
+    /// The bots and turns the last poll left out as unreadable, so a change is logged once.
+    unread: Mutex<Vec<String>>,
 }
 
 impl Coordinator {
@@ -132,9 +139,70 @@ impl Coordinator {
             slots: Arc::new(Semaphore::new(super::CONCURRENT_TURNS)),
             cancel,
             view_ids: AtomicU64::new(1),
+            unread: Mutex::default(),
         });
         *lock(&ACTIVE) = Some(Arc::downgrade(&coordinator));
         coordinator
+    }
+
+    /// A hub newer than this agent may list bots and turns the agent cannot read. They are left
+    /// out, so the rest of the device keeps working; the log names them whenever the set changes.
+    fn note_unread(&self, unread: Vec<String>) {
+        let mut noted = lock(&self.unread);
+        if *noted == unread {
+            return;
+        }
+        if unread.is_empty() {
+            tracing::info!("Every bot and turn the hub lists for this device is readable again");
+        } else {
+            tracing::warn!(
+                entries = ?unread,
+                "The hub lists bots or turns this agent cannot read; they are left out until the agent is updated"
+            );
+        }
+        *noted = unread;
+    }
+
+    /// A grant this agent cannot read would leave its turn leased here with nobody running it.
+    /// The turn fails at the hub under a code that names the cause, and the caller is refused
+    /// this turn only, so the host keeps polling for its other bots at the usual rhythm.
+    async fn refuse_unreadable_grant(&self, listed: &str, answer: &[u8]) -> Result<(u16, Vec<u8>)> {
+        let claimed = serde_json::from_slice::<Value>(answer)
+            .ok()
+            .and_then(|grant| {
+                grant
+                    .pointer("/turn/id")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            })
+            .filter(|id| {
+                !id.is_empty()
+                    && id
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+            })
+            .unwrap_or_else(|| listed.to_owned());
+        let path = format!(
+            "/devices/{}/bots/turns/{claimed}/release",
+            self.api.device_id()
+        );
+        let body = json!({"host_id":super::host_id(self.api.device_id()), "error_code":AGENT_OUTDATED, "retry":false});
+        let handed_back = matches!(
+            self.api.call(Method::POST, &path, Some(&body)).await,
+            Ok((200..=299, _))
+        );
+        tracing::warn!(
+            turn_id = %claimed,
+            handed_back,
+            "The hub's grant for a turn cannot be read by this agent; the turn is not run. Update the agent"
+        );
+        Ok((
+            409,
+            serde_json::to_vec(&json!({"error":{
+                "code": AGENT_OUTDATED,
+                "message": "This agent cannot read the hub's grant for the turn; update the agent",
+            }}))?,
+        ))
     }
 
     pub fn native_api(self: &Arc<Self>) -> Arc<dyn DeviceApi> {
@@ -182,7 +250,7 @@ impl Coordinator {
                     })
                     .map(|(id, _)| id.clone()),
             );
-            let body = json!({"host_id":super::host_id(self.api.device_id()), "execution_modes":modes, "docker":docker, "ready_bot_ids":ready});
+            let body = json!({"host_id":super::host_id(self.api.device_id()), "execution_modes":modes, "docker":docker, "ready_bot_ids":ready, "capabilities":DeviceHostRequest::known_capabilities()});
             let (status, bytes) = self
                 .api
                 .call(
@@ -203,8 +271,11 @@ impl Coordinator {
                 }
                 .into());
             }
-            let mut response: DevicePollResponse =
+            let answer: Value =
                 serde_json::from_slice(&bytes).context("Read device bot assignments")?;
+            let mut response =
+                DevicePollResponse::deserialize(&answer).context("Read device bot assignments")?;
+            self.note_unread(response.unread(&answer));
             if response.bots.iter().any(|bot| !ready.contains(&bot.id)) {
                 response.next_poll_ms = response.next_poll_ms.min(2_000);
             }
@@ -452,7 +523,9 @@ impl Coordinator {
         ensure!(!leases.contains_key(id), "The turn is already held here");
         let response = self.api.call(method, path, body).await?;
         if (200..300).contains(&response.0) {
-            let grant: DeviceTurnGrant = serde_json::from_slice(&response.1)?;
+            let Ok(grant) = serde_json::from_slice::<DeviceTurnGrant>(&response.1) else {
+                return self.refuse_unreadable_grant(id, &response.1).await;
+            };
             ensure!(
                 grant.bot.bot_id == bot
                     && grant.turn.bot_id == bot

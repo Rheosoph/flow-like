@@ -54,6 +54,11 @@ export interface WidgetCapabilities {
 	 */
 	links?: boolean;
 	uploads?: boolean;
+	/**
+	 * Keep data in the host's browser storage through `bridge.storage`, per
+	 * app, package and user. Viewers see and delete it in Settings › Storage.
+	 */
+	storage?: boolean;
 }
 
 /** CSP fetch directives a widget may extend, in canonical order. */

@@ -13,14 +13,14 @@ use flow_like_types::{
     bot_message::ApprovalRequest,
     bot_turn::BotTurn,
     device_bot::{
-        DeviceBotInfo, DeviceHeartbeatRequest, DeviceHeartbeatResponse, DevicePollResponse,
-        DeviceReleaseRequest, DeviceReplyRequest, DeviceSilentRequest, DeviceToken,
-        DeviceTurnGrant, DeviceUsageGrant, DeviceUsageReport, MAX_POLL_MS,
+        DeviceBotInfo, DeviceHeartbeatRequest, DeviceHeartbeatResponse, DeviceHostRequest,
+        DevicePollResponse, DeviceReleaseRequest, DeviceReplyRequest, DeviceSilentRequest,
+        DeviceToken, DeviceTurnGrant, DeviceUsageGrant, DeviceUsageReport, MAX_POLL_MS,
     },
     tool_grant::SealedApprovalCard,
 };
 use reqwest::Method;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashMap},
@@ -73,6 +73,8 @@ impl DeviceApi for crate::enrollment::DeviceSession {
 pub struct TurnCreds {
     bot_id: String,
     conversation_id: String,
+    /// The turn as the claim returned it.
+    turn: BotTurn,
     delivery_only: bool,
     bot: Mutex<DeviceToken>,
     executor: Mutex<Option<DeviceToken>>,
@@ -90,6 +92,7 @@ impl TurnCreds {
         Self {
             bot_id: grant.turn.bot_id.clone(),
             conversation_id: grant.turn.conversation_id.clone(),
+            turn: grant.turn.clone(),
             delivery_only: grant.delivery_only,
             bot: Mutex::new(grant.bot_token.clone()),
             executor: Mutex::new(
@@ -144,6 +147,25 @@ impl TurnCreds {
             elapsed_ms: i64::try_from(self.started.elapsed().as_millis()).unwrap_or(i64::MAX),
         })
     }
+
+    /// A heartbeat the hub accepted, read field by field. The lease is renewed by the 2xx, so a
+    /// value from a newer hub this build cannot read never ends a running turn: an unreadable
+    /// turn is the claimed one, an unreadable token is not replaced.
+    fn read_beat(&self, answered: &Value) -> DeviceHeartbeatResponse {
+        let token = |field: &str| {
+            answered
+                .get(field)
+                .and_then(|token| DeviceToken::deserialize(token).ok())
+        };
+        DeviceHeartbeatResponse {
+            turn: answered
+                .get("turn")
+                .and_then(|turn| BotTurn::deserialize(turn).ok())
+                .unwrap_or_else(|| self.turn.clone()),
+            bot_token: token("bot_token"),
+            executor_token: token("executor_token"),
+        }
+    }
 }
 
 /// What the runner gets from the claim.
@@ -171,8 +193,10 @@ pub struct DeviceTurnHub {
     bearer: Option<Arc<TurnCreds>>,
 }
 
-/// While a push doorbell is live an idle device polls rarely; turns waiting for it always win.
-const PUSH_IDLE_POLL_MS: u64 = 300_000;
+/// While a push doorbell is live an idle device polls as rarely as the hub's presence window
+/// allows: every poll is also the report that keeps the device's bots online. Turns waiting for
+/// it always win.
+const PUSH_IDLE_POLL_MS: u64 = MAX_POLL_MS;
 
 fn poll_interval_ms(server_ms: u64, push_live: bool) -> u64 {
     if push_live && server_ms == flow_like_types::device_bot::IDLE_POLL_MS {
@@ -180,6 +204,12 @@ fn poll_interval_ms(server_ms: u64, push_live: bool) -> u64 {
     } else {
         server_ms
     }
+}
+
+/// What every poll and claim tells the hub about this host, so its answer holds nothing this
+/// build cannot read.
+fn host_request(host_id: &str) -> Value {
+    json!({ "host_id": host_id, "capabilities": DeviceHostRequest::known_capabilities() })
 }
 
 fn unix_now() -> i64 {
@@ -525,7 +555,7 @@ impl TurnHub for DeviceTurnHub {
     }
     async fn list(&self) -> Result<Vec<BotTurn>, HubFailure> {
         let polled: DevicePollResponse = self
-            .device_post("poll", json!({ "host_id": self.shared.host_id }))
+            .device_post("poll", host_request(&self.shared.host_id))
             .await?;
         self.shared.next_poll_ms.store(
             polled.next_poll_ms.clamp(MIN_POLL_MS, MAX_POLL_MS),
@@ -549,10 +579,7 @@ impl TurnHub for DeviceTurnHub {
 
     async fn claim_turn(&self, turn_id: &str, host_id: &str) -> Result<Claimed, HubFailure> {
         let grant: DeviceTurnGrant = self
-            .device_post(
-                &format!("turns/{turn_id}/claim"),
-                json!({ "host_id": host_id }),
-            )
+            .device_post(&format!("turns/{turn_id}/claim"), host_request(host_id))
             .await?;
         let creds = Arc::new(TurnCreds::new(&grant));
         self.remember_turn(&grant.turn.id, creds.clone());
@@ -583,12 +610,14 @@ impl TurnHub for DeviceTurnHub {
                 .creds_of(turn_id)
                 .and_then(|creds| creds.executor_expires_at()),
         };
-        let beat: DeviceHeartbeatResponse = self
+        let answered: Value = self
             .device_post(&format!("turns/{turn_id}/heartbeat"), request)
             .await?;
-        if let Some(creds) = self.creds_of(turn_id) {
-            creds.refresh(&beat);
-        }
+        let Some(creds) = self.creds_of(turn_id) else {
+            return decode::<DeviceHeartbeatResponse>(answered).map(|beat| beat.turn);
+        };
+        let beat = creds.read_beat(&answered);
+        creds.refresh(&beat);
         Ok(beat.turn)
     }
 
@@ -995,16 +1024,37 @@ mod tests {
             (method, path.as_str()),
             (Method::POST, "/devices/dev1/bots/poll")
         );
-        assert_eq!(body, Some(json!({ "host_id": "device:dev1" })));
+        let body = body.unwrap();
+        assert_eq!(body["host_id"], "device:dev1");
+        let declared: Vec<&str> = body["capabilities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        assert_eq!(declared, DeviceHostRequest::known_capabilities());
+        assert!(declared.contains(&"calendar") && declared.contains(&"location"));
     }
 
     #[test]
     fn an_idle_poll_stretches_only_while_the_doorbell_is_live() {
         use flow_like_types::device_bot::{BUSY_POLL_MS, IDLE_POLL_MS};
-        assert_eq!(poll_interval_ms(IDLE_POLL_MS, true), 300_000);
+        assert_eq!(poll_interval_ms(IDLE_POLL_MS, true), 60_000);
         assert_eq!(poll_interval_ms(IDLE_POLL_MS, false), IDLE_POLL_MS);
         assert_eq!(poll_interval_ms(BUSY_POLL_MS, true), BUSY_POLL_MS);
         assert_eq!(poll_interval_ms(BUSY_POLL_MS, false), BUSY_POLL_MS);
+    }
+
+    /// The hub counts a device's bots offline 150 s after the last poll; the 300 s this stretch
+    /// once used made them read offline half of the time.
+    #[test]
+    fn no_poll_interval_outlasts_the_hubs_presence_window() {
+        use flow_like_types::device_bot::{BUSY_POLL_MS, IDLE_POLL_MS};
+        for server_ms in [BUSY_POLL_MS, IDLE_POLL_MS, MAX_POLL_MS] {
+            for live in [false, true] {
+                assert!(poll_interval_ms(server_ms, live) <= MAX_POLL_MS);
+            }
+        }
     }
 
     #[tokio::test]
@@ -1040,7 +1090,9 @@ mod tests {
             .ok()
             .unwrap();
         assert_eq!(spec.creds.executor_token().as_deref(), Some("exec-1"));
-        assert_eq!(api.requests()[0].1, "/devices/dev1/bots/turns/bt_1/claim");
+        let (_, path, body) = api.requests().remove(0);
+        assert_eq!(path, "/devices/dev1/bots/turns/bt_1/claim");
+        assert_eq!(body, Some(host_request("device:dev1")));
     }
 
     #[tokio::test]
@@ -1059,6 +1111,62 @@ mod tests {
         assert_eq!(creds.bot_token(), "bot-2");
         assert_eq!(creds.executor_token().as_deref(), Some("exec-1"));
         assert!(claimed.session.is_some());
+    }
+
+    #[tokio::test]
+    async fn a_heartbeat_the_hub_accepted_keeps_the_lease_whatever_a_newer_hub_adds() {
+        let mut newer = json!(turn("bt_1"));
+        newer["status"] = json!("a_status_from_the_future");
+        newer["priority"] = json!({ "level": 3 });
+        let api = FakeApi::answering([
+            (200, grant("bt_1")),
+            (
+                200,
+                json!({
+                    "turn": newer,
+                    "bot_token": { "token": "bot-2", "expires_at": 900 },
+                    "executor_token": "a token in a shape from the future",
+                    "lease": { "renewed": true },
+                }),
+            ),
+        ]);
+        let hub = hub(&api);
+        hub.claim_turn("bt_1", "device:dev1").await.unwrap();
+        let held = hub.heartbeat("bt_1", "device:dev1").await.unwrap();
+        assert_eq!(held.id, "bt_1");
+        let creds = hub.creds_of("bt_1").unwrap();
+        assert_eq!(creds.bot_token(), "bot-2");
+        assert_eq!(creds.executor_token().as_deref(), Some("exec-1"));
+    }
+
+    #[tokio::test]
+    async fn a_poll_from_a_newer_hub_lists_what_this_build_can_read() {
+        let mut future_turn = json!(turn("bt_future"));
+        future_turn["audience"] = json!("an_audience_from_the_future");
+        let api = FakeApi::answering([(
+            200,
+            json!({
+                "bots": [
+                    { "id": "bot", "updated_at": "2026-12-03T09:00:00Z" },
+                    { "id": "bot_future", "execution_mode": "microvm", "updated_at": "2026-12-03T09:00:00Z" },
+                ],
+                "turns": [turn("bt_1"), future_turn],
+                "next_poll_ms": { "idle": 30000, "busy": 2000 },
+                "a_field_from_the_future": true,
+            }),
+        )]);
+        let hub = hub(&api);
+        let turns = hub.list().await.unwrap();
+        assert_eq!(turns.len(), 1);
+        assert_eq!(turns[0].id, "bt_1");
+        let bots: Vec<String> = hub.device_bots().into_iter().map(|bot| bot.id).collect();
+        assert_eq!(bots, ["bot"]);
+        assert_eq!(
+            hub.next_poll(),
+            Some(Duration::from_millis(
+                flow_like_types::device_bot::IDLE_POLL_MS
+            ))
+        );
     }
 
     #[tokio::test]

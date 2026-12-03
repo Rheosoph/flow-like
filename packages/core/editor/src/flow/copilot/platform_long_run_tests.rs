@@ -43,6 +43,8 @@ struct ScriptedModel {
     stall_checkpoint: bool,
     fail_stream_at: Option<usize>,
     fail_chunk_at: Option<usize>,
+    /// Requests the provider drops mid-stream as overloaded, after a few words.
+    overloaded: Vec<usize>,
 }
 
 impl CompletionModel for ScriptedModel {
@@ -76,6 +78,17 @@ impl CompletionModel for ScriptedModel {
             return Err(CompletionError::ResponseError(
                 "private-provider-detail".into(),
             ));
+        }
+        if self.overloaded.contains(&round) {
+            let chunks = vec![
+                Ok(RawStreamingChoice::Message("I will check ".into())),
+                Err(CompletionError::ProviderError(
+                    "server_is_overloaded: Our servers are currently overloaded. Please try again later.".into(),
+                )),
+            ];
+            return Ok(StreamingCompletionResponse::stream(Box::pin(
+                futures::stream::iter(chunks),
+            )));
         }
         if self.fail_chunk_at == Some(round) {
             let mut chunks: Vec<_> = call("partial-call", "list_apps", json!({}))
@@ -136,6 +149,7 @@ impl Client {
             stall_checkpoint: false,
             fail_stream_at: None,
             fail_chunk_at: None,
+            overloaded: Vec::new(),
         })
     }
 }
@@ -1056,6 +1070,34 @@ async fn model_failures_after_work_preserve_handoff_and_do_not_replay_actions() 
             assert!(!saved_reply.contains("private-provider-detail"));
         }
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_overloaded_provider_is_asked_again_without_replaying_work() {
+    let mut client = Client::new(vec![
+        call("inspection", "list_apps", json!({})),
+        text("The report is saved."),
+    ]);
+    client.0.overloaded = vec![0, 2, 3];
+    let (answer, bridge) = run(&client, 20, false).await;
+    assert_eq!(answer.unwrap(), "The report is saved.");
+    assert_eq!(bridge.calls.load(Ordering::Relaxed), 1);
+    assert_eq!(client.0.requests.lock().unwrap().len(), 5);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_provider_overloaded_past_every_retry_ends_with_the_handoff() {
+    let mut client = Client::new(vec![
+        call("plan", UPDATE_WORK_PLAN_TOOL, plan(0, "active")),
+        call("inspection", "list_apps", json!({})),
+    ]);
+    client.0.overloaded = (2..8).collect();
+    let (answer, bridge) = run(&client, 20, false).await;
+    let answer = answer.unwrap();
+    assert!(answer.contains("model could not complete the next step"));
+    assert!(answer.contains("Inspect pages and verify the report"));
+    assert_eq!(bridge.calls.load(Ordering::Relaxed), 1);
+    assert_eq!(client.0.requests.lock().unwrap().len(), 8);
 }
 
 #[tokio::test]

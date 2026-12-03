@@ -429,17 +429,22 @@ export interface ISealedApprovalAnswer {
 	envelopes: Record<string, unknown>;
 }
 
-/** The request body that answers a card; it lists `items` only when some call's answer differs. */
+/**
+ * The request body that answers a card; it lists `items` only when some call's answer differs.
+ * `restOfRun` also allows every later call of the run that would ask; a refusal never carries it.
+ */
 export function approvalAnswerBody(
 	approvalId: string,
 	decision: BotApprovalDecision,
 	items?: readonly IBotApprovalItemDecision[],
 	sealed?: ISealedApprovalAnswer,
+	restOfRun?: boolean,
 ) {
 	return {
 		approval_id: approvalId,
 		decision,
 		...(items?.length ? { items } : {}),
+		...(restOfRun && decision !== "deny" ? { rest_of_run: true } : {}),
 		...(sealed ? { card: sealed.card, envelopes: sealed.envelopes } : {}),
 	};
 }
@@ -1198,7 +1203,8 @@ export interface IBotState {
 	deleteToolGrant?(botId: string, tool: string, scope: string): Promise<void>;
 	/**
 	 * Answers the approval card a parked turn sleeps on; the turn runs again unless it was denied.
-	 * On a batch card `decision` covers every call that `items` does not list.
+	 * On a batch card `decision` covers every call that `items` does not list. `restOfRun` also
+	 * allows every later call of that run that would ask.
 	 */
 	answerApproval?(
 		botId: string,
@@ -1207,6 +1213,7 @@ export interface IBotState {
 		decision: BotApprovalDecision,
 		items?: readonly IBotApprovalItemDecision[],
 		sealed?: ISealedApprovalAnswer,
+		restOfRun?: boolean,
 	): Promise<void>;
 	/** Scheduled tasks of a bot with the scheduling capability, soonest first. */
 	listTasks?(botId: string): Promise<IBotTask[]>;
