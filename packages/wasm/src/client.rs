@@ -29,6 +29,12 @@ use tokio::{io::AsyncWriteExt, sync::RwLock};
 const STAGING_DIR: &str = "staging";
 /// A staged file this old was left by a process that never finished.
 const STALE_STAGE_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+/// Registry calls answer within this, whole body included.
+const API_TIMEOUT: Duration = Duration::from_secs(30);
+/// Package files have no deadline: a node binary or widget bundle of a few
+/// hundred MB takes minutes over a phone network. Only a download that
+/// receives nothing for this long is given up.
+const TRANSFER_STALL_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// A downloaded widget bundle on disk with the sha256 of its bytes. The file
 /// is removed again unless [`StagedBundle::persist`] moves it into place.
@@ -152,6 +158,9 @@ pub struct RegistryClient {
     /// names. Taken before the state lock, never while holding it.
     widget_store: Arc<tokio::sync::Mutex<()>>,
     http_client: reqwest::Client,
+    /// Downloads the files a registry answer points at; see
+    /// [`TRANSFER_STALL_TIMEOUT`].
+    transfer_client: reqwest::Client,
 }
 
 impl RegistryClient {
@@ -316,12 +325,7 @@ impl RegistryClient {
     /// Replace a file in one step, so a write that fails halfway leaves the
     /// earlier file under the name an installed entry points at.
     async fn write_replacing(path: &Path, bytes: &[u8]) -> Result<()> {
-        static STAGED: AtomicU64 = AtomicU64::new(0);
-        let staged = path.with_extension(format!(
-            "{}-{}.part",
-            std::process::id(),
-            STAGED.fetch_add(1, Ordering::Relaxed)
-        ));
+        let staged = Self::staged_beside(path);
         let written = async {
             tokio::fs::write(&staged, bytes).await?;
             tokio::fs::rename(&staged, path).await
@@ -331,6 +335,16 @@ impl RegistryClient {
             let _ = tokio::fs::remove_file(&staged).await;
         }
         Ok(written?)
+    }
+
+    /// A name next to `path` that only this write uses.
+    fn staged_beside(path: &Path) -> PathBuf {
+        static STAGED: AtomicU64 = AtomicU64::new(0);
+        path.with_extension(format!(
+            "{}-{}.part",
+            std::process::id(),
+            STAGED.fetch_add(1, Ordering::Relaxed)
+        ))
     }
 
     fn cwasm_sidecar_path(wasm_path: &Path) -> PathBuf {
@@ -394,9 +408,26 @@ impl RegistryClient {
         }
     }
 
+    /// Spells out why a download failed. reqwest calls every failure while a
+    /// body is read, a stall included, "error decoding response body", and
+    /// keeps the cause in its source chain.
+    fn transfer_error(failed: &str, error: reqwest::Error) -> anyhow::Error {
+        let error = error.without_url();
+        if error.is_timeout() {
+            return anyhow!(
+                "{}: the connection timed out (nothing arrived for {} seconds)",
+                failed,
+                TRANSFER_STALL_TIMEOUT.as_secs()
+            );
+        }
+        anyhow!("{}: {:#}", failed, anyhow::Error::from(error))
+    }
+
     pub fn new(config: RegistryConfig) -> Result<Self> {
-        let http_client = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(30))
+        let http_client = reqwest::Client::builder().timeout(API_TIMEOUT).build()?;
+        let transfer_client = reqwest::Client::builder()
+            .connect_timeout(API_TIMEOUT)
+            .read_timeout(TRANSFER_STALL_TIMEOUT)
             .build()?;
 
         Ok(Self {
@@ -405,6 +436,7 @@ impl RegistryClient {
             writing: DirectoryClaims::default(),
             widget_store: Arc::default(),
             http_client,
+            transfer_client,
         })
     }
 
@@ -480,13 +512,32 @@ impl RegistryClient {
         .await?
     }
 
-    /// Writes the body of a bundle download to the staging directory.
-    async fn stage_bundle_download(&self, mut response: reqwest::Response) -> Result<StagedBundle> {
+    /// Downloads the widget bundle of `package_id@version` into the staging
+    /// directory.
+    async fn stage_bundle_download(
+        &self,
+        url: &str,
+        package_id: &str,
+        version: &str,
+    ) -> Result<StagedBundle> {
+        let failed = format!(
+            "Failed to download the widget bundle of {}@{}",
+            package_id, version
+        );
+        let mut response = self
+            .transfer_client
+            .get(url)
+            .send()
+            .await
+            .map_err(|error| Self::transfer_error(&failed, error))?;
+        if !response.status().is_success() {
+            return Err(anyhow!("{}: {}", failed, response.status()));
+        }
         let mut stage = BundleStage::create(&self.config.cache_dir).await?;
         while let Some(chunk) = response
             .chunk()
             .await
-            .map_err(reqwest::Error::without_url)?
+            .map_err(|error| Self::transfer_error(&failed, error))?
         {
             stage.write(&chunk).await?;
         }
@@ -936,24 +987,25 @@ impl RegistryClient {
         let wasm_data = if !has_wasm {
             Vec::new()
         } else if let Some(download_url) = &download.download_url {
-            // Download from CDN/signed URL
+            let failed = format!(
+                "Failed to download the node binary of {}@{}",
+                download.package_id, download.version
+            );
             let wasm_response = self
-                .http_client
+                .transfer_client
                 .get(download_url)
                 .send()
                 .await
-                .map_err(reqwest::Error::without_url)?;
+                .map_err(|error| Self::transfer_error(&failed, error))?;
             if !wasm_response.status().is_success() {
-                return Err(anyhow!(
-                    "Failed to download WASM from CDN: {}",
-                    wasm_response.status()
-                ));
+                return Err(anyhow!("{}: {}", failed, wasm_response.status()));
             }
-            wasm_response
-                .bytes()
-                .await
-                .map_err(reqwest::Error::without_url)?
-                .to_vec()
+            Vec::from(
+                wasm_response
+                    .bytes()
+                    .await
+                    .map_err(|error| Self::transfer_error(&failed, error))?,
+            )
         } else if !download.wasm_base64.is_empty() {
             // Fallback to base64 decoding
             base64_decode(&download.wasm_base64)?
@@ -985,19 +1037,9 @@ impl RegistryClient {
                 )
             })?;
 
-            let bundle_response = self
-                .http_client
-                .get(bundle_url)
-                .send()
-                .await
-                .map_err(reqwest::Error::without_url)?;
-            if !bundle_response.status().is_success() {
-                return Err(anyhow!(
-                    "Failed to download widget bundle: {}",
-                    bundle_response.status()
-                ));
-            }
-            let staged = self.stage_bundle_download(bundle_response).await?;
+            let staged = self
+                .stage_bundle_download(bundle_url, &download.package_id, &download.version)
+                .await?;
             Self::ensure_declared_bundle(&download.package_id, &expected_hash, &staged.hash)?;
             widget_bundle_size = Some(staged.size);
 
@@ -1272,21 +1314,8 @@ impl RegistryClient {
             bundle_hash
         );
 
-        let bundle = self
-            .http_client
-            .get(&answer.download_url)
-            .send()
+        self.stage_bundle_download(&answer.download_url, package_id, version)
             .await
-            .map_err(reqwest::Error::without_url)?;
-        if !bundle.status().is_success() {
-            return Err(anyhow!(
-                "Failed to download widget bundle of {}@{}: {}",
-                package_id,
-                version,
-                bundle.status()
-            ));
-        }
-        self.stage_bundle_download(bundle).await
     }
 
     pub async fn install_version(
@@ -1923,46 +1952,57 @@ impl RegistryClient {
         Ok(packages)
     }
 
-    /// Download a precompiled `.cwasm` artifact and store it next to the `.wasm` file.
+    /// Download a precompiled `.cwasm` artifact and store it next to the `.wasm`
+    /// file. It is several times the size of the `.wasm`, so it goes to disk
+    /// as it arrives and is hashed on the way.
     async fn download_cwasm(
         &self,
         cwasm_url: &str,
         expected_checksum: Option<&str>,
         wasm_path: &Path,
     ) -> Result<()> {
-        let cwasm_response = self
-            .http_client
+        const FAILED: &str = "Failed to download cwasm";
+        let mut response = self
+            .transfer_client
             .get(cwasm_url)
             .send()
             .await
-            .map_err(reqwest::Error::without_url)?;
-        if !cwasm_response.status().is_success() {
-            return Err(anyhow!(
-                "Failed to download cwasm: {}",
-                cwasm_response.status()
-            ));
-        }
-        let cwasm_bytes = cwasm_response
-            .bytes()
-            .await
-            .map_err(reqwest::Error::without_url)?
-            .to_vec();
-
-        if let Some(expected) = expected_checksum {
-            let actual = blake3::hash(&cwasm_bytes).to_hex().to_string();
-            if actual != expected {
-                return Err(anyhow!(
-                    "cwasm checksum mismatch: expected {}, got {}",
-                    expected,
-                    actual
-                ));
-            }
+            .map_err(|error| Self::transfer_error(FAILED, error))?;
+        if !response.status().is_success() {
+            return Err(anyhow!("{}: {}", FAILED, response.status()));
         }
 
         let cwasm_path = Self::cwasm_sidecar_path(wasm_path);
-        tokio::fs::write(&cwasm_path, &cwasm_bytes).await?;
-
-        Ok(())
+        let staged = Self::staged_beside(&cwasm_path);
+        let written: Result<()> = async {
+            let mut file = tokio::fs::File::create(&staged).await?;
+            let mut hasher = blake3::Hasher::new();
+            while let Some(chunk) = response
+                .chunk()
+                .await
+                .map_err(|error| Self::transfer_error(FAILED, error))?
+            {
+                hasher.update(&chunk);
+                file.write_all(&chunk).await?;
+            }
+            file.flush().await?;
+            drop(file);
+            if let Some(expected) = expected_checksum {
+                let actual = hasher.finalize().to_hex();
+                anyhow::ensure!(
+                    actual.as_str() == expected,
+                    "cwasm checksum mismatch: expected {}, got {}",
+                    expected,
+                    actual
+                );
+            }
+            Ok(tokio::fs::rename(&staged, &cwasm_path).await?)
+        }
+        .await;
+        if written.is_err() {
+            let _ = tokio::fs::remove_file(&staged).await;
+        }
+        written
     }
 
     /// If a `.cwasm` file exists next to the `.wasm`, inject it into the AOT
@@ -2997,6 +3037,71 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn test_precompiled_code_is_kept_only_when_its_streamed_bytes_match() {
+        let temp = tempfile::tempdir().unwrap();
+        let precompiled = b"native code".to_vec();
+        let checksum = blake3::hash(&precompiled).to_hex().to_string();
+        let registry = spawn_mock_routes(|_| {
+            HashMap::from([("/precompiled.cwasm".to_string(), precompiled.clone())])
+        })
+        .await;
+        let client = registry_client(&temp.path().join("cache"), &registry);
+        let url = format!("{registry}/precompiled.cwasm");
+
+        let kept = temp.path().join("kept").join("node.wasm");
+        std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
+        client
+            .download_cwasm(&url, Some(&checksum), &kept)
+            .await
+            .unwrap();
+        assert_eq!(
+            std::fs::read(RegistryClient::cwasm_sidecar_path(&kept)).unwrap(),
+            precompiled
+        );
+        assert_eq!(file_names(kept.parent().unwrap()).len(), 1);
+
+        let refused = temp.path().join("refused").join("node.wasm");
+        std::fs::create_dir_all(refused.parent().unwrap()).unwrap();
+        let error = client
+            .download_cwasm(&url, Some(&"0".repeat(64)), &refused)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("checksum mismatch"), "{error}");
+        assert!(file_names(refused.parent().unwrap()).is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_a_bundle_download_cut_off_midway_names_the_download_and_its_cause() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = [0u8; 4096];
+            let _ = stream.read(&mut request).await;
+            let _ = stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\nonly a part")
+                .await;
+        });
+        let temp = tempfile::tempdir().unwrap();
+        let cache_dir = temp.path().join("cache");
+        let client = registry_client(&cache_dir, &base);
+
+        let error = client
+            .stage_bundle_download(&format!("{base}/bundle.flwb"), "com.acme.maps", "1.0.0")
+            .await
+            .err()
+            .unwrap()
+            .to_string();
+        let cause = error
+            .strip_prefix("Failed to download the widget bundle of com.acme.maps@1.0.0: ")
+            .unwrap_or_else(|| panic!("{error}"));
+        assert_ne!(cause, "error decoding response body", "{error}");
+        assert!(file_names(&cache_dir.join(STAGING_DIR)).is_empty());
+    }
+
     fn installed_entry(
         version: &str,
         bundle_hash: &str,
@@ -3179,7 +3284,7 @@ mod tests {
         let package_id = "com.acme.nodes";
         for (failure, message) in [
             ("no link", "no widget bundle download URL"),
-            ("missing", "Failed to download widget bundle"),
+            ("missing", "Failed to download the widget bundle of"),
             ("other bytes", "hash mismatch"),
         ] {
             let temp = tempfile::tempdir().unwrap();
