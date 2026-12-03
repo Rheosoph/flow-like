@@ -329,8 +329,9 @@ describe("desktop packages a project pins", () => {
 		"Failed to download package: 502 Bad Gateway: upstream said: 404 Not Found",
 		"Failed to download package: 429 Too Many Requests",
 		"Failed to download package: 408 Request Timeout",
-		"Failed to download WASM from CDN: 403 Forbidden",
-		"Failed to download widget bundle: 404 Not Found",
+		`Failed to download the node binary of ${PACKAGE}@${PINNED}: 403 Forbidden`,
+		`Failed to download the widget bundle of ${PACKAGE}@${PINNED}: 404 Not Found`,
+		`Failed to download the widget bundle of ${PACKAGE}@${PINNED}: the connection timed out (nothing arrived for 60 seconds)`,
 	])(
 		"an install that failed with `%s` is tried again after five seconds",
 		async (failure) => {
