@@ -8,11 +8,12 @@ use crate::{
         PublishResponse, RegistryConfig, RegistryEntry, SearchFilters, SearchResults,
         WidgetBundleDownload, OFFICIAL_REGISTRY_URL,
     },
-    widget_bundle::{sha256_hex, widget_store_dir, WidgetBundleReader, BUNDLE_MANIFEST_PATH},
+    widget_bundle::{widget_store_dir, WidgetBundleReader, BUNDLE_MANIFEST_PATH},
     widget_frame::{is_valid_bundle_hash, is_valid_package_id},
 };
 use anyhow::{anyhow, Result};
 use chrono::Utc;
+use flow_like_wasm_schema::Sha256Hasher;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -20,8 +21,102 @@ use std::{
         atomic::{AtomicU64, Ordering},
         Arc, Mutex, PoisonError,
     },
+    time::{Duration, SystemTime},
 };
-use tokio::sync::RwLock;
+use tokio::{io::AsyncWriteExt, sync::RwLock};
+
+/// Downloads are written here first. No package name leads to this directory.
+const STAGING_DIR: &str = "staging";
+/// A staged file this old was left by a process that never finished.
+const STALE_STAGE_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// A downloaded widget bundle on disk with the sha256 of its bytes. The file
+/// is removed again unless [`StagedBundle::persist`] moves it into place.
+struct StagedBundle {
+    path: PathBuf,
+    hash: String,
+    size: u64,
+}
+
+impl StagedBundle {
+    /// Moves the file to `target` in one step, replacing what is there.
+    async fn persist(self, target: &Path) -> Result<()> {
+        if let Some(parent) = target.parent() {
+            tokio::fs::create_dir_all(parent).await?;
+        }
+        Ok(tokio::fs::rename(&self.path, target).await?)
+    }
+}
+
+impl Drop for StagedBundle {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+/// Writes a download to the staging directory and hashes it on the way, so
+/// the bytes never have to be held in memory.
+struct BundleStage {
+    file: tokio::fs::File,
+    staged: StagedBundle,
+    hasher: Sha256Hasher,
+}
+
+impl BundleStage {
+    async fn create(cache_dir: &Path) -> Result<Self> {
+        static STAGED: AtomicU64 = AtomicU64::new(0);
+        let directory = cache_dir.join(STAGING_DIR);
+        tokio::fs::create_dir_all(&directory).await?;
+        Self::sweep(&directory).await;
+        let path = directory.join(format!(
+            "{}-{}.flwb.part",
+            std::process::id(),
+            STAGED.fetch_add(1, Ordering::Relaxed)
+        ));
+        let file = tokio::fs::File::create(&path).await?;
+        Ok(Self {
+            file,
+            staged: StagedBundle {
+                path,
+                hash: String::new(),
+                size: 0,
+            },
+            hasher: Sha256Hasher::default(),
+        })
+    }
+
+    /// Best-effort: a crashed download would otherwise stay forever.
+    async fn sweep(directory: &Path) {
+        let Ok(mut entries) = tokio::fs::read_dir(directory).await else {
+            return;
+        };
+        while let Ok(Some(entry)) = entries.next_entry().await {
+            let stale = entry
+                .metadata()
+                .await
+                .ok()
+                .and_then(|metadata| metadata.modified().ok())
+                .and_then(|modified| SystemTime::now().duration_since(modified).ok())
+                .is_some_and(|age| age > STALE_STAGE_AGE);
+            if stale {
+                let _ = tokio::fs::remove_file(entry.path()).await;
+            }
+        }
+    }
+
+    async fn write(&mut self, chunk: &[u8]) -> Result<()> {
+        self.hasher.update(chunk);
+        self.staged.size += chunk.len() as u64;
+        Ok(self.file.write_all(chunk).await?)
+    }
+
+    async fn finish(mut self) -> Result<StagedBundle> {
+        self.file.flush().await?;
+        drop(self.file);
+        self.staged.hash = self.hasher.finish();
+        Ok(self.staged)
+    }
+}
 
 /// The packages whose files an install is replacing right now, by the name of
 /// their directory, each with its id and the number of installs writing there.
@@ -351,55 +446,51 @@ impl RegistryClient {
             || manifest.wasm_path.as_deref().is_some_and(|p| !p.is_empty())
     }
 
-    /// Verify a widget bundle against `expected_hash` (when given) and unpack
-    /// it into the content-addressed widget store. Returns the bundle hash and
-    /// the unpacked directory. Skips unpacking when the store dir already
-    /// exists for that hash.
-    fn verify_and_unpack_widget_bundle(
-        cache_dir: &Path,
-        package_id: &str,
-        bundle_bytes: Vec<u8>,
-        expected_hash: Option<&str>,
-    ) -> Result<(String, PathBuf)> {
-        let actual_hash = sha256_hex(&bundle_bytes);
-        if let Some(expected) = expected_hash.filter(|h| !h.is_empty()) {
-            if expected != actual_hash {
-                return Err(anyhow!(
-                    "Widget bundle hash mismatch for '{}': manifest declares {}, downloaded bundle is {}",
-                    package_id,
-                    expected,
-                    actual_hash
-                ));
-            }
+    /// Refuses a bundle whose bytes are not the ones the manifest declares.
+    fn ensure_declared_bundle(package_id: &str, expected: &str, actual: &str) -> Result<()> {
+        if !expected.is_empty() && expected != actual {
+            return Err(anyhow!(
+                "Widget bundle hash mismatch for '{}': manifest declares {}, downloaded bundle is {}",
+                package_id,
+                expected,
+                actual
+            ));
         }
-
-        let dest = widget_store_dir(cache_dir, package_id, &actual_hash);
-        if dest.is_dir() {
-            return Ok((actual_hash, dest));
-        }
-
-        let mut reader = WidgetBundleReader::from_bytes(bundle_bytes)?;
-        reader.unpack(&dest)?;
-        Ok((actual_hash, dest))
+        Ok(())
     }
 
+    /// Unpacks the bundle file at `bundle_path`, whose bytes hash to
+    /// `bundle_hash`, into the content-addressed widget store and returns the
+    /// unpacked directory. Skips unpacking when the store dir already exists
+    /// for that hash. The file is read entry by entry, never as a whole.
     async fn install_widget_bundle(
         &self,
         package_id: &str,
-        bundle_bytes: Vec<u8>,
-        expected_hash: Option<String>,
-    ) -> Result<(String, PathBuf)> {
-        let cache_dir = self.config.cache_dir.clone();
-        let package_id = package_id.to_string();
+        bundle_path: &Path,
+        bundle_hash: &str,
+    ) -> Result<PathBuf> {
+        let dest = widget_store_dir(&self.config.cache_dir, package_id, bundle_hash);
+        let bundle_path = bundle_path.to_path_buf();
         tokio::task::spawn_blocking(move || {
-            Self::verify_and_unpack_widget_bundle(
-                &cache_dir,
-                &package_id,
-                bundle_bytes,
-                expected_hash.as_deref(),
-            )
+            if !dest.is_dir() {
+                WidgetBundleReader::open(&bundle_path)?.unpack(&dest)?;
+            }
+            Ok(dest)
         })
         .await?
+    }
+
+    /// Writes the body of a bundle download to the staging directory.
+    async fn stage_bundle_download(&self, mut response: reqwest::Response) -> Result<StagedBundle> {
+        let mut stage = BundleStage::create(&self.config.cache_dir).await?;
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(reqwest::Error::without_url)?
+        {
+            stage.write(&chunk).await?;
+        }
+        stage.finish().await
     }
 
     fn installed_version_ready(&self, package_id: &str, iv: &InstalledVersion) -> bool {
@@ -873,7 +964,7 @@ impl RegistryClient {
         // Everything the registry can still fail happens before a file of this
         // version is replaced. The bundle is verified and unpacked first: its
         // store directory is named by its hash, so it stands in for nothing.
-        let mut widget_bundle: Option<(Vec<u8>, String)> = None;
+        let mut widget_bundle: Option<StagedBundle> = None;
         let mut widget_bundle_size: Option<u64> = None;
         if !download.manifest.widgets.is_empty() {
             let expected_hash = download
@@ -906,22 +997,14 @@ impl RegistryClient {
                     bundle_response.status()
                 ));
             }
-            let bundle_bytes = bundle_response
-                .bytes()
-                .await
-                .map_err(reqwest::Error::without_url)?
-                .to_vec();
-            widget_bundle_size = Some(bundle_bytes.len() as u64);
+            let staged = self.stage_bundle_download(bundle_response).await?;
+            Self::ensure_declared_bundle(&download.package_id, &expected_hash, &staged.hash)?;
+            widget_bundle_size = Some(staged.size);
 
             let _store = self.widget_store.lock().await;
-            let (hash, _store_dir) = self
-                .install_widget_bundle(
-                    &download.package_id,
-                    bundle_bytes.clone(),
-                    Some(expected_hash),
-                )
+            self.install_widget_bundle(&download.package_id, &staged.path, &staged.hash)
                 .await?;
-            widget_bundle = Some((bundle_bytes, hash));
+            widget_bundle = Some(staged);
         }
 
         // Held until the record is written: the check before the request saw
@@ -962,15 +1045,16 @@ impl RegistryClient {
         let mut widget_bundle_path: Option<PathBuf> = None;
         let mut widget_bundle_hash: Option<String> = None;
         let mut store = None;
-        if let Some((bundle_bytes, hash)) = widget_bundle {
+        if let Some(staged) = widget_bundle {
             let bundle_path =
                 self.versioned_widget_bundle_path(&download.package_id, &download.version);
-            Self::write_replacing(&bundle_path, &bundle_bytes).await?;
+            let hash = staged.hash.clone();
+            staged.persist(&bundle_path).await?;
             // No record names the unpacked bundle yet, so an install or
             // uninstall of this package that pruned the store since removed
             // it. It is put back, and no prune runs until the record is written.
             store = Some(self.widget_store.lock().await);
-            self.install_widget_bundle(&download.package_id, bundle_bytes, Some(hash.clone()))
+            self.install_widget_bundle(&download.package_id, &bundle_path, &hash)
                 .await?;
             widget_bundle_path = Some(bundle_path);
             widget_bundle_hash = Some(hash);
@@ -1100,11 +1184,12 @@ impl RegistryClient {
         let mut store = self.widget_store.lock().await;
         if !self.widget_bundle_unpacked(package_id, bundle_hash) {
             drop(store);
-            let bytes = self
+            let staged = self
                 .fetch_widget_bundle(package_id, version, bundle_hash, auth_token, app_id)
                 .await?;
+            Self::ensure_declared_bundle(package_id, bundle_hash, &staged.hash)?;
             store = self.widget_store.lock().await;
-            self.install_widget_bundle(package_id, bytes, Some(bundle_hash.to_string()))
+            self.install_widget_bundle(package_id, &staged.path, &staged.hash)
                 .await?;
         }
         let recorded = self
@@ -1143,7 +1228,7 @@ impl RegistryClient {
         bundle_hash: &str,
         auth_token: Option<&str>,
         app_id: Option<&str>,
-    ) -> Result<Vec<u8>> {
+    ) -> Result<StagedBundle> {
         let mut url = reqwest::Url::parse(&self.config.default_registry)?;
         url.path_segments_mut()
             .map_err(|_| {
@@ -1201,11 +1286,7 @@ impl RegistryClient {
                 bundle.status()
             ));
         }
-        Ok(bundle
-            .bytes()
-            .await
-            .map_err(reqwest::Error::without_url)?
-            .to_vec())
+        self.stage_bundle_download(bundle).await
     }
 
     pub async fn install_version(
@@ -1550,41 +1631,62 @@ impl RegistryClient {
                 .join(candidate)
         };
 
-        let bundle_bytes = tokio::fs::read(&bundle_path).await.map_err(|e| {
+        let declared = manifest.widgets.clone();
+        let package_id = manifest.id.clone();
+        let cache_dir = self.config.cache_dir.clone();
+        let path = bundle_path.clone();
+        // Local dev: the manifest hash may be stale after a rebuild, so the
+        // bundle is keyed by its actual content hash instead of being rejected.
+        let (hash, widgets) = tokio::task::spawn_blocking(move || {
+            Self::unpack_local_widget_bundle(&cache_dir, &package_id, &path, &declared)
+        })
+        .await??;
+
+        Ok((Some(bundle_path), Some(hash), widgets))
+    }
+
+    /// Reads a developer's bundle file entry by entry: its hash, its widget
+    /// entries and, unless that hash is already unpacked, its files. A build
+    /// can rewrite the file meanwhile, so the result stands only when the
+    /// file still has the bytes the hash was taken from.
+    fn unpack_local_widget_bundle(
+        cache_dir: &Path,
+        package_id: &str,
+        bundle_path: &Path,
+        declared: &[PackageWidgetEntry],
+    ) -> Result<(String, Vec<PackageWidgetEntry>)> {
+        let (mut reader, hash) = WidgetBundleReader::open_hashed(bundle_path).map_err(|e| {
             anyhow!(
                 "Failed to read widget bundle for '{}' at {:?}: {}",
-                manifest.id,
+                package_id,
                 bundle_path,
                 e
             )
         })?;
-
-        let widgets = {
-            let bytes = bundle_bytes.clone();
-            let declared = manifest.widgets.clone();
-            let package_id = manifest.id.clone();
-            tokio::task::spawn_blocking(move || -> Result<Vec<PackageWidgetEntry>> {
-                let mut reader = WidgetBundleReader::from_bytes(bytes)?;
-                reader.manifest_widgets(&declared)
-            })
-            .await?
-            .map_err(|e| {
-                anyhow!(
-                    "Failed to read widget contracts from the bundle of '{}' at {:?}: {}",
-                    package_id,
-                    bundle_path,
-                    e
-                )
-            })?
-        };
-
-        // Local dev: the manifest hash may be stale after a rebuild, so the
-        // bundle is keyed by its actual content hash instead of being rejected.
-        let (hash, _store_dir) = self
-            .install_widget_bundle(&manifest.id, bundle_bytes, None)
-            .await?;
-
-        Ok((Some(bundle_path), Some(hash), widgets))
+        let widgets = reader.manifest_widgets(declared).map_err(|e| {
+            anyhow!(
+                "Failed to read widget contracts from the bundle of '{}' at {:?}: {}",
+                package_id,
+                bundle_path,
+                e
+            )
+        })?;
+        let dest = widget_store_dir(cache_dir, package_id, &hash);
+        let unpacked = !dest.is_dir();
+        if unpacked {
+            reader.unpack(&dest)?;
+        }
+        if !reader.still_hashes_to(&hash)? {
+            if unpacked {
+                let _ = std::fs::remove_dir_all(&dest);
+            }
+            anyhow::bail!(
+                "Widget bundle for '{}' at {:?} changed while it was read; register it again once the build has finished",
+                package_id,
+                bundle_path
+            );
+        }
+        Ok((hash, widgets))
     }
 
     /// Unregister a local package without deleting its WASM file.
@@ -1614,9 +1716,11 @@ impl RegistryClient {
             tokio::fs::create_dir_all(&packages_dir).await?;
         }
 
-        let widgets_dir = self.config.cache_dir.join("widgets");
-        if widgets_dir.exists() {
-            tokio::fs::remove_dir_all(&widgets_dir).await?;
+        for directory in ["widgets", STAGING_DIR] {
+            let directory = self.config.cache_dir.join(directory);
+            if directory.exists() {
+                tokio::fs::remove_dir_all(&directory).await?;
+            }
         }
 
         let mut state = self.state.write().await;
@@ -2051,59 +2155,119 @@ mod tests {
         assert!(!pairs.contains_key("ids"));
     }
 
-    #[test]
-    fn test_verify_and_unpack_rejects_hash_mismatch() {
-        let temp = tempfile::tempdir().unwrap();
-        let (bytes, _hash) = build_test_bundle("com.example.tamper", "kpi-card", "v1");
+    /// Stages `bytes` the way a download does, in pieces.
+    async fn stage_bytes(cache_dir: &Path, bytes: &[u8]) -> StagedBundle {
+        let mut stage = BundleStage::create(cache_dir).await.unwrap();
+        for chunk in bytes.chunks(7) {
+            stage.write(chunk).await.unwrap();
+        }
+        stage.finish().await.unwrap()
+    }
 
-        let err = RegistryClient::verify_and_unpack_widget_bundle(
-            temp.path(),
-            "com.example.tamper",
-            bytes,
-            Some("deadbeef"),
-        )
-        .unwrap_err();
-        assert!(err.to_string().contains("hash mismatch"));
-        assert!(!temp.path().join("widgets").exists());
+    fn staged_files(cache_dir: &Path) -> Vec<PathBuf> {
+        std::fs::read_dir(cache_dir.join(STAGING_DIR))
+            .map(|entries| entries.map(|entry| entry.unwrap().path()).collect())
+            .unwrap_or_default()
     }
 
     #[test]
-    fn test_verify_and_unpack_rejects_tampered_bundle() {
+    fn test_a_bundle_other_than_the_declared_one_is_refused() {
+        let error =
+            RegistryClient::ensure_declared_bundle("com.example.tamper", "deadbeef", "c0ffee")
+                .unwrap_err();
+        assert!(error.to_string().contains("hash mismatch"), "{error}");
+        assert!(error.to_string().contains("deadbeef"), "{error}");
+        RegistryClient::ensure_declared_bundle("com.example.ok", "c0ffee", "c0ffee").unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_a_staged_bundle_is_hashed_on_the_way_and_leaves_nothing_behind() {
         let temp = tempfile::tempdir().unwrap();
+        let (bytes, hash) = build_test_bundle("com.example.ok", "kpi-card", "v1");
+
+        let staged = stage_bytes(temp.path(), &bytes).await;
+        assert_eq!(staged.hash, hash);
+        assert_eq!(staged.size, bytes.len() as u64);
+        assert_eq!(std::fs::read(&staged.path).unwrap(), bytes);
+        assert_eq!(
+            staged_files(temp.path()),
+            std::slice::from_ref(&staged.path)
+        );
+
+        let target = temp
+            .path()
+            .join("wasm/nodes/com.example.ok/1.0.0/widgets.flwb");
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        std::fs::write(&target, b"an earlier bundle").unwrap();
+        staged.persist(&target).await.unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), bytes);
+        assert!(staged_files(temp.path()).is_empty());
+
+        drop(stage_bytes(temp.path(), &bytes).await);
+        assert!(staged_files(temp.path()).is_empty());
+
+        let unfinished = BundleStage::create(temp.path()).await.unwrap();
+        assert_eq!(staged_files(temp.path()).len(), 1);
+        drop(unfinished);
+        assert!(staged_files(temp.path()).is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_a_stage_left_by_a_dead_process_is_swept() {
+        let temp = tempfile::tempdir().unwrap();
+        let directory = temp.path().join(STAGING_DIR);
+        std::fs::create_dir_all(&directory).unwrap();
+        let abandoned = directory.join("1-0.flwb.part");
+        let recent = directory.join("1-1.flwb.part");
+        for path in [&abandoned, &recent] {
+            std::fs::write(path, b"partial").unwrap();
+        }
+        std::fs::File::options()
+            .write(true)
+            .open(&abandoned)
+            .unwrap()
+            .set_modified(SystemTime::now() - STALE_STAGE_AGE - Duration::from_secs(60))
+            .unwrap();
+
+        let stage = BundleStage::create(temp.path()).await.unwrap();
+        assert!(!abandoned.exists());
+        assert!(recent.exists());
+        drop(stage);
+    }
+
+    #[tokio::test]
+    async fn test_unpack_rejects_tampered_bundle() {
+        let temp = tempfile::tempdir().unwrap();
+        let client = test_client(temp.path());
         let (mut bytes, _hash) = build_test_bundle("com.example.tamper", "kpi-card", "v1");
 
-        // Flip a byte in the middle of the archive; pass the recomputed
-        // whole-file hash so the per-entry verification has to catch it.
+        // Flip a byte in the middle of the archive; its whole-file hash is
+        // the staged one, so the per-entry verification has to catch it.
         let mid = bytes.len() / 2;
         bytes[mid] ^= 0xff;
-        let tampered_hash = sha256_hex(&bytes);
+        let staged = stage_bytes(temp.path(), &bytes).await;
 
-        let result = RegistryClient::verify_and_unpack_widget_bundle(
-            temp.path(),
-            "com.example.tamper",
-            bytes,
-            Some(&tampered_hash),
-        );
+        let result = client
+            .install_widget_bundle("com.example.tamper", &staged.path, &staged.hash)
+            .await;
         assert!(result.is_err());
         assert!(
-            !widget_store_dir(temp.path(), "com.example.tamper", &tampered_hash).exists(),
+            !widget_store_dir(temp.path(), "com.example.tamper", &staged.hash).exists(),
             "tampered bundle must not land in the widget store"
         );
     }
 
-    #[test]
-    fn test_verify_and_unpack_success() {
+    #[tokio::test]
+    async fn test_unpack_success() {
         let temp = tempfile::tempdir().unwrap();
+        let client = test_client(temp.path());
         let (bytes, hash) = build_test_bundle("com.example.ok", "kpi-card", "v1");
+        let staged = stage_bytes(temp.path(), &bytes).await;
 
-        let (actual, dest) = RegistryClient::verify_and_unpack_widget_bundle(
-            temp.path(),
-            "com.example.ok",
-            bytes,
-            Some(&hash),
-        )
-        .unwrap();
-        assert_eq!(actual, hash);
+        let dest = client
+            .install_widget_bundle("com.example.ok", &staged.path, &staged.hash)
+            .await
+            .unwrap();
         assert_eq!(dest, widget_store_dir(temp.path(), "com.example.ok", &hash));
         assert!(dest.join("bundle.json").exists());
         assert!(dest.join("widgets/kpi-card/index.html").exists());
@@ -3560,6 +3724,10 @@ mod tests {
 
         let store = widget_store_dir(&cache_dir, "com.acme.maps", &hash);
         assert!(store.join(BUNDLE_MANIFEST_PATH).is_file());
+        assert!(
+            staged_files(&cache_dir).is_empty(),
+            "the download is staged on disk only until it is unpacked"
+        );
         assert!(client.get_installed("com.acme.maps").await.is_none());
         client.prune_widget_store("com.acme.maps").await;
         assert!(store.is_dir(), "a prune keeps a cached bundle");
@@ -3600,6 +3768,7 @@ mod tests {
         assert!(error.to_string().contains("hash mismatch"), "{error}");
 
         assert!(!cache_dir.join("widgets").join("com.acme.maps").exists());
+        assert!(staged_files(&cache_dir).is_empty());
         assert!(client.state.read().await.widget_bundles.is_empty());
     }
 

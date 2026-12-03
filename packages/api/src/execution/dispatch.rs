@@ -125,6 +125,18 @@
 use tracing::Instrument;
 
 use crate::quota::RunRecord;
+#[cfg_attr(
+    not(any(
+        feature = "lambda",
+        feature = "sqs",
+        feature = "storage-queue",
+        feature = "pubsub"
+    )),
+    allow(
+        unused_imports,
+        reason = "staging paths of the queue and Lambda backends"
+    )
+)]
 use flow_like_storage::Path as StorePath;
 use flow_like_storage::files::store::FlowLikeStore;
 use flow_like_types::channel::ChannelGrant;
@@ -746,6 +758,10 @@ impl Dispatcher {
         // Determine if any AWS SDK clients are needed
         #[allow(unused_variables)]
         let needs_aws = {
+            #[cfg_attr(
+                not(any(feature = "lambda", feature = "sqs")),
+                allow(unused_mut, reason = "set by the Lambda and SQS backends")
+            )]
             let mut needed = false;
             #[cfg(feature = "lambda")]
             {

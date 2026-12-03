@@ -89,7 +89,7 @@ describe("model rating", () => {
 	});
 
 	test("does not rank old versions or unversioned estimates on the current scale", () => {
-		for (const version of [undefined, "4.0", "5.0", "5.0.0"]) {
+		for (const version of [undefined, "4.0", "5.0", "5.0.0", "5.0.3", "6.0"]) {
 			expect(
 				bitRating(
 					bit(IBitTypes.Llm, {
@@ -104,7 +104,9 @@ describe("model rating", () => {
 		for (const invalidEstimate of [
 			{ ...estimate, version: undefined },
 			{ ...estimate, version: "4.0" },
+			{ ...estimate, version: "5.0.2" },
 			{ ...estimate, method: undefined },
+			{ ...estimate, method: "unrecognized-estimate" },
 		]) {
 			expect(
 				bitRating(
@@ -112,6 +114,72 @@ describe("model rating", () => {
 						...currentVersion,
 						benchmark_status: "estimated",
 						intelligence_estimate: invalidEstimate,
+					}),
+				),
+			).toBeNull();
+		}
+	});
+
+	test("retains the exact supported version for measured scores and family estimates", () => {
+		for (const version of ["5.0.1", "5.0.2"]) {
+			const evaluations = {
+				artificial_analysis_intelligence_index_version: version,
+				benchmark_status: "measured",
+				artificial_analysis_intelligence_index: 38.02,
+			};
+			expect(bitRating(bit(IBitTypes.Llm, evaluations))).toMatchObject({
+				version,
+				score: 38.02,
+				estimated: false,
+			});
+			expect(
+				bitRating(
+					bit(IBitTypes.Llm, {
+						...evaluations,
+						benchmark_status: "estimated",
+						intelligence_estimate: {
+							...estimate,
+							version,
+							method: "model-family-estimate",
+						},
+					}),
+				),
+			).toMatchObject({ version, score: estimate.score, estimated: true });
+		}
+	});
+
+	test("shows family estimates with their evidence and uncertainty", () => {
+		const familyEstimate = {
+			...estimate,
+			method: "model-family-estimate",
+			reasoning: "Uses the previous model in the same family as a guide.",
+		};
+		const evaluations = {
+			...currentVersion,
+			benchmark_status: "estimated",
+			intelligence_estimate: familyEstimate,
+		};
+		expect(bitRating(bit(IBitTypes.Llm, evaluations))).toMatchObject({
+			kind: "intelligence",
+			score: familyEstimate.score,
+			estimated: true,
+			low: familyEstimate.low,
+			high: familyEstimate.high,
+			confidence: familyEstimate.confidence,
+			reasoning: familyEstimate.reasoning,
+			sources: familyEstimate.sources,
+			updatedAt: familyEstimate.updated_at,
+		});
+		for (const invalid of [
+			{ ...familyEstimate, version: "4.0" },
+			{ ...familyEstimate, reasoning: "" },
+			{ ...familyEstimate, high: familyEstimate.score - 1 },
+		]) {
+			expect(
+				bitRating(
+					bit(IBitTypes.Llm, {
+						...evaluations,
+						intelligence_estimate: invalid,
 					}),
 				),
 			).toBeNull();

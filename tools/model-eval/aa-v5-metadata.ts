@@ -1,5 +1,3 @@
-import { AA_V5_VERSION } from "./aa-v5";
-
 type Evaluation = Record<string, unknown>;
 
 const METHODOLOGY =
@@ -14,8 +12,9 @@ const AA_FIELDS = new Set([
 	"tool use",
 	"safety",
 ]);
-const CAPABILITY_SCOPE =
-	"Coding, reasoning, tool-use and factuality ratings use available AA v5.0.1 task results. Unavailable measurements are left unrated. The AA intelligence suite does not measure harmful-content safety.";
+function capabilityScope(version: string): string {
+	return `Coding, reasoning, tool-use and factuality ratings use available AA v${version} task results. Unavailable measurements are left unrated. The AA intelligence suite does not measure harmful-content safety.`;
+}
 
 function record(value: unknown): Evaluation {
 	return value && typeof value === "object" && !Array.isArray(value)
@@ -49,10 +48,8 @@ function source(value: unknown): string | null {
 }
 
 function summary(evaluations: Evaluation): string | null {
-	if (
-		evaluations.artificial_analysis_intelligence_index_version !== AA_V5_VERSION
-	)
-		return null;
+	const version = evaluations.artificial_analysis_intelligence_index_version;
+	if (version !== "5.0.1" && version !== "5.0.2") return null;
 	const measured = evaluations.artificial_analysis_intelligence_index;
 	const benchmarkSource =
 		source(evaluations.benchmark_source_url) ?? METHODOLOGY;
@@ -65,13 +62,14 @@ function summary(evaluations: Evaluation): string | null {
 			typeof evaluations.benchmark_reasoning_effort === "string"
 				? evaluations.benchmark_reasoning_effort.trim()
 				: "";
-		return `Artificial Analysis Intelligence Index v${AA_V5_VERSION}: ${number(measured)}${name ? ` for ${name}` : ""}. ${effort ? `Evaluated reasoning effort: ${effort}. ` : ""}Runtime settings can differ from the evaluated configuration. Source: ${benchmarkSource}`;
+		return `Artificial Analysis Intelligence Index v${version}: ${number(measured)}${name ? ` for ${name}` : ""}. ${effort ? `Evaluated reasoning effort: ${effort}. ` : ""}Runtime settings can differ from the evaluated configuration. Source: ${benchmarkSource}`;
 	}
 	const estimate = record(evaluations.intelligence_estimate);
 	if (
 		evaluations.benchmark_status === "estimated" &&
-		estimate.version === AA_V5_VERSION &&
-		estimate.method === "paired-version-calibration" &&
+		estimate.version === version &&
+		(estimate.method === "paired-version-calibration" ||
+			estimate.method === "model-family-estimate") &&
 		score(estimate.score) &&
 		score(estimate.low) &&
 		score(estimate.high) &&
@@ -79,6 +77,24 @@ function summary(evaluations: Evaluation): string | null {
 		estimate.score <= estimate.high &&
 		["low", "medium"].includes(String(estimate.confidence))
 	) {
+		if (estimate.method === "model-family-estimate") {
+			const links = Array.isArray(estimate.sources)
+				? [
+						...new Set(
+							estimate.sources
+								.map(source)
+								.filter((url): url is string => Boolean(url)),
+						),
+					]
+				: [];
+			if (
+				typeof estimate.reasoning !== "string" ||
+				!estimate.reasoning.trim() ||
+				!links.length
+			)
+				return null;
+			return `Estimated Intelligence Index on the AA v${version} scale: ${number(estimate.score)}, judgment range ${number(estimate.low)} to ${number(estimate.high)}, ${estimate.confidence} confidence. This catalog estimate uses related models as a guide. It is not a measured Artificial Analysis result. ${estimate.reasoning.trim()} The range is not a statistical confidence interval. Sources: ${links.join(", ")}`;
+		}
 		const priorSource = source(record(estimate.prior).source);
 		const links = [
 			...new Set(
@@ -87,14 +103,14 @@ function summary(evaluations: Evaluation): string | null {
 				),
 			),
 		];
-		return `Estimated Intelligence Index on the AA v${AA_V5_VERSION} scale: ${number(estimate.score)}, judgment range ${number(estimate.low)} to ${number(estimate.high)}, ${estimate.confidence} confidence. This catalog estimate is calibrated from paired legacy-catalog and v${AA_V5_VERSION} scores; it is not a measured Artificial Analysis result. The legacy catalog mixed index versions, so this is not an exact v4.3 conversion. The range is not a statistical confidence interval. Sources: ${links.join(", ")}`;
+		return `Estimated Intelligence Index on the AA v${version} scale: ${number(estimate.score)}, judgment range ${number(estimate.low)} to ${number(estimate.high)}, ${estimate.confidence} confidence. This catalog estimate is calibrated from paired legacy-catalog and v${version} scores; it is not a measured Artificial Analysis result. The legacy catalog mixed index versions, so this is not an exact v4.3 conversion. The range is not a statistical confidence interval. Sources: ${links.join(", ")}`;
 	}
 	if (
 		["not_evaluated", "unmatched"].includes(
 			String(evaluations.benchmark_status),
 		)
 	) {
-		return `No current Artificial Analysis Intelligence Index v${AA_V5_VERSION} result${evaluations.benchmark_status === "unmatched" ? "; no matching evaluated model was found" : " is available"}. Source: ${benchmarkSource}`;
+		return `No current Artificial Analysis Intelligence Index v${version} result${evaluations.benchmark_status === "unmatched" ? "; no matching evaluated model was found" : " is available"}. Source: ${benchmarkSource}`;
 	}
 	return null;
 }
@@ -136,7 +152,7 @@ function rankingRationale(paragraph: string): string {
 		.join(" ");
 }
 
-function capabilityProse(paragraph: string): string {
+function capabilityProse(paragraph: string, version: string): string {
 	if (paragraph.startsWith("Capability ratings:")) {
 		let cleaned = paragraph.replace(
 			/Ratings for ([^.]+) include researched estimates\./,
@@ -154,9 +170,12 @@ function capabilityProse(paragraph: string): string {
 			/The Safety rating follows the catalog's factual-reliability convention\.\s*It is not a harmful-content safety assessment\.\s*/g,
 			"",
 		);
-		return cleaned.includes(CAPABILITY_SCOPE)
-			? cleaned
-			: `${cleaned.trim()} ${CAPABILITY_SCOPE}`;
+		const scope = capabilityScope(version);
+		cleaned = cleaned.replace(
+			/Coding, reasoning, tool-use and factuality ratings use available AA v5\.0\.[12] task results\./,
+			`Coding, reasoning, tool-use and factuality ratings use available AA v${version} task results.`,
+		);
+		return cleaned.includes(scope) ? cleaned : `${cleaned.trim()} ${scope}`;
 	}
 	if (
 		/^(?:Estimated capability evidence|AA-derived capability (?:ratings|scores))\b/.test(
@@ -179,6 +198,9 @@ export function refreshBenchmarkDescription(
 ): string {
 	const current = summary(evaluations);
 	if (!current) return description;
+	const version = String(
+		evaluations.artificial_analysis_intelligence_index_version,
+	);
 	const output: string[] = [];
 	let inserted = false;
 	const insert = () => {
@@ -227,13 +249,13 @@ export function refreshBenchmarkDescription(
 		) {
 			cleaned = cleaned.replace(
 				"Identical capability to the standard build, including image understanding.",
-				"Based on the standard model, with image input support. Its intelligence estimate uses the base model as a proxy; this modified build has no direct AA v5.0.1 measurement.",
+				`Based on the standard model, with image input support. Its intelligence estimate uses the base model as a proxy; this modified build has no direct AA v${version} measurement.`,
 			);
 		}
 		const removedScore =
 			cleaned !== paragraph &&
 			/Artificial Analysis|intelligence score/.test(paragraph);
-		cleaned = capabilityProse(cleaned.trim());
+		cleaned = capabilityProse(cleaned.trim(), version);
 		if (removedScore && paragraph.startsWith("Artificial Analysis reports"))
 			insert();
 		if (cleaned) output.push(cleaned);

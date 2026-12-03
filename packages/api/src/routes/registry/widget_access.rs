@@ -12,10 +12,17 @@
 //! of the bundle that code already runs from. A token minted through a
 //! project's licence also names the project, and every request re-checks that
 //! the project still licenses the version.
+//!
+//! A browser caches by URL, and the token is part of the URL of every file
+//! the frame loads. So the token is the same string for everyone who is let
+//! into one bundle (through one project, when through a project) during one
+//! [`ACCESS_WINDOW_SECONDS`] window: it is signed over claims that depend on
+//! the window alone. A token that changed with every request for one would
+//! make each page load download the widget again.
 
 use super::widget_asset::authorize_widget_version;
 use super::widget_policy::{invalid_app_id, parse_widget_request};
-use crate::backend_jwt::{self, BackendJwtError, TokenType, issuer, make_time_claims};
+use crate::backend_jwt::{self, BackendJwtError, TokenType, issuer};
 use crate::error::ApiError;
 use crate::middleware::jwt::AppUser;
 use crate::state::AppState;
@@ -24,12 +31,56 @@ use axum::extract::{Path, State};
 use axum::http::header;
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
+use flow_like_wasm_schema::sha256_hex;
 use flow_like_wasm_schema::widget_frame::{is_valid_package_id, is_web_grant_token};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 /// Leads the sandbox path segment that carries an access token.
 pub const WIDGET_ACCESS_SEGMENT_PREFIX: char = '~';
+
+/// How long the token of one bundle stays the same string, and with it how
+/// long a browser can reuse the files it cached under it. A token works for
+/// this long plus the lifetime a host is told to reuse it for, so a longer
+/// window also means a leaked sandbox URL reaches the bundle's files longer.
+pub const ACCESS_WINDOW_SECONDS: i64 = 30 * 24 * 60 * 60;
+/// How far the clocks of two API instances may differ around a window start.
+const ACCESS_CLOCK_SKEW_SECONDS: i64 = 60;
+
+/// Start of the window `now` lies in. Each binding starts its windows at its
+/// own moment, so the tokens of all bundles never change at once.
+fn access_window_start(now: i64, binding: &[&str]) -> i64 {
+    let digest = sha256_hex(binding.join("\n").as_bytes());
+    let offset = u64::from_str_radix(&digest[..15], 16).unwrap_or(0) as i64 % ACCESS_WINDOW_SECONDS;
+    (now - offset).div_euclid(ACCESS_WINDOW_SECONDS) * ACCESS_WINDOW_SECONDS + offset
+}
+
+/// The claims every mint for this binding signs while `now` lies in one window.
+fn access_claims(
+    package_id: &str,
+    version: &str,
+    bundle_hash: &str,
+    app_id: Option<&str>,
+    now: i64,
+) -> WidgetAccessClaims {
+    let start = access_window_start(
+        now,
+        &[package_id, version, bundle_hash, app_id.unwrap_or_default()],
+    );
+    WidgetAccessClaims {
+        package_id: package_id.to_string(),
+        version: version.to_string(),
+        bundle_hash: bundle_hash.to_string(),
+        app_id: app_id.map(str::to_string),
+        token_type: TokenType::WidgetAccess,
+        iss: issuer().to_string(),
+        aud: TokenType::WidgetAccess.audience().to_string(),
+        iat: start,
+        nbf: start - ACCESS_CLOCK_SKEW_SECONDS,
+        exp: start + ACCESS_WINDOW_SECONDS + TokenType::WidgetAccess.default_ttl_seconds(),
+        jti: start.to_string(),
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WidgetAccessClaims {
@@ -56,27 +107,21 @@ impl WidgetAccessClaims {
 }
 
 /// `app_id` names the project whose licence let the viewer in, when nothing
-/// else did.
+/// else did. The token works for at least the lifetime the host is told
+/// (`TokenType::WidgetAccess`'s) and is the same for every call in one window.
 pub fn sign_widget_access(
     package_id: &str,
     version: &str,
     bundle_hash: &str,
     app_id: Option<&str>,
 ) -> Result<String, BackendJwtError> {
-    let time = make_time_claims(TokenType::WidgetAccess, None);
-    backend_jwt::sign(&WidgetAccessClaims {
-        package_id: package_id.to_string(),
-        version: version.to_string(),
-        bundle_hash: bundle_hash.to_string(),
-        app_id: app_id.map(str::to_string),
-        token_type: TokenType::WidgetAccess,
-        iss: issuer().to_string(),
-        aud: TokenType::WidgetAccess.audience().to_string(),
-        iat: time.iat,
-        nbf: time.nbf,
-        exp: time.exp,
-        jti: flow_like_types::create_id(),
-    })
+    backend_jwt::sign(&access_claims(
+        package_id,
+        version,
+        bundle_hash,
+        app_id,
+        chrono::Utc::now().timestamp(),
+    ))
 }
 
 /// Verify an access token. Binding it to the request path and the version's
@@ -231,9 +276,11 @@ mod tests {
         assert!(claims.is_bound_to("com.example.maps", "1.2.0"));
         assert!(!claims.is_bound_to("com.example.maps", "1.3.0"));
         assert!(!claims.is_bound_to("com.example.other", "1.2.0"));
-        assert_eq!(
-            claims.exp - claims.iat,
-            TokenType::WidgetAccess.default_ttl_seconds()
+        let now = chrono::Utc::now().timestamp();
+        assert!(claims.iat <= now && now - claims.iat < ACCESS_WINDOW_SECONDS);
+        assert!(
+            claims.exp - now >= TokenType::WidgetAccess.default_ttl_seconds(),
+            "a token works for at least the lifetime the host is told"
         );
 
         let through_project =
@@ -245,6 +292,57 @@ mod tests {
                 .as_deref(),
             Some("app_1")
         );
+    }
+
+    #[test]
+    fn widget_access_is_one_token_per_binding_and_window() {
+        backend_jwt::init_for_tests();
+        let sign = |package: &str, app: Option<&str>, now: i64| {
+            backend_jwt::sign(&access_claims(package, "1.2.0", HASH, app, now)).unwrap()
+        };
+        let now = 1_800_000_000;
+        let start = access_claims("com.example.maps", "1.2.0", HASH, None, now).iat;
+        let last = start + ACCESS_WINDOW_SECONDS - 1;
+
+        // The sandbox URL holds the token, so a browser's cache hits only while
+        // every mint in the window yields the same string, signature included.
+        let token = sign("com.example.maps", None, now);
+        for moment in [start, now, last] {
+            assert_eq!(sign("com.example.maps", None, moment), token, "{moment}");
+        }
+        for moment in [start - 1, last + 1] {
+            assert_ne!(sign("com.example.maps", None, moment), token, "{moment}");
+        }
+        assert_ne!(sign("com.example.maps", Some("app_1"), now), token);
+        assert_ne!(sign("com.example.other", None, now), token);
+
+        let ttl = TokenType::WidgetAccess.default_ttl_seconds();
+        for moment in [start, last] {
+            let claims = access_claims("com.example.maps", "1.2.0", HASH, None, moment);
+            assert!(
+                claims.nbf < moment,
+                "usable on an instance whose clock is behind"
+            );
+            assert!(claims.exp - moment >= ttl);
+            assert!(claims.exp - moment <= ACCESS_WINDOW_SECONDS + ttl);
+        }
+    }
+
+    #[test]
+    fn widget_access_windows_of_different_bundles_start_at_different_moments() {
+        let now = 1_800_000_000;
+        let starts: std::collections::BTreeSet<i64> = (0..32)
+            .map(|index| {
+                access_claims(&format!("com.example.p{index}"), "1.0.0", HASH, None, now).iat
+            })
+            .collect();
+        assert!(starts.len() > 28, "{starts:?}");
+        assert!(
+            starts
+                .iter()
+                .all(|start| *start <= now && now - start < ACCESS_WINDOW_SECONDS)
+        );
+        assert!(access_window_start(-5, &["a"]) <= -5);
     }
 
     #[test]

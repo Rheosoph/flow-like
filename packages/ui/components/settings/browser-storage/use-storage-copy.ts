@@ -34,6 +34,13 @@ export function useStorageCopy(): StorageCopy {
 						"Undo steps and the snapshot that shows what changed since your last visit, per board.",
 					),
 				},
+				widgets: {
+					label: t("storageCategoryWidgets", "Widget data"),
+					description: t(
+						"storageCategoryWidgetsDescription",
+						"What package widgets keep in this browser, such as Linux disks or editor caches, per app.",
+					),
+				},
 				activity: {
 					label: t("storageCategoryActivity", "Chats & activity"),
 					description: t(
@@ -257,6 +264,10 @@ export function useStorageCopy(): StorageCopy {
 				viewports: t("storageRetentionViewports", "Board positions"),
 			},
 			deleteWarnings: {
+				widgets: t(
+					"storageDeleteWarningWidgets",
+					"The widgets of these apps lose what they kept in this browser. Data saved to Flow-Like is not affected.",
+				),
 				boards: t(
 					"storageDeleteWarningBoards",
 					"You can no longer undo earlier edits on these boards. The boards themselves are not changed.",

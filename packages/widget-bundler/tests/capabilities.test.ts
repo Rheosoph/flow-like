@@ -80,6 +80,25 @@ describe("widget capabilities", () => {
 		// popups are a sandbox flag; a packed document's <meta> CSP cannot carry sandbox
 		expect(buildCsp(null, { links: true })).toBe(buildCsp(null));
 	});
+	test("storage is accepted and serialized after uploads", () => {
+		const path = join(tmpDir("widget-caps-storage"), "widget.config.ts");
+		writeFileSync(
+			path,
+			HELLO_WIDGET_CONFIG.replace(
+				'id: "hello-widget",',
+				'id: "hello-widget", capabilities: {storage:true,uploads:true,wasm:true},',
+			),
+		);
+		const json = contractToJson(extractContract(path).contract);
+		expect(Object.keys(JSON.parse(json).capabilities)).toEqual([
+			"wasm",
+			"uploads",
+			"storage",
+		]);
+		expect(json).toContain('"storage": true');
+		// the host keeps the data; the widget document's CSP does not change
+		expect(buildCsp(null, { storage: true })).toBe(buildCsp(null));
+	});
 	test("rejects the removed resources capability", () => {
 		const path = join(tmpDir("widget-caps-resources"), "widget.config.ts");
 		writeFileSync(

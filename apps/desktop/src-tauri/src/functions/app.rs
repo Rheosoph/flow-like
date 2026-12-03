@@ -1,6 +1,5 @@
 use flow_like::flow_like_storage::object_store::ObjectStoreExt;
 use std::{
-    io::Cursor,
     sync::Arc,
     time::{Duration, SystemTime},
 };
@@ -25,7 +24,6 @@ use flow_like_types::anyhow;
 use flow_like_types::create_id;
 use flow_like_types::storage_paths::is_legacy_training_ledger_path;
 use futures::{StreamExt, TryStreamExt};
-use image::ImageReader;
 use serde::Deserialize;
 use serde_json::Value;
 use tauri::AppHandle;
@@ -536,78 +534,24 @@ pub async fn remove_app_media(
     Ok(())
 }
 
+/// Re-encodes app artwork as the WebP every reader of it expects, before it is stored. The image
+/// is the raw request body; the WebP comes back as a raw response.
 #[tauri::command(async)]
-pub async fn transform_media(
-    app_handle: AppHandle,
-    app_id: String,
-    media_item: String,
-) -> Result<(), TauriFunctionError> {
-    println!("Transforming media item: {}", media_item);
-    let state = TauriFlowLikeState::construct(&app_handle).await?;
-    let project_store = state
-        .config
-        .read()
-        .await
-        .stores
-        .app_storage_store
-        .clone()
-        .ok_or(anyhow!("Project store not found"))?;
-
-    let media_path = Path::from("apps").join(app_id.clone()).join("media");
-    let from_image = media_path.clone().join(media_item.clone());
-
-    let extension = from_image
-        .extension()
-        .ok_or_else(|| anyhow!("Media item does not have a valid extension"))?;
-
-    if extension == "webp" {
-        return Ok(());
-    }
-
-    let transformed_name = format!(
-        "{}.webp",
-        media_item.trim_end_matches(&format!(".{}", extension))
-    );
-
-    let to_image = media_path.join(transformed_name);
-
-    let image_data = project_store
-        .as_generic()
-        .get(&from_image)
-        .await
-        .map_err(|e| anyhow!("Failed to get media item {}: {}", from_image, e))?;
-
-    let image_data = image_data
-        .bytes()
-        .await
-        .map_err(|e| anyhow!("Failed to read media item {}: {}", from_image, e))?;
-
-    let cursor = Cursor::new(image_data);
-    let img = ImageReader::new(cursor)
-        .with_guessed_format()
-        .map_err(|e| anyhow!("Failed to read image data from {}: {}", from_image, e))?;
-
-    let mut decoded_img = img
-        .decode()
-        .map_err(|e| anyhow!("Failed to decode image {}: {}", from_image, e))?;
-
-    decoded_img = flow_like_types::images::resize_image(decoded_img);
-    let webp_data = flow_like_types::images::encode_as_webp(decoded_img)?;
-
-    project_store
-        .as_generic()
-        .put(&to_image, webp_data.into())
-        .await
-        .map_err(|e| anyhow!("Failed to upload transformed image {}: {}", to_image, e))?;
-
-    tracing::info!("Transformed image {} to {}", from_image, to_image);
-    project_store
-        .as_generic()
-        .delete(&from_image)
-        .await
-        .map_err(|e| anyhow!("Failed to delete original image {}: {}", from_image, e))?;
-
-    Ok(())
+pub async fn encode_app_media(
+    request: tauri::ipc::Request<'_>,
+) -> Result<tauri::ipc::Response, TauriFunctionError> {
+    let tauri::ipc::InvokeBody::Raw(image) = request.body() else {
+        return Err(TauriFunctionError::new(
+            "Send the artwork as the raw bytes of the request",
+        ));
+    };
+    let image = image.clone();
+    let webp = flow_like_types::tokio::task::spawn_blocking(move || {
+        flow_like_types::images::media_webp(&image)
+    })
+    .await
+    .map_err(|e| anyhow!("Encoding the artwork as WebP stopped: {e}"))??;
+    Ok(tauri::ipc::Response::new(webp))
 }
 
 #[tauri::command(async)]

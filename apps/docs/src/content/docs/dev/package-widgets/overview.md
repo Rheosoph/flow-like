@@ -129,6 +129,26 @@ when the Flow syncs, an input the pinned version does not declare is removed
 again unless it is connected. Publish the new version and update the App's
 pin, or try the change in an offline App first.
 
+## Large widgets
+
+A bundle may hold large files, up to 500 MB each. Where they are loaded from
+decides how often a viewer downloads them:
+
+- **Desktop and mobile apps** download a version's bundle once, verify it and
+  serve its files from the device. Nothing is downloaded again until the App
+  uses another version.
+- **In a browser** each file is requested on its own when the widget first
+  uses it, so a part behind a dynamic `import()` or a later `fetch()` costs
+  nothing until then. Chromium browsers (Chrome, Edge) keep nothing a widget
+  frame loads, so every page load downloads what the widget uses again.
+  WebKit reuses a file while its address stays the same; for a package that
+  is not public the address changes every 30 days.
+
+Keep what a widget needs at start small, split large payloads into files it
+loads on demand, and hold what you fetched in memory instead of asking again.
+Files support `Range` requests, so media elements and resumable loaders can
+read a large file in parts.
+
 ## Add framework or network features
 
 The repository also has React, Preact, Vue, Svelte, Solid, and Lit templates.

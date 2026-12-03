@@ -6,8 +6,20 @@ use tauri::{
 
 pub(crate) const WINDOW_LABEL: &str = "bot-notch";
 
+/// Whether a window that was never shown may be made click-through. Not on Linux: tao (0.37 and
+/// 0.38) unwraps the window's GDK window for it, a GTK window has none until its first show, and
+/// the panic aborts the app from inside the GTK main loop. There `show` asks right after showing,
+/// which tao handles in that order; a hidden window takes no clicks either way.
+const CLICK_THROUGH_BEFORE_FIRST_SHOW: bool = cfg!(not(target_os = "linux"));
+
 pub(super) fn existing(app: &AppHandle) -> Option<WebviewWindow> {
     app.get_webview_window(WINDOW_LABEL)
+}
+
+fn click_through(window: &WebviewWindow) -> Result<(), String> {
+    window
+        .set_ignore_cursor_events(true)
+        .map_err(|error| format!("Making the bot notch click-through failed: {error}"))
 }
 
 pub(super) fn apply_geometry(window: &WebviewWindow, geometry: &Geometry) -> Result<(), String> {
@@ -52,9 +64,9 @@ pub(super) async fn ensure(app: &AppHandle, geometry: &Geometry) -> Result<Webvi
         .build()
         .map_err(|error| format!("Creating the bot notch window failed: {error}"))?;
     apply_geometry(&window, geometry)?;
-    window
-        .set_ignore_cursor_events(true)
-        .map_err(|error| format!("Making the bot notch click-through failed: {error}"))?;
+    if CLICK_THROUGH_BEFORE_FIRST_SHOW {
+        click_through(&window)?;
+    }
     #[cfg(target_os = "macos")]
     super::on_main(app, {
         let window = window.clone();
@@ -78,12 +90,18 @@ pub(super) async fn show(app: &AppHandle, window: &WebviewWindow) -> Result<(), 
         let _ = app;
         window
             .show()
-            .map_err(|error| format!("Showing the bot notch failed: {error}"))
+            .map_err(|error| format!("Showing the bot notch failed: {error}"))?;
+        if !CLICK_THROUGH_BEFORE_FIRST_SHOW {
+            click_through(window)?;
+        }
+        Ok(())
     }
 }
 
 pub(super) fn hide(window: &WebviewWindow) {
-    let _ = window.set_ignore_cursor_events(true);
+    if CLICK_THROUGH_BEFORE_FIRST_SHOW {
+        let _ = click_through(window);
+    }
     if let Err(error) = window.hide() {
         tracing::warn!(%error, "Bot notch: hiding the window failed");
     }

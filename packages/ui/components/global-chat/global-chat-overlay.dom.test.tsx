@@ -299,7 +299,7 @@ test("Edit opens the bot's settings over the page while the overlay waits behind
 	await show("bot:bot_scout");
 	await click(pill());
 	expect(panel()?.textContent).toContain("Research digest");
-	await click(panelButton("Edit"));
+	await click(panelButton("Edit bot"));
 	expect(controls.editor.open).toBe(true);
 	expect(controls.editor.botId).toBe("bot_scout");
 	expect(pill()?.closest(".invisible")).not.toBeNull();

@@ -147,6 +147,9 @@ beforeEach(() => {
 		registerSpeechControl: vi.fn(),
 		speechOutput: vi.fn(() => null),
 		speechProgress: vi.fn(() => null),
+		speechText: vi.fn(() => null),
+		micBlocked: false,
+		awaitingReply: false,
 		error: null,
 		cameraOn: false,
 		screenSharing: false,
@@ -260,12 +263,15 @@ test("a joined direct call shows the bot's queued and running work until leaving
 	});
 	await render();
 	await render();
-	expect(host.querySelector("[data-fl-conversation-activity]")).toBeNull();
+	const turn = () =>
+		host.querySelector<HTMLElement>("[data-slot=call-turn]")?.dataset.turn;
+	expect(turn()).toBeUndefined();
 	expect(mocks.useConversationActivity).not.toHaveBeenCalled();
 
 	mocks.call.joined = true;
+	mocks.call.listening = true;
 	await render();
-	expect(host.textContent).toContain("Waiting for bot-1");
+	expect(turn()).toBe("thinking");
 	expect(mocks.useConversationActivity).toHaveBeenLastCalledWith(
 		conversation,
 		bot.owner_id,
@@ -274,19 +280,25 @@ test("a joined direct call shows the bot's queued and running work until leaving
 	);
 
 	mocks.useConversationActivity.mockReturnValue({
-		bots: [{ botId: bot.id, status: "running" }],
+		bots: [
+			{ botId: bot.id, status: "running", statusText: "Reading the plan" },
+		],
 		typing: [],
 	});
 	await render();
-	expect(host.textContent).toContain("bot-1 is answering");
-	expect(host.textContent).not.toContain("Waiting for bot-1");
+	expect(turn()).toBe("thinking");
+	expect(host.textContent).toContain("Reading the plan");
+
+	mocks.useConversationActivity.mockReturnValue({ bots: [], typing: [] });
+	await render();
+	expect(turn()).toBe("listening");
 
 	await act(async () => button("Leave call").click());
 	await render();
-	expect(host.querySelector("[data-fl-conversation-activity]")).toBeNull();
+	expect(turn()).toBeUndefined();
 });
 
-test("a speech model arriving after join starts listening once and respects a later switch off", async () => {
+test("a speech model arriving after join starts listening once, and the stage has no bots switch", async () => {
 	mocks.call.canListen = false;
 	await render();
 	await render();
@@ -297,12 +309,22 @@ test("a speech model arriving after join starts listening once and respects a la
 	await render();
 	expect(mocks.call.setListening).toHaveBeenCalledExactlyOnceWith(true);
 	await render();
-	await act(async () => {
-		(host.querySelector("[role=switch]") as HTMLButtonElement).click();
-	});
 	await render();
-	expect(mocks.call.setListening).toHaveBeenLastCalledWith(false);
-	expect(mocks.call.setListening).toHaveBeenCalledTimes(2);
+	expect(mocks.call.setListening).toHaveBeenCalledTimes(1);
+	expect(host.querySelector("[role=switch]")).toBeNull();
+});
+
+test("a joined call the bot does not hear yet offers to let it listen", async () => {
+	mocks.call.live = { callId: "call-1", startedAt: null, participants: [] };
+	mocks.call.joined = true;
+	mocks.call.listening = false;
+	await render();
+	await render();
+	expect(
+		host.querySelector<HTMLElement>("[data-slot=call-turn]")?.dataset.turn,
+	).toBe("deaf");
+	await act(async () => button("Let bot-1 listen").click());
+	expect(mocks.call.setListening).toHaveBeenLastCalledWith(true);
 });
 
 test("leaving before a speech model resolves clears the pending listening request", async () => {

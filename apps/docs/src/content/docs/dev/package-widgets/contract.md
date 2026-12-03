@@ -139,7 +139,11 @@ keep transport values finite and serializable.
 ## Capabilities and contract versions
 
 The `capabilities` object opts into `workers`, `wasm`, `media`, `microphone`,
-`downloads`, `links`, and `uploads`. `uploads` lets the widget hand files to the host
+`downloads`, `links`, `uploads`, and `storage`. `storage` lets the widget keep
+data with `bridge.storage`: the host stores it on the viewer's device for each
+app, package and user, and the viewer can delete it in Settings › Storage
+([Host storage](https://github.com/Rheosoph/flow-like/tree/dev/packages/widget-sdk#host-storage)).
+`uploads` lets the widget hand files to the host
 with `bridge.uploadFile()`. `links` lets external links open in a new browser
 tab (`<a href="https://…" target="_blank" rel="noopener noreferrer">` or
 `window.open` on a click); `$capabilities.links` tells the widget whether it was

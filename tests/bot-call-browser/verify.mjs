@@ -71,23 +71,29 @@ try {
 		);
 		await page.click('button[aria-label="Start a call"]');
 		await page.waitForSelector('button[aria-label="Leave call"]');
+		if (kind !== "group") {
+			// A call with one bot has no switch: the bot listens as soon as the call is up.
+			await page.waitForSelector(
+				'[data-slot="call-turn"]:not([data-turn="deaf"])',
+			);
+			await pause(250);
+			return;
+		}
 		await page.waitForSelector(
 			'[role="switch"][aria-label="Let bots listen"]:not([disabled])',
 		);
-		if (kind === "group") {
-			assert.equal(
-				await page.$eval('[role="switch"]', (node) =>
-					node.getAttribute("aria-checked"),
-				),
-				"false",
-				"group microphone sharing requires consent",
-			);
-			await page.evaluate(() =>
-				window.botCallTest.utterance("Scout, before listening consent"),
-			);
-			assert.equal((await snapshot()).transcriptions.length, 0);
-			await page.click('[role="switch"][aria-label="Let bots listen"]');
-		}
+		assert.equal(
+			await page.$eval('[role="switch"]', (node) =>
+				node.getAttribute("aria-checked"),
+			),
+			"false",
+			"group microphone sharing requires consent",
+		);
+		await page.evaluate(() =>
+			window.botCallTest.utterance("Scout, before listening consent"),
+		);
+		assert.equal((await snapshot()).transcriptions.length, 0);
+		await page.click('[role="switch"][aria-label="Let bots listen"]');
 		await page.waitForSelector('[role="switch"][aria-checked="true"]');
 		// Allow the production AudioWorklet module to attach before the fixture device speaks.
 		await pause(250);

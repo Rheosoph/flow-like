@@ -91,35 +91,40 @@ async fn test_external_package_node_artifact_loads_and_runs() {
             .join(", ")
     );
 
-    // Execute the first node with its declared pin defaults — a package whose
-    // nodes cannot run at all would fail here.
-    let first = &nodes[0];
-    let mut inputs = serde_json::Map::new();
-    for pin in &first.pins {
-        if let Some(default) = &pin.default_value {
-            inputs.insert(pin.name.clone(), default.clone());
+    // Execute every node with its declared pin defaults. None may trap; a node
+    // may refuse inputs it requires (an error in its result), but one at least
+    // must finish, or the package's nodes cannot run at all. The registration
+    // order is the linker's, so no single node is assumed to run on defaults.
+    let mut finished = Vec::new();
+    for node in &nodes {
+        let mut inputs = serde_json::Map::new();
+        for pin in &node.pins {
+            if let Some(default) = &pin.default_value {
+                inputs.insert(pin.name.clone(), default.clone());
+            }
+        }
+        let result = instance
+            .call_run(&execution_input(&node.name, inputs))
+            .await
+            .unwrap_or_else(|e| panic!("executing '{}' failed: {e}", node.name));
+        match &result.error {
+            Some(error) => println!("ran '{}' → refused: {error}", node.name),
+            None => {
+                println!(
+                    "ran '{}' → outputs: {}",
+                    node.name,
+                    result
+                        .outputs
+                        .keys()
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                );
+                finished.push(node.name.clone());
+            }
         }
     }
-    let result = instance
-        .call_run(&execution_input(&first.name, inputs))
-        .await
-        .unwrap_or_else(|e| panic!("executing '{}' failed: {e}", first.name));
-    assert!(
-        result.error.is_none(),
-        "node '{}' reported an error: {:?}",
-        first.name,
-        result.error
-    );
-    println!(
-        "executed '{}' → outputs: {}",
-        first.name,
-        result
-            .outputs
-            .keys()
-            .cloned()
-            .collect::<Vec<_>>()
-            .join(", ")
-    );
+    assert!(!finished.is_empty(), "no node finished on its pin defaults");
 }
 
 #[tokio::test]

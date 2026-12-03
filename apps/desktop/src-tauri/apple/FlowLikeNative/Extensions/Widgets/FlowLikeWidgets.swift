@@ -1655,18 +1655,99 @@ struct NativeAppPageWidget: Widget {
 }
 
 #if os(iOS)
-struct FlowRunActivityWidget: Widget {
-    var body: some WidgetConfiguration {
-        ActivityConfiguration(for: FlowRunAttributes.self) { context in
+/// CarPlay and the watch Smart Stack draw a Live Activity in the small family. Without it they fall
+/// back to the two Dynamic Island glyphs, which name neither the work nor its state.
+private extension WidgetConfiguration {
+    func glanceableActivity() -> some WidgetConfiguration {
+        if #available(iOS 18.0, *) {
+            return supplementalActivityFamilies([.small])
+        } else {
+            return self
+        }
+    }
+}
+
+private struct FlowActivityFamilyView<Card: View, Mark: View>: View {
+    let glance: NativeActivityGlance
+    @ViewBuilder let card: () -> Card
+    @ViewBuilder let mark: () -> Mark
+    var body: some View {
+        if #available(iOS 18.0, *) {
+            FlowActivityFamilyReader(glance: glance, card: card, mark: mark)
+        } else {
+            card()
+        }
+    }
+}
+
+@available(iOS 18.0, *)
+private struct FlowActivityFamilyReader<Card: View, Mark: View>: View {
+    @Environment(\.activityFamily) private var family
+    let glance: NativeActivityGlance
+    @ViewBuilder let card: () -> Card
+    @ViewBuilder let mark: () -> Mark
+    var body: some View {
+        if family == .small { FlowActivityGlanceCard(glance: glance, mark: mark) } else { card() }
+    }
+}
+
+struct FlowActivityGlanceCard<Mark: View>: View {
+    let glance: NativeActivityGlance
+    @ViewBuilder let mark: () -> Mark
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                mark().frame(width: 18, height: 18)
+                Text(glance.title).font(.headline).lineLimit(1).minimumScaleFactor(0.8)
+            }
+            Label(glance.shortStatus, systemImage: glance.symbol).font(.subheadline).lineLimit(1).minimumScaleFactor(0.8)
+                .foregroundStyle(glance.needsAttention ? AnyShapeStyle(FlowWidgetPalette.coral) : AnyShapeStyle(.secondary))
+            if let progress = glance.progress { ProgressView(value: progress).tint(FlowWidgetPalette.coral) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .accessibilityElement(children: .ignore).accessibilityLabel(glance.spoken)
+    }
+}
+
+struct FlowRunActivityContent: View {
+    let glance: NativeActivityGlance
+    var body: some View {
+        FlowActivityFamilyView(glance: glance) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
                     FlowLikeMark().fill(FlowWidgetPalette.gradient).frame(width: 20, height: 20).accessibilityHidden(true)
-                    Text(context.state.title).font(.headline).lineLimit(1)
+                    Text(glance.title).font(.headline).lineLimit(1)
                 }
-                Text(context.isStale ? "Open Flow Like for current status" : context.state.status.capitalized)
-                    .font(.caption).foregroundStyle(.secondary)
-                if !context.isStale, let progress = context.state.progress { ProgressView(value: progress) }
-            }.padding().privacySensitive()
+                Text(glance.status).font(.caption).foregroundStyle(.secondary)
+                if let progress = glance.progress { ProgressView(value: progress) }
+            }.padding()
+        } mark: {
+            FlowLikeMark().fill(FlowWidgetPalette.gradient)
+        }.privacySensitive()
+    }
+}
+
+struct FlowBotActivityContent: View {
+    let glance: NativeActivityGlance
+    var body: some View {
+        FlowActivityFamilyView(glance: glance) {
+            VStack(alignment: .leading, spacing: 8) {
+                Label(glance.title, systemImage: "bubble.left.and.text.bubble.right").font(.headline)
+                Text(glance.status).font(.caption)
+                if let progress = glance.progress { ProgressView(value: progress) }
+            }.padding()
+        } mark: {
+            Image(systemName: "bubble.left.and.text.bubble.right").resizable().scaledToFit()
+        }.privacySensitive()
+    }
+}
+
+struct FlowRunActivityWidget: Widget {
+    var body: some WidgetConfiguration {
+        ActivityConfiguration(for: FlowRunAttributes.self) { context in
+            FlowRunActivityContent(glance: NativeActivityGlance(kind: .run, title: context.state.title,
+                status: context.state.status, progress: context.state.progress, isStale: context.isStale))
                 .widgetURL(runURL(context.attributes))
         } dynamicIsland: { context in
             DynamicIsland {
@@ -1682,7 +1763,7 @@ struct FlowRunActivityWidget: Widget {
               compactTrailing: { Image(systemName: context.isStale ? "clock" : "arrow.trianglehead.2.clockwise.rotate.90") }
               minimal: { FlowLikeMark().fill(FlowWidgetPalette.gradient).frame(width: 16, height: 16) }
               .widgetURL(runURL(context.attributes))
-        }
+        }.glanceableActivity()
     }
     private func runURL(_ attributes: FlowRunAttributes) -> URL {
         NativeWidgetLaunchURL.run(appId: attributes.appId, runId: attributes.runId, scope: attributes.scope)
@@ -1692,11 +1773,9 @@ struct FlowRunActivityWidget: Widget {
 struct FlowBotActivityWidget: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: FlowBotActivityAttributes.self) { context in
-            VStack(alignment: .leading, spacing: 8) {
-                Label(context.state.title, systemImage: "bubble.left.and.text.bubble.right").font(.headline)
-                Text(context.isStale ? "Open Flow Like for current status" : status(context.state.status)).font(.caption)
-                if !context.isStale, let progress = context.state.progress { ProgressView(value: progress) }
-            }.padding().privacySensitive().widgetURL(url(context.attributes))
+            FlowBotActivityContent(glance: NativeActivityGlance(kind: .bot, title: context.state.title,
+                status: context.state.status, progress: context.state.progress, isStale: context.isStale))
+                .widgetURL(url(context.attributes))
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) { Image(systemName: "bubble.left.and.text.bubble.right") }
@@ -1708,7 +1787,7 @@ struct FlowBotActivityWidget: Widget {
               compactTrailing: { Image(systemName: context.state.status == "waiting" ? "hand.raised" : "ellipsis") }
               minimal: { Image(systemName: "bubble.left") }
               .widgetURL(url(context.attributes))
-        }
+        }.glanceableActivity()
     }
     private func status(_ value: String) -> String { value == "waiting" ? "Waiting for your response" : value.capitalized }
     private func url(_ attributes: FlowBotActivityAttributes) -> URL {

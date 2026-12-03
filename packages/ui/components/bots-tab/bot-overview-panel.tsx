@@ -164,7 +164,7 @@ export function BotOverviewPanel({
 		>
 			<div
 				className={cn(
-					"flex shrink-0 items-center gap-0.5 px-2 pt-2",
+					"relative z-10 flex shrink-0 items-center gap-0.5 px-2 pt-2",
 					!sheet && "flex-row-reverse",
 				)}
 			>

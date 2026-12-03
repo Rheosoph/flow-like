@@ -359,6 +359,7 @@ pub(crate) async fn poll_in<C: ConnectionTrait>(
             execution_modes: Vec::new(),
             docker: None,
             ready_bot_ids: None,
+            capabilities: None,
         },
     )
     .await
@@ -372,7 +373,11 @@ pub(crate) async fn poll_in_modes<C: ConnectionTrait>(
     now: DateTime<FixedOffset>,
     request: &DevicePollRequest,
 ) -> Result<DevicePollResponse, ApiError> {
-    let bots = device_bot_infos(db, owner, device_id).await?;
+    let bots: Vec<DeviceBotInfo> = device_bot_infos(db, owner, device_id)
+        .await?
+        .into_iter()
+        .map(|bot| bot.for_host(request))
+        .collect();
     let ids: Vec<String> = bots
         .iter()
         .filter(|bot| request.supports(bot.execution_mode))
@@ -418,7 +423,7 @@ pub(crate) async fn poll_in_modes<C: ConnectionTrait>(
     post,
     path = "/devices/{id}/bots/poll",
     tag = "devices",
-    description = "A device reports the bots bound to it as online and lists their queued turns.",
+    description = "A device reports the bots bound to it as online and lists their queued turns. Send the ids of the capabilities the agent can run in `capabilities`: each bot is listed with those only. An agent that sends none is treated as release 0.1.17 or older and never sees `calendar` or `location`.",
     params(("id" = String, Path, description = "Device ID")),
     request_body = Object,
     responses(
@@ -450,7 +455,7 @@ pub(crate) async fn poll(
     post,
     path = "/devices/{id}/bots/turns/{turn_id}/claim",
     tag = "devices",
-    description = "A device claims the queued turn of one of its bots and receives the credentials, run spec and models to answer it.",
+    description = "A device claims the queued turn of one of its bots and receives the credentials, run spec and models to answer it. The run spec holds only the capabilities named in the request's `capabilities` (see the poll), and CalDAV connectors only for an agent that runs `calendar`.",
     params(
         ("id" = String, Path, description = "Device ID"),
         ("turn_id" = String, Path, description = "A turn from the poll")
@@ -503,7 +508,10 @@ pub(crate) async fn claim(
     .map_err(|refusal| refusal.into_api(&turn_id))?;
     wake(&state, [owner.clone()]).await;
     match grant_for(&state, &claimed, &host_id).await {
-        Ok(grant) => Ok(Json(grant)),
+        Ok(mut grant) => {
+            grant.bot = grant.bot.for_host(&body);
+            Ok(Json(grant))
+        }
         Err(error) => {
             give_up(&state, &claimed.turn, &host_id, &error).await;
             Err(error)

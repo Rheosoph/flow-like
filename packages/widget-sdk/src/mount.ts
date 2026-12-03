@@ -50,6 +50,7 @@ import {
 	type WidgetResourceOptions,
 	createWidgetResourceClient,
 } from "./resource";
+import { type WidgetStorage, createWidgetStorageClient } from "./storage";
 
 export const INIT_TIMEOUT_MS = 300;
 
@@ -86,6 +87,8 @@ export interface WidgetBridge<
 		reference: ResourceReference,
 		options?: WidgetResourceOptions,
 	): Promise<Blob>;
+	/** Data the host keeps for this package, app and user; needs the `storage` capability. */
+	readonly storage: WidgetStorage;
 	emit<Name extends keyof E & string>(
 		name: Name,
 		...args: EmitPayloadArgs<E, Name>
@@ -209,6 +212,7 @@ export function mountFlowWidget<
 	const media = createWidgetMediaClient(post, $capabilities.get);
 	const uploads = createWidgetUploadClient(post, $capabilities.get);
 	const resources = createWidgetResourceClient(post, $capabilities.get);
+	const storage = createWidgetStorageClient(post, $capabilities.get);
 
 	const setAndApplyTheme = (theme: ThemeState) => {
 		$theme.set(theme);
@@ -246,6 +250,7 @@ export function mountFlowWidget<
 		media.reset();
 		uploads.reset();
 		resources.reset();
+		storage.reset();
 		$capabilities.set(payload.capabilities ?? {});
 		nonce = envelope.nonce;
 		instanceId = payload.instanceId || envelope.instanceId;
@@ -295,6 +300,7 @@ export function mountFlowWidget<
 		media.handle(envelope);
 		uploads.handle(envelope);
 		resources.handle(envelope);
+		storage.handle(envelope);
 		switch (envelope.type) {
 			case "capabilities:update":
 				$capabilities.set(envelope.payload as InitCapabilities);
@@ -376,6 +382,7 @@ export function mountFlowWidget<
 		media.dispose();
 		uploads.dispose();
 		resources.dispose();
+		storage.dispose();
 		window.removeEventListener("message", onMessage);
 		if (standaloneTimer !== null) {
 			clearTimeout(standaloneTimer);
@@ -404,6 +411,7 @@ export function mountFlowWidget<
 		stopMedia: media.stopMedia,
 		uploadFile: uploads.uploadFile,
 		resolveResource: resources.resolveResource,
+		storage: storage.storage,
 		emit,
 		onQuery,
 		setValues,

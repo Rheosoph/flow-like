@@ -39,4 +39,4 @@ flow-runtime = ["flow-like-runtime/flow-runtime"]
 
 [dev-dependencies]
 proptest = "1"
-tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util"] }

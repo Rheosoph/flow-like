@@ -17,6 +17,10 @@ allprojects {
     repositories {
         google()
         mavenCentral()
+        // The rustls verifier's Kotlin bridge; :runtime resolves it through :app, so every module needs the archive.
+        maven("https://github.com/rustls/rustls-platform-verifier/raw/maven-archive/android-release-support/maven/") {
+            content { includeGroup("org.rustls") }
+        }
     }
 }
 

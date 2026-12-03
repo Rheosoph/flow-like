@@ -95,7 +95,7 @@ impl Default for TrayData {
             background_failures: Vec::new(),
             signed_in: false,
             unlocked_devices: 0,
-            bot_notch_enabled: true,
+            bot_notch_enabled: crate::settings::BotNotchSettings::default().enabled,
         }
     }
 }

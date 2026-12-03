@@ -16,6 +16,36 @@ import java.util.concurrent.TimeUnit
 import javax.net.ssl.HttpsURLConnection
 
 internal object BotStatusPolicy {
+    const val STALE_AFTER_SECONDS = 300L
+    /** Two status refreshes: a loading bar nothing confirmed in that time goes away on its own. */
+    const val PROGRESS_TIMEOUT_MS = 30 * 60 * 1000L
+    const val PROGRESS_LIMIT = 4
+
+    /**
+     * The loading bar is for work in progress: a running turn, or one queued moments ago. The hub
+     * keeps a turn queued or waiting for as long as it is parked, up to a week, and a bot waiting
+     * for its owner already has its approval notification.
+     */
+    fun showsProgress(item: JSONObject, now: Instant): Boolean {
+        if (!item.optBoolean("live")) return false
+        return when (item.optString("status")) {
+            "running", "" -> true
+            "queued" -> {
+                val seen = listOf("updatedAt", "startedAt").firstNotNullOfOrNull { key ->
+                    try { item.optString(key).takeIf { it.isNotEmpty() }?.let(Instant::parse) } catch (_: Exception) { null }
+                }
+                seen == null || java.time.Duration.between(seen, now).seconds < STALE_AFTER_SECONDS
+            }
+            else -> false
+        }
+    }
+
+    fun progressItems(items: JSONArray, now: Instant): List<JSONObject> =
+        (0 until items.length()).map { items.getJSONObject(it) }.filter { showsProgress(it, now) }.take(PROGRESS_LIMIT)
+
+    fun progressText(item: JSONObject): String =
+        item.optString("status").ifEmpty { "working" }.replaceFirstChar { it.uppercase() }
+
     fun merge(snapshot: JSONObject, turns: JSONArray, now: Instant): JSONObject {
         require(turns.length() <= 50) { "Too many bot statuses" }
         val result = JSONObject(snapshot.toString())

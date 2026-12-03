@@ -386,6 +386,36 @@ describe("BotsView", () => {
 		expect(chatRow("Anna Weber")?.textContent).toContain("No messages yet");
 	});
 
+	test("Latest lists every chat newest first without groups, and opens that way next time", async () => {
+		const layoutKey = "flow-like:bots:chat-list-layout";
+		const chip = (label: string) =>
+			Array.from(
+				container.querySelectorAll<HTMLButtonElement>("nav fieldset button"),
+			).find((button) => button.textContent === label);
+		const rowNames = () =>
+			Array.from(
+				container.querySelectorAll("nav button .font-semibold span.truncate"),
+			).map((name) => name.textContent);
+
+		await click(chip("Latest"));
+		expect(chip("Latest")?.getAttribute("aria-pressed")).toBe("true");
+		expect(
+			container.querySelectorAll("nav section > button[aria-expanded]"),
+		).toHaveLength(0);
+		expect(rowNames()).toEqual([
+			"Anna Weber",
+			"Q4 launch",
+			"Assistant",
+			"Flux",
+			"Scout",
+		]);
+		expect(window.localStorage.getItem(layoutKey)).toBe("latest");
+
+		await click(chip("All"));
+		expect(container.textContent).toContain("Your bots");
+		expect(window.localStorage.getItem(layoutKey)).toBe("all");
+	});
+
 	test("opens a custom bot's chat, with where it runs and what it may do in its details, and mirrors it in the URL", async () => {
 		await click(chatRow("Scout"));
 		expect(navigation.replace).toHaveBeenLastCalledWith("/bots?bot=bot_scout", {

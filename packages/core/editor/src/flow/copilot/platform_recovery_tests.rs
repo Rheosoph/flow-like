@@ -649,6 +649,7 @@ async fn answer_all(grants: &Grants, host: &GateHost, decision: ApprovalDecision
         approval_id: card.id.clone(),
         decision,
         items: Vec::new(),
+        rest_of_run: false,
     };
     record_batch_answer(grants, &card, &answer).await.unwrap();
 }

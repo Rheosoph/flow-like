@@ -22,6 +22,7 @@ pub mod users;
 pub mod widget_access;
 pub mod widget_asset;
 pub mod widget_bundle;
+pub mod widget_file;
 pub mod widget_grant_jwt;
 pub mod widget_policy;
 pub mod widget_sandbox;

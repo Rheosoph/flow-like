@@ -64,8 +64,8 @@ import {
 import type { IMediaItem } from "@flow-like/flow-like-ui/state/backend-state/app-state";
 import { createId } from "@paralleldrive/cuid2";
 import { invoke } from "@tauri-apps/api/core";
-import { dirname, resolve } from "@tauri-apps/api/path";
-import { mkdir, open as openFile } from "@tauri-apps/plugin-fs";
+import { dirname } from "@tauri-apps/api/path";
+import { mkdir, writeFile } from "@tauri-apps/plugin-fs";
 import { fetcher, put } from "../../lib/api";
 import type { ApiResponseError } from "../../lib/api-error";
 import { isMissingResourceError } from "../../lib/api-error";
@@ -94,6 +94,38 @@ function isAppEntry(entry: unknown): entry is [IApp, IMetadata | undefined] {
 		typeof app.id === "string" &&
 		(meta === undefined || meta === null || isRecord(meta))
 	);
+}
+
+const APP_MEDIA_EXTENSION = "webp";
+const LOCAL_ASSET_URL_PREFIXES = [
+	"asset://localhost/",
+	"http://asset.localhost/",
+];
+
+async function encodeAppMedia(file: File, item: IMediaItem): Promise<File> {
+	try {
+		const webp = await invoke<ArrayBuffer>(
+			"encode_app_media",
+			new Uint8Array(await file.arrayBuffer()),
+		);
+		return new File([webp], `${item}.${APP_MEDIA_EXTENSION}`, {
+			type: "image/webp",
+		});
+	} catch (error) {
+		const reason =
+			isRecord(error) && typeof error.error === "string"
+				? error.error
+				: String(error);
+		throw new Error(`Could not use ${file.name} as the ${item}: ${reason}`);
+	}
+}
+
+/** The file a local store's upload URL names, in the platform's own path form. */
+function localAssetPath(url: string): string | undefined {
+	const prefix = LOCAL_ASSET_URL_PREFIXES.find((entry) =>
+		url.startsWith(entry),
+	);
+	return prefix ? decodeURIComponent(url.slice(prefix.length)) : undefined;
 }
 
 function remoteAppEntries(
@@ -1118,102 +1150,22 @@ export class AppState implements IAppState {
 		});
 	}
 
+	/**
+	 * Artwork is re-encoded as WebP here, before anything stores it. Readers
+	 * only ever ask for `{id}.webp`, and a cloud upload of any other format
+	 * waits on an asynchronous transformer, so the refresh right after it
+	 * signed a URL to a file that did not exist yet and the card stayed blank.
+	 */
 	async pushAppMedia(
 		appId: string,
 		item: IMediaItem,
 		file: File,
 		language?: string,
 	): Promise<void> {
-		const yieldControl = () => new Promise((resolve) => setTimeout(resolve, 0));
+		const media = await encodeAppMedia(file, item);
 
-		const isOffline = await this.backend.isOffline(appId);
-
-		if (isOffline) {
-			const uploadUrl = await invoke<string>("push_app_media", {
-				appId: appId,
-				query: {
-					language: language ?? "en",
-					item: item,
-					extension: file.name.split(".").pop(),
-				},
-			});
-			let fileName = uploadUrl.split("/").pop()?.split("?")[0] ?? file.name;
-
-			if (
-				uploadUrl.startsWith("asset://") ||
-				uploadUrl.startsWith("http://asset.localhost/")
-			) {
-				const path = decodeURIComponent(
-					uploadUrl
-						.replace("http://asset.localhost/", "")
-						.replaceAll("asset://localhost/", ""),
-				);
-				fileName = path.split("/").pop() ?? file.name;
-
-				const parentDir = await dirname(path);
-				await mkdir(parentDir, { recursive: true });
-				const fileHandle = await openFile(await resolve(path), {
-					append: false,
-					create: true,
-					write: true,
-					truncate: true,
-				});
-
-				if (!fileHandle) {
-					throw new Error(`Failed to open file handle for ${path}`);
-				}
-
-				const chunkSize = 8 * 1024 * 1024;
-				if (file.size < chunkSize) {
-					const bytes = new Uint8Array(await file.arrayBuffer());
-					await fileHandle.write(bytes);
-					await fileHandle.close();
-					await invoke("transform_media", {
-						appId: appId,
-						mediaItem: fileName,
-					});
-					return;
-				}
-
-				const stream = file.stream();
-				const reader = stream.getReader();
-				let bytesWritten = 0;
-				let chunkCount = 0;
-
-				try {
-					while (true) {
-						const { done, value } = await reader.read();
-
-						if (done) {
-							break;
-						}
-
-						await fileHandle.write(value);
-						bytesWritten += value.length;
-						chunkCount++;
-
-						// Update progress and yield control every few chunks
-						if (chunkCount % 5 === 0) {
-							await yieldControl();
-						}
-					}
-				} finally {
-					reader.releaseLock();
-					await fileHandle.close();
-				}
-				await invoke("transform_media", {
-					appId: appId,
-					mediaItem: fileName,
-				});
-			} else {
-				try {
-					await this.backend.uploadSignedUrl(uploadUrl, file, 0, 1, () => {});
-				} catch (error) {
-					console.error("Failed to upload file");
-					throw error;
-				}
-			}
-
+		if (await this.backend.isOffline(appId)) {
+			await this.pushLocalAppMedia(appId, item, media, language);
 			return;
 		}
 
@@ -1228,7 +1180,7 @@ export class AppState implements IAppState {
 		}
 		const presigned = await fetcher<{ signed_url?: string }>(
 			this.backend.profile,
-			`apps/${appId}/meta/media?language=${language ?? "en"}&item=${item}&extension=${file.name.split(".").pop()}`,
+			`apps/${appId}/meta/media?language=${language ?? "en"}&item=${item}&extension=${APP_MEDIA_EXTENSION}`,
 			{
 				method: "PUT",
 			},
@@ -1243,9 +1195,9 @@ export class AppState implements IAppState {
 
 		const upload = await fetch(signedUrl, {
 			method: "PUT",
-			body: file,
+			body: media,
 			headers: {
-				"Content-Type": file.type,
+				"Content-Type": media.type,
 			},
 		});
 		if (!upload.ok) {
@@ -1253,6 +1205,31 @@ export class AppState implements IAppState {
 				`Media upload for app ${appId} failed (${upload.status} ${upload.statusText})`,
 			);
 		}
+	}
+
+	private async pushLocalAppMedia(
+		appId: string,
+		item: IMediaItem,
+		media: File,
+		language?: string,
+	): Promise<void> {
+		const uploadUrl = await invoke<string>("push_app_media", {
+			appId,
+			query: {
+				language: language ?? "en",
+				item,
+				extension: APP_MEDIA_EXTENSION,
+			},
+		});
+
+		const path = localAssetPath(uploadUrl);
+		if (!path) {
+			await this.backend.uploadSignedUrl(uploadUrl, media, 0, 1, () => {});
+			return;
+		}
+
+		await mkdir(await dirname(path), { recursive: true });
+		await writeFile(path, new Uint8Array(await media.arrayBuffer()));
 	}
 
 	async changeAppVisibility(

@@ -86,14 +86,14 @@
 		},
 		"linux": {
 			"deb": {
-				"depends": ["libodbc2 | libodbc1"]
+				"depends": ["libodbc2 | libodbc1", "xdg-utils"]
 			},
 			"rpm": {
 				"compression": {
 					"type": "zstd",
 					"level": 3
 				},
-				"depends": ["unixODBC"]
+				"depends": ["unixODBC", "xdg-utils"]
 			}
 		},
 		"iOS": {

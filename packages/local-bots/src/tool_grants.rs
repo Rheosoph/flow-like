@@ -11,8 +11,8 @@ use crate::{
 };
 use chrono::{DateTime, FixedOffset};
 use flow_like_types::tool_grant::{
-    DENY_PREFIX, GRANT_SLIDE_HOURS, GRANT_TTL_DAYS, ONCE_PREFIX, TOKEN_TTL_HOURS, ToolGrant,
-    ToolGrantKey, check_key, is_token_scope,
+    DENY_PREFIX, GRANT_SLIDE_HOURS, GRANT_TTL_DAYS, ONCE_PREFIX, RUN_PREFIX, TOKEN_TTL_HOURS,
+    ToolGrant, ToolGrantKey, check_key, is_token_scope,
 };
 use rusqlite::{Connection, params};
 
@@ -43,11 +43,12 @@ pub struct ParkedTurn {
 
 pub(crate) fn purge_tokens(db: &Connection) -> Result<usize> {
     let tokens = db.execute(
-        "DELETE FROM tool_grants WHERE granted_at < ?1 AND (scope LIKE ?2 OR scope LIKE ?3)",
+        "DELETE FROM tool_grants WHERE granted_at < ?1 AND (scope LIKE ?2 OR scope LIKE ?3 OR scope LIKE ?4)",
         params![
             token_cutoff(),
             format!("{ONCE_PREFIX}%"),
-            format!("{DENY_PREFIX}%")
+            format!("{DENY_PREFIX}%"),
+            format!("{RUN_PREFIX}%")
         ],
     )?;
     let lapsed = db.execute(

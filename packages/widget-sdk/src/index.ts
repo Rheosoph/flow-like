@@ -40,6 +40,7 @@ export * from "./protocol";
 export * from "./microphone";
 export * from "./upload";
 export * from "./resource";
+export * from "./storage";
 export * from "./theme";
 export * from "./validate";
 

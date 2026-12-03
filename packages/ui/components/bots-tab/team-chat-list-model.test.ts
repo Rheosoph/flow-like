@@ -10,6 +10,7 @@ import type { CrewMember } from "./crew-grid";
 import {
 	type ChatListInput,
 	buildChatGroups,
+	buildLatestRows,
 	teamRooms,
 } from "./team-chat-list-model";
 
@@ -527,6 +528,101 @@ describe("bot chats and watching", () => {
 		expect(
 			keys(buildChatGroups(input({ conversations, query: "chat1" }))),
 		).toEqual(["watching"]);
+	});
+});
+
+describe("buildLatestRows", () => {
+	const day = (n: number) => `2026-03-${String(n).padStart(2, "0")}T00:00:00Z`;
+	const latestKeys = (over: Partial<ChatListInput> = {}) =>
+		buildLatestRows(input(over)).map((row) => row.key);
+
+	test("lists every chat newest first, pinned ones in place, bots never chatted with last", () => {
+		const rows = buildLatestRows(
+			input({
+				conversations: [
+					conversation("kroom", { last_activity_at: day(3) }),
+					direct("d1", "botMine", { last_activity_at: day(5) }),
+					conversation("r1", {
+						last_activity_at: day(4),
+						pinned_at: day(1),
+					}),
+					direct("p1", "jonas", { last_activity_at: day(2) }),
+				],
+			}),
+		);
+		expect(rows.map((row) => row.key)).toEqual([
+			"bot:botMine",
+			"conversation:r1",
+			"conversation:kroom",
+			"conversation:p1",
+			"bot:botFree",
+		]);
+		expect(rows[0]).toMatchObject({ snippet: "last of d1", lead: false });
+		expect(rows[2]).toMatchObject({ tag: "#Kestrel" });
+	});
+
+	test("bots without a chat follow by name", () => {
+		expect(
+			latestKeys({
+				conversations: [],
+				crew: [member("botZed", "Zed"), member("botAda", "Ada")],
+			}),
+		).toEqual(["bot:botAda", "bot:botZed"]);
+	});
+
+	test("a team thread is named and tagged after its team, a colleague's bot after its owner", () => {
+		const rows = buildLatestRows(
+			input({
+				org: {
+					...org,
+					threads: [{ team_id: "IT Support", conversation_id: "thread1" }],
+					chats: [
+						{
+							bot_id: "botLead",
+							user_id: ME,
+							owner_id: "jonas",
+							status: "active",
+							conversation_id: "chat1",
+							requested_at: day(1),
+						},
+					],
+				},
+				requestsLabel: "Your requests",
+				conversations: [
+					conversation("thread1", { last_activity_at: day(6) }),
+					conversation("chat1", { last_activity_at: day(5) }),
+				],
+			}),
+		);
+		expect(rows[0]).toMatchObject({
+			key: "conversation:thread1",
+			name: "Your requests",
+			tag: "#ITSupport",
+			thread: true,
+		});
+		expect(rows[1]).toMatchObject({
+			key: "conversation:chat1",
+			name: "botLead",
+			botChat: { ownerName: "jonas" },
+		});
+	});
+
+	test("conversations the reader only watches stay out", () => {
+		expect(
+			latestKeys({
+				crew: [],
+				conversations: [
+					conversation("r1"),
+					conversation("w1", { watching: true, last_activity_at: day(9) }),
+				],
+			}),
+		).toEqual(["conversation:r1"]);
+	});
+
+	test("search matches names, snippets and a room's team", () => {
+		expect(latestKeys({ query: "free" })).toEqual(["bot:botFree"]);
+		expect(latestKeys({ query: "kestrel" })).toEqual(["conversation:kroom"]);
+		expect(latestKeys({ query: "last of r1" })).toEqual(["conversation:r1"]);
 	});
 });
 

@@ -320,6 +320,126 @@ async fn history_and_tool_result_images_are_described_in_place_for_a_text_only_m
     assert!(usage.contains("\"total_tokens\":360"));
 }
 
+/// A 64×64 PNG filled with red.
+const RED_PNG: &[u8] = &[
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x40, 0x00, 0x00, 0x00, 0x40, 0x08, 0x02, 0x00, 0x00, 0x00, 0x25, 0x0b, 0xe6,
+    0x89, 0x00, 0x00, 0x00, 0x79, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0xed, 0xcf, 0x41, 0x09, 0x00,
+    0x30, 0x0c, 0xc0, 0xc0, 0x8a, 0xa8, 0x7f, 0x65, 0x13, 0x33, 0x11, 0x7b, 0x1c, 0x83, 0x40, 0x04,
+    0x5c, 0xe6, 0xec, 0x7e, 0xdd, 0x70, 0x41, 0x03, 0x5a, 0xd0, 0x80, 0x16, 0x34, 0xa0, 0x05, 0x0d,
+    0x68, 0x41, 0x03, 0x5a, 0xd0, 0x80, 0x16, 0x34, 0xa0, 0x05, 0x0d, 0x68, 0x41, 0x03, 0x5a, 0xd0,
+    0x80, 0x16, 0x34, 0xa0, 0x05, 0x0d, 0x68, 0x41, 0x03, 0x5a, 0xd0, 0x80, 0x16, 0x34, 0xa0, 0x05,
+    0x0d, 0x68, 0x41, 0x03, 0x5a, 0xd0, 0x80, 0x16, 0x34, 0xa0, 0x05, 0x0d, 0x68, 0x41, 0x03, 0x5a,
+    0xd0, 0x80, 0x16, 0x34, 0xa0, 0x05, 0x0d, 0x68, 0x41, 0x03, 0x5a, 0xd0, 0x80, 0x16, 0x34, 0xa0,
+    0x05, 0x0d, 0x68, 0x41, 0x03, 0x5a, 0xd0, 0x80, 0x16, 0x34, 0xa0, 0x05, 0x8f, 0x5d, 0xaa, 0xc5,
+    0x40, 0xf1, 0x78, 0x5a, 0xab, 0x14, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42,
+    0x60, 0x82,
+];
+
+/// A signed storage link's stand-in: serves a PNG to every GET and counts them.
+async fn counted_image_link() -> (String, Arc<AtomicUsize>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let url = format!(
+        "http://{}/tmp/user/photo.png?X-Amz-Signature=e2e",
+        listener.local_addr().unwrap()
+    );
+    let downloads = Arc::new(AtomicUsize::new(0));
+    let counter = downloads.clone();
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            counter.fetch_add(1, Ordering::SeqCst);
+            tokio::spawn(async move {
+                let mut request = [0_u8; 4096];
+                let _ = socket.read(&mut request).await;
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    RED_PNG.len()
+                );
+                let _ = socket.write_all(head.as_bytes()).await;
+                let _ = socket.write_all(RED_PNG).await;
+            });
+        }
+    });
+    (url, downloads)
+}
+
+fn claude_code_bit() -> Bit {
+    Bit {
+        id: "claude-code-e2e".into(),
+        bit_type: BitTypes::Llm,
+        parameters: serde_json::to_value(LLMParameters {
+            context_length: 128_000,
+            provider: ModelProvider {
+                provider_name: "custom:claude-code".into(),
+                model_id: Some("haiku".into()),
+                version: None,
+                api_surface: None,
+                params: Some(std::collections::HashMap::from([(
+                    "model_id".into(),
+                    json!("haiku"),
+                )])),
+            },
+            model_classification: Default::default(),
+            data_classification: None,
+        })
+        .unwrap(),
+        ..Default::default()
+    }
+}
+
+/// A desktop bot turn on a Claude Code Bit with an image at a private link and no vision model,
+/// through the real model factory and the installed CLI: the desktop downloads the image once
+/// and the model sees it. Skips when the CLI is missing or signed out.
+#[tokio::test]
+async fn a_claude_code_turn_sees_an_image_the_desktop_downloads() {
+    let bit = claude_code_bit();
+    let provider = bit.try_to_provider().unwrap();
+    if let Err(error) =
+        flow_like_model_provider::llm::external::check_available(&provider, true).await
+    {
+        eprintln!("skipped: {error}");
+        return;
+    }
+    let mut state = FlowLikeState::new(FlowLikeConfig::new(), HTTPClient::new_without_refetch());
+    state.execution_environment = crate::flow::execution::ExecutionEnvironment::Desktop;
+    let state = Arc::new(state);
+    let model = state
+        .model_factory
+        .build(&bit, state.clone(), None, None)
+        .await
+        .unwrap();
+    let client = model.provider().await.unwrap().into_client();
+    let (url, downloads) = counted_image_link().await;
+    let answer = PlatformCopilot::new(state, None)
+        .with_tool_rounds(0)
+        .with_tool_specs(Vec::new())
+        .chat_with_model(
+            PlatformSurface::Orchestrator,
+            "You are a bot.".into(),
+            "Which colour fills the picture? Answer with one word.".into(),
+            Some(vec![ChatImage::link(url, "image/png".into())]),
+            Vec::new(),
+            model.default_model().await.unwrap(),
+            client.as_ref(),
+            None,
+            ModelContext {
+                window_tokens: bit.try_to_context_length(),
+                sees_images: bit.is_multimodal(),
+                ..Default::default()
+            },
+            Arc::new(ShotBridge),
+            None,
+            None::<fn(String)>,
+        )
+        .await
+        .unwrap();
+    assert_eq!(downloads.load(Ordering::SeqCst), 1);
+    assert!(answer.to_lowercase().contains("red"), "{answer}");
+}
+
 #[tokio::test]
 async fn the_vision_model_reads_at_most_its_bound_of_images_a_turn() {
     let reader = Reader::new(true);

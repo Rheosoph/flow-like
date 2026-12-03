@@ -41,10 +41,12 @@ import {
 	type BotRow,
 	type ChatFilter,
 	type ChatGroup,
+	type ChatListInput,
 	type ChatRow,
 	type ColleagueBotRow,
 	type PersonRow,
 	buildChatGroups,
+	buildLatestRows,
 } from "./team-chat-list-model";
 import {
 	TeamInvitationCards,
@@ -53,9 +55,33 @@ import {
 import { useSetBotHidden } from "./use-bot-visibility";
 
 const COLLAPSED_KEY = "flow-like:bots:collapsed-chat-groups";
+const LAYOUT_KEY = "flow-like:bots:chat-list-layout";
 const OPT_IN_GROUPS: ReadonlySet<string> = new Set(["watching"]);
 const DEPTH_INDENT_PX = 12;
-const FILTERS: readonly ChatFilter[] = ["all", "unread", "pinned"];
+const FILTERS: readonly ChatFilter[] = ["all", "latest", "unread", "pinned"];
+
+function readLayout(): ChatFilter {
+	try {
+		return localStorage.getItem(LAYOUT_KEY) === "latest" ? "latest" : "all";
+	} catch {
+		return "all";
+	}
+}
+
+/** The chip in use. All and Latest lay the list out, so the last of the two opens next time. */
+function useChatFilter() {
+	const [filter, setFilter] = useState<ChatFilter>(readLayout);
+	const choose = useCallback((next: ChatFilter) => {
+		setFilter(next);
+		if (next !== "all" && next !== "latest") return;
+		try {
+			localStorage.setItem(LAYOUT_KEY, next);
+		} catch {
+			// The list still switches for this session without storage.
+		}
+	}, []);
+	return [filter, choose] as const;
+}
 
 function readCollapsed(): ReadonlySet<string> {
 	try {
@@ -552,6 +578,7 @@ function FilterBar({
 	const { t } = useTranslation("bots");
 	const labels: Record<ChatFilter, string> = {
 		all: t("teams.chats.filter.all", "All"),
+		latest: t("teams.chats.filter.latest", "Latest"),
 		unread: t("teams.chats.filter.unread", "Unread"),
 		pinned: t("teams.chats.filter.pinned", "Pinned"),
 	};
@@ -620,7 +647,7 @@ export function TeamChatList({
 }: Readonly<TeamChatListProps>) {
 	const { t } = useTranslation("bots");
 	const labels = useBotLabels();
-	const [filter, setFilter] = useState<ChatFilter>("all");
+	const [filter, setFilter] = useChatFilter();
 	const { isOpen, toggle } = useCollapsedGroups();
 	const groupLabel = useGroupLabel();
 	const snippet = useChatSnippet(context);
@@ -635,24 +662,28 @@ export function TeamChatList({
 				: invitations,
 		[invitations, query],
 	);
-	const groups = useMemo(
-		() =>
-			buildChatGroups({
-				org,
-				me: context.me,
-				conversations,
-				crew,
-				filter,
-				query,
-				title: context.text.title,
-				requestsLabel: t("teams.requests.yourRequests", "Your requests"),
-				snippet,
-				orgBotName: (bot) =>
-					labels({ system: bot.system ?? null, name: bot.name }).name,
-				ownerName: (ownerId) => context.directory(ownerId).name,
-			}),
-		[org, conversations, crew, filter, query, context, snippet, labels, t],
-	);
+	const { groups, latest } = useMemo<{
+		groups: ChatGroup[];
+		latest: ChatRow[];
+	}>(() => {
+		const input: ChatListInput = {
+			org,
+			me: context.me,
+			conversations,
+			crew,
+			filter,
+			query,
+			title: context.text.title,
+			requestsLabel: t("teams.requests.yourRequests", "Your requests"),
+			snippet,
+			orgBotName: (bot) =>
+				labels({ system: bot.system ?? null, name: bot.name }).name,
+			ownerName: (ownerId) => context.directory(ownerId).name,
+		};
+		return filter === "latest"
+			? { groups: [], latest: buildLatestRows(input) }
+			: { groups: buildChatGroups(input), latest: [] };
+	}, [org, conversations, crew, filter, query, context, snippet, labels, t]);
 	const actions: RowActions = {
 		context,
 		selectedKey,
@@ -665,8 +696,12 @@ export function TeamChatList({
 	const needsShown = showNeeds ? needs : [];
 	const invitedShown = showNeeds ? shownInvitations : [];
 	const nothing =
-		groups.length === 0 && needsShown.length === 0 && invitedShown.length === 0;
+		groups.length === 0 &&
+		latest.length === 0 &&
+		needsShown.length === 0 &&
+		invitedShown.length === 0;
 	const loading = status.loading || loadingCrew;
+	const unfiltered = filter === "all" || filter === "latest";
 
 	return (
 		<nav
@@ -695,8 +730,15 @@ export function TeamChatList({
 			)}
 			<RoomsStatusLine
 				status={{ ...status, loading }}
-				empty={nothing && !query && filter === "all" && !loading}
+				empty={nothing && !query && unfiltered && !loading}
 			/>
+			{latest.length > 0 && (
+				<div className="flex flex-col gap-0.5">
+					{latest.map((row) => (
+						<ChatRowItem key={row.key} row={row} actions={actions} />
+					))}
+				</div>
+			)}
 			{groups.map((group) => (
 				<ChatGroupSection
 					key={group.key}
@@ -709,7 +751,7 @@ export function TeamChatList({
 					actions={actions}
 				/>
 			))}
-			{nothing && !loading && !status.failed && (query || filter !== "all") && (
+			{nothing && !loading && !status.failed && (query || !unfiltered) && (
 				<p className="py-6 text-center text-sm text-muted-foreground">
 					{query
 						? t("crew.search.empty", "Nothing matches “{{query}}”.", { query })

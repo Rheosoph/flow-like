@@ -16,6 +16,7 @@
 //! effective policy. Documents are served that policy narrowed by this
 //! webview's engine gate. Every other file gets the locked asset CSP.
 
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
@@ -25,11 +26,11 @@ use flow_like_wasm::widget_bundle::{
 };
 use flow_like_wasm::widget_frame::{
     BASELINE_GRANT_SEGMENT, FrameSandbox, WIDGET_ASSET_CSP, inject_document_csp_meta,
-    is_desktop_grant_id,
-    is_valid_bundle_hash, is_valid_package_id, widget_child_document_urls, widget_document_csp,
-    widget_frame_csp, widget_frame_document, widget_frame_meta_csp,
+    is_desktop_grant_id, is_valid_bundle_hash, is_valid_package_id, widget_child_document_urls,
+    widget_document_csp, widget_frame_csp, widget_frame_document, widget_frame_meta_csp,
 };
 use flow_like_wasm::widget_policy::{EngineGate, WidgetPolicy};
+use flow_like_wasm::widget_range::WantedRange;
 use flow_like_wasm::widget_sources::warm_widget_source_data;
 use tauri::{AppHandle, Manager, UriSchemeResponder, http};
 
@@ -45,8 +46,13 @@ pub fn register(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wr
         |ctx, request, responder| {
             let app_handle = ctx.app_handle().clone();
             let uri_path = request.uri().path().to_string();
+            let range = request
+                .headers()
+                .get(http::header::RANGE)
+                .and_then(|value| value.to_str().ok())
+                .map(str::to_string);
             tauri::async_runtime::spawn(async move {
-                respond(&app_handle, uri_path, responder).await;
+                respond(&app_handle, uri_path, range, responder).await;
             });
         },
     )
@@ -69,7 +75,12 @@ fn warm_widget_policy_data() {
     }
 }
 
-async fn respond(app_handle: &AppHandle, uri_path: String, responder: UriSchemeResponder) {
+async fn respond(
+    app_handle: &AppHandle,
+    uri_path: String,
+    range: Option<String>,
+    responder: UriSchemeResponder,
+) {
     let cache_dir = match widget_cache_dir(app_handle).await {
         Ok(dir) => dir,
         Err(error) => {
@@ -80,7 +91,13 @@ async fn respond(app_handle: &AppHandle, uri_path: String, responder: UriSchemeR
     };
 
     let response = tauri::async_runtime::spawn_blocking(move || {
-        serve_from_store(&cache_dir, &uri_path, &WIDGET_GRANTS, &WIDGET_ENGINE_GATE)
+        serve_from_store(
+            &cache_dir,
+            &uri_path,
+            range.as_deref(),
+            &WIDGET_GRANTS,
+            &WIDGET_ENGINE_GATE,
+        )
     })
     .await
     .unwrap_or_else(|error| {
@@ -232,10 +249,12 @@ fn content_type_for(path: &str) -> &'static str {
 }
 
 /// Resolves and serves a widget request from the unpacked widget store.
+/// `range` is the request's `Range` header, which bundle files honour.
 /// Pure given `cache_dir`, `grants` and `gate`; no Tauri runtime required.
 pub(crate) fn serve_from_store(
     cache_dir: &Path,
     uri_path: &str,
+    range: Option<&str>,
     grants: &WidgetGrantRegistry,
     gate: &EngineGate,
 ) -> http::Response<Vec<u8>> {
@@ -278,10 +297,10 @@ pub(crate) fn serve_from_store(
         WidgetRoute::LegacyDocument { widget_id } => {
             match read_declared_entry(&store_dir, widget_id) {
                 Some(body) => document_response(body, &bundle, &WidgetPolicy::default(), gate),
-                None => asset_response(&store_dir, &asset.rest),
+                None => asset_response(&store_dir, &asset.rest, range),
             }
         }
-        WidgetRoute::Asset | WidgetRoute::Invalid => asset_response(&store_dir, &asset.rest),
+        WidgetRoute::Asset | WidgetRoute::Invalid => asset_response(&store_dir, &asset.rest, range),
     }
 }
 
@@ -328,12 +347,20 @@ fn read_declared_entry(store_dir: &Path, widget_id: &str) -> Option<Vec<u8>> {
         .flatten()
 }
 
-fn read_store_file(store_dir: &Path, rest: &str) -> Option<Vec<u8>> {
+fn open_store_file(store_dir: &Path, rest: &str) -> Option<std::fs::File> {
     let file_path = store_dir.join(rest).canonicalize().ok()?;
     if !file_path.starts_with(store_dir) || !file_path.is_file() {
         return None;
     }
-    std::fs::read(&file_path).ok()
+    std::fs::File::open(&file_path).ok()
+}
+
+fn read_store_file(store_dir: &Path, rest: &str) -> Option<Vec<u8>> {
+    let mut bytes = Vec::new();
+    open_store_file(store_dir, rest)?
+        .read_to_end(&mut bytes)
+        .ok()?;
+    Some(bytes)
 }
 
 fn document_response(
@@ -357,18 +384,63 @@ fn document_response(
         .unwrap_or_else(|_| status_response(http::StatusCode::INTERNAL_SERVER_ERROR))
 }
 
-fn asset_response(store_dir: &Path, rest: &str) -> http::Response<Vec<u8>> {
-    let Some(body) = read_store_file(store_dir, rest) else {
+/// A bundle file: whole, or only the bytes a `Range` header asks for. The
+/// webview takes a response as one buffer, and a media element asks for its
+/// file piece by piece, so a range is read from disk as that piece alone.
+fn asset_response(store_dir: &Path, rest: &str, range: Option<&str>) -> http::Response<Vec<u8>> {
+    let Some(mut file) = open_store_file(store_dir, rest) else {
         return status_response(http::StatusCode::NOT_FOUND);
     };
-    cross_origin_headers(http::Response::builder())
-        .status(http::StatusCode::OK)
+    let Ok(size) = file.metadata().map(|metadata| metadata.len()) else {
+        return status_response(http::StatusCode::NOT_FOUND);
+    };
+    let part = match range.and_then(WantedRange::parse) {
+        Some(wanted) => match wanted.within(size) {
+            Some(part) => Some(part),
+            None => {
+                return cross_origin_headers(http::Response::builder())
+                    .status(http::StatusCode::RANGE_NOT_SATISFIABLE)
+                    .header(http::header::CONTENT_RANGE, format!("bytes */{size}"))
+                    .header(http::header::CACHE_CONTROL, "no-store")
+                    .body(Vec::new())
+                    .unwrap_or_else(|_| status_response(http::StatusCode::INTERNAL_SERVER_ERROR));
+            }
+        },
+        None => None,
+    };
+
+    let mut body = Vec::new();
+    let read = match &part {
+        Some(part) => file.seek(SeekFrom::Start(part.start)).and_then(|_| {
+            file.by_ref()
+                .take(part.end - part.start)
+                .read_to_end(&mut body)
+        }),
+        None => file.read_to_end(&mut body),
+    };
+    let complete = part
+        .as_ref()
+        .is_none_or(|part| body.len() as u64 == part.end - part.start);
+    if read.is_err() || !complete {
+        return status_response(http::StatusCode::INTERNAL_SERVER_ERROR);
+    }
+
+    let mut response = cross_origin_headers(http::Response::builder())
         .header(http::header::CONTENT_TYPE, content_type_for(rest))
         .header(http::header::CONTENT_SECURITY_POLICY, WIDGET_ASSET_CSP)
+        .header(http::header::ACCEPT_RANGES, "bytes")
         .header(
             http::header::CACHE_CONTROL,
             "public, max-age=31536000, immutable",
-        )
+        );
+    response = match part {
+        Some(part) => response.status(http::StatusCode::PARTIAL_CONTENT).header(
+            http::header::CONTENT_RANGE,
+            format!("bytes {}-{}/{size}", part.start, part.end - 1),
+        ),
+        None => response.status(http::StatusCode::OK),
+    };
+    response
         .body(body)
         .unwrap_or_else(|_| status_response(http::StatusCode::INTERNAL_SERVER_ERROR))
 }
@@ -678,7 +750,11 @@ mod tests {
             gate: &EngineGate,
             path: &str,
         ) -> http::Response<Vec<u8>> {
-            serve_from_store(&self.0, path, grants, gate)
+            serve_from_store(&self.0, path, None, grants, gate)
+        }
+
+        fn get_range(&self, path: &str, range: &str) -> http::Response<Vec<u8>> {
+            serve_from_store(&self.0, path, Some(range), &grants(), &EngineGate::OPEN)
         }
     }
     impl Drop for TempStore {
@@ -1384,6 +1460,67 @@ manifest-src 'none'; base-uri 'none'; form-action 'none'; sandbox allow-scripts 
             &format!("/{PACKAGE}/{bundle_hash}/shared/chunk.js"),
         );
         assert_eq!(chunk.body().as_slice(), b"export {}");
+        assert_eq!(header(&chunk, "accept-ranges"), Some("bytes"));
+        assert_eq!(header(&chunk, "content-range"), None);
+    }
+
+    #[test]
+    fn a_range_request_gets_only_that_part_of_a_bundle_file() {
+        let store = TempStore::new("ranges");
+        let bundle_hash = store.install();
+        let chunk = format!("/{PACKAGE}/{bundle_hash}/shared/chunk.js");
+
+        for (range, body, content_range) in [
+            ("bytes=0-5", &b"export"[..], "bytes 0-5/9"),
+            ("bytes=7-", b"{}", "bytes 7-8/9"),
+            ("bytes=-2", b"{}", "bytes 7-8/9"),
+            ("bytes=3-400", b"ort {}", "bytes 3-8/9"),
+        ] {
+            let response = store.get_range(&chunk, range);
+            assert_eq!(
+                response.status(),
+                http::StatusCode::PARTIAL_CONTENT,
+                "{range}"
+            );
+            assert_eq!(response.body().as_slice(), body, "{range}");
+            assert_eq!(
+                header(&response, "content-range"),
+                Some(content_range),
+                "{range}"
+            );
+            assert_eq!(csp(&response), WIDGET_ASSET_CSP, "{range}");
+            assert_eq!(
+                header(&response, "content-type"),
+                Some("text/javascript"),
+                "{range}"
+            );
+            assert_eq!(
+                header(&response, "access-control-allow-origin"),
+                Some("null")
+            );
+        }
+
+        let outside = store.get_range(&chunk, "bytes=9-");
+        assert_eq!(outside.status(), http::StatusCode::RANGE_NOT_SATISFIABLE);
+        assert_eq!(header(&outside, "content-range"), Some("bytes */9"));
+        assert!(outside.body().is_empty());
+
+        for ignored in ["bytes=0-1,4-5", "items=0-1", "bytes=5-2"] {
+            let response = store.get_range(&chunk, ignored);
+            assert_eq!(response.status(), http::StatusCode::OK, "{ignored}");
+            assert_eq!(response.body().as_slice(), b"export {}", "{ignored}");
+        }
+
+        let document = store.get_range(
+            &format!("/{PACKAGE}/{bundle_hash}/widgets/sales-chart/index.0.html"),
+            "bytes=0-3",
+        );
+        assert_eq!(
+            document.status(),
+            http::StatusCode::OK,
+            "a document carries its policy and is never served in parts"
+        );
+        assert!(document.body().len() > 4);
     }
 
     #[test]
@@ -1449,7 +1586,7 @@ manifest-src 'none'; base-uri 'none'; form-action 'none'; sandbox allow-scripts 
             format!("/com.example.sales/{HASH}/%2e%2e/%2e%2e/secret.txt"),
             format!("/com.example.sales/{HASH}/..%2f..%2fsecret.txt"),
         ] {
-            let response = serve_from_store(cache_dir, &path, &grants, &EngineGate::OPEN);
+            let response = serve_from_store(cache_dir, &path, None, &grants, &EngineGate::OPEN);
             assert_eq!(
                 response.status(),
                 http::StatusCode::BAD_REQUEST,
@@ -1465,6 +1602,7 @@ manifest-src 'none'; base-uri 'none'; form-action 'none'; sandbox allow-scripts 
             let response = serve_from_store(
                 cache_dir,
                 &format!("/com.example.sales/{HASH}/link.txt"),
+                None,
                 &grants,
                 &EngineGate::OPEN,
             );
@@ -1482,6 +1620,7 @@ manifest-src 'none'; base-uri 'none'; form-action 'none'; sandbox allow-scripts 
         let response = serve_from_store(
             &store.0,
             "/not-enough-segments",
+            None,
             &grants(),
             &EngineGate::OPEN,
         );

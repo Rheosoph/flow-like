@@ -13,7 +13,7 @@ use crate::widget_frame::is_valid_package_id;
 use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::io::{Cursor, Read, Seek, Write};
+use std::io::{BufReader, Cursor, Read, Seek, Write};
 use std::path::{Component, Path, PathBuf};
 use zip::{ZipArchive, ZipWriter};
 
@@ -297,6 +297,44 @@ fn read_bounded_entry(
     Ok(data)
 }
 
+/// Copies one archive entry of at most `limit` bytes into `sink` through a
+/// fixed buffer and returns its length and `sha256:<hex>`. The limit holds as
+/// in [`read_bounded_entry`]; on an error `sink` holds a partial entry.
+fn copy_bounded_entry(
+    mut entry: impl Read,
+    declared_size: u64,
+    limit: u64,
+    path: &str,
+    sink: &mut impl Write,
+) -> Result<(u64, String)> {
+    let too_large = || {
+        anyhow!(
+            "Widget bundle entry {} is larger than {} bytes",
+            path,
+            limit
+        )
+    };
+    if declared_size > limit {
+        return Err(too_large());
+    }
+    let mut hasher = crate::Sha256Hasher::default();
+    let mut buffer = vec![0; crate::HASH_BUFFER_BYTES];
+    let mut copied = 0u64;
+    loop {
+        let count = entry.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        copied += count as u64;
+        if copied > limit {
+            return Err(too_large());
+        }
+        hasher.update(&buffer[..count]);
+        sink.write_all(&buffer[..count])?;
+    }
+    Ok((copied, format!("sha256:{}", hasher.finish())))
+}
+
 /// Reader over a `.flwb` archive with manifest parsing and entry verification
 pub struct WidgetBundleReader<R: Read + Seek> {
     archive: ZipArchive<R>,
@@ -309,39 +347,101 @@ impl WidgetBundleReader<Cursor<Vec<u8>>> {
     }
 }
 
-impl WidgetBundleReader<std::fs::File> {
+impl WidgetBundleReader<BufReader<std::fs::File>> {
     pub fn open(path: &Path) -> Result<Self> {
         let file = std::fs::File::open(path)
             .with_context(|| format!("Failed to open widget bundle at {}", path.display()))?;
-        Self::new(file)
+        Self::new(BufReader::new(file))
     }
+
+    /// Opens a bundle file and returns it with the sha256 of its bytes,
+    /// without holding the file in memory. Another process may rewrite the
+    /// file afterwards, so a caller that names anything by the hash confirms
+    /// with [`Self::still_hashes_to`] once it has finished reading.
+    pub fn open_hashed(path: &Path) -> Result<(Self, String)> {
+        let mut file = std::fs::File::open(path)
+            .with_context(|| format!("Failed to open widget bundle at {}", path.display()))?;
+        let hash = crate::sha256_hex_reader(&mut file)
+            .with_context(|| format!("Failed to read widget bundle at {}", path.display()))?;
+        file.rewind()?;
+        Ok((Self::new(BufReader::new(file))?, hash))
+    }
+
+    /// Whether the open file still has the bytes `hash` was taken from.
+    pub fn still_hashes_to(self, hash: &str) -> Result<bool> {
+        let mut file = self.archive.into_inner();
+        file.rewind()?;
+        Ok(crate::sha256_hex_reader(file)? == hash)
+    }
+}
+
+/// A bundle is a ZIP that starts at the first byte of its file. Telling the
+/// reader so spares it a scan of the whole file for data in front of the
+/// archive, and refuses a file that has any.
+fn open_archive<R: Read + Seek>(reader: R) -> Result<ZipArchive<R>> {
+    let config = zip::read::Config {
+        archive_offset: zip::read::ArchiveOffset::Known(0),
+    };
+    ZipArchive::with_config(config, reader).context("Failed to read widget bundle ZIP")
 }
 
 impl<R: Read + Seek> WidgetBundleReader<R> {
     pub fn new(reader: R) -> Result<Self> {
-        let mut archive = ZipArchive::new(reader).context("Failed to read widget bundle ZIP")?;
+        let mut archive = open_archive(reader)?;
         archive
             .validate_header_consistency()
             .context("Widget bundle ZIP headers are inconsistent")?;
-        let manifest = {
-            let entry = archive
-                .by_name(BUNDLE_MANIFEST_PATH)
-                .with_context(|| format!("Widget bundle is missing {}", BUNDLE_MANIFEST_PATH))?;
-            let declared_size = entry.size();
-            let content = read_bounded_entry(
-                entry,
-                declared_size,
-                MAX_WIDGET_BUNDLE_ENTRY_BYTES,
-                BUNDLE_MANIFEST_PATH,
-            )?;
-            serde_json::from_slice::<WidgetBundleManifest>(&content)
-                .context("Failed to parse bundle.json")?
-        };
+        let manifest = Self::read_manifest(&mut archive)?;
         Ok(Self { archive, manifest })
+    }
+
+    /// Opens an archive that [`Self::new`] accepted before, such as a
+    /// published bundle. It reads the ZIP directory and `bundle.json` only:
+    /// comparing every local file header with the directory costs a seek per
+    /// entry, which over a stored object is a request per entry.
+    pub fn open_stored(reader: R) -> Result<Self> {
+        let mut archive = open_archive(reader)?;
+        let manifest = Self::read_manifest(&mut archive)?;
+        Ok(Self { archive, manifest })
+    }
+
+    /// [`Self::open_stored`] with the `bundle.json` an earlier open read, so
+    /// only the ZIP directory is read.
+    pub fn reopen_stored(reader: R, manifest: WidgetBundleManifest) -> Result<Self> {
+        Ok(Self {
+            archive: open_archive(reader)?,
+            manifest,
+        })
+    }
+
+    fn read_manifest(archive: &mut ZipArchive<R>) -> Result<WidgetBundleManifest> {
+        let entry = archive
+            .by_name(BUNDLE_MANIFEST_PATH)
+            .with_context(|| format!("Widget bundle is missing {}", BUNDLE_MANIFEST_PATH))?;
+        let declared_size = entry.size();
+        let content = read_bounded_entry(
+            entry,
+            declared_size,
+            MAX_WIDGET_BUNDLE_ENTRY_BYTES,
+            BUNDLE_MANIFEST_PATH,
+        )?;
+        serde_json::from_slice::<WidgetBundleManifest>(&content)
+            .context("Failed to parse bundle.json")
     }
 
     pub fn manifest(&self) -> &WidgetBundleManifest {
         &self.manifest
+    }
+
+    /// Offset of the ZIP directory, which every open reads in full. The
+    /// entries' bytes lie before it.
+    pub fn directory_start(&self) -> u64 {
+        self.archive.central_directory_start()
+    }
+
+    /// Whether the archive has a file entry of this exact name
+    pub fn contains(&self, path: &str) -> bool {
+        is_safe_entry_path(path) && self.archive.index_for_name(path).is_some()
     }
 
     /// Read a single archive entry without hash verification
@@ -373,6 +473,65 @@ impl<R: Read + Seek> WidgetBundleReader<R> {
             }
         }
         Ok(data)
+    }
+
+    /// Uncompressed size the archive declares for an entry
+    pub fn entry_size(&mut self, path: &str) -> Result<u64> {
+        if !is_safe_entry_path(path) {
+            bail!("Unsafe widget bundle entry path: {}", path);
+        }
+        let entry = self
+            .archive
+            .by_name(path)
+            .with_context(|| format!("Widget bundle entry not found: {}", path))?;
+        Ok(entry.size())
+    }
+
+    /// Copies an entry into `sink` without holding it in memory and returns
+    /// its length and `sha256:<hex>`, without hash verification. A sink that
+    /// fails ends the copy, which is how a caller takes only part of an entry.
+    pub fn copy_entry_raw(&mut self, path: &str, sink: &mut impl Write) -> Result<(u64, String)> {
+        if !is_safe_entry_path(path) {
+            bail!("Unsafe widget bundle entry path: {}", path);
+        }
+        let entry = self
+            .archive
+            .by_name(path)
+            .with_context(|| format!("Widget bundle entry not found: {}", path))?;
+        let declared_size = entry.size();
+        copy_bounded_entry(
+            entry,
+            declared_size,
+            MAX_WIDGET_BUNDLE_ENTRY_BYTES,
+            path,
+            sink,
+        )
+    }
+
+    /// Copies an entry into `sink` without holding it in memory, then
+    /// verifies it against its `bundle.json` hash (if listed). The bytes are
+    /// already in `sink` when the hash is known, so on an error the caller
+    /// must discard what it received. Returns the entry's length.
+    pub fn copy_entry(&mut self, path: &str, sink: &mut impl Write) -> Result<u64> {
+        let expected = self.declared_hash(path);
+        let (length, actual) = self.copy_entry_raw(path, sink)?;
+        if let Some(expected) = expected
+            && actual != expected
+        {
+            bail!(
+                "Hash mismatch for widget bundle entry {}: expected {}, got {}",
+                path,
+                expected,
+                actual
+            );
+        }
+        Ok(length)
+    }
+
+    /// `sha256:<hex>` of an entry, read through a fixed buffer
+    fn entry_digest(&mut self, path: &str) -> Result<String> {
+        self.copy_entry_raw(path, &mut std::io::sink())
+            .map(|(_, digest)| digest)
     }
 
     fn declared_hash(&self, path: &str) -> Option<String> {
@@ -488,9 +647,8 @@ impl<R: Read + Seek> WidgetBundleReader<R> {
                 errors.push(format!("Invalid shared chunk path: {}", shared.path));
                 continue;
             }
-            match self.read_entry_raw(&shared.path) {
-                Ok(data) => {
-                    let actual = entry_hash(&data);
+            match self.entry_digest(&shared.path) {
+                Ok(actual) => {
                     if actual != shared.hash {
                         errors.push(format!(
                             "Hash mismatch for shared chunk {}: expected {}, got {}",
@@ -521,9 +679,8 @@ impl<R: Read + Seek> WidgetBundleReader<R> {
                 ));
             }
 
-            match self.read_entry_raw(&widget.entry) {
-                Ok(data) => {
-                    let actual = entry_hash(&data);
+            match self.entry_digest(&widget.entry) {
+                Ok(actual) => {
                     if actual != widget.entry_hash {
                         errors.push(format!(
                             "Hash mismatch for widget entry {}: expected {}, got {}",
@@ -640,17 +797,32 @@ impl<R: Read + Seek> WidgetBundleReader<R> {
                 bail!("Unsafe widget bundle entry path: {}", name);
             }
             let target = staged_entry_target(staging, &name)?;
-            let data = self.read_entry(&name)?;
             if let Some(dir) = target.parent() {
                 std::fs::create_dir_all(dir)?;
             }
-            if declared.contains(&name) {
-                written.push((target.clone(), entry_hash(&data)));
+            let expected = self.declared_hash(&name);
+            let mut file = std::fs::File::create(&target)?;
+            let (_, actual) = self.copy_entry_raw(&name, &mut file)?;
+            drop(file);
+            if let Some(expected) = expected
+                && actual != expected
+            {
+                bail!(
+                    "Hash mismatch for widget bundle entry {}: expected {}, got {}",
+                    name,
+                    expected,
+                    actual
+                );
             }
-            std::fs::write(&target, data)?;
+            if declared.contains(&name) {
+                written.push((target, actual));
+            }
         }
         for (target, expected) in written {
-            let actual = entry_hash(&std::fs::read(&target)?);
+            let actual = format!(
+                "sha256:{}",
+                crate::sha256_hex_reader(std::fs::File::open(&target)?)?
+            );
             if actual != expected {
                 bail!(
                     "Widget bundle entry {} was overwritten during unpack by an entry with an aliasing name",
@@ -1017,6 +1189,256 @@ mod tests {
                 "Widget bundle entry a is larger than 32 bytes"
             );
         }
+    }
+
+    #[test]
+    fn bounded_copies_stop_at_the_limit_and_report_length_and_hash() {
+        let bytes = [7u8; 33];
+        let mut sink = Vec::new();
+        assert_eq!(
+            copy_bounded_entry(&bytes[..32], 32, 32, "a", &mut sink).unwrap(),
+            (32, entry_hash(&bytes[..32]))
+        );
+        assert_eq!(sink, &bytes[..32]);
+        for (data, claimed) in [(&bytes[..], 0), (&bytes[..1], u64::MAX)] {
+            let error =
+                copy_bounded_entry(data, claimed, 32, "a", &mut std::io::sink()).unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                "Widget bundle entry a is larger than 32 bytes"
+            );
+        }
+    }
+
+    #[test]
+    fn copied_entries_match_buffered_reads_and_are_verified() {
+        let entry = "widgets/sales-chart/index.html";
+        let (bytes, _) = sample_bundle();
+        let mut reader = WidgetBundleReader::from_bytes(bytes.clone()).unwrap();
+        for path in [entry, "shared/react-abc123.js", BUNDLE_MANIFEST_PATH] {
+            let buffered = reader.read_entry(path).unwrap();
+            let mut copied = Vec::new();
+            assert_eq!(
+                reader.copy_entry(path, &mut copied).unwrap(),
+                buffered.len() as u64,
+                "{path}"
+            );
+            assert_eq!(copied, buffered, "{path}");
+            assert_eq!(
+                reader.entry_size(path).unwrap(),
+                buffered.len() as u64,
+                "{path}"
+            );
+        }
+        assert!(
+            reader
+                .copy_entry("shared/missing.js", &mut Vec::new())
+                .is_err()
+        );
+        assert!(reader.entry_size("../bundle.json").is_err());
+
+        let mut entries = archive_entries(bytes);
+        entries
+            .iter_mut()
+            .find(|(name, _)| name == entry)
+            .unwrap()
+            .1 = b"<html>tampered</html>".to_vec();
+        let mut tampered = WidgetBundleReader::from_bytes(write_archive(&entries)).unwrap();
+        let error = tampered.copy_entry(entry, &mut Vec::new()).unwrap_err();
+        assert!(error.to_string().contains("Hash mismatch"), "{error}");
+
+        let staging = tempfile::tempdir().unwrap();
+        let error = tampered.unpack_into(staging.path()).unwrap_err();
+        assert!(error.to_string().contains("Hash mismatch"), "{error}");
+    }
+
+    #[test]
+    fn a_bundle_file_is_hashed_without_loading_it_and_a_rewrite_is_noticed() {
+        let (bytes, hash) = sample_bundle();
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("widgets.flwb");
+        std::fs::write(&path, &bytes).unwrap();
+
+        let (mut reader, opened_hash) = WidgetBundleReader::open_hashed(&path).unwrap();
+        assert_eq!(opened_hash, hash);
+        reader.validate().unwrap();
+        reader.unpack(&temp.path().join("store")).unwrap();
+        assert!(reader.still_hashes_to(&hash).unwrap());
+
+        let (reader, _) = WidgetBundleReader::open_hashed(&path).unwrap();
+        let (rebuilt, rebuilt_hash) = WidgetBundleBuilder::new("com.example.sales", "1.2.1")
+            .add_shared_chunk("react-abc123.js", b"console.log('rebuilt')".to_vec())
+            .add_widget(sample_widget("sales-chart"))
+            .build()
+            .unwrap();
+        assert_ne!(rebuilt_hash, hash);
+        // Rewritten in place, as a bundler writing its output file does.
+        std::fs::OpenOptions::new()
+            .write(true)
+            .truncate(true)
+            .open(&path)
+            .unwrap()
+            .write_all(&rebuilt)
+            .unwrap();
+        assert!(!reader.still_hashes_to(&hash).unwrap());
+    }
+
+    /// Records the lowest offset a read started at.
+    struct Watched {
+        inner: Cursor<Vec<u8>>,
+        lowest: std::rc::Rc<std::cell::Cell<u64>>,
+    }
+
+    impl Read for Watched {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            self.lowest
+                .set(self.lowest.get().min(self.inner.position()));
+            self.inner.read(buffer)
+        }
+    }
+
+    impl Seek for Watched {
+        fn seek(&mut self, position: std::io::SeekFrom) -> std::io::Result<u64> {
+            self.inner.seek(position)
+        }
+    }
+
+    /// Bytes that deflate cannot shrink, so the archive stays as large as its input.
+    fn incompressible(length: usize) -> Vec<u8> {
+        let mut state = 0x9E37_79B9_7F4A_7C15u64;
+        (0..length)
+            .map(|_| {
+                state = state
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1_442_695_040_888_963_407);
+                (state >> 56) as u8
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_stored_bundle_reopens_from_its_end_alone() {
+        let (bytes, _) = WidgetBundleBuilder::new("com.example.sales", "1.2.0")
+            .add_shared_chunk("react-abc123.js", incompressible(512 * 1024))
+            .add_widget(sample_widget("kpi-card"))
+            .build()
+            .unwrap();
+        let length = bytes.len() as u64;
+        let opened = WidgetBundleReader::open_stored(Cursor::new(bytes.clone())).unwrap();
+        let directory = opened.directory_start();
+        assert!(directory > 512 * 1024 && directory < length);
+        let manifest = opened.manifest().clone();
+
+        let lowest = std::rc::Rc::new(std::cell::Cell::new(u64::MAX));
+        let watched = Watched {
+            inner: Cursor::new(bytes.clone()),
+            lowest: lowest.clone(),
+        };
+        let mut reader = WidgetBundleReader::reopen_stored(watched, manifest).unwrap();
+        assert!(reader.contains("shared/react-abc123.js"));
+        assert!(reader.contains(BUNDLE_MANIFEST_PATH));
+        for missing in [
+            "shared/missing.js",
+            "shared",
+            "shared/",
+            "../bundle.json",
+            "a:b",
+        ] {
+            assert!(!reader.contains(missing), "{missing}");
+        }
+        // The end-of-directory record is searched in the last 64 KiB plus its own length.
+        assert!(
+            lowest.get() >= length - 70_000,
+            "reopening and looking up names read from {} of {length}",
+            lowest.get()
+        );
+
+        let mut whole = WidgetBundleReader::from_bytes(bytes).unwrap();
+        for path in ["shared/react-abc123.js", "widgets/kpi-card/index.html"] {
+            let mut copied = Vec::new();
+            reader.copy_entry(path, &mut copied).unwrap();
+            assert_eq!(copied, whole.read_entry(path).unwrap(), "{path}");
+        }
+        assert!(lowest.get() < 1024);
+    }
+
+    #[test]
+    fn opening_a_bundle_does_not_read_its_entries_and_refuses_leading_data() {
+        let (bytes, _) = WidgetBundleBuilder::new("com.example.sales", "1.2.0")
+            .add_shared_chunk("react-abc123.js", incompressible(512 * 1024))
+            .add_widget(sample_widget("kpi-card"))
+            .build()
+            .unwrap();
+        let lowest = std::rc::Rc::new(std::cell::Cell::new(u64::MAX));
+        let watched = Watched {
+            inner: Cursor::new(bytes.clone()),
+            lowest: lowest.clone(),
+        };
+        // `open_archive` alone: the header pass of `new` visits every entry on purpose.
+        open_archive(watched).unwrap();
+        assert!(
+            lowest.get() >= bytes.len() as u64 - 70_000,
+            "{}",
+            lowest.get()
+        );
+
+        let mut prefixed = b"GIF89a leading data".to_vec();
+        prefixed.extend_from_slice(&bytes);
+        assert!(ZipArchive::new(Cursor::new(prefixed.as_slice())).is_ok());
+        let error = WidgetBundleReader::from_bytes(prefixed)
+            .err()
+            .expect("a bundle must start at the first byte of its file");
+        assert!(
+            error
+                .to_string()
+                .contains("Failed to read widget bundle ZIP"),
+            "{error:#}"
+        );
+    }
+
+    #[test]
+    fn a_failing_sink_ends_an_unverified_copy() {
+        struct Limited(Vec<u8>);
+        impl Write for Limited {
+            fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
+                let room = 5 - self.0.len();
+                if room == 0 {
+                    return Err(std::io::Error::other("enough"));
+                }
+                let taken = room.min(buffer.len());
+                self.0.extend_from_slice(&buffer[..taken]);
+                Ok(taken)
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let (bytes, _) = sample_bundle();
+        let mut reader = WidgetBundleReader::from_bytes(bytes).unwrap();
+        let whole = reader.read_entry("shared/react-abc123.js").unwrap();
+        let mut sink = Limited(Vec::new());
+        assert!(
+            reader
+                .copy_entry_raw("shared/react-abc123.js", &mut sink)
+                .is_err()
+        );
+        assert_eq!(sink.0, &whole[..5]);
+    }
+
+    #[test]
+    fn streamed_sha256_matches_the_buffered_one() {
+        let data: Vec<u8> = (0..crate::HASH_BUFFER_BYTES * 2 + 17)
+            .map(|index| index as u8)
+            .collect();
+        assert_eq!(
+            crate::sha256_hex_reader(data.as_slice()).unwrap(),
+            sha256_hex(&data)
+        );
+        assert_eq!(
+            crate::sha256_hex_reader(std::io::empty()).unwrap(),
+            sha256_hex(&[])
+        );
     }
 
     #[test]

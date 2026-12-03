@@ -7,6 +7,7 @@ import {
 	CheckIcon,
 	CircleSlashIcon,
 	KeyRoundIcon,
+	ListChecksIcon,
 	ShieldQuestionIcon,
 	SlidersHorizontalIcon,
 	TimerOffIcon,
@@ -143,9 +144,9 @@ function SingleApprovalCard({
 
 	const fold = useSettledFold(foldSettled, !waiting);
 
-	const answer = (next: ApprovalDecision) => {
+	const answer = (next: ApprovalDecision, restOfRun?: boolean) => {
 		emitGuideEvent("bots:approval-answered");
-		state.send(next, undefined, fold.focusReceipt);
+		state.send(next, undefined, fold.focusReceipt, restOfRun);
 	};
 
 	useEffect(() => {
@@ -379,6 +380,23 @@ function SingleApprovalCard({
 						>
 							<CheckCheckIcon aria-hidden />
 							{t("crew.approval.always", "Always allow")}
+						</Button>
+					)}
+					{!isConfiguration && !secret && !invite && (
+						<Button
+							type="button"
+							size="sm"
+							variant="outline"
+							className={`${requestButtonClass} @max-sm:basis-full`}
+							disabled={disabled}
+							title={t(
+								"crew.approval.runHint",
+								"Runs this call and every later call of this run without asking. Deletions and settings changes still ask.",
+							)}
+							onClick={() => answer("once", true)}
+						>
+							<ListChecksIcon aria-hidden />
+							{t("crew.approval.run", "Allow all in this run")}
 						</Button>
 					)}
 				</RequestCardFooter>

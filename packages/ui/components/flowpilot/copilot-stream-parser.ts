@@ -24,7 +24,8 @@ export type CopilotStreamEventType =
 	| "model_resolved"
 	| "ui_draft"
 	| "reply_attachment"
-	| "reply_widget";
+	| "reply_widget"
+	| "draft_replaced";
 
 export interface CopilotStreamEvent {
 	type: CopilotStreamEventType;
@@ -51,6 +52,7 @@ const TAG_TYPES: CopilotStreamEventType[] = [
 	"ui_draft",
 	"reply_attachment",
 	"reply_widget",
+	"draft_replaced",
 ];
 const OPEN_TAGS = TAG_TYPES.map((type) => ({ type, tag: `<${type}>` }));
 

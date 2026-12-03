@@ -2,18 +2,14 @@
 
 import { useQueries } from "@tanstack/react-query";
 import { useCallback, useMemo } from "react";
-import { useInvoke } from "../../../hooks/use-invoke";
+import { type AppNames, useAppNames } from "../../../hooks/use-app-names";
 import { useBackend } from "../../../state/backend-state";
 
-export interface BoardNames {
-	/** False until the app list arrived, so "app unavailable" is never claimed early. */
-	readonly appsLoaded: boolean;
-	readonly appName: (appId: string | undefined) => string | undefined;
+export interface BoardNames extends AppNames {
 	readonly boardName: (
 		appId: string | undefined,
 		boardId: string,
 	) => string | undefined;
-	readonly hasApp: (appId: string | undefined) => boolean;
 }
 
 const summaryData = <T>(results: readonly { data?: T }[]) =>
@@ -22,20 +18,10 @@ const summaryData = <T>(results: readonly { data?: T }[]) =>
 /** Names come from board summaries (a cached listing), never from loading boards. */
 export function useBoardNames(appIds: readonly string[]): BoardNames {
 	const backend = useBackend();
-	const apps = useInvoke(backend.appState.getApps, backend.appState, []);
-	const appNames = useMemo(
-		() =>
-			new Map(
-				(apps.data ?? []).map(([app, metadata]) => [
-					app.id,
-					metadata?.name || app.id,
-				]),
-			),
-		[apps.data],
-	);
+	const { appsLoaded, appName, hasApp } = useAppNames();
 	const listedAppIds = useMemo(
-		() => [...new Set(appIds)].filter((appId) => appNames.has(appId)).sort(),
-		[appIds, appNames],
+		() => [...new Set(appIds)].filter((appId) => hasApp(appId)).sort(),
+		[appIds, hasApp],
 	);
 	const summaries = useQueries({
 		queries: listedAppIds.map((appId) => ({
@@ -56,18 +42,10 @@ export function useBoardNames(appIds: readonly string[]): BoardNames {
 		return names;
 	}, [listedAppIds, summaries]);
 
-	const appName = useCallback(
-		(appId: string | undefined) => (appId ? appNames.get(appId) : undefined),
-		[appNames],
-	);
 	const boardName = useCallback(
 		(appId: string | undefined, boardId: string) =>
 			boardNames.get(`${appId ?? ""}\u001f${boardId}`),
 		[boardNames],
 	);
-	const hasApp = useCallback(
-		(appId: string | undefined) => !!appId && appNames.has(appId),
-		[appNames],
-	);
-	return { appsLoaded: apps.isSuccess, appName, boardName, hasApp };
+	return { appsLoaded, appName, boardName, hasApp };
 }

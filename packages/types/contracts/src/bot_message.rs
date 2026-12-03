@@ -473,9 +473,17 @@ pub struct ApprovalResponse {
     /// The items answered differently from `decision`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub items: Vec<ItemDecision>,
+    /// The owner also allowed every later call of the run that would ask.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rest_of_run: bool,
 }
 
 impl ApprovalResponse {
+    pub fn for_run(mut self, rest_of_run: bool) -> Self {
+        self.rest_of_run = rest_of_run;
+        self
+    }
+
     /// The answer entry for a card's resolved items: their common decision, or `once` with the
     /// items that differ from it when they do not agree. A card for one call answers like before.
     pub fn for_decisions(
@@ -497,6 +505,7 @@ impl ApprovalResponse {
                     decision: *item_decision,
                 })
                 .collect(),
+            rest_of_run: false,
         }
     }
 }
@@ -2013,6 +2022,7 @@ mod conversation_file_tests {
             approval_id: "ap-1".into(),
             decision: ApprovalDecision::Once,
             items: Vec::new(),
+            rest_of_run: false,
         };
         assert_eq!(
             serde_json::to_string(&answer).unwrap(),
@@ -2090,6 +2100,7 @@ mod conversation_file_tests {
                         decision: crate::tool_grant::ApprovalDecision::Deny,
                     })
                     .to_vec(),
+                rest_of_run: false,
             }),
             ..Default::default()
         };
@@ -2129,6 +2140,7 @@ mod conversation_file_tests {
                 approval_id: card.id.clone(),
                 decision: Always,
                 items: Vec::new(),
+                rest_of_run: false,
             }
         );
         let unknown = card.decisions(Once, &[answer("h9", Deny)]).unwrap_err();

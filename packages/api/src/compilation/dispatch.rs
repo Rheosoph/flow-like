@@ -29,9 +29,10 @@ use crate::routes::registry::server::all_known_targets;
 use flow_like_storage::files::store::FlowLikeStore;
 use flow_like_storage::object_store::path::Path;
 use flow_like_types::create_id;
+#[cfg(any(feature = "sqs", feature = "storage-queue"))]
+use flow_like_types::dispatch::CompilationJobRef;
 use flow_like_types::dispatch::{
-    CompilationJob, CompilationJobRef, CompilationStorageProvider, CompilationTarget,
-    compilation_job_payload_hash,
+    CompilationJob, CompilationStorageProvider, CompilationTarget, compilation_job_payload_hash,
 };
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;

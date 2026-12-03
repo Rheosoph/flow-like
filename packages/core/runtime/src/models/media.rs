@@ -376,6 +376,9 @@ const BEDROCK_CAPS: InlineCaps = InlineCaps::total(14 * MB)
 const ANTHROPIC_CAPS: InlineCaps = InlineCaps::total(20 * MIB).per_image(7_500_000);
 /// Claude on Bedrock: 20 MB per request and 5 MB of base64 per image. Google allows more.
 const HOSTED_CLAUDE_CAPS: InlineCaps = InlineCaps::total(14 * MB).per_image(3_750_000);
+/// The Claude Code CLI: 20 MiB of base64 images per call beside the request, 5 MB of base64 per
+/// image.
+const CLAUDE_CODE_CAPS: InlineCaps = InlineCaps::total(15 * MIB).per_image(3_750_000);
 /// Gemini: 100 MB per request, of which its client keeps 90 MB for base64 media, and 50 MB per
 /// document.
 const GEMINI_CAPS: InlineCaps = InlineCaps::total(64 * MIB).per_document(50 * MB);
@@ -636,6 +639,7 @@ impl MediaReader {
             "mistral" => Self::MISTRAL,
             "perplexity" => Self::PERPLEXITY,
             "xai" => Self::XAI,
+            "claude-code" => Self::image_links(WEB_IMAGES, CLAUDE_CODE_CAPS),
             "deepseek" => Self::image_links(WEB_IMAGES, DEEPSEEK_CAPS),
             "cohere" => Self::image_links(WEB_IMAGES, COHERE_CAPS),
             "groq" | "together" => Self::image_links(WEB_IMAGES, DEFAULT_CAPS),
@@ -1394,6 +1398,20 @@ fn transport_error(error: reqwest::Error) -> String {
     message
 }
 
+/// Sends a GET, and once more when the first attempt got no response, such as on a pooled
+/// connection its host had just closed. Errors carry their causes, never the URL.
+async fn send_get(request: reqwest::RequestBuilder) -> Result<reqwest::Response> {
+    let again = request.try_clone();
+    let sent = match request.send().await {
+        Err(error) if error.is_request() || error.is_connect() => match again {
+            Some(again) => again.send().await,
+            None => Err(error),
+        },
+        sent => sent,
+    };
+    sent.map_err(|error| anyhow!("GET failed: {}", transport_error(error)))
+}
+
 /// How a direct call downloads the links outside its own store.
 enum Downloads {
     /// The reach of HTTP nodes in the call's environment.
@@ -1550,10 +1568,7 @@ impl EnvironmentSource {
 
     /// The GET of a link into the own store: a redirect fails the download.
     async fn send_to_storage(&self, url: &str) -> Result<reqwest::Response> {
-        self.storage_get(url)?
-            .send()
-            .await
-            .map_err(|error| anyhow!("GET failed: {}", transport_error(error)))
+        send_get(self.storage_get(url)?).await
     }
 
     /// How the own store answers a one-byte read of `url`, or `None` when it does not in time.
@@ -1626,12 +1641,7 @@ impl MediaSource for EnvironmentSource {
         if self.owns(url) {
             return self.send_to_storage(url).await;
         }
-        self.downloads()?
-            .get(url)
-            .await?
-            .send()
-            .await
-            .map_err(|error| anyhow!("GET failed: {}", error.without_url()))
+        send_get(self.downloads()?.get(url).await?).await
     }
 
     async fn link(&self, url: &str) -> Result<Link> {
@@ -2568,6 +2578,8 @@ pub(crate) mod tests {
         Refusing(&'static str, &'static [u8]),
         Redirect(&'static str),
         Stall,
+        /// Closes the server's first connection unanswered and sends the body on any other.
+        DropsFirst(&'static [u8]),
     }
 
     impl Reply {
@@ -2597,7 +2609,7 @@ pub(crate) mod tests {
                     format!("HTTP/1.1 200 Test\r\nContent-Length: {length}\r\n"),
                     b"",
                 ),
-                Self::Refusing(_, body) => (
+                Self::Refusing(_, body) | Self::DropsFirst(body) => (
                     format!("HTTP/1.1 200 Test\r\nContent-Length: {}\r\n", body.len()),
                     *body,
                 ),
@@ -2665,12 +2677,13 @@ pub(crate) mod tests {
                 Ok(read) => request.extend_from_slice(&buffer[..read]),
             }
         }
-        hits.fetch_add(1, Ordering::SeqCst);
+        let earlier = hits.fetch_add(1, Ordering::SeqCst);
         let head = String::from_utf8_lossy(&request);
         let target = head.split_whitespace().nth(1).unwrap_or_default();
         let (path, query) = target.split_once('?').unwrap_or((target, ""));
         let reply = match routes.get(path).unwrap_or(&MISSING) {
             Reply::Refusing(refused, _) if query.contains(refused) => &DENIED,
+            Reply::DropsFirst(_) if earlier == 0 => return,
             reply => reply,
         };
         if matches!(reply, Reply::Stall) {
@@ -3132,6 +3145,7 @@ pub(crate) mod tests {
             (provider("custom:bedrock"), [I, I, N, N, N]),
             (provider("hosted:bedrock"), [I, I, N, N, N]),
             (provider("anthropic"), [L, I, N, N, N]),
+            (provider("custom:claude-code"), [L, N, N, N, N]),
             (
                 provider_with(
                     "custom:anthropic",
@@ -3401,6 +3415,44 @@ pub(crate) mod tests {
         );
         assert!(error.contains("HTTP 404"), "{error}");
         assert!(!error.contains("gone"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn a_download_without_a_response_is_sent_once_more_and_names_its_cause() {
+        let server = serve(vec![("/photo.png", Reply::DropsFirst(PNG))]).await;
+        let dropped = history(vec![user(vec![
+            text("look"),
+            image(server.url("/photo.png"), None),
+        ])]);
+        let resolved = prepared(&dropped, reader("custom:ollama")).await;
+        assert_eq!(
+            url_at(&resolved, 0, 1),
+            format!("data:image/png;base64,{}", STANDARD.encode(PNG))
+        );
+        assert_eq!(server.hits(), 2);
+
+        let closed = TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .expect("bind a port")
+            .local_addr()
+            .expect("its address");
+        let call = history(vec![user(vec![
+            text("look"),
+            image(
+                format!("http://{closed}/photo.png?X-Amz-Signature=secret"),
+                None,
+            ),
+        ])]);
+        let error = failure(&call, direct(reader("custom:ollama"), TEST_POLICY)).await;
+        assert!(
+            error.contains("GET failed: error sending request"),
+            "{error}"
+        );
+        assert!(error.contains("tcp connect error"), "{error}");
+        assert!(
+            !error.contains("photo.png") && !error.contains("secret"),
+            "{error}"
+        );
     }
 
     #[tokio::test]

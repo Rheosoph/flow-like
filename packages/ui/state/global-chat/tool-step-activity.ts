@@ -60,6 +60,7 @@ const TOOL_ACTIVITIES: Record<
 	ask_bot: ["tool", "Asking another bot"],
 	org_lookup: ["search", "Looking up the organization"],
 	context_checkpoint: ["tool", "Saving progress"],
+	model_retry: ["tool", "Waiting for the model service"],
 	ui_patterns: ["tool", "Checking the layout guide"],
 };
 

@@ -275,6 +275,14 @@ export const WIDGET_CAPABILITY_COPY: Readonly<
 				"The widget may send files you pick to this app's temporary storage (up to 25 MB each), where the app's workflows can read them.",
 			),
 	},
+	storage: {
+		label: (t) => t("widgetCapabilityStorage", "Storage in this browser"),
+		description: (t) =>
+			t(
+				"widgetCapabilityStorageDescription",
+				"The widget may keep data on this device for this app, up to 4 GB, for example a Linux disk. You can see and delete it in Settings › Storage.",
+			),
+	},
 	downloads: {
 		label: (t) => t("widgetCapabilityDownloads", "File downloads"),
 		description: (t) =>

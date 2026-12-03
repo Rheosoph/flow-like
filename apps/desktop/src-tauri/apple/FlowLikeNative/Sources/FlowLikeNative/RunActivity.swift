@@ -102,12 +102,21 @@ public struct FlowBotActivityAttributes: ActivityAttributes {
               let freshness = snapshot.freshness(of: section), !freshness.isStale(at: Date()) else {
             return .init(scope: snapshot.scope, items: nil)
         }
+        // A card already on screen follows its turn to the end; only a recent turn gets a new one.
+        let shown = Set(activities().map { key(for: $0) })
         let active = section.items.compactMap { item -> (key: NativeActivityKey, item: NativeItem)? in
-            guard item.live == true, ["queued", "running", "waiting"].contains(item.status ?? ""),
+            guard item.live == true, NativeBotActivityPolicy.activeStatuses.contains(item.status ?? ""),
                   let botId = item.action.botId, let turnId = item.action.turnId else { return nil }
-            return (NativeActivityKey(scope: snapshot.scope, ownerId: botId, workId: turnId), item)
+            let key = NativeActivityKey(scope: snapshot.scope, ownerId: botId, workId: turnId)
+            guard shown.contains(key) || NativeBotActivityPolicy.startsCard(status: item.status, updatedAt: Self.observed(item))
+            else { return nil }
+            return (key, item)
         }
         return .init(scope: snapshot.scope, items: active)
+    }
+
+    private static func observed(_ item: NativeItem) -> Date? {
+        item.updatedAt.flatMap(NativeSnapshot.date) ?? item.startedAt.flatMap(NativeSnapshot.date)
     }
 
     func update(_ activity: ActivityKit.Activity<FlowBotActivityAttributes>, item: NativeItem) async {
@@ -125,9 +134,10 @@ public struct FlowBotActivityAttributes: ActivityAttributes {
     }
 
     private func content(_ item: NativeItem) -> ActivityContent<FlowBotActivityAttributes.ContentState> {
-        let updatedAt = item.updatedAt.flatMap(NativeSnapshot.date) ?? item.startedAt.flatMap(NativeSnapshot.date) ?? Date()
+        let updatedAt = Self.observed(item) ?? Date()
         return ActivityContent(state: .init(title: item.title, status: item.status ?? "running",
-            progress: item.progress.map { min(1, max(0, $0)) }, updatedAt: updatedAt.timeIntervalSince1970), staleDate: updatedAt.addingTimeInterval(300))
+            progress: item.progress.map { min(1, max(0, $0)) }, updatedAt: updatedAt.timeIntervalSince1970),
+            staleDate: updatedAt.addingTimeInterval(NativeBotActivityPolicy.staleAfter))
     }
 
     func observe(_ activity: ActivityKit.Activity<FlowBotActivityAttributes>) {
