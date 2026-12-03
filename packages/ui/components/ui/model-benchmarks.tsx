@@ -23,6 +23,7 @@ import {
 	type IntelligenceEstimate,
 	currentIntelligenceEstimate,
 	currentIntelligenceIndex,
+	intelligenceIndexVersion,
 	isScore,
 } from "../../lib/bit/model-rating";
 import { IBitTypes } from "../../lib/schema/bit/bit";
@@ -76,6 +77,7 @@ interface AAEvaluations {
 	terminalbench_hard?: number | null;
 	terminalbench_v2_1?: number | null;
 	terminalbench_v4_0?: number | null;
+	terminalbench_v4_1?: number | null;
 	tau2?: number | null;
 	tau_banking?: number | null;
 	automationbench_aa?: number | null;
@@ -234,6 +236,12 @@ const BENCHMARKS: BenchmarkDef[] = [
 		category: "coding",
 	},
 	{
+		key: "terminalbench_v4_1",
+		label: "Terminal-Bench 4.1",
+		description: "Agentic coding and terminal use",
+		category: "coding",
+	},
+	{
 		key: "gdp_pdf_all_pass",
 		label: "GDP.pdf",
 		description: "PDF document tasks scored with the all-pass metric",
@@ -376,12 +384,13 @@ function IntelligenceUnavailable({
 	evals,
 }: Readonly<{ evals: AAEvaluations }>) {
 	const { t } = useTranslation("common");
+	const version = intelligenceIndexVersion(evals) ?? AA_VERSION;
 	return evals.benchmark_status === "unmatched"
 		? t("aaModelUnmatched", "No matching AA v{{version}} model", {
-				version: AA_VERSION,
+				version,
 			})
 		: t("aaModelNotEvaluated", "Not evaluated in AA v{{version}}", {
-				version: AA_VERSION,
+				version,
 			});
 }
 
@@ -564,8 +573,8 @@ export function ModelBenchmarks({
 	const evals = (evaluation.evaluations ?? {}) as AAEvaluations;
 	const pricing = evaluation.pricing as AAPricing | null | undefined;
 	const quality = modelQualityEstimate(evals.quality_estimate, type);
-	const isCurrentVersion =
-		evals.artificial_analysis_intelligence_index_version === AA_VERSION;
+	const version = intelligenceIndexVersion(evals);
+	const isCurrentVersion = version !== null;
 	const intelligenceIndex = currentIntelligenceIndex(evals);
 	const estimate = currentIntelligenceEstimate(evals);
 	const displayedIntelligenceIndex =
@@ -681,7 +690,7 @@ export function ModelBenchmarks({
 				<div className="rounded-lg border p-3 space-y-3">
 					{!hideRating && displayedIntelligenceIndex !== null && (
 						<IndexCard
-							label={`${estimate ? "Estimated " : ""}AA v${AA_VERSION} Intelligence Index`}
+							label={`${estimate ? "Estimated " : ""}AA v${version} Intelligence Index`}
 							value={displayedIntelligenceIndex}
 							icon={<BrainIcon className="h-4 w-4" />}
 							color={
@@ -938,6 +947,7 @@ export function IntelligenceIndexBadge({
 }: Readonly<{ evaluation?: IModelEvaluation | null }>) {
 	const { t } = useTranslation("common");
 	const evals = (evaluation?.evaluations ?? {}) as AAEvaluations;
+	const version = intelligenceIndexVersion(evals);
 	const estimate = currentIntelligenceEstimate(evals);
 	const idx = currentIntelligenceIndex(evals) ?? estimate?.score ?? null;
 	if (idx === null) {
@@ -956,12 +966,12 @@ export function IntelligenceIndexBadge({
 		? t(
 				"estimatedVersionedArtificialAnalysisIntelligenceIndex",
 				"Estimated AA v{{version}} Intelligence Index",
-				{ version: AA_VERSION },
+				{ version },
 			)
 		: t(
 				"versionedArtificialAnalysisIntelligenceIndex",
 				"Artificial Analysis Intelligence Index v{{version}}",
-				{ version: AA_VERSION },
+				{ version },
 			);
 
 	return (
@@ -973,7 +983,7 @@ export function IntelligenceIndexBadge({
 					className={`text-[10px] px-1.5 py-0 h-5 tabular-nums gap-0.5 ${style.bg} ${style.text} ${style.border}`}
 				>
 					<BrainIcon className="h-2.5 w-2.5" />
-					{estimate && `${t("estimatedScorePrefix", "Est.")} `}AA v{AA_VERSION}{" "}
+					{estimate && `${t("estimatedScorePrefix", "Est.")} `}AA v{version}{" "}
 					{idx.toFixed(1)}
 				</Badge>
 			</TooltipTrigger>

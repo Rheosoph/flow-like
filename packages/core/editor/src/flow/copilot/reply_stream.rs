@@ -529,7 +529,7 @@ mod tests {
     #[test]
     fn a_replaced_draft_is_dropped_and_its_rewrite_streamed() {
         use RealtimeReplyState::{Done, Dropped, Writing};
-        let replaced = draft_replaced_frame();
+        let replaced = draft_replaced_frame("");
         let mut run = Run::default();
         run.push("Sure, the answer ")
             .push(&replaced)
@@ -566,7 +566,7 @@ mod tests {
     #[test]
     fn three_replacements_in_a_row_each_drop_the_draft_devices_hold() {
         use RealtimeReplyState::{Done, Dropped, Writing};
-        let replaced = draft_replaced_frame();
+        let replaced = draft_replaced_frame("");
         let mut run = Run::default();
         run.push("One ")
             .push(&replaced)
@@ -594,7 +594,7 @@ mod tests {
     #[test]
     fn a_rewrite_the_turn_does_not_post_ends_dropped() {
         use RealtimeReplyState::{Dropped, Writing};
-        let replaced = draft_replaced_frame();
+        let replaced = draft_replaced_frame("");
         let mut silent = Run::default();
         silent.push("Sure, the ").push(&replaced).push("NO_REPLY");
         assert!(!silent.publisher.holds_draft());
@@ -618,7 +618,7 @@ mod tests {
     #[test]
     fn a_replacement_before_any_text_went_out_sends_nothing_extra() {
         use RealtimeReplyState::{Done, Writing};
-        let replaced = draft_replaced_frame();
+        let replaced = draft_replaced_frame("");
         let mut held = Run::default();
         held.push("NO_").push(&replaced).push("Sure.").end(true);
         assert_eq!(held.sent(), [(1, "Sure.", Writing), (1, "Sure.", Done)]);
@@ -641,7 +641,7 @@ mod tests {
         let mut draft = Draft::default();
         draft.take("It is five.");
         draft.settle(true);
-        assert!(!draft.take(&draft_replaced_frame()));
+        assert!(!draft.take(&draft_replaced_frame("")));
         assert_eq!(
             draft.message(),
             Message {

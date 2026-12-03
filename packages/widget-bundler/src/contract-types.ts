@@ -71,6 +71,7 @@ export const WIDGET_CAPABILITY_KEYS = [
 	"downloads",
 	"links",
 	"uploads",
+	"storage",
 ] as const satisfies readonly (keyof WidgetCapabilities)[];
 
 export type ContractInputType =

@@ -573,10 +573,11 @@ fn is_frame(tag: &str, payload: &str) -> bool {
 
 pub const DRAFT_REPLACED_TAG: &str = "draft_replaced";
 
-/// Tells a sink that takes a room reply while it is written that the round's text does not
-/// become the reply: the room changed and the round is written again.
-pub fn draft_replaced_frame() -> String {
-    stream_frame(DRAFT_REPLACED_TAG, &json!({}))
+/// Tells a sink that takes a reply while it is written that the round's text does not become the
+/// reply: the room changed or the provider failed, and the round is written again. `dropped` is
+/// the round's text so far, for a sink that shows the stream to take back.
+pub fn draft_replaced_frame(dropped: &str) -> String {
+    stream_frame(DRAFT_REPLACED_TAG, &json!({ "text": dropped }))
 }
 
 pub fn tool_start_frame(tool_call_id: &str, tool: &str, summary: Option<&str>) -> String {
@@ -1599,7 +1600,10 @@ mod tests {
             )),
             Some("tool_end")
         );
-        assert_eq!(frame_tag(&draft_replaced_frame()), Some(DRAFT_REPLACED_TAG));
+        assert_eq!(
+            frame_tag(&draft_replaced_frame("Sure, the")),
+            Some(DRAFT_REPLACED_TAG)
+        );
         for text in [
             "Hello",
             "",

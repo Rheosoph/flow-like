@@ -253,6 +253,13 @@ export function applyStreamEvent(
 		case "text":
 			if (event.text) acc.content += event.text;
 			break;
+		case "draft_replaced": {
+			const dropped = (event.data as { text?: unknown } | undefined)?.text;
+			if (typeof dropped === "string" && acc.content.endsWith(dropped)) {
+				acc.content = acc.content.slice(0, acc.content.length - dropped.length);
+			}
+			break;
+		}
 		case "plan_step": {
 			const parsed = readPlanStep(event.data);
 			if (!parsed) break;

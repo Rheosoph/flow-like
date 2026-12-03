@@ -20,10 +20,12 @@ import { validateSchema } from "@flow-like/widget-sdk";
 import { TriangleAlert } from "lucide-react";
 import { useTheme } from "next-themes";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useAuth } from "react-oidc-context";
 import { useInvoke } from "../../../hooks/use-invoke";
 import { getApiUrl } from "../../../lib/api-url";
 import { isTauri } from "../../../lib/platform";
 import { cn } from "../../../lib/utils";
+import type { WidgetStorageScope } from "../../../lib/widget-storage/store";
 import { useBackend, useSignedIn } from "../../../state/backend-state";
 import { Card, CardContent } from "../../ui/card";
 import { Skeleton } from "../../ui/skeleton";
@@ -73,6 +75,7 @@ import {
 } from "../micro-widget-resource";
 import { MicroWidgetNoticeSlot } from "../micro-widget-runtime-banner";
 import { microWidgetFrameSandbox } from "../micro-widget-sandbox-policy";
+import { createMicroWidgetStorage } from "../micro-widget-storage";
 import {
 	type MicroWidgetUpload,
 	type WidgetFileResolution,
@@ -399,6 +402,11 @@ function MicroWidgetFrame({
 	const resourceStorageRef = useRef({ appId, storage: backend.storageState });
 	resourceStorageRef.current = { appId, storage: backend.storageState };
 	const uploadTargetRef = useMicroWidgetUploadTarget();
+	const auth = useAuth();
+	const storageScopeRef = useRef<WidgetStorageScope | undefined>(undefined);
+	storageScopeRef.current = appId
+		? { userId: auth?.user?.profile?.sub ?? "anonymous", appId, packageId }
+		: undefined;
 
 	const desktop = isTauri();
 	// Consent, capabilities and hosts come from the backend's descriptor of the
@@ -480,6 +488,9 @@ function MicroWidgetFrame({
 	const resourcesRef = useRef<ReturnType<
 		typeof createMicroWidgetResources
 	> | null>(null);
+	const storageRef = useRef<ReturnType<typeof createMicroWidgetStorage> | null>(
+		null,
+	);
 	const hostCapabilities: InitCapabilities = {
 		preview: preview === true,
 		resources: preview !== true,
@@ -488,6 +499,8 @@ function MicroWidgetFrame({
 		microphone: framePolicy?.microphone === true,
 		uploads: preview !== true && framePolicy?.uploads === true,
 		links: framePolicy?.links === true,
+		storage:
+			preview !== true && framePolicy?.storage === true && appId !== undefined,
 	};
 	const capabilitiesRef = useRef(hostCapabilities);
 	capabilitiesRef.current = hostCapabilities;
@@ -646,6 +659,7 @@ function MicroWidgetFrame({
 			resourcesRef.current?.handle(envelope);
 			microphoneRef.current?.handle(envelope);
 			uploadRef.current?.handle(envelope);
+			storageRef.current?.handle(envelope);
 			mediaRef.current?.handle(envelope);
 			switch (envelope.type) {
 				case "hello":
@@ -779,7 +793,7 @@ function MicroWidgetFrame({
 		};
 	}, [instanceId, nonce, post]);
 
-	// biome-ignore lint/correctness/useExhaustiveDependencies: every document gets its own microphone, upload and media session
+	// biome-ignore lint/correctness/useExhaustiveDependencies: every document gets its own microphone, upload, storage and media session
 	useEffect(() => {
 		const microphone = createMicroWidgetMicrophone({
 			enabled: () => capabilitiesRef.current.microphone === true,
@@ -822,20 +836,35 @@ function MicroWidgetFrame({
 					transfer,
 				),
 		});
+		const storage = createMicroWidgetStorage({
+			enabled: () => capabilitiesRef.current.storage === true,
+			scope: () => storageScopeRef.current,
+			result: (payload) =>
+				post(createEnvelope("storage:result", payload, nonce, instanceId), [
+					...new Set(
+						payload.values?.filter(
+							(value): value is ArrayBuffer => value instanceof ArrayBuffer,
+						),
+					),
+				]),
+		});
 		resources.setProps(publicWidgetProps(propsRef.current));
 		resourcesRef.current = resources;
 		mediaRef.current = media;
 		microphoneRef.current = microphone;
 		uploadRef.current = upload;
+		storageRef.current = storage;
 		return () => {
 			microphone.dispose();
 			media.dispose();
 			upload.dispose();
 			resources.dispose();
+			storage.dispose();
 			mediaRef.current = null;
 			microphoneRef.current = null;
 			uploadRef.current = null;
 			resourcesRef.current = null;
+			storageRef.current = null;
 		};
 	}, [instanceId, nonce, post, src]);
 

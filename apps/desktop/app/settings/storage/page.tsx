@@ -22,8 +22,19 @@ import {
 	Switch,
 	cn,
 } from "@flow-like/flow-like-ui";
+import {
+	type AppNames,
+	useAppNames,
+} from "@flow-like/flow-like-ui/hooks/use-app-names";
 import { scanIndexedDatabase } from "@flow-like/flow-like-ui/lib/browser-storage/measure";
 import { humanFileSize } from "@flow-like/flow-like-ui/lib/utils";
+import {
+	WIDGET_STORAGE_DB,
+	type WidgetAppUsage,
+	clearWidgetStorage,
+	groupWidgetStorageByApp,
+	summarizeWidgetStorage,
+} from "@flow-like/flow-like-ui/lib/widget-storage/store";
 import { i18n as i18next, useTranslation } from "@flow-like/locales";
 import { invoke } from "@tauri-apps/api/core";
 import {
@@ -39,6 +50,7 @@ import {
 	HardDrive,
 	Info,
 	PanelsTopLeft,
+	Puzzle,
 	RefreshCw,
 	Search,
 	ShieldCheck,
@@ -67,6 +79,7 @@ interface StorageItem {
 interface StorageCategory {
 	key:
 		| "apps"
+		| "widgets"
 		| "bits"
 		| "logs"
 		| "offloaded"
@@ -104,6 +117,11 @@ const CATEGORY_META = {
 		icon: FolderKanban,
 		color: "bg-sky-500",
 		soft: "bg-sky-500/10 text-sky-600 dark:text-sky-400",
+	},
+	widgets: {
+		icon: Puzzle,
+		color: "bg-orange-500",
+		soft: "bg-orange-500/10 text-orange-600 dark:text-orange-400",
 	},
 	bits: {
 		icon: Box,
@@ -189,7 +207,7 @@ async function inspectBrowserStorage(): Promise<StorageCategory> {
 	if (factory?.databases) {
 		const databases = await factory.databases().catch(() => []);
 		for (const info of databases) {
-			if (!info.name) continue;
+			if (!info.name || info.name === WIDGET_STORAGE_DB) continue;
 			try {
 				const measured = await scanIndexedDatabase(info.name);
 				const storeCount = Object.keys(measured.stores).length;
@@ -253,6 +271,46 @@ async function inspectBrowserStorage(): Promise<StorageCategory> {
 	};
 }
 
+function widgetDataCategory(
+	apps: readonly WidgetAppUsage[],
+	names: AppNames,
+): StorageCategory {
+	const items = apps.map((usage) => ({
+		id: usage.appId,
+		name:
+			names.appName(usage.appId) ??
+			i18next.t("widgetDataUnknownApp", "App {{id}}", {
+				id: usage.appId.slice(0, 8),
+			}),
+		detail: usage.packages
+			.map((pkg) => `${pkg.packageId} · ${humanFileSize(pkg.bytes)}`)
+			.join(", "),
+		sizeBytes: usage.bytes,
+		fileCount: usage.entries,
+		updatedAtMs: usage.updatedAt,
+		deletable: true,
+	}));
+	return {
+		key: "widgets",
+		label: i18next.t("widgetData", "Widget data"),
+		description: i18next.t(
+			"widgetDataDescription",
+			"What package widgets keep in Studio's WebView, such as Linux disks or editor caches, per app.",
+		),
+		sizeBytes: items.reduce((total, item) => total + item.sizeBytes, 0),
+		itemCount: items.length,
+		items,
+	};
+}
+
+async function clearWidgetData(items: StorageItem[]): Promise<DeleteResult> {
+	let freedBytes = 0;
+	for (const item of items) {
+		freedBytes += (await clearWidgetStorage({ appId: item.id })).bytes;
+	}
+	return { deletedItems: items.length, freedBytes, skippedItems: [] };
+}
+
 function formatDate(timestamp?: number) {
 	if (!timestamp) return "Unknown";
 	return new Intl.DateTimeFormat(undefined, {
@@ -308,6 +366,27 @@ export default function LocalStoragePage() {
 	const [browserScanNonce, setBrowserScanNonce] = useState(0);
 	const [browserScanning, setBrowserScanning] = useState(false);
 	const [browserDetailScanned, setBrowserDetailScanned] = useState(false);
+	const appNames = useAppNames();
+	const [widgetUsage, setWidgetUsage] = useState<WidgetAppUsage[] | null>(null);
+
+	// Cheap: per-app totals are kept up to date as widgets write; no values are read.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: Refresh bumps the nonce to read the totals again
+	useEffect(() => {
+		let cancelled = false;
+		void summarizeWidgetStorage()
+			.then(groupWidgetStorageByApp)
+			.catch(() => [])
+			.then((apps) => {
+				if (!cancelled) setWidgetUsage(apps);
+			});
+		return () => {
+			cancelled = true;
+		};
+	}, [browserScanNonce]);
+	const widgetCategory = useMemo(
+		() => (widgetUsage ? widgetDataCategory(widgetUsage, appNames) : null),
+		[widgetUsage, appNames],
+	);
 
 	// Cheap: only estimate the total via navigator.storage.estimate() on load.
 	// The heavy per-database cursor scan is deferred until the tab is opened.
@@ -367,8 +446,14 @@ export default function LocalStoragePage() {
 				browserCategory,
 			);
 		}
+		if (widgetCategory) {
+			const appsIndex = nativeCategories.findIndex(
+				(entry) => entry.key === "apps",
+			);
+			nativeCategories.splice(appsIndex + 1, 0, widgetCategory);
+		}
 		return nativeCategories;
-	}, [browserCategory, overview?.categories]);
+	}, [browserCategory, overview?.categories, widgetCategory]);
 	const totalBytes = categories.reduce(
 		(total, entry) => total + entry.sizeBytes,
 		0,
@@ -454,10 +539,13 @@ export default function LocalStoragePage() {
 		if (!pendingDelete?.length || !category) return;
 		setDeleting(true);
 		try {
-			const result = await invoke<DeleteResult>("delete_local_storage_items", {
-				category: category.key,
-				ids: pendingDelete.map((item) => item.id),
-			});
+			const result =
+				category.key === "widgets"
+					? await clearWidgetData(pendingDelete)
+					: await invoke<DeleteResult>("delete_local_storage_items", {
+							category: category.key,
+							ids: pendingDelete.map((item) => item.id),
+						});
 			toast.success(
 				t("deletedDeleteditemsVal", "Deleted {{deletedItems}} {{val}}", {
 					deletedItems: result.deletedItems,
@@ -592,7 +680,7 @@ export default function LocalStoragePage() {
 
 				<div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_360px]">
 					<div className="min-w-0 space-y-5">
-						<div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4 2xl:grid-cols-7">
+						<div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4 2xl:grid-cols-8">
 							{categories.map((entry) => {
 								const meta = CATEGORY_META[entry.key];
 								const Icon = meta.icon;

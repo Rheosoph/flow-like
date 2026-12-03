@@ -295,8 +295,8 @@ describe("model benchmarks", () => {
 		}
 	});
 
-	test("requires an exact current version and measured status for headline scores", () => {
-		for (const version of [undefined, "4.0", "5.0", "5.0.0"]) {
+	test("requires a supported version and measured status for headline scores", () => {
+		for (const version of [undefined, "4.0", "5.0", "5.0.0", "5.0.3", "6.0"]) {
 			const model = evaluation({
 				...currentVersion,
 				artificial_analysis_intelligence_index_version: version,
@@ -309,7 +309,7 @@ describe("model benchmarks", () => {
 				renderToStaticMarkup(<ModelBenchmarks evaluation={model} />),
 				renderToStaticMarkup(<IntelligenceIndexBadge evaluation={model} />),
 			]) {
-				expect(markup).toContain("Not evaluated in AA v5.0.1");
+				expect(markup).toContain("Not evaluated in AA v5.0.2");
 				expect(markup).not.toContain("55.1");
 				expect(markup).not.toContain("78.2");
 				expect(markup).not.toContain("23.0");
@@ -379,7 +379,84 @@ describe("model benchmarks", () => {
 		}
 		expect(
 			renderToStaticMarkup(<ModelScoreBadge type={IBitTypes.Llm} />),
-		).toContain("Not evaluated in AA v5.0.1");
+		).toContain("Not evaluated in AA v5.0.2");
+	});
+
+	test("shows v5.0.2 measurements and family estimates with their own version on every rating surface", () => {
+		for (const estimated of [false, true]) {
+			const model = evaluation({
+				artificial_analysis_intelligence_index_version: "5.0.2",
+				benchmark_status: estimated ? "estimated" : "measured",
+				artificial_analysis_intelligence_index: estimated ? null : 38.02,
+				intelligence_estimate: estimated
+					? {
+							...currentEstimate,
+							version: "5.0.2",
+							method: "model-family-estimate",
+						}
+					: undefined,
+			});
+			const rating = bitRating({
+				type: IBitTypes.Llm,
+				model_evaluation: model,
+			} as IBit);
+			if (!rating) throw new Error("Expected a v5.0.2 rating");
+			for (const output of [
+				renderToStaticMarkup(<ModelBenchmarks evaluation={model} />),
+				renderToStaticMarkup(<IntelligenceIndexBadge evaluation={model} />),
+				renderToStaticMarkup(
+					<ModelRatingBadge rating={rating} type={IBitTypes.Llm} />,
+				),
+				renderToStaticMarkup(
+					<ModelRatingPanel rating={rating} type={IBitTypes.Llm} />,
+				),
+			]) {
+				expect(output).toContain("AA v5.0.2");
+				expect(output).not.toContain("v5.0.1");
+				expect(output).not.toContain("Not evaluated");
+			}
+			const badge = renderToStaticMarkup(
+				<IntelligenceIndexBadge evaluation={model} />,
+			);
+			expect(badge).toContain(
+				estimated
+					? 'aria-label="Estimated AA v5.0.2 Intelligence Index: 23.0"'
+					: 'aria-label="Artificial Analysis Intelligence Index v5.0.2: 38.0"',
+			);
+			const details = renderToStaticMarkup(
+				<ModelBenchmarks evaluation={model} />,
+			);
+			if (estimated) {
+				expect(details).toContain(estimate.reasoning);
+				expect(details).toContain("Range: 18.0 to 28.0");
+				expect(details).toContain("Low confidence");
+			}
+		}
+	});
+
+	test("keeps Terminal-Bench 4.0 and 4.1 measurements distinct", () => {
+		for (const [field, label, version] of [
+			["terminalbench_v4_0", "Terminal-Bench 4.0", "5.0.1"],
+			["terminalbench_v4_1", "Terminal-Bench 4.1", "5.0.2"],
+		] as const) {
+			const markup = renderToStaticMarkup(
+				<ModelBenchmarks
+					evaluation={evaluation({
+						artificial_analysis_intelligence_index_version: version,
+						benchmark_status: "measured",
+						artificial_analysis_intelligence_index: 38.02,
+						[field]: 0.462,
+					})}
+				/>,
+			);
+			expect(markup).toContain(label);
+			expect(markup).toContain("46.2%");
+			expect(markup).not.toContain(
+				label === "Terminal-Bench 4.0"
+					? "Terminal-Bench 4.1"
+					: "Terminal-Bench 4.0",
+			);
+		}
 	});
 
 	test("labels calibrated current estimates with their range and provenance", () => {
@@ -434,7 +511,7 @@ describe("model benchmarks", () => {
 			renderToStaticMarkup(
 				<ModelRatingBadge rating={null} type={IBitTypes.Vlm} />,
 			),
-		).toContain("Not evaluated in AA v5.0.1");
+		).toContain("Not evaluated in AA v5.0.2");
 	});
 
 	test("keeps provenance and methodology when the detail panel owns the score", () => {
@@ -720,7 +797,7 @@ describe("model benchmarks", () => {
 			/>,
 		);
 		expect(markup).toContain("Publisher benchmarks");
-		expect(markup).toContain("Not evaluated in AA v5.0.1");
+		expect(markup).toContain("Not evaluated in AA v5.0.2");
 		expect(markup).not.toContain("artificialanalysis.ai/models/");
 	});
 });

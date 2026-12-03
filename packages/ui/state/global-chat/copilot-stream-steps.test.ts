@@ -30,6 +30,34 @@ test("split native model identity frames remain metadata and never enter assista
 	expect(acc.steps.size).toBe(0);
 });
 
+test("a replaced draft takes back only the text its round streamed", () => {
+	const parser = createCopilotStreamParser();
+	const acc = createStreamAccumulator();
+	const dropped = "I will check ";
+	const events = [
+		...parser.push("Saved the body. "),
+		...parser.push(dropped),
+		...parser.push(
+			`<draft_replaced>${JSON.stringify({ text: dropped })}</draft_replaced>`,
+		),
+		...parser.push("I will check the wheels next."),
+		...parser.flush(),
+	];
+	for (const event of events) applyStreamEvent(acc, event);
+	expect(acc.content).toBe("Saved the body. I will check the wheels next.");
+});
+
+test("a replaced draft that no longer matches the shown text changes nothing", () => {
+	const acc = createStreamAccumulator();
+	applyStreamEvent(acc, { type: "text", text: "Saved the body." });
+	applyStreamEvent(acc, {
+		type: "draft_replaced",
+		raw: "",
+		data: { text: "something else" },
+	});
+	expect(acc.content).toBe("Saved the body.");
+});
+
 test("cumulative usage snapshots replace the previous total for the same stream step", () => {
 	const acc = createStreamAccumulator();
 	for (const tokens of [100, 200, 200])

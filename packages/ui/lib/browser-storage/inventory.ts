@@ -5,6 +5,13 @@ import {
 import { summarizeBoardHistories } from "../flow-history-db";
 import { clearConversationHistory } from "../idb-cleanup";
 import {
+	WIDGET_STORAGE_DB,
+	type WidgetAppUsage,
+	clearWidgetStorage,
+	groupWidgetStorageByApp,
+	summarizeWidgetStorage,
+} from "../widget-storage/store";
+import {
 	type DatabaseMeasurement,
 	MissingDatabaseError,
 	type OriginStorageEstimate,
@@ -17,6 +24,7 @@ import {
 
 export type BrowserStorageCategory =
 	| "boards"
+	| "widgets"
 	| "activity"
 	| "caches"
 	| "local"
@@ -25,6 +33,7 @@ export type BrowserStorageCategory =
 
 export const BROWSER_STORAGE_CATEGORIES: readonly BrowserStorageCategory[] = [
 	"boards",
+	"widgets",
 	"activity",
 	"caches",
 	"local",
@@ -75,6 +84,12 @@ interface StoreDefinition {
 const FORM_MEMORY_DB = "flow-like-form-memory";
 const BOARD_HISTORY_DB = "undo-redo";
 const BOARD_SNAPSHOT_DB = "Board-Last-Seen";
+/** Measured per board or per app instead of as whole databases. */
+const SEPARATELY_MEASURED = new Set([
+	BOARD_HISTORY_DB,
+	BOARD_SNAPSHOT_DB,
+	WIDGET_STORAGE_DB,
+]);
 
 const STORE_DEFINITIONS: readonly StoreDefinition[] = [
 	{
@@ -244,6 +259,8 @@ export interface BrowserStorageEntry {
 	readonly deletable: boolean;
 	readonly store?: BrowserStoreId;
 	readonly board?: BoardTraces;
+	/** Data package widgets keep for one app. */
+	readonly widgets?: WidgetAppUsage;
 	/** Set for databases this inventory does not know, and for the unattributed remainder. */
 	readonly database?: string;
 	readonly unattributed?: boolean;
@@ -354,6 +371,23 @@ async function scanBoardTraces(
 	}));
 }
 
+/** Reads only the per-scope totals, and never creates the database. */
+async function scanWidgetData(
+	existing: ReadonlySet<string> | undefined,
+): Promise<BrowserStorageEntry[]> {
+	if (existing && !existing.has(WIDGET_STORAGE_DB)) return [];
+	const scopes = await summarizeWidgetStorage().catch(() => []);
+	return groupWidgetStorageByApp(scopes).map((usage) => ({
+		id: `widgets:${usage.appId}`,
+		category: "widgets",
+		sizeBytes: usage.bytes,
+		records: usage.entries,
+		updatedAtMs: usage.updatedAt,
+		deletable: true,
+		widgets: usage,
+	}));
+}
+
 async function measureCacheStorage(): Promise<BrowserStorageEntry | undefined> {
 	if (typeof caches === "undefined") return undefined;
 	const names = await caches.keys().catch(() => []);
@@ -383,13 +417,9 @@ export async function scanBrowserStorage(options?: {
 	const existing = databases
 		? new Set(databases.map((info) => info.name))
 		: undefined;
-	const toMeasure = existing
-		? [...existing].filter(
-				(name) => name !== BOARD_HISTORY_DB && name !== BOARD_SNAPSHOT_DB,
-			)
-		: [...KNOWN_DATABASES].filter(
-				(name) => name !== BOARD_HISTORY_DB && name !== BOARD_SNAPSHOT_DB,
-			);
+	const toMeasure = (existing ? [...existing] : [...KNOWN_DATABASES]).filter(
+		(name) => !SEPARATELY_MEASURED.has(name),
+	);
 	const total = toMeasure.length + 1;
 	const measurements = new Map<string, DatabaseMeasurement>();
 	let done = 0;
@@ -403,9 +433,10 @@ export async function scanBrowserStorage(options?: {
 	}
 	options?.signal?.throwIfAborted();
 	const boardEntries = await scanBoardTraces(existing);
+	const widgetEntries = await scanWidgetData(existing);
 	options?.onProgress?.({ done: total, total });
 
-	const entries: BrowserStorageEntry[] = [...boardEntries];
+	const entries: BrowserStorageEntry[] = [...boardEntries, ...widgetEntries];
 	for (const definition of STORE_DEFINITIONS) {
 		const present = definition.databases.filter((part) =>
 			measurements.has(part.name),
@@ -495,6 +526,10 @@ async function deleteEntry(
 	options: DeleteEntriesOptions,
 ): Promise<void> {
 	if (!entry.deletable) throw new Error(`${entry.id} is not deletable`);
+	if (entry.widgets) {
+		await clearWidgetStorage({ appId: entry.widgets.appId });
+		return;
+	}
 	if (entry.board) {
 		for (const key of entry.board.historyKeys) {
 			await options.clearBoardHistory(key);

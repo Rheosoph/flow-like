@@ -14,8 +14,8 @@
 #![cfg(feature = "component-model")]
 
 use flow_like_wasm::abi::WasmExecutionInput;
-use flow_like_wasm::component::WasmComponent;
 use flow_like_wasm::component::instance::WasmComponentInstance;
+use flow_like_wasm::component::WasmComponent;
 use flow_like_wasm::engine::{WasmConfig, WasmEngine};
 use flow_like_wasm::limits::WasmSecurityConfig;
 use flow_like_wasm::widget_bundle::WidgetBundleReader;

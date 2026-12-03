@@ -11,10 +11,19 @@ use tokio::sync::RwLock;
 /// Backs the WebSQL-style driver the frontend feeds into indexeddbshim.
 /// One SQLite connection per JS driver instance so `BEGIN`/`COMMIT` issued
 /// across separate `sql_exec` batches stay on the same connection.
+///
+/// Each connection belongs to the webview that opened it. A reload drops the
+/// JS drivers without calling `sql_close`, so the owner's connections are
+/// closed when it commits a new document (see [`SqlStore::close_owned_by`]).
 pub struct SqlStore {
     base_dir: RwLock<PathBuf>,
-    connections: Mutex<HashMap<u64, Arc<Mutex<Connection>>>>,
+    connections: Mutex<HashMap<u64, OwnedConnection>>,
     next_id: AtomicU64,
+}
+
+struct OwnedConnection {
+    owner: String,
+    conn: Arc<Mutex<Connection>>,
 }
 
 #[derive(serde::Deserialize)]
@@ -183,7 +192,7 @@ impl SqlStore {
         *self.base_dir.write().await = new_dir;
     }
 
-    pub async fn open(&self, name: &str) -> Result<u64, String> {
+    pub async fn open(&self, owner: &str, name: &str) -> Result<u64, String> {
         let file_name = sanitize_db_name(name)?;
         let base = self.base_dir.read().await.clone();
         let path = base.join(&file_name);
@@ -205,7 +214,13 @@ impl SqlStore {
         self.connections
             .lock()
             .map_err(|_| "connection map poisoned".to_string())?
-            .insert(id, Arc::new(Mutex::new(conn)));
+            .insert(
+                id,
+                OwnedConnection {
+                    owner: owner.to_string(),
+                    conn: Arc::new(Mutex::new(conn)),
+                },
+            );
         Ok(id)
     }
 
@@ -221,7 +236,7 @@ impl SqlStore {
                 .lock()
                 .map_err(|_| "connection map poisoned".to_string())?;
             map.get(&conn_id)
-                .cloned()
+                .map(|entry| entry.conn.clone())
                 .ok_or_else(|| format!("Unknown sqlite connection: {conn_id}"))?
         };
 
@@ -244,6 +259,26 @@ impl SqlStore {
             .map_err(|_| "connection map poisoned".to_string())?
             .remove(&conn_id);
         Ok(())
+    }
+
+    /// Removes every connection opened by `owner` and hands them back for the
+    /// caller to drop. Dropping closes the database (and may checkpoint its
+    /// WAL), so keep it off the UI thread. A connection still running an
+    /// `exec` closes once that batch returns; an open transaction rolls back.
+    pub(crate) fn detach_owned_by(&self, owner: &str) -> Vec<Arc<Mutex<Connection>>> {
+        let Ok(mut map) = self.connections.lock() else {
+            tracing::error!("[idb-sql] connection map poisoned; cannot close {owner:?}");
+            return Vec::new();
+        };
+        let ids: Vec<u64> = map
+            .iter()
+            .filter(|(_, entry)| entry.owner == owner)
+            .map(|(id, _)| *id)
+            .collect();
+        ids.iter()
+            .filter_map(|id| map.remove(id))
+            .map(|entry| entry.conn)
+            .collect()
     }
 }
 
@@ -268,7 +303,7 @@ mod tests {
     #[tokio::test]
     async fn create_insert_select_roundtrip() {
         let (_tmp, store) = make_store();
-        let id = store.open("test.sqlite").await.unwrap();
+        let id = store.open("main", "test.sqlite").await.unwrap();
 
         let results = store
             .exec(
@@ -295,7 +330,7 @@ mod tests {
     #[tokio::test]
     async fn transaction_spans_multiple_exec_batches() {
         let (_tmp, store) = make_store();
-        let id = store.open("txn.sqlite").await.unwrap();
+        let id = store.open("main", "txn.sqlite").await.unwrap();
 
         store
             .exec(id, vec![q("CREATE TABLE t (v INTEGER)", vec![])], false)
@@ -330,7 +365,7 @@ mod tests {
     #[tokio::test]
     async fn statement_error_does_not_abort_batch() {
         let (_tmp, store) = make_store();
-        let id = store.open("err.sqlite").await.unwrap();
+        let id = store.open("main", "err.sqlite").await.unwrap();
 
         let results = store
             .exec(
@@ -353,7 +388,7 @@ mod tests {
     #[tokio::test]
     async fn read_only_rejects_writes() {
         let (_tmp, store) = make_store();
-        let id = store.open("ro.sqlite").await.unwrap();
+        let id = store.open("main", "ro.sqlite").await.unwrap();
         store
             .exec(id, vec![q("CREATE TABLE t (v INTEGER)", vec![])], false)
             .await
@@ -377,7 +412,7 @@ mod tests {
     #[tokio::test]
     async fn insert_id_reported() {
         let (_tmp, store) = make_store();
-        let id = store.open("rowid.sqlite").await.unwrap();
+        let id = store.open("main", "rowid.sqlite").await.unwrap();
         let results = store
             .exec(
                 id,
@@ -400,8 +435,8 @@ mod tests {
     #[tokio::test]
     async fn separate_connections_are_isolated() {
         let (_tmp, store) = make_store();
-        let a = store.open("shared.sqlite").await.unwrap();
-        let b = store.open("shared.sqlite").await.unwrap();
+        let a = store.open("main", "shared.sqlite").await.unwrap();
+        let b = store.open("main", "shared.sqlite").await.unwrap();
         assert_ne!(a, b);
 
         store
@@ -418,16 +453,16 @@ mod tests {
     #[tokio::test]
     async fn rejects_path_traversal() {
         let (_tmp, store) = make_store();
-        assert!(store.open("../evil.sqlite").await.is_err());
-        assert!(store.open("a/b.sqlite").await.is_err());
-        assert!(store.open(".hidden").await.is_err());
-        assert!(store.open("").await.is_err());
+        assert!(store.open("main", "../evil.sqlite").await.is_err());
+        assert!(store.open("main", "a/b.sqlite").await.is_err());
+        assert!(store.open("main", ".hidden").await.is_err());
+        assert!(store.open("main", "").await.is_err());
     }
 
     #[tokio::test]
     async fn close_releases_connection() {
         let (_tmp, store) = make_store();
-        let id = store.open("close.sqlite").await.unwrap();
+        let id = store.open("main", "close.sqlite").await.unwrap();
         store.close(id).unwrap();
         assert!(
             store
@@ -438,9 +473,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn detach_owned_by_releases_only_that_webview() {
+        let (_tmp, store) = make_store();
+        let first = store.open("main", "a.sqlite").await.unwrap();
+        let second = store.open("main", "b.sqlite").await.unwrap();
+        let other = store.open("notch", "a.sqlite").await.unwrap();
+
+        assert_eq!(store.detach_owned_by("main").len(), 2);
+        assert!(store.detach_owned_by("main").is_empty());
+
+        for id in [first, second] {
+            assert!(
+                store
+                    .exec(id, vec![q("SELECT 1", vec![])], false)
+                    .await
+                    .is_err()
+            );
+        }
+        let kept = store
+            .exec(other, vec![q("SELECT 1 AS v", vec![])], false)
+            .await
+            .unwrap();
+        assert_eq!(kept[0].rows[0]["v"], JsonValue::from(1));
+    }
+
+    #[tokio::test]
     async fn boolean_and_float_binding() {
         let (_tmp, store) = make_store();
-        let id = store.open("types.sqlite").await.unwrap();
+        let id = store.open("main", "types.sqlite").await.unwrap();
         let results = store
             .exec(
                 id,

@@ -13,6 +13,7 @@ import {
 	Lock,
 	type LucideIcon,
 	MessagesSquare,
+	Puzzle,
 	RefreshCw,
 	Save,
 	Search,
@@ -84,6 +85,7 @@ const CATEGORY_META: Readonly<
 	Record<BrowserStorageCategory, { icon: LucideIcon; color: string }>
 > = {
 	boards: { icon: History, color: "var(--fl-chat-chart-1)" },
+	widgets: { icon: Puzzle, color: "var(--fl-chat-chart-6)" },
 	activity: { icon: MessagesSquare, color: "var(--fl-chat-chart-2)" },
 	caches: { icon: Database, color: "var(--fl-chat-chart-3)" },
 	local: { icon: Save, color: "var(--fl-chat-chart-4)" },
@@ -544,7 +546,7 @@ function CategoryTiles({
 }>) {
 	const copy = useStorageCopy();
 	return (
-		<div className="grid grid-cols-2 gap-3 md:grid-cols-3 2xl:grid-cols-6">
+		<div className="grid grid-cols-2 gap-3 md:grid-cols-3 2xl:grid-cols-7">
 			{BROWSER_STORAGE_CATEGORIES.map((category) => (
 				<CategoryTile
 					key={category}
@@ -1055,7 +1057,7 @@ function StorageLoading({ progress }: Readonly<{ progress?: ScanProgress }>) {
 						)
 					: t("storageMeasuring", "Measuring storage…")}
 			</p>
-			<div className="grid grid-cols-2 gap-3 md:grid-cols-3 2xl:grid-cols-6">
+			<div className="grid grid-cols-2 gap-3 md:grid-cols-3 2xl:grid-cols-7">
 				{BROWSER_STORAGE_CATEGORIES.map((category) => (
 					<Skeleton key={category} className="h-28 rounded-xl" />
 				))}
@@ -1122,6 +1124,25 @@ function describeBoard(
 	};
 }
 
+function describeWidgetData(
+	usage: NonNullable<BrowserStorageEntry["widgets"]>,
+	names: BoardNames,
+	t: SettingsT,
+): EntryDescription {
+	const unavailable = names.appsLoaded && !names.hasApp(usage.appId);
+	return {
+		title:
+			names.appName(usage.appId) ??
+			t("storageUnknownApp", "App {{id}}", { id: shortId(usage.appId) }),
+		detail: usage.packages
+			.map((pkg) => `${pkg.packageId} · ${humanFileSize(pkg.bytes)}`)
+			.join(", "),
+		badge: unavailable
+			? t("storageAppUnavailable", "App unavailable")
+			: undefined,
+	};
+}
+
 function describeEntry(
 	entry: BrowserStorageEntry,
 	copy: StorageCopy,
@@ -1129,6 +1150,7 @@ function describeEntry(
 	t: SettingsT,
 ): EntryDescription {
 	if (entry.board) return describeBoard(entry.board, names, t);
+	if (entry.widgets) return describeWidgetData(entry.widgets, names, t);
 	const badge = entry.deletable ? undefined : t("storageManaged", "Managed");
 	if (entry.store) {
 		const { label, description } = copy.stores[entry.store];

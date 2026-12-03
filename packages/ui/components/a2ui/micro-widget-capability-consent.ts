@@ -169,7 +169,7 @@ function isCspKey(value: unknown): value is WidgetCspKey {
 /**
  * Capabilities a page-JSON contract asks for. Only used when the backend
  * cannot describe the widget and the host falls back to the legacy frame.
- * Preview surfaces never capture or play audio, nor upload files.
+ * Preview surfaces never capture or play audio, upload files or keep data.
  */
 export function readRequestedCapabilities(
 	contract: WidgetContract | null | undefined,
@@ -186,7 +186,10 @@ export function readRequestedCapabilities(
 	return MICRO_WIDGET_CAPABILITIES.filter((name) => {
 		if (
 			preview &&
-			(name === "microphone" || name === "media" || name === "uploads")
+			(name === "microphone" ||
+				name === "media" ||
+				name === "uploads" ||
+				name === "storage")
 		)
 			return false;
 		return (

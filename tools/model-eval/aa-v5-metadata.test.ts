@@ -31,6 +31,55 @@ const oldEstimate =
 	"Ranking estimates: Estimated intelligence 27, judgment range 20 to 34, low confidence, reviewed 2026-10-27. This is a Flow-Like estimate on the catalog's intelligence scale; it is not a measured Artificial Analysis result. The range is not a statistical confidence interval. ";
 
 describe("AA v5 description refresh", () => {
+	test("uses the recorded patch version for measured results and estimates", () => {
+		const description =
+			"Capability ratings: Ratings for creativity include researched estimates.";
+		for (const version of ["5.0.1", "5.0.2"]) {
+			const measuredResult = refreshBenchmarkDescription(description, {
+				...measured,
+				artificial_analysis_intelligence_index_version: version,
+			});
+			expect(measuredResult).toContain(`Intelligence Index v${version}: 32.12`);
+			expect(measuredResult).toContain(`available AA v${version} task results`);
+			for (const method of [
+				"paired-version-calibration",
+				"model-family-estimate",
+			]) {
+				const evaluations = {
+					...estimated,
+					artificial_analysis_intelligence_index_version: version,
+					intelligence_estimate: {
+						...estimated.intelligence_estimate,
+						version,
+						method,
+						reasoning: "Uses results from the preceding model in this family.",
+						sources: ["https://artificialanalysis.ai/models/previous-model"],
+					},
+				};
+				const result = refreshBenchmarkDescription(measuredResult, evaluations);
+				expect(result).toContain(
+					`Estimated Intelligence Index on the AA v${version} scale`,
+				);
+				expect(refreshBenchmarkDescription(result, evaluations)).toBe(result);
+			}
+			for (const status of ["not_evaluated", "unmatched"]) {
+				expect(
+					refreshBenchmarkDescription(description, {
+						artificial_analysis_intelligence_index_version: version,
+						benchmark_status: status,
+					}),
+				).toContain(
+					`No current Artificial Analysis Intelligence Index v${version} result`,
+				);
+			}
+		}
+		const refreshed = refreshBenchmarkDescription(
+			refreshBenchmarkDescription(description, measured),
+			{ ...measured, artificial_analysis_intelligence_index_version: "5.0.2" },
+		);
+		expect(refreshed).not.toContain("v5.0.1");
+	});
+
 	test("replaces an old headline while retaining Prime and runtime provenance", () => {
 		const caveat =
 			"This Prime variant uses the underlying model evaluation. Artificial Analysis has not published a separate Prime evaluation; its benchmark pricing and speed refer to the underlying standard model.";
@@ -71,6 +120,57 @@ describe("AA v5 description refresh", () => {
 		])
 			expect(refreshed).not.toContain(stale);
 		expect(refreshBenchmarkDescription(refreshed, estimated)).toBe(refreshed);
+	});
+
+	test("describes family estimates without claiming paired-version calibration", () => {
+		const familyEstimate = {
+			...estimated,
+			intelligence_estimate: {
+				...estimated.intelligence_estimate,
+				method: "model-family-estimate",
+				reasoning: "Uses the previous model in the same family as a guide.",
+				sources: [
+					"https://artificialanalysis.ai/models/previous-model",
+					"https://openrouter.ai/example/new-model",
+				],
+			},
+		};
+		const description = "Use this model to work through complex questions.";
+		const refreshed = refreshBenchmarkDescription(description, familyEstimate);
+		expect(refreshed).toContain(description);
+		expect(refreshed).toContain(
+			"AA v5.0.1 scale: 19.4, judgment range 11 to 28, low confidence",
+		);
+		expect(refreshed).toContain("uses related models as a guide");
+		expect(refreshed).toContain(familyEstimate.intelligence_estimate.reasoning);
+		expect(refreshed).toContain("not a measured Artificial Analysis result");
+		expect(refreshed).toContain("not a statistical confidence interval");
+		for (const source of familyEstimate.intelligence_estimate.sources)
+			expect(refreshed).toContain(source);
+		expect(refreshed).not.toContain("paired legacy-catalog");
+		expect(refreshed).not.toContain("legacy catalog mixed index versions");
+		expect(refreshBenchmarkDescription(refreshed, familyEstimate)).toBe(
+			refreshed,
+		);
+		for (const invalid of [
+			{ ...familyEstimate.intelligence_estimate, reasoning: "" },
+			{ ...familyEstimate.intelligence_estimate, sources: [] },
+			{
+				...familyEstimate.intelligence_estimate,
+				sources: ["javascript:alert(1)"],
+			},
+			{
+				...familyEstimate.intelligence_estimate,
+				method: "unrecognized-estimate",
+			},
+		]) {
+			expect(
+				refreshBenchmarkDescription(description, {
+					...familyEstimate,
+					intelligence_estimate: invalid,
+				}),
+			).toBe(description);
+		}
 	});
 
 	test("preserves modified-checkpoint and production-alias caveats", () => {
@@ -180,7 +280,9 @@ describe("AA v5 description refresh", () => {
 		for (const invalid of [
 			{},
 			{ ...measured, artificial_analysis_intelligence_index_version: "5.0" },
+			{ ...measured, artificial_analysis_intelligence_index_version: "6.0" },
 			{ ...measured, artificial_analysis_intelligence_index: Number.NaN },
+			{ ...estimated, artificial_analysis_intelligence_index_version: "5.0.2" },
 			{
 				...estimated,
 				intelligence_estimate: { ...estimated.intelligence_estimate, low: 25 },

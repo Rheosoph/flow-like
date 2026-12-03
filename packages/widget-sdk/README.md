@@ -226,8 +226,8 @@ runtime and is treated as valid.
 ## Host media and microphone
 
 Widgets can declare `capabilities` in `defineWidget`: `workers`, `wasm`,
-`media`, `microphone`, `downloads`, `links`, and `uploads` (see
-[Host uploads](#host-uploads)). Each is opt-in. Workers, media, and
+`media`, `microphone`, `downloads`, `links`, `uploads` and `storage` (see
+[Host uploads](#host-uploads) and [Host storage](#host-storage)). Each is opt-in. Workers, media, and
 WebAssembly access stay restricted to bundled assets and local Blob URLs. The
 iframe retains its opaque origin. Downloads add only `allow-downloads` to its
 sandbox policy.
@@ -368,3 +368,48 @@ with a `WidgetUploadError` whose `code` is one of:
 Never send file bytes, base64 or data URLs through events. Hosted runs cap a
 request at 2 MiB, and the host repeats the payload in the action context, so
 even files well below 1 MB can fail.
+
+## Host storage
+
+Declare `capabilities: { storage: true }` to keep data with `bridge.storage`.
+The host keeps it in its own browser storage (IndexedDB; on desktop, Studio's
+WebView database), separately for each app, package and user. Every instance of
+the package's widgets in the same app reads the same keys. Viewers see the data
+per app in **Settings › Storage › Widget data** and can delete it there.
+
+```ts
+const { storage } = bridge;
+await storage.set("prefs", JSON.stringify({ theme: "dark" }));
+await storage.batch([
+	{ op: "set", key: "disk/0", value: chunk },          // Uint8Array or ArrayBuffer
+	{ op: "delete", key: "disk/old" },
+]);                                                    // all or nothing
+const prefs = await storage.get("prefs");             // string | Uint8Array | undefined
+const page = await storage.list({ prefix: "disk/" }); // { keys, next? }
+const { bytes, quota } = await storage.usage();
+await storage.clear("disk/");                         // or clear() for everything
+```
+
+Bytes always come back as a `Uint8Array`. Keys are 1–512 characters without
+control characters. A value may be up to 32 MiB
+(`MAX_WIDGET_STORAGE_VALUE_BYTES`), a batch up to 1,000 operations and 64 MiB,
+and a list page up to 1,000 keys. Each app, package and user gets 4 GiB.
+`$capabilities.storage` says whether storage is granted: only in an app, never
+in previews or standalone mode. Failures reject with a `WidgetStorageError`
+whose `code` is one of:
+
+| Code | Meaning |
+| --- | --- |
+| `not-granted` | No `storage` grant: undeclared, declined, preview, standalone or outside an app |
+| `invalid` | The host refused a malformed request |
+| `too-large` | A value or batch exceeds the limits above |
+| `quota` | The 4 GiB for this app or the browser's own quota is used up |
+| `busy` | More than 64 requests are pending |
+| `unavailable` | The host cannot keep data here |
+| `failed` | The host could not read or write |
+| `timeout` | No result within 60 seconds |
+| `connection-replaced` | The widget was reloaded while the request was pending |
+| `disposed` | The widget was torn down |
+
+The data stays on the viewer's device. It is not synced and not visible to
+flows; keep anything another device or a flow needs in Flow-Like storage.

@@ -1287,12 +1287,25 @@ mod tests {
         format!("http://{address}/{CHUNK}")
     }
 
+    /// A client that shows responses as they were sent: other crates turn on
+    /// reqwest's decoders, which would ask for and unpack encodings unseen.
+    fn raw_client() -> reqwest::Client {
+        reqwest::Client::builder()
+            .no_gzip()
+            .no_brotli()
+            .no_deflate()
+            .no_zstd()
+            .no_proxy()
+            .build()
+            .unwrap()
+    }
+
     #[tokio::test]
     async fn over_http_a_file_arrives_whole_packed_or_in_parts() {
         for unpacked in [true, false] {
             let (_, files, engine) = published(13 + u64::from(unpacked), unpacked).await;
             let url = serve(files).await;
-            let client = reqwest::Client::new();
+            let client = raw_client();
 
             let plain = client.get(&url).send().await.unwrap();
             assert_eq!(plain.status(), StatusCode::OK);
@@ -1343,7 +1356,7 @@ mod tests {
     #[tokio::test]
     async fn over_http_a_file_that_fails_its_hash_is_a_failed_transfer() {
         let url = serve(corrupted(15).await).await;
-        let client = reqwest::Client::new();
+        let client = raw_client();
         for encoding in ["identity", "gzip"] {
             let response = client
                 .get(&url)
