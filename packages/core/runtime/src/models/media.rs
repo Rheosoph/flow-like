@@ -376,6 +376,9 @@ const BEDROCK_CAPS: InlineCaps = InlineCaps::total(14 * MB)
 const ANTHROPIC_CAPS: InlineCaps = InlineCaps::total(20 * MIB).per_image(7_500_000);
 /// Claude on Bedrock: 20 MB per request and 5 MB of base64 per image. Google allows more.
 const HOSTED_CLAUDE_CAPS: InlineCaps = InlineCaps::total(14 * MB).per_image(3_750_000);
+/// The Claude Code CLI: 20 MiB of base64 images per call beside the request, 5 MB of base64 per
+/// image.
+const CLAUDE_CODE_CAPS: InlineCaps = InlineCaps::total(15 * MIB).per_image(3_750_000);
 /// Gemini: 100 MB per request, of which its client keeps 90 MB for base64 media, and 50 MB per
 /// document.
 const GEMINI_CAPS: InlineCaps = InlineCaps::total(64 * MIB).per_document(50 * MB);
@@ -636,6 +639,7 @@ impl MediaReader {
             "mistral" => Self::MISTRAL,
             "perplexity" => Self::PERPLEXITY,
             "xai" => Self::XAI,
+            "claude-code" => Self::image_links(WEB_IMAGES, CLAUDE_CODE_CAPS),
             "deepseek" => Self::image_links(WEB_IMAGES, DEEPSEEK_CAPS),
             "cohere" => Self::image_links(WEB_IMAGES, COHERE_CAPS),
             "groq" | "together" => Self::image_links(WEB_IMAGES, DEFAULT_CAPS),
@@ -3141,6 +3145,7 @@ pub(crate) mod tests {
             (provider("custom:bedrock"), [I, I, N, N, N]),
             (provider("hosted:bedrock"), [I, I, N, N, N]),
             (provider("anthropic"), [L, I, N, N, N]),
+            (provider("custom:claude-code"), [L, N, N, N, N]),
             (
                 provider_with(
                     "custom:anthropic",

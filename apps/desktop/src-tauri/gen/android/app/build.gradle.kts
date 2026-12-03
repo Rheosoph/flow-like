@@ -177,12 +177,6 @@ rust {
     rootDirRel = "../../../"
 }
 
-repositories {
-    maven("https://github.com/rustls/rustls-platform-verifier/raw/maven-archive/android-release-support/maven/") {
-        content { includeGroup("org.rustls") }
-    }
-}
-
 // The verifier's Kotlin bridge must match the Rust crate Cargo resolved.
 val rustlsPlatformVerifierVersion = providers.of(CargoLockVersion::class.java) {
     parameters.lockFile.set(rootProject.layout.projectDirectory.file("../../../../../Cargo.lock"))

@@ -50,7 +50,14 @@ function inboxEntry(seq: number, sender: string, text: string): IInboxEntry {
 	};
 }
 
-function backend(options: { failing?: boolean; refusesFiles?: boolean } = {}) {
+function backend(
+	options: {
+		failing?: boolean;
+		refusesFiles?: boolean;
+		/** How many more times the inbox can't be reached, as while a session is being restored. */
+		unreachable?: { calls: number };
+	} = {},
+) {
 	const stored = new Map<string, IInboxEntry>();
 	const imported = new Map<string, IInboxImportEntry>();
 	const sent: ISendInboxEntryRequest[] = [];
@@ -64,6 +71,10 @@ function backend(options: { failing?: boolean; refusesFiles?: boolean } = {}) {
 	const inbox = {
 		async createConversation() {
 			if (options.failing) throw new Error("no inbox for this bot");
+			if (options.unreachable && options.unreachable.calls > 0) {
+				options.unreachable.calls -= 1;
+				throw new Error("the account session is still being restored");
+			}
 			return { id: "conv_ada" };
 		},
 		async listEntries() {
@@ -381,5 +392,68 @@ describe("a bot chat on its inbox history", () => {
 		await switchGlobalChatBot("bot_ada");
 		useGlobalChatStore.setState({ isStreaming: true });
 		expect(await jumpBotChat("bot_ada", 1)).toBe(false);
+	});
+});
+
+describe("a bot chat whose inbox can't be reached yet", () => {
+	const inboxHistory = ["Earlier question", "Earlier answer"];
+
+	async function keptOnThisDevice() {
+		await globalChatDb.messages.put(
+			makeGlobalChatMessage(IRole.User, "Kept on this device", "bot:bot_ada"),
+		);
+	}
+
+	beforeEach(() => {
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+	});
+
+	test("opening it tries again before showing an empty chat", async () => {
+		registerBotInbox(backend({ unreachable: { calls: 1 } }).inbox);
+
+		await switchGlobalChatBot("bot_ada");
+
+		expect(texts()).toEqual(inboxHistory);
+		expect(botHasInboxHistory("bot_ada")).toBe(true);
+	});
+
+	test("opening it again reads the inbox once it answers", async () => {
+		await keptOnThisDevice();
+		registerBotInbox(backend({ unreachable: { calls: 1 } }).inbox);
+
+		await switchGlobalChatBot("bot_ada");
+		expect(texts()).toEqual(["Kept on this device"]);
+		expect(botHasInboxHistory("bot_ada")).toBe(false);
+
+		await switchGlobalChatBot("bot_ada");
+		expect(texts()).toEqual([...inboxHistory, "Kept on this device"]);
+		expect(botHasInboxHistory("bot_ada")).toBe(true);
+	});
+
+	test("the chat on screen switches to the inbox when the window is back", async () => {
+		await keptOnThisDevice();
+		registerBotInbox(backend({ unreachable: { calls: 1 } }).inbox);
+		await switchGlobalChatBot("bot_ada");
+		expect(texts()).toEqual(["Kept on this device"]);
+
+		window.dispatchEvent(new Event("focus"));
+
+		await vi.waitFor(() =>
+			expect(texts()).toEqual([...inboxHistory, "Kept on this device"]),
+		);
+		expect(useBotHistoryStore.getState().views.bot_ada?.windowed).toBe(false);
+	});
+
+	test("a reply streaming into the chat is left alone", async () => {
+		await keptOnThisDevice();
+		registerBotInbox(backend({ unreachable: { calls: 1 } }).inbox);
+		await switchGlobalChatBot("bot_ada");
+		useGlobalChatStore.setState({ isStreaming: true });
+
+		await switchGlobalChatBot("bot_ada");
+		window.dispatchEvent(new Event("focus"));
+		await new Promise((resolve) => setTimeout(resolve, 20));
+
+		expect(texts()).toEqual(["Kept on this device"]);
 	});
 });

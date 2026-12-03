@@ -201,6 +201,11 @@ pub struct BotApprovalAnswer {
     #[serde(default)]
     #[schema(value_type = Vec<Object>)]
     pub items: Vec<ItemDecision>,
+    /// With an answer that allows a call: also let the bot run every later call of this run that
+    /// would ask, including web requests after it read web content. Deletions and settings
+    /// changes still ask.
+    #[serde(default)]
+    pub rest_of_run: bool,
     /// End-to-end encrypted chat only: the card as your device opened it. The server can't read
     /// the sealed card, so it settles your answer from this copy after checking that its id
     /// follows from the turn and its calls.
@@ -385,6 +390,7 @@ pub async fn answer_approval(
         approval_id: body.approval_id,
         decision: body.decision,
         items: body.items,
+        rest_of_run: body.rest_of_run,
     };
     let turn = approvals::answer(&state, &sub, &bot_id, &turn_id, &answer, sealed.as_ref()).await?;
     audit!(
@@ -393,7 +399,11 @@ pub async fn answer_approval(
         "bot.turn.approval",
         "Bot",
         bot_id,
-        serde_json::json!({ "turn_id": turn.id, "decision": answer.decision.as_str() })
+        serde_json::json!({
+            "turn_id": turn.id,
+            "decision": answer.decision.as_str(),
+            "rest_of_run": answer.rest_of_run
+        })
     );
     Ok(Json(ledger::turn_json(&turn, Vec::new()).into()))
 }

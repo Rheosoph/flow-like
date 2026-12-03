@@ -131,6 +131,7 @@ fn answer(card: &ApprovalRequest, decision: ApprovalDecision) -> ApprovalAnswer 
         approval_id: card.id.clone(),
         decision,
         items: Vec::new(),
+        rest_of_run: false,
     }
 }
 
@@ -426,6 +427,69 @@ async fn always_stores_a_grant_that_covers_the_next_call() {
 }
 
 #[tokio::test]
+async fn an_answer_for_the_rest_of_the_run_leaves_a_turn_token_and_no_grant() {
+    let (db, turn, card) = parked().await;
+    let run = ApprovalAnswer {
+        rest_of_run: true,
+        ..answer(&card, ApprovalDecision::Once)
+    };
+    let (queued, _) = answer_in(&db, OWNER, BOT, &turn.id, &run, "c1", now_millis())
+        .await
+        .unwrap();
+    assert_eq!(queued.status, STORED_QUEUED);
+    assert!(
+        list_grants(&db, OWNER, BOT, false)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let store = rows(&db);
+    let allowance = format!("{}{}", flow_like_types::tool_grant::RUN_PREFIX, turn.id);
+    assert!(
+        store
+            .has(flow_like_types::tool_grant::AUTO_APPROVE_TOOL, &allowance)
+            .await
+            .unwrap()
+    );
+    let other = format!("{}another-turn", flow_like_types::tool_grant::RUN_PREFIX);
+    assert!(
+        !store
+            .has(flow_like_types::tool_grant::AUTO_APPROVE_TOOL, &other)
+            .await
+            .unwrap()
+    );
+    let response = inbox_entry::Entity::find()
+        .filter(inbox_entry::Column::InboxId.eq(OWNER))
+        .filter(inbox_entry::Column::SenderId.eq(OWNER))
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap();
+    let body = &response.envelope["body"]["approval_response"];
+    assert_eq!(body["decision"], "once");
+    assert_eq!(body["rest_of_run"], true);
+}
+
+#[tokio::test]
+async fn a_refusal_for_the_rest_of_the_run_allows_nothing() {
+    let (db, turn, card) = parked().await;
+    let refusal = ApprovalAnswer {
+        rest_of_run: true,
+        ..answer(&card, ApprovalDecision::Deny)
+    };
+    answer_in(&db, OWNER, BOT, &turn.id, &refusal, "c1", now_millis())
+        .await
+        .unwrap();
+    let allowance = format!("{}{}", flow_like_types::tool_grant::RUN_PREFIX, turn.id);
+    assert!(
+        !rows(&db)
+            .has(flow_like_types::tool_grant::AUTO_APPROVE_TOOL, &allowance)
+            .await
+            .unwrap()
+    );
+}
+
+#[tokio::test]
 async fn deny_leaves_a_refusal_the_resumed_run_is_told() {
     let (db, turn, card) = parked().await;
     let queued = resolve(&db, &turn, &card, ApprovalDecision::Deny)
@@ -454,6 +518,7 @@ async fn an_answer_needs_the_waiting_turn_its_card_and_its_owner() {
         approval_id: "ap-other".into(),
         decision: ApprovalDecision::Always,
         items: Vec::new(),
+        rest_of_run: false,
     };
     let refused = answer_in(&db, OWNER, BOT, &turn.id, &wrong, "c1", now_millis())
         .await

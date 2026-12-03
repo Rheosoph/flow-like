@@ -348,6 +348,7 @@ fn an_approval_answer_rebases_the_deadline_and_keeps_revision_and_state() {
         approval_id: card.id.clone(),
         decision: ApprovalDecision::Once,
         items: Vec::new(),
+        rest_of_run: false,
     };
     f.store.resolve_parked(&bot.id, &turn, &response).unwrap();
     let rebased = f

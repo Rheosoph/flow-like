@@ -11,7 +11,10 @@ import { fileURLToPath } from "node:url";
 // each person is a separate profile, so presence and audio only arrive over the network.
 // Needs bun (signaling) and Chrome; ROOM_CALL_TEST_VERBOSE=1 prints the pages' consoles.
 // ROOM_CALL_TEST_BROWSER=webkit runs the engine of the macOS and iOS apps instead of Chrome.
+// ROOM_CALL_TEST_BROWSER=mixed puts bob in WebKit and the others in Chrome: an app user calling a browser user.
 const engine = process.env.ROOM_CALL_TEST_BROWSER ?? "chrome";
+const engineOf = (person) =>
+	engine === "mixed" ? (person === "bob" ? "webkit" : "chrome") : engine;
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const port = Number(process.env.ROOM_CALL_TEST_PORT ?? 4401);
 const apiPort = port + 1;
@@ -222,8 +225,8 @@ const skewClock = (ahead) => {
 };
 
 /** The two drivers differ in how a profile opens, a page waits and a button is pressed. */
-async function launch() {
-	if (engine === "webkit") {
+async function launch(kind) {
+	if (kind === "webkit") {
 		const { webkit } = await import("playwright");
 		const instance = await webkit.launch({ headless: true });
 		return {
@@ -281,17 +284,26 @@ async function launch() {
 	};
 }
 
-let browser;
+const browsers = new Map();
+const drivers = new Map();
+async function browserOf(person) {
+	const kind = engineOf(person);
+	if (!browsers.has(kind)) browsers.set(kind, await launch(kind));
+	return browsers.get(kind);
+}
 const errors = [];
 const pages = new Map();
 const snapshot = (page) => page.evaluate(() => window.roomCallTest.snapshot());
 
 /** Each person gets their own browser profile, so tabs cannot reach each other without the network. */
 async function open(person, conversation, clockAheadMs = 0) {
-	const page = await browser.newPage(clockAheadMs);
+	const driver = await browserOf(person);
+	const page = await driver.newPage(clockAheadMs);
+	drivers.set(page, driver);
 	page.on("pageerror", (error) => {
 		// WebKit reports a send to a peer whose page just closed as an error; y-webrtc expects it.
-		if (engine === "webkit" && /RTCDataChannel/.test(String(error))) return;
+		if (engineOf(person) === "webkit" && /RTCDataChannel/.test(String(error)))
+			return;
 		errors.push(`${person}: ${error}`);
 	});
 	page.on("console", (message) => {
@@ -309,7 +321,7 @@ async function open(person, conversation, clockAheadMs = 0) {
 async function waitFor(page, check, what, argument, timeout = 30_000) {
 	await page.bringToFront();
 	try {
-		await browser.waitForFunction(page, check, argument, {
+		await drivers.get(page).waitForFunction(page, check, argument, {
 			timeout,
 			polling: 100,
 		});
@@ -362,7 +374,7 @@ async function clickText(page, text) {
 		`a "${text}" button`,
 		text,
 	);
-	await browser.clickText(page, text);
+	await drivers.get(page).clickText(page, text);
 }
 const policyCloses = async (page) =>
 	(await snapshot(page)).sockets.closes.filter((close) => close.code === 1008);
@@ -376,7 +388,6 @@ try {
 			"signaling",
 		),
 	]);
-	browser = await launch();
 	const report = { engine };
 
 	// Everyone has the room open: one starts, the others see it and join.
@@ -411,6 +422,28 @@ try {
 	await hearing(bob, "carol");
 	await carol.screenshot({ path: resolve(output, "three-in-call.png") });
 	report.mesh = "three people hear each other";
+
+	// One person on two devices: each device is in the call, and the others reach both.
+	const aliceToo = await open("alice", ROOM);
+	await peersIn(aliceToo, ROOM, 3);
+	await inCall(aliceToo, 3);
+	await clickText(aliceToo, "Join");
+	await waitFor(
+		aliceToo,
+		(room) => window.roomCallTest.snapshot().calls[room]?.joined === true,
+		"alice's second device joining",
+		ROOM,
+	);
+	await hearing(aliceToo, "bob");
+	await hearing(aliceToo, "carol");
+	await hearing(alice, "bob");
+	await hearing(alice, "carol");
+	await click(aliceToo, 'button[aria-label="Leave call"]');
+	await aliceToo.close();
+	pages.set("alice", alice);
+	for (const page of [alice, bob, carol]) await inCall(page, 3);
+	await peersIn(alice, ROOM, 2);
+	report.twoDevices = "both of alice's devices hear bob and carol";
 
 	// Another part of the app opens the room mid-call, as the incoming-call check does. Its
 	// access carries new relay credentials, and nobody's connection may be rebuilt for them.
@@ -537,7 +570,7 @@ try {
 	}
 	throw error;
 } finally {
-	await browser?.close();
+	for (const driver of browsers.values()) await driver.close().catch(() => {});
 	vite.kill();
 	signaling.kill();
 	hub.close();

@@ -23,7 +23,8 @@ import {
 	unreadOf,
 } from "./crew-model";
 
-export type ChatFilter = "all" | "unread" | "pinned";
+/** `latest` lists every chat newest first, without the groups. */
+export type ChatFilter = "all" | "latest" | "unread" | "pinned";
 
 interface RowBase {
 	key: string;
@@ -577,6 +578,88 @@ export function buildChatGroups(input: ChatListInput): ChatGroup[] {
 		return kept ? [kept] : [];
 	});
 	return input.filter === "all" && !input.query ? shown : withoutRepeats(shown);
+}
+
+function activityTime(row: ChatRow): number {
+	const time = Date.parse(row.activityAt ?? "");
+	return Number.isFinite(time) ? time : Number.NEGATIVE_INFINITY;
+}
+
+/** Newest activity first; bots never chatted with last, by name. */
+function byLatest(a: ChatRow, b: ChatRow): number {
+	const newer = activityTime(b) - activityTime(a);
+	return Number.isNaN(newer) || newer === 0
+		? a.name.localeCompare(b.name)
+		: newer;
+}
+
+function latestMatches(row: ChatRow, query: string): boolean {
+	return matchesSearch(query, [
+		row.name,
+		row.snippet,
+		row.kind === "conversation" ? row.team?.name : null,
+		row.kind === "conversation" ? row.botChat?.ownerName : null,
+	]);
+}
+
+/**
+ * Every chat in one list, newest first: the reader's bots, rooms, team rooms and threads,
+ * colleagues' bots and people, without the groups. Bots never chatted with follow by name;
+ * conversations the reader only watches stay in the grouped list.
+ */
+export function buildLatestRows(input: ChatListInput): ChatRow[] {
+	const { org, crew, me } = input;
+	const conversations = input.conversations.filter((item) => !item.watching);
+	const byId = new Map(conversations.map((item) => [item.id, item]));
+	const directChats = directChatsOfCrew(crew, conversations, me);
+	const directIds = new Set([...directChats.values()].map((item) => item.id));
+	const roomTeams = new Map(
+		org.teams.flatMap((team) =>
+			team.conversation_id ? [[team.conversation_id, team] as const] : [],
+		),
+	);
+	const threadTeams = new Map(
+		(org.threads ?? []).flatMap((thread) => {
+			const team = teamById(org, thread.team_id);
+			return team ? [[thread.conversation_id, team] as const] : [];
+		}),
+	);
+	const botChats = new Map(
+		[...myChats(org, me, byId).active].flatMap(([botId, conversation]) => {
+			const bot = orgBot(org, botId);
+			return bot ? [[conversation.id, bot] as const] : [];
+		}),
+	);
+	const bots = crew.map((member) => {
+		const id = crewId(member);
+		const lead = activeTeamOf(org, id)?.lead_bot_id === id;
+		return botRow(input, member, directChats.get(id) ?? null, lead);
+	});
+	const chats = conversations.flatMap((conversation): ChatRow[] => {
+		if (directIds.has(conversation.id)) return [];
+		const bot = botChats.get(conversation.id);
+		if (bot) return [botChatRow(input, bot, conversation)];
+		const threadTeam = threadTeams.get(conversation.id);
+		if (threadTeam) {
+			return [
+				{
+					...conversationRow(input, conversation, threadTeam),
+					name: input.requestsLabel ?? input.title(conversation),
+					thread: true,
+				},
+			];
+		}
+		return [
+			conversationRow(
+				input,
+				conversation,
+				roomTeams.get(conversation.id) ?? null,
+			),
+		];
+	});
+	return [...bots, ...chats]
+		.filter((row) => latestMatches(row, input.query))
+		.sort(byLatest);
 }
 
 export interface TeamRoom {

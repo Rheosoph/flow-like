@@ -59,8 +59,14 @@ export interface CallParticipant {
 
 export interface LiveCall {
 	callId: string;
+	/** One entry per person, for showing who is in the call. */
 	participants: readonly CallParticipant[];
+	/** Every joined device of those people. Media is sent to and played from these. */
+	peers: readonly CallParticipant[];
 }
+
+/** A person may be in the call on more than one device; the mesh stays bounded all the same. */
+export const MAX_CALL_PEERS = MAX_CALL_PARTICIPANTS * 2;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -179,16 +185,16 @@ function candidatesOf(
 	return found.sort((a, b) => a.clientId - b.clientId);
 }
 
+/** One device stands for each person: this one for yourself, otherwise the first seen. */
 function admit(candidates: readonly Candidate[]): CallParticipant[] {
-	const seen = new Set<string>();
-	const admitted: CallParticipant[] = [];
+	const admitted = new Map<string, CallParticipant>();
 	for (const { callId: _callId, ...participant } of candidates) {
-		if (seen.has(participant.sub)) continue;
-		if (admitted.length >= MAX_CALL_PARTICIPANTS) break;
-		seen.add(participant.sub);
-		admitted.push(participant);
+		const held = admitted.get(participant.sub);
+		if (held ? held.local || !participant.local : false) continue;
+		if (!held && admitted.size >= MAX_CALL_PARTICIPANTS) continue;
+		admitted.set(participant.sub, participant);
 	}
-	return admitted;
+	return [...admitted.values()];
 }
 
 /**
@@ -214,20 +220,25 @@ export function deriveLiveCall(
 			best = size;
 		}
 	}
+	const inCall = candidates.filter((c) => c.callId === callId);
+	const participants = admit(inCall);
+	const people = new Set(participants.map((p) => p.sub));
 	return {
 		callId,
-		participants: admit(candidates.filter((c) => c.callId === callId)),
+		participants,
+		peers: inCall
+			.filter((c) => people.has(c.sub))
+			.slice(0, MAX_CALL_PEERS)
+			.map(({ callId: _callId, ...peer }) => peer),
 	};
 }
 
+const presenceKey = (p: CallParticipant) =>
+	`${p.sub}:${p.peer}:${p.muted ? 1 : 0}${p.listening ? 1 : 0}:${p.camera ?? ""}:${p.screen ?? ""}:${p.voiceBots?.join(";") ?? ""}:${p.speakingBot ?? ""}`;
+
 export function callLiveKey(live: LiveCall | null): string {
 	if (!live) return "";
-	return `${live.callId}|${live.participants
-		.map(
-			(p) =>
-				`${p.sub}:${p.peer}:${p.muted ? 1 : 0}${p.listening ? 1 : 0}:${p.camera ?? ""}:${p.screen ?? ""}:${p.voiceBots?.join(";") ?? ""}:${p.speakingBot ?? ""}`,
-		)
-		.join(",")}`;
+	return `${live.callId}|${live.participants.map(presenceKey).join(",")}|${live.peers.map(presenceKey).join(",")}`;
 }
 
 export function callIsFull(live: LiveCall | null, me: string): boolean {
@@ -258,9 +269,9 @@ export function botVoiceSource(
 	botId: string,
 ): CallParticipant | null {
 	if (!live) return null;
-	const peers = peerSubs(live.participants);
+	const peers = peerSubs(live.peers);
 	return (
-		live.participants
+		live.peers
 			.filter((p) => peers.has(p.peer) && p.voiceBots?.includes(botId))
 			.sort((a, b) => a.clientId - b.clientId)[0] ?? null
 	);

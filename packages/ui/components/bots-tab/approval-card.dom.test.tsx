@@ -41,6 +41,7 @@ const { NeedsYouSection } = await import("./needs-you-section");
 
 const answers: Array<[string, string, string, BotApprovalDecision]> = [];
 const answerItems: Array<IBotApprovalItemDecision[] | undefined> = [];
+const answerRuns: boolean[] = [];
 let refusal: { code: string; message: string } | undefined;
 const events: string[] = [];
 const secrets: Array<[string, string, { value: string; description: string }]> =
@@ -58,12 +59,15 @@ const botState = {
 		approvalId: string,
 		decision: BotApprovalDecision,
 		items?: IBotApprovalItemDecision[],
+		_sealed?: unknown,
+		restOfRun?: boolean,
 	) => {
 		if (failAnswer) throw new Error("offline");
 		if (refusal) throw Object.assign(new Error(refusal.message), refusal);
 		events.push("answer");
 		answers.push([botId, turnId, approvalId, decision]);
 		answerItems.push(items);
+		answerRuns.push(restOfRun === true);
 	},
 	upsertBotSecret: async (
 		botId: string,
@@ -148,6 +152,7 @@ beforeEach(async () => {
 	await act(async () => root.render(null));
 	answers.length = 0;
 	answerItems.length = 0;
+	answerRuns.length = 0;
 	refusal = undefined;
 	events.length = 0;
 	secrets.length = 0;
@@ -474,8 +479,27 @@ describe("ApprovalCard for one call", () => {
 		expect(container.querySelector("section")?.getAttribute("aria-label")).toBe(
 			"Approval request",
 		);
-		expect(footerButtons()).toEqual(["Deny", "Allow once", "Always allow"]);
+		expect(footerButtons()).toEqual([
+			"Deny",
+			"Allow once",
+			"Always allow",
+			"Allow all in this run",
+		]);
 		expect(container.textContent).not.toContain("Asked again");
+	});
+
+	test("Allow all in this run answers once and clears the rest of the run", async () => {
+		await show(card());
+		await click(button("Allow all in this run"));
+		expect(answers.map((answer) => answer[3])).toEqual(["once"]);
+		expect(answerRuns).toEqual([true]);
+	});
+
+	test("Allow once leaves the rest of the run asking", async () => {
+		await show(card());
+		await click(button("Allow once"));
+		expect(answers.map((answer) => answer[3])).toEqual(["once"]);
+		expect(answerRuns).toEqual([false]);
 	});
 
 	test("a site read asked again after web content: says why and offers Always allow", async () => {
@@ -500,7 +524,12 @@ describe("ApprovalCard for one call", () => {
 		const text = container.textContent ?? "";
 		expect(text).toContain("Read from cisa.gov");
 		expect(text).toContain("Asked again because this turn read web pages.");
-		expect(footerButtons()).toEqual(["Deny", "Allow once", "Always allow"]);
+		expect(footerButtons()).toEqual([
+			"Deny",
+			"Allow once",
+			"Always allow",
+			"Allow all in this run",
+		]);
 	});
 
 	test("a write asked again after web content: says why and offers no Always allow", async () => {
@@ -515,7 +544,11 @@ describe("ApprovalCard for one call", () => {
 		const text = container.textContent ?? "";
 		expect(text).toContain("Write to cisa.gov");
 		expect(text).toContain("Asked again because this turn read web pages.");
-		expect(footerButtons()).toEqual(["Deny", "Allow once"]);
+		expect(footerButtons()).toEqual([
+			"Deny",
+			"Allow once",
+			"Allow all in this run",
+		]);
 	});
 
 	test("unanswered for more than seven days it reads as expired, without buttons", async () => {
@@ -690,6 +723,7 @@ describe("ApprovalCard with a batch of calls", () => {
 			"Deny all",
 			"Allow all once",
 			"Always allow all",
+			"Allow all in this run",
 		]);
 		expect(button("Show all 3 calls")).toBeUndefined();
 	});
@@ -833,6 +867,7 @@ describe("ApprovalCard with a batch of calls", () => {
 			"Choose per call",
 			"Deny all",
 			"Allow all once",
+			"Allow all in this run",
 		]);
 		await click(button("Choose per call"));
 		const always = radio("Answer for 2 calls to Write to cisa.gov", "always");
@@ -864,6 +899,7 @@ describe("ApprovalCard with a batch of calls", () => {
 			"Deny all",
 			"Allow all once",
 			"Always allow all",
+			"Allow all in this run",
 		]);
 		await click(button("Choose per call"));
 		expect(radio(cisa, "always")?.disabled).toBe(false);
@@ -893,6 +929,13 @@ describe("ApprovalCard with a batch of calls", () => {
 		await click(button("Allow all once"));
 		expect(answers).toEqual([["bot_a", "turn_b", "ap-b", "once"]]);
 		expect(answerItems).toEqual([undefined]);
+	});
+
+	test("Allow all in this run allows every call once and clears the rest of the run", async () => {
+		await show(card(batch([read("h1", 1), read("h2", 1)])));
+		await click(button("Allow all in this run"));
+		expect(answers).toEqual([["bot_a", "turn_b", "ap-b", "once"]]);
+		expect(answerRuns).toEqual([true]);
 	});
 
 	test("Deny all needs no secret first: it denies every call, the secret's too", async () => {

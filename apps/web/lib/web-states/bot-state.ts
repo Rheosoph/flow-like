@@ -327,10 +327,11 @@ export class WebBotState implements IBotState {
 		decision: BotApprovalDecision,
 		items?: readonly IBotApprovalItemDecision[],
 		sealed?: ISealedApprovalAnswer,
+		restOfRun?: boolean,
 	): Promise<void> {
 		await apiPost(
 			`${botPath(botId)}/turns/${encodeURIComponent(turnId)}/approval`,
-			approvalAnswerBody(approvalId, decision, items, sealed),
+			approvalAnswerBody(approvalId, decision, items, sealed, restOfRun),
 			this.backend.auth,
 		);
 	}

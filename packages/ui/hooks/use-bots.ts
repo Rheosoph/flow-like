@@ -578,6 +578,7 @@ export function useAnswerBotApproval() {
 			items,
 			conversationId,
 			card,
+			restOfRun,
 		}: {
 			botId: string;
 			turnId: string;
@@ -588,6 +589,8 @@ export function useAnswerBotApproval() {
 			decision: BotApprovalDecision;
 			/** Calls of a batch whose answer differs from `decision`. */
 			items?: readonly IBotApprovalItemDecision[];
+			/** Also allow every later call of this run that would ask. */
+			restOfRun?: boolean;
 		}) => {
 			const answer = requireBotState(state).answerApproval;
 			if (!answer)
@@ -605,7 +608,7 @@ export function useAnswerBotApproval() {
 				decision,
 				items,
 			);
-			if (sealed)
+			if (sealed || restOfRun)
 				return answer.call(
 					state,
 					botId,
@@ -614,6 +617,7 @@ export function useAnswerBotApproval() {
 					decision,
 					items,
 					sealed,
+					...(restOfRun ? [true] : []),
 				);
 			return items?.length
 				? answer.call(state, botId, turnId, approvalId, decision, items)

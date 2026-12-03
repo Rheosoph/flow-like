@@ -25,6 +25,7 @@ import {
 } from "./bot-history";
 import { useBotHistoryStore } from "./bot-history-store";
 import {
+	ASSISTANT_BOT_ID,
 	FLUX_BOT_ID,
 	botConversationId,
 	conversationBotId,
@@ -48,6 +49,14 @@ export function registerBotInbox(next: IInboxState | null) {
 
 export function botInbox(): IInboxState | null {
 	return inbox;
+}
+
+/**
+ * Whether the bot's chat is kept in the inbox: every bot with a row, once the backend has one.
+ * Flux and the Assistant without a row keep their saved sessions.
+ */
+export function botChatInInbox(botId: string): boolean {
+	return inbox !== null && botId !== FLUX_BOT_ID && botId !== ASSISTANT_BOT_ID;
 }
 
 async function legacyMessages(botId: string): Promise<LegacyMessage[]> {

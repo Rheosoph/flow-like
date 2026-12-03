@@ -1145,3 +1145,64 @@ async fn docker_turns_remain_dispatchable_until_the_runtime_is_ready() {
             .is_empty()
     );
 }
+
+/// Agents up to 0.1.17 fail the whole poll on a capability id they don't know, which stalls every
+/// bot on the device; the hub answers each host with what it can read.
+#[tokio::test]
+async fn a_poll_answers_a_host_with_only_the_capabilities_it_can_read() {
+    use crate::{devices::bots::poll_in_modes, entity::bot};
+    use flow_like_types::{
+        bot::BotCapability,
+        device_bot::{DeviceHostRequest, DevicePollRequest},
+    };
+    use sea_orm::{ActiveModelTrait, ActiveValue::Set};
+    let db = fleet().await;
+    let mut row: bot::ActiveModel = bot::Entity::find_by_id("bot_a")
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap()
+        .into();
+    row.capabilities = Set(crate::entity::json_types::StringList(vec![
+        "memory".into(),
+        "calendar".into(),
+        "location".into(),
+    ]));
+    row.update(&db).await.unwrap();
+    let device = device_of("bot_a");
+    let capabilities_for = async |body: serde_json::Value| {
+        let request: DevicePollRequest = serde_json::from_value(body).unwrap();
+        poll_in_modes(&db, OWNER, &device, HOST, now_millis(), &request)
+            .await
+            .unwrap()
+            .bots
+            .into_iter()
+            .find(|bot| bot.id == "bot_a")
+            .unwrap()
+            .capabilities
+    };
+
+    assert_eq!(
+        capabilities_for(json!({"host_id": HOST, "ready_bot_ids": []})).await,
+        vec![BotCapability::Memory],
+        "An agent that declares nothing is taken as 0.1.17"
+    );
+    assert_eq!(
+        capabilities_for(json!({
+            "host_id": HOST, "capabilities": DeviceHostRequest::known_capabilities()
+        }))
+        .await,
+        vec![
+            BotCapability::Calendar,
+            BotCapability::Location,
+            BotCapability::Memory
+        ]
+    );
+    assert_eq!(
+        capabilities_for(json!({
+            "host_id": HOST, "capabilities": ["location", "capability_from_the_future"]
+        }))
+        .await,
+        vec![BotCapability::Location]
+    );
+}

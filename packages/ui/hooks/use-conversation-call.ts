@@ -72,11 +72,18 @@ export type CallError =
 	| "failed"
 	| "transcription";
 
+/**
+ * Whether a person's voice reaches this device: still connecting, connected without any audio
+ * from them, or arriving. Your own entry is always live.
+ */
+export type CallLink = "connecting" | "silent" | "live";
+
 export interface CallParticipantView {
 	sub: string;
 	muted: boolean;
 	speaking: boolean;
 	listening: boolean;
+	link: CallLink;
 }
 
 /** What the bot speech scheduler offers the call: cutting a reply off, and what is being said. */
@@ -163,6 +170,12 @@ export interface ConversationCallState {
 	registerSpeechControl: (control: BotSpeechControl | null) => void;
 	speechOutput: () => CallSpeechOutput | null;
 	speechProgress: () => SpeechProgress | null;
+	/** What the speaking bot is saying, for captions; null when no bot speaks. */
+	speechText: () => string | null;
+	/** The microphone is open but the system delivers no sound from it. */
+	micBlocked: boolean;
+	/** You finished saying something to a bot and its reply has not started yet. */
+	awaitingReply: boolean;
 	error: CallError | null;
 	cameraOn: boolean;
 	screenSharing: boolean;
@@ -176,6 +189,11 @@ export interface ConversationCallState {
 }
 
 const SPEAKING_POLL_MS = 150;
+/** A joining person's audio follows their connection; only a longer gap is worth showing. */
+const SILENT_LINK_AFTER_MS = 4000;
+const REPLY_WAIT_MS = 45_000;
+/** A finished run's voice may still be on its way. */
+const REPLY_TAIL_MS = 2000;
 const BOT_ECHO_TAIL_MS = 350;
 const INTERRUPT_CARRY_MS = 30_000;
 const BARGE_HOLD_MS = 5000;
@@ -242,6 +260,75 @@ interface Session {
 		typeof createCallTranscription<SpokenUtterance>
 	> | null;
 	video: ReturnType<typeof createVideoCapture> | null;
+	connectedSince: Map<string, number>;
+	unwatchMicrophone: (() => void) | null;
+}
+
+const NO_LINKS: ReadonlyMap<string, CallLink> = new Map();
+
+/** The microphone track reports `muted` while the system gives it no sound. */
+function watchMicrophone(
+	stream: MediaStream,
+	onChange: (blocked: boolean) => void,
+): () => void {
+	const tracks = stream.getAudioTracks();
+	const report = () =>
+		onChange(
+			tracks.length === 0 ||
+				tracks.some((track) => track.muted || track.readyState === "ended"),
+		);
+	const events = ["mute", "unmute", "ended"] as const;
+	for (const track of tracks)
+		for (const event of events) track.addEventListener?.(event, report);
+	report();
+	return () => {
+		for (const track of tracks)
+			for (const event of events) track.removeEventListener?.(event, report);
+	};
+}
+
+const LINK_RANK: Record<CallLink, number> = {
+	connecting: 0,
+	silent: 1,
+	live: 2,
+};
+
+/** How each other person's voice reaches this device, by their sub; their best device counts. */
+function linksOf(
+	session: Session,
+	live: LiveCall | null,
+	connections: ReadonlyMap<string, { connected?: boolean }> | undefined,
+	now: number,
+): Map<string, CallLink> {
+	const links = new Map<string, CallLink>();
+	const heard = new Set(
+		[...session.outputs.keys()].map((key) => key.slice(0, key.indexOf(":"))),
+	);
+	const connectedSince = new Map<string, number>();
+	const linkOf = (peer: string): CallLink => {
+		if (heard.has(peer)) return "live";
+		if (!connections?.get(peer)?.connected) return "connecting";
+		const since = session.connectedSince.get(peer) ?? now;
+		connectedSince.set(peer, since);
+		return now - since >= SILENT_LINK_AFTER_MS ? "silent" : "connecting";
+	};
+	const peers = live?.callId === session.callId ? live.peers : [];
+	for (const peer of peers.filter((p) => !p.local)) {
+		const link = linkOf(peer.peer);
+		const held = links.get(peer.sub);
+		if (!held || LINK_RANK[link] > LINK_RANK[held]) links.set(peer.sub, link);
+	}
+	session.connectedSince = connectedSince;
+	return links;
+}
+
+function sameLinks(
+	a: ReadonlyMap<string, CallLink>,
+	b: ReadonlyMap<string, CallLink>,
+): boolean {
+	if (a.size !== b.size) return false;
+	for (const [sub, link] of a) if (b.get(sub) !== link) return false;
+	return true;
 }
 
 function errorOf(cause: unknown): CallError {
@@ -355,6 +442,7 @@ function releaseSession(session: Session) {
 	if (session.botEchoTimer !== null) clearTimeout(session.botEchoTimer);
 	session.speechOutput?.dispose();
 	stopListening(session);
+	session.unwatchMicrophone?.();
 	session.video?.dispose();
 	if (session.poll !== null) clearInterval(session.poll);
 	for (const output of session.outputs.values()) stopOutput(output);
@@ -396,7 +484,7 @@ function othersIn(session: Session): number {
 		session.members,
 	);
 	return (
-		live?.participants.filter((p) => !p.local && live.callId === session.callId)
+		live?.peers.filter((p) => !p.local && live.callId === session.callId)
 			.length ?? 0
 	);
 }
@@ -465,6 +553,22 @@ export function useConversationCall(
 	const [remote, setRemote] = useState<RemoteStreams>(NO_STREAMS);
 	const [joined, setJoined] = useState(false);
 	const [speaking, setSpeaking] = useState<ReadonlySet<string>>(NO_SPEAKERS);
+	const [links, setLinks] = useState<ReadonlyMap<string, CallLink>>(NO_LINKS);
+	const [micBlocked, setMicBlocked] = useState(false);
+	const [awaitingReply, setAwaitingReply] = useState(false);
+	const replyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+	/** Waits `ms` for a bot's reply to start; null ends the wait. */
+	const expectReply = useCallback((ms: number | null) => {
+		if (replyTimer.current !== null) clearTimeout(replyTimer.current);
+		replyTimer.current =
+			ms === null
+				? null
+				: setTimeout(() => {
+						replyTimer.current = null;
+						setAwaitingReply(false);
+					}, ms);
+		setAwaitingReply(ms !== null);
+	}, []);
 	const [error, setError] = useState<CallError | null>(null);
 	const [transcriptDraft, setTranscriptDraft] = useState("");
 	const [video, setVideo] = useState<VideoCaptureState>(NO_VIDEO);
@@ -498,7 +602,7 @@ export function useConversationCall(
 	const remoteSpeakingBot = useCallback(
 		(session: Session, current: LiveCall | null): string | null =>
 			(current?.callId === session.callId
-				? current.participants.find(
+				? current.peers.find(
 						(p) =>
 							!p.local && p.speakingBot && botsRef.current.has(p.speakingBot),
 					)?.speakingBot
@@ -540,7 +644,7 @@ export function useConversationCall(
 		(session: Session, current: LiveCall | null) => {
 			const awaiting = session.awaitingInterrupt;
 			if (!awaiting || current?.callId !== session.callId) return;
-			const report = current.participants.find(
+			const report = current.peers.find(
 				(p) => !p.local && (p.interruptedSpeech?.at ?? 0) >= awaiting.at,
 			)?.interruptedSpeech;
 			if (!report) return;
@@ -560,7 +664,7 @@ export function useConversationCall(
 	const serveInterrupts = useCallback(
 		(session: Session, current: LiveCall | null) => {
 			if (current?.callId !== session.callId) return;
-			for (const p of current.participants) {
+			for (const p of current.peers) {
 				const request = p.interruptBot;
 				if (
 					p.local ||
@@ -639,9 +743,7 @@ export function useConversationCall(
 				serveInterrupts(sessionRef.current, next);
 				claimRemoteInterrupt(sessionRef.current, next);
 			}
-			engine.setAllowedPeers(
-				new Set(peerSubs(next?.participants ?? []).keys()),
-			);
+			engine.setAllowedPeers(new Set(peerSubs(next?.peers ?? []).keys()));
 			const key = callLiveKey(next);
 			if (key === lastKey) return;
 			lastKey = key;
@@ -673,11 +775,12 @@ export function useConversationCall(
 
 	const reconcileOutputs = useCallback(
 		(session: Session, streams: RemoteStreams, current: LiveCall | null) => {
-			const subs = peerSubs(current?.participants ?? []);
+			const subs = peerSubs(current?.peers ?? []);
 			const wanted = new Map<string, { sub: string; stream: MediaStream }>();
 			for (const [peerId, peerStreams] of streams) {
 				const sub = subs.get(peerId);
-				if (!sub || sub === me) continue;
+				// Your own second device is another voice in the call, like anyone else's.
+				if (!sub || peerId === session.peer) continue;
 				for (const stream of peerStreams) {
 					if (
 						stream
@@ -702,7 +805,7 @@ export function useConversationCall(
 				});
 			}
 		},
-		[me],
+		[],
 	);
 
 	useEffect(() => {
@@ -719,8 +822,11 @@ export function useConversationCall(
 		setJoined(false);
 		setVideo(NO_VIDEO);
 		setSpeaking(NO_SPEAKERS);
+		setLinks(NO_LINKS);
+		setMicBlocked(false);
+		expectReply(null);
 		setTranscriptDraft("");
-	}, []);
+	}, [expectReply]);
 
 	const leave = useCallback(async () => {
 		joinAttempt.current++;
@@ -875,7 +981,12 @@ export function useConversationCall(
 				listeningGeneration: 0,
 				transcripts: null,
 				video: null,
+				connectedSince: new Map(),
+				unwatchMicrophone: null,
 			};
+			session.unwatchMicrophone = watchMicrophone(stream, (blocked) => {
+				if (sessionRef.current === session) setMicBlocked(blocked);
+			});
 			session.speechControl = pendingControl.current;
 			if (context && optionsRef.current?.persistCallEvents !== false) {
 				try {
@@ -915,6 +1026,15 @@ export function useConversationCall(
 				}
 				if (session.muted) next.delete(me);
 				setSpeaking((current) => (sameSet(current, next) ? current : next));
+				const reached = linksOf(
+					session,
+					liveRef.current,
+					roomRef.current?.provider.room?.webrtcConns,
+					Date.now(),
+				);
+				setLinks((current) =>
+					sameLinks(current, reached) ? current : reached,
+				);
 			}, SPEAKING_POLL_MS);
 			sessionRef.current = session;
 			session.contextChanged = () => {
@@ -1063,6 +1183,14 @@ export function useConversationCall(
 		[],
 	);
 
+	const speechText = useCallback(() => {
+		const session = sessionRef.current;
+		const bot =
+			session?.speakingBot ??
+			(session ? remoteSpeakingBot(session, liveRef.current) : null);
+		return bot ? (session?.speechControl?.echoText(bot) ?? null) : null;
+	}, [remoteSpeakingBot]);
+
 	const startVoiceTurn = useCallback(
 		async (
 			session: Session,
@@ -1082,14 +1210,12 @@ export function useConversationCall(
 					finished: false,
 					follow: null,
 				};
-				void handle.done.then(
-					() => {
-						run.finished = true;
-					},
-					() => {
-						run.finished = true;
-					},
-				);
+				const finish = () => {
+					run.finished = true;
+					if (session.voiceRun === run && replyTimer.current !== null)
+						expectReply(REPLY_TAIL_MS);
+				};
+				void handle.done.then(finish, finish);
 				if (sessionRef.current !== session) {
 					void cancelGlobalChatRun(handle.runId).catch(() => {});
 					return { start: () => {} };
@@ -1112,7 +1238,7 @@ export function useConversationCall(
 				return null;
 			}
 		},
-		[],
+		[expectReply],
 	);
 
 	const setListening = useCallback(
@@ -1186,6 +1312,7 @@ export function useConversationCall(
 						mentions: listenRef.current.listen?.mentionsIn(text) ?? [],
 						...(interrupted ? { interrupted } : {}),
 					};
+					if (directBotRef.current) expectReply(REPLY_WAIT_MS);
 					const streamed = await startVoiceTurn(session, {
 						messageId,
 						text,
@@ -1316,15 +1443,24 @@ export function useConversationCall(
 					publish(session);
 				});
 		},
-		[sendEntry, interruptSession, takeInterrupt, startVoiceTurn],
+		[sendEntry, interruptSession, takeInterrupt, startVoiceTurn, expectReply],
 	);
 
 	const speakingBot = useMemo(
 		() =>
-			live?.participants.find(
+			live?.peers.find(
 				(p) => p.speakingBot && botsRef.current.has(p.speakingBot),
 			)?.speakingBot ?? null,
 		[live],
+	);
+	useEffect(() => {
+		if (speakingBot) expectReply(null);
+	}, [speakingBot, expectReply]);
+	useEffect(
+		() => () => {
+			if (replyTimer.current !== null) clearTimeout(replyTimer.current);
+		},
+		[],
 	);
 
 	const view = useMemo<LiveCallView | null>(
@@ -1338,10 +1474,14 @@ export function useConversationCall(
 							muted: p.muted,
 							speaking: speaking.has(p.sub) && !p.muted,
 							listening: p.listening,
+							link:
+								p.local || !joined
+									? "live"
+									: (links.get(p.sub) ?? "connecting"),
 						})),
 					}
 				: null,
-		[live, speaking, startTimes],
+		[live, speaking, startTimes, links, joined],
 	);
 
 	const videos = useMemo<readonly CallVideoView[]>(() => {
@@ -1358,9 +1498,9 @@ export function useConversationCall(
 					local: true,
 				});
 		}
-		const peers = peerSubs(live?.participants ?? []);
-		for (const participant of live?.participants ?? []) {
-			if (participant.sub === me || !peers.has(participant.peer)) continue;
+		const peers = peerSubs(live?.peers ?? []);
+		for (const participant of live?.peers ?? []) {
+			if (participant.local || !peers.has(participant.peer)) continue;
 			for (const kind of ["screen", "camera"] as const) {
 				const id = participant[kind];
 				if (!id) continue;
@@ -1423,6 +1563,9 @@ export function useConversationCall(
 			registerSpeechControl,
 			speechOutput,
 			speechProgress,
+			speechText,
+			micBlocked,
+			awaitingReply,
 			error,
 			cameraOn: video.camera !== null,
 			screenSharing: video.screen !== null,
@@ -1461,6 +1604,9 @@ export function useConversationCall(
 			registerSpeechControl,
 			speechOutput,
 			speechProgress,
+			speechText,
+			micBlocked,
+			awaitingReply,
 			error,
 			video,
 			videos,

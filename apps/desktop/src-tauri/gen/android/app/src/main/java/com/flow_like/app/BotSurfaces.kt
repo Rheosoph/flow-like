@@ -90,9 +90,7 @@ internal object BotSurfaces {
             if (section.optString("kind") != "bot_tasks") continue
             if (section.has("expiresAt") && BotNativeStore.expired(section.getString("expiresAt"))) continue
             val items = section.optJSONArray("items") ?: continue
-            for (itemIndex in 0 until minOf(items.length(), 4)) {
-                val item = items.getJSONObject(itemIndex)
-                if (!item.optBoolean("live")) continue
+            for (item in BotStatusPolicy.progressItems(items, java.time.Instant.now())) {
                 val tag = "flow-bot:progress:" + item.getString("id")
                 activeTags.add(tag)
                 val launch = NativeSurfaceLauncher.pending(context,
@@ -100,9 +98,10 @@ internal object BotSurfaces {
                 val progress = item.optDouble("progress", Double.NaN)
                 val notification = NotificationCompat.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_notification)
                     .setContentTitle(item.optString("title", "Bot task"))
-                    .setContentText(item.optString("status", "Working"))
+                    .setContentText(BotStatusPolicy.progressText(item))
                     .setProgress(100, if (progress.isFinite()) (progress.coerceIn(0.0, 1.0) * 100).toInt() else 0, !progress.isFinite())
                     .setOngoing(true).setOnlyAlertOnce(true).setSilent(true).setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                    .setTimeoutAfter(BotStatusPolicy.PROGRESS_TIMEOUT_MS)
                     .setContentIntent(launch).build()
                 try { manager.notify(tag, tag.hashCode(), notification) } catch (_: SecurityException) { }
             }
@@ -138,6 +137,26 @@ internal object BotSurfaces {
         val intent = Intent(context, BotActionActivity::class.java).setAction("bot-action:$id").putExtra("action_id", id)
         val mutability = if (reply && Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else if (reply) 0 else PendingIntent.FLAG_IMMUTABLE
         return PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or mutability)
+    }
+
+    fun messageTag(notificationId: String) = "flow-bot:$notificationId"
+    fun stackTag(group: String) = "flow-bot:group:$group"
+
+    /** Queues a resolved notification action; true when the background sender delivers it without the app. */
+    fun queue(context: Context, store: BotNativeStore, id: String, value: JSONObject): Boolean {
+        val background = value.optBoolean("backgroundDelivery")
+        store.enqueue(value.getJSONObject("action"), value.getString("scope"), id, background, value.optString("expiresAt").takeIf { it.isNotBlank() })
+        scheduleDeliveryReminder(context)
+        return background
+    }
+
+    /** Heard or answered in the car: the message leaves the shade, and its stack goes with the last one. */
+    fun dismiss(context: Context, notificationId: String, group: String) {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val tag = messageTag(notificationId)
+        manager.cancel(tag, notificationId.hashCode())
+        if (BotCarPolicy.emptiesStack(manager.activeNotifications.map { it.tag to it.notification.group }, tag, group))
+            manager.cancel(stackTag(group), group.hashCode())
     }
 
     fun push(context: Context, data: Map<String, String>): Boolean {
@@ -186,6 +205,7 @@ internal object BotSurfaces {
             builder.setShortcutId("bot:$botId")
         }
         val background = scoped && data["conversation_encryption"] == "plain"
+        val notificationId = data["message_id"] ?: data["approval_id"] ?: conversationId ?: data["notification_id"] ?: group
         if (scoped && conversationId != null && approval && !data["approval_id"].isNullOrBlank() && !data["turn_id"].isNullOrBlank()) {
             for ((label, decision) in listOf("Approve once" to "once", "Deny" to "deny")) {
                 val action = JSONObject().put("kind", "respond_bot_approval").put("botId", botId)
@@ -196,14 +216,17 @@ internal object BotSurfaces {
                     .setAuthenticationRequired(true).build())
             }
         } else if (scoped && conversationId != null && category == "flow_like_bot_message") {
-            val id = store.rememberAction(JSONObject().put("kind", "ask_bot").put("botId", botId).put("conversationId", conversationId), scope, expiration, background)
+            val ask = JSONObject().put("kind", "ask_bot").put("botId", botId).put("conversationId", conversationId)
+            val id = store.rememberAction(ask, scope, expiration, background)
             builder.addAction(NotificationCompat.Action.Builder(0, "Reply", actionIntent(context, id, true))
-                .addRemoteInput(RemoteInput.Builder("reply").setLabel("Reply to bot").build())
+                .addRemoteInput(RemoteInput.Builder(BotCarPolicy.REPLY_KEY).setLabel("Reply to bot").build())
                 .setAuthenticationRequired(true).setAllowGeneratedReplies(false).build())
+            // Android Auto takes its reply and mark-as-read from these; the shade keeps the unlock-gated reply above.
+            if (background && BotCarPolicy.offersReply(ask, scope, snapshot))
+                BotCarPolicy.actions(context, id, notificationId, group).forEach { builder.addInvisibleAction(it) }
         }
-        val notificationId = data["message_id"] ?: data["approval_id"] ?: conversationId ?: data["notification_id"] ?: group
         try {
-            NotificationManagerCompat.from(context).notify("flow-bot:$notificationId", notificationId.hashCode(), builder.build())
+            NotificationManagerCompat.from(context).notify(messageTag(notificationId), notificationId.hashCode(), builder.build())
             stack(context, channel, group, sender, avatar, if (scoped) openBot(context, botId, scope) else Intent(context, MainActivity::class.java))
         } catch (_: SecurityException) { /* The inbox retains messages if notifications are disabled. */ }
         return true
@@ -223,7 +246,7 @@ internal object BotSurfaces {
             .setAutoCancel(true)
             .apply { if (avatar != null) setLargeIcon(avatar) }
             .build()
-        NotificationManagerCompat.from(context).notify("flow-bot:group:$group", group.hashCode(), summary)
+        NotificationManagerCompat.from(context).notify(stackTag(group), group.hashCode(), summary)
     }
 
     fun scheduleDeliveryReminder(context: Context) {
@@ -311,8 +334,8 @@ class BotActionActivity : Activity() {
                 dialog.show()
                 return
             }
-            RemoteInput.getResultsFromIntent(intent)?.getCharSequence("reply")?.toString()?.let {
-                require(it.isNotBlank() && it.length <= 64000)
+            RemoteInput.getResultsFromIntent(intent)?.getCharSequence(BotCarPolicy.REPLY_KEY)?.toString()?.let {
+                require(it.isNotBlank() && it.length <= BotCarPolicy.MAX_REPLY_CHARS)
                 action.put("text", it)
             }
             enqueue(store, id, value)
@@ -321,10 +344,8 @@ class BotActionActivity : Activity() {
     }
 
     private fun enqueue(store: BotNativeStore, id: String, value: JSONObject) {
-        val background = value.optBoolean("backgroundDelivery")
-        store.enqueue(value.getJSONObject("action"), value.getString("scope"), id, background, value.optString("expiresAt").takeIf { it.isNotBlank() })
-        BotSurfaces.scheduleDeliveryReminder(this)
-        if (!background) startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+        if (!BotSurfaces.queue(this, store, id, value))
+            startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
     }
 
     private fun expired() = Toast.makeText(this, "This bot action expired. Open Flow-Like to review it.", Toast.LENGTH_LONG).show()

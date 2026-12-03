@@ -212,6 +212,17 @@ jobs:
           # librdkafka 2.12.1 needs curl headers even with WITH_CURL=0.
           # Upstream fix: https://github.com/confluentinc/librdkafka/pull/5309
           sudo apt-get install -y clang lld cmake pkg-config protobuf-compiler libssl-dev libcurl4-openssl-dev libclang-dev libdbus-1-dev libasound2-dev libudev-dev libpipewire-0.3-dev libwayland-dev libegl-dev libgbm-dev libvulkan-dev ocl-icd-opencl-dev libx11-dev libxi-dev libxtst-dev libxcb1-dev libxcb-randr0-dev libxrandr-dev libdrm-dev libinput-dev
+      # The system linker (ld.bfd) spent about 90 minutes of this job linking the AArch64
+      # binary, half of the timeout, and release 0.1.19 was cancelled inside that link. The
+      # desktop release already links its AArch64 binary with LLD; x86-64 links in seconds
+      # with its default and keeps it.
+      - name: Link the AArch64 Linux binary with LLD
+        if: runner.os == 'Linux' && runner.arch == 'ARM64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ld.lld --version
+          printf 'RUSTFLAGS=%s\n' "${RUSTFLAGS:+$RUSTFLAGS }-Clink-arg=-fuse-ld=lld" >> "$GITHUB_ENV"
       - name: Install macOS native dependencies
         if: runner.os == 'macOS'
         run: brew install cmake pkg-config protobuf

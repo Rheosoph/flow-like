@@ -389,6 +389,7 @@ export const localToolGrants = {
 		approvalId: string,
 		decision: BotApprovalDecision,
 		items?: readonly IBotApprovalItemDecision[],
+		restOfRun?: boolean,
 	): Promise<void> {
 		await run(
 			`answer the approval of local bot ${botId}`,
@@ -399,6 +400,7 @@ export const localToolGrants = {
 				approvalId,
 				decision,
 				...(items?.length ? { items } : {}),
+				...(restOfRun && decision !== "deny" ? { restOfRun: true } : {}),
 			},
 		);
 	},

@@ -8,6 +8,7 @@ import {
 	ChevronDownIcon,
 	CircleSlashIcon,
 	GlobeIcon,
+	ListChecksIcon,
 	type LucideIcon,
 	ShieldQuestionIcon,
 	TimerOffIcon,
@@ -760,11 +761,17 @@ export function ApprovalBatchCard({
 	const alwaysAll = items.every((item) => !alwaysBlock(item));
 	const fold = useSettledFold(foldSettled, !waiting);
 
-	const send = (answer: BatchAnswer) =>
-		state.send(answer.decision, answer.items, () =>
-			focusAfter(() => (statusRef.current ?? fold.receiptRef.current)?.focus()),
+	const send = (answer: BatchAnswer, restOfRun?: boolean) =>
+		state.send(
+			answer.decision,
+			answer.items,
+			() =>
+				focusAfter(() =>
+					(statusRef.current ?? fold.receiptRef.current)?.focus(),
+				),
+			restOfRun,
 		);
-	const shortcut = (decision: ApprovalDecision) =>
+	const shortcut = (decision: ApprovalDecision, restOfRun?: boolean) =>
 		send(
 			decision === "deny"
 				? { decision, items: [] }
@@ -773,6 +780,7 @@ export function ApprovalBatchCard({
 						(item) => (item.secret ? choiceOf(item) : decision),
 						decision,
 					),
+			restOfRun,
 		);
 	const choose = (
 		chosen: readonly ConversationApprovalItem[],
@@ -1000,7 +1008,8 @@ interface FooterView {
 interface FooterActions {
 	choose: () => void;
 	back: () => void;
-	shortcut: (decision: ApprovalDecision) => void;
+	/** `restOfRun` also allows every later call of the run that would ask. */
+	shortcut: (decision: ApprovalDecision, restOfRun?: boolean) => void;
 	send: () => void;
 }
 
@@ -1131,6 +1140,21 @@ function BatchFooter({
 					{t("crew.approval.batch.alwaysAllowAll", "Always allow all")}
 				</Button>
 			)}
+			<Button
+				type="button"
+				size="sm"
+				variant="outline"
+				className={cn(requestButtonClass, NARROW_ALLOW)}
+				disabled={blocked}
+				title={t(
+					"crew.approval.runHint",
+					"Runs this call and every later call of this run without asking. Deletions and settings changes still ask.",
+				)}
+				onClick={() => actions.shortcut("once", true)}
+			>
+				<ListChecksIcon aria-hidden />
+				{t("crew.approval.run", "Allow all in this run")}
+			</Button>
 		</RequestCardFooter>
 	);
 }
