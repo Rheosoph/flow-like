@@ -12,8 +12,7 @@ use crate::{
 use chrono::{DateTime, FixedOffset};
 use flow_like_types::tool_grant::{
     DENY_PREFIX, GRANT_SLIDE_HOURS, GRANT_TTL_DAYS, ONCE_PREFIX, RUN_PREFIX, TOKEN_TTL_HOURS,
-    ToolGrant,
-    ToolGrantKey, check_key, is_token_scope,
+    ToolGrant, ToolGrantKey, check_key, is_token_scope,
 };
 use rusqlite::{Connection, params};
 

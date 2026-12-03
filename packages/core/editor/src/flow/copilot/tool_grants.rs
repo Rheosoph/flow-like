@@ -1934,7 +1934,10 @@ mod tests {
         let allowance = token_scope(RUN_PREFIX, "turn-a");
         assert!(flow_like_types::tool_grant::is_token_scope(&allowance));
         store.put(AUTO_APPROVE_TOOL, &allowance).await.unwrap();
-        store.put("web_request", "web:api.osv.dev:read").await.unwrap();
+        store
+            .put("web_request", "web:api.osv.dev:read")
+            .await
+            .unwrap();
         let app = json!({"app_id": "a1", "event_id": "e"});
         assert_eq!(
             check_call(&store, "call_app_event", &app, None)
