@@ -3012,6 +3012,8 @@
 					"conversations": "",
 					"data": "",
 					"entries": "",
+					"knowledge": "ナレッジ",
+					"learning": "過去14日間の学習活動",
 					"runs": ""
 				},
 				"title": "",
@@ -3037,11 +3039,16 @@
 				"word": {
 					"agent": "",
 					"analytics": "",
+					"apiService": "API・サービス",
 					"app": "",
-					"automation": "",
+					"automation": "自動化",
 					"data": "",
+					"dataApp": "データアプリ",
 					"form": "",
-					"interface": ""
+					"interface": "",
+					"knowledgeBase": "ナレッジベース",
+					"learning": "学習・コース",
+					"pipeline": "データパイプライン"
 				},
 				"yourAdmin": "",
 				"yourMember": ""

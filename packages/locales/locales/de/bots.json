@@ -3012,6 +3012,8 @@
 					"conversations": "Unterhaltungen, letzte 14 Tage",
 					"data": "Daten",
 					"entries": "Einträge, letzte 14 Tage",
+					"knowledge": "Wissen",
+					"learning": "Lernaktivität der letzten 14 Tage",
 					"runs": "Läufe, letzte 14 Tage"
 				},
 				"title": "Apps",
@@ -3037,11 +3039,16 @@
 				"word": {
 					"agent": "Agent",
 					"analytics": "Analyse",
+					"apiService": "API & Dienst",
 					"app": "App",
 					"automation": "Automatisierung",
 					"data": "Daten",
+					"dataApp": "Daten-App",
 					"form": "Formular",
-					"interface": "Oberfläche"
+					"interface": "Oberfläche",
+					"knowledgeBase": "Wissensdatenbank",
+					"learning": "Lernen & Kurse",
+					"pipeline": "Datenpipeline"
 				},
 				"yourAdmin": "Apps, die du verwaltest",
 				"yourMember": "Apps, in denen du nur Mitglied bist"

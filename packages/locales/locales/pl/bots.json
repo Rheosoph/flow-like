@@ -3116,6 +3116,8 @@
 					"conversations": "",
 					"data": "",
 					"entries": "",
+					"knowledge": "Wiedza",
+					"learning": "Aktywność edukacyjna z ostatnich 14 dni",
 					"runs": ""
 				},
 				"title": "",
@@ -3143,11 +3145,16 @@
 				"word": {
 					"agent": "",
 					"analytics": "",
+					"apiService": "API i usługa",
 					"app": "",
-					"automation": "",
+					"automation": "Automatyzacja",
 					"data": "",
+					"dataApp": "Aplikacja danych",
 					"form": "",
-					"interface": ""
+					"interface": "",
+					"knowledgeBase": "Baza wiedzy",
+					"learning": "Nauka i kursy",
+					"pipeline": "Potok danych"
 				},
 				"yourAdmin": "",
 				"yourMember": ""

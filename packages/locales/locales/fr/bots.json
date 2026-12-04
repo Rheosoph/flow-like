@@ -3064,6 +3064,8 @@
 					"conversations": "",
 					"data": "",
 					"entries": "",
+					"knowledge": "Connaissances",
+					"learning": "Activité d’apprentissage des 14 derniers jours",
 					"runs": ""
 				},
 				"title": "",
@@ -3090,11 +3092,16 @@
 				"word": {
 					"agent": "",
 					"analytics": "",
+					"apiService": "API et service",
 					"app": "",
-					"automation": "",
+					"automation": "Automatisation",
 					"data": "",
+					"dataApp": "Application de données",
 					"form": "",
-					"interface": ""
+					"interface": "",
+					"knowledgeBase": "Base de connaissances",
+					"learning": "Apprentissage et cours",
+					"pipeline": "Pipeline de données"
 				},
 				"yourAdmin": "",
 				"yourMember": ""

@@ -3012,6 +3012,8 @@
 					"conversations": "",
 					"data": "",
 					"entries": "",
+					"knowledge": "지식",
+					"learning": "최근 14일간 학습 활동",
 					"runs": ""
 				},
 				"title": "",
@@ -3037,11 +3039,16 @@
 				"word": {
 					"agent": "",
 					"analytics": "",
+					"apiService": "API 및 서비스",
 					"app": "",
-					"automation": "",
+					"automation": "자동화",
 					"data": "",
+					"dataApp": "데이터 앱",
 					"form": "",
-					"interface": ""
+					"interface": "",
+					"knowledgeBase": "지식 베이스",
+					"learning": "학습 및 강좌",
+					"pipeline": "데이터 파이프라인"
 				},
 				"yourAdmin": "",
 				"yourMember": ""

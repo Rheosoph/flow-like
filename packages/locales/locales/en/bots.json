@@ -3012,6 +3012,8 @@
 					"conversations": "Conversations, last 14 days",
 					"data": "Data",
 					"entries": "Entries, last 14 days",
+					"knowledge": "Knowledge",
+					"learning": "Learning activity, last 14 days",
 					"runs": "Runs, last 14 days"
 				},
 				"title": "Apps",
@@ -3037,11 +3039,16 @@
 				"word": {
 					"agent": "Agent",
 					"analytics": "Analytics",
+					"apiService": "API & Service",
 					"app": "App",
 					"automation": "Automation",
 					"data": "Data",
+					"dataApp": "Data App",
 					"form": "Form",
-					"interface": "Interface"
+					"interface": "Interface",
+					"knowledgeBase": "Knowledge Base",
+					"learning": "Learning & Courses",
+					"pipeline": "Data pipeline"
 				},
 				"yourAdmin": "Apps you administer",
 				"yourMember": "Apps you're only a member of"

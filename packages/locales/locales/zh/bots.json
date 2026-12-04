@@ -3012,6 +3012,8 @@
 					"conversations": "",
 					"data": "",
 					"entries": "",
+					"knowledge": "知识",
+					"learning": "过去 14 天的学习活动",
 					"runs": ""
 				},
 				"title": "",
@@ -3037,11 +3039,16 @@
 				"word": {
 					"agent": "",
 					"analytics": "",
+					"apiService": "API 与服务",
 					"app": "",
-					"automation": "",
+					"automation": "自动化",
 					"data": "",
+					"dataApp": "数据应用",
 					"form": "",
-					"interface": ""
+					"interface": "",
+					"knowledgeBase": "知识库",
+					"learning": "学习与课程",
+					"pipeline": "数据管道"
 				},
 				"yourAdmin": "",
 				"yourMember": ""
