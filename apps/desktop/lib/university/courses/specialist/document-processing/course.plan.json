@@ -347,6 +347,38 @@
 										"choice-1"
 									]
 								}
+							},
+							{
+								"id": "challenge-document-completion-evidence-v1",
+								"kind": "MULTIPLE_CHOICE",
+								"prompt": "The text page of a mixed PDF passed extraction. Which two checks are still required before sharing its processed copy?",
+								"explanation": "Extraction quality is checked per page. Masking must be checked on the actual delivered output; neither a successful first page nor a detection count proves full coverage.",
+								"points": 10,
+								"position": 3,
+								"payload": {
+									"options": [
+										{
+											"id": "second-page",
+											"label": "Inspect the image-only page and retain review status if it cannot be checked."
+										},
+										{
+											"id": "delivered-copy",
+											"label": "Verify the sensitive fixture fields are absent from the exact delivered copy."
+										},
+										{
+											"id": "first-page",
+											"label": "Treat the non-empty first-page text as evidence that the whole file was read."
+										},
+										{
+											"id": "detection-count",
+											"label": "Accept any nonzero mask detection count as proof that every sensitive field is gone."
+										}
+									],
+									"correct": [
+										"second-page",
+										"delivered-copy"
+									]
+								}
 							}
 						],
 						"appRefs": []

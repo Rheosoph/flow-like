@@ -17,12 +17,35 @@
 		],
 		"position": 0,
 		"description": "Create an offline App and run a two-node workflow.",
-		"longDescription": "Prerequisites: none. Use Flow-Like Desktop with the standard node catalog; no account, provider, or model is needed. In 18 minutes, create an App, print a message, and find its run. The exercises are checked by you against visible results.",
+		"longDescription": "Prerequisites: none. Use Flow-Like Desktop and the standard node catalog. In 18 minutes, create First Run, wire two nodes, inspect two runs and build an arrival notice. No model or provider setup is required. Keep this App for Thinking in Flows. The core practice uses manual result checks. An optional 6-minute online lab checks the saved practice board and requires a signed-in account; it is excluded from the core time.",
 		"media": {
 			"icon": "media/app-logo.webp",
 			"banner": "assets/course-banner-v2.webp"
 		},
-		"assets": [],
+		"assets": [
+			{
+				"name": "CreateAppDialog",
+				"file": "assets/CreateApp.webp",
+				"kind": "IMAGE",
+				"mimeType": "image/webp",
+				"replace": true
+			},
+			{
+				"name": "FirstRunWiring",
+				"file": "assets/first-run-wiring.webp",
+				"kind": "IMAGE",
+				"mimeType": "image/webp",
+				"replace": true
+			},
+			{
+				"name": "PracticeReference",
+				"file": "fixtures/checked-practice-reference.flow",
+				"kind": "DOCUMENT",
+				"mimeType": "text/plain",
+				"filename": "checked-practice-reference.flow",
+				"replace": true
+			}
+		],
 		"modules": [
 			{
 				"id": "mod-movfxvt7-p9c",
@@ -84,11 +107,11 @@
 									"options": [
 										{
 											"id": "answer-1",
-											"label": "The Profile theme settings"
+											"label": "The current Message value, without checking which value the earlier run used"
 										},
 										{
 											"id": "answer-2",
-											"label": "The package description"
+											"label": "Any successful run from the same App"
 										},
 										{
 											"id": "answer-0",
@@ -139,6 +162,83 @@
 								"position": 0
 							}
 						]
+					},
+					{
+						"id": "les-welcome-checked-practice",
+						"title": "Check a saved practice board",
+						"contentFile": "content/checked-practice.md",
+						"position": 3,
+						"estimatedMinutes": 6,
+						"isOptional": true,
+						"appRefs": [
+							{
+								"id": "les-welcome-checked-practice.open",
+								"kind": "NAVIGATE",
+								"appAlias": "practice",
+								"label": "Open practice App",
+								"target": {
+									"subpath": "flow"
+								}
+							}
+						],
+						"challenges": [
+							{
+								"id": "challenge-welcome-saved-board",
+								"kind": "BOARD_RIDDLE",
+								"prompt": "Save your repaired practice board, then check its nodes, wires, and input values.",
+								"explanation": "This check verifies the saved graph. Compare the observed run output with the lesson separately.",
+								"points": 0,
+								"position": 0,
+								"payload": {
+									"appAlias": "practice",
+									"boardId": "university-first-message",
+									"predicates": [
+										{
+											"op": "requires_nodes",
+											"args": [
+												"events_simple",
+												"log_info"
+											]
+										},
+										{
+											"op": "min_nodes",
+											"args": [
+												2
+											]
+										},
+										{
+											"op": "max_nodes",
+											"args": [
+												2
+											]
+										},
+										{
+											"op": "has_connection",
+											"args": [
+												"events_simple",
+												"log_info"
+											]
+										},
+										{
+											"op": "pin_value_equals",
+											"args": [
+												"log_info",
+												"message",
+												"Parcel received"
+											]
+										},
+										{
+											"op": "pin_value_equals",
+											"args": [
+												"log_info",
+												"toast",
+												true
+											]
+										}
+									]
+								}
+							}
+						]
 					}
 				]
 			},
@@ -169,11 +269,11 @@
 										},
 										{
 											"id": "answer-1",
-											"label": "The App visibility level"
+											"label": "Rerun the first Flow because both Flows share one App"
 										},
 										{
 											"id": "answer-2",
-											"label": "The number of models in the Profile"
+											"label": "Create a new Print Info node before checking the existing value"
 										}
 									],
 									"correct": [
@@ -192,11 +292,11 @@
 									"options": [
 										{
 											"id": "answer-1",
-											"label": "Inside the Profile"
+											"label": "Inside a new App with the same name"
 										},
 										{
 											"id": "answer-2",
-											"label": "Inside the catalog"
+											"label": "Inside the existing Flow as a disconnected second logger"
 										},
 										{
 											"id": "answer-0",
@@ -208,11 +308,51 @@
 									]
 								},
 								"position": 1
+							},
+							{
+								"id": "course-movfooax-clc0.check.evidence",
+								"kind": "MULTIPLE_CHOICE",
+								"prompt": "Which two observations establish that Arrival Notice works in the intended App? Select both.",
+								"explanation": "A matching run proves the observed output; reopening checks that the intended App retains the Flow. Node count or a different Flow’s output cannot replace those checks.",
+								"points": 10,
+								"position": 2,
+								"payload": {
+									"options": [
+										{
+											"id": "evidence-0",
+											"label": "Its own matching run contains Parcel received"
+										},
+										{
+											"id": "evidence-2",
+											"label": "A different Flow printed the text yesterday"
+										},
+										{
+											"id": "evidence-1",
+											"label": "Reopening First Run preserves Arrival Notice"
+										},
+										{
+											"id": "evidence-3",
+											"label": "The canvas contains two nodes even though no execution wire connects them"
+										}
+									],
+									"correct": [
+										"evidence-0",
+										"evidence-1"
+									]
+								}
 							}
 						],
 						"finalAssessment": true
 					}
 				]
+			}
+		],
+		"appLinks": [
+			{
+				"id": "course-movfooax-clc0.practice-app",
+				"appId": "uc3p32uqg9b26jsyofk4j3em",
+				"purpose": "SHARED_TEMPLATE",
+				"alias": "practice"
 			}
 		]
 	}

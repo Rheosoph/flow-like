@@ -355,6 +355,38 @@
 										"choice-1"
 									]
 								}
+							},
+							{
+								"id": "challenge-data-repeat-evidence-v1",
+								"kind": "MULTIPLE_CHOICE",
+								"prompt": "The update run still reports three tickets. Which two checks establish that T-002 was updated without duplicating it?",
+								"explanation": "Stable identity prevents a retry from becoming a new logical record. Inspecting the row verifies the changed field; count alone cannot show that the update took effect.",
+								"points": 10,
+								"position": 3,
+								"payload": {
+									"options": [
+										{
+											"id": "stable-key",
+											"label": "Confirm both runs used ticket_id as the upsert key."
+										},
+										{
+											"id": "inspect-row",
+											"label": "Inspect T-002 and verify its status is closed."
+										},
+										{
+											"id": "count-alone",
+											"label": "Accept the count of three as proof that the status changed."
+										},
+										{
+											"id": "fresh-id",
+											"label": "Assign T-002 a new random ID before each retry."
+										}
+									],
+									"correct": [
+										"stable-key",
+										"inspect-row"
+									]
+								}
 							}
 						],
 						"position": 0

@@ -18,7 +18,7 @@
 		],
 		"position": 1,
 		"description": "Wire typed values, use variables, and repair a deterministic text workflow.",
-		"longDescription": "Prerequisite: Welcome to Flow-Like or a working Simple Event → Print Info board. Use Desktop and the standard catalog. In 45 minutes, build a text normalizer, organize it with a layer, and verify a deliberate repair. No model, network call, or provider account is required. Practice checks are manual.",
+		"longDescription": "Prerequisite: Welcome to Flow-Like or a working Simple Event → Print Info Flow. In 45 minutes, extend First Run into a label normalizer, compare execution with data, test variable state, group transformations and repair a deliberate fault. Use Desktop and the standard catalog; no model or network call is needed. The core practice uses manual result checks. An optional 8-minute online lab checks the saved practice board and requires a signed-in account; it is excluded from the core time.",
 		"media": {
 			"icon": "media/app-logo.webp",
 			"banner": "assets/course-banner-v2.webp"
@@ -30,6 +30,21 @@
 				"kind": "DOCUMENT",
 				"mimeType": "application/json",
 				"filename": "normalizer-cases.json",
+				"replace": true
+			},
+			{
+				"name": "NormalizerWiring",
+				"file": "assets/normalizer-wiring.webp",
+				"kind": "IMAGE",
+				"mimeType": "image/webp",
+				"replace": true
+			},
+			{
+				"name": "PracticeReference",
+				"file": "fixtures/checked-practice-reference.flow",
+				"kind": "DOCUMENT",
+				"mimeType": "text/plain",
+				"filename": "checked-practice-reference.flow",
 				"replace": true
 			}
 		],
@@ -61,11 +76,11 @@
 										},
 										{
 											"id": "answer-1",
-											"label": "The data wire starts Print Info"
+											"label": "The data wire schedules Print Info automatically"
 										},
 										{
 											"id": "answer-2",
-											"label": "Trim String sends a toast itself"
+											"label": "Trim String runs first and then executes every connected node"
 										}
 									],
 									"correct": [
@@ -131,7 +146,7 @@
 									"options": [
 										{
 											"id": "answer-2",
-											"label": "To the App’s storage settings"
+											"label": "As a second disconnected transformation beside the logger"
 										},
 										{
 											"id": "answer-0",
@@ -139,7 +154,7 @@
 										},
 										{
 											"id": "answer-1",
-											"label": "Between the two execution diamonds"
+											"label": "Between Simple Event and Print Info on the execution path"
 										}
 									],
 									"correct": [
@@ -230,6 +245,99 @@
 								"position": 0
 							}
 						]
+					},
+					{
+						"id": "les-thinking-checked-practice",
+						"title": "Repair and check a saved normalizer",
+						"contentFile": "content/checked-practice.md",
+						"position": 2,
+						"estimatedMinutes": 8,
+						"isOptional": true,
+						"appRefs": [
+							{
+								"id": "les-thinking-checked-practice.open",
+								"kind": "NAVIGATE",
+								"appAlias": "practice",
+								"label": "Open practice App",
+								"target": {
+									"subpath": "flow"
+								}
+							}
+						],
+						"challenges": [
+							{
+								"id": "challenge-thinking-saved-normalizer",
+								"kind": "BOARD_RIDDLE",
+								"prompt": "Save your repaired practice board, then check its nodes, wires, and input values.",
+								"explanation": "This check verifies the saved graph. Compare the observed run output with the lesson separately.",
+								"points": 0,
+								"position": 0,
+								"payload": {
+									"appAlias": "practice",
+									"boardId": "university-normalize-label",
+									"predicates": [
+										{
+											"op": "requires_nodes",
+											"args": [
+												"events_simple",
+												"string_trim",
+												"string_to_upper",
+												"log_info"
+											]
+										},
+										{
+											"op": "min_nodes",
+											"args": [
+												4
+											]
+										},
+										{
+											"op": "max_nodes",
+											"args": [
+												4
+											]
+										},
+										{
+											"op": "has_connection",
+											"args": [
+												"events_simple",
+												"log_info"
+											]
+										},
+										{
+											"op": "has_connection",
+											"args": [
+												"string_trim",
+												"string_to_upper"
+											]
+										},
+										{
+											"op": "has_connection",
+											"args": [
+												"string_to_upper",
+												"log_info"
+											]
+										},
+										{
+											"op": "pin_value_equals",
+											"args": [
+												"string_trim",
+												"string",
+												"  cedar  "
+											]
+										},
+										{
+											"op": "pin_value_equals",
+											"args": [
+												"log_info",
+												"toast",
+												true
+											]
+										}
+									]
+								}
+							}
+						]
 					}
 				]
 			},
@@ -256,7 +364,7 @@
 									"options": [
 										{
 											"id": "answer-2",
-											"label": "The location of the layer on the canvas"
+											"label": "Only the layer internals; outer inputs are updated automatically"
 										},
 										{
 											"id": "answer-0",
@@ -264,7 +372,7 @@
 										},
 										{
 											"id": "answer-1",
-											"label": "Only the layer’s display name"
+											"label": "Only the caller; a new boundary input always wires itself internally"
 										}
 									],
 									"correct": [
@@ -287,11 +395,11 @@
 										},
 										{
 											"id": "answer-1",
-											"label": "Move the logger farther right"
+											"label": "Rerun with an already uppercase input and accept that result"
 										},
 										{
 											"id": "answer-2",
-											"label": "Change the App’s version label"
+											"label": "Check only whether the latest run finished successfully"
 										}
 									],
 									"correct": [
@@ -299,11 +407,51 @@
 									]
 								},
 								"position": 1
+							},
+							{
+								"id": "course-movforet-0d7i.check.evidence",
+								"kind": "MULTIPLE_CHOICE",
+								"prompt": "Which two checks verify a repair without hiding the original failure? Select both.",
+								"explanation": "Keeping the failing input tests the repaired cause. A previously passing case checks for a regression. Changing the input or checking only status can hide the defect.",
+								"points": 10,
+								"position": 2,
+								"payload": {
+									"options": [
+										{
+											"id": "evidence-0",
+											"label": "Rerun the original failing input with the same spaces"
+										},
+										{
+											"id": "evidence-2",
+											"label": "Replace the failing input with an already normalized label"
+										},
+										{
+											"id": "evidence-1",
+											"label": "Run a previously passing case after the repair"
+										},
+										{
+											"id": "evidence-3",
+											"label": "Accept the run color without inspecting Message"
+										}
+									],
+									"correct": [
+										"evidence-0",
+										"evidence-1"
+									]
+								}
 							}
 						],
 						"finalAssessment": true
 					}
 				]
+			}
+		],
+		"appLinks": [
+			{
+				"id": "course-movforet-0d7i.practice-app",
+				"appId": "uc3p32uqg9b26jsyofk4j3em",
+				"purpose": "SHARED_TEMPLATE",
+				"alias": "practice"
 			}
 		]
 	}

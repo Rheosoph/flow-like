@@ -4,6 +4,13 @@ The API authorizes and builds a run request. Default Compose synchronous invocat
 
 The manager owns the per-run sandbox lifecycle. A warm reserve contains unused slots prepared to reduce startup delay. A trusted-shared configuration uses a different path for repeated trusted runs.
 
+```text
+synchronous request → API → execution gateway → manager → per-run sandbox
+background request  → API → Redis → queue bridge → manager → per-run sandbox
+```
+
+Use the diagram to decide which evidence is missing. API health establishes that the API is reachable. A queued request establishes acceptance. A terminal run and its expected `restore-probe-v1` output establish that the practice execution completed. Keep those observations separate in your handoff.
+
 Run the harmless fixture, note its run ID and inspect logs around that time:
 
 ```bash

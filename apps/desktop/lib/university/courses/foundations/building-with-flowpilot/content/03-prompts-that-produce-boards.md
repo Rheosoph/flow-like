@@ -1,4 +1,4 @@
-A useful request names the target, change, constraints, and observable result. Try this on a copy of the practice Flow:
+A useful request names the target, change, constraints, and observable result. Continue in **Assisted notice** with its working event and logger:
 
 ```text
 Add Trim String before Print Info's Message. Set its String input to

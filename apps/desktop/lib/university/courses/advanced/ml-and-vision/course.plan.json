@@ -20,7 +20,7 @@
 		],
 		"position": 17,
 		"description": "Train and reload a numeric classifier. Core: 36 min; optional OCR and vision: 24 min.",
-		"longDescription": "Prerequisites: importing JSON into native tables and running a Flow. Supplied synthetic training, holdout and live rows support a 36-minute core with numeric scaling, classification and reloaded inference. Optional OCR and vision classes add 12 minutes each, excluding downloads and image preparation. Manually inspect results. Fixture scores make no real-world performance claim.",
+		"longDescription": "Prerequisites: importing JSON into native tables and running a Flow. Supplied synthetic training, holdout and live rows support a 36-minute core with numeric scaling, classification and reloaded inference. Optional OCR and vision classes add 12 minutes each, excluding setup and image preparation. OCR uses the local Desktop engine; the ONNX extension and object detection require compatible exports. Manually inspect results. Fixture scores make no real-world performance claim.",
 		"media": {
 			"icon": "media/app-logo.webp",
 			"banner": "assets/course-banner-v2.webp"
@@ -382,6 +382,39 @@
 									],
 									"correct": [
 										"a"
+									]
+								}
+							},
+							{
+								"id": "challenge-ml-loaded-contract-v1",
+								"kind": "MULTIPLE_CHOICE",
+								"prompt": "Which three items must remain consistent when checking the saved numeric classifier in a fresh run?",
+								"explanation": "The saved classifier expects its fitted transformation and feature order. Refitting on live inputs changes that contract and does not verify the saved release.",
+								"points": 10,
+								"position": 3,
+								"payload": {
+									"options": [
+										{
+											"id": "scaler",
+											"label": "The fitted scaler saved with that classifier release."
+										},
+										{
+											"id": "order",
+											"label": "The declared width, height feature order."
+										},
+										{
+											"id": "model",
+											"label": "The saved classifier, without fitting it again on live rows."
+										},
+										{
+											"id": "refit",
+											"label": "A newly fitted scaler using only the two live rows."
+										}
+									],
+									"correct": [
+										"scaler",
+										"order",
+										"model"
 									]
 								}
 							}

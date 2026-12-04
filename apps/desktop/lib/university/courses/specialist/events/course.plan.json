@@ -33,6 +33,12 @@
 				"mimeType": "application/zip",
 				"filename": "events-practice-files.zip",
 				"replace": true
+			},
+			{
+				"name": "RouteEventMap",
+				"file": "assets/route-event-architecture.webp",
+				"kind": "IMAGE",
+				"replace": true
 			}
 		],
 		"appLinks": [],

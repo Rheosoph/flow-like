@@ -12,4 +12,4 @@ Apply the reviewed artifacts, open the configured page, and use Refresh. **Check
 
 For ordinary App use, FlowPilot prefers configured Events. It does not silently bypass a failed or declined Event by querying raw data. Ask explicitly for schema or table inspection when that is the task.
 
-Continue with **Interfaces and Pages** for bindings and **Data in Flow-Like** for durable records.
+Continue with **Interfaces and Pages** for bindings and **Storage and Tables** for durable records.

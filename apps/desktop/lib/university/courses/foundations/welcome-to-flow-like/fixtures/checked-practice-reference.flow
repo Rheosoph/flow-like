@@ -1,0 +1,3 @@
+eventsSimple firstMessage() {
+    log::info({ message: "Parcel received", toast: true })
+}

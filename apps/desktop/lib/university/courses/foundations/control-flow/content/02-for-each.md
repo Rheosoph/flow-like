@@ -1,4 +1,4 @@
-Create a second Flow, **Inspect labels**. Add a String variable **Labels**, shape **Array**, default `["cedar", "birch", "ash"]`.
+In First Run, create **Inspect labels**. Add a String variable **Labels**, shape **Array**, default `["cedar", "birch", "ash"]`. This Flow processes a batch; it keeps the earlier single-label normalizer available for comparison.
 
 | Connection | Purpose |
 | --- | --- |
@@ -11,6 +11,8 @@ Create a second Flow, **Inspect labels**. Add a String variable **Labels**, shap
 Set the second logger's Message to `DONE`. **For Each** has node ID `control_for_each`; its **Index** (`index`) starts at zero.
 
 Run the default list. Expect `cedar`, `birch`, `ash`, then `DONE`. Change Labels to an empty array and run again: expect only `DONE`.
+
+If DONE appears after every item, move that logger's execution connection to **Done**, rather than **For Each Element**. If the same word repeats, check that the item logger's Message comes from **Value**, rather than a fixed string.
 
 @CollectionCases
 

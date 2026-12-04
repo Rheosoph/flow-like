@@ -23,7 +23,15 @@
 			"icon": "media/app-logo.webp",
 			"banner": "assets/course-banner-v2.webp"
 		},
-		"assets": [],
+		"assets": [
+			{
+				"name": "AppArchitecture",
+				"file": "assets/FlowLikeAppAnatomy.webp",
+				"kind": "IMAGE",
+				"mimeType": "image/webp",
+				"replace": true
+			}
+		],
 		"modules": [
 			{
 				"id": "mod-app-builders-boundary",
@@ -52,11 +60,11 @@
 										},
 										{
 											"id": "answer-1",
-											"label": "One App per node"
+											"label": "One Flow with a single entry and one recovery policy for both jobs"
 										},
 										{
 											"id": "answer-2",
-											"label": "Two Profiles containing the records"
+											"label": "Two Apps with independent copies of the shared records"
 										}
 									],
 									"correct": [
@@ -129,7 +137,7 @@
 									"options": [
 										{
 											"id": "answer-2",
-											"label": "The App has an icon"
+											"label": "A new run exists, even if its output still shows TEST-01"
 										},
 										{
 											"id": "answer-0",
@@ -137,7 +145,7 @@
 										},
 										{
 											"id": "answer-1",
-											"label": "The Studio run is green"
+											"label": "The Studio default produces the expected TEST-01"
 										}
 									],
 									"correct": [
@@ -170,11 +178,11 @@
 										},
 										{
 											"id": "answer-1",
-											"label": "A per-run Flow variable"
+											"label": "A Flow variable whose last value is expected to survive a new run"
 										},
 										{
 											"id": "answer-2",
-											"label": "A node’s canvas position"
+											"label": "A log line that the next workflow treats as its primary database"
 										}
 									],
 									"correct": [
@@ -237,7 +245,7 @@
 									"options": [
 										{
 											"id": "answer-2",
-											"label": "Keeping the Local Event and pinning a version"
+											"label": "Keep the Event Local and publish a numbered Flow version"
 										},
 										{
 											"id": "answer-0",
@@ -245,7 +253,7 @@
 										},
 										{
 											"id": "answer-1",
-											"label": "Only changing the App’s name to Production"
+											"label": "Make the App online while leaving its required files only on the closed laptop"
 										}
 									],
 									"correct": [
@@ -253,6 +261,38 @@
 									]
 								},
 								"position": 1
+							},
+							{
+								"id": "course-movghjic-8jog.check.evidence",
+								"kind": "MULTIPLE_CHOICE",
+								"prompt": "Which two resources must the unattended report have on its execution host? Select both.",
+								"explanation": "The actual host needs data and supported credential configuration. A local test and invocation do not provision them on the backend.",
+								"points": 10,
+								"position": 2,
+								"payload": {
+									"options": [
+										{
+											"id": "evidence-0",
+											"label": "Access to the report’s durable source records"
+										},
+										{
+											"id": "evidence-2",
+											"label": "A laptop’s Secret runtime values copied automatically with invocation"
+										},
+										{
+											"id": "evidence-1",
+											"label": "Its required backend credentials or runtime configuration"
+										},
+										{
+											"id": "evidence-3",
+											"label": "A green local test that provisions remote dependencies"
+										}
+									],
+									"correct": [
+										"evidence-0",
+										"evidence-1"
+									]
+								}
 							}
 						],
 						"finalAssessment": true
