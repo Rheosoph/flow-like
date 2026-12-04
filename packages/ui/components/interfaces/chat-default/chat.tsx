@@ -35,6 +35,11 @@ import {
 	createMessageReference,
 	isVisibleChatMessage,
 } from "./chat-message-interaction";
+import {
+	cullDistantRows,
+	liftCulledRows,
+	liftNearRows,
+} from "./chat-row-culling";
 import { ChatRunStatus, useRunStop } from "./chat-run-controls";
 import {
 	type ChatScrollMark,
@@ -83,6 +88,9 @@ type ChatItem =
  * until it scrolls near.
  */
 const IMMEDIATE_MESSAGE_TAIL = 8;
+
+/** Quiet time after the last scroll before far rows stop rendering. */
+const CULL_AFTER_SCROLL_MS = 250;
 
 /** Rows mounted at once around a restored scroll position, so it lands on real content too. */
 function rowsAroundMark(
@@ -347,7 +355,8 @@ const ChatInner = forwardRef<IChatRef, IChatProps>(
 		// The session whose transcript is laid out and placed; scroll positions are kept under it.
 		const placedSession = useRef<string | undefined>(undefined);
 		const releaseHold = useRef<(() => void) | null>(null);
-		const markFrame = useRef<number | null>(null);
+		const scrollFrame = useRef<number | null>(null);
+		const cullTimer = useRef<number | undefined>(undefined);
 		// Several turns can generate at once (global chat); app chats keep exactly one.
 		const [currentMessages, setCurrentMessages] = useState<IMessage[]>([]);
 		const [localMessages, setLocalMessages] = useState<IMessage[]>(messages);
@@ -431,10 +440,11 @@ const ChatInner = forwardRef<IChatRef, IChatProps>(
 					cancelAnimationFrame(rafIdRef.current);
 					rafIdRef.current = null;
 				}
-				if (markFrame.current !== null) {
-					cancelAnimationFrame(markFrame.current);
-					markFrame.current = null;
+				if (scrollFrame.current !== null) {
+					cancelAnimationFrame(scrollFrame.current);
+					scrollFrame.current = null;
 				}
+				window.clearTimeout(cullTimer.current);
 				releaseHold.current?.();
 				releaseHold.current = null;
 			};
@@ -674,22 +684,31 @@ const ChatInner = forwardRef<IChatRef, IChatProps>(
 			return Math.abs(scrollHeight - scrollTop - clientHeight) < threshold;
 		}, []);
 
-		const rememberPosition = useCallback(() => {
-			if (markFrame.current !== null) return;
-			markFrame.current = requestAnimationFrame(() => {
-				markFrame.current = null;
+		// Once per frame: keep where the reader is and render the rows they move toward. Rows far
+		// from them skip rendering once the scroll settles.
+		const trackScroll = useCallback(() => {
+			window.clearTimeout(cullTimer.current);
+			cullTimer.current = window.setTimeout(() => {
 				const container = scrollContainerRef.current;
+				if (container) cullDistantRows(container);
+			}, CULL_AFTER_SCROLL_MS);
+			if (scrollFrame.current !== null) return;
+			scrollFrame.current = requestAnimationFrame(() => {
+				scrollFrame.current = null;
+				const container = scrollContainerRef.current;
+				if (!container || container.clientHeight === 0) return;
 				const session = placedSession.current;
-				if (!container || !session || container.clientHeight === 0) return;
-				rememberChatScroll(
-					session,
-					isAtBottom() ? null : readChatScrollMark(container),
-				);
+				if (session)
+					rememberChatScroll(
+						session,
+						isAtBottom() ? null : readChatScrollMark(container),
+					);
+				liftNearRows(container);
 			});
 		}, [isAtBottom]);
 
 		const handleScroll = useCallback(() => {
-			rememberPosition();
+			trackScroll();
 			const atBottom = isAtBottom();
 			if (isScrollingProgrammatically.current) {
 				if (!atBottom) {
@@ -699,7 +718,7 @@ const ChatInner = forwardRef<IChatRef, IChatProps>(
 			}
 
 			setShouldAutoScroll(atBottom);
-		}, [isAtBottom, rememberPosition]);
+		}, [isAtBottom, trackScroll]);
 
 		// Auto-scroll when new messages arrive or current message updates, but only if should auto-scroll
 		// biome-ignore lint/correctness/useExhaustiveDependencies: the content deps are the re-run triggers; the body only reads the scroll flags.
@@ -828,18 +847,25 @@ const ChatInner = forwardRef<IChatRef, IChatProps>(
 		// like a typed message, and is unavailable whenever Send is disabled.
 		// The composer growing a line, its tray opening or the keyboard rising shrinks the feed from
 		// below; a reader at the end stays at the end instead of losing the last lines under it.
+		// A new width rewraps every row, so far rows render again and are measured anew.
 		useEffect(() => {
 			const container = scrollContainerRef.current;
 			if (!container || typeof ResizeObserver === "undefined") return;
 			let height = container.clientHeight;
+			let width = container.clientWidth;
 			const observer = new ResizeObserver(() => {
 				const next = container.clientHeight;
 				if (next < height && followEndRef.current) scrollMessagesToEnd();
 				height = next;
+				if (container.clientWidth !== width) {
+					width = container.clientWidth;
+					liftCulledRows(container);
+				}
+				trackScroll();
 			});
 			observer.observe(container);
 			return () => observer.disconnect();
-		}, [scrollMessagesToEnd]);
+		}, [scrollMessagesToEnd, trackScroll]);
 
 		const handleSendMessageRef = useRef(handleSendMessage);
 		handleSendMessageRef.current = handleSendMessage;
