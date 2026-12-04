@@ -1,21 +1,23 @@
 # cargo audit configuration
 # Tracks known vulnerabilities that cannot currently be fixed due to upstream blockers.
 # Each entry is documented with the reason it cannot be resolved and the blocking dependency.
-# These should be re-evaluated when upstream crates release fixes.
+# These should be re-evaluated when upstream crates release fixes. Last re-check: 2026-12-04.
 
 [advisories]
 ignore = [
-    # rsa 0.9.10: Marvin Attack timing side-channel (RUSTSEC-2023-0071)
-    # Blocked by: no patched rsa release as of 2026-05-16.
+    # rsa 0.9.10: Marvin Attack timing side-channel (RUSTSEC-2023-0071). Fixed in rsa 0.10.0.
+    # Blocked by async-opcua 0.19.0 (latest release), which requires rsa ^0.9; its main branch
+    # moved to 0.10 but is unreleased. jsonwebtoken 10, reqsign 3 (opendal 0.59, lance-io) and
+    # flow-like-api / flow-like-audit also still use 0.9.
     "RUSTSEC-2023-0071",
 
     # quick-xml < 0.41 has quadratic duplicate-attribute checks and unbounded
     # NsReader namespace allocation (RUSTSEC-2026-0194, RUSTSEC-2026-0195).
-    # Older copies remain in xcb (0.30), feed-rs, tauri-winrt-notification and
-    # umya-spreadsheet (0.37), rbook and zbus_xml (0.38), markitdown, object_store
-    # and wayland-scanner (0.39), and lance-namespace-impls (0.40). Crafted
-    # spreadsheets and e-books can reach the affected parsers through
-    # umya-spreadsheet, rbook and markitdown. Calamine now uses a fixed release.
+    # The parsers that read user files (umya-spreadsheet, markitdown, rbook, feed-rs,
+    # calamine) and lance-namespace-impls are on 0.42. Two copies remain: zbus_xml 5 (0.38)
+    # via atspi 0.25, whose newest atspi-common still pins zbus-lockstep 0.5, and
+    # object_store 0.13 (0.39) via DataFusion 54, which only reads cloud-provider listing
+    # responses. object_store 0.14 needs DataFusion 56.
     "RUSTSEC-2026-0194",
     "RUSTSEC-2026-0195",
 
@@ -26,8 +28,9 @@ ignore = [
     "RUSTSEC-2026-0258",
 
     # libcrux-kem 0.0.9: panics decoding short hybrid KEM keys or seeds
-    # (RUSTSEC-2026-0330, RUSTSEC-2026-0331). Pinned by openmls_rust_crypto 0.6.0 (latest)
-    # → hpke-rs 0.7 → hpke-rs-libcrux 0.7. Not exposed: device-crypto uses only
+    # (RUSTSEC-2026-0330, RUSTSEC-2026-0331). Pinned by openmls_rust_crypto 0.6.0 (latest
+    # stable; 0.7 is a release candidate) → hpke-rs 0.7 → hpke-rs-libcrux =0.7.0; the fix is
+    # in hpke-rs 0.8. Not exposed: device-crypto uses only
     # MLS_128_DHKEMX25519_CHACHA20POLY1305_SHA256_Ed25519, which never reaches the
     # X-Wing / X25519MLKEM768 hybrid code paths.
     "RUSTSEC-2026-0330",
@@ -35,13 +38,15 @@ ignore = [
 
     # crypto-bigint 0.5.5: timing variability in constant-time operations
     # (RUSTSEC-2026-0387). Fixed only in 0.7; 0.5 is required by elliptic-curve 0.13
-    # (p256/p384/k256/ecdsa) and by aws-sigv4's SigV4a signer. Moving needs the
-    # RustCrypto 0.14 elliptic-curve stack across those crates and the AWS SDK.
+    # (p256/p384/k256/ecdsa), used by openmls, hpke-rs-rust-crypto, webrtc's rtc-dtls,
+    # jsonwebtoken 10 and our own crates, and by the locked aws-sigv4 1.5. Moving needs the
+    # RustCrypto 0.14 elliptic-curve stack across all of them.
     "RUSTSEC-2026-0387",
 
-    # kube-client 0.98/0.99: the `openssl-tls` connector also trusts OpenSSL's default CA store
-    # (RUSTSEC-2026-0600). Fixed only in kube 4.2.1. Not exposed: flow-like-api (kube 0.98
-    # defaults) and flow-like-sinks (kube 0.99, `rustls-tls`) build only the rustls connector, and
-    # hyper-openssl is absent from Cargo.lock.
-    "RUSTSEC-2026-0600",
+    # curve25519-dalek 4.1.3: wrong scalar multiplication in the AVX-512 backend
+    # (RUSTSEC-2026-0620). Fixed only in 5.1; 4.x comes from ed25519-dalek 2 (jsonwebtoken,
+    # nkeys, openmls), x25519-dalek 2 (webrtc, hpke-rs, device-crypto) and snow 0.9.
+    # Not exposed: 4.x selects the AVX-512 backend only when compiled with nightly, and
+    # rust-toolchain.toml pins a beta toolchain.
+    "RUSTSEC-2026-0620",
 ]

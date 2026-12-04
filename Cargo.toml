@@ -343,9 +343,9 @@ thiserror = "2.0.17"
 mimalloc = { version = "0.1.48", default-features = false }
 lettre = { version = "0.11.24", default-features = false, features = ["tokio1-rustls-tls", "builder", "hostname", "pool", "smtp-transport"] }
 reqwest = { version = "0.12.28", default-features = false, features = ["json", "rustls-tls"] }
-markitdown = { git = "https://github.com/Rheosoph/markitdown-rs.git", rev = "0650027dcd574a044953fd4973f74d21d9c921ff", default-features = false, features = ["rustls-tls", "static-liblzma"] }
-kube = { version = "0.98", features = ["runtime", "derive"] }
-k8s-openapi = { version = "0.24", features = ["v1_32"] }
+markitdown = { git = "https://github.com/Rheosoph/markitdown-rs.git", rev = "762a5d45aa4e8189661d0846ba055150b01310d2", default-features = false, features = ["rustls-tls", "static-liblzma"] }
+kube = "5.2"
+k8s-openapi = { version = "0.29", features = ["v1_33"] }
 percent-encoding = "2.3.2"
 toml = "0.9.8"
 toml_edit = "0.23.9"
@@ -388,7 +388,7 @@ rmcp-macros = { git = "https://github.com/Rheosoph/rust-sdk.git", rev = "1380a02
 # Keep ZIP local-header validation when updating the desktop installer.
 tauri-plugin-updater = { path = "packages/vendor/tauri-plugin-updater" }
 utoipa-swagger-ui = { git = "https://github.com/Rheosoph/utoipa.git", rev = "56f14cf34ee23f0e7a376c0757f710c066ddc283" }
-umya-spreadsheet = { git = "https://github.com/Rheosoph/umya-spreadsheet.git", rev = "904f7871ef2d4de7a8ee66355c0a10404f8b0363" }
+umya-spreadsheet = { git = "https://github.com/Rheosoph/umya-spreadsheet.git", rev = "ac0f3b1d11dad022d4d8a9cbc14335fcb6880eb0" }
 calamine = { git = "https://github.com/Rheosoph/calamine.git", rev = "337d005d652f85c509a1844cf1f43441d86ab68d" }
 glib = { git = "https://github.com/Rheosoph/gtk-rs-core.git", rev = "0dc4c80059fa3dd2495a9f1a71815824126719aa" }
 tch = { git = "https://github.com/Rheosoph/tch-rs.git", rev = "7ffe2b0d23de65d803bccc5490c737e1217e9496" }
@@ -447,29 +447,29 @@ swift-rs = { path = "packages/vendor/swift-rs" }
 datafusion-federation = { git = "https://github.com/Rheosoph/datafusion-federation.git", rev = "343534290bf298f24adf11d756eafeab2a70906c" }
 # Pin the complete Lance workspace to the create-only commit fix. Its crates
 # must share a source because their public types cross crate boundaries.
-lance = { git = "https://github.com/Rheosoph/lance.git", rev = "d36d49446dd061cc5c80c357e122fbabfadfef05" }
-lance-arrow = { git = "https://github.com/Rheosoph/lance.git", rev = "d36d49446dd061cc5c80c357e122fbabfadfef05" }
-lance-core = { git = "https://github.com/Rheosoph/lance.git", rev = "d36d49446dd061cc5c80c357e122fbabfadfef05" }
-lance-datafusion = { git = "https://github.com/Rheosoph/lance.git", rev = "d36d49446dd061cc5c80c357e122fbabfadfef05" }
-lance-datagen = { git = "https://github.com/Rheosoph/lance.git", rev = "d36d49446dd061cc5c80c357e122fbabfadfef05" }
-lance-derive = { git = "https://github.com/Rheosoph/lance.git", rev = "d36d49446dd061cc5c80c357e122fbabfadfef05" }
-lance-encoding = { git = "https://github.com/Rheosoph/lance.git", rev = "d36d49446dd061cc5c80c357e122fbabfadfef05" }
-lance-file = { git = "https://github.com/Rheosoph/lance.git", rev = "d36d49446dd061cc5c80c357e122fbabfadfef05" }
-lance-geo = { git = "https://github.com/Rheosoph/lance.git", rev = "d36d49446dd061cc5c80c357e122fbabfadfef05" }
-lance-index = { git = "https://github.com/Rheosoph/lance.git", rev = "d36d49446dd061cc5c80c357e122fbabfadfef05" }
-lance-index-core = { git = "https://github.com/Rheosoph/lance.git", rev = "d36d49446dd061cc5c80c357e122fbabfadfef05" }
-lance-io = { git = "https://github.com/Rheosoph/lance.git", rev = "d36d49446dd061cc5c80c357e122fbabfadfef05" }
-lance-linalg = { git = "https://github.com/Rheosoph/lance.git", rev = "d36d49446dd061cc5c80c357e122fbabfadfef05" }
-lance-namespace = { git = "https://github.com/Rheosoph/lance.git", rev = "d36d49446dd061cc5c80c357e122fbabfadfef05" }
-lance-namespace-impls = { git = "https://github.com/Rheosoph/lance.git", rev = "d36d49446dd061cc5c80c357e122fbabfadfef05" }
-lance-select = { git = "https://github.com/Rheosoph/lance.git", rev = "d36d49446dd061cc5c80c357e122fbabfadfef05" }
-lance-tokenizer = { git = "https://github.com/Rheosoph/lance.git", rev = "d36d49446dd061cc5c80c357e122fbabfadfef05" }
-lance-table = { git = "https://github.com/Rheosoph/lance.git", rev = "d36d49446dd061cc5c80c357e122fbabfadfef05" }
-lance-testing = { git = "https://github.com/Rheosoph/lance.git", rev = "d36d49446dd061cc5c80c357e122fbabfadfef05" }
-lance-arrow-scalar = { git = "https://github.com/Rheosoph/lance.git", rev = "d36d49446dd061cc5c80c357e122fbabfadfef05" }
-lance-arrow-stats = { git = "https://github.com/Rheosoph/lance.git", rev = "d36d49446dd061cc5c80c357e122fbabfadfef05" }
-lance-bitpacking = { git = "https://github.com/Rheosoph/lance.git", rev = "d36d49446dd061cc5c80c357e122fbabfadfef05" }
-fsst = { git = "https://github.com/Rheosoph/lance.git", rev = "d36d49446dd061cc5c80c357e122fbabfadfef05" }
+lance = { git = "https://github.com/Rheosoph/lance.git", rev = "94611e6726bd9a39b91d773c54a3f29d04c63ae2" }
+lance-arrow = { git = "https://github.com/Rheosoph/lance.git", rev = "94611e6726bd9a39b91d773c54a3f29d04c63ae2" }
+lance-core = { git = "https://github.com/Rheosoph/lance.git", rev = "94611e6726bd9a39b91d773c54a3f29d04c63ae2" }
+lance-datafusion = { git = "https://github.com/Rheosoph/lance.git", rev = "94611e6726bd9a39b91d773c54a3f29d04c63ae2" }
+lance-datagen = { git = "https://github.com/Rheosoph/lance.git", rev = "94611e6726bd9a39b91d773c54a3f29d04c63ae2" }
+lance-derive = { git = "https://github.com/Rheosoph/lance.git", rev = "94611e6726bd9a39b91d773c54a3f29d04c63ae2" }
+lance-encoding = { git = "https://github.com/Rheosoph/lance.git", rev = "94611e6726bd9a39b91d773c54a3f29d04c63ae2" }
+lance-file = { git = "https://github.com/Rheosoph/lance.git", rev = "94611e6726bd9a39b91d773c54a3f29d04c63ae2" }
+lance-geo = { git = "https://github.com/Rheosoph/lance.git", rev = "94611e6726bd9a39b91d773c54a3f29d04c63ae2" }
+lance-index = { git = "https://github.com/Rheosoph/lance.git", rev = "94611e6726bd9a39b91d773c54a3f29d04c63ae2" }
+lance-index-core = { git = "https://github.com/Rheosoph/lance.git", rev = "94611e6726bd9a39b91d773c54a3f29d04c63ae2" }
+lance-io = { git = "https://github.com/Rheosoph/lance.git", rev = "94611e6726bd9a39b91d773c54a3f29d04c63ae2" }
+lance-linalg = { git = "https://github.com/Rheosoph/lance.git", rev = "94611e6726bd9a39b91d773c54a3f29d04c63ae2" }
+lance-namespace = { git = "https://github.com/Rheosoph/lance.git", rev = "94611e6726bd9a39b91d773c54a3f29d04c63ae2" }
+lance-namespace-impls = { git = "https://github.com/Rheosoph/lance.git", rev = "94611e6726bd9a39b91d773c54a3f29d04c63ae2" }
+lance-select = { git = "https://github.com/Rheosoph/lance.git", rev = "94611e6726bd9a39b91d773c54a3f29d04c63ae2" }
+lance-tokenizer = { git = "https://github.com/Rheosoph/lance.git", rev = "94611e6726bd9a39b91d773c54a3f29d04c63ae2" }
+lance-table = { git = "https://github.com/Rheosoph/lance.git", rev = "94611e6726bd9a39b91d773c54a3f29d04c63ae2" }
+lance-testing = { git = "https://github.com/Rheosoph/lance.git", rev = "94611e6726bd9a39b91d773c54a3f29d04c63ae2" }
+lance-arrow-scalar = { git = "https://github.com/Rheosoph/lance.git", rev = "94611e6726bd9a39b91d773c54a3f29d04c63ae2" }
+lance-arrow-stats = { git = "https://github.com/Rheosoph/lance.git", rev = "94611e6726bd9a39b91d773c54a3f29d04c63ae2" }
+lance-bitpacking = { git = "https://github.com/Rheosoph/lance.git", rev = "94611e6726bd9a39b91d773c54a3f29d04c63ae2" }
+fsst = { git = "https://github.com/Rheosoph/lance.git", rev = "94611e6726bd9a39b91d773c54a3f29d04c63ae2" }
 # Fix Windows CRT mismatch (upstream hardcodes static CRT /MT,
 # conflicting with ort_sys which uses dynamic CRT /MD -> LNK2038).
 esaxx-rs = { git = "https://github.com/Rheosoph/esaxx-rs.git", branch = "main" }
