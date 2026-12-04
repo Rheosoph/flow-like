@@ -194,7 +194,7 @@ dependencies {
     implementation("com.google.android.gms:play-services-location:21.3.0")
     implementation("com.google.mlkit:text-recognition:16.0.1")
     if (enableBotLocalAi) {
-        implementation("com.google.guava:guava:33.4.8-android")
+        implementation("com.google.guava:guava:33.8.0-android")
         implementation("com.google.mlkit:genai-summarization:1.0.0-beta1")
         implementation("com.google.mlkit:entity-extraction:16.0.0-beta6")
     }
@@ -209,7 +209,7 @@ dependencies {
     implementation("androidx.activity:activity-ktx:1.10.1")
     implementation("com.google.android.material:material:1.12.0")
     testImplementation("junit:junit:4.13.2")
-    testImplementation("org.json:json:20240303")
+    testImplementation("org.json:json:20260814")
     androidTestImplementation("androidx.test.ext:junit:1.1.4")
     androidTestImplementation("androidx.test:runner:1.5.2")
     androidTestImplementation("androidx.test:core:1.5.0")
