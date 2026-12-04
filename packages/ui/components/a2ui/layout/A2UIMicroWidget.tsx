@@ -74,7 +74,10 @@ import {
 	resolveAppResource,
 } from "../micro-widget-resource";
 import { MicroWidgetNoticeSlot } from "../micro-widget-runtime-banner";
-import { microWidgetFrameSandbox } from "../micro-widget-sandbox-policy";
+import {
+	microWidgetFrameAllow,
+	microWidgetFrameSandbox,
+} from "../micro-widget-sandbox-policy";
 import { createMicroWidgetStorage } from "../micro-widget-storage";
 import {
 	type MicroWidgetUpload,
@@ -1082,6 +1085,7 @@ function MicroWidgetFrame({
 					src={src}
 					title={t("widgetWidgetid", "Widget {{widgetId}}", { widgetId })}
 					sandbox={microWidgetFrameSandbox(framePolicy)}
+					allow={microWidgetFrameAllow(framePolicy)}
 					referrerPolicy="no-referrer"
 					onLoad={handleFrameLoad}
 					onError={onIframeError}

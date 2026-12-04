@@ -19,6 +19,10 @@ impl From<DbAppType> for AppType {
             DbAppType::DataPipeline => Self::DataPipeline,
             DbAppType::Analytics => Self::Analytics,
             DbAppType::Form => Self::Form,
+            DbAppType::Automation => Self::Automation,
+            DbAppType::ApiService => Self::ApiService,
+            DbAppType::KnowledgeBase => Self::KnowledgeBase,
+            DbAppType::Learning => Self::Learning,
         }
     }
 }
@@ -32,6 +36,10 @@ impl From<AppType> for DbAppType {
             AppType::DataPipeline => Self::DataPipeline,
             AppType::Analytics => Self::Analytics,
             AppType::Form => Self::Form,
+            AppType::Automation => Self::Automation,
+            AppType::ApiService => Self::ApiService,
+            AppType::KnowledgeBase => Self::KnowledgeBase,
+            AppType::Learning => Self::Learning,
         }
     }
 }
@@ -60,6 +68,17 @@ impl From<DbCategory> for AppCategory {
             DbCategory::Business => Self::Business,
             DbCategory::Communication => Self::Communication,
             DbCategory::Anime => Self::Anime,
+            DbCategory::DocumentsKnowledge => Self::DocumentsKnowledge,
+            DbCategory::DataAnalytics => Self::DataAnalytics,
+            DbCategory::DeveloperTools => Self::DeveloperTools,
+            DbCategory::Operations => Self::Operations,
+            DbCategory::SalesMarketing => Self::SalesMarketing,
+            DbCategory::CustomerSupport => Self::CustomerSupport,
+            DbCategory::HrPeople => Self::HrPeople,
+            DbCategory::SecurityCompliance => Self::SecurityCompliance,
+            DbCategory::IndustrialIot => Self::IndustrialIot,
+            DbCategory::ScienceEngineering => Self::ScienceEngineering,
+            DbCategory::LearningUniversity => Self::LearningUniversity,
         }
     }
 }
@@ -88,6 +107,17 @@ impl From<AppCategory> for DbCategory {
             AppCategory::Business => Self::Business,
             AppCategory::Communication => Self::Communication,
             AppCategory::Anime => Self::Anime,
+            AppCategory::DocumentsKnowledge => Self::DocumentsKnowledge,
+            AppCategory::DataAnalytics => Self::DataAnalytics,
+            AppCategory::DeveloperTools => Self::DeveloperTools,
+            AppCategory::Operations => Self::Operations,
+            AppCategory::SalesMarketing => Self::SalesMarketing,
+            AppCategory::CustomerSupport => Self::CustomerSupport,
+            AppCategory::HrPeople => Self::HrPeople,
+            AppCategory::SecurityCompliance => Self::SecurityCompliance,
+            AppCategory::IndustrialIot => Self::IndustrialIot,
+            AppCategory::ScienceEngineering => Self::ScienceEngineering,
+            AppCategory::LearningUniversity => Self::LearningUniversity,
         }
     }
 }
@@ -219,6 +249,42 @@ impl From<App> for app::Model {
             refuse_bots: None,
             // Changed only through `PUT /apps/{app_id}/settings/showcase`.
             showcase: None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod taxonomy_tests {
+    use super::{AppCategory, AppType, DbAppType, DbCategory};
+    use sea_orm::{ActiveEnum, Iterable};
+
+    #[test]
+    fn every_database_category_round_trips_through_the_domain() {
+        for stored in DbCategory::iter() {
+            let domain = AppCategory::from(stored.clone());
+            let json = serde_json::to_value(&domain).unwrap();
+            let decoded: AppCategory = serde_json::from_value(json).unwrap();
+            let restored = DbCategory::from(decoded);
+            assert_eq!(restored.to_value(), stored.to_value());
+            assert_eq!(
+                DbCategory::try_from_value(&restored.to_value()).unwrap(),
+                stored
+            );
+        }
+    }
+
+    #[test]
+    fn every_database_app_type_round_trips_through_the_domain() {
+        for stored in DbAppType::iter() {
+            let domain = AppType::from(stored.clone());
+            let json = serde_json::to_value(&domain).unwrap();
+            let decoded: AppType = serde_json::from_value(json).unwrap();
+            let restored = DbAppType::from(decoded);
+            assert_eq!(restored.to_value(), stored.to_value());
+            assert_eq!(
+                DbAppType::try_from_value(&restored.to_value()).unwrap(),
+                stored
+            );
         }
     }
 }

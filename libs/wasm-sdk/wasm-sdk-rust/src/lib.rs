@@ -58,11 +58,11 @@ pub mod _bindings {
 }
 
 #[cfg(target_arch = "wasm32")]
-pub use _bindings::Guest;
-#[cfg(target_arch = "wasm32")]
 pub use _bindings::export;
 #[cfg(target_arch = "wasm32")]
 pub use _bindings::flow_like;
+#[cfg(target_arch = "wasm32")]
+pub use _bindings::Guest;
 
 // On native targets (including when compiled as a dependency of test binaries),
 // provide stubs in place of WIT bindings.
@@ -107,9 +107,9 @@ mod types;
 
 pub use context::*;
 pub use interop::{
-    AudioData, Bit, CachedEmbeddingModel, ChatContent, ChatMessage, ContentPart, DocumentData,
-    DataFusionSession, FlowPath, FtsSearchQuery, HybridSearchQuery, ImageData, NodeDBConnection, NodeImage,
-    ReasoningData, ToolCallData, ToolResultData, VectorSearchQuery, VideoData,
+    AudioData, Bit, CachedEmbeddingModel, ChatContent, ChatMessage, ContentPart, DataFusionSession,
+    DocumentData, FlowPath, FtsSearchQuery, HybridSearchQuery, ImageData, NodeDBConnection,
+    NodeImage, ReasoningData, ToolCallData, ToolResultData, VectorSearchQuery, VideoData,
 };
 pub use mock::*;
 pub use schemars;
@@ -216,10 +216,11 @@ macro_rules! wasm_main {
             }
 
             fn get_nodes() -> String {
-                let nodes: Vec<$crate::NodeDefinition> = $crate::inventory::iter::<$crate::WasmNodeEntry>
-                    .into_iter()
-                    .map(|e| (e.get_node)())
-                    .collect();
+                let nodes: Vec<$crate::NodeDefinition> =
+                    $crate::inventory::iter::<$crate::WasmNodeEntry>
+                        .into_iter()
+                        .map(|e| (e.get_node)())
+                        .collect();
                 $crate::serde_json::to_string(&nodes).unwrap_or_default()
             }
 
@@ -280,8 +281,8 @@ pub mod meta {
 
 pub mod storage_ns {
     pub use crate::host::{
-        cache_dir, storage_dir, storage_list, storage_read, storage_write,
-        storage_write_chunk, storage_write_finish, storage_write_start, upload_dir, user_dir,
+        cache_dir, storage_dir, storage_list, storage_read, storage_write, storage_write_chunk,
+        storage_write_finish, storage_write_start, upload_dir, user_dir,
     };
 }
 

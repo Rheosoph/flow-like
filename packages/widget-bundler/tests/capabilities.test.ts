@@ -135,4 +135,47 @@ describe("widget capabilities", () => {
 		expect(csp).toContain("connect-src data: blob:;");
 		expect(csp).not.toContain("api.example.com");
 	});
+	test("threads is accepted, serialized after storage and leaves the pack CSP alone", () => {
+		const path = join(tmpDir("widget-caps-threads"), "widget.config.ts");
+		writeFileSync(
+			path,
+			HELLO_WIDGET_CONFIG.replace(
+				'id: "hello-widget",',
+				'id: "hello-widget", capabilities: {threads:true,storage:true,workers:true,wasm:true},',
+			),
+		);
+		const json = contractToJson(extractContract(path).contract);
+		expect(Object.keys(JSON.parse(json).capabilities)).toEqual([
+			"workers",
+			"wasm",
+			"storage",
+			"threads",
+		]);
+		expect(json).toContain('"threads": true');
+		// isolation is a response header of the host; a <meta> CSP cannot carry it
+		expect(buildCsp(null, { workers: true, threads: true })).toBe(
+			buildCsp(null, { workers: true }),
+		);
+	});
+	test("threads needs workers", () => {
+		const path = join(tmpDir("widget-caps-threads-bad"), "widget.config.ts");
+		writeFileSync(
+			path,
+			HELLO_WIDGET_CONFIG.replace(
+				'id: "hello-widget",',
+				'id: "hello-widget", capabilities: {threads:true,wasm:true},',
+			),
+		);
+		expect(() => extractContract(path)).toThrow(
+			"declares threads and must also declare workers",
+		);
+		writeFileSync(
+			path,
+			HELLO_WIDGET_CONFIG.replace(
+				'id: "hello-widget",',
+				'id: "hello-widget", capabilities: {threads:false},',
+			),
+		);
+		expect(() => extractContract(path)).not.toThrow();
+	});
 });

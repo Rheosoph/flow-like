@@ -315,6 +315,14 @@ export const WIDGET_CAPABILITY_COPY: Readonly<
 				"The widget may run Web Workers from its bundle. Workers load only bundle files and blob: data, and reach only the sites approved for this widget.",
 			),
 	},
+	threads: {
+		label: (t) => t("widgetCapabilityThreads", "Parallel threads"),
+		description: (t) =>
+			t(
+				"widgetCapabilityThreadsDescription",
+				"The widget may run on several processor cores with shared memory and precise timers. Its frame runs isolated in its own browser process, and images and fonts it loads from other sites are fetched without cookies. Only Chromium-based browsers support this; elsewhere the widget runs on one thread.",
+			),
+	},
 	wasm: {
 		label: (t) => t("widgetCapabilityWasm", "WebAssembly"),
 		description: (t) =>

@@ -138,6 +138,7 @@ export interface LessonWorkspaceProps {
 	readonly lessonComplete: boolean;
 	readonly completePending: boolean;
 	readonly canComplete: boolean;
+	readonly completionHint?: string;
 	readonly onMarkComplete: () => void;
 	readonly showSplitView: boolean;
 	readonly mode: LessonMode;
@@ -172,6 +173,7 @@ export function LessonWorkspace({
 	lessonComplete,
 	completePending,
 	canComplete,
+	completionHint,
 	onMarkComplete,
 	showSplitView,
 	mode,
@@ -266,6 +268,11 @@ export function LessonWorkspace({
 					</Button>
 				</div>
 			</header>
+			{completionHint && !lessonComplete && (
+				<output className="border-b bg-muted/30 px-4 py-2 text-sm text-muted-foreground">
+					{completionHint}
+				</output>
+			)}
 
 			{showSplitView ? (
 				<ResizablePanelGroup

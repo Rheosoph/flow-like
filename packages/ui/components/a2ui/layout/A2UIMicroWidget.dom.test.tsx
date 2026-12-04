@@ -1289,6 +1289,21 @@ describe("micro widget consent and grants", () => {
 		expect(findButton("Allow this time")).toBeNull();
 	});
 
+	test("a granted threads capability delegates cross-origin isolation to the frame", async () => {
+		stubRegistry(() => ({ policy: { workers: true, threads: true } }));
+		await renderWidget(component(), { router: {} });
+		await click("Allow this time");
+		expect(frame()?.getAttribute("allow")).toBe("cross-origin-isolated");
+		expect(frame()?.getAttribute("sandbox")).toBe("allow-scripts allow-forms");
+	});
+
+	test("a widget without threads gets no allow attribute", async () => {
+		stubRegistry(() => ({ policy: { downloads: true } }));
+		await renderWidget(component(), { router: {} });
+		await click("Allow this time");
+		expect(frame()?.hasAttribute("allow")).toBe(false);
+	});
+
 	test("Don't allow runs the widget without its permissions and offers Allow in place", async () => {
 		const calls = stubRegistry(() => ({
 			policy: {

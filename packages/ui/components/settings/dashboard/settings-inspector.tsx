@@ -25,16 +25,13 @@ import {
 	type IAppType,
 	RolePermissions,
 } from "../../../lib";
-import { useAppCategoryLabel } from "../../../lib/app-category";
-import {
-	APP_TYPE_META,
-	APP_TYPE_ORDER,
-	appTypeMeta,
-} from "../../../lib/app-type";
+import { appTypeMeta } from "../../../lib/app-type";
 import { plainTextFromRichContent } from "../../../lib/plate-text";
 import { cn } from "../../../lib/utils";
 import { useBackend } from "../../../state/backend-state";
 import { EuroAmountInput } from "../../payments/euro-amount-input";
+import { AppCategorySelect } from "../../ui/app-category-select";
+import { AppTypeSelect } from "../../ui/app-type-select";
 import { Badge } from "../../ui/badge";
 import { Button } from "../../ui/button";
 import {
@@ -196,7 +193,6 @@ export function SettingsInspector({
 	slots?: InspectorSlots;
 }>) {
 	const { t } = useTranslation("settings");
-	const categoryLabel = useAppCategoryLabel();
 	const backend = useBackend();
 	const { developerMode } = useDeveloperMode();
 	const [newTag, setNewTag] = useState("");
@@ -376,43 +372,17 @@ export function SettingsInspector({
 										)
 									)}
 									<div className="space-y-2">
-										<Label>{t("appType", "App type")}</Label>
-										<Select
-											value={draftApp.app_type ?? "unset"}
+										<Label htmlFor="project-app-type">
+											{t("appType", "App type")}
+										</Label>
+										<AppTypeSelect
+											id="project-app-type"
+											value={draftApp.app_type}
 											disabled={!canEditApp}
-											onValueChange={(value) =>
-												setDraftApp({
-													...draftApp,
-													app_type:
-														value === "unset" ? null : (value as IAppType),
-												})
+											onValueChange={(app_type) =>
+												setDraftApp({ ...draftApp, app_type })
 											}
-										>
-											<SelectTrigger>
-												<SelectValue
-													placeholder={t("chooseAType", "Choose a type")}
-												/>
-											</SelectTrigger>
-											<SelectContent>
-												<SelectItem value="unset">
-													<span className="text-muted-foreground">
-														{t("unclassified", "Unclassified")}
-													</span>
-												</SelectItem>
-												{APP_TYPE_ORDER.map((type) => {
-													const meta = APP_TYPE_META[type];
-													const Icon = meta.icon;
-													return (
-														<SelectItem key={type} value={type}>
-															<span className="flex items-center gap-2">
-																<Icon className="h-3.5 w-3.5" />
-																{meta.label}
-															</span>
-														</SelectItem>
-													);
-												})}
-											</SelectContent>
-										</Select>
+										/>
 										<p className="text-xs text-muted-foreground">
 											{t(
 												"descriptionShownAsTheShapeOfThisAppsIconInYourLibraryInProjectConfigAndInTheStore",
@@ -601,60 +571,36 @@ export function SettingsInspector({
 									)}
 									<div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
 										<div className="space-y-2">
-											<Label>{t("primaryCategory", "Primary category")}</Label>
-											<Select
+											<Label htmlFor="project-primary-category">
+												{t("primaryCategory", "Primary category")}
+											</Label>
+											<AppCategorySelect
+												id="project-primary-category"
+												label={t("primaryCategory", "Primary category")}
 												value={draftApp.primary_category ?? IAppCategory.Other}
 												disabled={!canEditApp}
 												onValueChange={(value) =>
-													setDraftApp({
-														...draftApp,
-														primary_category: value as IAppCategory,
-													})
+													setDraftApp({ ...draftApp, primary_category: value })
 												}
-											>
-												<SelectTrigger>
-													<SelectValue
-														placeholder={t("selectCategory", "Select category")}
-													/>
-												</SelectTrigger>
-												<SelectContent>
-													{Object.values(IAppCategory).map((category) => (
-														<SelectItem key={category} value={category}>
-															{categoryLabel(category)}
-														</SelectItem>
-													))}
-												</SelectContent>
-											</Select>
+											/>
 										</div>
 										<div className="space-y-2">
-											<Label>
+											<Label htmlFor="project-secondary-category">
 												{t("secondaryCategory", "Secondary category")}
 											</Label>
-											<Select
-												value={draftApp.secondary_category ?? "none"}
+											<AppCategorySelect
+												id="project-secondary-category"
+												label={t("secondaryCategory", "Secondary category")}
+												value={draftApp.secondary_category}
 												disabled={!canEditApp}
+												allowNone
 												onValueChange={(value) =>
 													setDraftApp({
 														...draftApp,
-														secondary_category:
-															value === "none" ? null : (value as IAppCategory),
+														secondary_category: value,
 													})
 												}
-											>
-												<SelectTrigger>
-													<SelectValue placeholder={t("none", "None")} />
-												</SelectTrigger>
-												<SelectContent>
-													<SelectItem value="none">
-														{t("none", "None")}
-													</SelectItem>
-													{Object.values(IAppCategory).map((category) => (
-														<SelectItem key={category} value={category}>
-															{categoryLabel(category)}
-														</SelectItem>
-													))}
-												</SelectContent>
-											</Select>
+											/>
 										</div>
 									</div>
 

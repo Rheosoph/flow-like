@@ -1,5 +1,6 @@
 import type { BotAppearance } from "../../components/bots/types";
 import type { DataClassification } from "../../lib/data-classification";
+import type { IAppType } from "../../lib/schema/app/app";
 import type { BotLocation, BotSystemKey } from "./bot-state";
 import type { IBotRoomLimits } from "./inbox-state";
 
@@ -67,13 +68,7 @@ export interface ITeamApp {
 }
 
 /** `IAppType` values; null while the owner has not picked one. */
-export type OrgAppType =
-	| "Agent"
-	| "CustomInterface"
-	| "DataFocus"
-	| "DataPipeline"
-	| "Analytics"
-	| "Form";
+export type OrgAppType = `${IAppType}`;
 
 /** What an app did lately; only readers who can open the app get it. */
 export interface IOrgAppStats {

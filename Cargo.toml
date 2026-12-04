@@ -21,6 +21,7 @@ members = [
     "packages/bot-memory",
     "packages/bot-tools",
     "packages/bot-tools-host",
+    "packages/wasix",
     "packages/bot-machine",
     "packages/bot-host",
     "apps/desktop/src-tauri",

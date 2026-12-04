@@ -10,6 +10,7 @@ import {
 	PinIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
+import { appTypeMeta } from "../../../lib/app-type";
 import { formatRelativeTime } from "../../../lib/date";
 import type { IAppType } from "../../../lib/schema/app/app";
 import { initials, seedGradient } from "../../../lib/seed-gradient";
@@ -172,11 +173,19 @@ export function useAppTypeWord() {
 			case "Form":
 				return t("teams.org.apps.word.form", "Form");
 			case "DataFocus":
-				return t("teams.org.apps.word.data", "Data");
+				return t("teams.org.apps.word.dataApp", "Data App");
 			case "Analytics":
 				return t("teams.org.apps.word.analytics", "Analytics");
 			case "DataPipeline":
+				return t("teams.org.apps.word.pipeline", "Data pipeline");
+			case "Automation":
 				return t("teams.org.apps.word.automation", "Automation");
+			case "ApiService":
+				return t("teams.org.apps.word.apiService", "API & Service");
+			case "KnowledgeBase":
+				return t("teams.org.apps.word.knowledgeBase", "Knowledge Base");
+			case "Learning":
+				return t("teams.org.apps.word.learning", "Learning & Courses");
 			default:
 				return t("teams.org.apps.word.app", "App");
 		}
@@ -521,6 +530,54 @@ function AnalyticsBody({ stats }: Readonly<{ stats: IOrgAppStats }>) {
 	);
 }
 
+function ContentBody({
+	app,
+	stats,
+}: Readonly<{ app: IOrgApp; stats: IOrgAppStats }>) {
+	const { t } = useTranslation("bots");
+	const Icon = appTypeMeta(app.app_type as IAppType).icon;
+	return (
+		<>
+			<span className="flex items-center gap-2">
+				<Icon className="size-6 shrink-0 text-primary" aria-hidden />
+				<Strong>
+					{t("teams.org.apps.runsWeek", "{{count}} runs this week", {
+						count: activityOf(stats).week,
+					})}
+				</Strong>
+			</span>
+			<Line>
+				{app.app_type === "Learning"
+					? t("teams.org.apps.pages", "{{count}} pages", { count: stats.pages })
+					: t("teams.org.apps.updatedAgo", "Updated {{when}}", {
+							when: formatRelativeTime(app.updated_at, "short", ""),
+						})}
+			</Line>
+		</>
+	);
+}
+
+function ServiceBody({ stats }: Readonly<{ stats: IOrgAppStats }>) {
+	const { t } = useTranslation("bots");
+	return (
+		<>
+			<RunStrip stats={stats} />
+			<Strong>
+				{t("teams.org.apps.runsWeek", "{{count}} runs this week", {
+					count: activityOf(stats).week,
+				})}
+			</Strong>
+			{stats.last_run_at && (
+				<Line>
+					{t("teams.org.apps.ranAgo", "Ran {{when}}", {
+						when: formatRelativeTime(stats.last_run_at, "short", ""),
+					})}
+				</Line>
+			)}
+		</>
+	);
+}
+
 function LockedBody({ app }: Readonly<{ app: IOrgApp }>) {
 	const { t } = useTranslation("bots");
 	return (
@@ -556,7 +613,10 @@ function CardBody({ app }: Readonly<{ app: IOrgApp }>) {
 	}
 	switch (app.app_type) {
 		case "DataPipeline":
+		case "Automation":
 			return <PipelineBody stats={stats} />;
+		case "ApiService":
+			return <ServiceBody stats={stats} />;
 		case "Agent":
 			return <AgentBody stats={stats} />;
 		case "CustomInterface":
@@ -567,6 +627,9 @@ function CardBody({ app }: Readonly<{ app: IOrgApp }>) {
 			return <DataBody app={app} stats={stats} />;
 		case "Analytics":
 			return <AnalyticsBody stats={stats} />;
+		case "KnowledgeBase":
+		case "Learning":
+			return <ContentBody app={app} stats={stats} />;
 		default:
 			return app.description ? (
 				<span className="line-clamp-3 text-[10px] leading-3.25 text-muted-foreground">

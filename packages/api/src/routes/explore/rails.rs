@@ -251,8 +251,9 @@ mod tests {
         ]);
         assert_eq!(counts.get("Finance"), Some(&5));
         assert_eq!(counts.get("Education"), Some(&1));
+        assert_eq!(counts.get("LearningUniversity"), Some(&1));
         assert_eq!(counts.get("Music"), Some(&1));
         assert_eq!(counts.get("News"), Some(&1));
-        assert_eq!(counts.len(), 6);
+        assert_eq!(counts.len(), 7);
     }
 }

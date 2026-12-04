@@ -4,7 +4,7 @@ use serde_json::Value;
 /// Tools the API runs itself: they touch Lance tables and read objects, nothing heavy. The
 /// calendar tools keep the bot's own event rows here; their calls to connected calendars run as
 /// calendar jobs on the executor (`super::calendar_jobs`).
-const IN_PROCESS: [&str; 45] = [
+const IN_PROCESS: [&str; 44] = [
     "bot_configuration",
     "bot_models",
     "bot_update_configuration",
@@ -27,7 +27,6 @@ const IN_PROCESS: [&str; 45] = [
     "list_tasks",
     "cancel_task",
     "update_task",
-    "find_place",
     "watch_place",
     "list_places",
     "cancel_place",
@@ -53,7 +52,7 @@ const IN_PROCESS: [&str; 45] = [
 ];
 
 /// Tools that write files, parse documents, run code or call a provider whose answer is untrusted: the executor only.
-const EXECUTOR_ONLY: [&str; 19] = [
+const EXECUTOR_ONLY: [&str; 20] = [
     "skill_load",
     "skill_propose",
     "skill_call",
@@ -73,6 +72,7 @@ const EXECUTOR_ONLY: [&str; 19] = [
     "connector_call",
     "connector_request",
     "web_request",
+    "find_place",
 ];
 
 /// File types the API cannot turn into text; reading or indexing one needs the converters.
@@ -229,6 +229,9 @@ mod tests {
             "connector_call",
             "connector_request",
             "image_generate",
+            "web_request",
+            "find_place",
+            "code_run",
         ];
         for tool in untrusted {
             assert!(

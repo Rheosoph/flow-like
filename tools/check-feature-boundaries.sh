@@ -687,6 +687,10 @@ configure_boundary() {
                 wasmtime-wasi
                 wasmtime-wasi-http
                 cranelift-codegen
+                flow-like-wasix
+                wasmer
+                wasmer-wasix
+                wasmer-vm
             )
             REQUIRED=(flow-like-wasm-schema)
             ;;
@@ -942,10 +946,12 @@ configure_boundary() {
             REQUIRED_FEATURES=(code-sandbox bot-tools bot-tools-heavy)
             ;;
         api-bot-tools)
-            # API products dispatch executable skills and code to an executor.
+            # API products dispatch executable skills and code to an executor. A sandbox
+            # breakout must land in the executor, never in the process holding every
+            # tenant's credentials.
             DEPENDENCY_ONLY=1
             CHECK_ARGS=(--package aws-api --package azure-api --package gcp-api --package k8s-api --package local-api --package docker-compose-api)
-            FORBIDDEN=(flow-like-executor flow-like-wasm)
+            FORBIDDEN=(flow-like-executor flow-like-wasm flow-like-catalog-code-interpreter wasmtime cranelift-codegen flow-like-wasix wasmer wasmer-wasix wasmer-vm)
             REQUIRED=(flow-like-bot-tools flow-like-wasm-schema)
             FEATURE_PACKAGE="flow-like-bot-tools"
             FORBIDDEN_FEATURES=(code)

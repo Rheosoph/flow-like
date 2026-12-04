@@ -195,6 +195,17 @@ Rules for widgets that use it:
   and the bundle with `workers`.
 - **Share memory by posting it.** Create the `WebAssembly.Memory` with
   `shared: true` and post it to the workers.
+- **Never wait on the page's own thread.** Browsers forbid blocking there:
+  `Atomics.wait`, and WebAssembly's `memory.atomic.wait` that Rust's `Mutex`,
+  `Condvar`, channels and thread joins use when they have to wait, throw
+  "Atomics.wait cannot be called in this context" on the page's thread, which
+  ends the WebAssembly instance. Run work that waits on workers in a worker of
+  its own and have the page poll for the result, or make waits on the page's
+  thread spin. A lock the page's thread takes while a worker holds it is such a
+  wait too.
+- **Give each worker the stack its threads need.** A WebAssembly stack has no
+  guard page: a thread that overflows it writes over the heap without an error.
+  wasm-bindgen sets a worker's stack with `thread_stack_size` in `initSync`.
 
 For Rust, build with nightly and these flags. Current nightly does not add the
 shared-memory linker flags by itself:

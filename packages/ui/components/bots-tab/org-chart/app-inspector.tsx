@@ -141,6 +141,7 @@ function useLiveFacts() {
 			value: ago(app.updated_at),
 		};
 		switch (app.app_type) {
+			case "Automation":
 			case "DataPipeline": {
 				const total = sumRecent(stats.runs, stats.runs.length);
 				const failed = sumRecent(stats.failed, stats.failed.length);
@@ -201,6 +202,7 @@ function useLiveFacts() {
 				];
 			case "CustomInterface":
 			case "Analytics":
+			case "Learning":
 				return [
 					{
 						icon: CalendarClockIcon,
@@ -218,6 +220,18 @@ function useLiveFacts() {
 						}),
 					},
 					updated,
+				];
+			case "ApiService":
+				return [
+					...startsFact,
+					lastRun,
+					{
+						icon: PlayIcon,
+						label: t("teams.org.apps.fact.week", "This week"),
+						value: t("teams.org.apps.runsWeek", "{{count}} runs this week", {
+							count: activity.week,
+						}),
+					},
 				];
 			default:
 				return [
@@ -240,6 +254,8 @@ function useSectionTitle() {
 	return (app: IOrgApp) => {
 		switch (app.app_type) {
 			case "DataPipeline":
+			case "Automation":
+			case "ApiService":
 				return t("teams.org.apps.section.runs", "Runs, last 14 days");
 			case "Agent":
 				return t(
@@ -250,6 +266,8 @@ function useSectionTitle() {
 				return t("teams.org.apps.section.entries", "Entries, last 14 days");
 			case "DataFocus":
 				return t("teams.org.apps.section.data", "Data");
+			case "KnowledgeBase":
+				return t("teams.org.apps.section.knowledge", "Knowledge");
 			default:
 				return t("teams.org.apps.section.activity", "Activity, last 14 days");
 		}
@@ -263,7 +281,9 @@ function LiveSection({
 	const { t } = useTranslation("bots");
 	const facts = useLiveFacts()(app, stats);
 	const title = useSectionTitle()(app);
-	const bars = app.app_type === "DataPipeline" || app.app_type === "Form";
+	const bars = ["DataPipeline", "Automation", "ApiService", "Form"].includes(
+		app.app_type ?? "",
+	);
 	return (
 		<section
 			aria-label={title}

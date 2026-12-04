@@ -1,0 +1,25 @@
+[package]
+name = "flow-like-wasix"
+version = "0.1.0"
+edition = "2024"
+description = "WASIX sandbox on Wasmer for bot code, shell commands and WASIX nodes"
+license = "MIT"
+publish = false
+
+[dependencies]
+anyhow = "1"
+async-trait = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+wasmer = { version = "=7.6.0", default-features = false, features = ["sys", "cranelift"] }
+wasmer-types = { version = "=7.6.0", default-features = false }
+wasmer-wasix = { version = "=0.706.0", default-features = false, features = ["sys-minimal"] }
+wasmer-package = { version = "=0.706.0", default-features = false }
+wasmer-config = "=0.706.0"
+semver = "1"
+virtual-fs = { version = "=0.706.0", default-features = false }
+webc = "12.0.1"
+
+[dev-dependencies]
+virtual-fs = { version = "=0.706.0", default-features = false, features = ["host-fs"] }
+wasmtime = { workspace = true }
+wat = "1"
