@@ -138,8 +138,9 @@ keep transport values finite and serializable.
 
 ## Capabilities and contract versions
 
-The `capabilities` object opts into `workers`, `wasm`, `media`, `microphone`,
-`downloads`, `links`, `uploads`, and `storage`. `storage` lets the widget keep
+The `capabilities` object opts into `workers`, `wasm`, `threads`, `media`,
+`microphone`, `downloads`, `links`, `uploads`, and `storage`. Every capability is
+off unless the contract declares it and the viewer grants it. `storage` lets the widget keep
 data with `bridge.storage`: the host stores it on the viewer's device for each
 app, package and user, and the viewer can delete it in Settings › Storage
 ([Host storage](https://github.com/Rheosoph/flow-like/tree/dev/packages/widget-sdk#host-storage)).
@@ -150,6 +151,91 @@ tab (`<a href="https://…" target="_blank" rel="noopener noreferrer">` or
 granted. These declarations affect the host sandbox and
 user consent. They do not grant network destinations. Declare those in `csp`
 purpose groups as described in [Network access](/dev/package-widgets/network/).
+
+### Threads and shared memory
+
+`threads` gives the widget's frame cross-origin isolation, so it can use
+`SharedArrayBuffer`, `Atomics.wait` in workers, and shared-memory WebAssembly
+threads, for example Rust built with atomics and `wasm-bindgen-rayon`. It needs
+`workers` (the bundler and the registry reject `threads` without it) and, for
+WebAssembly threads, `wasm`:
+
+```typescript title="widget.config.ts"
+capabilities: { workers: true, wasm: true, threads: true },
+```
+
+The viewer sees it as **Parallel threads** in the permission dialog. It is off by
+default, granted per widget, and stripped from previews.
+
+When the viewer grants it, the host serves that widget's document with
+`Document-Isolation-Policy: isolate-and-credentialless` and puts
+`allow="cross-origin-isolated"` on its frames. Only the widget document is
+isolated. The app page keeps its headers and nothing changes for widgets
+without the capability. `credentialless` means images, fonts and other
+cross-origin `no-cors` requests load without cookies instead of needing a
+`Cross-Origin-Resource-Policy` header from every site, so approved `csp` sources
+keep working. Requests that need cookies from another site do not work in an
+isolated frame.
+In `flow-like-widgets dev` the dev server sends the same header for that widget,
+so local development matches production.
+
+Rules for widgets that use it:
+
+- **Chromium-based hosts only.** `Document-Isolation-Policy` works in Chrome,
+  Edge and the Windows desktop app (WebView2). Safari, WebKit webviews
+  (macOS and Linux desktop, iOS) and Firefox ignore the header, and the frame
+  stays non-isolated. Check `self.crossOriginIsolated` before you start a thread
+  pool and fall back to one thread; the widget must work single-threaded.
+- **Start workers as classic workers from `blob:` URLs.** Chrome refuses
+  *module* workers started from `blob:` URLs inside the widget's opaque-origin
+  frame ("Refused to cross-origin redirects of the top-level worker script"),
+  with or without isolation. Create a `Blob` that holds a small classic script,
+  start it with `new Worker(URL.createObjectURL(blob))` (no `{ type: "module" }`),
+  and `import()` your bundled modules from inside it. `worker-src` allows `blob:`
+  and the bundle with `workers`.
+- **Share memory by posting it.** Create the `WebAssembly.Memory` with
+  `shared: true` and post it to the workers.
+
+For Rust, build with nightly and these flags. Current nightly does not add the
+shared-memory linker flags by itself:
+
+```toml title=".cargo/config.toml"
+[build]
+target = "wasm32-unknown-unknown"
+
+[unstable]
+build-std = ["std", "panic_abort"]
+
+[target.wasm32-unknown-unknown]
+rustflags = [
+  "-C", "target-feature=+atomics,+bulk-memory,+mutable-globals",
+  "-C", "link-arg=--shared-memory",
+  "-C", "link-arg=--import-memory",
+  "-C", "link-arg=--max-memory=1073741824",
+  "-C", "link-arg=--export=__wasm_init_tls",
+  "-C", "link-arg=--export=__tls_size",
+  "-C", "link-arg=--export=__tls_align",
+  "-C", "link-arg=--export=__tls_base",
+]
+```
+
+That is `-Z build-std=std,panic_abort`, `-C target-feature=+atomics,+bulk-memory,+mutable-globals`,
+and the linker flags `--shared-memory --import-memory --max-memory=<bytes>
+--export=__wasm_init_tls --export=__tls_size --export=__tls_align
+--export=__tls_base`. Set `--max-memory` to the most the widget may need: a shared
+memory cannot grow past it.
+
+```typescript
+if (self.crossOriginIsolated && typeof SharedArrayBuffer === "function") {
+  // start the thread pool: classic workers from blob: URLs, shared memory
+} else {
+  // single-threaded path
+}
+```
+
+The sandbox still has no `allow-same-origin`, so the frame keeps an opaque origin.
+See [Security](/reference/security/#package-widget-threads) for what isolation
+changes.
 
 Contracts without `csp` use version 1. Contracts with `csp` use version 2;
 older hosts reject them. The bundler writes the version and generated schemas,

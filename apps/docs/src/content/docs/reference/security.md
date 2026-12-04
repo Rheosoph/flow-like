@@ -530,6 +530,36 @@ External WASM packages add another supply-chain boundary. Review the package
 source and requested permissions, use the narrowest trust duration available,
 and review updates before relying on an existing package identity.
 
+### Package widget threads
+
+Package widgets run in sandboxed frames with an opaque origin. A widget that
+declares the `threads` capability and is granted it gets a cross-origin
+isolated frame, so it can use `SharedArrayBuffer` and WebAssembly threads. The
+host serves that widget's document with
+`Document-Isolation-Policy: isolate-and-credentialless` and delegates
+`cross-origin-isolated` to its frames. Consequences:
+
+- **Precise timers stay inside the widget's process.** Isolation exposes
+  high-resolution timers and shared memory, which side-channel attacks need.
+  They exist only inside the widget's own isolated process. The app page is not
+  isolated and its headers do not change; Flow-Like never sends COOP or COEP
+  for its pages because of a widget.
+- **Off by default and per widget.** A widget needs to declare `threads`, and the
+  viewer grants it through the same consent dialog as other capabilities. The
+  grant is bound to the widget's policy digest, so adding `threads` later asks
+  again. Previews and widgets without the capability are unchanged.
+- **No cookies on cross-origin `no-cors` requests.** `credentialless` loads
+  images, fonts and similar cross-origin subresources without cookies or other
+  credentials, so no credentialed cross-origin data enters the isolated
+  process. Network destinations stay limited to the sources the viewer
+  approved.
+- **Browser support.** Only Chromium-based hosts (Chrome, Edge, Windows
+  WebView2) honor the header. Other engines ignore it and the widget runs on one
+  thread; the sandbox and CSP are the same everywhere.
+
+See [Package widget contract](/dev/package-widgets/contract/#threads-and-shared-memory)
+for the author side.
+
 ## Reporting vulnerabilities
 
 Do not open a public GitHub issue for a suspected vulnerability. Follow the
