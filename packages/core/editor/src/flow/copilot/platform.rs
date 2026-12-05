@@ -16,6 +16,7 @@ use std::{
 };
 
 use async_trait::async_trait;
+use flow_like_model_provider::cost_meter::CostMeter;
 use flow_like_model_provider::history::HistoryThinking;
 use flow_like_model_provider::llm::CompletionClientDyn;
 use flow_like_model_provider::llm::lenient_settings::{lenient_agent, thinking_params};
@@ -1957,25 +1958,32 @@ impl PlatformCopilot {
                         break;
                     };
                     let request = request.tools(tools_for_round);
-                    let stream = match context::cancellable(&bridge, request.stream()).await? {
-                        Err(error) => match model_retries.delay_after(&error) {
-                            Some(delay) => {
-                                model_retry::wait(
-                                    &bridge,
-                                    on_token.as_ref(),
-                                    format!("model_retry_{iteration}_{}", model_retries.attempt()),
-                                    &model_retries,
-                                    delay,
-                                    "Stream error",
-                                    &error,
-                                )
-                                .await?;
-                                continue;
-                            }
-                            None => Err(error),
-                        },
-                        stream => stream,
-                    };
+                    let round_cost = CostMeter::default();
+                    let stream =
+                        match context::cancellable(&bridge, round_cost.measure(request.stream()))
+                            .await?
+                        {
+                            Err(error) => match model_retries.delay_after(&error) {
+                                Some(delay) => {
+                                    model_retry::wait(
+                                        &bridge,
+                                        on_token.as_ref(),
+                                        format!(
+                                            "model_retry_{iteration}_{}",
+                                            model_retries.attempt()
+                                        ),
+                                        &model_retries,
+                                        delay,
+                                        "Stream error",
+                                        &error,
+                                    )
+                                    .await?;
+                                    continue;
+                                }
+                                None => Err(error),
+                            },
+                            stream => stream,
+                        };
                     let Some(mut stream) = context::model_result(
                         stream,
                         recover_model_failure,
@@ -2003,7 +2011,7 @@ impl PlatformCopilot {
                         let item = tokio::select! {
                             biased;
                             _ = &mut cancellation => return Err(flow_like_types::anyhow!("Run cancelled")),
-                            item = stream.next() => item,
+                            item = round_cost.measure(stream.next()) => item,
                         };
                         let Some(item) = item else {
                             break;
@@ -2169,7 +2177,8 @@ impl PlatformCopilot {
                                 // Providers attach token usage to the final response of each turn; fold it
                                 // into the session total (one call entry per model round-trip).
                                 if let Some(usage) = res.token_usage() {
-                                    let usage = Usage::from_rig(usage);
+                                    let mut usage = Usage::from_rig(usage);
+                                    usage.cost = round_cost.take();
                                     if let Some(context) = &mut session_stats.context {
                                         context.measured_tokens = (usage.prompt_tokens > 0)
                                             .then_some(usage.prompt_tokens);
@@ -3599,12 +3608,16 @@ async fn run_sealed_research_agent(
                     flow_like_types::anyhow!("Sealed research completion error: {error}")
                 })?
                 .tools(tools_for_round);
-            let mut stream = request.stream().await.map_err(|error| {
-                flow_like_types::anyhow!("Sealed research stream error: {error}")
-            })?;
+            let round_cost = CostMeter::default();
+            let mut stream = round_cost
+                .measure(request.stream())
+                .await
+                .map_err(|error| {
+                    flow_like_types::anyhow!("Sealed research stream error: {error}")
+                })?;
             let mut contents = Vec::new();
             let mut text = String::new();
-            while let Some(item) = stream.next().await {
+            while let Some(item) = round_cost.measure(stream.next()).await {
                 match item.map_err(|error| {
                     flow_like_types::anyhow!("Sealed research stream error: {error}")
                 })? {
@@ -3617,7 +3630,9 @@ async fn run_sealed_research_agent(
                     }
                     StreamedAssistantContent::Final(response) => {
                         if let Some(usage) = response.token_usage() {
-                            research_stats.accumulate(&Usage::from_rig(usage), Some(model_name));
+                            let mut usage = Usage::from_rig(usage);
+                            usage.cost = round_cost.take();
+                            research_stats.accumulate(&usage, Some(model_name));
                         }
                     }
                     _ => {}

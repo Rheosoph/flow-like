@@ -418,6 +418,82 @@ mod tests {
         assert_eq!(response.content().as_deref(), Some("Done."));
     }
 
+    fn priced(mut frame: Value, cost: f64) -> Value {
+        frame["usage"]["cost"] = json!(cost);
+        frame
+    }
+
+    #[tokio::test]
+    async fn streamed_and_completed_invocations_carry_the_stated_price() {
+        let (endpoint, server) = serve_once(sse_response(&[
+            stream_chunk(
+                json!({"role": "assistant", "content": "Done."}),
+                json!("stop"),
+            ),
+            priced(stream_usage(42), 0.0123),
+        ]))
+        .await;
+        let (callback, chunks) = recording_callback();
+        let streamed = model(&endpoint)
+            .await
+            .invoke(&budgeted_history(), Some(callback))
+            .await
+            .unwrap();
+        server.await.unwrap();
+        assert_eq!(streamed.usage.cost, Some(0.0123));
+        let finish = chunks.lock().unwrap().last().cloned().unwrap();
+        assert_eq!(finish.usage.and_then(|usage| usage.cost), Some(0.0123));
+
+        let mut completion = chat_completion(MODEL, "stop", 1);
+        completion["usage"]["cost"] = json!(0.5);
+        let (endpoint, server) = serve_once(json_response(completion)).await;
+        let mut history = budgeted_history();
+        history.stream = Some(false);
+        let completed = model(&endpoint).await.invoke(&history, None).await.unwrap();
+        server.await.unwrap();
+        assert_eq!(completed.usage.cost, Some(0.5));
+    }
+
+    #[tokio::test]
+    async fn an_agent_stream_reports_its_price_to_the_meter_it_was_opened_under() {
+        use crate::cost_meter::CostMeter;
+        use futures::StreamExt;
+        use rig::streaming::StreamedAssistantContent;
+
+        let (endpoint, server) = serve_once(sse_response(&[
+            stream_chunk(
+                json!({"role": "assistant", "content": "Done."}),
+                json!("stop"),
+            ),
+            priced(stream_usage(42), 0.0042),
+        ]))
+        .await;
+        let agent = model(&endpoint)
+            .await
+            .provider()
+            .await
+            .unwrap()
+            .into_client()
+            .agent(MODEL)
+            .build();
+        let meter = CostMeter::default();
+        let request = agent
+            .completion("Plan.", Vec::<rig::completion::Message>::new())
+            .await
+            .unwrap();
+
+        let mut stream = meter.measure(request.stream()).await.unwrap();
+        let mut stated = None;
+        while let Some(item) = meter.measure(stream.next()).await {
+            if let StreamedAssistantContent::Final(_) = item.unwrap() {
+                stated = meter.take();
+            }
+        }
+
+        server.await.unwrap();
+        assert_eq!(stated, Some(0.0042));
+    }
+
     #[tokio::test]
     async fn agent_requests_forward_the_budget_without_forcing_a_stream() {
         let (endpoint, server) = serve_once(json_response(chat_completion(MODEL, "stop", 1))).await;

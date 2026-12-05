@@ -43,7 +43,7 @@ num_cpus = { version = "1.16", optional = true }
 
 # Graph query engine
 # The graph fork preserves our graph behavior while sharing DataFusion 54.
-lance-graph = { git = "https://github.com/Rheosoph/lance-graph.git", rev = "e260cf67a15e9da0e76edb7896b0022db9e5005e", default-features = false, optional = true }
+lance-graph = { git = "https://github.com/Rheosoph/lance-graph.git", rev = "c80e587401ac6444d1019a78d2870b79ab7b88ae", default-features = false, optional = true }
 serde_json = { version = "1", optional = true }
 tokio = { version = "1", features = ["time", "sync"], optional = true }
 petgraph = { version = "0.8", optional = true }

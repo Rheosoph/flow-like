@@ -21,6 +21,7 @@ use std::{future::Future, pin::Pin, sync::Arc};
 use lenient_settings::{lenient_thinking, split_thinking_params};
 
 use super::{
+    cost_meter::CostMeter,
     history::History,
     response::{Response, Usage as ResponseUsage},
     response_chunk::ResponseChunk,
@@ -1175,8 +1176,9 @@ async fn invoke_without_stream<'a>(
         builder
     };
 
-    let completion = builder
-        .send()
+    let meter = CostMeter::default();
+    let completion = meter
+        .measure(builder.send())
         .await
         .map_err(|e| anyhow!("Rig completion error: {e}"))?;
 
@@ -1188,6 +1190,7 @@ async fn invoke_without_stream<'a>(
     let mut response = Response::from_rig_message(message)?;
     response.model = Some(model_name.to_string());
     response.usage = ResponseUsage::from_rig(completion.usage);
+    response.usage.cost = meter.take();
     if let Some(finish_reason) = completion.raw_response.finish_reason
         && let Some(choice) = response.choices.first_mut()
     {
@@ -1248,7 +1251,8 @@ async fn invoke_with_stream<'a>(
         builder
     };
 
-    let mut stream = builder.stream().await.map_err(|e| {
+    let meter = CostMeter::default();
+    let mut stream = meter.measure(builder.stream()).await.map_err(|e| {
         // Extract more detailed error information
         let error_msg = format!("{:?}", e);
         anyhow!("Rig streaming error: {} | Details: {}", e, error_msg)
@@ -1261,7 +1265,7 @@ async fn invoke_with_stream<'a>(
     let mut finish_reason: Option<String> = None;
     let mut streamed_reasoning = String::new();
 
-    while let Some(item) = stream.next().await {
+    while let Some(item) = meter.measure(stream.next()).await {
         let content = item.map_err(|e| {
             let error_msg = format!("{:?}", e);
             anyhow!("Rig streaming error: {} | Details: {}", e, error_msg)
@@ -1340,13 +1344,18 @@ async fn invoke_with_stream<'a>(
         }
     }
 
-    let finish_chunk =
+    let cost = meter.take();
+    let mut finish_chunk =
         ResponseChunk::finish(model_name, final_usage.as_ref(), finish_reason.as_deref());
+    if let Some(usage) = &mut finish_chunk.usage {
+        usage.cost = cost;
+    }
     response.push_chunk(finish_chunk.clone());
     callback(finish_chunk).await?;
 
     if let Some(usage) = final_usage {
         response.usage = ResponseUsage::from_rig(usage);
+        response.usage.cost = cost;
     }
 
     Ok(response)
