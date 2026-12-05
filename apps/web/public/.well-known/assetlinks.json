@@ -1,12 +1,16 @@
 [
-	{
-		"relation": ["delegate_permission/common.handle_all_urls"],
-		"target": {
-			"namespace": "android_app",
-			"package_name": "com.flow_like.app",
-			"sha256_cert_fingerprints": [
-				"7D:A1:4C:A2:F0:BD:8D:2E:38:26:BF:FC:C2:DB:4D:B0:8A:EE:80:F0:A3:7C:F8:5F:F9:03:7C:07:D5:F2:2C:25"
-			]
-		}
-	}
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls",
+      "delegate_permission/common.get_login_creds"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.flow_like.app",
+      "sha256_cert_fingerprints": [
+        "7D:A1:4C:A2:F0:BD:8D:2E:38:26:BF:FC:C2:DB:4D:B0:8A:EE:80:F0:A3:7C:F8:5F:F9:03:7C:07:D5:F2:2C:25",
+        "0E:53:9E:AF:A1:2F:0C:23:87:75:3C:6B:19:3F:F7:C4:60:53:59:CC:C8:26:FB:53:60:AC:5A:CC:7F:0D:2C:7A"
+      ]
+    }
+  }
 ]
