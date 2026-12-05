@@ -212,7 +212,7 @@ function Chart({
 	return (
 		<div
 			ref={viewportRef}
-			className="relative min-h-0 flex-1 cursor-grab touch-none overflow-clip bg-[radial-gradient(var(--border)_1px,transparent_1px)] bg-size-[18px_18px] select-none data-[panning=true]:cursor-grabbing data-[panning=true]:[&_*]:cursor-grabbing [&_section]:cursor-default"
+			className="relative min-h-0 flex-1 cursor-grab touch-none overflow-clip bg-muted/50 bg-[radial-gradient(color-mix(in_oklab,var(--border)_60%,transparent)_1px,transparent_1px)] bg-size-[24px_24px] select-none dark:bg-background data-[panning=true]:cursor-grabbing data-[panning=true]:**:cursor-grabbing [&_section]:cursor-default"
 			onClick={(event) => {
 				if (!(event.target as Element).closest("section, button")) select(null);
 			}}

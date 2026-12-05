@@ -54,11 +54,11 @@ export const BOT_LOCATIONS = ["server", "desktop", "device"] as const;
 export type BotLocation = (typeof BOT_LOCATIONS)[number];
 export type BotExecutionMode = "native" | "docker";
 
-/** Need a screen, a shell or a key only the host holds, so a bot on the server can't hold them. */
+/** Need a screen or a key only the host holds, so a bot on the server can't hold them. The
+ * command line is not among them: on the server it runs in a WASIX sandbox. */
 export const LOCAL_ONLY_BOT_CAPABILITIES: readonly BotCapability[] = [
 	"computer_use",
 	"browser_use",
-	"command_line",
 	"encryption",
 ];
 

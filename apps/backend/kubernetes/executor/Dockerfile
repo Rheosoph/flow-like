@@ -104,6 +104,13 @@ WORKDIR /app
 COPY --from=builder /tmp/k8s-executor /app/executor
 COPY --from=builder /tmp/execution-slot /app/execution-slot
 
+# The code sandbox, ready: Python, bash and coreutils, the Python library layer and every module
+# compiled for this architecture (about 1 GB), so single-use pods neither download nor compile
+# them. The packages and wheels come from the pinned URLs and are sha256-checked.
+ENV FLOW_LIKE_WASIX_PREBUILT_DIR=/opt/flow-like/wasix
+RUN /app/executor prepare-sandbox "${FLOW_LIKE_WASIX_PREBUILT_DIR}" \
+    && chmod -R a+rX "${FLOW_LIKE_WASIX_PREBUILT_DIR}"
+
 RUN chown -R executor:executor /app
 
 USER executor

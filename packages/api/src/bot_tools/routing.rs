@@ -52,7 +52,7 @@ const IN_PROCESS: [&str; 44] = [
 ];
 
 /// Tools that write files, parse documents, run code or call a provider whose answer is untrusted: the executor only.
-const EXECUTOR_ONLY: [&str; 20] = [
+const EXECUTOR_ONLY: [&str; 21] = [
     "skill_load",
     "skill_propose",
     "skill_call",
@@ -73,6 +73,7 @@ const EXECUTOR_ONLY: [&str; 20] = [
     "connector_request",
     "web_request",
     "find_place",
+    "shell_run",
 ];
 
 /// File types the API cannot turn into text; reading or indexing one needs the converters.
@@ -156,6 +157,21 @@ pub(crate) fn host_tools(has_executor: bool, code_languages: &[String]) -> HostT
 /// and JavaScript, so an unset variable offers both; an empty one turns `code_run` off.
 const DEFAULT_CODE_LANGUAGES: &str = "python,javascript";
 
+/// Every executor bundle builds the WASIX shell, so `shell_run` is offered unless
+/// `EXECUTOR_TOOL_SHELL` is `false`, `0` or `off` (e.g. while executors still run an older build).
+pub(crate) fn shell_from_env() -> bool {
+    shell_enabled(std::env::var("EXECUTOR_TOOL_SHELL").ok().as_deref())
+}
+
+fn shell_enabled(value: Option<&str>) -> bool {
+    !matches!(
+        value
+            .map(|value| value.trim().to_ascii_lowercase())
+            .as_deref(),
+        Some("false" | "0" | "off" | "no")
+    )
+}
+
 pub(crate) fn code_languages_from_env() -> Vec<String> {
     parse_languages(Some(
         std::env::var("EXECUTOR_TOOL_CODE_LANGUAGES")
@@ -232,6 +248,7 @@ mod tests {
             "web_request",
             "find_place",
             "code_run",
+            "shell_run",
         ];
         for tool in untrusted {
             assert!(
@@ -340,6 +357,26 @@ mod tests {
         let with_code = host_tools(true, &["python".to_string()]);
         assert!(with_code.runs("code_run"));
         assert_eq!(with_code.code_languages(), ["python".to_string()]);
+    }
+
+    #[test]
+    fn the_shell_is_offered_unless_switched_off() {
+        assert!(shell_enabled(None));
+        assert!(shell_enabled(Some("true")));
+        for off in ["false", "0", " OFF ", "no"] {
+            assert!(!shell_enabled(Some(off)), "{off}");
+        }
+        assert!(
+            host_tools(true, &[])
+                .with_shell(shell_enabled(Some("off")))
+                .names()
+                .all(|name| name != "shell_run")
+        );
+        assert!(
+            host_tools(true, &[])
+                .names()
+                .any(|name| name == "shell_run")
+        );
     }
 
     #[test]

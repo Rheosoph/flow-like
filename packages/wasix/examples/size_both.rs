@@ -2,18 +2,16 @@
 //! adds to a host that already embeds Wasmtime.
 
 use std::path::PathBuf;
+use std::time::Duration;
 
-use flow_like_wasix::{CommandRun, PinnedPackage, Toolbox, engine, run_command};
+use flow_like_wasix::{PinnedPackage, Sandbox, SandboxConfig, SandboxRun};
+
+const USAGE: &str = "usage: size_both <module.wasm> <bash.webc>";
 
 fn main() {
     let mut args = std::env::args().skip(1);
-    let module = args
-        .next()
-        .expect("usage: size_both <module.wasm> <bash.webc>");
-    let bash = PathBuf::from(
-        args.next()
-            .expect("usage: size_both <module.wasm> <bash.webc>"),
-    );
+    let module = args.next().expect(USAGE);
+    let bash = PathBuf::from(args.next().expect(USAGE));
 
     let wasmtime_engine = wasmtime::Engine::default();
     let compiled = wasmtime::Module::from_file(&wasmtime_engine, &module).unwrap();
@@ -25,28 +23,31 @@ fn main() {
     println!("{:?}", start.call(&mut store, ()));
 
     let tokio = tokio::runtime::Runtime::new().unwrap();
-    let toolbox = tokio
-        .block_on(Toolbox::load(
-            engine(),
-            tokio.handle().clone(),
-            &[PinnedPackage {
-                name: "wasmer/bash".into(),
-                version: "1.0.25".into(),
-                path: bash,
-            }],
-        ))
-        .unwrap();
-    let _entered = tokio.enter();
-    let output = run_command(
-        &toolbox,
-        CommandRun {
-            command: "bash",
+    let output = tokio.block_on(async {
+        let pinned = [PinnedPackage {
+            name: "wasmer/bash".into(),
+            version: "1.0.25".into(),
+            path: bash,
+        }];
+        let config = SandboxConfig {
+            memory_bytes: 256 * 1024 * 1024,
+            cache_dir: None,
+            prebuilt_cache_dir: None,
+        };
+        let sandbox = Sandbox::load(&pinned, config).await.unwrap();
+        let run = SandboxRun {
+            command: "bash".into(),
             args: vec!["-c".into(), "echo ok".into()],
             env: Vec::new(),
+            cwd: None,
             stdin: Vec::new(),
             mounts: Vec::new(),
-        },
-    )
-    .unwrap();
+            egress: None,
+            wall_time: Duration::from_secs(10),
+            output_bytes: 1024,
+            fs_budget: flow_like_wasix::FsBudget::shared(1 << 20),
+        };
+        sandbox.run(run, &|| false).await
+    });
     println!("{}", String::from_utf8_lossy(&output.stdout));
 }

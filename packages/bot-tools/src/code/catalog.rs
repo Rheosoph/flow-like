@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use flow_like_catalog_code_interpreter::sandbox::{
-    Language, NetworkPolicy, SandboxFile, SandboxRequest, SandboxRuntime, SandboxStatus,
-    shared_runtime,
+    Language, NetworkPolicy, SandboxFile, SandboxRequest, SandboxResponse, SandboxRuntime,
+    SandboxStatus, shared_runtime,
 };
 use flow_like_types::Bytes;
 
@@ -25,8 +25,11 @@ impl CatalogSandbox {
     }
 }
 
-pub fn default_backend() -> Option<Arc<dyn SandboxBackend>> {
-    Some(Arc::new(CatalogSandbox::shared()))
+pub(super) fn unknown_language(language: &str) -> RunResponse {
+    failed(
+        RunStatus::Unavailable,
+        format!("Unknown language '{language}'"),
+    )
 }
 
 fn failed(status: RunStatus, message: String) -> RunResponse {
@@ -60,48 +63,55 @@ impl SandboxBackend for CatalogSandbox {
     }
 
     async fn run(&self, request: RunRequest) -> RunResponse {
-        let Some(language) = Language::parse(&request.language) else {
-            return failed(
-                RunStatus::Unavailable,
-                format!("Unknown language '{}'", request.language),
-            );
-        };
-        let mut sandbox = SandboxRequest::new(language, request.code);
-        sandbox.files = request
+        let language = request.language.clone();
+        match sandbox_request(request) {
+            Some(sandbox) => run_response(self.runtime.run(sandbox).await),
+            None => unknown_language(&language),
+        }
+    }
+}
+
+/// `None` for a language the sandbox doesn't know.
+pub(super) fn sandbox_request(request: RunRequest) -> Option<SandboxRequest> {
+    let language = Language::parse(&request.language)?;
+    let mut sandbox = SandboxRequest::new(language, request.code);
+    sandbox.files = request
+        .files
+        .into_iter()
+        .map(|(path, bytes)| SandboxFile::new(path, bytes.to_vec()))
+        .collect();
+    sandbox.limits.wall_time = request.wall_time;
+    sandbox.limits.memory_bytes = request.memory_bytes;
+    sandbox.limits.max_input_bytes = request.max_input_bytes;
+    sandbox.packages = request.packages;
+    if !request.network_hosts.is_empty() {
+        sandbox.network = NetworkPolicy::AllowHosts(request.network_hosts);
+    }
+    Some(sandbox)
+}
+
+pub(super) fn run_response(response: SandboxResponse) -> RunResponse {
+    RunResponse {
+        status: match response.status {
+            SandboxStatus::Ok => RunStatus::Ok,
+            SandboxStatus::Error => RunStatus::Error,
+            SandboxStatus::Timeout => RunStatus::Timeout,
+            SandboxStatus::OutOfMemory => RunStatus::OutOfMemory,
+            SandboxStatus::FuelExhausted => RunStatus::FuelExhausted,
+            SandboxStatus::Unavailable => RunStatus::Unavailable,
+        },
+        outputs: response.outputs,
+        stdout: response.stdout,
+        stderr: response.stderr,
+        error: response.error,
+        truncated: response.truncated.stdout
+            || response.truncated.stderr
+            || response.truncated.files,
+        duration_ms: response.duration_ms,
+        files: response
             .files
             .into_iter()
-            .map(|(path, bytes)| SandboxFile::new(path, bytes.to_vec()))
-            .collect();
-        sandbox.limits.wall_time = request.wall_time;
-        sandbox.limits.memory_bytes = request.memory_bytes;
-        sandbox.limits.max_input_bytes = request.max_input_bytes;
-        sandbox.packages = request.packages;
-        if !request.network_hosts.is_empty() {
-            sandbox.network = NetworkPolicy::AllowHosts(request.network_hosts);
-        }
-        let response = self.runtime.run(sandbox).await;
-        RunResponse {
-            status: match response.status {
-                SandboxStatus::Ok => RunStatus::Ok,
-                SandboxStatus::Error => RunStatus::Error,
-                SandboxStatus::Timeout => RunStatus::Timeout,
-                SandboxStatus::OutOfMemory => RunStatus::OutOfMemory,
-                SandboxStatus::FuelExhausted => RunStatus::FuelExhausted,
-                SandboxStatus::Unavailable => RunStatus::Unavailable,
-            },
-            outputs: response.outputs,
-            stdout: response.stdout,
-            stderr: response.stderr,
-            error: response.error,
-            truncated: response.truncated.stdout
-                || response.truncated.stderr
-                || response.truncated.files,
-            duration_ms: response.duration_ms,
-            files: response
-                .files
-                .into_iter()
-                .map(|file| (file.path, Bytes::from(file.bytes)))
-                .collect(),
-        }
+            .map(|file| (file.path, Bytes::from(file.bytes)))
+            .collect(),
     }
 }

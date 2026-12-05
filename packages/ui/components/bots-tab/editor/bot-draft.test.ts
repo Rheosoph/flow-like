@@ -88,8 +88,20 @@ describe("drafts", () => {
 		expect(draft.presetId).toBe("coder");
 		expect(draft.name).toBe("Coder");
 		expect(draft.instructions).toBe("Be kind");
-		expect(draft.capabilities).toEqual(["code_execution", "memory"]);
+		expect(draft.capabilities).toEqual([
+			"code_execution",
+			"memory",
+			"command_line",
+		]);
 		expect(draft.appearance).not.toBe(preset.appearance);
+
+		const tester = findBotPreset("web_tester");
+		if (!tester) throw new Error("web_tester preset missing");
+		const onServer = botDraftFromPreset(
+			{ ...tester, location: "server" },
+			texts,
+		);
+		expect(onServer.capabilities).not.toContain("browser_use");
 	});
 
 	test("Memory switched off stays off", () => {
@@ -100,7 +112,7 @@ describe("drafts", () => {
 		).toEqual([]);
 	});
 
-	test("moving to the server switches off local-only capabilities", () => {
+	test("moving to the server switches off local-only capabilities and keeps the sandboxed shell", () => {
 		const draft = {
 			...createEmptyBotDraft(),
 			location: "desktop" as const,
@@ -110,8 +122,8 @@ describe("drafts", () => {
 			{ ...draft, capabilities: [...draft.capabilities] },
 			"server",
 		);
-		expect(moved.removed).toEqual(["browser_use", "command_line"]);
-		expect(moved.draft.capabilities).toEqual(["internet"]);
+		expect(moved.removed).toEqual(["browser_use"]);
+		expect(moved.draft.capabilities).toEqual(["internet", "command_line"]);
 		expect(moved.draft.location).toBe("server");
 	});
 

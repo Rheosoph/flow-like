@@ -954,7 +954,7 @@ configure_boundary() {
             FORBIDDEN=(flow-like-executor flow-like-wasm flow-like-catalog-code-interpreter wasmtime cranelift-codegen flow-like-wasix wasmer wasmer-wasix wasmer-vm)
             REQUIRED=(flow-like-bot-tools flow-like-wasm-schema)
             FEATURE_PACKAGE="flow-like-bot-tools"
-            FORBIDDEN_FEATURES=(code)
+            FORBIDDEN_FEATURES=(code wasix)
             ;;
         backend-executor-k8s|backend-executor-aws|backend-executor-azure|backend-executor-gcp)
             # Real executor products must use runtime directly. Checking only

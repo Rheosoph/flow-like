@@ -5,6 +5,7 @@
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 use axum::{http::StatusCode, routing::get};
+use flow_like_executor::code_sandbox::{prepare_sandbox, prepare_sandbox_dir};
 use flow_like_executor::{ExecutorConfig, ExecutorState, executor_router};
 use std::{sync::Arc, time::Duration};
 use tokio::sync::{Semaphore, watch};
@@ -17,6 +18,9 @@ mod once;
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let arguments: Vec<String> = std::env::args().collect();
+    if let Some(dir) = prepare_sandbox_dir(arguments.get(1..).unwrap_or_default()) {
+        return Ok(prepare_sandbox(dir).await?);
+    }
     if arguments.get(1).map(String::as_str) == Some("--once") {
         tracing_subscriber::fmt()
             .with_writer(std::io::stderr)

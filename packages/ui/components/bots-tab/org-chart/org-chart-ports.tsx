@@ -195,8 +195,8 @@ const DOT_AT = {
 	out: "right-[calc(100%+1.25rem)] translate-x-1/2",
 } as const;
 
-function wireTone(active: boolean) {
-	return active ? "bg-primary" : "bg-border";
+export function wireTone(active: boolean) {
+	return active ? "bg-primary" : "bg-muted-foreground/45";
 }
 
 /** One pill of a stack with its wire to the stack's bus. */

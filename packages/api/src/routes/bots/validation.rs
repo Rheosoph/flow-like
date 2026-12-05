@@ -598,8 +598,8 @@ mod tests {
     }
 
     #[test]
-    fn a_server_bot_cannot_hold_screen_or_shell_capabilities() {
-        for capability in ["computer_use", "browser_use", "command_line", "encryption"] {
+    fn a_server_bot_cannot_hold_screen_or_key_capabilities() {
+        for capability in ["computer_use", "browser_use", "encryption"] {
             let error = create(json!({
                 "name": "Hands",
                 "appearance": { "kind": "pip" },
@@ -633,6 +633,19 @@ mod tests {
         )
         .unwrap();
         assert_eq!(moved.location, BotLocation::Server);
+    }
+
+    #[test]
+    fn a_server_bot_holds_the_sandboxed_shell() {
+        let bot = create(json!({
+            "name": "Shell",
+            "appearance": { "kind": "pip" },
+            "capabilities": ["command_line", "code_execution"],
+        }))
+        .unwrap()
+        .1;
+        assert_eq!(bot.location, BotLocation::Server);
+        assert!(bot.has(BotCapability::CommandLine));
     }
 
     #[test]

@@ -21,7 +21,7 @@
 			"label": "Code ausführen"
 		},
 		"command_line": {
-			"description": "Führt Befehle in einem Terminal auf seinem Desktop-Computer oder Gerät aus",
+			"description": "Führt Befehle in einem Terminal aus: auf dem Server in einer Sandbox mit bash und Python, auf seinem Desktop-Computer oder Gerät in dessen eigener Shell",
 			"label": "Befehlszeile"
 		},
 		"computer_use": {

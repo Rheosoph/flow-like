@@ -10,13 +10,19 @@
 //! - `POST /execute/sse` - Execute with Server-Sent Events
 //! - `POST /warm` - Ready a fresh environment (node registry) for an expected run
 //! - `GET /health` - Health check
+//!
+//! `bootstrap prepare-sandbox <dir>` runs while building the image instead: it fills `dir` with
+//! the code sandbox's packages, Python library layer and compiled modules
+//! (`FLOW_LIKE_WASIX_PREBUILT_DIR`), so environments neither download nor compile them.
 
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 use flow_like_catalog::initialize as initialize_catalog;
 use flow_like_executor::{
-    ExecutorConfig, ExecutorState, executor_router,
+    ExecutorConfig, ExecutorState,
+    code_sandbox::{prepare_sandbox, prepare_sandbox_dir},
+    executor_router,
     quota::{CURRENT_COMPUTE, ComputeContext},
 };
 use flow_like_types::dispatch::DIRECT_LAMBDA_INVOKE_API_ID;
@@ -81,6 +87,11 @@ async fn main() -> Result<(), Error> {
     tracing_subscriber::registry()
         .with(tracing_subscriber::fmt::layer().with_filter(env_filter))
         .init();
+
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(dir) = prepare_sandbox_dir(&args) {
+        return Ok(prepare_sandbox(dir).await?);
+    }
 
     tracing::info!("Starting Flow-Like AWS Executor Lambda");
 

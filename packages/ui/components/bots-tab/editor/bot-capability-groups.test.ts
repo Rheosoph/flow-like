@@ -82,8 +82,6 @@ describe("capability list", () => {
 		expect(botCapabilityUnavailableReason("encryption", "server")).toBe(
 			"local",
 		);
-		expect(botCapabilityUnavailableReason("command_line", "server")).toBe(
-			"local",
-		);
+		expect(botCapabilityUnavailableReason("command_line", "server")).toBeNull();
 	});
 });

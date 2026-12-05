@@ -21,7 +21,7 @@
 			"label": "Run code"
 		},
 		"command_line": {
-			"description": "Run commands in a terminal on its desktop or device",
+			"description": "Run commands in a terminal: a sandbox with bash and Python on the server, or the shell of its desktop or device",
 			"label": "Command line"
 		},
 		"computer_use": {
