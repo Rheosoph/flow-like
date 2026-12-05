@@ -2,6 +2,7 @@
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 use flow_like_catalog::initialize as initialize_catalog;
+use flow_like_executor::code_sandbox::prepare_sandbox_if_asked;
 use flow_like_types::tokio;
 use flow_like_types_contracts::dispatch::DispatchPayloadRef;
 use lambda_runtime::{Error, LambdaEvent, run, service_fn};
@@ -11,6 +12,9 @@ mod guard;
 
 #[flow_like_types::tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Error> {
+    if let Some(prepared) = prepare_sandbox_if_asked().await {
+        return Ok(prepared?);
+    }
     // Default to warn level for CloudWatch logs to reduce noise
     // Explicitly filter out verbose logs from dependencies
     // Can be overridden with RUST_LOG env var

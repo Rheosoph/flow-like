@@ -15,7 +15,7 @@ use axum::{
     Router,
 };
 use flow_like_execution_queue::{QueueConfig, QueueDisposition, QueueWorker, QueuedJob};
-use flow_like_executor::code_sandbox::{prepare_sandbox, prepare_sandbox_dir};
+use flow_like_executor::code_sandbox::prepare_sandbox_if_asked;
 use flow_like_executor::{
     execute, executor_router, ExecutionRequest, ExecutorConfig, ExecutorState,
 };
@@ -59,9 +59,8 @@ async fn metrics_middleware(request: Request<Body>, next: Next) -> Response {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    if let Some(dir) = prepare_sandbox_dir(&args) {
-        return Ok(prepare_sandbox(dir).await?);
+    if let Some(prepared) = prepare_sandbox_if_asked().await {
+        return Ok(prepared?);
     }
     if std::env::args().nth(1).as_deref() == Some("--once") {
         // stdout is exclusively the NDJSON result transport.

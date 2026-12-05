@@ -21,7 +21,7 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 use flow_like_catalog::initialize as initialize_catalog;
 use flow_like_executor::{
     ExecutorConfig, ExecutorState,
-    code_sandbox::{prepare_sandbox, prepare_sandbox_dir},
+    code_sandbox::prepare_sandbox_if_asked,
     executor_router,
     quota::{CURRENT_COMPUTE, ComputeContext},
 };
@@ -88,9 +88,8 @@ async fn main() -> Result<(), Error> {
         .with(tracing_subscriber::fmt::layer().with_filter(env_filter))
         .init();
 
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    if let Some(dir) = prepare_sandbox_dir(&args) {
-        return Ok(prepare_sandbox(dir).await?);
+    if let Some(prepared) = prepare_sandbox_if_asked().await {
+        return Ok(prepared?);
     }
 
     tracing::info!("Starting Flow-Like AWS Executor Lambda");

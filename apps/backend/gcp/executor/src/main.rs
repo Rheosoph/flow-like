@@ -20,6 +20,7 @@ use axum::{
     response::Response,
     routing::get,
 };
+use flow_like_executor::code_sandbox::prepare_sandbox_if_asked;
 use flow_like_executor::{ExecutorState, executor_router};
 use serde::Serialize;
 use std::sync::{
@@ -32,6 +33,9 @@ mod telemetry;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if let Some(prepared) = prepare_sandbox_if_asked().await {
+        return Ok(prepared?);
+    }
     // Ordered before telemetry on purpose: the OTLP exporter opens a socket and
     // honours proxy environment variables. See
     // `config::reject_forbidden_environment`.

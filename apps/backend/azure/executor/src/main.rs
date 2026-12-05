@@ -2,6 +2,7 @@
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 use axum::{Router, middleware, routing::get};
+use flow_like_executor::code_sandbox::prepare_sandbox_if_asked;
 use flow_like_executor::{ExecutorState, executor_router};
 use std::future::IntoFuture;
 use tokio::sync::watch;
@@ -11,6 +12,9 @@ mod metrics;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if let Some(prepared) = prepare_sandbox_if_asked().await {
+        return Ok(prepared?);
+    }
     metrics::init_telemetry()?;
 
     let config = config::Config::from_env()?;

@@ -110,4 +110,11 @@ COPY --from=build /app/aws-executor-async ${LAMBDA_RUNTIME_DIR}/bootstrap
 
 RUN chmod +x ${LAMBDA_RUNTIME_DIR}/bootstrap
 
+# The code sandbox, ready (see apps/backend/aws/executor/Dockerfile): about 1 GB of packages,
+# Python library layer and modules compiled for this architecture, so no instance downloads or
+# compiles them.
+ENV FLOW_LIKE_WASIX_PREBUILT_DIR=/opt/flow-like/wasix
+RUN ${LAMBDA_RUNTIME_DIR}/bootstrap prepare-sandbox "${FLOW_LIKE_WASIX_PREBUILT_DIR}" \
+    && chmod -R a+rX "${FLOW_LIKE_WASIX_PREBUILT_DIR}"
+
 CMD ["bootstrap"]

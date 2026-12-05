@@ -2,6 +2,7 @@
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 use flow_like_catalog::initialize as initialize_catalog;
+use flow_like_executor::code_sandbox::prepare_sandbox_if_asked;
 use flow_like_executor::{resolve_payload_from_str, ExecutionRequest, ExecutorConfig};
 use flow_like_types_contracts::dispatch::DispatchPayload;
 use std::time::Duration;
@@ -25,6 +26,15 @@ const DEFAULT_TASK_TIMEOUT_SECS: u64 = 3600;
 /// Exit code 0 = all succeeded, non-zero = at least one failure.
 #[tokio::main]
 async fn main() -> std::process::ExitCode {
+    if let Some(prepared) = prepare_sandbox_if_asked().await {
+        return match prepared {
+            Ok(()) => std::process::ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("Preparing the code sandbox failed: {error:#}");
+                std::process::ExitCode::FAILURE
+            }
+        };
+    }
     let env_filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| {
         EnvFilter::new("info")
             .add_directive("hyper=warn".parse().unwrap())
