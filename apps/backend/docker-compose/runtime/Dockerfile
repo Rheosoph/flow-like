@@ -88,9 +88,9 @@ WORKDIR /app
 
 COPY --from=builder /tmp/docker-compose-runtime /app/runtime
 
-# The code sandbox, ready: Python, bash and coreutils, the Python library layer and every module
-# compiled for this architecture (about 1 GB), so runners neither download nor compile them into
-# their small /tmp. The packages and wheels come from the pinned URLs and are sha256-checked.
+# The code sandbox, ready (see apps/backend/aws/executor/Dockerfile): about 600 MB of packages,
+# Python library layer and the core's modules compiled for this architecture, so runners download
+# nothing into their small /tmp and compile only libraries beyond the core.
 ENV FLOW_LIKE_WASIX_PREBUILT_DIR=/opt/flow-like/wasix
 RUN /app/runtime prepare-sandbox "${FLOW_LIKE_WASIX_PREBUILT_DIR}" \
     && chmod -R a+rX "${FLOW_LIKE_WASIX_PREBUILT_DIR}"

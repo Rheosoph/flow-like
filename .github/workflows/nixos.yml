@@ -1,0 +1,143 @@
+name: NixOS cluster configuration
+
+on:
+  pull_request:
+    paths:
+      - 'apps/backend/kubernetes/nix/**'
+      - 'apps/backend/kubernetes/opentofu/**'
+      - 'apps/backend/kubernetes/scripts/machines.py'
+      - 'apps/backend/kubernetes/scripts/update-nixos.py'
+      - 'apps/backend/kubernetes/scripts/tests/test_update_nixos.py'
+      - 'apps/backend/kubernetes/scripts/tests/test_machines.py'
+      - 'apps/backend/kubernetes/scripts/nixos.py'
+      - 'apps/backend/kubernetes/scripts/bootstrap-platform.py'
+      - 'apps/backend/kubernetes/scripts/bootstrap-access.py'
+      - 'apps/backend/kubernetes/scripts/bootstrap-database.py'
+      - 'apps/backend/kubernetes/scripts/bootstrap-admin.py'
+      - 'apps/backend/kubernetes/scripts/tests/test_bootstrap_admin.py'
+      - 'apps/backend/kubernetes/scripts/prepare-application.py'
+      - 'apps/backend/kubernetes/scripts/prepare-workstation.py'
+      - 'apps/backend/kubernetes/scripts/build-images.sh'
+      - 'apps/backend/kubernetes/scripts/image_artifacts.py'
+      - 'apps/backend/kubernetes/scripts/load-images.py'
+      - 'apps/backend/kubernetes/scripts/tests/test_image_artifacts.py'
+      - 'apps/backend/kubernetes/scripts/tests/test_load_images.py'
+      - 'apps/backend/kubernetes/scripts/tests/test_prepare_application.py'
+      - 'apps/backend/kubernetes/scripts/tests/test_prepare_workstation.py'
+      - 'apps/backend/kubernetes/*.example.json'
+      - 'apps/backend/kubernetes/scripts/backup-control-plane.py'
+      - 'apps/backend/kubernetes/scripts/backup-application.py'
+      - 'apps/backend/kubernetes/scripts/tests/test_application_backup.py'
+      - 'apps/backend/kubernetes/scripts/tests/test_application_restore.py'
+      - 'apps/backend/kubernetes/scripts/tests/test_backup_application.py'
+      - 'apps/backend/kubernetes/scripts/setup-config.py'
+      - 'apps/backend/kubernetes/helm/**'
+      - 'apps/backend/kubernetes/scripts/tests/test_bootstrap_access.py'
+      - 'apps/backend/kubernetes/scripts/tests/test_bootstrap_database.py'
+      - 'apps/backend/kubernetes/scripts/tests/test_backup_control_plane.py'
+      - 'apps/backend/kubernetes/scripts/tests/test_trust_bundle.py'
+      - 'apps/backend/kubernetes/scripts/tests/test_monitoring.py'
+      - 'apps/backend/kubernetes/scripts/tests/test_chart.py'
+      - 'apps/backend/kubernetes/scripts/verify-foundation.py'
+      - 'apps/backend/kubernetes/scripts/tests/test_nixos.py'
+      - 'apps/backend/kubernetes/scripts/tests/test_bootstrap_platform.py'
+      - 'apps/backend/kubernetes/scripts/tests/test_nixos_install.py'
+      - 'apps/backend/kubernetes/scripts/tests/test_verify_foundation.py'
+      - '.github/workflows/nixos.yml'
+  push:
+    branches: [main, dev]
+    paths:
+      - 'apps/backend/kubernetes/nix/**'
+      - 'apps/backend/kubernetes/opentofu/**'
+      - 'apps/backend/kubernetes/scripts/machines.py'
+      - 'apps/backend/kubernetes/scripts/update-nixos.py'
+      - 'apps/backend/kubernetes/scripts/tests/test_update_nixos.py'
+      - 'apps/backend/kubernetes/scripts/tests/test_machines.py'
+      - 'apps/backend/kubernetes/scripts/nixos.py'
+      - 'apps/backend/kubernetes/scripts/bootstrap-platform.py'
+      - 'apps/backend/kubernetes/scripts/bootstrap-access.py'
+      - 'apps/backend/kubernetes/scripts/bootstrap-database.py'
+      - 'apps/backend/kubernetes/scripts/bootstrap-admin.py'
+      - 'apps/backend/kubernetes/scripts/tests/test_bootstrap_admin.py'
+      - 'apps/backend/kubernetes/scripts/prepare-application.py'
+      - 'apps/backend/kubernetes/scripts/prepare-workstation.py'
+      - 'apps/backend/kubernetes/scripts/build-images.sh'
+      - 'apps/backend/kubernetes/scripts/image_artifacts.py'
+      - 'apps/backend/kubernetes/scripts/load-images.py'
+      - 'apps/backend/kubernetes/scripts/tests/test_image_artifacts.py'
+      - 'apps/backend/kubernetes/scripts/tests/test_load_images.py'
+      - 'apps/backend/kubernetes/scripts/tests/test_prepare_application.py'
+      - 'apps/backend/kubernetes/scripts/tests/test_prepare_workstation.py'
+      - 'apps/backend/kubernetes/*.example.json'
+      - 'apps/backend/kubernetes/scripts/backup-control-plane.py'
+      - 'apps/backend/kubernetes/scripts/backup-application.py'
+      - 'apps/backend/kubernetes/scripts/tests/test_application_backup.py'
+      - 'apps/backend/kubernetes/scripts/tests/test_application_restore.py'
+      - 'apps/backend/kubernetes/scripts/tests/test_backup_application.py'
+      - 'apps/backend/kubernetes/scripts/setup-config.py'
+      - 'apps/backend/kubernetes/helm/**'
+      - 'apps/backend/kubernetes/scripts/tests/test_bootstrap_access.py'
+      - 'apps/backend/kubernetes/scripts/tests/test_bootstrap_database.py'
+      - 'apps/backend/kubernetes/scripts/tests/test_backup_control_plane.py'
+      - 'apps/backend/kubernetes/scripts/tests/test_trust_bundle.py'
+      - 'apps/backend/kubernetes/scripts/tests/test_monitoring.py'
+      - 'apps/backend/kubernetes/scripts/tests/test_chart.py'
+      - 'apps/backend/kubernetes/scripts/verify-foundation.py'
+      - 'apps/backend/kubernetes/scripts/tests/test_nixos.py'
+      - 'apps/backend/kubernetes/scripts/tests/test_bootstrap_platform.py'
+      - 'apps/backend/kubernetes/scripts/tests/test_nixos_install.py'
+      - 'apps/backend/kubernetes/scripts/tests/test_verify_foundation.py'
+      - '.github/workflows/nixos.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nixos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  configuration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.3.0
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32
+        with:
+          enable_kvm: false
+      - name: Validate inventory and bootstrap boundaries
+        run: |
+          python3 -B -m unittest discover -s apps/backend/kubernetes/scripts/tests -p test_nixos.py
+          python3 -B -m unittest discover -s apps/backend/kubernetes/scripts/tests -p test_bootstrap_platform.py
+          python3 -B -m unittest discover -s apps/backend/kubernetes/scripts/tests -p test_nixos_install.py
+          python3 -B -m unittest discover -s apps/backend/kubernetes/scripts/tests -p test_verify_foundation.py
+          python3 -B -m unittest discover -s apps/backend/kubernetes/scripts/tests -p test_machines.py
+          python3 -B -m unittest discover -s apps/backend/kubernetes/scripts/tests -p test_update_nixos.py
+          python3 -B -m unittest discover -s apps/backend/kubernetes/scripts/tests -p test_bootstrap_access.py
+          python3 -B -m unittest discover -s apps/backend/kubernetes/scripts/tests -p test_bootstrap_database.py
+          python3 -B -m unittest discover -s apps/backend/kubernetes/scripts/tests -p test_bootstrap_admin.py
+          python3 -B -m unittest discover -s apps/backend/kubernetes/scripts/tests -p test_prepare_application.py
+          python3 -B -m unittest discover -s apps/backend/kubernetes/scripts/tests -p test_prepare_workstation.py
+          python3 -B -m unittest discover -s apps/backend/kubernetes/scripts/tests -p test_image_artifacts.py
+          python3 -B -m unittest discover -s apps/backend/kubernetes/scripts/tests -p test_load_images.py
+          python3 -B -m unittest discover -s apps/backend/kubernetes/scripts/tests -p test_backup_control_plane.py
+          python3 -B -m unittest discover -s apps/backend/kubernetes/scripts/tests -p test_application_backup.py
+          python3 -B -m unittest discover -s apps/backend/kubernetes/scripts/tests -p test_application_restore.py
+      - name: Render application certificate trust mounts
+        run: |
+          nix develop path:./apps/backend/kubernetes/nix --command python3 -B -m unittest discover -s apps/backend/kubernetes/scripts/tests -p test_trust_bundle.py
+          nix develop path:./apps/backend/kubernetes/nix --command python3 -B -m unittest discover -s apps/backend/kubernetes/scripts/tests -p test_monitoring.py
+          nix develop path:./apps/backend/kubernetes/nix --command python3 -B -m unittest discover -s apps/backend/kubernetes/scripts/tests -p test_backup_application.py
+      - name: Evaluate NixOS roles and build configuration check
+        run: nix flake check --no-write-lock-file --show-trace path:./apps/backend/kubernetes/nix
+      - name: Validate Proxmox module without provider credentials
+        env:
+          TF_VAR_state_passphrase: ci-only-state-encryption-test-passphrase
+        run: |
+          nix develop path:./apps/backend/kubernetes/nix --command tofu -chdir=apps/backend/kubernetes/opentofu/proxmox fmt -check
+          nix develop path:./apps/backend/kubernetes/nix --command tofu -chdir=apps/backend/kubernetes/opentofu/proxmox init -backend=false -lockfile=readonly
+          nix develop path:./apps/backend/kubernetes/nix --command tofu -chdir=apps/backend/kubernetes/opentofu/proxmox validate
+          nix develop path:./apps/backend/kubernetes/nix --command tofu -chdir=apps/backend/kubernetes/opentofu/proxmox test

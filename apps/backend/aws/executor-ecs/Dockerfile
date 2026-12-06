@@ -115,9 +115,9 @@ COPY --from=build /opt/onnxruntime/LICENSE /usr/share/licenses/onnxruntime/LICEN
 COPY --from=build /opt/onnxruntime/ThirdPartyNotices.txt /usr/share/licenses/onnxruntime/ThirdPartyNotices.txt
 COPY --from=build /app/aws-executor-ecs /usr/local/bin/executor-async
 
-# The code sandbox, ready (see apps/backend/aws/executor/Dockerfile): about 1 GB of packages,
-# Python library layer and modules compiled for this architecture, so no instance downloads or
-# compiles them.
+# The code sandbox, ready (see apps/backend/aws/executor/Dockerfile): about 600 MB of packages,
+# Python library layer and the core's modules compiled for this architecture, so no instance
+# downloads anything or compiles the core.
 ENV FLOW_LIKE_WASIX_PREBUILT_DIR=/opt/flow-like/wasix
 RUN /usr/local/bin/executor-async prepare-sandbox "${FLOW_LIKE_WASIX_PREBUILT_DIR}" \
     && chmod -R a+rX "${FLOW_LIKE_WASIX_PREBUILT_DIR}"
