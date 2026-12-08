@@ -111,6 +111,14 @@ Use preference-based selection when the board can tolerate a compatible alternat
 
 A provider may expose several model types. A text-generation model is not automatically an embedding, speech, image, or video model.
 
+## Generate images with MiniMax H3
+
+In **MiniMax Model**, select **MiniMax-H3-Image** or **MiniMax-H3-Image-Highspeed**,
+choose the region for your API key, and connect **Model** to the **Provider** input
+of **Generate Image**. Pass a conversation in **History** and a destination in
+**Output Path**. The last user message supplies the image prompt. Generation can
+take up to ten minutes. Repeating a request can incur another charge.
+
 ## Hosted image generation
 
 Select an **ImageGeneration** Bit from the model catalog and connect **Load Bit**

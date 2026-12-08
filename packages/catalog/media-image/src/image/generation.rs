@@ -27,6 +27,7 @@ use flow_like_catalog_media_support::{
 };
 use flow_like_model_provider::{
     history::History,
+    image_generation::MINIMAX_PROVIDER,
     image_generation::openrouter::{ImageCapabilities, capabilities_url, prepare_request},
     provider::{ImageGenerationModelProvider, ModelProvider},
 };
@@ -41,6 +42,7 @@ use schemars::JsonSchema;
 
 mod capped;
 mod hosted;
+mod minimax;
 pub mod service;
 pub mod stablediffusion;
 pub use stablediffusion::{
@@ -1684,6 +1686,9 @@ async fn generate_with_provider(
     }
     if matches!(options, ImageGenerationProviderOptions::StableDiffusion(_)) {
         bail!("stable-diffusion.cpp image options require a stable-diffusion.cpp provider");
+    }
+    if provider.provider_name == MINIMAX_PROVIDER {
+        return minimax::generate(environment, provider, req).await;
     }
     let client = if provider.provider_name == PROVIDER_OPENROUTER {
         GuardedHttpClient::configured_without_redirects(environment, |builder| {

@@ -87,7 +87,9 @@ fn service_request(provider: &ModelProvider, request: &ImageRequest) -> ImageGen
     let mut aspect_ratio = size.as_deref().and_then(aspect_ratio_of);
     match provider.provider_name.as_str() {
         // OpenRouter resolves the requested dimensions against the model's advertised sizes.
-        PROVIDER_OPENROUTER | "hosted:openrouter" | PROVIDER_OPENAI => aspect_ratio = None,
+        PROVIDER_OPENROUTER | "hosted:openrouter" | PROVIDER_OPENAI | MINIMAX_PROVIDER => {
+            aspect_ratio = None
+        }
         PROVIDER_GEMINI | PROVIDER_VERTEX => {
             aspect_ratio = size.as_deref().and_then(imagen_ratio_of);
             size = None;
@@ -226,7 +228,12 @@ mod tests {
             count: 1,
             ..Default::default()
         };
-        for name in [PROVIDER_OPENAI, PROVIDER_OPENROUTER, "hosted:openrouter"] {
+        for name in [
+            PROVIDER_OPENAI,
+            PROVIDER_OPENROUTER,
+            "hosted:openrouter",
+            MINIMAX_PROVIDER,
+        ] {
             let request = service_request(&provider(name), &input);
             assert_eq!(request.size.as_deref(), Some("1536x1024"), "{name}");
             assert_eq!(request.aspect_ratio, None, "{name}");
