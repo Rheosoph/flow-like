@@ -20,7 +20,7 @@ const CHINA_REGION: &str = "China";
 const GLOBAL_ENDPOINT: &str = "https://api.minimax.io/v1";
 const CHINA_ENDPOINT: &str = "https://api.minimaxi.com/v1";
 const DEFAULT_MODEL_ID: &str = "MiniMax-M3.1-Flash";
-const SUPPORTED_MODEL_IDS: [&str; 2] = [DEFAULT_MODEL_ID, "MiniMax-M3"];
+const SUPPORTED_MODEL_IDS: [&str; 3] = [DEFAULT_MODEL_ID, "MiniMax-M4", "MiniMax-M3"];
 
 fn endpoint_for_region(region: &str) -> &'static str {
     match region {
@@ -37,7 +37,7 @@ fn context_length_for_model(model_id: &str) -> u32 {
 }
 
 fn is_multimodal_model(model_id: &str) -> bool {
-    model_id == "MiniMax-M3"
+    matches!(model_id, "MiniMax-M4" | "MiniMax-M3")
 }
 
 #[crate::register_node]
@@ -61,7 +61,7 @@ impl NodeLogic for BuildMiniMaxNode {
         );
         node.set_flowscript_name("ai.provider", "minimax");
         node.add_icon("/flow/icons/find_model.svg");
-        node.set_version(4);
+        node.set_version(5);
 
         node.set_scores(
             NodeScores::new()
@@ -223,8 +223,11 @@ mod tests {
         let endpoint = node.get_pin_by_name("endpoint").expect("endpoint pin");
         let model = node.get_pin_by_name("model_id").expect("model pin");
 
-        assert_eq!(node.version, Some(4));
-        assert_eq!(SUPPORTED_MODEL_IDS, ["MiniMax-M3.1-Flash", "MiniMax-M3"]);
+        assert_eq!(node.version, Some(5));
+        assert_eq!(
+            SUPPORTED_MODEL_IDS,
+            ["MiniMax-M3.1-Flash", "MiniMax-M4", "MiniMax-M3"]
+        );
         assert_eq!(
             model.default_value,
             Some(flow_like_types::json::to_vec(&json!("MiniMax-M3.1-Flash")).unwrap())
@@ -256,6 +259,8 @@ mod tests {
         assert_eq!(context_length_for_model(DEFAULT_MODEL_ID), 1_000_000);
         assert_eq!(context_length_for_model("MiniMax-M2.7"), 204_800);
         assert!(!is_multimodal_model(DEFAULT_MODEL_ID));
+        assert!(is_multimodal_model("MiniMax-M4"));
+        assert_eq!(context_length_for_model("MiniMax-M4"), 1_000_000);
         assert!(is_multimodal_model("MiniMax-M3"));
         assert_eq!(context_length_for_model("MiniMax-M3"), 1_000_000);
         assert!(!is_multimodal_model("MiniMax-M2.7"));
