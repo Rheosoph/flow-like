@@ -1,17 +1,42 @@
-{{- if and .Values.monitoring.enabled .Values.monitoring.serviceMonitor.enabled }}
+{{- if .Values.monitoring.serviceMonitor.enabled }}
+{{- $targets := list }}
+{{- if .Values.api.enabled }}
+{{- $targets = append $targets (dict "component" "api" "port" "metrics" "job" "flow-like-api") }}
+{{- end }}
+{{- if .Values.compiler.enabled }}
+{{- $targets = append $targets (dict "component" "compiler" "port" "metrics" "job" "flow-like-compiler") }}
+{{- end }}
+{{- if eq .Values.execution.isolationMode "per_run" }}
+{{- $targets = append $targets (dict "component" "execution-manager" "port" "http" "job" "flow-like-execution-manager") }}
+{{- if .Values.toolExecutor.enabled }}
+{{- $targets = append $targets (dict "component" "tool-executor" "port" "metrics" "job" "flow-like-tool-executor") }}
+{{- end }}
+{{- end }}
+{{- if and (eq .Values.execution.isolationMode "trusted_shared") .Values.executorPool.enabled }}
+{{- $targets = append $targets (dict "component" "executor-pool" "port" "metrics" "job" "flow-like-executor") }}
+{{- end }}
+{{- range $targets }}
+---
 apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
 metadata:
-  name: {{ include "flow-like.fullname" . }}
+  name: {{ include "flow-like.fullname" $ }}-{{ .component }}
   labels:
-    {{- include "flow-like.labels" . | nindent 4 }}
+    {{- include "flow-like.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: {{ .component }}
 spec:
   selector:
     matchLabels:
-      {{- include "flow-like.api.selectorLabels" . | nindent 6 }}
+      {{- include "flow-like.selectorLabels" $ | nindent 6 }}
+      app.kubernetes.io/component: {{ .component }}
   endpoints:
-    - port: http
+    - port: {{ .port }}
       path: /metrics
-      interval: {{ .Values.monitoring.serviceMonitor.interval }}
-      scrapeTimeout: {{ .Values.monitoring.serviceMonitor.scrapeTimeout }}
+      interval: {{ $.Values.monitoring.serviceMonitor.interval }}
+      scrapeTimeout: {{ $.Values.monitoring.serviceMonitor.scrapeTimeout }}
+      # The bundled Prometheus, the rules and the dashboards use these job names.
+      relabelings:
+        - targetLabel: job
+          replacement: {{ .job }}
+{{- end }}
 {{- end }}

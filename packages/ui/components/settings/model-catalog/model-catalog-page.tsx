@@ -42,6 +42,7 @@ import { useInvalidateInvoke, useInvoke } from "../../../hooks/index";
 import { useIsMobile } from "../../../hooks/use-mobile";
 import { useSearch } from "../../../hooks/use-search-index";
 import { Bit } from "../../../lib/bit/bit";
+import { isNativeOnlyProviderName } from "../../../lib/bit/external-model-providers";
 import { isEuHosted } from "../../../lib/bit/hosting-region";
 import { filterHostableLlmModels } from "../../../lib/bit/local-model-filter";
 import { isMlxModelBit } from "../../../lib/bit/mlx-model-pack";
@@ -138,7 +139,7 @@ function providerName(bit: IBit): string {
 }
 
 function isHostedModel(bit: IBit): boolean {
-	if (providerName(bit) === "custom:claude-code") return false;
+	if (isNativeOnlyProviderName(providerName(bit))) return false;
 	// An MLX root looks artifact-free but downloads its inline manifest locally,
 	// so it is never hosted — and never runnable in the browser.
 	if (isMlxModelBit(bit)) return false;

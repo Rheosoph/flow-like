@@ -1,21 +1,21 @@
 //! The WASIX sandbox on Wasmer: pinned Wasmer registry packages (Python 3.13, bash, coreutils)
 //! and the Python library layer, downloaded and sha256-checked on first use, loaded once per
-//! process. An image can carry all of it, compiled, in a directory [`WasixHost::prepare`] fills
-//! (named by [`PREBUILT_DIR_ENV`]). Only executors and desktops build this (feature `wasix`);
-//! API products never link it.
+//! process. An image can carry them ready, with the core compiled, in a directory
+//! [`WasixHost::prepare`] fills (named by [`PREBUILT_DIR_ENV`]). Only executors and desktops
+//! build this (feature `wasix`); API products never link it.
 
 use std::fs::File;
 use std::io::BufReader;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, OnceLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use flow_like_types::egress::is_public_ip;
 use flow_like_wasix::workspace::{CopyLimits, load_dir, store_dir};
 use flow_like_wasix::{
-    EXIT_TRAPPED, EgressPolicy, FsBudget, Layer, PinnedPackage, Precompiled, Sandbox,
-    SandboxConfig, SandboxOutput, SandboxRun,
+    EXIT_TRAPPED, EgressPolicy, FsBudget, Layer, PinnedPackage, Sandbox, SandboxConfig,
+    SandboxOutput, SandboxRun,
 };
 use tokio::sync::OnceCell;
 
@@ -91,6 +91,20 @@ const ARTIFACTS_DIR: &str = "artifacts";
 const MODULES_DIR: &str = "wasix-modules";
 const LAYERS_DIR: &str = "wasix-python-layer";
 const LAYER_COMPLETE: &str = ".complete";
+/// What [`WasixHost::prepare`] runs: Python, bash, coreutils and the core libraries, whose
+/// compiled modules an image carries. The other libraries compile when a run first imports them.
+const PREPARED_RUN: &str = "\
+import subprocess
+import numpy, pandas, PIL.Image
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot
+outputs['bash'] = subprocess.run(
+    ['bash', '-c', 'echo ok | tr a-z A-Z'], capture_output=True, text=True
+).stdout.strip()
+";
+/// Compiling the core cold happens inside that run.
+const PREPARED_RUN_WALL_TIME: Duration = Duration::from_secs(900);
 const GUEST_FLOW: &str = "/flow";
 /// Files a `code_run` program may leave in its directories, beyond which the rest is dropped.
 const MAX_GUEST_FILES: usize = 10_000;
@@ -112,6 +126,13 @@ pub struct WasixHost {
     prebuilt: Option<Prebuilt>,
     sandbox: OnceCell<Arc<Sandbox>>,
     python_layer: OnceCell<Arc<Layer>>,
+}
+
+/// What [`WasixHost::prepare`] left in a data directory.
+#[derive(Debug, Clone, Copy)]
+pub struct Prepared {
+    pub modules: usize,
+    pub module_bytes: u64,
 }
 
 /// What an image carries ready: the same layout as a host's data directory, never written.
@@ -137,6 +158,8 @@ impl WasixHost {
     }
 
     /// Uses what `dir` carries ready (see [`WasixHost::prepare`]) before downloading or compiling.
+    /// Modules it lacks compile into memory only: the hosts that carry one (executor images) run
+    /// one process per environment, and their `/tmp` is small or memory-backed.
     pub fn with_prebuilt(mut self, dir: impl Into<PathBuf>) -> Self {
         let dir = dir.into();
         self.prebuilt = Some(Prebuilt {
@@ -189,7 +212,10 @@ impl WasixHost {
                 }
                 let config = SandboxConfig {
                     memory_bytes: MEMORY_BYTES,
-                    cache_dir: Some(self.data_dir.join(MODULES_DIR)),
+                    cache_dir: self
+                        .prebuilt
+                        .is_none()
+                        .then(|| self.data_dir.join(MODULES_DIR)),
                     prebuilt_cache_dir: self
                         .prebuilt
                         .as_ref()
@@ -252,22 +278,15 @@ impl WasixHost {
     }
 
     /// Fills the data directory with what a host otherwise downloads and compiles on first use:
-    /// the packages, the unpacked library layer and the compiled modules of every program and
-    /// library. Then checks that Python with its libraries and bash run. Another host reads the
+    /// the packages, the unpacked library layer and the compiled modules of [`PREPARED_RUN`],
+    /// which also checks that Python with its libraries and bash work. Another host reads the
     /// directory with [`WasixHost::with_prebuilt`]; run this on the machine type that will (e.g.
     /// while building its image), since a host that cannot use a compiled module compiles anew.
-    pub async fn prepare(&self) -> Result<Precompiled> {
-        let (sandbox, layer) = tokio::try_join!(self.sandbox(), self.python_layer())?;
-        let compiled = sandbox.precompile(&[&layer]).await?;
-
-        let mut check = SandboxRequest::new(
-            super::Language::Python,
-            "import subprocess, numpy, pandas\n\
-             outputs['bash'] = subprocess.run(['bash', '-c', 'echo ok | tr a-z A-Z'], \
-             capture_output=True, text=True).stdout.strip()",
-        );
-        check.packages = vec!["pandas".to_string()];
-        let response = self.run_python(check).await;
+    pub async fn prepare(&self) -> Result<Prepared> {
+        let mut run = SandboxRequest::new(super::Language::Python, PREPARED_RUN);
+        run.packages = vec!["pandas".to_string(), "matplotlib".to_string()];
+        run.limits.wall_time = PREPARED_RUN_WALL_TIME;
+        let response = self.run_python(run).await;
         anyhow::ensure!(
             response.status == SandboxStatus::Ok && response.outputs["bash"] == "OK",
             "The prepared sandbox does not run Python with its libraries and bash: {:?} {}\n{}",
@@ -275,7 +294,7 @@ impl WasixHost {
             response.error.unwrap_or_default(),
             response.stderr
         );
-        Ok(compiled)
+        modules_in(&self.data_dir.join(MODULES_DIR))
     }
 
     /// Runs `request` with `python /flow/bootstrap.py` over an in-memory copy of the staged
@@ -368,6 +387,29 @@ impl WasixHost {
         }
         Ok(response)
     }
+}
+
+fn modules_in(dir: &Path) -> Result<Prepared> {
+    let mut prepared = Prepared {
+        modules: 0,
+        module_bytes: 0,
+    };
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        let entries = std::fs::read_dir(&dir)
+            .with_context(|| format!("Listing compiled modules in '{}' failed", dir.display()))?;
+        for entry in entries {
+            let entry = entry?;
+            let metadata = entry.metadata()?;
+            if metadata.is_dir() {
+                pending.push(entry.path());
+            } else {
+                prepared.modules += 1;
+                prepared.module_bytes += metadata.len();
+            }
+        }
+    }
+    Ok(prepared)
 }
 
 fn layer_dir(root: &Path) -> PathBuf {
@@ -484,8 +526,12 @@ fn unpack_wheel(wheel: &Path, site: &Path) -> Result<()> {
 }
 
 /// Where a wheel entry belongs in site-packages: `<name>.data/purelib` and `platlib` move to
-/// the root; the rest of `.data` (scripts, headers, man pages) is not needed.
+/// the root; the rest of `.data` (scripts, headers, man pages) and the packages' own test
+/// suites (`tests/`, 79 MB of the layer) are not needed.
 fn site_path(entry: &Path) -> Option<PathBuf> {
+    if entry.components().any(|part| part.as_os_str() == "tests") {
+        return None;
+    }
     let mut parts = entry.components();
     let Component::Normal(first) = parts.next()? else {
         return None;
@@ -543,6 +589,12 @@ mod tests {
         assert_eq!(site("sympy-1.14.0.data/data/share/man/man1/isympy.1"), None);
         assert_eq!(site("pkg-1.0.data/scripts/run"), None);
         assert_eq!(site("pkg-1.0.data/purelib"), None);
+        assert_eq!(site("scipy/stats/tests/test_stats.py"), None);
+        assert_eq!(site("pkg-1.0.data/platlib/pkg/tests/data.csv"), None);
+        assert_eq!(
+            site("numpy/testing/__init__.py").as_deref(),
+            Some("numpy/testing/__init__.py")
+        );
     }
 
     #[test]

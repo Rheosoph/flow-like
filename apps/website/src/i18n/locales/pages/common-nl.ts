@@ -42,6 +42,7 @@ export const nlCommon = {
 	"footer.copyright": "© 2026 Flow-Like - Gemaakt met ❤️ in München",
 	"footer.eula": "EULA",
 	"footer.privacy": "Privacybeleid",
+	"footer.trustCenter": "Vertrouwenscentrum",
 	"footer.legal": "Juridische kennisgeving",
 	"footer.dataDeletion": "Gegevens verwijderen",
 

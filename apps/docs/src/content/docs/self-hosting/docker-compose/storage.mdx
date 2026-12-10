@@ -71,6 +71,14 @@ origins in `S3_CORS_ALLOWED_ORIGINS`; wildcard origins fail. Existing bucket
 policies stop initialization for review. CORS and lifecycle rules expire
 incomplete multipart uploads after one day and content under `tmp/` after two.
 
+Browser uploads use signed multipart POST forms. The client also sends a
+temporary session's `x-amz-security-token` as a header for stores that
+authenticate before reading the form. Bundled CORS permits this header and
+POST; external storage rules must permit them for the configured browser
+origins. An older client can receive RustFS `invalid token1` even though its
+form contains the token. Deploy the updated client and preserve the signed
+form's key, token and byte limit.
+
 Existing IAM policies must match the expected definitions. Users must have only
 their expected policy and no group membership. Bootstrap verifies existing user
 passwords without replacing them. Changing a configured secret therefore needs
@@ -135,6 +143,9 @@ The script uses unique test prefixes and removes its objects afterward. It
 checks permitted reads/writes, denied sibling prefixes and other buckets,
 list-prefix restrictions, copy-source authorization, multipart initiation and
 abort, missing/invalid session tokens, STS/admin denial and presigned GET/PUT.
+Browser multipart POST checks send the matching session-token header, verify
+the stored bytes and reject changed keys, missing or forged tokens and files
+outside the signed byte limit. Rebuild the initializer to include these checks.
 
 The probes also check confusable prefixes, empty-prefix listing, explicit deny,
 nested STS issuance and API-user STS denial. A valid result must include both

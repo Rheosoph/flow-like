@@ -700,7 +700,7 @@ impl ModelFactory {
                         )
                     })?,
                 ),
-                "openai" => Arc::new(
+                "openai" | "azure" | "bedrock" => Arc::new(
                     OpenAIModel::from_provider_with_surface_and_authorizer(
                         &model_provider,
                         api_surface,
@@ -709,7 +709,7 @@ impl ModelFactory {
                     .await
                     .map_err(|e| {
                         flow_like_types::anyhow!(
-                            "Failed to create hosted:openai proxy model ({}): {}",
+                            "Failed to create hosted:{hosted_type} proxy model ({}): {}",
                             api_surface.as_str(),
                             e
                         )
@@ -720,28 +720,6 @@ impl ModelFactory {
                         "hosted:anthropic requires a native Messages API proxy adapter; the Flow-Like API exposes only /chat/completions and /responses"
                     ));
                 }
-                "azure" => {
-                    return Err(flow_like_types::anyhow!(
-                        "hosted:azure requires a native Azure deployment proxy adapter; the Flow-Like API exposes only /chat/completions and /responses"
-                    ));
-                }
-                "bedrock" if api_surface.is_responses() => {
-                    return Err(reject_responses("bedrock"));
-                }
-                "bedrock" => Arc::new(
-                    OpenAIModel::from_provider_with_surface_and_authorizer(
-                        &model_provider,
-                        ModelApiSurface::ChatCompletions,
-                        authorizer.clone(),
-                    )
-                    .await
-                    .map_err(|e| {
-                        flow_like_types::anyhow!(
-                            "Failed to create hosted:bedrock proxy model: {}",
-                            e
-                        )
-                    })?,
-                ),
                 "vertex" => {
                     return Err(flow_like_types::anyhow!(
                         "hosted:vertex requires a native Vertex proxy adapter; Rig's Vertex client cannot target the Flow-Like HTTP proxy"
@@ -1108,15 +1086,28 @@ mod tests {
 
     #[tokio::test]
     async fn instance_factory_preserves_exact_broker_endpoint_and_ignores_app_headers() {
-        check_factory_live_billing(true).await;
+        check_factory_live_billing(true, "hosted:openrouter", ModelApiSurface::ChatCompletions)
+            .await;
     }
 
     #[tokio::test]
     async fn desktop_factory_preserves_trusted_endpoint_and_user_billing_headers() {
-        check_factory_live_billing(false).await;
+        check_factory_live_billing(false, "hosted:openrouter", ModelApiSurface::ChatCompletions)
+            .await;
     }
 
-    async fn check_factory_live_billing(instance: bool) {
+    #[tokio::test]
+    async fn hosted_azure_and_bedrock_preserve_live_authorization_on_both_surfaces() {
+        for provider in ["hosted:azure", "hosted:bedrock"] {
+            for surface in [ModelApiSurface::ChatCompletions, ModelApiSurface::Responses] {
+                for instance in [false, true] {
+                    check_factory_live_billing(instance, provider, surface).await;
+                }
+            }
+        }
+    }
+
+    async fn check_factory_live_billing(instance: bool, provider: &str, surface: ModelApiSurface) {
         use flow_like_types::authorization::{
             AuthorizationFuture, AuthorizationRequest, RequestAuthorization, RequestAuthorizer,
             ResourceAudience,
@@ -1124,6 +1115,7 @@ mod tests {
         struct ScopedAuthorizer {
             base: String,
             instance: bool,
+            surface: &'static str,
         }
         impl RequestAuthorizer for ScopedAuthorizer {
             fn attribution(&self) -> flow_like_types::authorization::AuthorizationAttribution {
@@ -1142,7 +1134,7 @@ mod tests {
             ) -> AuthorizationFuture<'a> {
                 Box::pin(async move {
                     assert_eq!(request.method, "POST");
-                    assert_eq!(request.url, format!("{}/chat/completions", self.base));
+                    assert_eq!(request.url, format!("{}/{}", self.base, self.surface));
                     RequestAuthorization::new(
                         if self.instance {
                             "DPoP workload-lease"
@@ -1171,11 +1163,20 @@ mod tests {
             FlowLikeConfig::with_default_store(store),
             crate::utils::http::HTTPClient::new_without_refetch(),
         );
-        state.request_authorizer = Some(Arc::new(ScopedAuthorizer { base, instance }));
+        let surface_path = if surface.is_responses() {
+            "responses"
+        } else {
+            "chat/completions"
+        };
+        state.request_authorizer = Some(Arc::new(ScopedAuthorizer {
+            base,
+            instance,
+            surface: surface_path,
+        }));
         let factory = ModelFactory::new();
         let model = factory
             .build(
-                &completion_bit("offline-bit", "hosted:openrouter"),
+                &completion_bit_with_surface("offline-bit", provider, Some(surface)),
                 Arc::new(state),
                 Some("obsolete-human-token".into()),
                 Some(ModelUsageContext {
@@ -1199,8 +1200,9 @@ mod tests {
             .unwrap();
         assert_eq!(
             request.request_line,
-            format!("POST {path}/chat/completions HTTP/1.1")
+            format!("POST {path}/{surface_path} HTTP/1.1")
         );
+        assert_eq!(request.body["model"], "offline-bit");
         let headers = request.headers.to_ascii_lowercase();
         if instance {
             assert!(headers.contains("authorization: dpop workload-lease\r\n"));
@@ -1248,7 +1250,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn hosted_openai_streams_to_responses_when_the_bit_declares_it() {
+    async fn hosted_openai_azure_and_bedrock_stream_to_the_declared_surface() {
+        for provider in ["hosted:openai", "hosted:azure", "hosted:bedrock"] {
+            for surface in [ModelApiSurface::ChatCompletions, ModelApiSurface::Responses] {
+                check_hosted_openai_request(provider, surface).await;
+            }
+        }
+    }
+
+    async fn check_hosted_openai_request(provider: &str, surface: ModelApiSurface) {
         let listener = TcpListener::bind(("127.0.0.1", 0))
             .await
             .expect("bind mock proxy");
@@ -1263,13 +1273,21 @@ mod tests {
             crate::utils::http::HTTPClient::new_without_refetch(),
         ));
         let factory = ModelFactory::new();
+        let mut bit = completion_bit_with_surface("opaque-hosted-bit", provider, Some(surface));
+        bit.parameters["provider"]["model_id"] = json::json!("upstream-deployment");
+        bit.parameters["provider"]["params"] = json::json!({
+            "is_azure": true,
+            "endpoint": "http://127.0.0.1:9/untrusted",
+            "api_key": "untrusted-key",
+            "headers": {
+                "Authorization": "Bearer untrusted-token",
+                "x-flow-like-app-id": "untrusted-app",
+                "x-flow-like-run-id": "untrusted-run"
+            }
+        });
         let model = factory
             .build(
-                &completion_bit_with_surface(
-                    "bit_responses_1",
-                    "hosted:openai",
-                    Some(ModelApiSurface::Responses),
-                ),
+                &bit,
                 state,
                 Some("current-jwt".to_string()),
                 Some(ModelUsageContext {
@@ -1279,11 +1297,17 @@ mod tests {
                 }),
             )
             .await
-            .expect("build hosted OpenAI Responses model");
+            .unwrap_or_else(|error| panic!("build {provider} {surface:?}: {error}"));
 
-        // The Responses API reports usage on `response.completed`; asking for it
-        // through `stream_options` would be rejected as an unknown parameter.
-        assert_eq!(model.usage_reporting(), UsageReportingMode::None);
+        assert_eq!(
+            model.usage_reporting(),
+            if surface.is_responses() {
+                UsageReportingMode::None
+            } else {
+                UsageReportingMode::OpenAIStreamOptions
+            }
+        );
+        assert!(!factory.models.contains(&bit.id));
 
         let mut history = History::new(
             "ignored-upstream-model".to_string(),
@@ -1294,17 +1318,37 @@ mod tests {
         let result = model.invoke(&history, Some(callback)).await;
         assert!(result.is_err(), "mock proxy deliberately returns HTTP 400");
 
-        let request = capture.await.expect("capture task");
-        assert_eq!(request.request_line, "POST /api/v1/responses HTTP/1.1");
+        let request = tokio::time::timeout(Duration::from_secs(10), capture)
+            .await
+            .expect("proxy request arrived")
+            .expect("capture task");
+        let surface_path = if surface.is_responses() {
+            "responses"
+        } else {
+            "chat/completions"
+        };
+        assert_eq!(
+            request.request_line,
+            format!("POST /api/v1/{surface_path} HTTP/1.1")
+        );
         let headers = request.headers.to_ascii_lowercase();
         assert!(headers.contains("authorization: bearer current-jwt\r\n"));
         assert!(headers.contains("x-flow-like-app-id: app-123\r\n"));
-        assert_eq!(request.body["model"], "bit_responses_1");
-        assert!(request.body.get("stream_options").is_none());
+        assert!(headers.contains("x-flow-like-run-id: run-456\r\n"));
+        assert_eq!(request.body["model"], "opaque-hosted-bit");
+        assert_eq!(request.body["stream"], true);
+        if surface.is_responses() {
+            assert!(request.body.get("stream_options").is_none());
+        } else {
+            assert_eq!(request.body["stream_options"]["include_usage"], true);
+        }
+        let sent = format!("{headers}{}", request.body);
+        assert!(!sent.contains("untrusted"), "{sent}");
+        assert!(!sent.contains("upstream-deployment"), "{sent}");
     }
 
     #[tokio::test]
-    async fn factory_rejects_responses_on_hosted_providers_without_a_responses_api() {
+    async fn factory_rejects_responses_on_hosted_openrouter() {
         let store = FlowLikeStore::Memory(Arc::new(
             flow_like_storage::object_store::memory::InMemory::new(),
         ));
@@ -1314,27 +1358,25 @@ mod tests {
         ));
         let factory = ModelFactory::new();
 
-        for provider in ["hosted:openrouter", "hosted:bedrock"] {
-            let Err(error) = factory
-                .build(
-                    &completion_bit_with_surface(
-                        provider,
-                        provider,
-                        Some(ModelApiSurface::Responses),
-                    ),
-                    state.clone(),
-                    Some("token".to_string()),
-                    None,
-                )
-                .await
-            else {
-                panic!("{provider} has no Responses API and must not build");
-            };
-            assert!(
-                error.to_string().contains("no Responses API"),
-                "{provider} should explain why Responses is unavailable: {error}"
-            );
-        }
+        let Err(error) = factory
+            .build(
+                &completion_bit_with_surface(
+                    "openrouter-bit",
+                    "hosted:openrouter",
+                    Some(ModelApiSurface::Responses),
+                ),
+                state,
+                Some("token".to_string()),
+                None,
+            )
+            .await
+        else {
+            panic!("hosted:openrouter has no Responses API and must not build");
+        };
+        assert!(
+            error.to_string().contains("no Responses API"),
+            "hosted:openrouter should explain why Responses is unavailable: {error}"
+        );
     }
 
     #[tokio::test]
@@ -1377,7 +1419,7 @@ mod tests {
         ));
         let factory = ModelFactory::new();
 
-        for provider in ["hosted:anthropic", "hosted:azure", "hosted:vertex"] {
+        for provider in ["hosted:anthropic", "hosted:vertex"] {
             let error = match factory
                 .build(
                     &completion_bit(provider, provider),
@@ -2043,6 +2085,7 @@ mod tests {
                 ("custom:github-copilot", "GitHub Copilot"),
                 ("custom:microsoft-copilot", "Microsoft 365 Copilot"),
                 ("custom:claude-code", "Claude Code"),
+                ("custom:antigravity", "Antigravity"),
             ] {
                 let mut state = memory_state();
                 state.execution_environment = ExecutionEnvironment::Server;

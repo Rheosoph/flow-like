@@ -81,7 +81,7 @@ class MatrixTests(unittest.TestCase):
                 self.assertTrue((root / entry["dockerfile"]).is_file())
                 self.assertTrue((root / entry["context"]).is_dir())
                 self.assertEqual(entry["context"], ".")
-                self.assertEqual(entry["runner"].endswith("-arm"), entry["platform"] == "linux/arm64")
+                self.assertEqual("-arm" in entry["runner"], entry["platform"] == "linux/arm64")
 
     def test_layer_cache_tracks_whether_the_expensive_step_is_restorable(self):
         entries = {entry["id"]: entry for entry in containers.matrix("all")["include"]}
@@ -115,6 +115,17 @@ class MatrixTests(unittest.TestCase):
             finally:
                 containers.REPOSITORY_ROOT = original
 
+    def test_kubernetes_executor_owns_large_binaries_in_their_copy_layer(self):
+        recipe = (SCRIPT.parents[2] / "apps/backend/kubernetes/executor/Dockerfile").read_text()
+        for binary in ("executor", "execution-slot"):
+            copies = [line for line in recipe.splitlines()
+                      if line.startswith("COPY ") and line.endswith(f" /app/{binary}")]
+            self.assertEqual(len(copies), 1)
+            self.assertTrue(any(owner in copies[0].split()
+                                for owner in ("--chown=executor:executor", "--chown=1000:1000")))
+        # A later recursive ownership change copies the large binaries into another layer.
+        self.assertNotRegex(recipe, r"chown\s+(?:-R|--recursive)\b[^\n]*/app\b")
+
     def test_nonstandard_recipes_and_context_are_preserved(self):
         entries = {entry["id"]: entry for entry in containers.matrix("all")["include"]}
         self.assertEqual(entries["aws-executor-async"]["dockerfile"], "apps/backend/aws/executor-ecs/Dockerfile")
@@ -133,7 +144,7 @@ class MatrixTests(unittest.TestCase):
         self.assertEqual({entry["image_suffix"] for entry in entries}, {"flow-like-aws-api-ecs"})
         self.assertEqual({entry["dockerfile"] for entry in entries}, {"apps/backend/aws/api-ecs/Dockerfile"})
 
-    def test_api_consumers_receive_serial_builds_across_clouds(self):
+    def test_heavy_builds_fit_hosted_runners_with_swap_a_ram_cap_and_serial_compilation(self):
         entries = {entry["id"]: entry for entry in containers.build_matrix("all")["include"]}
         expected = {
             "aws-api", "aws-api-ecs-amd64", "aws-api-ecs-arm64", "aws-audit-worker",
@@ -143,10 +154,59 @@ class MatrixTests(unittest.TestCase):
             "kubernetes-api-amd64", "kubernetes-api-arm64",
         }
         self.assertEqual({key for key, entry in entries.items() if entry.get("cargo_build_jobs") == 1}, expected)
-        # Serial compilation also selects the existing 8 GiB swap step.
+        for entry in entries.values():
+            with self.subTest(target=entry["id"]):
+                self.assertEqual(entry["runner"], "ubuntu-24.04-arm" if entry["platform"] == "linux/arm64" else "ubuntu-24.04")
+                if entry["workload"] in {"api", "api-ecs", "audit-worker", "runtime", "web"}:
+                    self.assertEqual((entry["swap_gb"], entry["buildkit_memory"], entry["buildkit_memory_swap"]),
+                                     (24, "13g", "37g"))
+                    self.assertEqual(entry["timeout_minutes"], 360)
+                elif entry["workload"] != "helpers":
+                    self.assertEqual((entry["swap_gb"], entry["buildkit_memory"]), (0, ""))
+                    self.assertEqual(entry["timeout_minutes"], 240)
         workflow = (containers.REPOSITORY_ROOT / ".github/workflows/containers.yml").read_text()
-        self.assertIn("if: matrix.workload == 'web' || matrix.cargo_build_jobs == 1", workflow)
+        self.assertNotIn("namespace-profile", workflow)
+        self.assertIn("timeout-minutes: ${{ matrix.timeout_minutes }}", workflow)
         self.assertIn("CARGO_BUILD_JOBS=${{ matrix.cargo_build_jobs }}", workflow)
+        self.assertIn("format('memory={0}', matrix.buildkit_memory)", workflow)
+        self.assertIn("format('memory-swap={0}', matrix.buildkit_memory_swap)", workflow)
+
+    def test_only_heavy_rust_builds_archive_dependencies_and_only_the_default_branch_writes(self):
+        entries = {entry["id"]: entry for entry in containers.matrix("all")["include"]}
+        cached = {key for key, entry in entries.items() if entry["cargo_cache"]}
+        self.assertIn("kubernetes-api-amd64", cached)
+        self.assertIn("docker-compose-runtime-arm64", cached)
+        self.assertIn("gcp-audit-worker", cached)
+        self.assertIn("aws-api", cached)
+        # No web bundles and nothing outside the heavy set.
+        self.assertNotIn("kubernetes-web-amd64", cached)
+        self.assertNotIn("kubernetes-executor-amd64", cached)
+        for key in cached:
+            self.assertTrue(containers.has_cache_mounts(entries[key]["dockerfile"]))
+        workflow = (containers.REPOSITORY_ROOT / ".github/workflows/containers.yml").read_text()
+        self.assertNotIn("CONTAINER_CARGO_CACHE", workflow)
+        default_branch = "github.ref == format('refs/heads/{0}', github.event.repository.default_branch)"
+        self.assertIn(f"if: matrix.cargo_cache && {default_branch}\n        id: cargo-cache\n"
+                      "        uses: actions/cache@", workflow)
+        self.assertIn("uses: actions/cache/restore@", workflow)
+
+    def test_publication_groups_cover_the_requested_images(self):
+        for cloud in containers.CLOUDS:
+            groups = containers.publication_matrix(cloud)["include"]
+            selected = {entry["id"] for entry in containers.matrix(cloud)["include"]}
+            published = {entry["id"] for group in groups for entry in containers.matrix(group["cloud"])["include"]}
+            self.assertEqual(selected, published)
+        self.assertEqual(containers.publication_matrix("all"), {"include": [
+            {"cloud": cloud} for cloud in ("aws", "gcp", "azure", "self-hosted")
+        ]})
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            self.assertEqual(containers.main(["publication-matrix", "--cloud", "self-hosted"]), 0)
+        self.assertEqual(json.loads(output.getvalue()), {"include": [{"cloud": "self-hosted"}]})
+        repositories = [{entry["image_suffix"] for entry in containers.matrix(group["cloud"])["include"]}
+                        for group in containers.publication_matrix("all")["include"]]
+        for index, group in enumerate(repositories):
+            self.assertTrue(all(group.isdisjoint(other) for other in repositories[index + 1:]))
 
     def test_dedicated_audit_workers_bind_their_cloud_features(self):
         entries = {entry["id"]: entry for entry in containers.matrix("all")["include"]}
@@ -212,6 +272,81 @@ class MatrixTests(unittest.TestCase):
 
 
 class ManifestTests(unittest.TestCase):
+    def test_self_hosted_publishes_when_unrelated_cloud_builds_fail(self):
+        records = [entry for entry in make_records() if entry["id"] not in {
+            "gcp-migration", "aws-api-ecs-amd64",
+        }]
+        result = containers.manifest("self-hosted", OWNER, SOURCE_SHA, RUN_ID, RUN_ATTEMPT,
+                                     records, select_cloud=True)
+        self.assertEqual(result, merge(make_records("self-hosted"), "self-hosted"))
+        for cloud in ("gcp", "aws"):
+            with self.subTest(cloud=cloud), self.assertRaisesRegex(ValueError, "missing image records"):
+                containers.manifest(cloud, OWNER, SOURCE_SHA, RUN_ID, RUN_ATTEMPT, records, select_cloud=True)
+
+    def test_default_publication_keeps_shared_and_deployment_specific_tags_together(self):
+        for missing in ("kubernetes-api-amd64", "docker-compose-web-arm64"):
+            records = [entry for entry in make_records() if entry["id"] != missing]
+            with self.subTest(missing=missing), self.assertRaisesRegex(ValueError, missing):
+                containers.manifest("self-hosted", OWNER, SOURCE_SHA, RUN_ID, RUN_ATTEMPT, records, select_cloud=True)
+
+    def test_kubernetes_still_requires_both_architectures_and_every_shared_service(self):
+        for missing in ("kubernetes-api-amd64", "docker-compose-runtime-arm64", "docker-compose-query-amd64",
+                        "docker-compose-signaling-arm64", "kubernetes-migration-amd64"):
+            records = [entry for entry in make_records() if entry["id"] != missing]
+            with self.subTest(missing=missing), self.assertRaisesRegex(ValueError, missing):
+                containers.manifest("kubernetes", OWNER, SOURCE_SHA, RUN_ID, RUN_ATTEMPT, records, select_cloud=True)
+
+    def test_retry_reuses_successes_and_selects_latest_attempt_without_changing_provenance(self):
+        records = make_records("kubernetes")
+        replacement = containers.record("kubernetes-web-amd64", OWNER, SOURCE_SHA, "sha256:" + "c" * 64, RUN_ID, "2")
+        records.append(replacement)
+        result = containers.manifest("kubernetes", OWNER, SOURCE_SHA, RUN_ID, "3", records)
+        self.assertEqual(result["build"], {"run_id": RUN_ID, "run_attempt": "3"})
+        self.assertIn(replacement, result["images"])
+        self.assertEqual(sum(entry["build"]["run_attempt"] == "1" for entry in result["images"]), 23)
+        self.assertEqual(result, containers.manifest("kubernetes", OWNER, SOURCE_SHA, RUN_ID, "3", list(reversed(records))))
+        self.assertEqual(containers.validate_manifest(result, SOURCE_SHA, RUN_ID, "3"), result)
+
+    def test_retry_rejects_foreign_future_and_corrupt_records_even_when_superseded(self):
+        cases = [
+            containers.record("kubernetes-api-amd64", OWNER, "d" * 40, DIGEST, RUN_ID, "1"),
+            containers.record("kubernetes-api-amd64", OWNER, SOURCE_SHA, DIGEST, "999", "1"),
+            containers.record("kubernetes-api-amd64", OWNER, SOURCE_SHA, DIGEST, RUN_ID, "4"),
+            dict(containers.record("kubernetes-api-amd64", OWNER, SOURCE_SHA, DIGEST, RUN_ID, "1"), extra="unexpected"),
+        ]
+        records = [containers.record(entry["id"], OWNER, SOURCE_SHA, DIGEST, RUN_ID, "2")
+                   for entry in containers.matrix("kubernetes")["include"]]
+        for invalid in cases:
+            with self.subTest(record=invalid), self.assertRaisesRegex(ValueError, "does not match the release"):
+                containers.manifest("kubernetes", OWNER, SOURCE_SHA, RUN_ID, "3", records + [invalid])
+        with self.assertRaisesRegex(ValueError, "duplicate image record"):
+            containers.manifest("kubernetes", OWNER, SOURCE_SHA, RUN_ID, "3", records + [records[0]])
+
+    def test_scoped_cli_reads_successful_records_from_multiple_attempts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            records = root / "records"
+            records.mkdir()
+            first = records / "container-record-12345-1-helpers-amd64"
+            first.mkdir()
+            for entry in make_records():
+                if entry["id"] != "kubernetes-web-amd64":
+                    (first / f"{entry['id']}.json").write_text(json.dumps(entry))
+            second = records / "container-record-12345-2-kubernetes-web-amd64"
+            second.mkdir()
+            repaired = containers.record("kubernetes-web-amd64", OWNER, SOURCE_SHA, DIGEST, RUN_ID, "2")
+            (second / "kubernetes-web-amd64.json").write_text(json.dumps(repaired))
+            output = root / "release.json"
+            self.assertEqual(containers.main([
+                "manifest", "--cloud", "kubernetes", "--select-cloud", "--records-dir", str(records),
+                "--owner", OWNER, "--source-sha", SOURCE_SHA, "--run-id", RUN_ID,
+                "--run-attempt", "2", "--output", str(output),
+            ]), 0)
+            release = json.loads(output.read_text())
+            self.assertEqual(len(release["images"]), 24)
+            self.assertIn(repaired, release["images"])
+            self.assertEqual(containers.validate_manifest(release, SOURCE_SHA, RUN_ID, "2"), release)
+
     def test_complete_release_is_sorted_and_references_digests(self):
         records = make_records()
         manifest = merge(list(reversed(records)))

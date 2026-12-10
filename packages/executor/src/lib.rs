@@ -38,6 +38,8 @@ extern crate flow_like_runtime as flow_like;
 #[cfg(feature = "benchmarks")]
 pub mod benchmark;
 
+pub mod append_commit;
+pub(crate) mod bits;
 pub mod channel;
 #[cfg(feature = "code-sandbox")]
 pub mod code_sandbox;

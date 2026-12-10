@@ -9,7 +9,7 @@ use flow_like::flow::node::NodeLogic;
 use flow_like::flow_like_model_provider::provider::{ModelProviderConfiguration, OpenAIConfig};
 use flow_like::flow_like_storage::Path;
 use flow_like::flow_like_storage::files::store::FlowLikeStore;
-use flow_like::hub::{Environment, Hub};
+use flow_like::hub::{Environment, Hub, OpenIdUserInfoSource};
 use flow_like::state::{FlowLikeState, FlowNodeRegistryInner};
 use flow_like::utils::compression::ConditionalRead;
 use flow_like_secrets::{
@@ -698,6 +698,8 @@ struct OpenIdValidationSettings {
     tenant_id: Option<uuid::Uuid>,
     leeway: u64,
     require_access_token_use: bool,
+    user_info_source: OpenIdUserInfoSource,
+    required_access_token_scopes: BTreeSet<String>,
 }
 
 /// Statement pinning a pooled Postgres session to UTC.
@@ -786,10 +788,12 @@ pub struct State {
     /// Hydrated boards pinned to the object identity they were loaded from. See
     /// [`State::master_board`] for the validation contract.
     board_cache: moka::sync::Cache<String, Arc<CachedBoard>>,
-    /// Tokenised board parts per (board revision, WASM catalog); answers sync polls without
-    /// re-serialising. Keyed by the ETag, so it never needs explicit invalidation.
+    /// Tokenised board parts of each board's newest revision on this instance; answers sync polls
+    /// without re-serialising. Keyed by board and version; the value carries the revision (ETag +
+    /// WASM catalog) it was built from, so a newer revision replaces the entry and a board never
+    /// holds more than one full snapshot here.
     pub board_sync_cache:
-        moka::sync::Cache<String, Arc<flow_like::flow::board::sync::BoardSyncSnapshot>>,
+        moka::sync::Cache<String, (String, Arc<flow_like::flow::board::sync::BoardSyncSnapshot>)>,
     /// The most recent snapshot built for a board on this instance, keyed like `board_cache`.
     /// Only ever the *starting point* of the next build (`from_board_incremental` reuses tokens
     /// by payload comparison), so a stale or foreign entry costs hashing time, never correctness.
@@ -1130,12 +1134,17 @@ async fn load_locked_storage(
         .map(Arc::new)
 }
 
+/// Statements slower than this are logged in every environment.
+const SLOW_STATEMENT: Duration = Duration::from_secs(1);
+
 /// A supplied connection keeps the caller's dialect; otherwise `DATABASE_URL` is opened lazily.
+/// Development logs every statement; at a few hundred requests a second that log costs the
+/// node more CPU than the API itself.
 async fn connect_database(
     database: Option<DatabaseConnection>,
     dialect: Option<DbDialect>,
     secrets: &SecretStore,
-    sqlx_logging: bool,
+    log_every_statement: bool,
 ) -> (DatabaseConnection, DbDialect) {
     let db = match database {
         Some(database) => database,
@@ -1152,7 +1161,13 @@ async fn connect_database(
                 .connect_timeout(Duration::from_secs(8))
                 .acquire_timeout(Duration::from_secs(8))
                 .connect_lazy(true)
-                .sqlx_logging(sqlx_logging);
+                .sqlx_logging(true)
+                .sqlx_logging_level(if log_every_statement {
+                    log::LevelFilter::Info
+                } else {
+                    log::LevelFilter::Off
+                })
+                .sqlx_slow_statements_logging_settings(log::LevelFilter::Warn, SLOW_STATEMENT);
             pin_session_time_zone_to_utc(&mut opt);
 
             Database::connect(opt)
@@ -1835,15 +1850,8 @@ impl State {
     pub(crate) async fn validate_token(&self, token: &str) -> Result<ValidatedOpenIdToken> {
         let settings = self.openid_validation_settings()?;
         let claims = self.decode_openid_token(token, &settings).await?;
-        let expires_at = validate_openid_claims(
-            &claims,
-            &settings.issuer,
-            &settings.client_ids,
-            &settings.audience,
-            settings.tenant_id,
-            chrono::Utc::now().timestamp(),
-            settings.leeway,
-        )?;
+        let expires_at =
+            validate_platform_openid_claims(&claims, &settings, chrono::Utc::now().timestamp())?;
 
         Ok(ValidatedOpenIdToken { claims, expires_at })
     }
@@ -2392,6 +2400,28 @@ fn openid_validation_settings_for_hub(
         client_ids.insert(additional.to_string());
     }
 
+    let required_access_token_scopes = config
+        .required_access_token_scopes
+        .iter()
+        .map(|scope| {
+            exact_nonempty_str("authentication.openid.required_access_token_scopes", scope)?;
+            if scope.chars().any(char::is_whitespace) {
+                bail!("Each required access-token scope must be a single scope name");
+            }
+            Ok(scope.clone())
+        })
+        .collect::<Result<BTreeSet<_>>>()?;
+    if config.user_info_source == OpenIdUserInfoSource::AccessTokenClaims {
+        if config.audience.is_none() || client_ids.contains(audience) {
+            bail!(
+                "Access-token profile claims require an explicit API audience distinct from every client_id"
+            );
+        }
+        if required_access_token_scopes.is_empty() {
+            bail!("Access-token profile claims require at least one delegated access-token scope");
+        }
+    }
+
     Ok(OpenIdValidationSettings {
         tenant_id: entra_tenant_from_issuer(issuer),
         issuer: issuer.to_string(),
@@ -2400,6 +2430,8 @@ fn openid_validation_settings_for_hub(
         jwks_url: jwks_url.to_string(),
         leeway: overrides.leeway_seconds,
         require_access_token_use: config.cognito.is_some(),
+        user_info_source: config.user_info_source,
+        required_access_token_scopes,
     })
 }
 
@@ -2716,6 +2748,56 @@ fn validate_openid_claims(
         }
     }
 
+    Ok(expires_at)
+}
+
+fn validate_platform_openid_claims(
+    claims: &HashMap<String, Value>,
+    settings: &OpenIdValidationSettings,
+    now: i64,
+) -> Result<i64> {
+    let expires_at = validate_openid_claims(
+        claims,
+        &settings.issuer,
+        &settings.client_ids,
+        &settings.audience,
+        settings.tenant_id,
+        now,
+        settings.leeway,
+    )?;
+    if settings.user_info_source == OpenIdUserInfoSource::AccessTokenClaims
+        || !settings.required_access_token_scopes.is_empty()
+    {
+        if !claims.contains_key("aud")
+            || !["client_id", "azp", "appid"]
+                .iter()
+                .any(|claim| claims.contains_key(*claim))
+        {
+            bail!("Delegated access tokens require an API audience and an authorized client");
+        }
+        if claims.get("idtyp").and_then(Value::as_str) == Some("app") {
+            bail!("Application-only tokens cannot authenticate a user");
+        }
+        if let Some(purpose) = claims.get("token_use")
+            && purpose.as_str() != Some("access")
+        {
+            bail!("This deployment requires an access token");
+        }
+        let scopes = claims
+            .get("scp")
+            .or_else(|| claims.get("scope"))
+            .and_then(Value::as_str)
+            .ok_or_else(|| anyhow!("Access token has no delegated scope claim"))?;
+        let scopes = scopes.split_ascii_whitespace().collect::<BTreeSet<_>>();
+        if scopes.is_empty()
+            || !settings
+                .required_access_token_scopes
+                .iter()
+                .all(|required| scopes.contains(required.as_str()))
+        {
+            bail!("Access token is missing a required delegated scope");
+        }
+    }
     Ok(expires_at)
 }
 
@@ -3239,6 +3321,142 @@ mod tests {
         values.iter().map(|value| (*value).to_string()).collect()
     }
 
+    #[test]
+    fn access_token_profile_configuration_requires_scopes_and_a_separate_api() {
+        let mut document: Value = serde_json::from_str(include_str!(
+            "../../../apps/backend/kubernetes/flow-like.config.example.json"
+        ))
+        .unwrap();
+        let config = crate::runtime_config::EffectiveConfig::parse(&document.to_string()).unwrap();
+        let settings =
+            super::openid_validation_settings_for_hub(&config.hub, &config.openid).unwrap();
+        assert_eq!(
+            settings.user_info_source,
+            flow_like::hub::OpenIdUserInfoSource::UserInfoEndpoint
+        );
+        assert!(settings.required_access_token_scopes.is_empty());
+
+        let openid = &mut document["authentication"]["openid"];
+        openid["client_id"] = serde_json::json!("spa-client");
+        openid["audience"] = serde_json::json!("api-resource");
+        openid["user_info_source"] = serde_json::json!("access_token_claims");
+        openid["required_access_token_scopes"] = serde_json::json!(["access_as_user"]);
+        let config = crate::runtime_config::EffectiveConfig::parse(&document.to_string()).unwrap();
+        assert!(super::openid_validation_settings_for_hub(&config.hub, &config.openid).is_ok());
+
+        for (field, invalid) in [
+            ("audience", Value::Null),
+            ("audience", serde_json::json!("spa-client")),
+            ("additional_client_ids", serde_json::json!(["api-resource"])),
+            ("required_access_token_scopes", serde_json::json!([])),
+            ("required_access_token_scopes", serde_json::json!([""])),
+            (
+                "required_access_token_scopes",
+                serde_json::json!(["access_as_user other"]),
+            ),
+        ] {
+            let mut invalid_document = document.clone();
+            invalid_document["authentication"]["openid"][field] = invalid;
+            let config =
+                crate::runtime_config::EffectiveConfig::parse(&invalid_document.to_string())
+                    .unwrap();
+            assert!(
+                super::openid_validation_settings_for_hub(&config.hub, &config.openid).is_err(),
+                "{field}"
+            );
+        }
+    }
+
+    fn entra_profile_settings() -> OpenIdValidationSettings {
+        let tenant = uuid::Uuid::parse_str("9b25a302-128b-4b2f-92b4-952ff3094115").unwrap();
+        OpenIdValidationSettings {
+            issuer: format!("https://login.microsoftonline.com/{tenant}/v2.0"),
+            client_ids: client_ids(&["spa-client"]),
+            audience: "api-resource".into(),
+            jwks_url: format!("https://login.microsoftonline.com/{tenant}/discovery/v2.0/keys"),
+            tenant_id: Some(tenant),
+            leeway: 0,
+            require_access_token_use: false,
+            user_info_source: flow_like::hub::OpenIdUserInfoSource::AccessTokenClaims,
+            required_access_token_scopes: client_ids(&["access_as_user"]),
+        }
+    }
+
+    fn entra_profile_claims() -> HashMap<String, Value> {
+        let settings = entra_profile_settings();
+        claims(&[
+            ("iss", Value::String(settings.issuer)),
+            ("sub", Value::String("pairwise-api-subject".into())),
+            ("aud", Value::String(settings.audience)),
+            ("azp", Value::String("spa-client".into())),
+            (
+                "tid",
+                Value::String(settings.tenant_id.unwrap().to_string()),
+            ),
+            ("scp", Value::String("openid access_as_user".into())),
+            ("exp", Value::from(2_000_i64)),
+        ])
+    }
+
+    #[test]
+    fn access_token_profile_requires_resource_client_tenant_subject_and_delegation() {
+        let settings = entra_profile_settings();
+        let valid = entra_profile_claims();
+        assert_eq!(
+            super::validate_platform_openid_claims(&valid, &settings, 1_000).unwrap(),
+            2_000
+        );
+        for missing in ["iss", "sub", "aud", "azp", "tid", "scp", "exp"] {
+            let mut invalid = valid.clone();
+            invalid.remove(missing);
+            assert!(
+                super::validate_platform_openid_claims(&invalid, &settings, 1_000).is_err(),
+                "missing {missing}"
+            );
+        }
+        for (field, value) in [
+            (
+                "iss",
+                serde_json::json!("https://login.microsoftonline.com/common/v2.0"),
+            ),
+            ("sub", Value::Null),
+            ("aud", serde_json::json!("spa-client")),
+            (
+                "aud",
+                serde_json::json!("00000003-0000-0000-c000-000000000000"),
+            ),
+            ("azp", serde_json::json!("other-client")),
+            ("azp", Value::Null),
+            (
+                "tid",
+                serde_json::json!("1beef8dc-a327-4820-a82c-e7105fc16e8e"),
+            ),
+            ("scp", serde_json::json!("access_as_user_extra")),
+            ("scp", serde_json::json!(["access_as_user"])),
+            ("scp", Value::Null),
+            ("idtyp", serde_json::json!("app")),
+            ("token_use", serde_json::json!("id")),
+            ("token_use", Value::Null),
+            ("exp", Value::from(1_000_i64)),
+        ] {
+            let mut invalid = valid.clone();
+            invalid.insert(field.into(), value);
+            assert!(
+                super::validate_platform_openid_claims(&invalid, &settings, 1_000).is_err(),
+                "invalid {field}"
+            );
+        }
+        let mut app_only = valid.clone();
+        app_only.remove("scp");
+        app_only.insert("roles".into(), serde_json::json!(["access_as_user"]));
+        assert!(super::validate_platform_openid_claims(&app_only, &settings, 1_000).is_err());
+
+        let mut standard_scope = valid;
+        let scopes = standard_scope.remove("scp").unwrap();
+        standard_scope.insert("scope".into(), scopes);
+        assert!(super::validate_platform_openid_claims(&standard_scope, &settings, 1_000).is_ok());
+    }
+
     fn rsa_jwk(algorithm: &str, kid: &str) -> Jwk {
         serde_json::from_value(serde_json::json!({
             "kty": "RSA",
@@ -3663,6 +3881,8 @@ mod tests {
             tenant_id: None,
             leeway: 0,
             require_access_token_use: true,
+            user_info_source: flow_like::hub::OpenIdUserInfoSource::UserInfoEndpoint,
+            required_access_token_scopes: BTreeSet::new(),
         }
     }
 

@@ -150,17 +150,16 @@ mod tests {
     use jsonwebtoken::{DecodingKey, Validation, decode, decode_header};
     use rsa::pkcs1::EncodeRsaPrivateKey;
     use rsa::pkcs8::{EncodePrivateKey, EncodePublicKey, LineEnding};
-    use rsa::{RsaPrivateKey, RsaPublicKey};
+    use rsa::{PrivateKey, PublicKey};
     use serde_json::json;
 
     const EMAIL: &str = "channels@test-project.iam.gserviceaccount.com";
 
     fn throwaway_key() -> (String, String, String) {
-        let mut rng = rand::thread_rng();
-        let key = RsaPrivateKey::new(&mut rng, 1024).expect("throwaway key");
+        let key = PrivateKey::new(&mut rand::rng(), 1024).expect("throwaway key");
         let pkcs8 = key.to_pkcs8_pem(LineEnding::LF).unwrap().to_string();
         let pkcs1 = key.to_pkcs1_pem(LineEnding::LF).unwrap().to_string();
-        let public = RsaPublicKey::from(&key)
+        let public = PublicKey::from(&key)
             .to_public_key_pem(LineEnding::LF)
             .unwrap();
         (pkcs8, pkcs1, public)

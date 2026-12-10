@@ -143,8 +143,14 @@ async fn python_bash_and_coreutils_run_with_a_workspace() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_host_starts_from_modules_compiled_ahead_without_compiling() {
+async fn a_host_starts_from_modules_another_host_compiled_without_compiling() {
     let memory_bytes = 1024 * 1024 * 1024;
+    let script = || {
+        command(
+            "bash",
+            &["-c", "echo hi | tr a-z A-Z; python -c 'print(6 * 7)'"],
+        )
+    };
     let baked = tempfile::tempdir().unwrap();
     let Some(baking) = load(SandboxConfig {
         memory_bytes,
@@ -155,11 +161,8 @@ async fn a_host_starts_from_modules_compiled_ahead_without_compiling() {
     else {
         return;
     };
-    let started = Instant::now();
-    let compiled = baking.precompile(&[]).await.unwrap();
-    eprintln!("precompile: {compiled:?} in {:?}", started.elapsed());
-    assert!(compiled.programs >= 3, "{compiled:?}");
-    assert_eq!(baking.precompile(&[]).await.unwrap(), compiled);
+    let compiled = run(&baking, "bash, coreutils and python compiled", script()).await;
+    assert_eq!(stdout(&compiled), "HI\n42");
     drop(baking);
 
     let own = tempfile::tempdir().unwrap();
@@ -170,16 +173,8 @@ async fn a_host_starts_from_modules_compiled_ahead_without_compiling() {
     })
     .await
     .unwrap();
-    let output = run(
-        &host,
-        "prebuilt bash, coreutils and python",
-        command(
-            "bash",
-            &["-c", "echo hi | tr a-z A-Z; python -c 'print(6 * 7)'"],
-        ),
-    )
-    .await;
-    assert_eq!(stdout(&output), "HI\n42");
+    let prebuilt = run(&host, "bash, coreutils and python prebuilt", script()).await;
+    assert_eq!(stdout(&prebuilt), "HI\n42");
     assert_eq!(
         std::fs::read_dir(own.path()).unwrap().count(),
         0,
@@ -220,6 +215,13 @@ async fn cancelling_stops_a_sleeping_program() {
     let Some(sandbox) = sandbox(512 * 1024 * 1024).await else {
         return;
     };
+    let compiled = run(
+        &sandbox,
+        "python compiled",
+        command("python", &["-c", "pass"]),
+    )
+    .await;
+    assert_eq!(stdout(&compiled), "");
     let started = Instant::now();
     let output = sandbox
         .run(

@@ -12,6 +12,7 @@ import {
 	upsertCommentCommand,
 	upsertLayerCommand,
 } from "./command/generic-command";
+import { buildPinCache } from "./flow-layout/canvas";
 import { geometrySchemasCompatible } from "./geometry";
 import { detectFormat } from "./importer/detect";
 import { buildImportCommands } from "./importer/import-commands";
@@ -798,7 +799,7 @@ export function parseBoard(
 ) {
 	const nodes: any[] = [];
 	const edges: any[] = [];
-	const cache = new Map<string, [IPin, INode | ILayer, boolean]>();
+	const cache = buildPinCache(board, currentLayer);
 	const oldNodesMap = new Map<string, any>();
 	const oldEdgesMap = new Map<string, any>();
 	const addedNodeIds = new Set<string>(); // Track which node IDs have been added
@@ -851,9 +852,6 @@ export function parseBoard(
 
 	for (const node of Object.values(board.nodes)) {
 		const nodeLayer = (node.layer ?? "") === "" ? undefined : node.layer;
-		for (const pin of Object.values(node.pins)) {
-			cache.set(pin.id, [pin, node, nodeLayer === currentLayer]);
-		}
 		if (nodeLayer !== currentLayer) continue;
 
 		// Skip if this node ID has already been added (prevents duplicates)
@@ -1011,8 +1009,6 @@ export function parseBoard(
 							...pin,
 							pin_type: invertPinType(pin.pin_type),
 						};
-						// cache the inverted pin with the layer as owner; visibility = true (we are inside this layer)
-						cache.set(inverted.id, [inverted, layer, true]);
 						// Pins that become Output feed the -input node; those that become Input feed the -return node
 						if (inverted.pin_type === IPinType.Output) {
 							inputNodePins[inverted.id] = inverted;
@@ -1090,7 +1086,6 @@ export function parseBoard(
 				for (const pin of Object.values(layer.pins)) {
 					const [_, node] = cache.get(pin.id) ?? [pin.id, layer];
 					if (node) lookup[pin.id] = node;
-					cache.set(pin.id, [pin, node, true]);
 				}
 
 			activeLayer.add(layer.id);

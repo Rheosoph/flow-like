@@ -468,7 +468,7 @@ function PriceSummary({
 		view.deployment === "local" && !view.isInstalled ? view.size : undefined,
 	);
 	return (
-		<div className="min-w-0 flex-1">
+		<div className="min-w-0 flex-1" title={priceText.referenceDetails}>
 			<div className="flex min-w-0 items-baseline gap-2">
 				<span
 					className={cn(

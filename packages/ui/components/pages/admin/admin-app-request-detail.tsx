@@ -173,7 +173,7 @@ function buildPageSurface(page: IPage): Surface | null {
 	};
 }
 
-function AdminPagePreview({
+export function AdminPagePreview({
 	page,
 	appId,
 }: {

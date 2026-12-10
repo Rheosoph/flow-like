@@ -155,6 +155,9 @@ jobs:
       - name: Run packages/ui tests
         if: ${{ !cancelled() && steps.frontend-install.outcome == 'success' }}
         run: bun run test:ui
+      - name: Test web OAuth session and deployment callbacks
+        if: ${{ !cancelled() && steps.frontend-install.outcome == 'success' }}
+        run: bunx vitest run --environment happy-dom --maxWorkers 2 apps/web/lib/oauth-runtime.test.ts apps/web/lib/oauth-service.test.ts
       - name: Test the widget bundler
         if: ${{ !cancelled() && steps.frontend-install.outcome == 'success' }}
         run: bun test

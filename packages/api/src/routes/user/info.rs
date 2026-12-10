@@ -172,6 +172,8 @@ pub async fn user_info(
         return Err(ApiError::NOT_FOUND);
     }
 
+    crate::routes::user::guard_deleted_account_resurrection(&state, &sub).await?;
+
     let handle = handle_for(
         &state.db,
         &sub,

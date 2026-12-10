@@ -28,8 +28,10 @@ use super::{
 };
 
 pub mod anthropic;
+pub mod antigravity;
 pub mod bedrock;
 pub mod claude_code;
+mod cli_turn;
 pub mod cohere;
 pub mod custom;
 pub mod deepseek;

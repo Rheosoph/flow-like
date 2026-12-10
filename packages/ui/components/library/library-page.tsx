@@ -19,9 +19,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useInvoke } from "../../hooks/use-invoke";
 import { useIsMobile } from "../../hooks/use-mobile";
+import { useRecentAppScope, useRecentApps } from "../../hooks/use-recent-apps";
 import { useSearch } from "../../hooks/use-search-index";
 import { useAppCategoryLabel } from "../../lib/app-category";
 import { emitGuideEvent } from "../../lib/guide/guide-events";
+import { recordRecentApp } from "../../lib/recent-apps";
 import { asArray, isRecord } from "../../lib/response-shape";
 import type { IProfileApp } from "../../lib/schema/profile/profile";
 import { nowSystemTime } from "../../lib/time/now";
@@ -33,6 +35,7 @@ import { EmptyState } from "../ui/empty-state";
 import { Input } from "../ui/input";
 import { useMobileHeader } from "../ui/mobile-header";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
+import { JumpBackInShelf, RecentlyUpdatedRail } from "./library-recent";
 import {
 	FavoritesSection,
 	JoinInline,
@@ -46,7 +49,10 @@ import { SuiteShelf } from "./library-suite-shelf";
 import type { LibraryItem, SortMode } from "./library-types";
 import {
 	CATEGORY_COLORS,
+	RECENT_SHELVES_MIN_APPS,
 	appPairs,
+	recentlyUpdatedItems,
+	recentlyUsedItems,
 	sortItems,
 	sortItemsByRank,
 	toLibraryItem,
@@ -100,20 +106,26 @@ export function LibraryPage({
 	const isMobile = useIsMobile();
 	const mainRef = useRef<HTMLElement>(null);
 	useRequestBotDen(true, mainRef);
+	const recentScope = useRecentAppScope();
+	const recentScopeKey = JSON.stringify(recentScope);
+	const recentUses = useRecentApps(recentScope);
 
 	// Navigating away used to invalidate the entire query cache. The library is
 	// still mounted while the router transitions, so it immediately refetched
 	// its own app list and reshuffled the grid under the pointer. The target
 	// route refetches what it needs on mount anyway.
+	// Opens are recorded here as well as on the app page: an app without an
+	// active event never reaches the page's recorder.
 	const handleAppClick = useCallback(
 		(appId: string) => {
+			recordRecentApp(JSON.parse(recentScopeKey), appId);
 			if (onAppClickProp) {
 				onAppClickProp(appId);
 				return;
 			}
 			router.push(`/use?id=${appId}`);
 		},
-		[onAppClickProp, router],
+		[onAppClickProp, recentScopeKey, router],
 	);
 
 	const appHref = useCallback((appId: string) => `/use?id=${appId}`, []);
@@ -230,9 +242,23 @@ export function LibraryPage({
 		[allItems, profileAppMap, sortMode],
 	);
 
-	const recentItems = useMemo(
-		() => sortItems(itemsForDisplay, "recent").slice(0, 10),
-		[itemsForDisplay],
+	const showRecentShelves =
+		!visibilityMode && allItems.length >= RECENT_SHELVES_MIN_APPS;
+
+	const jumpBackInItems = useMemo(() => {
+		if (!showRecentShelves) return [];
+		const shelved = new Set(
+			[...pinnedItems, ...favoriteItems].map((item) => item.id),
+		);
+		return recentlyUsedItems(allItems, recentUses, shelved);
+	}, [showRecentShelves, allItems, recentUses, pinnedItems, favoriteItems]);
+
+	const updatedItems = useMemo(
+		() =>
+			showRecentShelves && !isMobile
+				? recentlyUpdatedItems(allItems, Date.now())
+				: [],
+		[showRecentShelves, isMobile, allItems],
 	);
 
 	// Suites own their member apps in the grid below: an app that belongs to a
@@ -444,6 +470,11 @@ export function LibraryPage({
 	}
 
 	const isSearching = searchQuery.length > 0;
+	const hasTopShelves =
+		!visibilityMode &&
+		(pinnedItems.length > 0 ||
+			favoriteItems.length > 0 ||
+			jumpBackInItems.length > 0);
 	const toggleSort = () =>
 		setSortMode((s) => (s === "recent" ? "alpha" : "recent"));
 
@@ -580,84 +611,81 @@ export function LibraryPage({
 						isMobile={isMobile}
 					/>
 				) : (
-					<div className={isMobile ? "space-y-5" : "space-y-10"}>
-						{pinnedItems.length > 0 && !visibilityMode && (
-							<PinnedHero
-								items={pinnedItems}
+					<div className="flex items-start gap-8">
+						<div
+							className={`min-w-0 flex-1 ${isMobile ? "space-y-5" : "space-y-10"}`}
+						>
+							{pinnedItems.length > 0 && !visibilityMode && (
+								<PinnedHero
+									items={pinnedItems}
+									onAppClick={handleAppClick}
+									settingsHref={appSettingsHref}
+									appHref={appHref}
+									isMobile={isMobile}
+								/>
+							)}
+
+							{favoriteItems.length > 0 && !visibilityMode && (
+								<FavoritesSection
+									items={favoriteItems}
+									onAppClick={handleAppClick}
+									settingsHref={appSettingsHref}
+									onReorder={handleFavoriteReorder}
+									appHref={appHref}
+									isMobile={isMobile}
+								/>
+							)}
+
+							<JumpBackInShelf
+								items={jumpBackInItems}
 								onAppClick={handleAppClick}
 								settingsHref={appSettingsHref}
 								appHref={appHref}
 								isMobile={isMobile}
 							/>
+
+							{hasTopShelves && <div className="border-t border-border/10" />}
+
+							{suiteGroups.length > 0 && (
+								<SuiteShelf
+									suites={suiteGroups}
+									onAppClick={handleAppClick}
+									settingsHref={appSettingsHref}
+									appHref={appHref}
+									visibilityMode={visibilityMode}
+									activeAppIds={activeAppIds}
+									onToggleVisibility={handleToggleVisibility}
+									isMobile={isMobile}
+								/>
+							)}
+
+							{categorizedItems.map(({ label, items }) => (
+								<Section
+									key={label}
+									title={label}
+									items={items}
+									onAppClick={handleAppClick}
+									settingsHref={appSettingsHref}
+									visibilityMode={visibilityMode}
+									activeAppIds={activeAppIds}
+									onToggleVisibility={handleToggleVisibility}
+									appHref={appHref}
+									categoryColor={isMobile ? undefined : CATEGORY_COLORS[label]}
+									isMobile={isMobile}
+									showSeeAll={isMobile}
+								/>
+							))}
+						</div>
+
+						{updatedItems.length > 0 && (
+							<aside className="sticky top-0 hidden w-72 shrink-0 xl:block">
+								<RecentlyUpdatedRail
+									items={updatedItems}
+									onAppClick={handleAppClick}
+									appHref={appHref}
+								/>
+							</aside>
 						)}
-
-						{favoriteItems.length > 0 && !visibilityMode && (
-							<FavoritesSection
-								items={favoriteItems}
-								onAppClick={handleAppClick}
-								settingsHref={appSettingsHref}
-								onReorder={handleFavoriteReorder}
-								appHref={appHref}
-								isMobile={isMobile}
-							/>
-						)}
-
-						{(pinnedItems.length > 0 || favoriteItems.length > 0) &&
-							!visibilityMode && <div className="border-t border-border/10" />}
-
-						{recentItems.length > 0 && (
-							<Section
-								title={t("recentlyUpdated", "Recently updated")}
-								icon={
-									isMobile ? undefined : (
-										<Clock className="h-3.5 w-3.5 text-muted-foreground/50" />
-									)
-								}
-								items={recentItems}
-								onAppClick={handleAppClick}
-								settingsHref={appSettingsHref}
-								visibilityMode={visibilityMode}
-								activeAppIds={activeAppIds}
-								onToggleVisibility={handleToggleVisibility}
-								appHref={appHref}
-								isMobile={isMobile}
-								showSeeAll={isMobile}
-							/>
-						)}
-
-						{suiteGroups.length > 0 && (
-							<SuiteShelf
-								suites={suiteGroups}
-								onAppClick={handleAppClick}
-								settingsHref={appSettingsHref}
-								appHref={appHref}
-								visibilityMode={visibilityMode}
-								activeAppIds={activeAppIds}
-								onToggleVisibility={handleToggleVisibility}
-								isMobile={isMobile}
-							/>
-						)}
-
-						{recentItems.length > 0 &&
-							categorizedItems.length > 0 &&
-							!isMobile && <div className="border-t border-border/10" />}
-
-						{categorizedItems.map(({ label, items }) => (
-							<Section
-								key={label}
-								title={label}
-								items={items}
-								onAppClick={handleAppClick}
-								settingsHref={appSettingsHref}
-								visibilityMode={visibilityMode}
-								activeAppIds={activeAppIds}
-								onToggleVisibility={handleToggleVisibility}
-								appHref={appHref}
-								categoryColor={isMobile ? undefined : CATEGORY_COLORS[label]}
-								isMobile={isMobile}
-								showSeeAll={isMobile}
-							/>
-						))}
 					</div>
 				)}
 			</div>

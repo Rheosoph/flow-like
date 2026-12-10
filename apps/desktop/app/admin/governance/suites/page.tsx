@@ -1,12 +1,15 @@
 "use client";
 
-import { AdminSuitePublicationsPage, Skeleton } from "@flow-like/flow-like-ui";
-import { Suspense } from "react";
+import { govHref } from "@flow-like/flow-like-ui";
+import { useRouter } from "next/navigation";
+import { useEffect } from "react";
 
-export default function AdminGovernanceSuitesPage() {
-	return (
-		<Suspense fallback={<Skeleton className="h-full w-full" />}>
-			<AdminSuitePublicationsPage />
-		</Suspense>
-	);
+export default function Page() {
+	const router = useRouter();
+
+	useEffect(() => {
+		router.replace(govHref.reviewsOfKind("suite"));
+	}, [router]);
+
+	return null;
 }

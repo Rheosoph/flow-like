@@ -20,6 +20,7 @@ ENV CARGO_BUILD_JOBS=2
 
 RUN --mount=type=cache,target=/cargo-home,id=cargo-home-rust-beta-2026-09-27,sharing=shared \
     --mount=type=cache,target=/app/target,id=cargo-target-gcp-executor-rust-beta-2026-09-27,sharing=locked \
+    sh .github/scripts/refresh-cargo-source-mtimes.sh && \
     CARGO_HOME=/cargo-home cargo build --locked --release --package gcp-executor \
     && strip -s /app/target/release/gcp-executor \
     && cp /app/target/release/gcp-executor /tmp/gcp-executor

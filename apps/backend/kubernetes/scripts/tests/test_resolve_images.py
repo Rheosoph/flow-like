@@ -107,6 +107,46 @@ class ResolveTest(unittest.TestCase):
         result = subprocess.run(["python3", str(BASE / "scripts/resolve-images.py"), "--token", "x"], capture_output=True, text=True)
         self.assertNotEqual(result.returncode, 0)
 
+    def test_selected_components_do_not_require_unpublished_disabled_images(self):
+        available = digests("rheosoph")
+        del available[("rheosoph/flow-like-docker-compose-query", "dev")]
+        registry = Registry(available)
+        selected = [component for component in resolve.REPOSITORIES if component != "query"]
+        resolved = resolve.resolve_all("ghcr.io/rheosoph", "dev", opener=registry, components=selected + ["api"])
+        self.assertEqual(list(resolved), selected)
+        self.assertFalse(any("flow-like-docker-compose-query" in request.full_url for request in registry.requests))
+        with self.assertRaisesRegex(ValueError, "flow-like-docker-compose-query:dev returned HTTP 404"):
+            resolve.resolve_all("ghcr.io/rheosoph", "dev", opener=Registry(available))
+
+    def test_partial_resolution_preserves_other_components_and_sandbox(self):
+        existing = {
+            "query": {"enabled": False, "image": {"repository": "keep/query", "digest": DIGEST}},
+            "executionManager": {"sandbox": {"image": "keep/executor@" + DIGEST}},
+        }
+        resolved = resolve.resolve_all("ghcr.io/rheosoph", "dev", opener=Registry(digests("rheosoph")), components=["web"])
+        values = resolve.image_values(resolved, "dev", existing)
+        self.assertEqual(values["web"]["image"]["digest"], resolved["web"][1])
+        self.assertEqual(values["query"], existing["query"])
+        self.assertEqual(values["executionManager"]["sandbox"]["image"], "keep/executor@" + DIGEST)
+        self.assertNotIn("executor", values)
+
+    def test_executor_selection_updates_every_executor_image(self):
+        resolved = resolve.resolve_all("ghcr.io/rheosoph", "dev", opener=Registry(digests("rheosoph")), components=["executor"])
+        values = resolve.image_values(resolved, "dev")
+        repository, digest = resolved["executor"]
+        self.assertEqual(values["executorPool"]["image"], values["executor"]["image"])
+        self.assertEqual(values["executionManager"]["sandbox"]["image"], repository + "@" + digest)
+
+    def test_invalid_component_selection_fails_before_network(self):
+        registry = Registry({})
+        for selected in ([], ["api", "typo"]):
+            with self.assertRaisesRegex(ValueError, "known image component"):
+                resolve.resolve_all("ghcr.io/rheosoph", "dev", opener=registry, components=selected)
+        self.assertEqual(registry.requests, [])
+        result = subprocess.run(["python3", str(BASE / "scripts/resolve-images.py"), "--component", "typo", "--registry", "registry.invalid"], capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("invalid choice", result.stderr)
+
     def test_credentials_never_follow_a_challenge_to_another_host(self):
         registry = Registry(digests("rheosoph"), realm_host="auth.attacker.example")
         with patch.dict(os.environ, {"GHCR_TOKEN": "secret-value"}, clear=True):

@@ -12,6 +12,7 @@ flow-like-audit.workspace = true
 flow-like-storage-files.workspace = true
 axum.workspace = true
 sea-orm.workspace = true
+log = "0.4"
 flow-like-api-entity = { workspace = true, features = ["domain-conversions"] }
 flow-like-db.workspace = true
 flow-like-execution-queue.workspace = true
@@ -40,6 +41,8 @@ flow-like-wasm-schema = { workspace = true, features = ["bundle", "nodes", "open
 tempfile = "3"
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 base64.workspace = true
+lance-table = "=13.0.0"
+prost = "0.14"
 mail-parser = "0.11"
 zip = { workspace = true }
 jsonschema.workspace = true
@@ -110,7 +113,6 @@ time = { version = "0.3.47", features = ["parsing"], optional = true }
 # -----
 
 # ----- GCP dependencies ----
-rsa = { version = "0.9", optional = true }
 flow-like-gcp-data = { workspace = true, optional = true }
 # -----
 
@@ -173,7 +175,7 @@ azure = [
 # planes (`firestore`, `pubsub`) stay separate so a deployment that only needs GCS
 # scoped credentials never compiles a state store it does not use — the same split
 # `azure` keeps from `cosmos`/`storage-queue`.
-gcp = ["rsa", "urlencoding", "dep:tokio", "flow-like-audit/gcp-credentials"]
+gcp = ["urlencoding", "dep:tokio", "flow-like-audit/gcp-credentials"]
 r2 = []  # Cloudflare R2 with proprietary temp credentials API
 cognito = ["aws-sdk-cognitoidentityprovider", "aws-config"]
 ses = ["aws-sdk-sesv2", "aws-config", "aws-sdk-s3"]

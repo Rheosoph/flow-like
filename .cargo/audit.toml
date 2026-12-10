@@ -6,9 +6,10 @@
 [advisories]
 ignore = [
     # rsa 0.9.10: Marvin Attack timing side-channel (RUSTSEC-2023-0071). Fixed in rsa 0.10.0.
-    # Blocked by async-opcua 0.19.0 (latest release), which requires rsa ^0.9; its main branch
-    # moved to 0.10 but is unreleased. jsonwebtoken 10, reqsign 3 (opendal 0.59, lance-io) and
-    # flow-like-api / flow-like-audit also still use 0.9.
+    # Our own signing is on 0.10 (flow-like-audit, jsonwebtoken 12; google-cloud-auth's
+    # jsonwebtoken 10 uses aws-lc-rs). 0.9 is still pulled by async-opcua 0.19.0 (latest release;
+    # master moved to 0.10 but is unreleased) and reqsign 3 via opendal 0.59 and lance-io
+    # (lance-io 15 still requires reqsign 3; reqsign 4 dropped rsa).
     "RUSTSEC-2023-0071",
 
     # quick-xml < 0.41 has quadratic duplicate-attribute checks and unbounded

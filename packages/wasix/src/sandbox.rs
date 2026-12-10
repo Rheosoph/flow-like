@@ -1,22 +1,16 @@
-use std::borrow::Cow;
-use std::collections::HashSet;
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use shared_buffer::OwnedBuffer;
 use tokio::runtime::Handle;
-use virtual_fs::{FileSystem, RootFileSystemBuilder};
+use virtual_fs::RootFileSystemBuilder;
 use wasmer::Engine;
 use wasmer::sys::NativeEngineExt;
-use wasmer_types::ModuleHash;
 use wasmer_wasix::bin_factory::{BinaryPackage, spawn_exec};
 use wasmer_wasix::fs::WasiFsRoot;
 use wasmer_wasix::runners::wasi::{PackageOrHash, RuntimeOrEngine, WasiRunner};
-use wasmer_wasix::runtime::ModuleInput;
-use wasmer_wasix::runtime::module_cache::HashedModuleData;
 use wasmer_wasix::runtime::task_manager::tokio::TokioTaskManager;
 use wasmer_wasix::virtual_net::DynVirtualNetworking;
 use wasmer_wasix::wasmer_wasix_types::wasi::{Errno, ExitCode};
@@ -31,8 +25,7 @@ use crate::egress::{EgressNetworking, EgressPolicy};
 use crate::limits::MemoryCap;
 use crate::runtime::RunRuntime;
 use crate::toolbox::{PinnedPackage, local};
-use crate::workspace::read_file;
-use crate::{DynFsMemoryLimiter, Layer, Mount};
+use crate::{DynFsMemoryLimiter, Mount};
 
 /// How long output pipes and a terminated process get to wind down.
 const GRACE: Duration = Duration::from_secs(2);
@@ -44,16 +37,9 @@ pub struct SandboxConfig {
     pub memory_bytes: usize,
     /// Compiled modules are kept here across processes; `None` keeps them in memory only.
     pub cache_dir: Option<PathBuf>,
-    /// Modules compiled ahead of time by [`Sandbox::precompile`] into another host's
-    /// `cache_dir`, e.g. one an image carries. Read before `cache_dir`, never written.
+    /// Another host's `cache_dir`, filled ahead of time (e.g. carried by an image). Read before
+    /// `cache_dir`, never written.
     pub prebuilt_cache_dir: Option<PathBuf>,
-}
-
-/// What [`Sandbox::precompile`] compiled.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub struct Precompiled {
-    pub programs: usize,
-    pub libraries: usize,
 }
 
 pub struct SandboxRun {
@@ -130,58 +116,6 @@ impl Sandbox {
             packages.push(BinaryPackage::from_webc(container, &*base).await?);
         }
         Ok(Self { base, packages })
-    }
-
-    /// Compiles what runs would otherwise compile on first use: every program of the packages
-    /// and every WebAssembly library (`.so`) in them and in `layers`. Lands in the cache
-    /// directory, if there is one.
-    pub async fn precompile(&self, layers: &[&Layer]) -> Result<Precompiled> {
-        let mut seen = HashSet::new();
-        let mut done = Precompiled::default();
-        for package in &self.packages {
-            for command in &package.commands {
-                if seen.insert(*command.hash()) {
-                    self.base
-                        .resolve_module(ModuleInput::Command(Cow::Borrowed(command)), None, None)
-                        .await
-                        .with_context(|| format!("Compiling '{}' failed", command.name()))?;
-                    done.programs += 1;
-                }
-            }
-            for (path, wasm) in package_libraries(package).await? {
-                if self.compile_library(&mut seen, &path, wasm).await? {
-                    done.libraries += 1;
-                }
-            }
-        }
-        for layer in layers {
-            for (path, wasm) in layer.files() {
-                if is_library(path) && self.compile_library(&mut seen, path, wasm.clone()).await? {
-                    done.libraries += 1;
-                }
-            }
-        }
-        Ok(done)
-    }
-
-    async fn compile_library(
-        &self,
-        seen: &mut HashSet<ModuleHash>,
-        path: &Path,
-        wasm: OwnedBuffer,
-    ) -> Result<bool> {
-        if !wasm.starts_with(WASM_MAGIC) {
-            return Ok(false);
-        }
-        let module = HashedModuleData::new(wasm);
-        if !seen.insert(*module.hash()) {
-            return Ok(false);
-        }
-        self.base
-            .resolve_module(ModuleInput::Hashed(Cow::Owned(module)), None, None)
-            .await
-            .with_context(|| format!("Compiling '{}' failed", path.display()))?;
-        Ok(true)
     }
 
     /// Every command a run can start, sorted.
@@ -312,44 +246,6 @@ impl Sandbox {
         }
         Ok(output)
     }
-}
-
-const WASM_MAGIC: &[u8] = b"\0asm";
-
-fn is_library(path: &Path) -> bool {
-    path.extension().is_some_and(|extension| extension == "so")
-}
-
-/// The `.so` files a package carries in its own filesystems.
-async fn package_libraries(package: &BinaryPackage) -> Result<Vec<(PathBuf, OwnedBuffer)>> {
-    let Some(mounts) = &package.package_mounts else {
-        return Ok(Vec::new());
-    };
-    let filesystems = mounts
-        .root_layer
-        .iter()
-        .chain(mounts.mounts.iter().map(|mount| &mount.fs));
-    let mut libraries = Vec::new();
-    for fs in filesystems {
-        let mut pending = vec![PathBuf::from("/")];
-        while let Some(dir) = pending.pop() {
-            let Ok(entries) = fs.read_dir(&dir) else {
-                continue;
-            };
-            for entry in entries.flatten() {
-                let Ok(metadata) = &entry.metadata else {
-                    continue;
-                };
-                if metadata.is_dir() {
-                    pending.push(entry.path);
-                } else if metadata.is_file() && is_library(&entry.path) {
-                    let bytes = read_file(&**fs, &entry.path).await?;
-                    libraries.push((entry.path, OwnedBuffer::from(bytes)));
-                }
-            }
-        }
-    }
-    Ok(libraries)
 }
 
 /// The guest's own `/` (with `/tmp`), like the runner's default but held to the run's budget.

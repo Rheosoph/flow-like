@@ -28,6 +28,10 @@ pub struct Model {
     pub vetted: bool,
     #[sea_orm(column_type = "Text", nullable)]
     pub note: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub approval: Option<String>,
+    #[sea_orm(column_name = "allowedData", column_type = "JsonBinary", nullable)]
+    pub allowed_data: Option<crate::json_types::StringList>,
     #[sea_orm(column_name = "createdAt")]
     pub created_at: DateTimeWithTimeZone,
     #[sea_orm(column_name = "updatedAt")]

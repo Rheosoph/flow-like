@@ -31,6 +31,11 @@ import {
 	IValueType,
 	IVariableType,
 } from "../../../lib/schema/flow/pin";
+import {
+	fromSelectOption,
+	toSelectOption,
+	toSelectValue,
+} from "../../../lib/select-option-value";
 import { Button } from "../../ui";
 import { Checkbox } from "../../ui/checkbox";
 import { Input } from "../../ui/input";
@@ -393,9 +398,9 @@ export function EventPayloadForm({
 					<div key={fieldName} className="space-y-1">
 						<Label className="text-xs">{label}</Label>
 						<Select
-							value={String(value ?? "")}
+							value={toSelectValue(value, prop.enum)}
 							onValueChange={(v) =>
-								handleStructFieldChange(pinName, fieldName, v)
+								handleStructFieldChange(pinName, fieldName, fromSelectOption(v))
 							}
 						>
 							<SelectTrigger className="h-8">
@@ -403,8 +408,8 @@ export function EventPayloadForm({
 							</SelectTrigger>
 							<SelectContent>
 								{prop.enum.map((option) => (
-									<SelectItem key={option} value={option}>
-										{option}
+									<SelectItem key={option} value={toSelectOption(option)}>
+										{option === "" ? t("none", "None") : option}
 									</SelectItem>
 								))}
 							</SelectContent>
@@ -536,7 +541,7 @@ export function EventPayloadForm({
 					);
 			}
 		},
-		[formValues, handleStructFieldChange, outputPins, pinSchemas],
+		[formValues, handleStructFieldChange, outputPins, pinSchemas, t],
 	);
 
 	const renderPinField = useCallback(
@@ -622,16 +627,18 @@ export function EventPayloadForm({
 							{pin.friendly_name}
 						</Label>
 						<Select
-							value={String(value ?? "")}
-							onValueChange={(v) => handleFieldChange(pin.name, v)}
+							value={toSelectValue(value, pin.options.valid_values)}
+							onValueChange={(v) =>
+								handleFieldChange(pin.name, fromSelectOption(v))
+							}
 						>
 							<SelectTrigger>
 								<SelectValue placeholder={`Select ${pin.friendly_name}`} />
 							</SelectTrigger>
 							<SelectContent>
 								{pin.options.valid_values.map((option) => (
-									<SelectItem key={option} value={option}>
-										{option}
+									<SelectItem key={option} value={toSelectOption(option)}>
+										{option === "" ? t("none", "None") : option}
 									</SelectItem>
 								))}
 							</SelectContent>
@@ -808,7 +815,7 @@ export function EventPayloadForm({
 					);
 			}
 		},
-		[formValues, handleFieldChange, refs, pinSchemas, renderSchemaField],
+		[formValues, handleFieldChange, refs, pinSchemas, renderSchemaField, t],
 	);
 
 	const formFields = useMemo(

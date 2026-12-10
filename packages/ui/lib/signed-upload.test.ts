@@ -56,6 +56,7 @@ describe("signed uploads", () => {
 		const request = UploadRequest.last;
 		expect(request.method).toBe("POST");
 		expect(request.headers.has("Content-Type")).toBe(false);
+		expect(request.headers.has("x-amz-security-token")).toBe(false);
 		expect(request.body).toBeInstanceOf(FormData);
 		const form = request.body as FormData;
 		expect([...form.keys()]).toEqual([
@@ -65,6 +66,32 @@ describe("signed uploads", () => {
 			"file",
 		]);
 		expect(form.get("policy")).toBe("signed-policy");
+		expect((form.get("file") as File).size).toBe(4);
+	});
+
+	test("temporary S3 credentials reach both the POST form and its authentication header", async () => {
+		globalThis.XMLHttpRequest =
+			UploadRequest as unknown as typeof XMLHttpRequest;
+		const fields = {
+			key: "apps/app/upload/fixture.bin",
+			"x-amz-security-token": "disposable-session-token",
+			policy: "signed-policy",
+			"x-amz-signature": "signature",
+		};
+		await uploadToSignedUrl(
+			"https://s3.company.test/content/",
+			new Blob(["data"]),
+			{ fields },
+		);
+		const request = UploadRequest.last;
+		expect(request.method).toBe("POST");
+		expect(Object.fromEntries(request.headers)).toEqual({
+			"x-amz-security-token": fields["x-amz-security-token"],
+		});
+		const form = request.body as FormData;
+		for (const [name, value] of Object.entries(fields))
+			expect(form.get(name)).toBe(value);
+		expect([...form.keys()].at(-1)).toBe("file");
 		expect((form.get("file") as File).size).toBe(4);
 	});
 

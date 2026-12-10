@@ -219,7 +219,7 @@ pub(crate) async fn bot_user_for_direct<C: ConnectionTrait>(
     owned_bot(db, owner_id, bot_id).await?;
     Ok(BotUser {
         bot_id: bot_id.to_owned(),
-        turn_id: format!("direct:{}", flow_like_types::create_id()),
+        turn_id: crate::bot_caller::direct_turn_id(),
         conv_id: None,
     })
 }
@@ -298,6 +298,24 @@ mod tests {
             turn_id: "direct:x".into(),
             ..token
         };
+        assert!(ensure_token_live(&db, &direct).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_chat_outside_an_inbox_turn_keeps_its_token_live_only_with_a_direct_id() {
+        use crate::bot_caller::{direct_turn_id, ensure_token_live, is_direct_turn};
+        let db = fixture::database().await;
+        let rowless = BotUser {
+            bot_id: "bot_a".into(),
+            turn_id: flow_like_types::create_id(),
+            conv_id: None,
+        };
+        assert!(ensure_token_live(&db, &rowless).await.is_err());
+        let direct = BotUser {
+            turn_id: direct_turn_id(),
+            ..rowless
+        };
+        assert!(is_direct_turn(&direct.turn_id));
         assert!(ensure_token_live(&db, &direct).await.is_ok());
     }
 }

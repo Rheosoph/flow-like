@@ -41,6 +41,7 @@ const MAX_PROMPT_CHARS: usize = 4000;
 const MAX_STYLE_CHARS: usize = 200;
 const MAX_NEGATIVE_CHARS: usize = 1000;
 const MAX_SHOWN_IMAGE_BYTES: usize = 4 * 1024 * 1024;
+const SHOW_IN_REPLY: &str = "The person you answer does not see these images yet. Embed each one you share in your reply as ![short description](markdown_url) with its markdown_url; a path, a plain link or a description alone shows nothing.";
 /// Prompts above this label never go to a provider outside the platform.
 const EXTERNAL_CEILING: DataClassification = DataClassification::Internal;
 
@@ -89,7 +90,7 @@ pub struct ImageGenerateArgs {
 pub fn specs() -> Vec<ToolSpec> {
     vec![ToolSpec {
         name: IMAGE_GENERATE,
-        description: "Generate up to 4 images from a text prompt with the bot's image model. The images are saved in the workspace under bot/images/ and returned as handles; you also see them. Show each image in chat with ![description](markdown_url), using that image's returned markdown_url. Generation takes a while and may cost money: at most 4 images per call, 8 per turn and 50 per day. The prompt is sent to the model's provider. Generated images are marked as AI-generated; say so when you share them.",
+        description: "Generate up to 4 images from a text prompt with the bot's image model. The images are saved in the workspace under bot/images/ and returned as handles. Only you see them: the person you answer sees an image only where your reply embeds it as ![description](markdown_url), using that image's returned markdown_url, so embed every image you share that way. Generation takes a while and may cost money: at most 4 images per call, 8 per turn and 50 per day. The prompt is sent to the model's provider. Generated images are marked as AI-generated; say so when you share them.",
         capability: Some("image_generation"),
         module: "image",
         approval: Approval::None,
@@ -324,6 +325,7 @@ pub async fn image_generate(env: &dyn ToolEnv, args: ImageGenerateArgs) -> ToolR
         "requested_size": job.size,
         "ai_generated": true,
         "left_this_turn": budget.left(),
+        "show_in_reply": SHOW_IN_REPLY,
     });
     output.saved = saved;
     Ok(output)

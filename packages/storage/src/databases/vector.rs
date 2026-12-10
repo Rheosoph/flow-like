@@ -1,3 +1,4 @@
+pub mod append_commit;
 pub mod buffered;
 pub mod compare;
 pub mod lancedb;

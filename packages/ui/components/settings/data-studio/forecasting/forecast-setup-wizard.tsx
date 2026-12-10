@@ -8,6 +8,7 @@ import { cn } from "../../../../lib/utils";
 import type { StudioForecastPayload } from "../../../../state/backend-state/query-state";
 import { Button } from "../../../ui/button";
 import { forecastOutputLabel } from "./forecast-data";
+import { intervalOverrideSummary, resampleSummary } from "./forecast-resample";
 
 const steps = [
 	{
@@ -216,9 +217,11 @@ export function ForecastSetupReview({
 		["Known future covariates", mapping.known_covariates?.join(", ") || "None"],
 		[
 			"Time interval",
-			mapping.frequency_ms
-				? `${mapping.frequency_ms} milliseconds`
-				: "Infer from timestamps",
+			mapping.resample
+				? resampleSummary(mapping.resample)
+				: mapping.frequency_ms
+					? intervalOverrideSummary(mapping.frequency_ms)
+					: "Infer from timestamps",
 		],
 		["Model", modelName],
 		["Future steps", String(request.horizon)],

@@ -1,7 +1,13 @@
-use crate::{error::ApiError, usage_accounting::HostedRateSnapshot};
+use crate::{
+    error::ApiError,
+    usage_accounting::{HostedRateSnapshot, TokenTariff},
+};
 use flow_like::bit::{Bit, BitTypes};
-use flow_like::flow_like_model_provider::provider::RemoteEmbeddingProvider;
+use flow_like::flow_like_model_provider::{
+    image_generation::HostedImageRequest, provider::RemoteEmbeddingProvider,
+};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 const DEFAULT_CONTEXT_TOKENS: i64 = 131_072;
 
@@ -11,6 +17,10 @@ struct BitPricing {
     output_micro_usd_per_million_tokens: i64,
     #[serde(default)]
     request_micro_usd: i64,
+    /// A model router's own fee stays in the rates above; each model it may answer
+    /// with is charged on top at its tariff here.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    routed_models: BTreeMap<String, TokenTariff>,
 }
 
 fn read_bit_pricing(bit: &Bit) -> Result<Option<BitPricing>, String> {
@@ -26,11 +36,26 @@ fn read_bit_pricing(bit: &Bit) -> Result<Option<BitPricing>, String> {
     }
     let pricing: BitPricing = serde_json::from_value(pricing.clone())
         .map_err(|error| format!("Invalid Bit pricing: {error}"))?;
+    let routed_invalid = pricing.routed_models.values().any(|tariff| {
+        tariff.input_micro_usd_per_million_tokens < 0
+            || tariff.output_micro_usd_per_million_tokens < 0
+            || tariff.request_micro_usd < 0
+    });
     if pricing.input_micro_usd_per_million_tokens < 0
         || pricing.output_micro_usd_per_million_tokens < 0
         || pricing.request_micro_usd < 0
+        || routed_invalid
     {
         return Err("Bit pricing must contain nonnegative integer micro-USD amounts".into());
+    }
+    if let Some(model) = pricing
+        .routed_models
+        .keys()
+        .find(|model| model.trim().is_empty() || model.trim() != model.as_str())
+    {
+        return Err(format!(
+            "Bit pricing names a routed model {model:?} that is empty or padded"
+        ));
     }
     Ok(Some(pricing))
 }
@@ -69,7 +94,7 @@ pub(crate) fn validate_bit_pricing(bit: &Bit) -> Result<(), ApiError> {
                 ) =>
         {
             crate::routes::images::catalog_provider(bit)?;
-            hosted_image_rate(bit)?;
+            hosted_image_rate(bit, None)?;
         }
         BitTypes::Stt | BitTypes::Tts
             if bit
@@ -87,40 +112,33 @@ pub(crate) fn validate_bit_pricing(bit: &Bit) -> Result<(), ApiError> {
     Ok(())
 }
 
-/// One bounded image reserves the catalog's published per-request provider cost.
-pub(crate) fn hosted_image_rate(bit: &Bit) -> Result<HostedRateSnapshot, ApiError> {
+/// One bounded image reserves the catalog's published provider tariff for `request`.
+pub(crate) fn hosted_image_rate(
+    bit: &Bit,
+    request: Option<&HostedImageRequest>,
+) -> Result<HostedRateSnapshot, ApiError> {
     let pricing = bit
         .parameters
         .get("pricing")
         .and_then(|value| value.as_object())
-        .ok_or_else(|| ApiError::bad_request("Hosted images require explicit per-image pricing"))?;
-    if pricing.keys().any(|key| key != "request_micro_usd") {
-        return Err(ApiError::bad_request(
-            "Hosted image pricing accepts request_micro_usd only",
-        ));
-    }
-    let request_micro_usd = pricing
-        .get("request_micro_usd")
-        .and_then(|value| value.as_i64())
-        .filter(|value| *value >= 0)
-        .ok_or_else(|| {
-            ApiError::bad_request("Image request_micro_usd must be a nonnegative integer")
-        })?;
+        .ok_or_else(|| ApiError::bad_request("Hosted images require explicit pricing"))?;
+    let tariff = crate::routes::images::image_tariff(bit, pricing, request)?;
     let digest = blake3::hash(serde_json::to_string(pricing)?.as_bytes());
     let mut rate = HostedRateSnapshot {
         version: format!("image-bit:{}:pricing:v1:{digest}", bit.id),
         provider_pricing_available: true,
-        input_micro_usd_per_million_tokens: 0,
+        input_micro_usd_per_million_tokens: tariff.input_micro_usd_per_million_tokens,
         input_micro_usd_per_million_bytes: None,
         max_input_bytes: None,
-        output_micro_usd_per_million_tokens: 0,
-        request_micro_usd,
+        output_micro_usd_per_million_tokens: tariff.output_micro_usd_per_million_tokens,
+        request_micro_usd: tariff.request_micro_usd,
         context_tokens: 1,
         usd_micro_per_eur: 1_159_200,
         funding_basis_points: 550,
         api_micro_usd_per_million_ms: 20_001,
         serving_request_micro_usd: 1,
         max_request_ms: 240_000,
+        routed_models: Default::default(),
     };
     crate::routes::chat::hosted_worker::apply_worker_tariff(&mut rate);
     rate.validate()?;
@@ -223,6 +241,7 @@ pub(crate) fn hosted_embedding_rate(bit: &Bit) -> Result<HostedRateSnapshot, Api
         api_micro_usd_per_million_ms: 20_001,
         serving_request_micro_usd: 1,
         max_request_ms: 120_000,
+        routed_models: Default::default(),
     };
     rate.validate()?;
     Ok(rate)
@@ -301,6 +320,7 @@ pub(crate) fn hosted_bit_rate(bit: &Bit) -> (HostedRateSnapshot, bool) {
             api_micro_usd_per_million_ms: 20_001,
             serving_request_micro_usd: 1,
             max_request_ms: 240_000,
+            routed_models: pricing.routed_models,
         },
         pricing_available,
     )
@@ -350,6 +370,56 @@ mod tests {
         assert_eq!(rate.context_tokens, 200_000);
         assert!(rate.version.starts_with("bit:flowpilot-sonnet:pricing:v1:"));
         rate.validate().unwrap();
+    }
+
+    fn router_pricing(routed: Value) -> Value {
+        json!({
+            "input_micro_usd_per_million_tokens": 154_000,
+            "output_micro_usd_per_million_tokens": 0,
+            "routed_models": routed
+        })
+    }
+
+    #[test]
+    fn a_router_bit_charges_its_fee_plus_the_answering_models_tariff() {
+        let bit = model_bit(Some(router_pricing(json!({
+            "gpt-5-mini": {
+                "input_micro_usd_per_million_tokens": 275_000,
+                "output_micro_usd_per_million_tokens": 2_200_000
+            }
+        }))));
+        validate_bit_pricing(&bit).unwrap();
+        let (rate, available) = hosted_bit_rate(&bit);
+        assert!(available);
+        rate.validate().unwrap();
+        assert_eq!(
+            rate.provider_cost_for(Some("gpt-5-mini-2025-08-07"), 1_000_000, 100_000),
+            154_000 + 275_000 + 220_000
+        );
+    }
+
+    #[test]
+    fn router_pricing_rejects_negative_or_padded_routed_models() {
+        for routed in [
+            json!({"gpt-5": {"input_micro_usd_per_million_tokens": -1, "output_micro_usd_per_million_tokens": 0}}),
+            json!({" gpt-5": {"input_micro_usd_per_million_tokens": 1, "output_micro_usd_per_million_tokens": 0}}),
+            json!({"": {"input_micro_usd_per_million_tokens": 1, "output_micro_usd_per_million_tokens": 0}}),
+            json!({"gpt-5": {"input_micro_usd_per_million_tokens": 1}}),
+        ] {
+            let bit = model_bit(Some(router_pricing(routed.clone())));
+            assert!(validate_bit_pricing(&bit).is_err(), "{routed}");
+            assert!(!hosted_bit_rate(&bit).1, "{routed}");
+        }
+    }
+
+    #[test]
+    fn pricing_without_routed_models_keeps_its_rate_version() {
+        let plain = hosted_bit_rate(&model_bit(Some(token_pricing()))).0;
+        let mut pricing = token_pricing();
+        pricing["routed_models"] = json!({});
+        let empty_routes = hosted_bit_rate(&model_bit(Some(pricing))).0;
+        assert_eq!(plain.version, empty_routes.version);
+        assert!(plain.routed_models.is_empty());
     }
 
     #[test]

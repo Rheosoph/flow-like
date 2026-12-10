@@ -57,10 +57,18 @@ pub enum ExternalStep {
     /// The workspaces of the account's bots (`App.botId`), each queued as its own
     /// app deletion while the bots still name them.
     UserBotWorkspaces,
+    /// Non-bot apps where the account is the only member, queued as app deletions.
+    UserOwnedApps,
+    /// `media/users/{sub}` on the content store and `users/{sub}` on content and meta stores.
+    UserStoragePrefixes,
+    /// Active Stripe subscription canceled immediately before the user row is removed.
+    UserStripeSubscription,
+    /// Cognito login deleted using the account's `username`.
+    UserIdentity,
 }
 
 impl ExternalStep {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 16] = [
         Self::AppSinkSchedules,
         Self::AppStoragePrefixes,
         Self::AppCacheBackend,
@@ -73,6 +81,10 @@ impl ExternalStep {
         Self::UserQuotaPayloads,
         Self::UserSinkRunAs,
         Self::UserBotWorkspaces,
+        Self::UserOwnedApps,
+        Self::UserStoragePrefixes,
+        Self::UserStripeSubscription,
+        Self::UserIdentity,
     ];
 
     pub fn describe(self) -> &'static str {
@@ -93,6 +105,12 @@ impl ExternalStep {
             }
             Self::UserSinkRunAs => "pause the event sinks that run as the account",
             Self::UserBotWorkspaces => "queue the deletion of the account's bot workspaces",
+            Self::UserOwnedApps => {
+                "queue the deletion of apps where the account is the only member"
+            }
+            Self::UserStoragePrefixes => "delete the account's storage prefixes",
+            Self::UserStripeSubscription => "cancel the account's Stripe subscription",
+            Self::UserIdentity => "delete the account's Cognito identity",
         }
     }
 }
@@ -173,6 +191,21 @@ pub async fn run(
         }
         ExternalStep::UserBotWorkspaces => {
             user::queue_bot_workspaces(state, &root_id).await?;
+            Ok(Flow::Continue)
+        }
+        ExternalStep::UserOwnedApps => {
+            user::queue_owned_apps(state, &root_id).await?;
+            Ok(Flow::Continue)
+        }
+        ExternalStep::UserStoragePrefixes => {
+            user::delete_storage_prefixes(state, &root_id, pass).await
+        }
+        ExternalStep::UserStripeSubscription => {
+            user::cancel_stripe_subscription(state, &root_id).await?;
+            Ok(Flow::Continue)
+        }
+        ExternalStep::UserIdentity => {
+            user::delete_identity(state, &root_id).await?;
             Ok(Flow::Continue)
         }
     }

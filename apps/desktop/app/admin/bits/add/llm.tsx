@@ -25,6 +25,11 @@ import {
 import { Label } from "@flow-like/flow-like-ui";
 import { useTranslation } from "@flow-like/locales";
 import type { Dispatch, SetStateAction } from "react";
+import {
+	isHostedLlmProvider,
+	llmApiSurfaceOptions,
+	selectLlmProvider,
+} from "@flow-like/flow-like-ui/lib/bit/llm-provider";
 
 const PROVIDER_OPTIONS = [
 	"Local",
@@ -39,21 +44,6 @@ const PROVIDER_OPTIONS = [
 	"hosted:azure",
 	"hosted:vertex",
 ] as const;
-
-const API_SURFACE_OPTIONS = [
-	{ value: IModelApiSurface.ChatCompletions, label: "Chat Completions" },
-	{ value: IModelApiSurface.Responses, label: "Responses" },
-] as const;
-
-function isHostedProviderName(providerName?: null | string) {
-	const normalized = providerName?.trim().toLowerCase() ?? "";
-	return (
-		normalized === "premium" ||
-		normalized === "internal" ||
-		normalized === "hosted" ||
-		normalized.startsWith("hosted:")
-	);
-}
 
 function getProviderParams(provider: IModelProvider | undefined) {
 	const params = provider?.params;
@@ -71,14 +61,15 @@ export function LLMConfiguration({
 	const { t } = useTranslation("common");
 	const parameters = bit.parameters as ILlmParameters;
 	const providerParams = getProviderParams(parameters?.provider);
-	const isHostedProvider = isHostedProviderName(
+	const isHostedProvider = isHostedLlmProvider(
 		parameters?.provider?.provider_name,
 	);
-	// Local and MLX models run in-process; only remote OpenAI-compatible
-	// endpoints have a choice of API surface.
-	const supportsApiSurface = !["local", "mlx"].includes(
-		parameters?.provider?.provider_name?.trim().toLowerCase() ?? "",
+	const apiSurfaceOptions = llmApiSurfaceOptions(
+		parameters?.provider?.provider_name,
 	);
+	const isAzure =
+		parameters?.provider?.provider_name?.trim().toLowerCase() ===
+		"hosted:azure";
 
 	const updateParameter = (key: keyof ILlmParameters, value: unknown) => {
 		setBit((old) => ({
@@ -181,15 +172,10 @@ export function LLMConfiguration({
 							<Select
 								value={parameters?.provider?.provider_name || "Local"}
 								onValueChange={(value) =>
-									updateParameter("provider", {
-										...parameters.provider,
-										provider_name: value,
-										params: isHostedProviderName(value)
-											? typeof providerParams.tier === "string"
-												? { tier: providerParams.tier }
-												: {}
-											: getProviderParams(parameters?.provider),
-									})
+									updateParameter(
+										"provider",
+										selectLlmProvider(parameters?.provider, value),
+									)
 								}
 							>
 								<SelectTrigger id="provider-name">
@@ -208,17 +194,22 @@ export function LLMConfiguration({
 						</div>
 
 						<div className="space-y-2">
-							<Label htmlFor="model-id">{t("modelId", "Model ID")}</Label>
+							<Label htmlFor="model-id">
+								{isAzure
+									? t("azureDeploymentName", "Azure deployment name")
+									: t("modelId", "Model ID")}
+							</Label>
 							<Input
 								id="model-id"
 								value={parameters?.provider?.model_id || ""}
 								onChange={(e) =>
 									updateProvider("model_id", e.target.value || null)
 								}
-								placeholder={t(
-									"optionalModelIdentifier",
-									"Optional model identifier",
-								)}
+								placeholder={
+									isAzure
+										? "my-model-deployment"
+										: t("optionalModelIdentifier", "Optional model identifier")
+								}
 							/>
 						</div>
 
@@ -234,7 +225,7 @@ export function LLMConfiguration({
 							/>
 						</div>
 
-						{supportsApiSurface ? (
+						{apiSurfaceOptions.length > 0 ? (
 							<div className="space-y-2">
 								<Label htmlFor="api-surface">
 									{t("apiSurface", "API Surface")}
@@ -252,7 +243,7 @@ export function LLMConfiguration({
 										<SelectValue />
 									</SelectTrigger>
 									<SelectContent>
-										{API_SURFACE_OPTIONS.map((option) => (
+										{apiSurfaceOptions.map((option) => (
 											<SelectItem key={option.value} value={option.value}>
 												{option.label}
 											</SelectItem>
@@ -261,8 +252,8 @@ export function LLMConfiguration({
 								</Select>
 								<p className="text-xs text-muted-foreground">
 									{t(
-										"apiSurfaceHint",
-										"Which upstream API the model speaks. Responses is required by newer OpenAI models.",
+										"hostedModelApiSurfaceHint",
+										"Choose an API supported by the deployed model. Hosted Azure, Bedrock, and OpenAI models can use Chat Completions or Responses.",
 									)}
 								</p>
 							</div>

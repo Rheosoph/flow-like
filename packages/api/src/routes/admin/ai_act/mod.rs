@@ -1142,7 +1142,7 @@ fn registry_key(provider: Option<&str>, model_id: &str) -> (String, String) {
     )
 }
 
-fn observation_registry_condition(provider: &str, model_id: &str) -> sea_orm::Condition {
+pub(crate) fn observation_registry_condition(provider: &str, model_id: &str) -> sea_orm::Condition {
     let provider = normalise_registry_provider(Some(provider));
     let provider_condition = if provider == "unknown" {
         sea_orm::Condition::any()
@@ -1346,7 +1346,7 @@ pub struct UpsertModelBody {
     pub note: Option<String>,
 }
 
-fn posture_label(posture: &AiGpaiPosture) -> &'static str {
+pub(crate) fn posture_label(posture: &AiGpaiPosture) -> &'static str {
     match posture {
         AiGpaiPosture::Unknown => "UNKNOWN",
         AiGpaiPosture::Hosted => "HOSTED",
@@ -1445,6 +1445,8 @@ pub async fn upsert_model(
             systemic_risk: Set(body.systemic_risk),
             vetted: Set(body.vetted),
             note: Set(body.note.clone()),
+            approval: Set(None),
+            allowed_data: Set(None),
             created_at: Set(now),
             updated_at: Set(now),
         };

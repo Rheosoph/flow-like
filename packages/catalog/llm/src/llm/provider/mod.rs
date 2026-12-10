@@ -49,5 +49,6 @@ pub use build_vertex::BuildVertexNode;
 pub use build_voyageai::BuildVoyageAINode;
 pub use build_xai::BuildXAINode;
 pub use external::{
-    BuildClaudeCodeNode, BuildCodexNode, BuildGithubCopilotNode, BuildMicrosoftCopilotNode,
+    BuildAntigravityNode, BuildClaudeCodeNode, BuildCodexNode, BuildGithubCopilotNode,
+    BuildMicrosoftCopilotNode,
 };

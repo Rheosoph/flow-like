@@ -393,6 +393,13 @@ AWS bucket overrides fall back to the generic names; an empty
 `CDN_BUCKET_NAME` falls back to the content bucket.
 See [Storage](/self-hosting/docker-compose/storage/) for external providers.
 
+With matching API and client versions, uploaded profile and app artwork is
+converted to WebP during authenticated upload completion. RustFS needs no bucket
+notification or separate image worker for this path. Ordinary storage uploads
+keep their original contents. The same [image limits and custom-client completion
+contract](/self-hosting/kubernetes/configuration/#uploaded-profile-and-app-images)
+apply to Docker Compose.
+
 For external PostgreSQL/Redis, add `docker-compose.external-datastores.yml`
 to `COMPOSE_FILE`, set `DATASTORE_MODE=external` and supply
 `DATABASE_URL`, `REDIS_URL`, `RUNTIME_REDIS_URL`,
@@ -413,6 +420,19 @@ The deployment implements HTTP compilation:
 consumer. Defaults allow two concurrent compilation jobs and two parallel
 targets per job, with a 600-second request timeout.
 
+The compiler answers after compilation, so publication waits for its response.
+The API's `COMPILER_HTTP_TIMEOUT_SECS` defaults to 660 seconds, with a separate
+10-second connection timeout. Accepted overrides range from 10 to 3,600 seconds;
+invalid values use the default. Pass an override to the API service's environment
+and keep it above the compiler's timeout plus callback retries. The publication
+route still has a 120-second API deadline, and the browser has a 135-second
+deadline. Increasing the compiler client timeout does not extend those limits.
+Synchronous publication must finish within 120 seconds; a shorter proxy timeout
+reduces that window. Larger packages need a separate publication deadline change
+or a supported queue backend with a deployed compilation consumer. A successful
+HTTP status with a failed compiler result is treated as an error instead of
+leaving the package pending.
+
 Setup generates `SINK_SECRET`, `SINK_TRIGGER_JWT` and
 `SINK_TOKEN_ENCRYPTION_KEY`. Enabled event adapters come from the hub
 configuration. Preserve the encryption key while stored sink credentials use it.
@@ -420,6 +440,44 @@ configuration. Preserve the encryption key while stored sink credentials use it.
 Model-provider keys and endpoint variables are listed in `.env.example`.
 Populate only the providers your installation uses, and keep their secrets out
 of hub JSON.
+
+### Hosted Azure and Bedrock models
+
+Configure the provider on the API, then register an official **Llm** or **Vlm**
+catalog Bit with its provider, model ID, access tier, and hosted usage pricing.
+Choose **Chat Completions** or **Responses** to match an API supported by the
+deployed model. Runners use the authenticated Flow-Like proxy; provider
+credentials stay on the API.
+
+| Provider | API configuration | Bit model ID |
+| --- | --- | --- |
+| `hosted:azure` | `HOSTED_AZURE_ENDPOINT`, `HOSTED_AZURE_API_KEY` | Azure deployment name |
+| `hosted:bedrock` | `HOSTED_BEDROCK_ENDPOINT`, `HOSTED_BEDROCK_API_KEY`, or an AWS credential-chain identity with invocation permissions | Model ID supported by the selected Bedrock endpoint |
+
+For Azure, use the Foundry resource base URL, for example
+`https://my-resource.services.ai.azure.com`. Chat and Responses requests use
+`/openai/v1/chat/completions` and `/openai/v1/responses`. The hosted connection
+uses the v1 API; the Bit's version field does not select a dated Azure API.
+Both API surfaces use the deployment name from the Azure resource.
+
+For Bedrock, use a regional Runtime endpoint such as
+`https://bedrock-runtime.eu-central-1.amazonaws.com/openai/v1` or a Mantle
+endpoint such as `https://bedrock-mantle.eu-central-1.api.aws/v1`. Some Mantle
+models require `/openai/v1`; use the prefix and API surface listed on the model
+card. A nonempty
+API key takes precedence over AWS IAM credentials. Without an API key, the API
+signs requests with SigV4 using its AWS credential chain. IAM also supplies a
+default Runtime endpoint when no endpoint is configured. See
+[Hosted Bedrock models](/self-hosting/aws/operations/#hosted-bedrock-models)
+for role permissions and endpoint restrictions.
+
+Azure also supports **SystemOne** Bits backed by a deployed
+[Microsoft-Decision-1.1 model](https://learn.microsoft.com/en-us/azure/foundry/foundry-models/how-to/use-foundry-models-microsoft-decision).
+Select **Azure AI Foundry** in the decision-model editor and enter its deployment
+name. It shares the Azure resource endpoint and API key above and uses
+`/providers/microsoft/v1/systemone`. An ordinary chat deployment cannot answer
+this native decision API. See [Decision models](/topics/genai/models/#decision-models)
+for workflow inputs.
 
 ### Hosted speech providers
 
@@ -466,6 +524,7 @@ Install the provider credentials on the API before registering a hosted
 | --- | --- | --- |
 | `hosted:cloudflare` | `HOSTED_CLOUDFLARE_API_TOKEN`, `HOSTED_CLOUDFLARE_ACCOUNT_ID` | `@cf/black-forest-labs/flux-1-schnell`, `@cf/stabilityai/stable-diffusion-xl-base-1.0` |
 | `hosted:openrouter` | `OPENROUTER_API_KEY` | Raster image models served by OpenRouter's `/api/v1/images` endpoint |
+| `hosted:azure` | `HOSTED_AZURE_ENDPOINT`, `HOSTED_AZURE_API_KEY` | Azure AI Foundry image deployments of the `openai`, `mai` or `bfl` flavor |
 
 The Bit stores its upstream ID in `parameters.provider.model_id` and its access
 tier in `parameters.provider.params.tier`. An omitted tier uses `ENTERPRISE`.
@@ -477,6 +536,44 @@ count. For OpenRouter it is the maximum provider cost reserved before a call;
 settlement uses the reported cost. Include the most expensive permitted
 settings and routed provider when choosing that maximum. Serving charges also
 apply. A zero reservation does not make a paid OpenRouter request free.
+
+#### Azure image flavors
+
+Azure image models answer through one of three APIs. An Azure image Bit names
+its API in `parameters.provider.params.flavor`; the flavor, not the model,
+decides the request shape, the accepted settings and the price units. For Azure,
+`model_id` is the deployment name. The API derives the resource root from
+`HOSTED_AZURE_ENDPOINT`, so the endpoint configured for chat also serves images.
+
+| Flavor | Path on the resource | Settings | `pricing` fields |
+| --- | --- | --- | --- |
+| `openai` | `/openai/v1/images/generations` | none | `input_micro_usd_per_million_tokens`, `output_micro_usd_per_million_tokens` |
+| `mai` | `/mai/v1/images/generations` | optional `max_pixels`, default 1,048,576 | `input_micro_usd_per_million_tokens`, `output_micro_usd_per_million_tokens` |
+| `bfl` | `/providers/blackforestlabs/v1/{route}` | required `route`, such as `flux-2-pro`; optional `max_pixels`, default 4,194,304 | `request_micro_usd` for the first megapixel, `additional_megapixel_micro_usd` |
+
+- **openai** accepts the sizes 1024x1024, 1536x1024 and 1024x1536 (aspect
+  ratios 1:1, 3:2 and 2:3), quality, output format and background. It takes no
+  seed or negative prompt.
+- **mai** needs at least 768 pixels per side and at most `max_pixels` in total,
+  and always returns PNG. Set `max_pixels` to the model's documented limit, for
+  example 2,359,296 for a model that allows that area. It takes no quality,
+  background, seed or negative prompt.
+- **bfl** needs sides in multiples of 16 pixels and accepts a seed and PNG or
+  JPEG output.
+
+Aspect ratios without an explicit size map to fixed sizes of about one
+megapixel, such as 1344x768 for 16:9. Token flavors reserve credits from an
+estimate before the call. Settlement uses the token usage that Azure reports,
+priced with the Bit's text input and image output rates; image input does not
+occur because requests carry no reference images. The bfl flavor bills the
+first megapixel and each further started megapixel of the requested size. Other
+parameters, such as `endpoint` or `api_key`, are rejected.
+
+```json
+{"provider": {"provider_name": "hosted:azure", "model_id": "FLUX.2-pro",
+  "params": {"tier": "PRO", "flavor": "bfl", "route": "flux-2-pro"}},
+ "pricing": {"request_micro_usd": 30000, "additional_megapixel_micro_usd": 15000}}
+```
 
 Runners call `POST /api/v1/images/generations` with the catalog Bit ID. Device
 instances use `/api/v1/instances/images/generations` and their approved model

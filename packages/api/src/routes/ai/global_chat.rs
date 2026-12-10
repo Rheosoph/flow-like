@@ -446,10 +446,6 @@ fn model_standing(
     }
 }
 
-fn referenced_bit_id(reference: &str) -> &str {
-    reference.rsplit_once(':').map_or(reference, |(_, id)| id)
-}
-
 /// Measure the profile's LLM/VLM references against what this server runs for the
 /// caller, and strip the hosted ones their plan does not include, so automatic "best
 /// model" selection cannot pick one the proxy will reject with a 402 halfway through
@@ -492,7 +488,7 @@ async fn drop_models_above_plan(
     let blocked: HashSet<String> = hub.above_plan.into_iter().collect();
     profile
         .bits
-        .retain(|reference| !blocked.contains(referenced_bit_id(reference)));
+        .retain(|reference| !blocked.contains(flow_like::profile::bit_reference_id(reference)));
     tracing::debug!(
         sub = %sub,
         "Removed {} model(s) above the user's plan from profile {}",
@@ -515,7 +511,7 @@ fn activated_custom_models(profile: &Profile) -> (usize, usize) {
             profile
                 .bits
                 .iter()
-                .any(|reference| referenced_bit_id(reference) == bit.id)
+                .any(|reference| flow_like::profile::bit_reference_id(reference) == bit.id)
         })
         .fold((0, 0), |(models, runnable), bit| {
             let runs = bit.try_to_provider().is_some_and(|provider| {
@@ -550,7 +546,7 @@ async fn hub_model_standing(
     let raw_ids: Vec<&str> = profile
         .bits
         .iter()
-        .map(|reference| referenced_bit_id(reference))
+        .map(|reference| flow_like::profile::bit_reference_id(reference))
         .collect();
 
     // Every chat turn loads the profile, so keep the bit lookup off the hot path:
@@ -1616,6 +1612,7 @@ pub(crate) fn assistant_rate(
         api_micro_usd_per_million_ms: 20_001,
         serving_request_micro_usd: 1,
         max_request_ms: max_runtime_ms,
+        routed_models: Default::default(),
     };
     if use_worker {
         crate::routes::chat::hosted_worker::apply_worker_tariff(&mut rate);
@@ -1868,6 +1865,14 @@ pub(crate) async fn run_global_chat(
         .await
         {
             payload.model_id = Some(model_id);
+        } else if bot.model.primary.is_some() || !bot.model.fallbacks.is_empty() {
+            tracing::warn!(
+                bot_id = %bot.context.bot_id,
+                primary = ?bot.model.primary,
+                fallbacks = ?bot.model.fallbacks,
+                chat_model = ?payload.model_id,
+                "No model of the bot runs on this server; the chat's own selection answers"
+            );
         }
         // Memory only with `memory` (FlowPilot bots always), on the bot's own embedding model
         // when it has one.
@@ -1936,7 +1941,7 @@ pub(crate) async fn run_global_chat(
         turn_id: interactive_turn
             .as_ref()
             .map(|interactive| interactive.turn.id.clone())
-            .unwrap_or_else(flow_like_types::create_id),
+            .unwrap_or_else(crate::bot_caller::direct_turn_id),
         conv_id: interactive_scope,
     });
     let model_token = match &metered_bot {

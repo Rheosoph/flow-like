@@ -27,6 +27,7 @@ import type {
 	LessonAction,
 	LessonAppRef,
 } from "@flow-like/flow-like-ui";
+import { useApiAccountId } from "@flow-like/flow-like-ui/hooks/use-api-account-id";
 import { BOARD_BRIDGE_NATIVE_EVENT } from "@flow-like/flow-like-ui/lib/learn/board-bridge";
 import { remainingLessonChallenges } from "@flow-like/flow-like-ui/lib/learn/challenge-progress";
 import { resolveLessonApp } from "@flow-like/flow-like-ui/lib/learn/lesson-app-resolution";
@@ -64,6 +65,7 @@ export default function LessonPage() {
 function LessonContentPage() {
 	const { t } = useTranslation("common");
 	const auth = useAuth();
+	const apiAccountId = useApiAccountId();
 	const { hub } = useHub();
 	const searchParams = useSearchParams();
 	const courseId =
@@ -740,7 +742,7 @@ function LessonContentPage() {
 			appPanelRef={appPanelRef}
 			paneTarget={paneTarget}
 			onPaneTargetChange={setPaneTarget}
-			authSub={auth.user?.profile?.sub}
+			authSub={apiAccountId}
 			hub={hub}
 			uiEventTypes={uiEventTypes}
 			oauth={{

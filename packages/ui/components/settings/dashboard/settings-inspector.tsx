@@ -238,7 +238,7 @@ export function SettingsInspector({
 			input.onchange = async (event) => {
 				const file = (event.target as HTMLInputElement).files?.[0];
 				if (!file) return;
-				const maxSize = type === "thumbnail" ? 30 : 20;
+				const maxSize = 20;
 				if (file.size > maxSize * 1024 * 1024) {
 					toast.error(`File too large (max ${maxSize}MB).`);
 					return;

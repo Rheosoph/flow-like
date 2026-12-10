@@ -13,11 +13,13 @@ import { Window } from "happy-dom";
 import { act, createElement } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import type { AppPackageWidget } from "../../../lib/package-widgets";
+import type { PackageTransferProgress } from "../../../lib/schema/wasm";
 import {
 	getWidgetStorageValues,
 	summarizeWidgetStorage,
 } from "../../../lib/widget-storage/store";
 import type { FlwEnvelope } from "../micro-widget-host";
+import { MICRO_WIDGET_PARKED_ANSWERS } from "../micro-widget-parking";
 import {
 	type WidgetAccessRequest,
 	type WidgetAccessResponse,
@@ -260,7 +262,7 @@ async function settle() {
 
 /**
  * Without `page` the widget mounts outside a page, where actions never run.
- * A `reloader` stands in for the page builder.
+ * A `reloader` stands in for the page builder. `active: false` parks the page.
  */
 async function renderWidget(
 	widgets: MicroWidgetInstanceComponent | MicroWidgetInstanceComponent[],
@@ -268,6 +270,7 @@ async function renderWidget(
 		router: Record<string, unknown>;
 		appId?: string;
 		onAction?: (message: { name: string; context?: unknown }) => void;
+		active?: boolean;
 	},
 	reloader?: MicroWidgetReloader,
 ) {
@@ -278,6 +281,7 @@ async function renderWidget(
 		{ QueryClient, QueryClientProvider },
 		{ AppRouterContext },
 		{ MicroWidgetReloadContext },
+		{ PageActiveProvider },
 	] = await Promise.all([
 		import("./A2UIMicroWidget"),
 		import("../ActionHandler"),
@@ -285,6 +289,7 @@ async function renderWidget(
 		import("@tanstack/react-query"),
 		import("next/dist/shared/lib/app-router-context.shared-runtime"),
 		import("../micro-widget-reload"),
+		import("../page-active-context"),
 	]);
 	if (!client) {
 		client = new QueryClient();
@@ -292,7 +297,7 @@ async function renderWidget(
 		restoreBackend = () =>
 			useBackendStore.setState({ backend: previousBackend });
 		useBackendStore.getState().setBackend({
-			userState: { getProfile: async () => null },
+			userState: { getProfile: async () => null, getInfo: async () => null },
 			eventState: {},
 			boardState: {},
 			registryState,
@@ -302,15 +307,19 @@ async function renderWidget(
 	}
 	const list = Array.isArray(widgets) ? widgets : [widgets];
 	const widgetElement = createElement(
-		MicroWidgetReloadContext.Provider,
-		{ value: reloader ?? null },
-		...list.map((widget, index) =>
-			createElement(A2UIMicroWidget, {
-				key: widget.id,
-				component: widget as never,
-				componentId: index === 0 ? "sales-chart" : widget.id,
-				surfaceId: "page-1",
-			} as never),
+		PageActiveProvider,
+		{ value: page?.active ?? true },
+		createElement(
+			MicroWidgetReloadContext.Provider,
+			{ value: reloader ?? null },
+			...list.map((widget, index) =>
+				createElement(A2UIMicroWidget, {
+					key: widget.id,
+					component: widget as never,
+					componentId: index === 0 ? "sales-chart" : widget.id,
+					surfaceId: "page-1",
+				} as never),
+			),
 		),
 	);
 	await act(async () => {
@@ -1029,6 +1038,99 @@ describe("micro widget event dispatch", () => {
 		expect(opened.mock.calls).toEqual([
 			["https://authored.example/docs", "_blank", "noopener,noreferrer"],
 		]);
+	});
+});
+
+describe("micro widget on a parked page", () => {
+	test("its own timers start no actions, what answers the host still does", async () => {
+		stubRegistry();
+		const [{ appGlobalState, pageLocalState }, uiState] = await Promise.all([
+			import("../../../lib/idb-storage"),
+			import("../../../db/ui-state-db"),
+		]);
+		let clock = 1_000_000;
+		const info = spyOn(console, "info").mockImplementation(() => {});
+		const spies = [
+			spyOn(appGlobalState, "getAll").mockResolvedValue({}),
+			spyOn(pageLocalState, "getAll").mockResolvedValue({}),
+			spyOn(uiState.uiElementValues, "getAll").mockResolvedValue({}),
+			spyOn(uiState.uiElementValues, "set").mockResolvedValue(
+				undefined as never,
+			),
+			spyOn(uiState, "pruneElementValues").mockResolvedValue(),
+			spyOn(console, "log").mockImplementation(() => {}),
+			spyOn(console, "warn").mockImplementation(() => {}),
+			spyOn(performance, "now").mockImplementation(() => clock),
+			info,
+		];
+		cleanup.push(() => {
+			for (const spy of spies) spy.mockRestore();
+		});
+		const actions: string[] = [];
+		const widget = (title: string) =>
+			component({
+				props: { title },
+				contract: {
+					contractVersion: 1,
+					id: "chart",
+					events: { tick: {} },
+				} as MicroWidgetInstanceComponent["contract"],
+				eventHandlers: { tick: [{ name: "count_tick", context: {} }] },
+			});
+		const page = (active: boolean) => ({
+			router: {},
+			active,
+			onAction: (message: { name: string }) => actions.push(message.name),
+		});
+		const parkedNotes = () =>
+			info.mock.calls.filter(([message]) =>
+				String(message).includes("page parked"),
+			).length;
+
+		await renderWidget(widget("Sales"), page(true));
+		const say = await openFrameChannel();
+		const tick = () => say("event", { name: "tick", payload: {} });
+		await tick();
+		expect(actions).toHaveLength(1);
+		clock += 60_000;
+
+		// Just left: what the last input set off, such as a debounced save, still runs.
+		await renderWidget(widget("Sales"), page(false));
+		clock += 1_000;
+		await tick();
+		expect(actions).toHaveLength(2);
+
+		clock += 5_000;
+		await tick();
+		await tick();
+		expect(actions).toHaveLength(2);
+		expect(parkedNotes()).toBe(1);
+
+		// A run started earlier changes the widget's inputs; the widget may answer that.
+		await renderWidget(widget("Sales 2026"), page(false));
+		await tick();
+		expect(actions).toHaveLength(3);
+		clock += 5_000;
+		await tick();
+		expect(actions).toHaveLength(3);
+
+		// Answers let only a few events through: a widget that polls on every answer goes quiet.
+		for (let poll = 0; poll < 2 * MICRO_WIDGET_PARKED_ANSWERS; poll++) {
+			await renderWidget(widget(`Sales ${poll}`), page(false));
+			await tick();
+		}
+		expect(actions).toHaveLength(2 + MICRO_WIDGET_PARKED_ANSWERS);
+
+		// A frame that reloads in the background starts up again; its first event still runs.
+		clock += 5_000;
+		await say("hello", {});
+		await tick();
+		expect(actions).toHaveLength(3 + MICRO_WIDGET_PARKED_ANSWERS);
+
+		await renderWidget(widget("Sales 2026"), page(true));
+		await tick();
+		expect(actions).toHaveLength(4 + MICRO_WIDGET_PARKED_ANSWERS);
+		expect(parkedNotes()).toBe(1);
 	});
 });
 
@@ -3083,5 +3185,51 @@ describe("micro widget consent dialog", () => {
 		await click("Allow this time");
 		expect(calls.mint).toHaveLength(2);
 		expect(host.querySelectorAll("iframe")).toHaveLength(2);
+	});
+});
+
+describe("micro widget package downloads", () => {
+	test("a widget waiting for its package shows how far the download is", async () => {
+		let report: ((progress: PackageTransferProgress) => void) | undefined;
+		registryState = {
+			describeWidgetPolicy: () => new Promise(() => {}),
+			subscribeTransferProgress: (
+				listener: (progress: PackageTransferProgress) => void,
+			) => {
+				report = listener;
+				return () => {
+					report = undefined;
+				};
+			},
+		};
+		await renderWidget(component(), { router: {} });
+		const bundle = (received: number, done = false) =>
+			act(async () => {
+				report?.({
+					packageId: "com.example.sales",
+					part: "widgetBundle",
+					received,
+					total: 204_000_000,
+					done,
+				});
+			});
+
+		await bundle(120_000_000);
+		expect(host.textContent).toContain("Downloading the widgets…");
+		expect(host.textContent).toContain("120.0 MB of 204.0 MB");
+
+		await act(async () => {
+			report?.({
+				packageId: "com.example.other",
+				part: "nodeBinary",
+				received: 1,
+				total: null,
+				done: false,
+			});
+		});
+		expect(host.textContent).toContain("120.0 MB of 204.0 MB");
+
+		await bundle(204_000_000, true);
+		expect(host.textContent).not.toContain("Downloading the widgets…");
 	});
 });

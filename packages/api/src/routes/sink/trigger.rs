@@ -3468,7 +3468,8 @@ pub(crate) fn validate_sink_trigger_jwt(
     let mut validation = jsonwebtoken::Validation::new(jsonwebtoken::Algorithm::HS256);
     validation.required_spec_claims.remove("exp");
     validation.validate_exp = false;
-    let key = jsonwebtoken::DecodingKey::from_secret(secret.as_bytes());
+    let key = jsonwebtoken::DecodingKey::from_secret(secret.as_bytes())
+        .map_err(|e| ApiError::internal_error(anyhow!("Sink trigger JWT secret: {}", e)))?;
 
     let token_data = jsonwebtoken::decode::<SinkTriggerClaims>(token, &key, &validation)
         .map_err(|e| ApiError::unauthorized(format!("Invalid sink trigger token: {}", e)))?;
@@ -4146,7 +4147,7 @@ mod tests {
         jsonwebtoken::encode(
             &Header::new(Algorithm::HS256),
             &claims,
-            &EncodingKey::from_secret(TEST_SECRET.as_bytes()),
+            &EncodingKey::from_secret(TEST_SECRET.as_bytes()).unwrap(),
         )
         .expect("test sink token should encode")
     }

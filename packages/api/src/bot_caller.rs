@@ -13,6 +13,18 @@ use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter};
 /// Hosts finish memory, notes and delivery after the reply, so a token outlives its turn briefly.
 pub(crate) const TOKEN_GRACE_SECONDS: i64 = 300;
 
+const DIRECT_TURN_PREFIX: &str = "direct:";
+
+/// The turn id of a bot answering outside any `BotTurn` row, such as an owner's app call or a
+/// live chat that is no inbox turn. Its tokens are bounded by their own expiry.
+pub(crate) fn direct_turn_id() -> String {
+    format!("{DIRECT_TURN_PREFIX}{}", flow_like_types::create_id())
+}
+
+pub(crate) fn is_direct_turn(turn_id: &str) -> bool {
+    turn_id.starts_with(DIRECT_TURN_PREFIX)
+}
+
 /// What a route names that a bot token must match.
 #[derive(Debug, Default, Clone, Copy)]
 pub(crate) struct Names<'a> {
@@ -45,7 +57,7 @@ pub(crate) fn ensure_turn(bot: &BotUser, turn_id: &str) -> Result<(), ApiError> 
 }
 
 pub(crate) fn ensure_room(bot: &BotUser, conversation_id: &str) -> Result<(), ApiError> {
-    if bot.turn_id.starts_with("direct:") {
+    if is_direct_turn(&bot.turn_id) {
         return Err(ApiError::forbidden(
             "A direct bot app token cannot access inbox conversations",
         ));
@@ -75,7 +87,7 @@ pub(crate) async fn ensure_token_live<C: ConnectionTrait>(
     db: &C,
     bot: &BotUser,
 ) -> Result<(), ApiError> {
-    if bot.turn_id.starts_with("direct:") {
+    if is_direct_turn(&bot.turn_id) {
         return Ok(());
     }
     let turn = bot_turn::Entity::find_by_id(bot.turn_id.as_str())

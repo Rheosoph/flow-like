@@ -12,6 +12,7 @@ import type {
 	InstalledPackage,
 	PackageCommentsResponse,
 	PackageInvitation,
+	PackageTransferProgress,
 	PackageUpdate,
 	PackageUser,
 	RequestAccessParams,
@@ -112,4 +113,8 @@ export interface IRegistryState {
 	getWidgetAccess?(request: WidgetAccessRequest): Promise<WidgetAccessResponse>;
 	/** Drop issued grants so remounts run at baseline. Desktop only; web tokens expire. */
 	revokeWidgetGrants?(packageId: string, widgetId?: string): Promise<void>;
+	/** Desktop only: reports package file downloads as they run. Returns the unsubscribe. */
+	subscribeTransferProgress?(
+		listener: (progress: PackageTransferProgress) => void,
+	): () => void;
 }

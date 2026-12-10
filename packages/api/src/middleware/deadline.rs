@@ -417,6 +417,8 @@ const RULES: &[Rule] = &[
     rule(M::ANY, "/api/v1/admin/telemetry/*", Data),
     rule(GET_HEAD, "/api/v1/admin/usage/*", Data),
     rule(GET_HEAD, "/api/v1/admin/logs/*", Data),
+    // A cold governance register reads every project's models, usage, boards and budgets.
+    rule(GET_HEAD, "/api/v1/admin/governance/*", Data),
     rule(M::ANY, "/api/v1/admin/ai-act/*", Data),
     // Long-polls for up to 30 s.
     rule(M::GET, "/api/v1/execution/poll", Data),
@@ -1142,6 +1144,20 @@ mod tests {
             None,
         ),
         ("GET", "/api/v1/admin/logs/timeseries", Data, None),
+        ("GET", "/api/v1/admin/governance/overview", Data, None),
+        (
+            "GET",
+            "/api/v1/admin/governance/projects/{app_id}",
+            Data,
+            None,
+        ),
+        (
+            "POST",
+            "/api/v1/admin/governance/reviews/{review_id}/decision",
+            Write,
+            None,
+        ),
+        ("PUT", "/api/v1/admin/governance/models", Write, None),
         ("GET", "/api/v1/admin/ai-act/inventory/export", Data, None),
         ("POST", "/api/v1/admin/ai-act/assist/{app_id}", Ai, None),
         (

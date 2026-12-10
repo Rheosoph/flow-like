@@ -77,7 +77,10 @@ fn prepare_upstream_body(
             }
         }
 
-        if let Some(u) = tracking_user {
+        // Azure also serves non-OpenAI models here, and Mistral rejects `user` as an unknown field.
+        if matches!(hosted_provider, HostedProvider::Azure) {
+            obj.remove("user");
+        } else if let Some(u) = tracking_user {
             obj.insert("user".to_string(), json!(u));
         }
     }
@@ -161,6 +164,22 @@ mod tests {
                 .as_bool(),
             Some(true)
         );
+    }
+
+    #[test]
+    fn test_prepare_upstream_body_omits_user_for_azure() {
+        let payload = serde_json::json!({"model": "bit_123", "messages": [], "user": "client"});
+        let (rewritten, _) = prepare_upstream_body(
+            &payload,
+            "mistral-large-4-latest",
+            Some("user_123"),
+            &HostedProvider::Azure,
+        );
+        assert_eq!(
+            rewritten.get("model").unwrap().as_str().unwrap(),
+            "mistral-large-4-latest"
+        );
+        assert!(rewritten.get("user").is_none());
     }
 
     #[test]

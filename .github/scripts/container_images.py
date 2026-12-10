@@ -16,6 +16,12 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 SELF_HOSTED_CLOUDS = ("docker-compose", "kubernetes")
 KUBERNETES_SHARED_WORKLOADS = {"runtime", "compiler", "query", "signaling", "object-store-init", "audit-worker"}
 API_WORKLOADS = {"api", "api-ecs"}
+# Hosted runners have 16 GB; these builds need more. They get swap, and BuildKit's
+# RAM is capped below the runner's so a swapping compile cannot starve the runner
+# agent, which GitHub reports as "lost communication".
+LARGE_WORKLOADS = API_WORKLOADS | {"audit-worker", "runtime", "web"}
+LARGE_BUILD_SWAP_GB = 24
+LARGE_BUILD_MEMORY_GB = 13
 HELPER_WORKLOADS = {"signaling", "migration", "otel-collector", "db-init", "object-store-init"}
 CHANNEL_BRANCHES = ("dev", "main", "alpha")
 SEMVER = re.compile(
@@ -48,12 +54,18 @@ def layer_cache_enabled(dockerfile):
     return whole_copy is None or whole_copy > expensive
 
 
+def has_cache_mounts(dockerfile):
+    """Report whether a recipe keeps build state in BuildKit cache mounts the workflow can archive."""
+    return "--mount=type=cache" in (REPOSITORY_ROOT / dockerfile).read_text()
+
+
 def target(cloud, workload, platform="linux/amd64", recipe=None, context=".", architecture_id=False,
            image_suffix=None, audit_features=None):
     target_id = f"{cloud}-{workload}"
     if architecture_id:
         target_id += f"-{platform.split('/')[1]}"
     dockerfile = recipe or f"apps/backend/{cloud}/{workload}/Dockerfile"
+    large = workload in LARGE_WORKLOADS
     return {
         "id": target_id,
         "cloud": cloud,
@@ -62,7 +74,14 @@ def target(cloud, workload, platform="linux/amd64", recipe=None, context=".", ar
         "context": context,
         "platform": platform,
         "runner": "ubuntu-24.04-arm" if platform == "linux/arm64" else "ubuntu-24.04",
-        # API consumers need serial compilation and the workflow's added swap.
+        "timeout_minutes": 360 if large else 240,
+        "swap_gb": LARGE_BUILD_SWAP_GB if large else 0,
+        "buildkit_memory": f"{LARGE_BUILD_MEMORY_GB}g" if large else "",
+        "buildkit_memory_swap": f"{LARGE_BUILD_MEMORY_GB + LARGE_BUILD_SWAP_GB}g" if large else "",
+        # Only the heavy Rust builds archive their compiled dependencies: all ~44
+        # recipes would outgrow the repository's cache quota.
+        "cargo_cache": large and workload != "web" and has_cache_mounts(dockerfile),
+        # API consumers compile serially into the added swap.
         "cargo_build_jobs": 1 if workload in API_WORKLOADS | {"audit-worker", "runtime"} else 2,
         "image_suffix": image_suffix or f"flow-like-{cloud}-{workload}",
         "audit_features": audit_features or "",
@@ -140,9 +159,20 @@ def build_matrix(cloud):
             "workload": "helpers",
             "platform": platform,
             "runner": helpers[0]["runner"],
+            "timeout_minutes": 240,
             "targets": [entry["id"] for entry in helpers],
         })
     return {"include": jobs}
+
+
+def publication_matrix(cloud):
+    """Publish each deployment only when all of its own dependencies are present."""
+    if cloud not in CLOUDS:
+        raise ValueError("unsupported cloud")
+    # Compose and Kubernetes share channel tags, so their default release must
+    # keep the shared services and deployment-specific images at one revision.
+    groups = ["aws", "gcp", "azure", "self-hosted"] if cloud == "all" else [cloud]
+    return {"include": [{"cloud": group} for group in groups]}
 
 
 def build_identity(owner, source_sha, run_id, run_attempt):
@@ -212,19 +242,27 @@ def record(target_id, owner, source_sha, digest, run_id, run_attempt):
     }
 
 
-def manifest(cloud, owner, source_sha, run_id, run_attempt, records):
+def manifest(cloud, owner, source_sha, run_id, run_attempt, records, select_cloud=False):
     owner, build = build_identity(owner, source_sha, run_id, run_attempt)
     expected_ids = {entry["id"] for entry in matrix(cloud)["include"]}
     images = {}
+    seen = set()
     for entry in records:
         if not isinstance(entry, dict) or not isinstance(entry.get("id"), str):
             raise ValueError("image record must be an object with a target ID")
         target_id = entry["id"]
         if target_id not in expected_ids:
+            if select_cloud and target_id in TARGET_BY_ID:
+                continue
             raise ValueError("image record has an unexpected target ID")
-        if target_id in images:
-            raise ValueError(f"duplicate image record for {target_id}")
-        expected = record(target_id, owner, source_sha, entry.get("digest"), run_id, run_attempt)
+        identity = entry.get("build")
+        attempt = identity.get("run_attempt") if isinstance(identity, dict) else None
+        if not isinstance(attempt, str) or not re.fullmatch(r"[1-9][0-9]*", attempt) or int(attempt) > int(run_attempt):
+            raise ValueError(f"image record for {target_id} does not match the release: build")
+        if (target_id, attempt) in seen:
+            raise ValueError(f"duplicate image record for {target_id} in attempt {attempt}")
+        seen.add((target_id, attempt))
+        expected = record(target_id, owner, source_sha, entry.get("digest"), run_id, attempt)
         # Reject extra fields too: release output contains only this reviewed
         # schema, and cannot silently carry arbitrary artifact contents.
         if json.dumps(entry, sort_keys=True) != json.dumps(expected, sort_keys=True):
@@ -233,7 +271,9 @@ def manifest(cloud, owner, source_sha, run_id, run_attempt, records):
                 and json.dumps(entry[key], sort_keys=True) != json.dumps(expected[key], sort_keys=True)
             })
             raise ValueError(f"image record for {target_id} does not match the release: {', '.join(fields)}")
-        images[target_id] = expected
+        previous = images.get(target_id)
+        if previous is None or int(previous["build"]["run_attempt"]) < int(attempt):
+            images[target_id] = expected
     missing = sorted(expected_ids - images.keys())
     if missing:
         raise ValueError(f"missing image records: {', '.join(missing)}")
@@ -624,12 +664,15 @@ def main(argv=None):
     matrix_parser.add_argument("--cloud", choices=CLOUDS, default="all")
     build_matrix_parser = commands.add_parser("build-matrix", help="group helper images into sequential build jobs")
     build_matrix_parser.add_argument("--cloud", choices=CLOUDS, default="all")
+    publication_matrix_parser = commands.add_parser("publication-matrix", help="select complete deployment sets to publish independently")
+    publication_matrix_parser.add_argument("--cloud", choices=CLOUDS, default="all")
     record_parser = commands.add_parser("record", help="record one successfully pushed image digest")
     record_parser.add_argument("--target", choices=sorted(TARGET_BY_ID), required=True)
     record_parser.add_argument("--digest", required=True)
     manifest_parser = commands.add_parser("manifest", help="validate and merge a complete set of image records")
     manifest_parser.add_argument("--cloud", choices=CLOUDS, default="all")
     manifest_parser.add_argument("--records-dir", type=Path, required=True)
+    manifest_parser.add_argument("--select-cloud", action="store_true", help="select this deployment's records from a shared build run")
     tags_parser = commands.add_parser("tags", help="print the channel tags and version for a Git ref")
     tags_parser.add_argument("--ref", required=True)
     publish_parser = commands.add_parser("publish", help="create release references from a validated manifest and apply guarded tags")
@@ -653,10 +696,13 @@ def main(argv=None):
             result = matrix(args.cloud)
         elif args.command == "build-matrix":
             result = build_matrix(args.cloud)
+        elif args.command == "publication-matrix":
+            result = publication_matrix(args.cloud)
         elif args.command == "record":
             result = record(args.target, args.owner, args.source_sha, args.digest, args.run_id, args.run_attempt)
         elif args.command == "manifest":
-            result = manifest(args.cloud, args.owner, args.source_sha, args.run_id, args.run_attempt, read_records(args.records_dir))
+            result = manifest(args.cloud, args.owner, args.source_sha, args.run_id, args.run_attempt,
+                              read_records(args.records_dir), select_cloud=args.select_cloud)
         elif args.command == "tags":
             result = {"ref": args.ref, "version": release_version(args.ref), "tags": channel_tags(args.ref)}
         elif args.command == "publish":

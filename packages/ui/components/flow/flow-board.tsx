@@ -240,11 +240,9 @@ import {
 import { ownsWindowChrome } from "../../lib/chrome-route";
 import { buildEdgeRerouteCommands } from "../../lib/edge-reroute";
 import { getErrorMessage } from "../../lib/error-message";
-import {
-	type LayoutBox,
-	type LayoutComment,
-	computeFlowLayoutDetailed,
-} from "../../lib/flow-auto-layout";
+import type { LayoutBox } from "../../lib/flow-auto-layout";
+import { planLayoutOffThread } from "../../lib/flow-layout/layout-client";
+import { sameLayoutInput } from "../../lib/flow-layout/layout-job";
 import {
 	type PendingEdgeEdit,
 	type UnconfirmedMove,
@@ -275,7 +273,6 @@ import {
 	followAnchor,
 	startCommentDrag,
 } from "../../lib/flow-comment-drag";
-import { buildAutoRerouteCommands } from "../../lib/flow-layout/reroute-commands";
 import {
 	FLOWSCRIPT_KEYWORDS,
 	MAIN_FILE_ID,
@@ -338,7 +335,11 @@ import {
 	type RuntimeVariableValue,
 	useRuntimeVariables,
 } from "../../state/runtime-variables-context";
-import { AutoLayoutDialog, type LayoutStyle } from "./auto-layout-dialog";
+import {
+	AutoLayoutDialog,
+	type LayoutScope,
+	type LayoutStyle,
+} from "./auto-layout-dialog";
 import { BoardDropGhosts } from "./board-drop-ghosts";
 import { BoardEditRecovery } from "./board-edit-recovery";
 import { CallFunctionNode } from "./call-function-node";
@@ -4663,8 +4664,9 @@ function FlowBoardContent({
 		],
 	);
 
+	const layoutRunning = useRef(false);
 	const autoLayout = useCallback(
-		async (style: LayoutStyle = "compact") => {
+		async (style: LayoutStyle = "compact", scope: LayoutScope = "layer") => {
 			if (typeof version !== "undefined") {
 				toastError(
 					t("cannotModifyOldVersion", "Cannot modify old version"),
@@ -4674,6 +4676,16 @@ function FlowBoardContent({
 			}
 			const boardData = board.data;
 			if (!boardData) return;
+			if (layoutRunning.current) {
+				toastWarning(
+					t(
+						"autoLayoutStillRunning",
+						"Auto Layout is still arranging this board.",
+					),
+					<WaypointsIcon className="size-4" />,
+				);
+				return;
+			}
 			closeGrouping();
 			const reroute =
 				style === "routed"
@@ -4689,90 +4701,6 @@ function FlowBoardContent({
 				);
 				return;
 			}
-
-			const layerNodes: INode[] = [];
-			for (const node of Object.values(boardData.nodes)) {
-				const nodeLayer = (node.layer ?? "") === "" ? undefined : node.layer;
-				if (nodeLayer === currentLayer) {
-					layerNodes.push(node);
-				}
-			}
-
-			const layerEntities: { id: string; coordinates: number[] }[] = [];
-			if (boardData.layers) {
-				for (const layer of Object.values(boardData.layers)) {
-					// Modules are virtual files, never chips on the canvas — laying one out
-					// would reserve space for a box that is not drawn.
-					if (layer.type === ILayerType.Module) continue;
-					if (layer.type === "Function" && layer.id !== currentLayer) continue;
-					const parentLayer =
-						(layer.parent_id ?? "") === "" ? undefined : layer.parent_id;
-					if (parentLayer === currentLayer && layer.id !== currentLayer) {
-						layerEntities.push({
-							id: layer.id,
-							coordinates: [...layer.coordinates],
-						});
-					}
-				}
-			}
-
-			// Inside a layer, its own boundary nodes are real, wired, movable nodes
-			// (flow-board-utils renders them with inverted pins). Leaving them out
-			// reflows the whole body around two anchors the layout never saw.
-			const openLayer = currentLayer
-				? boardData.layers?.[currentLayer]
-				: undefined;
-			if (openLayer) {
-				const inputPins: Record<string, IPin> = {};
-				const returnPins: Record<string, IPin> = {};
-				for (const pin of Object.values(openLayer.pins)) {
-					const inverted: IPin = {
-						...pin,
-						pin_type:
-							pin.pin_type === IPinType.Input
-								? IPinType.Output
-								: IPinType.Input,
-					};
-					if (inverted.pin_type === IPinType.Output)
-						inputPins[inverted.id] = inverted;
-					else returnPins[inverted.id] = inverted;
-				}
-
-				const boundary = (
-					suffix: "-input" | "-return",
-					pins: Record<string, IPin>,
-					coordinates: number[] | null | undefined,
-					isStart: boolean,
-				): INode =>
-					({
-						id: openLayer.id + suffix,
-						category: "",
-						coordinates: [coordinates?.[0] ?? 0, coordinates?.[1] ?? 0, 0],
-						description: "",
-						event_callback: false,
-						friendly_name: openLayer.name,
-						fn_refs: null,
-						name: openLayer.id + suffix,
-						pins,
-						start: isStart,
-					}) as unknown as INode;
-
-				// A pinless boundary node has no edges, so it would be packed as a
-				// stray island — and, being a start node, would then anchor the whole
-				// layer to that stray position. Only include the ones that are wired.
-				if (Object.keys(inputPins).length > 0) {
-					layerNodes.push(
-						boundary("-input", inputPins, openLayer.in_coordinates, true),
-					);
-				}
-				if (Object.keys(returnPins).length > 0) {
-					layerNodes.push(
-						boundary("-return", returnPins, openLayer.out_coordinates, false),
-					);
-				}
-			}
-
-			if (layerNodes.length === 0 && layerEntities.length === 0) return;
 
 			// Real rendered sizes beat any formula: columns are spaced by the
 			// widest node they contain and rows by real heights, so a mis-measured
@@ -4805,26 +4733,12 @@ function FlowBoardContent({
 				}
 			}
 
-			// Comments are annotations over a region of the graph. They move with
-			// the nodes they cover, otherwise every layout strands them.
-			const comments: LayoutComment[] = [];
-			for (const comment of Object.values(boardData.comments ?? {})) {
-				const commentLayer =
-					(comment.layer ?? "") === "" ? undefined : comment.layer;
-				if (commentLayer !== currentLayer) continue;
-				comments.push({
-					id: comment.id,
-					x: comment.coordinates[0] ?? 0,
-					y: comment.coordinates[1] ?? 0,
-					width: comment.width ?? 200,
-					height: comment.height ?? 200,
-					isLocked: comment.is_locked === true,
-				});
-			}
+			const edgePathType =
+				connectionMode === "simplebezier" ? "default" : connectionMode;
 
 			// Laying out just the selection keeps the rest of the board where the
 			// user left it, which is what makes this safe to press.
-			const scoped = selectedNodeIds.length > 1;
+			const scoped = scope === "layer" && selectedNodeIds.length > 1;
 			const only = scoped ? new Set(selectedNodeIds) : undefined;
 
 			// A scoped layout only reasons about the selection, so hand it the
@@ -4845,91 +4759,101 @@ function FlowBoardContent({
 				}
 			}
 
-			const { positions, commentPositions, routing } =
-				computeFlowLayoutDetailed(
-					{
-						layerNodes,
-						layerEntities,
-						boardLayers: boardData.layers,
-						currentLayer,
-						nodeSizes,
-						pinOffsets: style === "routed" ? pinOffsets : undefined,
-						edgePathType:
-							connectionMode === "simplebezier" ? "default" : connectionMode,
-						comments: scoped ? [] : comments,
-						only,
-						obstacles,
-					},
-					style,
-				);
-
-			const commands: IGenericCommand[] = [];
-			for (const node of layerNodes) {
-				const pos = positions.get(node.id);
-				if (!pos) continue;
-				commands.push(
-					moveNodeCommand({
-						node_id: node.id,
-						from_coordinates: node.coordinates ?? [0, 0, 0],
-						to_coordinates: [pos[0], pos[1], 0],
-						current_layer: currentLayer,
-					}),
-				);
-			}
-			for (const entity of layerEntities) {
-				const pos = positions.get(entity.id);
-				if (!pos) continue;
-				commands.push(
-					moveNodeCommand({
-						node_id: entity.id,
-						from_coordinates: entity.coordinates,
-						to_coordinates: [pos[0], pos[1], 0],
-						current_layer: currentLayer,
-					}),
-				);
-			}
-			for (const comment of comments) {
-				const pos = commentPositions.get(comment.id);
-				if (!pos) continue;
-				if (pos[0] === comment.x && pos[1] === comment.y) continue;
-				commands.push(
-					moveNodeCommand({
-						node_id: comment.id,
-						from_coordinates: [comment.x, comment.y, 0],
-						to_coordinates: [pos[0], pos[1], 0],
-						current_layer: currentLayer,
-					}),
-				);
-			}
-
-			if (routing) {
-				commands.push(
-					...buildAutoRerouteCommands({
-						...routing,
-						reroute,
-						currentLayer,
-						pinCache,
-					}),
-				);
-			}
-
-			if (commands.length === 0) return;
-			const applied = await executeCommands(commands);
-			if (applied === undefined) return;
-			offerAfterLayout();
-
-			setTimeout(
+			layoutRunning.current = true;
+			// Small layouts finish before a spinner would be worth showing.
+			const progressId = `auto-layout:${boardId}`;
+			const progress = setTimeout(
 				() =>
-					fitView({
-						padding: 0.2,
-						duration: 300,
-						nodes: scoped ? selectedNodeIds.map((id) => ({ id })) : undefined,
+					toast.loading(t("autoLayoutRunning", "Arranging the board…"), {
+						id: progressId,
 					}),
-				100,
+				300,
 			);
+			try {
+				let commands: IGenericCommand[];
+				try {
+					commands = await planLayoutOffThread(
+						scope === "board"
+							? {
+									scope,
+									board: boardData,
+									style,
+									options: {
+										reroute,
+										edgePathType,
+										measured: { canvas: currentLayer, nodeSizes, pinOffsets },
+									},
+								}
+							: {
+									scope,
+									board: boardData,
+									style,
+									canvas: currentLayer,
+									options: {
+										nodeSizes,
+										pinOffsets,
+										edgePathType,
+										only,
+										obstacles,
+										reroute,
+									},
+								},
+					);
+				} catch (error) {
+					toastError(
+						t("autoLayoutFailed", "Auto Layout failed: {{error}}", {
+							error: getErrorMessage(error),
+						}),
+						<XIcon />,
+					);
+					return;
+				} finally {
+					clearTimeout(progress);
+					toast.dismiss(progressId);
+				}
+
+				// The plan is only valid for the board it was made from.
+				if (!sameLayoutInput(boardData, boardRef.current)) {
+					toastWarning(
+						t(
+							"autoLayoutBoardChanged",
+							"The board changed while Auto Layout was working. Run it again.",
+						),
+						<TriangleAlertIcon className="size-4" />,
+					);
+					return;
+				}
+
+				if (commands.length > 0) {
+					const applied = await executeCommands(commands);
+					if (applied === undefined) return;
+					offerAfterLayout();
+					if (scope === "board")
+						toastSuccess(
+							t(
+								"autoLayoutBoardDone",
+								"Arranged every layer and function on this board.",
+							),
+							<WaypointsIcon className="size-4" />,
+						);
+				}
+
+				setTimeout(
+					() =>
+						fitView({
+							padding: 0.2,
+							duration: 300,
+							nodes: scoped ? selectedNodeIds.map((id) => ({ id })) : undefined,
+						}),
+					100,
+				);
+			} finally {
+				layoutRunning.current = false;
+			}
 		},
 		[
 			board.data,
+			boardId,
 			catalog.data,
 			closeGrouping,
 			connectionMode,
@@ -4938,7 +4862,6 @@ function FlowBoardContent({
 			fitView,
 			getNodes,
 			getInternalNode,
-			pinCache,
 			offerAfterLayout,
 			selectedNodeIds,
 			version,
@@ -6554,8 +6477,9 @@ function FlowBoardContent({
 			<AutoLayoutDialog
 				open={autoLayoutDialogOpen}
 				onOpenChange={setAutoLayoutDialogOpen}
-				onSelect={(alg) => autoLayout(alg)}
+				onSelect={autoLayout}
 				selectionCount={selectedNodeIds.length}
+				hasLayers={Object.keys(board.data?.layers ?? {}).length > 0}
 			/>
 
 			{/* Event payload for FlowScript lens runs — same form the canvas play button opens */}

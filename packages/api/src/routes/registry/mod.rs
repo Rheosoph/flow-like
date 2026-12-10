@@ -169,6 +169,10 @@ pub fn routes() -> Router<AppState> {
             put(metadata::push_package_media),
         )
         .route(
+            "/package/{package_id}/meta/media/{upload_id}/complete",
+            post(metadata::complete_package_media),
+        )
+        .route(
             "/package/{package_id}/meta/media/{media_id}",
             delete(metadata::remove_package_media),
         )

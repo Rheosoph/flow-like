@@ -23,6 +23,7 @@ import type {
 	PackageCommentsResponse,
 	PackageInvitation,
 	PackageSource,
+	PackageTransferProgress,
 	PackageUpdate,
 	PackageUser,
 	RegistryEntry,
@@ -37,6 +38,7 @@ import type {
 } from "@flow-like/flow-like-ui/lib/schema/wasm";
 import type { IRegistryState } from "@flow-like/flow-like-ui/state/backend-state/registry-state";
 import { invoke } from "@tauri-apps/api/core";
+import { type UnlistenFn, listen } from "@tauri-apps/api/event";
 import { fetcher } from "../../lib/api";
 import { isHubUnavailable } from "../../lib/api-error";
 import { HUB_REFRESH_TIMEOUT_MS } from "../../lib/request-deadline";
@@ -71,6 +73,11 @@ const OFFICIAL_REGISTRY_URL = "https://api.flow-like.com/api/v1/registry";
 
 /** Native installs of one package share its staging paths, so they run one after another. */
 const packageInstallQueues = new Map<string, Promise<unknown>>();
+/** One native subscription serves every window's widgets; it stays for the app's lifetime. */
+const transferListeners = new Set<
+	(progress: PackageTransferProgress) => void
+>();
+let transferSubscription: Promise<UnlistenFn> | null = null;
 /** One install through a project's licence per `{appId}:{packageId}@{version}`, however many widgets ask. */
 const projectInstalls = new Map<string, Promise<void>>();
 /**
@@ -202,6 +209,13 @@ function isBundleNotInstalledError(error: unknown): boolean {
 function isRegistryRefusal(error: unknown): boolean {
 	return /^(Failed to (download package|fetch widget bundle): )?4(?!08\b|29\b)\d\d\b/.test(
 		getErrorMessage(error, ""),
+	);
+}
+
+/** The hub handed out the bundle, and its download broke off or was refused by the storage. */
+function isBundleTransferFailure(error: unknown): boolean {
+	return getErrorMessage(error, "").startsWith(
+		"Failed to download the widget bundle of ",
 	);
 }
 
@@ -828,7 +842,11 @@ export class RegistryState implements IRegistryState {
 				`[Registry] Could not load widget bundle ${bundleHash} of ${packageId}@${version} from the hub:`,
 				fetchError,
 			);
-			if (!(await this.isProjectPin(appId, packageId, version))) {
+			// An install downloads the same bundle, and the node binary on top, over the same network.
+			if (
+				isBundleTransferFailure(fetchError) ||
+				!(await this.isProjectPin(appId, packageId, version))
+			) {
 				throw new WidgetBundleUnavailableError(
 					`${getErrorMessage(missing, "Widget bundle is not installed")}, and loading it from the hub failed: ${getErrorMessage(fetchError, "unknown error")}`,
 				);
@@ -942,6 +960,21 @@ export class RegistryState implements IRegistryState {
 		} finally {
 			forgetMicroWidgetGrants(packageId, widgetId);
 		}
+	}
+
+	subscribeTransferProgress(
+		listener: (progress: PackageTransferProgress) => void,
+	): () => void {
+		transferListeners.add(listener);
+		transferSubscription ??= listen<PackageTransferProgress>(
+			"package-transfer",
+			(event) => {
+				for (const notify of transferListeners) notify(event.payload);
+			},
+		);
+		return () => {
+			transferListeners.delete(listener);
+		};
 	}
 
 	async getPackageComments(

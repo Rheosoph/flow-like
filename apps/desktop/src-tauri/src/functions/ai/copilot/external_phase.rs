@@ -236,6 +236,7 @@ impl ExternalPhaseTelemetry {
                 backend: match backend {
                     FlowPilotAgentBackendKind::Codex => "codex",
                     FlowPilotAgentBackendKind::ClaudeCode => "claude-code",
+                    FlowPilotAgentBackendKind::Antigravity => "antigravity",
                     FlowPilotAgentBackendKind::GithubCopilot => "github-copilot",
                 },
                 prompt_bytes: stdin_prompt_bytes.saturating_add(appended_system_prompt_bytes),

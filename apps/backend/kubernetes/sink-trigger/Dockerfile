@@ -17,6 +17,7 @@ COPY . .
 # warm without copying compiler artifacts into the runtime image.
 RUN --mount=type=cache,target=/cargo-home,id=cargo-home-rust-beta-2026-09-27,sharing=shared \
     --mount=type=cache,target=/app/target,id=cargo-target-k8s-sink-trigger-rust-beta-2026-09-27,sharing=locked \
+    sh .github/scripts/refresh-cargo-source-mtimes.sh && \
     CARGO_HOME=/cargo-home cargo build --locked --release --package k8s-sink-trigger \
     && cp /app/target/release/k8s-sink-trigger /tmp/k8s-sink-trigger
 

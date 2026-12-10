@@ -16,11 +16,11 @@ import type {
 	CalendarLinkRequest,
 	UserAvailability,
 } from "@flow-like/flow-like-ui/lib/availability";
+import { normalizePersonalAccessTokens } from "@flow-like/flow-like-ui/lib/personal-access-token";
 import {
 	type MediaUploadResponse,
 	updateAccountWithAvatar,
 } from "@flow-like/flow-like-ui/lib/profile-media-upload";
-import { normalizePersonalAccessTokens } from "@flow-like/flow-like-ui/lib/personal-access-token";
 import { IAppVisibility } from "@flow-like/flow-like-ui/lib/schema/app/app";
 import { stableStringify } from "@flow-like/flow-like-ui/lib/stable-stringify";
 import type {
@@ -56,12 +56,14 @@ import { type IShortcut, appsDB } from "../apps-db";
 import { getPublicApiUrl } from "../public-config";
 import {
 	type WebBackendRef,
+	apiAccountScope,
 	apiDelete,
 	apiGet,
 	apiPatch,
 	apiPost,
 	apiPut,
 	getApiBaseUrl,
+	rememberApiAccountId,
 } from "./api-utils";
 
 // The hub serializes the sea-orm model directly: JSON key `type` with values
@@ -265,11 +267,9 @@ export class WebUserState implements IUserState {
 	 */
 	private async lookupCurrentUser(): Promise<IUserLookup> {
 		const claims = this.backend.auth?.user?.profile;
-		const sub = claims?.sub;
-
-		if (sub && !isLocalUserSub(sub) && this.hasRemoteAccessToken()) {
+		if (this.hasRemoteAccessToken()) {
 			try {
-				return await this.lookupUser(sub);
+				return await this.lookupUser((await this.getInfo()).id);
 			} catch (error) {
 				console.warn(
 					"[WebUserState.lookupUser] falling back to auth claims for the local sub:",
@@ -278,7 +278,9 @@ export class WebUserState implements IUserState {
 			}
 		}
 
-		return userLookupFromClaims(claims);
+		return userLookupFromClaims(
+			claims ? { ...claims, sub: "local" } : undefined,
+		);
 	}
 
 	async lookupUser(userId: string): Promise<IUserLookup> {
@@ -743,7 +745,10 @@ export class WebUserState implements IUserState {
 	}
 
 	async getInfo(): Promise<IUserInfo> {
-		return this.readShared<IUserInfo>("user/info");
+		const scope = apiAccountScope(this.backend);
+		const info = await this.readShared<IUserInfo>("user/info");
+		rememberApiAccountId(this.backend, scope, info.id);
+		return info;
 	}
 	getAvailability(): Promise<UserAvailability> {
 		return apiGet("user/availability", this.backend.auth);
@@ -764,7 +769,11 @@ export class WebUserState implements IUserState {
 		);
 	}
 	refreshCalendars(): Promise<UserAvailability> {
-		return apiPost("user/availability/calendars/refresh", {}, this.backend.auth);
+		return apiPost(
+			"user/availability/calendars/refresh",
+			{},
+			this.backend.auth,
+		);
 	}
 
 	async createPAT(

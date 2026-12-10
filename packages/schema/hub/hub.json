@@ -332,6 +332,16 @@
 				"user_info_url": {
 					"type": ["string", "null"]
 				},
+				"user_info_source": {
+					"type": "string",
+					"enum": ["user_info_endpoint", "access_token_claims"],
+					"default": "user_info_endpoint"
+				},
+				"required_access_token_scopes": {
+					"type": "array",
+					"items": { "type": "string" },
+					"default": []
+				},
 				"jwks_url": {
 					"type": "string"
 				},
@@ -650,9 +660,17 @@
 				},
 				"password_env": {
 					"type": "string"
+				},
+				"tls": {
+					"default": "tls",
+					"$ref": "#/$defs/SmtpTlsMode"
 				}
 			},
 			"required": ["host_env", "port_env", "username_env", "password_env"]
+		},
+		"SmtpTlsMode": {
+			"type": "string",
+			"enum": ["tls", "starttls"]
 		},
 		"SendgridSettings": {
 			"type": "object",

@@ -1,6 +1,7 @@
 //! Platform-aware CLI discovery and executable search paths.
 
 use super::backend_types::FlowPilotAgentBackendKind;
+use flow_like::flow_like_model_provider::llm::antigravity;
 pub(super) use flow_like::flow_like_model_provider::llm::claude_code::claude_ide_extension_binaries;
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager};
@@ -292,6 +293,10 @@ pub(super) fn find_cli_resolution(
         return None;
     }
 
+    if kind == FlowPilotAgentBackendKind::Antigravity {
+        return find_antigravity_cli();
+    }
+
     if kind == FlowPilotAgentBackendKind::Codex {
         if let Some(resolution) = find_bundled_codex_cli(app_handle) {
             return Some(resolution);
@@ -338,6 +343,22 @@ pub(super) fn find_cli_resolution(
     }
 
     None
+}
+
+/// The `agy` on PATH that is the Antigravity CLI, skipping the editor launcher of the same name.
+fn find_antigravity_cli() -> Option<CliResolution> {
+    let kind = FlowPilotAgentBackendKind::Antigravity;
+    std::env::split_paths(&augmented_path())
+        .flat_map(|dir| {
+            executable_file_names(kind.cli_name())
+                .into_iter()
+                .map(move |name| dir.join(name))
+        })
+        .find(|candidate| {
+            is_executable_file(candidate) && antigravity::is_antigravity_cli(candidate)
+        })
+        .or_else(antigravity::find_executable)
+        .map(|found| CliResolution::new(found, CliResolutionSource::Path))
 }
 
 fn find_bundled_codex_cli(app_handle: Option<&AppHandle>) -> Option<CliResolution> {

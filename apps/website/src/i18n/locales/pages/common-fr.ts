@@ -42,6 +42,7 @@ export const frCommon = {
 	"footer.copyright": "© 2026 Flow-Like - Fait avec ❤️ à Munich",
 	"footer.eula": "CLUF",
 	"footer.privacy": "Politique de confidentialité",
+	"footer.trustCenter": "Centre de confiance",
 	"footer.legal": "Mentions légales",
 	"footer.dataDeletion": "Suppression des données",
 

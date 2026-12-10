@@ -163,6 +163,7 @@ import {
 	type MessageInlineContent,
 	ThinkingIndicator,
 } from "../interfaces/chat-default/message";
+import { MessageVoicesProvider } from "../interfaces/chat-default/message-read-aloud";
 import { submitInteractionResponse } from "../interfaces/chat-default/respond-interaction";
 import { useStorageAttachSource } from "../storage/use-storage-attach-source";
 import {
@@ -411,6 +412,12 @@ export function GlobalChatBody({
 	const hostedTurnText = hostedDrafts.length > 0 ? null : waitingText;
 	const queryClient = useQueryClient();
 	const chatConfig = useBotChatConfig(chatBot);
+	const ttsModel = chatBot.bot?.tts_model;
+	const voicePin = useCallback(() => ttsModel, [ttsModel]);
+	// The bot's own chat is encrypted exactly when the bot holds the ability.
+	const voiceLocalOnly = Boolean(
+		chatBot.bot?.capabilities?.includes("encryption"),
+	);
 	const noteBotId = chatBot.bot?.id ?? chatBot.botId;
 	const { org, available: teamsAvailable } = useOrg();
 	const botLabels = useBotLabels();
@@ -1926,41 +1933,46 @@ export function GlobalChatBody({
 						{/* Embedded-widget actions (ActionHandler's widget_event) route through
 						    runWidgetAction to the widget's originating use-case board. */}
 						<BotFileAssets botId={chatBot.bot?.id ?? chatBot.botId}>
-							<ChatSurface
-								chatRef={attachChat}
-								loading={conversationLoading}
-								welcome={welcome}
-								runWidgetAction={runWidgetAction}
-								sessionId={activeConversationId}
-								messages={messages}
-								onSendMessage={handleSendMessage}
-								onDraftChange={onDraftChange}
-								isStreamActive={isStreaming || preparingReplies.length > 0}
-								loadingText={preparingReplyText}
-								// Supplying this is what unlocks the composer: sends are never
-								// blocked; they start another turn, queue, or steer the running one.
-								concurrency={chatConcurrency}
-								config={chatConfig}
-								thinking={thinkingPicker}
-								composerActions={composerActions}
-								attachSources={attachSources}
-								activeInteractions={activeInteractions}
-								onRespondToInteraction={handleRespondToInteraction}
-								onMessageUpdate={handleMessageUpdate}
-								onMessageReaction={handleMessageReaction}
-								showAiDisclosure
-								inlineContent={inlineArtifacts}
-								messageInlineContent={inlineCards.byMessage}
-								inlinePrompt={
-									promptSlot ??
-									(hostedTurnText ? (
-										<output aria-live="polite" className="block px-1">
-											<ThinkingIndicator text={hostedTurnText} />
-										</output>
-									) : undefined)
-								}
-								group={botNotes}
-							/>
+							<MessageVoicesProvider
+								pinOf={voicePin}
+								localOnly={voiceLocalOnly}
+							>
+								<ChatSurface
+									chatRef={attachChat}
+									loading={conversationLoading}
+									welcome={welcome}
+									runWidgetAction={runWidgetAction}
+									sessionId={activeConversationId}
+									messages={messages}
+									onSendMessage={handleSendMessage}
+									onDraftChange={onDraftChange}
+									isStreamActive={isStreaming || preparingReplies.length > 0}
+									loadingText={preparingReplyText}
+									// Supplying this is what unlocks the composer: sends are never
+									// blocked; they start another turn, queue, or steer the running one.
+									concurrency={chatConcurrency}
+									config={chatConfig}
+									thinking={thinkingPicker}
+									composerActions={composerActions}
+									attachSources={attachSources}
+									activeInteractions={activeInteractions}
+									onRespondToInteraction={handleRespondToInteraction}
+									onMessageUpdate={handleMessageUpdate}
+									onMessageReaction={handleMessageReaction}
+									showAiDisclosure
+									inlineContent={inlineArtifacts}
+									messageInlineContent={inlineCards.byMessage}
+									inlinePrompt={
+										promptSlot ??
+										(hostedTurnText ? (
+											<output aria-live="polite" className="block px-1">
+												<ThinkingIndicator text={hostedTurnText} />
+											</output>
+										) : undefined)
+									}
+									group={botNotes}
+								/>
+							</MessageVoicesProvider>
 						</BotFileAssets>
 					</div>
 				</div>

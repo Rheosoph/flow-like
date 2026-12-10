@@ -31,6 +31,7 @@ spec:
           image: {{ include "flow-like.image" (dict "image" .Values.web.image "global" .Values.global) | quote }}
           imagePullPolicy: {{ .Values.web.image.pullPolicy }}
           env:
+            {{- include "flow-like.trustEnv" . | nindent 12 }}
             - name: FLOW_LIKE_WEB_API_URL
               value: {{ default .Values.api.publicUrl .Values.web.runtimeConfig.apiUrl | quote }}
             - name: FLOW_LIKE_WEB_HOSTED_API_URL
@@ -55,14 +56,22 @@ spec:
               port: http
             initialDelaySeconds: 3
             periodSeconds: 5
+          {{- with .Values.web.preStopSleepSeconds }}
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sleep", {{ . | quote }}]
+          {{- end }}
           resources:
             {{- toYaml .Values.web.resources | nindent 12 }}
           securityContext:
             {{- include "flow-like.containerSecurityContext" . | nindent 12 }}
           volumeMounts:
+            {{- include "flow-like.trustMount" . | nindent 12 }}
             - name: tmp
               mountPath: /tmp
       volumes:
+        {{- include "flow-like.trustVolume" . | nindent 8 }}
         - name: tmp
           emptyDir:
             sizeLimit: 256Mi

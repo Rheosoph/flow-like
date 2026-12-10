@@ -71,6 +71,7 @@ import {
 	apiPost,
 	apiPut,
 	constructApiUrl,
+	getApiAccountId,
 } from "./api-utils";
 
 function botPath(botId: string): string {
@@ -167,7 +168,7 @@ export class WebBotState implements IBotState {
 			access: () => this.getScreenAccess(),
 			sealing: createScreenSealing({
 				crypto: browserInboxCrypto,
-				sub: () => backend.auth?.user?.profile?.sub,
+				sub: () => getApiAccountId(backend),
 			}),
 		});
 	}

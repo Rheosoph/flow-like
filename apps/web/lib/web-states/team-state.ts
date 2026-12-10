@@ -2,9 +2,9 @@ import {
 	type IAppVisibility,
 	type IMediaItem,
 	type ITeamState,
-	isAzureBlobStorageUrl,
 	toWireVisibility,
 } from "@flow-like/flow-like-ui";
+import { uploadArtwork } from "@flow-like/flow-like-ui/lib/artwork-upload";
 import type {
 	IAccessibleApp,
 	IAppConnectionsResponse,
@@ -474,26 +474,19 @@ export class WebTeamState implements ITeamState {
 		);
 		params.set("language", language ?? "en");
 
-		const { signed_url } = await apiPut<{ signed_url: string }>(
+		params.set("completion", "true");
+		const prepared = await apiPut<unknown>(
 			`apps/${appId}/meta/media?${params}`,
 			undefined,
 			this.backend.auth,
 		);
-
-		const headers: HeadersInit = { "Content-Type": file.type };
-		// Azure Blob Storage rejects a PUT without this header.
-		if (isAzureBlobStorageUrl(signed_url)) {
-			headers["x-ms-blob-type"] = "BlockBlob";
-		}
-
-		const response = await fetch(signed_url, {
-			method: "PUT",
-			body: file,
-			headers,
-		});
-		if (!response.ok) {
-			throw new Error(`Failed to upload media: ${response.statusText}`);
-		}
+		await uploadArtwork(prepared, file, (uploadId) =>
+			apiPost(
+				`apps/${appId}/meta/media/${uploadId}/complete?${params}`,
+				{},
+				this.backend.auth,
+			),
+		);
 	}
 
 	async changeGroupVisibility(

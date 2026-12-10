@@ -127,6 +127,11 @@ async fn images_land_in_the_workspace_and_reach_the_model() {
     assert_ne!(outcome.saved[0].path, outcome.saved[1].path);
     assert_eq!(outcome.result["ai_generated"], true);
     assert_eq!(outcome.result["left_this_turn"], 6);
+    assert!(
+        outcome.result["show_in_reply"]
+            .as_str()
+            .is_some_and(|hint| hint.contains("![short description](markdown_url)"))
+    );
     assert_eq!(outcome.result["requested_size"], "1536x1024");
     assert!(outcome.result.get("size").is_none());
     let job = images.jobs.lock().expect("jobs")[0].clone();

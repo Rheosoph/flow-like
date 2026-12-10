@@ -20,6 +20,7 @@ ENV CARGO_BUILD_JOBS=2
 
 RUN --mount=type=cache,target=/cargo-home,id=cargo-home-rust-beta-2026-09-27,sharing=shared \
     --mount=type=cache,target=/app/target,id=cargo-target-azure-queue-worker-rust-beta-2026-09-27,sharing=locked \
+    sh .github/scripts/refresh-cargo-source-mtimes.sh && \
     CARGO_HOME=/cargo-home cargo build --locked --release --package azure-queue-worker \
     && strip -s /app/target/release/azure-queue-worker \
     && cp /app/target/release/azure-queue-worker /tmp/azure-queue-worker

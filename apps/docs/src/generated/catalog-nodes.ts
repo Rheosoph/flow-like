@@ -9312,6 +9312,111 @@ export const catalogNodes: CatalogNode[] = [
     "permissions": []
   },
   {
+    "slug": "nodes/ai/generative/provider/ai-generative-build-antigravity",
+    "packageName": "llm",
+    "name": "ai_generative_build_antigravity",
+    "friendlyName": "Antigravity Model",
+    "description": "Builds a model Bit for the existing model and agent nodes and checks provider availability",
+    "category": "AI/Generative/Provider",
+    "categoryPath": [
+      "AI",
+      "Generative",
+      "Provider"
+    ],
+    "categorySlug": "nodes/ai/generative/provider",
+    "icon": "/flow/icons/find_model.svg",
+    "pins": [
+      {
+        "name": "exec_in",
+        "friendlyName": "Input",
+        "description": "Build the provider Bit",
+        "pinType": "Input",
+        "dataType": "Execution",
+        "valueType": "Normal",
+        "index": 1
+      },
+      {
+        "name": "model_id",
+        "friendlyName": "Model ID",
+        "description": "Model identifier offered by this provider",
+        "pinType": "Input",
+        "dataType": "String",
+        "valueType": "Normal",
+        "defaultValue": "",
+        "index": 2
+      },
+      {
+        "name": "context_length",
+        "friendlyName": "Context Length",
+        "description": "Context window in tokens for the selected model",
+        "pinType": "Input",
+        "dataType": "Integer",
+        "valueType": "Normal",
+        "defaultValue": 32000,
+        "index": 3
+      },
+      {
+        "name": "executable",
+        "friendlyName": "Executable",
+        "description": "Optional absolute path to the installed Antigravity CLI (agy) on this desktop",
+        "pinType": "Input",
+        "dataType": "String",
+        "valueType": "Normal",
+        "defaultValue": "",
+        "index": 4,
+        "options": {
+          "sensitive": false
+        }
+      },
+      {
+        "name": "exec_out",
+        "friendlyName": "Done",
+        "description": "The Bit and availability status are ready",
+        "pinType": "Output",
+        "dataType": "Execution",
+        "valueType": "Normal",
+        "index": 1
+      },
+      {
+        "name": "model",
+        "friendlyName": "Model",
+        "description": "Model Bit compatible with Invoke Model and Agent from Model",
+        "pinType": "Output",
+        "dataType": "Struct",
+        "valueType": "Normal",
+        "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"Bit\",\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\",\"default\":\"\"},\"type\":{\"$ref\":\"#/$defs/BitTypes\",\"default\":\"Other\"},\"meta\":{\"type\":\"object\",\"additionalProperties\":{\"$ref\":\"#/$defs/Metadata\"},\"default\":{}},\"authors\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"default\":[]},\"repository\":{\"type\":[\"string\",\"null\"],\"default\":null},\"download_link\":{\"type\":[\"string\",\"null\"],\"default\":null},\"file_name\":{\"type\":[\"string\",\"null\"],\"default\":null},\"hash\":{\"type\":\"string\",\"default\":\"\"},\"size\":{\"type\":[\"integer\",\"null\"],\"format\":\"uint64\",\"minimum\":0,\"default\":null},\"hub\":{\"type\":\"string\",\"default\":\"\"},\"parameters\":{\"default\":null},\"version\":{\"type\":[\"string\",\"null\"],\"default\":null},\"license\":{\"type\":[\"string\",\"null\"],\"default\":null},\"dependencies\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"default\":[]},\"dependency_tree_hash\":{\"type\":\"string\",\"default\":\"\"},\"created\":{\"type\":\"string\",\"default\":\"\"},\"updated\":{\"type\":\"string\",\"default\":\"\"},\"model_slug\":{\"type\":[\"string\",\"null\"],\"default\":null},\"model_evaluation\":{\"anyOf\":[{\"$ref\":\"#/$defs/LlmModelEvaluation\"},{\"type\":\"null\"}],\"default\":null}},\"$defs\":{\"BitTypes\":{\"type\":\"string\",\"enum\":[\"Llm\",\"Vlm\",\"SystemOne\",\"Tts\",\"Stt\",\"Forecasting\",\"Embedding\",\"ImageEmbedding\",\"File\",\"Media\",\"ImageGeneration\",\"VideoGeneration\",\"Template\",\"Tokenizer\",\"TokenizerConfig\",\"SpecialTokensMap\",\"Config\",\"Course\",\"PreprocessorConfig\",\"Projection\",\"Project\",\"Board\",\"Other\",\"ObjectDetection\"]},\"Metadata\":{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"},\"description\":{\"type\":\"string\"},\"long_description\":{\"type\":[\"string\",\"null\"]},\"release_notes\":{\"type\":[\"string\",\"null\"]},\"tags\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"use_case\":{\"type\":[\"string\",\"null\"]},\"icon\":{\"type\":[\"string\",\"null\"]},\"thumbnail\":{\"type\":[\"string\",\"null\"]},\"preview_media\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"age_rating\":{\"type\":[\"integer\",\"null\"],\"format\":\"int32\"},\"website\":{\"type\":[\"string\",\"null\"]},\"support_url\":{\"type\":[\"string\",\"null\"]},\"docs_url\":{\"type\":[\"string\",\"null\"]},\"organization_specific_values\":{\"type\":[\"array\",\"null\"],\"items\":{\"type\":\"integer\",\"format\":\"uint8\",\"minimum\":0,\"maximum\":255}},\"created_at\":{\"$ref\":\"#/$defs/SystemTime\"},\"updated_at\":{\"$ref\":\"#/$defs/SystemTime\"}},\"required\":[\"name\",\"description\",\"tags\",\"preview_media\",\"created_at\",\"updated_at\"]},\"SystemTime\":{\"type\":\"object\",\"properties\":{\"secs_since_epoch\":{\"type\":\"integer\",\"format\":\"uint64\",\"minimum\":0},\"nanos_since_epoch\":{\"type\":\"integer\",\"format\":\"uint32\",\"minimum\":0}},\"required\":[\"secs_since_epoch\",\"nanos_since_epoch\"]},\"LlmModelEvaluation\":{\"type\":\"object\",\"properties\":{\"slug\":{\"type\":\"string\"},\"name\":{\"type\":\"string\"},\"release_date\":{\"type\":[\"string\",\"null\"]},\"creator_name\":{\"type\":\"string\"},\"creator_slug\":{\"type\":\"string\"},\"evaluations\":true,\"pricing\":true,\"median_output_tokens_per_second\":{\"type\":[\"number\",\"null\"],\"format\":\"double\"},\"median_time_to_first_token_seconds\":{\"type\":[\"number\",\"null\"],\"format\":\"double\"},\"median_time_to_first_answer_token\":{\"type\":[\"number\",\"null\"],\"format\":\"double\"}},\"required\":[\"slug\",\"name\",\"creator_name\",\"creator_slug\"]}}}",
+        "index": 2
+      },
+      {
+        "name": "available",
+        "friendlyName": "Available",
+        "description": "The execution host can currently access this provider",
+        "pinType": "Output",
+        "dataType": "Boolean",
+        "valueType": "Normal",
+        "index": 3
+      },
+      {
+        "name": "unavailable_reason",
+        "friendlyName": "Unavailable Reason",
+        "description": "Readiness error, empty when available",
+        "pinType": "Output",
+        "dataType": "String",
+        "valueType": "Normal",
+        "index": 4
+      }
+    ],
+    "inputCount": 4,
+    "outputCount": 4,
+    "flags": [
+      "Long running"
+    ],
+    "version": 2,
+    "oauthProviders": [],
+    "requiredOauthScopes": {},
+    "permissions": []
+  },
+  {
     "slug": "nodes/ai/generative/provider/ai-generative-build-atlascloud",
     "packageName": "llm",
     "name": "ai_generative_build_atlascloud",
@@ -22551,11 +22656,11 @@ export const catalogNodes: CatalogNode[] = [
       {
         "name": "mapping",
         "friendlyName": "Column Mapping",
-        "description": "Timestamp, series ID, target and covariate columns; no automatic resampling",
+        "description": "Timestamp, series ID, target and covariate columns, and an optional resample interval that combines rows per interval",
         "pinType": "Input",
         "dataType": "Struct",
         "valueType": "Normal",
-        "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"ForecastTableMapping\",\"type\":\"object\",\"properties\":{\"timestamp\":{\"description\":\"Native timestamp/date, date text, or Unix epoch column. Precision must be whole milliseconds.\",\"type\":\"string\"},\"timestamp_format\":{\"description\":\"Auto detects text formats and epoch units. Omission retains integer-as-milliseconds compatibility.\",\"anyOf\":[{\"$ref\":\"#/$defs/ForecastTimestampFormat\"},{\"type\":\"null\"}]},\"series_id\":{\"description\":\"String or integer column identifying independent series. Omit for a single series.\",\"type\":[\"string\",\"null\"],\"default\":null},\"targets\":{\"description\":\"Numeric target columns modeled jointly within each series. Nulls are missing observations.\",\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"past_covariates\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"default\":[]},\"known_covariates\":{\"description\":\"Numeric columns present in both source and future_source.\",\"type\":\"array\",\"items\":{\"type\":\"string\"},\"default\":[]},\"frequency_ms\":{\"description\":\"Positive spacing in milliseconds. Omit to infer it from each series' history.\",\"type\":[\"integer\",\"null\"],\"format\":\"int64\",\"default\":null}},\"required\":[\"timestamp\",\"targets\"],\"$defs\":{\"ForecastTimestampFormat\":{\"type\":\"string\",\"enum\":[\"auto\",\"unix_seconds\",\"unix_milliseconds\",\"unix_microseconds\",\"unix_nanoseconds\",\"day_first\",\"month_first\"]}}}",
+        "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"ForecastTableMapping\",\"type\":\"object\",\"properties\":{\"timestamp\":{\"description\":\"Native timestamp/date, date text, or Unix epoch column. Precision must be whole milliseconds.\",\"type\":\"string\"},\"timestamp_format\":{\"description\":\"Auto detects text formats and epoch units. Omission retains integer-as-milliseconds compatibility.\",\"anyOf\":[{\"$ref\":\"#/$defs/ForecastTimestampFormat\"},{\"type\":\"null\"}]},\"series_id\":{\"description\":\"String or integer column identifying independent series. Omit for a single series.\",\"type\":[\"string\",\"null\"],\"default\":null},\"targets\":{\"description\":\"Numeric target columns modeled jointly within each series. Nulls are missing observations.\",\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"past_covariates\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"default\":[]},\"known_covariates\":{\"description\":\"Numeric columns present in both source and future_source.\",\"type\":\"array\",\"items\":{\"type\":\"string\"},\"default\":[]},\"frequency_ms\":{\"description\":\"Positive spacing in milliseconds. Omit to infer it from each series' history.\",\"type\":[\"integer\",\"null\"],\"format\":\"int64\",\"default\":null},\"resample\":{\"description\":\"Combine rows into fixed intervals before forecasting. Omit to use rows as they are.\",\"anyOf\":[{\"$ref\":\"#/$defs/ForecastResample\"},{\"type\":\"null\"}]}},\"required\":[\"timestamp\",\"targets\"],\"$defs\":{\"ForecastTimestampFormat\":{\"type\":\"string\",\"enum\":[\"auto\",\"unix_seconds\",\"unix_milliseconds\",\"unix_microseconds\",\"unix_nanoseconds\",\"day_first\",\"month_first\"]},\"ForecastResample\":{\"type\":\"object\",\"properties\":{\"every\":{\"description\":\"Interval length in `unit`s, at least 1.\",\"type\":\"integer\",\"format\":\"uint32\",\"minimum\":0},\"unit\":{\"$ref\":\"#/$defs/ForecastIntervalUnit\"},\"aggregation\":{\"description\":\"How the rows inside one interval become a single value.\",\"$ref\":\"#/$defs/ForecastAggregation\"},\"empty_intervals\":{\"description\":\"What an interval without rows holds. Count is always 0.\",\"$ref\":\"#/$defs/ForecastEmptyIntervals\",\"default\":\"missing\"},\"origin_ms\":{\"description\":\"Fixed units only: interval boundaries fall on origin_ms + k times the interval. Omit for UTC\\nalignment (days at midnight UTC, weeks on Monday 00:00 UTC).\",\"type\":[\"integer\",\"null\"],\"format\":\"int64\"}},\"required\":[\"every\",\"unit\",\"aggregation\"]},\"ForecastIntervalUnit\":{\"type\":\"string\",\"enum\":[\"millisecond\",\"second\",\"minute\",\"hour\",\"day\",\"week\",\"month\",\"quarter\",\"year\"]},\"ForecastAggregation\":{\"oneOf\":[{\"type\":\"string\",\"enum\":[\"sum\",\"mean\",\"min\",\"max\"]},{\"description\":\"Earliest row in the interval.\",\"type\":\"string\",\"const\":\"first\"},{\"description\":\"Latest row in the interval.\",\"type\":\"string\",\"const\":\"last\"},{\"description\":\"Number of rows, nulls included.\",\"type\":\"string\",\"const\":\"count\"}]},\"ForecastEmptyIntervals\":{\"oneOf\":[{\"description\":\"Empty intervals are missing observations.\",\"type\":\"string\",\"const\":\"missing\"},{\"description\":\"Empty intervals count as 0.\",\"type\":\"string\",\"const\":\"zero\"}]}}}",
         "index": 4,
         "options": {
           "enforceSchema": true
@@ -22659,6 +22764,7 @@ export const catalogNodes: CatalogNode[] = [
     "flags": [
       "Long running"
     ],
+    "version": 2,
     "oauthProviders": [],
     "requiredOauthScopes": {},
     "permissions": []
@@ -111272,7 +111378,7 @@ export const catalogNodes: CatalogNode[] = [
     "oauthProviders": [],
     "requiredOauthScopes": {
       "microsoft": [
-        "Calendars.Read"
+        "Calendars.Read.Shared"
       ]
     },
     "permissions": []
@@ -112231,7 +112337,7 @@ export const catalogNodes: CatalogNode[] = [
     "packageName": "data",
     "name": "data_microsoft_copilot_get_interactions",
     "friendlyName": "Get Copilot Interactions",
-    "description": "Get Microsoft 365 Copilot interaction history (prompts and responses)",
+    "description": "Export Copilot interactions using a Microsoft Graph (Token) provider with application permission AiEnterpriseInteraction.Read.All. Delegated OAuth is not supported by this endpoint.",
     "category": "Data/Microsoft/Copilot",
     "categoryPath": [
       "Data",
@@ -112253,7 +112359,7 @@ export const catalogNodes: CatalogNode[] = [
       {
         "name": "provider",
         "friendlyName": "Provider",
-        "description": "Microsoft Graph provider",
+        "description": "Microsoft Graph (Token) provider with application permission AiEnterpriseInteraction.Read.All",
         "pinType": "Input",
         "dataType": "Struct",
         "valueType": "Normal",
@@ -112354,13 +112460,9 @@ export const catalogNodes: CatalogNode[] = [
     "flags": [
       "Long running"
     ],
-    "version": 1,
+    "version": 2,
     "oauthProviders": [],
-    "requiredOauthScopes": {
-      "microsoft": [
-        "AiEnterpriseInteraction.Read"
-      ]
-    },
+    "requiredOauthScopes": {},
     "permissions": []
   },
   {
@@ -112368,7 +112470,7 @@ export const catalogNodes: CatalogNode[] = [
     "packageName": "data",
     "name": "data_microsoft_copilot_get_meeting_insight",
     "friendlyName": "Get Meeting Insight",
-    "description": "Get a specific AI insight from a Teams meeting",
+    "description": "Get a specific AI insight from a Teams meeting. Requires a Microsoft 365 Copilot license; User.Read resolves the signed-in user when User ID is empty.",
     "category": "Data/Microsoft/Copilot",
     "categoryPath": [
       "Data",
@@ -112401,13 +112503,23 @@ export const catalogNodes: CatalogNode[] = [
         }
       },
       {
+        "name": "user_id",
+        "friendlyName": "User ID",
+        "description": "User object ID; leave empty to resolve the signed-in user. Access still depends on the token's permissions.",
+        "pinType": "Input",
+        "dataType": "String",
+        "valueType": "Normal",
+        "defaultValue": "",
+        "index": 3
+      },
+      {
         "name": "meeting_id",
         "friendlyName": "Meeting ID",
         "description": "Online meeting ID",
         "pinType": "Input",
         "dataType": "String",
         "valueType": "Normal",
-        "index": 3
+        "index": 4
       },
       {
         "name": "insight_id",
@@ -112416,7 +112528,7 @@ export const catalogNodes: CatalogNode[] = [
         "pinType": "Input",
         "dataType": "String",
         "valueType": "Normal",
-        "index": 4
+        "index": 5
       },
       {
         "name": "exec_out",
@@ -112476,16 +112588,16 @@ export const catalogNodes: CatalogNode[] = [
         "index": 6
       }
     ],
-    "inputCount": 4,
+    "inputCount": 5,
     "outputCount": 6,
     "flags": [
       "Long running"
     ],
-    "version": 1,
+    "version": 2,
     "oauthProviders": [],
     "requiredOauthScopes": {
       "microsoft": [
-        "OnlineMeetings.Read",
+        "User.Read",
         "OnlineMeetingAiInsight.Read.All"
       ]
     },
@@ -112496,7 +112608,7 @@ export const catalogNodes: CatalogNode[] = [
     "packageName": "data",
     "name": "data_microsoft_copilot_get_user_settings",
     "friendlyName": "Get User Copilot Settings",
-    "description": "Get the current user's Copilot settings and preferences",
+    "description": "Unverified integration: /me/settings/copilot is not a documented Microsoft Graph endpoint, and no supported permission is established. This node is not qualified for use.",
     "category": "Data/Microsoft/Copilot",
     "categoryPath": [
       "Data",
@@ -112585,7 +112697,7 @@ export const catalogNodes: CatalogNode[] = [
     "packageName": "data",
     "name": "data_microsoft_copilot_list_meeting_insights",
     "friendlyName": "List Meeting Insights",
-    "description": "Get AI-generated meeting notes and action items from Teams meetings",
+    "description": "Get AI-generated meeting notes and action items from Teams meetings. Requires a Microsoft 365 Copilot license; User.Read resolves the signed-in user when User ID is empty.",
     "category": "Data/Microsoft/Copilot",
     "categoryPath": [
       "Data",
@@ -112618,13 +112730,23 @@ export const catalogNodes: CatalogNode[] = [
         }
       },
       {
+        "name": "user_id",
+        "friendlyName": "User ID",
+        "description": "User object ID; leave empty to resolve the signed-in user. Access still depends on the token's permissions.",
+        "pinType": "Input",
+        "dataType": "String",
+        "valueType": "Normal",
+        "defaultValue": "",
+        "index": 3
+      },
+      {
         "name": "meeting_id",
         "friendlyName": "Meeting ID",
         "description": "Online meeting ID",
         "pinType": "Input",
         "dataType": "String",
         "valueType": "Normal",
-        "index": 3
+        "index": 4
       },
       {
         "name": "exec_out",
@@ -112673,16 +112795,16 @@ export const catalogNodes: CatalogNode[] = [
         "index": 5
       }
     ],
-    "inputCount": 3,
+    "inputCount": 4,
     "outputCount": 5,
     "flags": [
       "Long running"
     ],
-    "version": 1,
+    "version": 2,
     "oauthProviders": [],
     "requiredOauthScopes": {
       "microsoft": [
-        "OnlineMeetings.Read",
+        "User.Read",
         "OnlineMeetingAiInsight.Read.All"
       ]
     },
@@ -112726,23 +112848,43 @@ export const catalogNodes: CatalogNode[] = [
         }
       },
       {
+        "name": "user_id",
+        "friendlyName": "User ID",
+        "description": "User object ID; leave empty to resolve the signed-in user. Access still depends on the token's permissions.",
+        "pinType": "Input",
+        "dataType": "String",
+        "valueType": "Normal",
+        "defaultValue": "",
+        "index": 3
+      },
+      {
         "name": "notification_url",
         "friendlyName": "Notification URL",
         "description": "Webhook URL to receive notifications",
         "pinType": "Input",
         "dataType": "String",
         "valueType": "Normal",
-        "index": 3
+        "index": 4
       },
       {
         "name": "expiration_minutes",
         "friendlyName": "Expiration (Minutes)",
-        "description": "Subscription expiration time",
+        "description": "1-4320 minutes. More than 60 requires a lifecycle URL; Graph raises values below 45 to 45.",
         "pinType": "Input",
         "dataType": "Integer",
         "valueType": "Normal",
-        "defaultValue": 4230,
-        "index": 4
+        "defaultValue": 60,
+        "index": 5
+      },
+      {
+        "name": "lifecycle_notification_url",
+        "friendlyName": "Lifecycle Notification URL",
+        "description": "HTTPS endpoint for lifecycle notifications; required when expiration exceeds 60 minutes",
+        "pinType": "Input",
+        "dataType": "String",
+        "valueType": "Normal",
+        "defaultValue": "",
+        "index": 6
       },
       {
         "name": "client_state",
@@ -112752,7 +112894,7 @@ export const catalogNodes: CatalogNode[] = [
         "dataType": "String",
         "valueType": "Normal",
         "defaultValue": "",
-        "index": 5
+        "index": 7
       },
       {
         "name": "exec_out",
@@ -112800,15 +112942,16 @@ export const catalogNodes: CatalogNode[] = [
         "index": 5
       }
     ],
-    "inputCount": 5,
+    "inputCount": 7,
     "outputCount": 5,
     "flags": [
       "Long running"
     ],
-    "version": 1,
+    "version": 2,
     "oauthProviders": [],
     "requiredOauthScopes": {
       "microsoft": [
+        "User.Read",
         "AiEnterpriseInteraction.Read"
       ]
     },
@@ -112871,7 +113014,7 @@ export const catalogNodes: CatalogNode[] = [
     "packageName": "data",
     "name": "data_microsoft_copilot_studio_provider_token",
     "friendlyName": "Copilot Studio (Token)",
-    "description": "Use a delegated Power Platform access token (audience https://api.powerplatform.com, scope CopilotStudio.Copilots.Invoke), for example from your own identity broker. App-only tokens are not supported by Copilot Studio.",
+    "description": "Use a delegated Power Platform access token (audience https://api.powerplatform.com, scope CopilotStudio.Copilots.Invoke), for example from your own identity broker. App-only access requires a separately configured agent that supports S2S authentication.",
     "category": "Data/Microsoft/Copilot Studio",
     "categoryPath": [
       "Data",
@@ -113526,7 +113669,7 @@ export const catalogNodes: CatalogNode[] = [
       {
         "name": "environment_url",
         "friendlyName": "Environment URL",
-        "description": "Dataverse URL of one environment (https://<org>.crm.dynamics.com); leave empty for all accessible environments",
+        "description": "Dataverse application or Web API origin (https://<org>[.api].crm[N].dynamics.com); leave empty for all accessible environments",
         "pinType": "Input",
         "dataType": "String",
         "valueType": "Normal",
@@ -114254,7 +114397,7 @@ export const catalogNodes: CatalogNode[] = [
     "oauthProviders": [],
     "requiredOauthScopes": {
       "microsoft": [
-        "Files.ReadWrite.All"
+        "Files.ReadWrite"
       ]
     },
     "permissions": []
@@ -114378,7 +114521,7 @@ export const catalogNodes: CatalogNode[] = [
     "oauthProviders": [],
     "requiredOauthScopes": {
       "microsoft": [
-        "Files.Read.All"
+        "Files.ReadWrite"
       ]
     },
     "permissions": []
@@ -114502,7 +114645,7 @@ export const catalogNodes: CatalogNode[] = [
     "oauthProviders": [],
     "requiredOauthScopes": {
       "microsoft": [
-        "Files.Read.All"
+        "Files.ReadWrite"
       ]
     },
     "permissions": []
@@ -114600,7 +114743,7 @@ export const catalogNodes: CatalogNode[] = [
     "oauthProviders": [],
     "requiredOauthScopes": {
       "microsoft": [
-        "Files.Read.All"
+        "Files.ReadWrite"
       ]
     },
     "permissions": []
@@ -114724,7 +114867,7 @@ export const catalogNodes: CatalogNode[] = [
     "oauthProviders": [],
     "requiredOauthScopes": {
       "microsoft": [
-        "Files.Read.All"
+        "Files.ReadWrite"
       ]
     },
     "permissions": []
@@ -114839,7 +114982,7 @@ export const catalogNodes: CatalogNode[] = [
     "oauthProviders": [],
     "requiredOauthScopes": {
       "microsoft": [
-        "Files.ReadWrite.All"
+        "Files.ReadWrite"
       ]
     },
     "permissions": []
@@ -117846,7 +117989,7 @@ export const catalogNodes: CatalogNode[] = [
       {
         "name": "folder_id",
         "friendlyName": "Folder ID",
-        "description": "Mail folder ID (empty for inbox)",
+        "description": "Mail folder ID or well-known name. Empty lists all messages; use inbox for Inbox.",
         "pinType": "Input",
         "dataType": "String",
         "valueType": "Normal",
@@ -118376,6 +118519,663 @@ export const catalogNodes: CatalogNode[] = [
     "requiredOauthScopes": {
       "microsoft": [
         "Calendars.ReadWrite"
+      ]
+    },
+    "permissions": []
+  },
+  {
+    "slug": "nodes/data/microsoft/outlook/shared-mailboxes/data-microsoft-outlook-shared-get-message",
+    "packageName": "data",
+    "name": "data_microsoft_outlook_shared_get_message",
+    "friendlyName": "Get Shared Message",
+    "description": "Get Shared Message in a mailbox delegated to the signed-in user. Exchange mailbox permissions are also required.",
+    "category": "Data/Microsoft/Outlook/Shared Mailboxes",
+    "categoryPath": [
+      "Data",
+      "Microsoft",
+      "Outlook",
+      "Shared Mailboxes"
+    ],
+    "categorySlug": "nodes/data/microsoft/outlook/shared-mailboxes",
+    "icon": "/flow/icons/outlook.svg",
+    "pins": [
+      {
+        "name": "exec_in",
+        "friendlyName": "Input",
+        "description": "Trigger",
+        "pinType": "Input",
+        "dataType": "Execution",
+        "valueType": "Normal",
+        "index": 1
+      },
+      {
+        "name": "provider",
+        "friendlyName": "Provider",
+        "description": "Microsoft Graph provider",
+        "pinType": "Input",
+        "dataType": "Struct",
+        "valueType": "Normal",
+        "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"MicrosoftGraphProvider\",\"description\":\"Microsoft Graph provider - works with OAuth or access tokens\",\"type\":\"object\",\"properties\":{\"provider_id\":{\"type\":\"string\"},\"access_token\":{\"type\":\"string\"},\"base_url\":{\"type\":\"string\"}},\"required\":[\"provider_id\",\"access_token\",\"base_url\"]}",
+        "index": 2,
+        "options": {
+          "enforceSchema": true
+        }
+      },
+      {
+        "name": "message_id",
+        "friendlyName": "Message ID",
+        "description": "The message ID",
+        "pinType": "Input",
+        "dataType": "String",
+        "valueType": "Normal",
+        "index": 3
+      },
+      {
+        "name": "mailbox",
+        "friendlyName": "Mailbox UPN",
+        "description": "User principal name of the shared mailbox. It may differ from its primary email address.",
+        "pinType": "Input",
+        "dataType": "String",
+        "valueType": "Normal",
+        "index": 4
+      },
+      {
+        "name": "exec_out",
+        "friendlyName": "Success",
+        "description": "",
+        "pinType": "Output",
+        "dataType": "Execution",
+        "valueType": "Normal",
+        "index": 1
+      },
+      {
+        "name": "error",
+        "friendlyName": "Error",
+        "description": "",
+        "pinType": "Output",
+        "dataType": "Execution",
+        "valueType": "Normal",
+        "index": 2
+      },
+      {
+        "name": "message",
+        "friendlyName": "Message",
+        "description": "The email message",
+        "pinType": "Output",
+        "dataType": "Struct",
+        "valueType": "Normal",
+        "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"OutlookMessage\",\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"subject\":{\"type\":[\"string\",\"null\"]},\"body_preview\":{\"type\":[\"string\",\"null\"]},\"body_content\":{\"type\":[\"string\",\"null\"]},\"body_content_type\":{\"type\":[\"string\",\"null\"]},\"from\":{\"anyOf\":[{\"$ref\":\"#/$defs/OutlookEmailAddress\"},{\"type\":\"null\"}]},\"to_recipients\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/OutlookEmailAddress\"}},\"cc_recipients\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/OutlookEmailAddress\"}},\"received_date_time\":{\"type\":[\"string\",\"null\"]},\"sent_date_time\":{\"type\":[\"string\",\"null\"]},\"has_attachments\":{\"type\":\"boolean\"},\"is_read\":{\"type\":\"boolean\"},\"is_draft\":{\"type\":\"boolean\"},\"importance\":{\"type\":[\"string\",\"null\"]},\"web_link\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"id\",\"to_recipients\",\"cc_recipients\",\"has_attachments\",\"is_read\",\"is_draft\"],\"$defs\":{\"OutlookEmailAddress\":{\"type\":\"object\",\"properties\":{\"name\":{\"type\":[\"string\",\"null\"]},\"address\":{\"type\":\"string\"}},\"required\":[\"address\"]}}}",
+        "index": 3
+      },
+      {
+        "name": "error_message",
+        "friendlyName": "Error Message",
+        "description": "",
+        "pinType": "Output",
+        "dataType": "String",
+        "valueType": "Normal",
+        "index": 4
+      }
+    ],
+    "inputCount": 4,
+    "outputCount": 4,
+    "flags": [
+      "Long running"
+    ],
+    "version": 1,
+    "oauthProviders": [],
+    "requiredOauthScopes": {
+      "microsoft": [
+        "Mail.Read.Shared"
+      ]
+    },
+    "permissions": []
+  },
+  {
+    "slug": "nodes/data/microsoft/outlook/shared-mailboxes/data-microsoft-outlook-shared-get-message-attachments",
+    "packageName": "data",
+    "name": "data_microsoft_outlook_shared_get_message_attachments",
+    "friendlyName": "Get Shared Message Attachments",
+    "description": "Get Shared Message Attachments in a mailbox delegated to the signed-in user. Exchange mailbox permissions are also required.",
+    "category": "Data/Microsoft/Outlook/Shared Mailboxes",
+    "categoryPath": [
+      "Data",
+      "Microsoft",
+      "Outlook",
+      "Shared Mailboxes"
+    ],
+    "categorySlug": "nodes/data/microsoft/outlook/shared-mailboxes",
+    "icon": "/flow/icons/outlook.svg",
+    "pins": [
+      {
+        "name": "exec_in",
+        "friendlyName": "Input",
+        "description": "Trigger",
+        "pinType": "Input",
+        "dataType": "Execution",
+        "valueType": "Normal",
+        "index": 1
+      },
+      {
+        "name": "provider",
+        "friendlyName": "Provider",
+        "description": "Microsoft Graph provider",
+        "pinType": "Input",
+        "dataType": "Struct",
+        "valueType": "Normal",
+        "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"MicrosoftGraphProvider\",\"description\":\"Microsoft Graph provider - works with OAuth or access tokens\",\"type\":\"object\",\"properties\":{\"provider_id\":{\"type\":\"string\"},\"access_token\":{\"type\":\"string\"},\"base_url\":{\"type\":\"string\"}},\"required\":[\"provider_id\",\"access_token\",\"base_url\"]}",
+        "index": 2,
+        "options": {
+          "enforceSchema": true
+        }
+      },
+      {
+        "name": "message",
+        "friendlyName": "Message",
+        "description": "Outlook message from List Messages or Get Message",
+        "pinType": "Input",
+        "dataType": "Struct",
+        "valueType": "Normal",
+        "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"OutlookMessage\",\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"subject\":{\"type\":[\"string\",\"null\"]},\"body_preview\":{\"type\":[\"string\",\"null\"]},\"body_content\":{\"type\":[\"string\",\"null\"]},\"body_content_type\":{\"type\":[\"string\",\"null\"]},\"from\":{\"anyOf\":[{\"$ref\":\"#/$defs/OutlookEmailAddress\"},{\"type\":\"null\"}]},\"to_recipients\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/OutlookEmailAddress\"}},\"cc_recipients\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/OutlookEmailAddress\"}},\"received_date_time\":{\"type\":[\"string\",\"null\"]},\"sent_date_time\":{\"type\":[\"string\",\"null\"]},\"has_attachments\":{\"type\":\"boolean\"},\"is_read\":{\"type\":\"boolean\"},\"is_draft\":{\"type\":\"boolean\"},\"importance\":{\"type\":[\"string\",\"null\"]},\"web_link\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"id\",\"to_recipients\",\"cc_recipients\",\"has_attachments\",\"is_read\",\"is_draft\"],\"$defs\":{\"OutlookEmailAddress\":{\"type\":\"object\",\"properties\":{\"name\":{\"type\":[\"string\",\"null\"]},\"address\":{\"type\":\"string\"}},\"required\":[\"address\"]}}}",
+        "index": 3,
+        "options": {
+          "enforceSchema": true
+        }
+      },
+      {
+        "name": "mailbox",
+        "friendlyName": "Mailbox UPN",
+        "description": "User principal name of the shared mailbox. It may differ from its primary email address.",
+        "pinType": "Input",
+        "dataType": "String",
+        "valueType": "Normal",
+        "index": 4
+      },
+      {
+        "name": "exec_out",
+        "friendlyName": "Success",
+        "description": "",
+        "pinType": "Output",
+        "dataType": "Execution",
+        "valueType": "Normal",
+        "index": 1
+      },
+      {
+        "name": "error",
+        "friendlyName": "Error",
+        "description": "",
+        "pinType": "Output",
+        "dataType": "Execution",
+        "valueType": "Normal",
+        "index": 2
+      },
+      {
+        "name": "attachments",
+        "friendlyName": "Attachments",
+        "description": "List of message attachments",
+        "pinType": "Output",
+        "dataType": "Struct",
+        "valueType": "Array",
+        "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"OutlookAttachment\",\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"filename\":{\"type\":[\"string\",\"null\"]},\"content_type\":{\"type\":[\"string\",\"null\"]},\"size\":{\"type\":\"integer\",\"format\":\"int64\"},\"is_inline\":{\"type\":\"boolean\"},\"content_id\":{\"type\":[\"string\",\"null\"]},\"content_location\":{\"type\":[\"string\",\"null\"]},\"attachment_type\":{\"type\":[\"string\",\"null\"]},\"data\":{\"type\":\"array\",\"items\":{\"type\":\"integer\",\"format\":\"uint8\",\"minimum\":0,\"maximum\":255}}},\"required\":[\"id\",\"size\",\"is_inline\",\"data\"]}",
+        "index": 3
+      },
+      {
+        "name": "count",
+        "friendlyName": "Count",
+        "description": "Number of attachments",
+        "pinType": "Output",
+        "dataType": "Integer",
+        "valueType": "Normal",
+        "index": 4
+      },
+      {
+        "name": "error_message",
+        "friendlyName": "Error Message",
+        "description": "",
+        "pinType": "Output",
+        "dataType": "String",
+        "valueType": "Normal",
+        "index": 5
+      }
+    ],
+    "inputCount": 4,
+    "outputCount": 5,
+    "flags": [
+      "Long running"
+    ],
+    "version": 1,
+    "oauthProviders": [],
+    "requiredOauthScopes": {
+      "microsoft": [
+        "Mail.Read.Shared"
+      ]
+    },
+    "permissions": []
+  },
+  {
+    "slug": "nodes/data/microsoft/outlook/shared-mailboxes/data-microsoft-outlook-shared-list-mail-folders",
+    "packageName": "data",
+    "name": "data_microsoft_outlook_shared_list_mail_folders",
+    "friendlyName": "List Shared Mail Folders",
+    "description": "List Shared Mail Folders in a mailbox delegated to the signed-in user. Exchange mailbox permissions are also required.",
+    "category": "Data/Microsoft/Outlook/Shared Mailboxes",
+    "categoryPath": [
+      "Data",
+      "Microsoft",
+      "Outlook",
+      "Shared Mailboxes"
+    ],
+    "categorySlug": "nodes/data/microsoft/outlook/shared-mailboxes",
+    "icon": "/flow/icons/outlook.svg",
+    "pins": [
+      {
+        "name": "exec_in",
+        "friendlyName": "Input",
+        "description": "Trigger",
+        "pinType": "Input",
+        "dataType": "Execution",
+        "valueType": "Normal",
+        "index": 1
+      },
+      {
+        "name": "provider",
+        "friendlyName": "Provider",
+        "description": "Microsoft Graph provider",
+        "pinType": "Input",
+        "dataType": "Struct",
+        "valueType": "Normal",
+        "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"MicrosoftGraphProvider\",\"description\":\"Microsoft Graph provider - works with OAuth or access tokens\",\"type\":\"object\",\"properties\":{\"provider_id\":{\"type\":\"string\"},\"access_token\":{\"type\":\"string\"},\"base_url\":{\"type\":\"string\"}},\"required\":[\"provider_id\",\"access_token\",\"base_url\"]}",
+        "index": 2,
+        "options": {
+          "enforceSchema": true
+        }
+      },
+      {
+        "name": "mailbox",
+        "friendlyName": "Mailbox UPN",
+        "description": "User principal name of the shared mailbox. It may differ from its primary email address.",
+        "pinType": "Input",
+        "dataType": "String",
+        "valueType": "Normal",
+        "index": 3
+      },
+      {
+        "name": "exec_out",
+        "friendlyName": "Success",
+        "description": "",
+        "pinType": "Output",
+        "dataType": "Execution",
+        "valueType": "Normal",
+        "index": 1
+      },
+      {
+        "name": "error",
+        "friendlyName": "Error",
+        "description": "",
+        "pinType": "Output",
+        "dataType": "Execution",
+        "valueType": "Normal",
+        "index": 2
+      },
+      {
+        "name": "folders",
+        "friendlyName": "Folders",
+        "description": "List of mail folders",
+        "pinType": "Output",
+        "dataType": "Struct",
+        "valueType": "Array",
+        "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"OutlookMailFolder\",\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"display_name\":{\"type\":\"string\"},\"parent_folder_id\":{\"type\":[\"string\",\"null\"]},\"child_folder_count\":{\"type\":\"integer\",\"format\":\"int64\"},\"unread_item_count\":{\"type\":\"integer\",\"format\":\"int64\"},\"total_item_count\":{\"type\":\"integer\",\"format\":\"int64\"}},\"required\":[\"id\",\"display_name\",\"child_folder_count\",\"unread_item_count\",\"total_item_count\"]}",
+        "index": 3
+      },
+      {
+        "name": "count",
+        "friendlyName": "Count",
+        "description": "Number of folders",
+        "pinType": "Output",
+        "dataType": "Integer",
+        "valueType": "Normal",
+        "index": 4
+      },
+      {
+        "name": "error_message",
+        "friendlyName": "Error Message",
+        "description": "",
+        "pinType": "Output",
+        "dataType": "String",
+        "valueType": "Normal",
+        "index": 5
+      }
+    ],
+    "inputCount": 3,
+    "outputCount": 5,
+    "flags": [
+      "Long running"
+    ],
+    "version": 1,
+    "oauthProviders": [],
+    "requiredOauthScopes": {
+      "microsoft": [
+        "Mail.Read.Shared"
+      ]
+    },
+    "permissions": []
+  },
+  {
+    "slug": "nodes/data/microsoft/outlook/shared-mailboxes/data-microsoft-outlook-shared-list-messages",
+    "packageName": "data",
+    "name": "data_microsoft_outlook_shared_list_messages",
+    "friendlyName": "List Shared Messages",
+    "description": "List Shared Messages in a mailbox delegated to the signed-in user. Exchange mailbox permissions are also required.",
+    "category": "Data/Microsoft/Outlook/Shared Mailboxes",
+    "categoryPath": [
+      "Data",
+      "Microsoft",
+      "Outlook",
+      "Shared Mailboxes"
+    ],
+    "categorySlug": "nodes/data/microsoft/outlook/shared-mailboxes",
+    "icon": "/flow/icons/outlook.svg",
+    "pins": [
+      {
+        "name": "exec_in",
+        "friendlyName": "Input",
+        "description": "Trigger",
+        "pinType": "Input",
+        "dataType": "Execution",
+        "valueType": "Normal",
+        "index": 1
+      },
+      {
+        "name": "provider",
+        "friendlyName": "Provider",
+        "description": "Microsoft Graph provider",
+        "pinType": "Input",
+        "dataType": "Struct",
+        "valueType": "Normal",
+        "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"MicrosoftGraphProvider\",\"description\":\"Microsoft Graph provider - works with OAuth or access tokens\",\"type\":\"object\",\"properties\":{\"provider_id\":{\"type\":\"string\"},\"access_token\":{\"type\":\"string\"},\"base_url\":{\"type\":\"string\"}},\"required\":[\"provider_id\",\"access_token\",\"base_url\"]}",
+        "index": 2,
+        "options": {
+          "enforceSchema": true
+        }
+      },
+      {
+        "name": "folder_id",
+        "friendlyName": "Folder ID",
+        "description": "Mail folder ID or well-known name. Empty lists all messages; use inbox for Inbox.",
+        "pinType": "Input",
+        "dataType": "String",
+        "valueType": "Normal",
+        "defaultValue": "",
+        "index": 3
+      },
+      {
+        "name": "filter",
+        "friendlyName": "Filter",
+        "description": "OData filter (e.g., 'isRead eq false')",
+        "pinType": "Input",
+        "dataType": "String",
+        "valueType": "Normal",
+        "defaultValue": "",
+        "index": 4
+      },
+      {
+        "name": "top",
+        "friendlyName": "Top",
+        "description": "Maximum messages to return",
+        "pinType": "Input",
+        "dataType": "Integer",
+        "valueType": "Normal",
+        "defaultValue": 25,
+        "index": 5
+      },
+      {
+        "name": "mailbox",
+        "friendlyName": "Mailbox UPN",
+        "description": "User principal name of the shared mailbox. It may differ from its primary email address.",
+        "pinType": "Input",
+        "dataType": "String",
+        "valueType": "Normal",
+        "index": 6
+      },
+      {
+        "name": "exec_out",
+        "friendlyName": "Success",
+        "description": "",
+        "pinType": "Output",
+        "dataType": "Execution",
+        "valueType": "Normal",
+        "index": 1
+      },
+      {
+        "name": "error",
+        "friendlyName": "Error",
+        "description": "",
+        "pinType": "Output",
+        "dataType": "Execution",
+        "valueType": "Normal",
+        "index": 2
+      },
+      {
+        "name": "messages",
+        "friendlyName": "Messages",
+        "description": "List of email messages",
+        "pinType": "Output",
+        "dataType": "Struct",
+        "valueType": "Array",
+        "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"OutlookMessage\",\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"subject\":{\"type\":[\"string\",\"null\"]},\"body_preview\":{\"type\":[\"string\",\"null\"]},\"body_content\":{\"type\":[\"string\",\"null\"]},\"body_content_type\":{\"type\":[\"string\",\"null\"]},\"from\":{\"anyOf\":[{\"$ref\":\"#/$defs/OutlookEmailAddress\"},{\"type\":\"null\"}]},\"to_recipients\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/OutlookEmailAddress\"}},\"cc_recipients\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/OutlookEmailAddress\"}},\"received_date_time\":{\"type\":[\"string\",\"null\"]},\"sent_date_time\":{\"type\":[\"string\",\"null\"]},\"has_attachments\":{\"type\":\"boolean\"},\"is_read\":{\"type\":\"boolean\"},\"is_draft\":{\"type\":\"boolean\"},\"importance\":{\"type\":[\"string\",\"null\"]},\"web_link\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"id\",\"to_recipients\",\"cc_recipients\",\"has_attachments\",\"is_read\",\"is_draft\"],\"$defs\":{\"OutlookEmailAddress\":{\"type\":\"object\",\"properties\":{\"name\":{\"type\":[\"string\",\"null\"]},\"address\":{\"type\":\"string\"}},\"required\":[\"address\"]}}}",
+        "index": 3
+      },
+      {
+        "name": "count",
+        "friendlyName": "Count",
+        "description": "Number of messages",
+        "pinType": "Output",
+        "dataType": "Integer",
+        "valueType": "Normal",
+        "index": 4
+      },
+      {
+        "name": "error_message",
+        "friendlyName": "Error Message",
+        "description": "",
+        "pinType": "Output",
+        "dataType": "String",
+        "valueType": "Normal",
+        "index": 5
+      }
+    ],
+    "inputCount": 6,
+    "outputCount": 5,
+    "flags": [
+      "Long running"
+    ],
+    "version": 1,
+    "oauthProviders": [],
+    "requiredOauthScopes": {
+      "microsoft": [
+        "Mail.Read.Shared"
+      ]
+    },
+    "permissions": []
+  },
+  {
+    "slug": "nodes/data/microsoft/outlook/shared-mailboxes/data-microsoft-outlook-shared-send-message",
+    "packageName": "data",
+    "name": "data_microsoft_outlook_shared_send_message",
+    "friendlyName": "Send Shared Message",
+    "description": "Send from a shared mailbox using its Sent Items folder. Requires Mail.Send.Shared, Exchange Full Access, and Send As or Send on Behalf permission.",
+    "category": "Data/Microsoft/Outlook/Shared Mailboxes",
+    "categoryPath": [
+      "Data",
+      "Microsoft",
+      "Outlook",
+      "Shared Mailboxes"
+    ],
+    "categorySlug": "nodes/data/microsoft/outlook/shared-mailboxes",
+    "icon": "/flow/icons/outlook.svg",
+    "pins": [
+      {
+        "name": "exec_in",
+        "friendlyName": "Input",
+        "description": "Trigger",
+        "pinType": "Input",
+        "dataType": "Execution",
+        "valueType": "Normal",
+        "index": 1
+      },
+      {
+        "name": "provider",
+        "friendlyName": "Provider",
+        "description": "Microsoft Graph provider",
+        "pinType": "Input",
+        "dataType": "Struct",
+        "valueType": "Normal",
+        "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"MicrosoftGraphProvider\",\"description\":\"Microsoft Graph provider - works with OAuth or access tokens\",\"type\":\"object\",\"properties\":{\"provider_id\":{\"type\":\"string\"},\"access_token\":{\"type\":\"string\"},\"base_url\":{\"type\":\"string\"}},\"required\":[\"provider_id\",\"access_token\",\"base_url\"]}",
+        "index": 2,
+        "options": {
+          "enforceSchema": true
+        }
+      },
+      {
+        "name": "to",
+        "friendlyName": "To",
+        "description": "Recipient email addresses (comma-separated)",
+        "pinType": "Input",
+        "dataType": "String",
+        "valueType": "Normal",
+        "index": 3
+      },
+      {
+        "name": "cc",
+        "friendlyName": "CC",
+        "description": "CC recipients (comma-separated)",
+        "pinType": "Input",
+        "dataType": "String",
+        "valueType": "Normal",
+        "defaultValue": "",
+        "index": 4
+      },
+      {
+        "name": "subject",
+        "friendlyName": "Subject",
+        "description": "Email subject",
+        "pinType": "Input",
+        "dataType": "String",
+        "valueType": "Normal",
+        "index": 5
+      },
+      {
+        "name": "body",
+        "friendlyName": "Body",
+        "description": "Email body content",
+        "pinType": "Input",
+        "dataType": "String",
+        "valueType": "Normal",
+        "index": 6
+      },
+      {
+        "name": "is_html",
+        "friendlyName": "Is HTML",
+        "description": "Whether the body is HTML content",
+        "pinType": "Input",
+        "dataType": "Boolean",
+        "valueType": "Normal",
+        "defaultValue": false,
+        "index": 7
+      },
+      {
+        "name": "attachments",
+        "friendlyName": "Attachments",
+        "description": "Outlook attachments to include, such as those from Get Message Attachments",
+        "pinType": "Input",
+        "dataType": "Struct",
+        "valueType": "Array",
+        "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"OutlookAttachment\",\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"filename\":{\"type\":[\"string\",\"null\"]},\"content_type\":{\"type\":[\"string\",\"null\"]},\"size\":{\"type\":\"integer\",\"format\":\"int64\"},\"is_inline\":{\"type\":\"boolean\"},\"content_id\":{\"type\":[\"string\",\"null\"]},\"content_location\":{\"type\":[\"string\",\"null\"]},\"attachment_type\":{\"type\":[\"string\",\"null\"]},\"data\":{\"type\":\"array\",\"items\":{\"type\":\"integer\",\"format\":\"uint8\",\"minimum\":0,\"maximum\":255}}},\"required\":[\"id\",\"size\",\"is_inline\",\"data\"]}",
+        "index": 8,
+        "options": {
+          "enforceSchema": true
+        }
+      },
+      {
+        "name": "save_to_sent_items",
+        "friendlyName": "Save to Sent Items",
+        "description": "Save the message to Sent Items folder",
+        "pinType": "Input",
+        "dataType": "Boolean",
+        "valueType": "Normal",
+        "defaultValue": true,
+        "index": 9
+      },
+      {
+        "name": "files",
+        "friendlyName": "Files",
+        "description": "Files to attach, together at most 3 MiB",
+        "pinType": "Input",
+        "dataType": "Struct",
+        "valueType": "Array",
+        "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"FlowPath\",\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"store_ref\":{\"type\":\"string\"},\"cache_store_ref\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"path\",\"store_ref\"]}",
+        "defaultValue": [],
+        "index": 10,
+        "options": {
+          "enforceSchema": true
+        }
+      },
+      {
+        "name": "mailbox",
+        "friendlyName": "Mailbox UPN",
+        "description": "User principal name of the shared mailbox. It may differ from its primary email address.",
+        "pinType": "Input",
+        "dataType": "String",
+        "valueType": "Normal",
+        "index": 11
+      },
+      {
+        "name": "from_address",
+        "friendlyName": "From Address",
+        "description": "Primary SMTP email address of the shared mailbox. This can differ from its UPN.",
+        "pinType": "Input",
+        "dataType": "String",
+        "valueType": "Normal",
+        "index": 12
+      },
+      {
+        "name": "exec_out",
+        "friendlyName": "Success",
+        "description": "",
+        "pinType": "Output",
+        "dataType": "Execution",
+        "valueType": "Normal",
+        "index": 1
+      },
+      {
+        "name": "error",
+        "friendlyName": "Error",
+        "description": "",
+        "pinType": "Output",
+        "dataType": "Execution",
+        "valueType": "Normal",
+        "index": 2
+      },
+      {
+        "name": "error_message",
+        "friendlyName": "Error Message",
+        "description": "",
+        "pinType": "Output",
+        "dataType": "String",
+        "valueType": "Normal",
+        "index": 3
+      }
+    ],
+    "inputCount": 12,
+    "outputCount": 3,
+    "flags": [
+      "Long running"
+    ],
+    "version": 1,
+    "oauthProviders": [],
+    "requiredOauthScopes": {
+      "microsoft": [
+        "Mail.Send.Shared"
       ]
     },
     "permissions": []
@@ -200558,8 +201358,8 @@ export const catalogCategories: CatalogCategory[] = [
     "path": "AI",
     "slug": "nodes/ai",
     "depth": 1,
-    "count": 417,
-    "description": "Browse 417 generated Flow-Like node references in AI with pin details and available schema, package, and risk-rating metadata."
+    "count": 418,
+    "description": "Browse 418 generated Flow-Like node references in AI with pin details and available schema, package, and risk-rating metadata."
   },
   {
     "label": "Agents",
@@ -200598,8 +201398,8 @@ export const catalogCategories: CatalogCategory[] = [
     "path": "AI/Generative",
     "slug": "nodes/ai/generative",
     "depth": 2,
-    "count": 107,
-    "description": "Browse 107 generated Flow-Like node references in AI/Generative with pin details and available schema, package, and risk-rating metadata."
+    "count": 108,
+    "description": "Browse 108 generated Flow-Like node references in AI/Generative with pin details and available schema, package, and risk-rating metadata."
   },
   {
     "label": "Audio",
@@ -200662,8 +201462,8 @@ export const catalogCategories: CatalogCategory[] = [
     "path": "AI/Generative/Provider",
     "slug": "nodes/ai/generative/provider",
     "depth": 3,
-    "count": 29,
-    "description": "Browse 29 generated Flow-Like node references in AI/Generative/Provider with pin details and available schema, package, and risk-rating metadata."
+    "count": 30,
+    "description": "Browse 30 generated Flow-Like node references in AI/Generative/Provider with pin details and available schema, package, and risk-rating metadata."
   },
   {
     "label": "Response",
@@ -201462,8 +202262,8 @@ export const catalogCategories: CatalogCategory[] = [
     "path": "Data",
     "slug": "nodes/data",
     "depth": 1,
-    "count": 539,
-    "description": "Browse 539 generated Flow-Like node references in Data with pin details and available schema, package, and risk-rating metadata."
+    "count": 544,
+    "description": "Browse 544 generated Flow-Like node references in Data with pin details and available schema, package, and risk-rating metadata."
   },
   {
     "label": "Data Studio",
@@ -201910,8 +202710,8 @@ export const catalogCategories: CatalogCategory[] = [
     "path": "Data/Microsoft",
     "slug": "nodes/data/microsoft",
     "depth": 2,
-    "count": 109,
-    "description": "Browse 109 generated Flow-Like node references in Data/Microsoft with pin details and available schema, package, and risk-rating metadata."
+    "count": 114,
+    "description": "Browse 114 generated Flow-Like node references in Data/Microsoft with pin details and available schema, package, and risk-rating metadata."
   },
   {
     "label": "Calendar",
@@ -201966,8 +202766,16 @@ export const catalogCategories: CatalogCategory[] = [
     "path": "Data/Microsoft/Outlook",
     "slug": "nodes/data/microsoft/outlook",
     "depth": 3,
-    "count": 14,
-    "description": "Browse 14 generated Flow-Like node references in Data/Microsoft/Outlook with pin details and available schema, package, and risk-rating metadata."
+    "count": 19,
+    "description": "Browse 19 generated Flow-Like node references in Data/Microsoft/Outlook with pin details and available schema, package, and risk-rating metadata."
+  },
+  {
+    "label": "Shared Mailboxes",
+    "path": "Data/Microsoft/Outlook/Shared Mailboxes",
+    "slug": "nodes/data/microsoft/outlook/shared-mailboxes",
+    "depth": 4,
+    "count": 5,
+    "description": "Browse 5 generated Flow-Like node references in Data/Microsoft/Outlook/Shared Mailboxes with pin details and available schema, package, and risk-rating metadata."
   },
   {
     "label": "Planner",

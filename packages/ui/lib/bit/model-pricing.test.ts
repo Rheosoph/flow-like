@@ -17,6 +17,107 @@ function bit(
 }
 
 describe("model pricing", () => {
+	test("accepts Azure references only for the matching hosted Azure deployment", () => {
+		const reference = {
+			version: 1,
+			source: "azure",
+			status: "listed",
+			requested_model_id: "company-chat",
+			checked_at: "2026-12-06T12:00:00Z",
+			source_urls: [
+				"https://azure.microsoft.com/pricing/details/cognitive-services/openai-service/",
+			],
+			basis: "Synthetic reference for a standard regional deployment.",
+			caveats: ["Contract and currency can change the invoice."],
+			display: { kind: "tokens", input: 1, output: 3, request: 0 },
+		};
+		const parameters = {
+			provider: { provider_name: "hosted:azure", model_id: "company-chat" },
+			pricing_reference: reference,
+		};
+		const price = bitPrice(bit(IBitTypes.Llm, parameters), "hosted");
+		expect(price).toMatchObject({
+			kind: "tokens",
+			input: 1,
+			output: 3,
+			reference: {
+				source: "azure",
+				basis: reference.basis,
+				checkedAt: reference.checked_at,
+			},
+		});
+		for (const provider_name of [
+			"azure",
+			"hosted:openrouter",
+			"hosted:azure-other",
+			"",
+		]) {
+			expect(
+				bitPrice(
+					bit(IBitTypes.Llm, {
+						...parameters,
+						provider: { ...parameters.provider, provider_name },
+					}),
+					"hosted",
+				),
+			).toEqual({ kind: "unlisted" });
+		}
+		for (const invalid of [
+			{ ...reference, requested_model_id: "another-deployment" },
+			{ ...reference, source: "other" },
+			{ ...reference, checked_at: "not-a-date" },
+			{ ...reference, source_urls: ["http://unverified.test/prices"] },
+		]) {
+			expect(
+				bitPrice(
+					bit(IBitTypes.Llm, { ...parameters, pricing_reference: invalid }),
+					"hosted",
+				),
+			).toEqual({ kind: "unlisted" });
+		}
+	});
+
+	test("keeps variable Azure router costs unlisted instead of using zero tariffs", () => {
+		const reference = {
+			version: 1,
+			source: "azure",
+			status: "unlisted",
+			requested_model_id: "company-router",
+			checked_at: "2026-12-06T12:00:00Z",
+			source_urls: [
+				"https://learn.microsoft.com/azure/ai-foundry/openai/concepts/model-router",
+			],
+			basis: "Routing fee plus the selected model token charges.",
+			caveats: [
+				"The routing fee has not been verified. This is not a free model.",
+			],
+		};
+		const price = bitPrice(
+			bit(IBitTypes.Llm, {
+				provider: { provider_name: "hosted:azure", model_id: "company-router" },
+				pricing_reference: reference,
+				pricing: {
+					input_micro_usd_per_million_tokens: 0,
+					output_micro_usd_per_million_tokens: 0,
+				},
+			}),
+			"hosted",
+		);
+		expect(price).toMatchObject({
+			kind: "unlisted",
+			reference: {
+				source: "azure",
+				basis: reference.basis,
+				caveats: reference.caveats,
+			},
+		});
+		expect(priceValue(price)).toBeNull();
+		expect(costExamples(price)).toEqual([]);
+		expect(
+			priceTiers([{ id: "router", type: IBitTypes.Llm, price }]).has("router"),
+		).toBe(false);
+	});
+
 	test("keeps model identities visible among a preset's provider options", () => {
 		const display = {
 			kind: "tokens",

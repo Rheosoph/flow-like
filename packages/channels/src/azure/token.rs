@@ -54,12 +54,10 @@ fn lifetime(ttl_secs: i64) -> flow_like_types::Result<(i64, i64)> {
 }
 
 fn sign(claims: &impl Serialize, access_key: &str) -> flow_like_types::Result<String> {
-    encode(
-        &Header::new(Algorithm::HS256),
-        claims,
-        &EncodingKey::from_secret(access_key.as_bytes()),
-    )
-    .map_err(|e| flow_like_types::anyhow!("signing Azure Web PubSub token: {e}"))
+    let key = EncodingKey::from_secret(access_key.as_bytes())
+        .map_err(|e| flow_like_types::anyhow!("Azure Web PubSub access key: {e}"))?;
+    encode(&Header::new(Algorithm::HS256), claims, &key)
+        .map_err(|e| flow_like_types::anyhow!("signing Azure Web PubSub token: {e}"))
 }
 
 /// Audience of every client access token for `hub`: `{endpoint}/client/hubs/{hub}`.
@@ -187,7 +185,7 @@ mod tests {
         validation.set_audience(&[aud]);
         decode::<Claims>(
             token,
-            &DecodingKey::from_secret(KEY.as_bytes()),
+            &DecodingKey::from_secret(KEY.as_bytes()).unwrap(),
             &validation,
         )
         .expect("token validates against its audience")
@@ -218,7 +216,7 @@ mod tests {
         validation.validate_aud = false;
         decode::<Value>(
             token,
-            &DecodingKey::from_secret(KEY.as_bytes()),
+            &DecodingKey::from_secret(KEY.as_bytes()).unwrap(),
             &validation,
         )
         .unwrap()
@@ -260,7 +258,7 @@ mod tests {
         assert!(
             decode::<Claims>(
                 &token,
-                &DecodingKey::from_secret(KEY.as_bytes()),
+                &DecodingKey::from_secret(KEY.as_bytes()).unwrap(),
                 &validation
             )
             .is_err()

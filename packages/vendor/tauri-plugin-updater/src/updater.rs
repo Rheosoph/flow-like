@@ -1488,6 +1488,10 @@ impl Update {
         let cursor = std::io::Cursor::new(bytes);
         let mut extracted_files: Vec<PathBuf> = Vec::new();
 
+        if matches!(is_read_only_volume(&self.extract_path), Ok(true)) {
+            return Err(Error::ReadOnlyInstallLocation(self.extract_path.clone()));
+        }
+
         // The app is moved with renames, which only work within one file system, so the
         // temp dirs for backup and extraction go on the app's volume: in the system temp
         // dir when it is there, and next to the app otherwise. If neither is, refuse now
@@ -1505,11 +1509,13 @@ impl Update {
 
         let tmp_backup_dir = tempfile::Builder::new()
             .prefix("tauri_current_app")
-            .tempdir_in(&tmp_root)?;
+            .tempdir_in(&tmp_root)
+            .map_err(|err| extraction_error(err, bytes, &tmp_root))?;
 
         let tmp_extract_dir = tempfile::Builder::new()
             .prefix("tauri_updated_app")
-            .tempdir_in(&tmp_root)?;
+            .tempdir_in(&tmp_root)
+            .map_err(|err| extraction_error(err, bytes, &tmp_root))?;
 
         let decoder = GzDecoder::new(cursor);
         let mut archive = tar::Archive::new(decoder);
@@ -1520,15 +1526,13 @@ impl Update {
             let collected_path: PathBuf = entry.path()?.iter().skip(1).collect();
             let extraction_path = tmp_extract_dir.path().join(&collected_path);
 
-            // Ensure parent directories exist
-            if let Some(parent) = extraction_path.parent() {
-                std::fs::create_dir_all(parent)?;
-            }
-
-            if let Err(err) = entry.unpack(&extraction_path) {
-                // Cleanup on error
+            let unpacked = extraction_path
+                .parent()
+                .map_or(Ok(()), std::fs::create_dir_all)
+                .and_then(|()| entry.unpack(&extraction_path));
+            if let Err(err) = unpacked {
                 std::fs::remove_dir_all(tmp_extract_dir.path()).ok();
-                return Err(err.into());
+                return Err(extraction_error(err, bytes, &tmp_root));
             }
             extracted_files.push(extraction_path);
         }
@@ -1627,6 +1631,90 @@ impl Update {
 
         Ok(())
     }
+}
+
+/// The error for a failure while extracting the update into `tmp_root`. `tar` names the entry it
+/// failed to unpack but keeps the reason, such as a full disk, only as the error's source, so its
+/// message alone tells the user nothing to act on. A full disk is reported with the space the
+/// update needs and the space left on `tmp_root`'s volume, which the caller must measure after
+/// removing what it extracted. Other failures carry their causes in the message.
+#[cfg(target_os = "macos")]
+fn extraction_error(err: std::io::Error, bytes: &[u8], tmp_root: &Path) -> Error {
+    if err.kind() == std::io::ErrorKind::StorageFull
+        && let (Ok(needed), Ok(available)) = (unpacked_size(bytes), available_space(tmp_root))
+    {
+        return disk_full_error(err, needed, available);
+    }
+    error_with_cause_message(err)
+}
+
+/// Sizes that leave room for the update, because space was freed since the write failed, would
+/// contradict the failure, so the system's message is kept then.
+#[cfg(target_os = "macos")]
+fn disk_full_error(err: std::io::Error, needed: u64, available: u64) -> Error {
+    if available < needed {
+        Error::InsufficientDiskSpace { needed, available }
+    } else {
+        error_with_cause_message(err)
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn error_with_cause_message(err: std::io::Error) -> Error {
+    Error::Io(std::io::Error::new(err.kind(), error_with_causes(&err)))
+}
+
+/// The message of `err` followed by the messages of its sources that it does not already include.
+#[cfg(target_os = "macos")]
+fn error_with_causes(err: &(dyn std::error::Error + 'static)) -> String {
+    let mut message = err.to_string();
+    let mut source = err.source();
+    while let Some(cause) = source {
+        let cause_message = cause.to_string();
+        if !message.contains(&cause_message) {
+            message.push_str(": ");
+            message.push_str(&cause_message);
+        }
+        source = cause.source();
+    }
+    message
+}
+
+/// Bytes the entries of a `.tar.gz` take up once extracted.
+#[cfg(target_os = "macos")]
+fn unpacked_size(bytes: &[u8]) -> std::io::Result<u64> {
+    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(bytes));
+    archive
+        .entries()?
+        .try_fold(0u64, |total, entry| Ok(total.saturating_add(entry?.size())))
+}
+
+/// Bytes the current user can still write to the volume holding `path`.
+#[cfg(target_os = "macos")]
+fn available_space(path: &Path) -> std::io::Result<u64> {
+    let stat = volume_stats(path)?;
+    Ok(stat.f_bavail.saturating_mul(u64::from(stat.f_bsize)))
+}
+
+/// Whether the volume holding `path` is mounted read-only, like a disk image or the copy macOS
+/// starts a quarantined app from.
+#[cfg(target_os = "macos")]
+fn is_read_only_volume(path: &Path) -> std::io::Result<bool> {
+    Ok(volume_stats(path)?.f_flags & (libc::MNT_RDONLY as u32) != 0)
+}
+
+#[cfg(target_os = "macos")]
+fn volume_stats(path: &Path) -> std::io::Result<libc::statfs> {
+    use std::os::unix::ffi::OsStrExt;
+
+    let path = std::ffi::CString::new(path.as_os_str().as_bytes())?;
+    // SAFETY: `statfs` is plain old data, for which all zero bytes are a valid value.
+    let mut stat: libc::statfs = unsafe { std::mem::zeroed() };
+    // SAFETY: `path` is NUL-terminated and `stat` is a valid `statfs` to write to.
+    if unsafe { libc::statfs(path.as_ptr(), &mut stat) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(stat)
 }
 
 /// Exchange `target` and `staged` atomically, so there is no instant at which
@@ -2687,6 +2775,122 @@ mod tests {
             "new"
         );
         assert!(!staged.exists());
+    }
+
+    /// A `.tar.gz` like the bundler's, with one file of each given size in the app bundle.
+    #[cfg(target_os = "macos")]
+    fn bundle_archive(sizes: &[usize]) -> Vec<u8> {
+        let mut archive = tar::Builder::new(flate2::write::GzEncoder::new(
+            Vec::new(),
+            flate2::Compression::default(),
+        ));
+        for (index, size) in sizes.iter().enumerate() {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(*size as u64);
+            header.set_mode(0o644);
+            archive
+                .append_data(
+                    &mut header,
+                    format!("App.app/Contents/file{index}"),
+                    &vec![0u8; *size][..],
+                )
+                .unwrap();
+        }
+        archive.into_inner().unwrap().finish().unwrap()
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn measures_the_space_the_update_needs_and_the_space_the_volume_has() {
+        let dir = tempfile::tempdir().unwrap();
+
+        assert_eq!(
+            super::unpacked_size(&bundle_archive(&[1000, 2345])).unwrap(),
+            3345
+        );
+        assert!(super::available_space(dir.path()).unwrap() > 0);
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn reports_a_full_disk_with_the_space_the_update_needs() {
+        let full = std::io::Error::from_raw_os_error(libc::ENOSPC);
+
+        let error = super::disk_full_error(full, 3345, 100);
+
+        assert!(
+            matches!(
+                error,
+                Error::InsufficientDiskSpace {
+                    needed: 3345,
+                    available: 100
+                }
+            ),
+            "{error}"
+        );
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn keeps_the_system_message_when_the_volume_has_room_again() {
+        let full = std::io::Error::from_raw_os_error(libc::ENOSPC);
+
+        let error = super::disk_full_error(full, 3345, 4096);
+
+        assert_eq!(error.to_string(), "No space left on device (os error 28)");
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn names_the_cause_of_other_unpack_failures() {
+        let dir = tempfile::tempdir().unwrap();
+        let bytes = bundle_archive(&[16]);
+        let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(&bytes[..]));
+        let mut entry = archive.entries().unwrap().next().unwrap().unwrap();
+
+        let failure = entry.unpack(dir.path().join("missing/file0")).unwrap_err();
+        let message = super::extraction_error(failure, &bytes, dir.path()).to_string();
+
+        assert!(
+            message.starts_with("failed to unpack `App.app/Contents/file0` into "),
+            "{message}"
+        );
+        assert!(
+            message.ends_with(": No such file or directory (os error 2)"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn tells_a_read_only_volume_from_a_writable_one() {
+        let dir = tempfile::tempdir().unwrap();
+
+        assert!(super::is_read_only_volume(std::path::Path::new("/System")).unwrap());
+        assert!(!super::is_read_only_volume(dir.path()).unwrap());
+    }
+
+    #[test]
+    fn describes_a_read_only_location_in_the_format_the_desktop_app_parses() {
+        let error = Error::ReadOnlyInstallLocation(std::path::PathBuf::from(
+            "/Volumes/Flow Like/Flow Like.app",
+        ));
+        assert_eq!(
+            error.to_string(),
+            "the app runs from a read-only location and cannot update itself there: /Volumes/Flow Like/Flow Like.app"
+        );
+    }
+
+    #[test]
+    fn describes_a_full_disk_in_the_format_the_desktop_app_parses() {
+        let error = Error::InsufficientDiskSpace {
+            needed: 1_573_409_792,
+            available: 104_857_600,
+        };
+        assert_eq!(
+            error.to_string(),
+            "not enough free disk space to install the update: 1573409792 bytes needed, 104857600 bytes available"
+        );
     }
 
     #[test]

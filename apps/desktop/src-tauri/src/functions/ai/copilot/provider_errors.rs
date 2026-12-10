@@ -454,6 +454,7 @@ fn external_agent_login_command(kind: FlowPilotAgentBackendKind) -> &'static str
     match kind {
         FlowPilotAgentBackendKind::Codex => "codex login",
         FlowPilotAgentBackendKind::ClaudeCode => "claude auth login",
+        FlowPilotAgentBackendKind::Antigravity => "agy",
         FlowPilotAgentBackendKind::GithubCopilot => "copilot login",
     }
 }
@@ -462,6 +463,7 @@ fn external_agent_auth_status_command(kind: FlowPilotAgentBackendKind) -> &'stat
     match kind {
         FlowPilotAgentBackendKind::Codex => "codex login status",
         FlowPilotAgentBackendKind::ClaudeCode => "claude auth status --text",
+        FlowPilotAgentBackendKind::Antigravity => "agy models",
         FlowPilotAgentBackendKind::GithubCopilot => "copilot status",
     }
 }
@@ -519,7 +521,8 @@ pub(super) fn actionable_external_agent_failure(
                         external_agent_login_command(kind),
                         external_agent_auth_status_command(kind)
                     ),
-                    FlowPilotAgentBackendKind::GithubCopilot => format!(
+                    FlowPilotAgentBackendKind::GithubCopilot
+                    | FlowPilotAgentBackendKind::Antigravity => format!(
                         "Replace the invalid API credential, run `{}`, and verify with `{}` before retrying.",
                         external_agent_login_command(kind),
                         external_agent_auth_status_command(kind)

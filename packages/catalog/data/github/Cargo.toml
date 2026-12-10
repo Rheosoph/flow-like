@@ -28,5 +28,5 @@ flow-like-catalog-build-helper.workspace = true
 [dev-dependencies]
 git2.workspace = true
 futures.workspace = true
-rsa = "0.9"
-rand = "0.8"
+rsa = "0.10"
+rand = "0.10"

@@ -145,7 +145,8 @@ pub const MAXIMUM_CHECKPOINT_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
 #[cfg(any(feature = "inference", feature = "forecasting"))]
 pub use execution::{
-    PreparedStudioForecast, checked_rows, forecast_budget, forecast_slot, prepare_forecast,
+    PreparedStudioForecast, checked_rows, forecast_budget, forecast_slot, inspect_rows,
+    prepare_forecast,
 };
 
 #[cfg(any(
@@ -171,6 +172,48 @@ pub async fn run_forecast(
         Err(crate::inspection::published::inference_unavailable())
     }
 }
+
+/// Reads the rows a forecast would read and checks them against the mapping, without a model.
+#[cfg(any(
+    feature = "studio",
+    any(feature = "inference", feature = "forecasting")
+))]
+pub async fn run_inspection(
+    connection: &flow_like_storage::lancedb::Connection,
+    surface: flow_like_storage::databases::workbench::WorkbenchSurface,
+    views: Vec<flow_like_storage::databases::workbench::WorkbenchView>,
+    reader: &flow_like_storage_contracts::column_metadata::ColumnReader,
+    request: StudioForecastInspectRequest,
+) -> flow_like_types::Result<StudioForecastInspection> {
+    #[cfg(any(feature = "inference", feature = "forecasting"))]
+    {
+        execution::inspect(connection, surface, views, reader, request).await
+    }
+    #[cfg(not(any(feature = "inference", feature = "forecasting")))]
+    {
+        let _ = (connection, surface, views, reader, request);
+        Err(crate::inspection::published::inference_unavailable())
+    }
+}
+
+#[cfg(any(
+    feature = "studio",
+    feature = "inference",
+    feature = "forecasting",
+    test
+))]
+mod inspection;
+#[cfg(any(
+    feature = "studio",
+    feature = "inference",
+    feature = "forecasting",
+    test
+))]
+pub use inspection::{
+    StudioFindingSeverity, StudioForecastFinding, StudioForecastFindingCode, StudioForecastFix,
+    StudioForecastInspectRequest, StudioForecastInspection, StudioForecastMappingPatch,
+    StudioForecastStep, inspect_budget, inspect_forecast,
+};
 
 #[cfg(any(feature = "inference", feature = "forecasting"))]
 mod execution;

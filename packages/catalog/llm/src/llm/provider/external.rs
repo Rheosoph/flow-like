@@ -25,6 +25,10 @@ pub struct BuildClaudeCodeNode;
 
 #[crate::register_node]
 #[derive(Default)]
+pub struct BuildAntigravityNode;
+
+#[crate::register_node]
+#[derive(Default)]
 pub struct BuildCodexNode;
 
 #[crate::register_node]
@@ -41,6 +45,12 @@ fn fields(kind: ExternalProvider) -> &'static [(&'static str, &'static str, &'st
             "executable",
             "Executable",
             "Optional absolute path to the installed Claude CLI on this desktop",
+            false,
+        )],
+        ExternalProvider::Antigravity => &[(
+            "executable",
+            "Executable",
+            "Optional absolute path to the installed Antigravity CLI (agy) on this desktop",
             false,
         )],
         ExternalProvider::Codex => &[
@@ -270,6 +280,12 @@ implement_provider!(
     "ai_generative_build_claude_code",
     "claudeCode"
 );
+implement_provider!(
+    BuildAntigravityNode,
+    Antigravity,
+    "ai_generative_build_antigravity",
+    "antigravity"
+);
 implement_provider!(BuildCodexNode, Codex, "ai_generative_build_codex", "codex");
 implement_provider!(
     BuildGithubCopilotNode,
@@ -292,6 +308,7 @@ mod tests {
     fn provider_nodes_emit_the_existing_bit_schema() {
         for kind in [
             ExternalProvider::ClaudeCode,
+            ExternalProvider::Antigravity,
             ExternalProvider::Codex,
             ExternalProvider::GithubCopilot,
             ExternalProvider::MicrosoftCopilot,

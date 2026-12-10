@@ -179,7 +179,7 @@ const langAttr = lang === "zh" ? "zh-Hans" : lang;
 										<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="text-blue-500 mt-0.5 shrink-0">
 											<path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/>
 										</svg>
-										<span><strong class="text-foreground font-medium">{item.title}</strong> — {item.desc}</span>
+										<span><strong class="text-foreground font-medium">{item.title}</strong>: {item.desc}</span>
 									</div>
 								))}
 							</div>
@@ -189,18 +189,20 @@ const langAttr = lang === "zh" ? "zh-Hans" : lang;
 							<ol class="space-y-2 mb-4 list-none">
 								<li class="flex items-start gap-2.5 text-sm text-muted-foreground leading-6">
 									<span class="flex items-center justify-center w-5 h-5 rounded-full bg-blue-500/10 text-blue-500 text-xs font-semibold mt-0.5 shrink-0">1</span>
-									<span>{t("dataDeletion.withAccount.step1")} <a href="mailto:privacy@flow-like.com" class="text-primary hover:underline">{t("dataDeletion.withAccount.step1Email")}</a> {t("dataDeletion.withAccount.step1Detail")}</span>
+									<span>{t("dataDeletion.withAccount.step1")} <a href="https://app.flow-like.com/account" class="text-primary hover:underline">app.flow-like.com/account</a></span>
 								</li>
 								<li class="flex items-start gap-2.5 text-sm text-muted-foreground leading-6">
 									<span class="flex items-center justify-center w-5 h-5 rounded-full bg-blue-500/10 text-blue-500 text-xs font-semibold mt-0.5 shrink-0">2</span>
-									<span>{t("dataDeletion.withAccount.step2")} <strong class="text-foreground font-medium">"{t("dataDeletion.withAccount.step2Subject")}"</strong></span>
+									<span>{t("dataDeletion.withAccount.step2")}</span>
 								</li>
 								<li class="flex items-start gap-2.5 text-sm text-muted-foreground leading-6">
 									<span class="flex items-center justify-center w-5 h-5 rounded-full bg-blue-500/10 text-blue-500 text-xs font-semibold mt-0.5 shrink-0">3</span>
 									<span>{t("dataDeletion.withAccount.step3")}</span>
 								</li>
 							</ol>
-							<p class="text-xs text-muted-foreground leading-5 bg-muted/20 border border-border/40 rounded-lg p-3">{t("dataDeletion.withAccount.processingTime")}</p>
+							<p class="text-xs text-muted-foreground leading-5 bg-muted/20 border border-border/40 rounded-lg p-3">
+								{t("dataDeletion.withAccount.processingTime")} <a href="mailto:privacy@flow-like.com" class="text-primary hover:underline">privacy@flow-like.com</a>.
+							</p>
 						</div>
 					</div>
 				</div>
@@ -218,6 +220,7 @@ const langAttr = lang === "zh" ? "zh-Hans" : lang;
 								t("dataDeletion.withAccount.after2"),
 								t("dataDeletion.withAccount.after3"),
 								t("dataDeletion.withAccount.after4"),
+								t("dataDeletion.withAccount.after5"),
 							].map((item) => (
 								<li class="flex items-start gap-2.5 text-sm text-muted-foreground leading-6">
 									<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="text-amber-500 mt-0.5 shrink-0">
@@ -274,7 +277,7 @@ const langAttr = lang === "zh" ? "zh-Hans" : lang;
 					</div>
 
 					<p class="text-sm text-muted-foreground mt-6">
-						{t("dataDeletion.contact.privacyLink")} <a href={lang === "en" ? "/privacy-policy" : `/${lang}/privacy-policy`} class="text-primary hover:underline">{t("dataDeletion.contact.privacyPolicy")}</a>.
+						{t("dataDeletion.contact.privacyLink")} <a href="/privacy-policy" class="text-primary hover:underline">{t("dataDeletion.contact.privacyPolicy")}</a>.
 					</p>
 				</div>
 			</div>

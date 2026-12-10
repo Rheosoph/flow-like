@@ -1,10 +1,14 @@
 use flow_like_storage::object_store::ObjectStoreExt;
-use std::{io::Cursor, time::Duration};
+use std::time::Duration;
 
-use crate::{error::ApiError, state::AppState};
+use crate::{
+    error::ApiError,
+    media_transform::{MediaImageMode, load_webp},
+    state::AppState,
+};
 use flow_like_storage::{
     Path,
-    object_store::{Error as StoreError, ObjectStore, PutMode, PutOptions},
+    object_store::{Attribute, Error as StoreError, ObjectStore, PutMode, PutOptions},
 };
 use sea_orm::{
     ActiveModelTrait, ActiveValue, ColumnTrait, EntityTrait, IdenStatic, Iterable, QueryFilter,
@@ -12,7 +16,6 @@ use sea_orm::{
 };
 use serde::{Deserialize, Serialize};
 
-const MAX_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
 const UPLOAD_LIFETIME_SECONDS: i64 = 3600;
 
 #[derive(Deserialize, Serialize)]
@@ -323,7 +326,7 @@ pub(crate) async fn finalize_upload(
     .await
 }
 
-/// None means the asynchronous image transformer has not produced a WebP yet.
+/// None means neither the source upload nor a cloud-produced WebP is available yet.
 /// Publish validated bytes to a separate path that has never had a signed PUT URL.
 async fn finalize_stored_upload(
     store: &dyn ObjectStore,
@@ -367,23 +370,46 @@ async fn finalize_stored_upload(
         Err(StoreError::NotFound { .. }) => {}
         Err(error) => return Err(error.into()),
     }
-    let image = match store.get(&image_path(sub, upload_id)).await {
-        Ok(image) => image,
-        Err(StoreError::NotFound { .. }) => return Ok(None),
-        Err(error) => return Err(error.into()),
+    let extension = normalize_image_extension(&metadata.extension)?;
+    let bytes = if extension == "webp" {
+        load_webp(
+            store,
+            &image_path(sub, upload_id),
+            MediaImageMode::Normalize,
+        )
+        .await?
+    } else {
+        match load_webp(
+            store,
+            &image_path(sub, upload_id),
+            MediaImageMode::ValidateWebp,
+        )
+        .await?
+        {
+            Some(bytes) => Some(bytes),
+            None => {
+                load_webp(
+                    store,
+                    &image_path(sub, &format!("{stem}.{extension}")),
+                    MediaImageMode::Normalize,
+                )
+                .await?
+            }
+        }
     };
-    if image.meta.size == 0 || image.meta.size > MAX_IMAGE_BYTES {
-        return Err(ApiError::bad_request(
-            "Image must contain data and be smaller than 20 MB",
-        ));
-    }
-    let bytes = image.bytes().await?;
-    let validated = bytes.clone();
-    flow_like_types::tokio::task::spawn_blocking(move || validate_image(&validated))
-        .await
-        .map_err(|error| ApiError::internal(error.to_string()))??;
+    let Some(bytes) = bytes else {
+        // A concurrent completion may have published and cleaned up the staged image.
+        return match store.head(&published_path).await {
+            Ok(_) => Ok(Some(published_id)),
+            Err(StoreError::NotFound { .. }) => Ok(None),
+            Err(error) => Err(error.into()),
+        };
+    };
     let options = PutOptions {
         mode: PutMode::Create,
+        attributes: [(Attribute::ContentType, "image/webp".to_owned())]
+            .into_iter()
+            .collect(),
         ..Default::default()
     };
     match store.put_opts(&published_path, bytes.into(), options).await {
@@ -392,32 +418,24 @@ async fn finalize_stored_upload(
     }
 }
 
-fn validate_image(bytes: &[u8]) -> Result<(), ApiError> {
-    let mut reader = image::ImageReader::with_format(Cursor::new(bytes), image::ImageFormat::WebP);
-    let mut limits = image::Limits::default();
-    limits.max_image_width = Some(16384);
-    limits.max_image_height = Some(16384);
-    limits.max_alloc = Some(128 * 1024 * 1024);
-    reader.limits(limits);
-    reader
-        .decode()
-        .map_err(|_| ApiError::bad_request("The uploaded image could not be decoded"))?;
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use flow_like_storage::object_store::memory::InMemory;
+    use std::io::Cursor;
 
     async fn pending(store: &InMemory) {
+        pending_image(store, "webp", None).await;
+    }
+
+    async fn pending_image(store: &InMemory, extension: &str, previous: Option<&str>) {
         store
             .put(
                 &metadata_path("owner", "upload"),
                 serde_json::to_vec(&PendingUpload {
                     scope: "profile:workspace:icon".into(),
-                    previous_image: None,
-                    extension: "webp".into(),
+                    previous_image: previous.map(str::to_owned),
+                    extension: extension.into(),
                     source_revision: None,
                     expires_at: chrono::Utc::now().timestamp() + 3600,
                 })
@@ -426,6 +444,305 @@ mod tests {
             )
             .await
             .unwrap();
+    }
+
+    fn encoded_image(format: image::ImageFormat, color: [u8; 3]) -> Vec<u8> {
+        let pixels = image::RgbImage::from_pixel(8, 4, image::Rgb(color));
+        let mut encoded = Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgb8(pixels)
+            .write_to(&mut encoded, format)
+            .unwrap();
+        encoded.into_inner()
+    }
+
+    #[flow_like_types::tokio::test]
+    async fn original_png_and_jpeg_complete_without_a_cloud_worker() {
+        use flow_like_storage::object_store::Attribute;
+
+        for (extension, format) in [
+            ("png", image::ImageFormat::Png),
+            ("jpeg", image::ImageFormat::Jpeg),
+        ] {
+            let store = InMemory::new();
+            pending_image(&store, extension, Some("previous.webp")).await;
+            let previous = encoded_image(image::ImageFormat::WebP, [180, 0, 0]);
+            store
+                .put(
+                    &image_path("owner", "previous.webp"),
+                    previous.clone().into(),
+                )
+                .await
+                .unwrap();
+            store
+                .put(
+                    &image_path("owner", &format!("upload.{extension}")),
+                    encoded_image(format, [20, 90, 150]).into(),
+                )
+                .await
+                .unwrap();
+
+            assert_eq!(
+                finalize_stored_upload(
+                    &store,
+                    "owner",
+                    "upload.webp",
+                    "profile:workspace:icon",
+                    Some("previous.webp"),
+                )
+                .await
+                .unwrap(),
+                Some("upload-published.webp".into()),
+            );
+            let published = store
+                .get(&image_path("owner", "upload-published.webp"))
+                .await
+                .unwrap();
+            assert_eq!(
+                published
+                    .attributes
+                    .get(&Attribute::ContentType)
+                    .map(|value| value.as_ref()),
+                Some("image/webp"),
+            );
+            let bytes = published.bytes().await.unwrap();
+            assert_eq!(
+                image::guess_format(&bytes).unwrap(),
+                image::ImageFormat::WebP
+            );
+            let image = image::load_from_memory(&bytes).unwrap().to_rgb8();
+            assert!(image.width() > 0 && image.height() > 0);
+            for (actual, expected) in image.get_pixel(0, 0).0.into_iter().zip([20_u8, 90, 150]) {
+                assert!(actual.abs_diff(expected) <= 10);
+            }
+            assert_eq!(
+                store
+                    .get(&image_path("owner", "previous.webp"))
+                    .await
+                    .unwrap()
+                    .bytes()
+                    .await
+                    .unwrap()
+                    .as_ref(),
+                previous.as_slice(),
+                "completion must leave the previous image until its database commit",
+            );
+        }
+    }
+
+    #[flow_like_types::tokio::test]
+    async fn invalid_and_oversized_sources_leave_previous_image_and_no_publication() {
+        let mut wide_png = Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(16385, 1)
+            .write_to(&mut wide_png, image::ImageFormat::Png)
+            .unwrap();
+        for bytes in [
+            b"not an image".to_vec(),
+            vec![0_u8; 21 * 1024 * 1024],
+            wide_png.into_inner(),
+        ] {
+            let store = InMemory::new();
+            pending_image(&store, "png", Some("previous.webp")).await;
+            store
+                .put(
+                    &image_path("owner", "previous.webp"),
+                    "previous image".into(),
+                )
+                .await
+                .unwrap();
+            store
+                .put(&image_path("owner", "upload.png"), bytes.into())
+                .await
+                .unwrap();
+            assert!(
+                finalize_stored_upload(
+                    &store,
+                    "owner",
+                    "upload.webp",
+                    "profile:workspace:icon",
+                    Some("previous.webp"),
+                )
+                .await
+                .is_err()
+            );
+            assert!(matches!(
+                store
+                    .head(&image_path("owner", "upload-published.webp"))
+                    .await,
+                Err(StoreError::NotFound { .. })
+            ));
+            assert_eq!(
+                store
+                    .get(&image_path("owner", "previous.webp"))
+                    .await
+                    .unwrap()
+                    .bytes()
+                    .await
+                    .unwrap()
+                    .as_ref(),
+                b"previous image"
+            );
+        }
+    }
+
+    #[flow_like_types::tokio::test]
+    async fn convertible_source_still_requires_owner_scope_safe_id_and_unchanged_image() {
+        let store = InMemory::new();
+        pending_image(&store, "png", Some("previous.webp")).await;
+        let source = image_path("owner", "upload.png");
+        store
+            .put(
+                &source,
+                encoded_image(image::ImageFormat::Png, [10, 70, 120]).into(),
+            )
+            .await
+            .unwrap();
+        for (owner, upload, scope, current) in [
+            (
+                "other",
+                "upload.webp",
+                "profile:workspace:icon",
+                Some("previous.webp"),
+            ),
+            (
+                "owner",
+                "upload.webp",
+                "profile:other:icon",
+                Some("previous.webp"),
+            ),
+            (
+                "owner",
+                "../upload.webp",
+                "profile:workspace:icon",
+                Some("previous.webp"),
+            ),
+            (
+                "owner",
+                "upload.webp",
+                "profile:workspace:icon",
+                Some("newer.webp"),
+            ),
+        ] {
+            assert!(
+                finalize_stored_upload(&store, owner, upload, scope, current)
+                    .await
+                    .is_err()
+            );
+            assert!(matches!(
+                store
+                    .head(&image_path("owner", "upload-published.webp"))
+                    .await,
+                Err(StoreError::NotFound { .. })
+            ));
+            assert!(store.head(&source).await.is_ok());
+        }
+    }
+
+    #[flow_like_types::tokio::test]
+    async fn concurrent_source_completions_publish_one_immutable_image() {
+        let store = InMemory::new();
+        pending_image(&store, "png", None).await;
+        store
+            .put(
+                &image_path("owner", "upload.png"),
+                encoded_image(image::ImageFormat::Png, [10, 70, 120]).into(),
+            )
+            .await
+            .unwrap();
+        let (first, second) = flow_like_types::tokio::join!(
+            finalize_stored_upload(
+                &store,
+                "owner",
+                "upload.webp",
+                "profile:workspace:icon",
+                None
+            ),
+            finalize_stored_upload(
+                &store,
+                "owner",
+                "upload.webp",
+                "profile:workspace:icon",
+                None
+            ),
+        );
+        assert_eq!(first.unwrap(), Some("upload-published.webp".into()));
+        assert_eq!(second.unwrap(), Some("upload-published.webp".into()));
+        let published_path = image_path("owner", "upload-published.webp");
+        let original = store
+            .get(&published_path)
+            .await
+            .unwrap()
+            .bytes()
+            .await
+            .unwrap();
+        for filename in ["upload.png", "upload.webp"] {
+            store
+                .put(&image_path("owner", filename), "late replacement".into())
+                .await
+                .unwrap();
+        }
+        assert_eq!(
+            finalize_stored_upload(
+                &store,
+                "owner",
+                "upload.webp",
+                "profile:workspace:icon",
+                None
+            )
+            .await
+            .unwrap(),
+            Some("upload-published.webp".into())
+        );
+        assert_eq!(
+            store
+                .get(&published_path)
+                .await
+                .unwrap()
+                .bytes()
+                .await
+                .unwrap(),
+            original
+        );
+    }
+
+    #[flow_like_types::tokio::test]
+    async fn cloud_produced_webp_is_preferred_over_original_source() {
+        let store = InMemory::new();
+        pending_image(&store, "png", None).await;
+        store
+            .put(
+                &image_path("owner", "upload.png"),
+                "invalid original".into(),
+            )
+            .await
+            .unwrap();
+        let webp = encoded_image(image::ImageFormat::WebP, [30, 80, 110]);
+        store
+            .put(&image_path("owner", "upload.webp"), webp.clone().into())
+            .await
+            .unwrap();
+        assert_eq!(
+            finalize_stored_upload(
+                &store,
+                "owner",
+                "upload.webp",
+                "profile:workspace:icon",
+                None
+            )
+            .await
+            .unwrap(),
+            Some("upload-published.webp".into())
+        );
+        assert_eq!(
+            store
+                .get(&image_path("owner", "upload-published.webp"))
+                .await
+                .unwrap()
+                .bytes()
+                .await
+                .unwrap()
+                .as_ref(),
+            webp.as_slice()
+        );
     }
 
     #[test]
@@ -507,7 +824,7 @@ mod tests {
     }
 
     #[flow_like_types::tokio::test]
-    async fn waits_for_conversion_and_rejects_wrong_owner_scope_and_invalid_bytes() {
+    async fn waits_for_upload_and_rejects_wrong_owner_scope_and_invalid_bytes() {
         let store = InMemory::new();
         pending(&store).await;
         assert!(
@@ -587,6 +904,17 @@ mod tests {
             .unwrap(),
             expected
         );
+        let canonical_bytes = store
+            .get(&image_path("owner", "upload-published.webp"))
+            .await
+            .unwrap()
+            .bytes()
+            .await
+            .unwrap();
+        assert_eq!(
+            image::guess_format(&canonical_bytes).unwrap(),
+            image::ImageFormat::WebP
+        );
         store
             .put(&image_path("owner", "upload.webp"), "replacement".into())
             .await
@@ -612,7 +940,7 @@ mod tests {
                 .await
                 .unwrap()
                 .as_ref(),
-            bytes.as_slice()
+            canonical_bytes.as_ref()
         );
         assert!(
             finalize_stored_upload(

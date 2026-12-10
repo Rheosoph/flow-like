@@ -89,6 +89,24 @@ React uses the optional `@flow-like/widget-sdk/react` hooks, including
 `useWidgetProps(bridge)` and `useWidgetTheme(bridge)`. Other frameworks can
 subscribe to the bridge's stores with their nanostores bindings.
 
+### While the page is in the background
+
+Flow-Like keeps an app's page mounted for up to 30 minutes after the user
+opens another part of the product, so coming back shows it at once. Your widget
+keeps running in that time, and its `document.visibilityState` stays
+`visible`. Its events start the page's actions only shortly after something
+the user or the host set off:
+
+- within 5 seconds after the user left, so a debounced save still lands;
+- within 5 seconds after its `init` following a reload, or after the result of
+  an upload;
+- within 5 seconds after a run answered with a query or new inputs, at most
+  five times while the page is away.
+
+The host drops every other event and does not replay it when the user returns.
+A widget that polls or reports usage on a timer goes quiet until then, and a
+dropped request gets no reply.
+
 ## Connect a Flow
 
 | Flow node | Contract use |

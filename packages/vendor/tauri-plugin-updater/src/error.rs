@@ -73,6 +73,22 @@ pub enum Error {
     /// install path either. The previous app was kept at the given path instead.
     #[error("failed to install the update and to restore the previous app, which was left at {0}")]
     PreviousAppNotRestored(std::path::PathBuf),
+    /// The volume the update is extracted to ran out of space. The desktop app parses this
+    /// message to show the sizes in the user's language, so keep its wording.
+    #[error(
+        "not enough free disk space to install the update: {needed} bytes needed, {available} bytes available"
+    )]
+    InsufficientDiskSpace {
+        /// Bytes the extracted update takes up.
+        needed: u64,
+        /// Bytes free on that volume once the partial extraction was removed.
+        available: u64,
+    },
+    /// The app runs from a read-only volume, such as its disk image or the read-only copy macOS
+    /// starts a downloaded app from (App Translocation), so it cannot be replaced in place. The
+    /// desktop app matches this message to tell the user to move the app, so keep its wording.
+    #[error("the app runs from a read-only location and cannot update itself there: {0}")]
+    ReadOnlyInstallLocation(std::path::PathBuf),
     /// The downloaded archive does not contain a binary for the current target.
     #[error("binary for the current target not found in the archive")]
     BinaryNotFoundInArchive,

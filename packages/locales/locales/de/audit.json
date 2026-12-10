@@ -85,7 +85,7 @@
 		"database_rows_offline_replay": "hat offline gespeicherte Zeilen in eine Tabelle übertragen",
 		"database_rows_update": "aktualisierte Zeilen in einer Tabelle",
 		"database_table_create": "erstellte eine Tabelle",
-		"database_table_drop": "verwarf eine Tabelle",
+		"database_table_drop": "löschte eine Tabelle",
 		"device_delegation_billing_approve": "hat die Abrechnungsdelegation eines Geräts genehmigt",
 		"device_delegation_billing_revoke": "hat die Abrechnungsdelegation eines Geräts widerrufen",
 		"device_delegation_grant_create": "hat einem Gerät eine Delegation erteilt",

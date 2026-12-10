@@ -40,7 +40,16 @@ export interface SqlParameterBinding {
 	/** `alias.table` for cross-app SQL, the bare table name on a workbench surface. */
 	table: string;
 	column: string;
-	operator: "eq" | "neq" | "lt" | "lte" | "gt" | "gte" | "like" | "ilike" | "in";
+	operator:
+		| "eq"
+		| "neq"
+		| "lt"
+		| "lte"
+		| "gt"
+		| "gte"
+		| "like"
+		| "ilike"
+		| "in";
 }
 
 export interface SqlParameterInfo {
@@ -112,6 +121,35 @@ export interface StudioForecastMapping {
 	past_covariates?: string[];
 	known_covariates?: string[];
 	frequency_ms?: number;
+	resample?: ForecastResample;
+}
+
+export type ForecastIntervalUnit =
+	| "millisecond"
+	| "second"
+	| "minute"
+	| "hour"
+	| "day"
+	| "week"
+	| "month"
+	| "quarter"
+	| "year";
+
+export type ForecastAggregation =
+	| "sum"
+	| "mean"
+	| "min"
+	| "max"
+	| "first"
+	| "last"
+	| "count";
+
+export interface ForecastResample {
+	every: number;
+	unit: ForecastIntervalUnit;
+	aggregation: ForecastAggregation;
+	empty_intervals?: "missing" | "zero";
+	origin_ms?: number;
 }
 
 export interface StudioForecastPayload {
@@ -132,6 +170,57 @@ export interface StudioForecastPayload {
 		maximum_bytes?: number;
 		maximum_tensor_elements?: number;
 	};
+}
+
+export interface StudioForecastInspectPayload {
+	sql: string;
+	params?: Record<string, unknown>;
+	mapping: StudioForecastMapping;
+	horizon?: number;
+	future_sql?: string;
+	future_params?: Record<string, unknown>;
+	budget?: StudioForecastPayload["budget"];
+}
+
+export type StudioForecastFindingCode =
+	| "duplicate_timestamps"
+	| "irregular_spacing"
+	| "missing_intervals"
+	| "single_point_series"
+	| "sparse_intervals"
+	| "calendar_spacing"
+	| "short_history"
+	| "prepare_failed";
+
+/** Fields present replace the mapping's value; null clears it; absent fields stay. */
+export interface StudioForecastMappingPatch {
+	resample?: ForecastResample | null;
+	series_id?: string | null;
+	frequency_ms?: number | null;
+}
+
+export interface StudioForecastFix {
+	label: string;
+	mapping: StudioForecastMappingPatch;
+}
+
+export interface StudioForecastFinding {
+	code: StudioForecastFindingCode;
+	severity: "error" | "warning" | "info";
+	message: string;
+	fixes?: StudioForecastFix[];
+}
+
+export interface StudioForecastInspection {
+	rows: number;
+	series: number;
+	points_min: number;
+	points_max: number;
+	step?: { every: number; unit: ForecastIntervalUnit; label: string } | null;
+	first_ms?: number | null;
+	last_ms?: number | null;
+	findings: StudioForecastFinding[];
+	ready: boolean;
 }
 
 export interface StudioHistoryPoint {
@@ -341,6 +430,11 @@ export interface IQueryState {
 		payload: StudioForecastPayload,
 		userScoped?: boolean,
 	): Promise<StudioForecastResult>;
+	inspectForecast(
+		appId: string,
+		payload: StudioForecastInspectPayload,
+		userScoped?: boolean,
+	): Promise<StudioForecastInspection>;
 	executeSql(
 		appId: string,
 		payload: ExecuteSqlPayload,

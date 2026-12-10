@@ -7,7 +7,7 @@ use crate::{
     profile::Profile,
     utils::{http::HTTPClient, recursion::RecursionGuard},
 };
-use flow_like_types::{Result, authorization::AuthorizationError, sync::Mutex};
+use flow_like_types::{Result, async_trait, authorization::AuthorizationError, sync::Mutex};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use url::Url;
@@ -35,6 +35,17 @@ pub struct SmtpSettings {
     pub port_env: String,
     pub username_env: String,
     pub password_env: String,
+    #[serde(default)]
+    pub tls: SmtpTlsMode,
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, JsonSchema, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum SmtpTlsMode {
+    // Preserve implicit TLS for existing hub configurations.
+    #[default]
+    Tls,
+    Starttls,
 }
 
 #[derive(Clone, Debug, Serialize, JsonSchema, Deserialize)]
@@ -481,9 +492,24 @@ pub struct OpenIdConfig {
     pub scope: Option<String>,
     pub discovery_url: Option<String>,
     pub user_info_url: Option<String>,
+    /// Fetch profile claims from UserInfo by default. Access-token claims mode
+    /// requires a separate API audience and explicit delegated scopes.
+    #[serde(default)]
+    pub user_info_source: OpenIdUserInfoSource,
+    /// Exact delegated scope names required in the access token's scp or scope claim.
+    #[serde(default)]
+    pub required_access_token_scopes: Vec<String>,
     pub jwks_url: String,
     pub proxy: Option<OpenIdProxy>,
     pub cognito: Option<CognitoConfig>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, JsonSchema, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OpenIdUserInfoSource {
+    #[default]
+    UserInfoEndpoint,
+    AccessTokenClaims,
 }
 
 #[derive(Clone, Debug, Serialize, JsonSchema, Deserialize)]
@@ -976,12 +1002,42 @@ fn hub_error_message(body: &str) -> String {
     message[..end].to_owned()
 }
 
+/// The catalog of the hub this process works for, read where it is stored or
+/// through a route that knows this process.
+///
+/// A server that asks its own hub over HTTP leaves through its public address and
+/// back in without a caller's identity, which a hub that keeps its catalog private
+/// refuses; a run behind a gateway reaches only its own callback routes. Bits of
+/// every other hub are still read over HTTP.
+#[async_trait]
+pub trait LocalBitCatalog: Send + Sync {
+    /// This hub as its `GET /api/v1` describes it. A catalog that cannot say is
+    /// not used, so its Bits are read over HTTP as any other hub's.
+    async fn hub(&self) -> Result<Hub>;
+
+    /// `None` when this hub has no Bit `bit_id`.
+    async fn get_bit(&self, bit_id: &str) -> Result<Option<Bit>>;
+
+    async fn search_bits(&self, query: &BitSearchQuery) -> Result<Vec<Bit>>;
+}
+
 impl Hub {
     fn http_client(&self) -> Arc<HTTPClient> {
         self.http_client.clone().unwrap()
     }
 
+    async fn local_catalog(&self) -> Option<Arc<dyn LocalBitCatalog>> {
+        self.http_client.as_ref()?.local_catalog(&self.domain).await
+    }
+
     pub async fn new(url: &str, http_client: Arc<HTTPClient>) -> Result<Hub> {
+        if let Some(catalog) = http_client.local_catalog(url).await {
+            let mut info = catalog.hub().await?;
+            info.recursion_guard = Some(RecursionGuard::new(vec![url]));
+            info.http_client = Some(http_client);
+            return Ok(info);
+        }
+
         let mut url = String::from(url);
         if !url.starts_with("https://") {
             url = format!("https://{}", url);
@@ -1125,10 +1181,18 @@ impl Hub {
     }
 
     pub async fn get_bit(&self, bit_id: &str) -> Result<Bit> {
-        let bit_url = self.construct_url(&format!("api/v1/bit/{}", bit_id))?;
-        let request = self.http_client().client().get(bit_url).build()?;
-        let bit = self.http_client().hashed_request::<Bit>(request).await;
-        if let Ok(bit) = bit {
+        let found = match self.local_catalog().await {
+            Some(catalog) => catalog.get_bit(bit_id).await.unwrap_or_else(|error| {
+                tracing::warn!(bit_id, error = %error, "Reading a Bit of this hub failed");
+                None
+            }),
+            None => {
+                let bit_url = self.construct_url(&format!("api/v1/bit/{}", bit_id))?;
+                let request = self.http_client().client().get(bit_url).build()?;
+                self.http_client().hashed_request::<Bit>(request).await.ok()
+            }
+        };
+        if let Some(bit) = found {
             return Ok(bit);
         }
 
@@ -1152,18 +1216,21 @@ impl Hub {
     }
 
     pub async fn search_bit(&self, query: &BitSearchQuery) -> Result<Vec<Bit>> {
-        let type_bits_url = self.construct_url("api/v1/bit")?;
-
-        let request = self
-            .http_client()
-            .client()
-            .post(type_bits_url)
-            .json(query)
-            .build()?;
-        let mut bits = self
-            .http_client()
-            .revalidated_request::<Vec<Bit>>(request)
-            .await?;
+        let mut bits = match self.local_catalog().await {
+            Some(catalog) => catalog.search_bits(query).await?,
+            None => {
+                let type_bits_url = self.construct_url("api/v1/bit")?;
+                let request = self
+                    .http_client()
+                    .client()
+                    .post(type_bits_url)
+                    .json(query)
+                    .build()?;
+                self.http_client()
+                    .revalidated_request::<Vec<Bit>>(request)
+                    .await?
+            }
+        };
         let dependency_hubs = self.get_dependency_hubs().await?;
 
         for hub in dependency_hubs {

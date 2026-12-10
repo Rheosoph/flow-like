@@ -308,6 +308,7 @@ pub(crate) fn is_hosted_decision_model(bit: &flow_like::bit::Bit) -> bool {
                     | "premium"
                     | "internal"
                     | "hosted:openrouter"
+                    | "hosted:azure"
                     | "hosted:typesafe"
                     | "hosted:cloudflare"
                     | "hosted:systemone_compatible"

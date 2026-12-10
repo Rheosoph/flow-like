@@ -172,9 +172,9 @@ function setPath(
 }
 
 const PROTECTED_PATTERN =
-	/\{\{\s*[^}]+?\s*\}\}|\$t\([^)]+\)|<\/?\d+\s*\/?>|<\/?[A-Za-z][^>]*>|https?:\/\/[^\s<>]+|\b[^\s@]+@[^\s@]+\.[^\s@]+|```[\s\S]*?```|`[^`]+`|\b(?:Flow-Like|FlowLike|FlowPilot|Flows?|Boards?|Nodes?|Apps?|WASM|WebAssembly|WebSockets?|APIs?|URLs?|JSON|OAuth|MCP|LLMs?|VLMs?|GGUF|MLX|HTTP|HTTPS|REST|SQL|CSV|Markdown|GitHub|Codex|ngrok|Cloudflare|Telegram|Discord|SDK|CLI|SSE|PAT|IDs?|Hubs?)\b/g;
+	/\{\{\s*[^}]+?\s*\}\}|\$t\([^)]+\)|<\/?\d+\s*\/?>|<\/?[A-Za-z][^>]*>|https?:\/\/[^\s<>]+|\b[^\s@]+@[^\s@]+\.[^\s@]+|```[\s\S]*?```|`[^`]+`|\b(?:Flow[- ]?Like|FlowPilot|Data Studio|Flows?|Boards?|Nodes?|Apps?|WASM|WebAssembly|WebSockets?|APIs?|URLs?|JSON|OAuth|MCP|LLMs?|VLMs?|GGUF|MLX|HTTP|HTTPS|REST|SQL|CSV|Markdown|GitHub|Codex|ngrok|Cloudflare|Telegram|Discord|SDK|CLI|SSE|PAT|IDs?|Hubs?)\b/g;
 
-function protect(value: string): ProtectedValue {
+export function protect(value: string): ProtectedValue {
 	const tokens: string[] = [];
 	const text = value.replace(PROTECTED_PATTERN, (token) => {
 		const index = tokens.push(token) - 1;
@@ -183,7 +183,7 @@ function protect(value: string): ProtectedValue {
 	return { text, tokens };
 }
 
-function restore(value: string, tokens: string[]): string {
+export function restore(value: string, tokens: string[]): string {
 	let output = value;
 	for (let index = 0; index < tokens.length; index++) {
 		const marker = `ZZFLTOKEN${index.toString().padStart(4, "0")}ZZ`;

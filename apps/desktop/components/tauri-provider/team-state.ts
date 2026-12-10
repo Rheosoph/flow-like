@@ -2,9 +2,9 @@ import {
 	type IAppVisibility,
 	type IMediaItem,
 	type ITeamState,
-	isAzureBlobStorageUrl,
 	toWireVisibility,
 } from "@flow-like/flow-like-ui";
+import { uploadArtwork } from "@flow-like/flow-like-ui/lib/artwork-upload";
 import { asArray, isRecord } from "@flow-like/flow-like-ui/lib/response-shape";
 import type {
 	IAccessibleApp,
@@ -869,6 +869,8 @@ export class TeamState implements ITeamState {
 			throw new Error("Suites require an online app");
 		}
 
+		const profile = this.backend.profile;
+		const auth = this.backend.auth;
 		const params = new URLSearchParams();
 		params.set("group_id", groupId);
 		params.set("item", item);
@@ -878,33 +880,21 @@ export class TeamState implements ITeamState {
 		);
 		params.set("language", language ?? "en");
 
-		const upload = await fetcher<{ signed_url: string }>(
+		params.set("completion", "true");
+		const prepared = await fetcher<unknown>(
 			this.backend.profile,
 			`apps/${appId}/meta/media?${params}`,
 			{ method: "PUT" },
 			this.backend.auth,
 		);
-		const signed_url = isRecord(upload) ? upload.signed_url : undefined;
-		if (typeof signed_url !== "string" || !signed_url) {
-			throw new Error(
-				`Media upload for suite ${groupId} returned no signed URL`,
-			);
-		}
-
-		const headers: HeadersInit = { "Content-Type": file.type };
-		// Azure Blob Storage rejects a PUT without this header.
-		if (isAzureBlobStorageUrl(signed_url)) {
-			headers["x-ms-blob-type"] = "BlockBlob";
-		}
-
-		const response = await fetch(signed_url, {
-			method: "PUT",
-			body: file,
-			headers,
-		});
-		if (!response.ok) {
-			throw new Error(`Failed to upload media: ${response.statusText}`);
-		}
+		await uploadArtwork(prepared, file, (uploadId) =>
+			fetcher(
+				profile,
+				`apps/${appId}/meta/media/${uploadId}/complete?${params}`,
+				{ method: "POST" },
+				auth,
+			),
+		);
 	}
 
 	async changeGroupVisibility(

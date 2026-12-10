@@ -551,7 +551,9 @@ export function AdminTelemetryAlertsPage() {
 							{t("andItsAlertHistory", "” and its alert history?")}
 						</AlertDialogTitle>
 						<AlertDialogDescription>
-							{`The rule stops being evaluated and every alert it ever produced is permanently deleted from the inbox, including acknowledgements. This incident history is not stored anywhere else and cannot be restored.`}
+							{
+								"The rule stops being evaluated and every alert it ever produced is permanently deleted from the inbox, including acknowledgements. This incident history is not stored anywhere else and cannot be restored."
+							}
 						</AlertDialogDescription>
 					</AlertDialogHeader>
 					<AlertDialogFooter>

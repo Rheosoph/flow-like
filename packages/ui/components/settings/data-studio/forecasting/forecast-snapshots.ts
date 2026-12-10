@@ -67,6 +67,7 @@ export function forecastRequestFingerprint(
 				past_covariates: request.mapping.past_covariates ?? [],
 				known_covariates: request.mapping.known_covariates ?? [],
 				frequency_ms: request.mapping.frequency_ms ?? null,
+				resample: request.mapping.resample ?? null,
 			},
 			horizon: request.horizon,
 			quantile_levels: request.quantile_levels ?? [],

@@ -1,6 +1,6 @@
 import type { ISettingsProfile } from "@flow-like/flow-like-ui/types";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import type { WebBackendRef } from "./api-utils";
+import { type WebBackendRef, getApiAccountId } from "./api-utils";
 import { WebUserState } from "./user-state";
 
 function backend(subject = "user-a"): WebBackendRef {
@@ -82,15 +82,33 @@ describe("account reads in one synchronous fan-out", () => {
 		reference.auth = backend("user-b").auth;
 		const second = state.getInfo();
 		const other = new WebUserState(reference).getInfo();
+		const settled = Promise.allSettled([first, second, other]);
 		responses.forEach((entry, index) =>
-			entry.resolve(Response.json({ id: index })),
+			entry.resolve(Response.json({ id: `api-${index}` })),
 		);
-		expect(await Promise.all([first, second, other])).toEqual([
-			{ id: 0 },
-			{ id: 1 },
-			{ id: 2 },
-		]);
+		const result = await settled;
+		expect(result[0].status).toBe("rejected");
+		expect(result[1]).toEqual({ status: "fulfilled", value: { id: "api-1" } });
+		expect(result[2]).toEqual({ status: "fulfilled", value: { id: "api-2" } });
+		expect(getApiAccountId(reference)).toBe("api-2");
 		expect(request).toHaveBeenCalledTimes(3);
+	});
+
+	test("API identity can differ from the OIDC subject and clears on logout or account change", async () => {
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async () => Response.json({ id: "api-pairwise-subject" })),
+		);
+		const reference = backend("spa-pairwise-subject");
+		await new WebUserState(reference).getInfo();
+		expect(reference.auth?.user?.profile.sub).toBe("spa-pairwise-subject");
+		expect(getApiAccountId(reference)).toBe("api-pairwise-subject");
+		reference.auth = backend("someone-else").auth;
+		expect(getApiAccountId(reference)).toBeUndefined();
+		reference.auth = backend("spa-pairwise-subject").auth;
+		if (!reference.auth) throw new Error("Missing test authentication");
+		reference.auth.isAuthenticated = false;
+		expect(getApiAccountId(reference)).toBeUndefined();
 	});
 
 	test("a failed shared read is retried by the next caller", async () => {

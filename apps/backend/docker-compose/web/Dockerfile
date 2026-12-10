@@ -5,7 +5,7 @@ FROM node:24.22.2-bookworm-slim@sha256:01d566e8d94d8c619591d78652babfccd3c6992a3
 # ============================================================
 # Stage 1: Browser WebAssembly bundles
 # ============================================================
-# Build the generated device cryptography assets with the same pinned toolchain
+# Build the generated browser assets with the same pinned toolchain
 # used by the published web build.
 FROM rust:1.97.1-bookworm AS device-crypto
 COPY rust-toolchain.toml /rust-toolchain.toml
@@ -23,9 +23,16 @@ ARG CARGO_BUILD_JOBS=2
 ENV CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS}
 RUN --mount=type=cache,target=/cargo-home,id=cargo-home-rust-beta-2026-09-27,sharing=shared \
     --mount=type=cache,target=/app/target,id=cargo-target-device-crypto-web-rust-beta-2026-09-27,sharing=locked \
+    sh .github/scripts/refresh-cargo-source-mtimes.sh && \
     CARGO_HOME=/cargo-home node packages/device-crypto/build-web.mjs && \
     test -s apps/web/public/device-crypto/flow_like_device_crypto_bg.wasm && \
     test -s apps/web/public/device-crypto/flow_like_device_crypto.js
+RUN --mount=type=cache,target=/cargo-home,id=cargo-home-rust-beta-2026-09-27,sharing=shared \
+    --mount=type=cache,target=/app/target,id=cargo-target-device-crypto-web-rust-beta-2026-09-27,sharing=locked \
+    sh .github/scripts/refresh-cargo-source-mtimes.sh && \
+    rm -rf apps/web/public/board-canvas apps/desktop/public/board-canvas && \
+    CARGO_HOME=/cargo-home node packages/board-canvas/build-web.mjs && \
+    node packages/board-canvas/verify-web.mjs apps/web/public/board-canvas
 
 # ============================================================
 # Stage 2: Builder
@@ -45,7 +52,7 @@ WORKDIR /app
 # Use the reviewed root context so the frozen workspace graph includes locales,
 # widget SDK, root build scripts, and patched dependencies.
 COPY . .
-RUN rm -rf apps/web/public/device-crypto apps/web/public/editors
+RUN rm -rf apps/web/public/device-crypto apps/web/public/board-canvas apps/web/public/editors
 RUN bun install --frozen-lockfile
 
 # Deployment URLs are public runtime settings, never image build arguments.
@@ -57,16 +64,25 @@ WORKDIR /app/apps/web
 RUN bun ../../scripts/sync-node-icons.ts && \
     /opt/node/bin/node ../../packages/ui/editors/build-shells.mjs
 COPY --from=device-crypto /app/apps/web/public/device-crypto /app/apps/web/public/device-crypto
+COPY --from=device-crypto /app/apps/web/public/board-canvas /app/apps/web/public/board-canvas
 ARG TARGETARCH
 # TypeScript needs more than 4 GiB for the shared UI workspace. Keep the
 # limit configurable and reserve additional builder memory for native tooling.
 ARG NODE_MAX_OLD_SPACE_SIZE=8192
 ENV NODE_OPTIONS="--max-old-space-size=${NODE_MAX_OLD_SPACE_SIZE}"
+# Limit native bundler pools and static-page workers on builders with little RAM.
+ARG FLOW_LIKE_BUILD_PARALLELISM=2
+ARG FLOW_LIKE_WEB_BUNDLER=turbopack
 # Local/persistent builders retain compilation work across retries. The exported
 # /app/apps/web/out directory is outside the mount and remains in the image layer.
-RUN --mount=type=cache,id=flow-like-next-node24-next16-${TARGETARCH},target=/app/apps/web/.next,sharing=locked \
-    /opt/node/bin/node /app/node_modules/next/dist/bin/next build --turbopack && \
+RUN --mount=type=cache,id=flow-like-next-node24-next16-${TARGETARCH}-${FLOW_LIKE_WEB_BUNDLER},target=/app/apps/web/.next,sharing=locked \
+    FLOW_LIKE_BUILD_PARALLELISM=${FLOW_LIKE_BUILD_PARALLELISM} \
+    FLOW_LIKE_WEB_BUNDLER=${FLOW_LIKE_WEB_BUNDLER} \
+    TURBO_TASKS_AVAILABLE_PARALLELISM=${FLOW_LIKE_BUILD_PARALLELISM} \
+    RAYON_NUM_THREADS=${FLOW_LIKE_BUILD_PARALLELISM} \
+    /opt/node/bin/node /app/node_modules/next/dist/bin/next build "--${FLOW_LIKE_WEB_BUNDLER}" && \
     test -s out/device-crypto/flow_like_device_crypto_bg.wasm && \
+    /opt/node/bin/node ../../packages/board-canvas/verify-web.mjs out/board-canvas && \
     for editor in $(/opt/node/bin/node -p 'Object.keys(require("../../packages/ui/editors/editors.lock.json").editors).join(" ")'); do \
       test -s "out/editors/$editor/index.html" || exit 1; \
     done

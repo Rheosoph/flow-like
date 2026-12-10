@@ -3,7 +3,7 @@ use crate::inspection::auto_training_tables::TemporalUnit;
 #[cfg(any(feature = "inference", feature = "forecasting", test))]
 use crate::inspection::forecasting::tables::preparation::future_timestamp;
 use crate::inspection::forecasting::tables::preparation::{
-    PreparedForecast, prepare, validate_output_budget,
+    PreparedForecast, SeriesStep, prepare, validate_output_budget,
 };
 use flow_like_ml_forecast::ForecastRequest;
 #[cfg(any(feature = "inference", feature = "forecasting", test))]
@@ -12,7 +12,7 @@ use flow_like_types::{Result, anyhow, bail};
 use std::collections::BTreeMap;
 
 pub(super) const MAXIMUM_ROWS: usize = 50_000;
-const MAXIMUM_BYTES: usize = 64 * 1024 * 1024;
+pub(super) const MAXIMUM_BYTES: usize = 64 * 1024 * 1024;
 
 pub(super) fn budget(request: &StudioForecastRequest) -> Result<TableBudget> {
     request.budget.validate()?;
@@ -165,11 +165,15 @@ pub(super) fn validate_capabilities(
     Ok(())
 }
 
-fn historical_timestamp(last: i64, frequency: i64, steps_before: usize) -> Result<i64> {
+pub(super) fn historical_timestamp(
+    last: i64,
+    step: SeriesStep,
+    steps_before: usize,
+) -> Result<i64> {
     i64::try_from(steps_before)
         .ok()
-        .and_then(|steps| frequency.checked_mul(steps))
-        .and_then(|offset| last.checked_sub(offset))
+        .and_then(i64::checked_neg)
+        .and_then(|steps| step.shift(last, steps).ok())
         .ok_or_else(|| anyhow!("Historical timestamps overflow epoch milliseconds"))
 }
 
@@ -263,7 +267,7 @@ fn forecast_points(
     result.validate(&prepared.request)?;
     let mut output = Vec::new();
     for (index, series) in result.series.iter().enumerate() {
-        let (last, frequency) = prepared.clocks[index];
+        let (last, step_size) = prepared.clocks[index];
         for (target, name) in prepared.targets.iter().enumerate() {
             for step in 0..prepared.request.horizon {
                 let actual = actual.and_then(|full| {
@@ -276,7 +280,7 @@ fn forecast_points(
                 });
                 output.push(StudioForecastPoint {
                     series_id: series.id.clone(),
-                    timestamp_ms: future_timestamp(last, frequency, step + 1)?,
+                    timestamp_ms: future_timestamp(last, step_size, step + 1)?,
                     target: name.clone(),
                     point: series.point[target][step],
                     quantiles: series.quantiles[target][step].clone(),
@@ -365,13 +369,13 @@ pub(super) fn finish(
     };
     let mut history = Vec::new();
     let mut covariates = Vec::new();
-    for (series, &(last, frequency)) in prepared.request.series.iter().zip(&prepared.clocks) {
+    for (series, &(last, step_size)) in prepared.request.series.iter().zip(&prepared.clocks) {
         let length = series.targets[0].len();
         for (target, name) in prepared.targets.iter().enumerate() {
             for step in 0..length {
                 history.push(StudioHistoryPoint {
                     series_id: series.id.clone(),
-                    timestamp_ms: historical_timestamp(last, frequency, length - step - 1)?,
+                    timestamp_ms: historical_timestamp(last, step_size, length - step - 1)?,
                     target: name.clone(),
                     value: series
                         .observed_mask
@@ -402,9 +406,9 @@ pub(super) fn finish(
                         value,
                         future: step >= length,
                         timestamp_ms: if step < length {
-                            historical_timestamp(last, frequency, length - step - 1)?
+                            historical_timestamp(last, step_size, length - step - 1)?
                         } else {
-                            future_timestamp(last, frequency, step - length + 1)?
+                            future_timestamp(last, step_size, step - length + 1)?
                         },
                     });
                 }

@@ -17,6 +17,9 @@ use flow_like_types::{
 };
 use serde::{Deserialize, Serialize};
 
+// Microsoft Graph requires this delegated scope for workbook GETs as well as writes.
+const WORKBOOK_SCOPE: &str = "Files.ReadWrite";
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct ExcelWorksheet {
     pub id: String,
@@ -79,7 +82,7 @@ impl NodeLogic for ListExcelWorksheetsNode {
             .set_schema::<ExcelWorksheet>();
         node.add_output_pin("error_message", "Error Message", "", VariableType::String);
 
-        node.add_required_oauth_scopes(MICROSOFT_PROVIDER_ID, vec!["Files.Read.All"]);
+        node.add_required_oauth_scopes(MICROSOFT_PROVIDER_ID, vec![WORKBOOK_SCOPE]);
         node.set_long_running(true);
         node
     }
@@ -185,7 +188,7 @@ impl NodeLogic for ReadExcelRangeNode {
         node.add_output_pin("row_count", "Row Count", "", VariableType::Integer);
         node.add_output_pin("error_message", "Error Message", "", VariableType::String);
 
-        node.add_required_oauth_scopes(MICROSOFT_PROVIDER_ID, vec!["Files.Read.All"]);
+        node.add_required_oauth_scopes(MICROSOFT_PROVIDER_ID, vec![WORKBOOK_SCOPE]);
         node.set_long_running(true);
         node
     }
@@ -285,7 +288,7 @@ impl NodeLogic for WriteExcelRangeNode {
         node.add_output_pin("error", "Error", "", VariableType::Execution);
         node.add_output_pin("error_message", "Error Message", "", VariableType::String);
 
-        node.add_required_oauth_scopes(MICROSOFT_PROVIDER_ID, vec!["Files.ReadWrite.All"]);
+        node.add_required_oauth_scopes(MICROSOFT_PROVIDER_ID, vec![WORKBOOK_SCOPE]);
         node.set_long_running(true);
         node
     }
@@ -402,7 +405,7 @@ impl NodeLogic for GetExcelUsedRangeNode {
         node.add_output_pin("row_count", "Row Count", "", VariableType::Integer);
         node.add_output_pin("error_message", "Error Message", "", VariableType::String);
 
-        node.add_required_oauth_scopes(MICROSOFT_PROVIDER_ID, vec!["Files.Read.All"]);
+        node.add_required_oauth_scopes(MICROSOFT_PROVIDER_ID, vec![WORKBOOK_SCOPE]);
         node.set_long_running(true);
         node
     }
@@ -496,7 +499,7 @@ impl NodeLogic for GetExcelTableNode {
         node.add_output_pin("row_count", "Row Count", "", VariableType::Integer);
         node.add_output_pin("error_message", "Error Message", "", VariableType::String);
 
-        node.add_required_oauth_scopes(MICROSOFT_PROVIDER_ID, vec!["Files.Read.All"]);
+        node.add_required_oauth_scopes(MICROSOFT_PROVIDER_ID, vec![WORKBOOK_SCOPE]);
         node.set_long_running(true);
         node
     }
@@ -634,7 +637,7 @@ impl NodeLogic for AddExcelTableRowNode {
         );
         node.add_output_pin("error_message", "Error Message", "", VariableType::String);
 
-        node.add_required_oauth_scopes(MICROSOFT_PROVIDER_ID, vec!["Files.ReadWrite.All"]);
+        node.add_required_oauth_scopes(MICROSOFT_PROVIDER_ID, vec![WORKBOOK_SCOPE]);
         node.set_long_running(true);
         node
     }
@@ -683,5 +686,28 @@ impl NodeLogic for AddExcelTableRowNode {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_workbook_node_requests_the_minimum_graph_workbook_scope() {
+        let nodes: Vec<_> = crate::get_catalog()
+            .into_iter()
+            .map(|logic| logic.get_node())
+            .filter(|node| node.category == "Data/Microsoft/Excel")
+            .collect();
+        assert_eq!(nodes.len(), 6);
+        for node in nodes {
+            assert_eq!(
+                node.get_required_oauth_scopes(MICROSOFT_PROVIDER_ID),
+                vec!["Files.ReadWrite"],
+                "{} uses the workbook API, including its read endpoints",
+                node.name,
+            );
+        }
     }
 }

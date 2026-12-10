@@ -1,4 +1,5 @@
 use std::{
+    collections::{HashMap, HashSet},
     convert::Infallible,
     io,
     sync::{
@@ -23,6 +24,7 @@ use hyper_util::{
     client::legacy::{Client, connect::HttpConnector},
     rt::{TokioExecutor, TokioIo, TokioTimer},
 };
+use serde::Deserialize;
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     net::TcpStream,
@@ -33,25 +35,113 @@ use tokio_io_timeout::TimeoutStream;
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    BoxError, MAX_BODY, MAX_POLICY,
+    BoxError, CLOCK_SKEW_SECONDS, MAX_BODY, MAX_POLICY,
     policy::{Policy, PolicyData, now},
 };
 
 type Body = UnsyncBoxBody<Bytes, BoxError>;
 type HttpClient = Client<HttpsConnector<HttpConnector>, Body>;
 const IDLE: Duration = Duration::from_secs(30);
+/// Runs of one slot. The manager packs at most 16 runs into a slot.
+const MAX_RUNS: usize = 32;
+/// Connections of a slot with one run. Clients keep idle tunnels pooled until
+/// [`IDLE`] passes, so a shared slot needs room for every run's pool.
+pub const DEFAULT_CONNECTIONS: usize = 64;
+/// Connections one run of a shared slot may hold, so a run with a wide
+/// connection pool cannot take the whole slot's.
+const RUN_CONNECTIONS: usize = 64;
+/// Callback-origin connections one run may hold on top of [`RUN_CONNECTIONS`].
+/// Quota settlement and terminal progress must not queue behind data reads.
+const CONTROL_CONNECTIONS: usize = 4;
+/// The slot supervisor opens every TCP proxy connection with
+/// `FLOW-RUN <64 alphanumeric characters>\n`, naming the run it forwards for.
+pub const PREAMBLE: &[u8] = b"FLOW-RUN ";
+pub const PROXY_TOKEN_LEN: usize = 64;
+
+/// One run's egress authority. Its token is cancelled on release, expiry or
+/// gateway revocation, which closes the run's connections and tunnels.
+struct Run {
+    policy: Arc<Policy>,
+    revoked: CancellationToken,
+    connections: Arc<Semaphore>,
+    control: Arc<Semaphore>,
+}
+
+/// The gateway-wide permit a connection was accepted with.
+pub enum Entry {
+    Data(OwnedSemaphorePermit),
+    Control(OwnedSemaphorePermit),
+}
+
+/// Permits of one proxy connection. A control connection may only reach the
+/// run's callback origin.
+struct Admission {
+    control: bool,
+    _permits: Vec<OwnedSemaphorePermit>,
+}
+
+impl Run {
+    fn new(policy: Policy, revoked: CancellationToken) -> Arc<Self> {
+        Arc::new(Self {
+            policy: Arc::new(policy),
+            revoked,
+            connections: Arc::new(Semaphore::new(RUN_CONNECTIONS)),
+            control: Arc::new(Semaphore::new(CONTROL_CONNECTIONS)),
+        })
+    }
+}
+
+#[derive(Default)]
+struct Runs {
+    app: Option<String>,
+    by_token: HashMap<String, Arc<Run>>,
+    released: HashSet<String>,
+}
+
+/// How a proxy connection is tied to a run.
+#[derive(Clone, Copy)]
+pub enum Binding {
+    /// The single policy assigned over stdin (one private socket per run).
+    Assigned,
+    /// A run named by the connection's preamble (shared TCP listener).
+    Preamble,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RunGrant {
+    policy: PolicyData,
+    proxy_token: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RunRelease {
+    run_id: String,
+}
+
+pub fn valid_proxy_token(token: &str) -> bool {
+    token.len() == PROXY_TOKEN_LEN && token.bytes().all(|b| b.is_ascii_alphanumeric())
+}
 
 pub struct Gateway {
-    policy: OnceLock<Arc<Policy>>,
+    single: OnceLock<Arc<Run>>,
+    runs: Mutex<Runs>,
     assigned: AtomicBool,
     pub revoked: CancellationToken,
     client: Mutex<Option<HttpClient>>,
     pub connections: Arc<Semaphore>,
     tunnels: Arc<Semaphore>,
+    controls: Arc<Semaphore>,
 }
 
 impl Gateway {
     pub fn new() -> Result<Arc<Self>, BoxError> {
+        Self::with_capacity(DEFAULT_CONNECTIONS)
+    }
+
+    /// A gateway that holds at most `connections` connections, tunnels included.
+    pub fn with_capacity(connections: usize) -> Result<Arc<Self>, BoxError> {
         let mut http = HttpConnector::new();
         http.enforce_http(false);
         http.set_connect_timeout(Some(Duration::from_secs(15)));
@@ -72,15 +162,18 @@ impl Gateway {
             .retry_canceled_requests(false)
             .build(https);
         Ok(Arc::new(Self {
-            policy: OnceLock::new(),
+            single: OnceLock::new(),
+            runs: Mutex::new(Runs::default()),
             assigned: AtomicBool::new(false),
             revoked: CancellationToken::new(),
             client: Mutex::new(Some(client)),
-            connections: Arc::new(Semaphore::new(64)),
-            tunnels: Arc::new(Semaphore::new(64)),
+            connections: Arc::new(Semaphore::new(connections)),
+            tunnels: Arc::new(Semaphore::new(connections)),
+            controls: Arc::new(Semaphore::new(MAX_RUNS * CONTROL_CONNECTIONS)),
         }))
     }
 
+    /// Unix mode: the one run this gateway will ever serve.
     pub fn assign(self: &Arc<Self>, policy: Policy) -> Result<(), &'static str> {
         if self
             .assigned
@@ -90,8 +183,8 @@ impl Gateway {
             return Err("Policy already assigned");
         }
         let lifetime = Duration::from_secs_f64((policy.data.deadline - now()).max(0.0));
-        self.policy
-            .set(Arc::new(policy))
+        self.single
+            .set(Run::new(policy, self.revoked.child_token()))
             .map_err(|_| "Policy already assigned")?;
         let revoked = self.revoked.clone();
         let gateway = Arc::downgrade(self);
@@ -103,6 +196,64 @@ impl Gateway {
         Ok(())
     }
 
+    /// TCP mode: one more run of the app this gateway already serves.
+    pub fn add_run(self: &Arc<Self>, token: &str, policy: Policy) -> Result<(), &'static str> {
+        if !valid_proxy_token(token) {
+            return Err("Invalid proxy token");
+        }
+        let lifetime = Duration::from_secs_f64((policy.data.deadline - now()).max(0.0));
+        let run_id = policy.data.run_id.clone();
+        let run = {
+            let mut runs = self.runs.lock().unwrap_or_else(|error| error.into_inner());
+            if self.revoked.is_cancelled() {
+                return Err("Execution capability revoked");
+            }
+            if runs
+                .app
+                .as_ref()
+                .is_some_and(|app| *app != policy.data.app_id)
+            {
+                return Err("Gateway serves another app");
+            }
+            if runs.released.contains(&run_id)
+                || runs.by_token.contains_key(token)
+                || runs
+                    .by_token
+                    .values()
+                    .any(|run| run.policy.data.run_id == run_id)
+            {
+                return Err("Run already configured");
+            }
+            if runs.by_token.len() >= MAX_RUNS {
+                return Err("Gateway run limit reached");
+            }
+            runs.app = Some(policy.data.app_id.clone());
+            let run = Run::new(policy, self.revoked.child_token());
+            runs.by_token.insert(token.to_owned(), run.clone());
+            run
+        };
+        let gateway = Arc::downgrade(self);
+        tokio::spawn(async move {
+            tokio::select! { _ = run.revoked.cancelled() => {}, _ = sleep(lifetime) => {
+                if let Some(gateway) = gateway.upgrade() { gateway.release(&run_id); }
+            } }
+        });
+        Ok(())
+    }
+
+    /// Ends one run's authority; later grants for the same run are refused.
+    pub fn release(&self, run_id: &str) {
+        let mut runs = self.runs.lock().unwrap_or_else(|error| error.into_inner());
+        runs.released.insert(run_id.to_owned());
+        runs.by_token.retain(|_, run| {
+            let keep = run.policy.data.run_id != run_id;
+            if !keep {
+                run.revoked.cancel();
+            }
+            keep
+        });
+    }
+
     pub fn revoke(&self) {
         self.assigned.store(true, Ordering::Release);
         self.revoked.cancel();
@@ -112,33 +263,102 @@ impl Gateway {
             .take();
     }
 
-    fn active_policy(&self) -> Result<Arc<Policy>, &'static str> {
-        if self.revoked.is_cancelled() {
+    fn run_for(&self, token: &[u8]) -> Option<Arc<Run>> {
+        let token = std::str::from_utf8(token).ok()?;
+        valid_proxy_token(token).then_some(())?;
+        self.runs
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .by_token
+            .get(token)
+            .cloned()
+    }
+
+    fn active_run(&self, bound: Option<&Arc<Run>>) -> Result<Arc<Run>, &'static str> {
+        let run = match bound {
+            Some(run) => run.clone(),
+            None => self.single.get().ok_or("No execution assigned")?.clone(),
+        };
+        if run.revoked.is_cancelled() {
             return Err("Execution capability revoked");
         }
-        let policy = self.policy.get().ok_or("No execution assigned")?;
-        if now() >= policy.data.deadline {
+        if now() >= run.policy.data.deadline {
             return Err("Execution capability expired");
         }
-        Ok(policy.clone())
+        Ok(run)
+    }
+
+    #[cfg(test)]
+    fn active_policy(&self) -> Result<Arc<Policy>, &'static str> {
+        self.active_run(None).map(|run| run.policy.clone())
+    }
+
+    /// The gateway-wide permit to serve one more connection, taken before it is
+    /// read, so connections that never name a run stay bounded too. `None`
+    /// drops the connection.
+    pub fn enter(&self) -> Option<Entry> {
+        match self.connections.clone().try_acquire_owned() {
+            Ok(permit) => Some(Entry::Data(permit)),
+            Err(_) => self
+                .controls
+                .clone()
+                .try_acquire_owned()
+                .ok()
+                .map(Entry::Control),
+        }
+    }
+
+    /// Data connections hold a gateway permit and a share of the run's data
+    /// connections. When either is exhausted the connection falls back to the
+    /// separately budgeted control lane.
+    fn admit(&self, run: &Run, entry: Entry) -> Option<Admission> {
+        let global = match entry {
+            Entry::Data(data) => {
+                if let Ok(own) = run.connections.clone().try_acquire_owned() {
+                    return Some(Admission {
+                        control: false,
+                        _permits: vec![data, own],
+                    });
+                }
+                drop(data);
+                self.controls.clone().try_acquire_owned().ok()?
+            }
+            Entry::Control(global) => global,
+        };
+        let own = run.control.clone().try_acquire_owned().ok()?;
+        Some(Admission {
+            control: true,
+            _permits: vec![global, own],
+        })
     }
 
     async fn proxy(
         self: Arc<Self>,
+        bound: Option<Arc<Run>>,
+        control: bool,
         mut request: Request<Incoming>,
     ) -> Result<Response<Body>, Infallible> {
         let response = async {
             validate_headers(request.headers(), MAX_BODY)?;
-            let policy = self.active_policy()?;
+            let run = self.active_run(bound.as_ref())?;
+            let policy = run.policy.clone();
+            if control
+                && (request.method() == Method::CONNECT || !policy.targets_callback(request.uri()))
+            {
+                return Ok(empty(StatusCode::SERVICE_UNAVAILABLE, true));
+            }
             if request.method() == Method::CONNECT {
-                let tunnel_permit = self.tunnels.clone().try_acquire_owned().map_err(|_| "Tunnel limit reached")?;
+                // A full gateway answers 503, which clients retry, unlike the 403 of a refusal.
+                let Ok(tunnel_permit) = self.tunnels.clone().try_acquire_owned() else {
+                    return Ok(empty(StatusCode::SERVICE_UNAVAILABLE, true));
+                };
                 let target = request.uri().authority().ok_or("CONNECT authority required")?.as_str();
                 if request.uri().scheme().is_some() || request.uri().path_and_query().is_some() { return Err("Invalid CONNECT target".into()); }
                 let address = policy.connect_destination(target).await?;
                 let upstream = timeout(Duration::from_secs(15), TcpStream::connect(address)).await??;
                 upstream.set_nodelay(true)?;
                 let upgraded = hyper::upgrade::on(&mut request);
-                let revoked = self.revoked.clone();
+                let revoked = run.revoked.clone();
                 tokio::spawn(async move {
                     tokio::select! {
                         _ = revoked.cancelled() => {},
@@ -171,13 +391,47 @@ impl Gateway {
         Ok(response.unwrap_or_else(|_| empty(StatusCode::FORBIDDEN, true)))
     }
 
-    pub async fn serve_proxy<I>(self: Arc<Self>, io: I, permit: OwnedSemaphorePermit)
+    pub async fn serve_proxy<I>(self: Arc<Self>, io: I, entry: Entry, binding: Binding)
     where
         I: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
         let mut io = TimeoutStream::new(io);
         io.set_read_timeout(Some(IDLE));
         io.set_write_timeout(Some(IDLE));
+        let mut io = Box::pin(io);
+        let (bound, admission) = match binding {
+            Binding::Assigned => {
+                let Some(admission) = self.single.get().and_then(|run| self.admit(run, entry))
+                else {
+                    return;
+                };
+                (None, admission)
+            }
+            Binding::Preamble => {
+                let mut preamble = [0_u8; PREAMBLE.len() + PROXY_TOKEN_LEN + 1];
+                let run = match timeout(Duration::from_secs(10), io.read_exact(&mut preamble)).await
+                {
+                    Ok(Ok(_))
+                        if preamble.starts_with(PREAMBLE)
+                            && preamble[preamble.len() - 1] == b'\n' =>
+                    {
+                        self.run_for(&preamble[PREAMBLE.len()..preamble.len() - 1])
+                    }
+                    _ => None,
+                };
+                let Some((run, admission)) = run.and_then(|run| {
+                    let admission = self.admit(&run, entry)?;
+                    Some((run, admission))
+                }) else {
+                    return;
+                };
+                (Some(run), admission)
+            }
+        };
+        let control = admission.control;
+        let stop = bound
+            .as_ref()
+            .map_or_else(|| self.revoked.clone(), |run| run.revoked.clone());
         let connection = http1::Builder::new()
             .timer(TokioTimer::new())
             .header_read_timeout(Duration::from_secs(10))
@@ -186,15 +440,15 @@ impl Gateway {
             .half_close(true)
             .keep_alive(false)
             .serve_connection(
-                TokioIo::new(Box::pin(io)),
+                TokioIo::new(io),
                 service_fn({
                     let gateway = self.clone();
-                    move |request| gateway.clone().proxy(request)
+                    move |request| gateway.clone().proxy(bound.clone(), control, request)
                 }),
             )
             .with_upgrades();
-        tokio::select! { _ = self.revoked.cancelled() => {}, _ = connection => {} }
-        drop(permit);
+        tokio::select! { _ = stop.cancelled() => {}, _ = connection => {} }
+        drop(admission);
     }
 
     pub async fn serve_control<I>(self: Arc<Self>, io: I, token: Arc<String>, max_duration: u64)
@@ -253,48 +507,65 @@ impl Gateway {
             if request.uri().query().is_some() {
                 return StatusCode::NOT_FOUND;
             }
-            if request.uri().path() == "/revoke" {
-                self.revoke();
-                return StatusCode::OK;
-            }
-            if request.uri().path() != "/configure" {
-                return StatusCode::NOT_FOUND;
-            }
-            if validate_headers(request.headers(), MAX_POLICY as u64).is_err()
-                || request.headers().contains_key(TRANSFER_ENCODING)
-                || !matches!(declared_length(request.headers()), Ok(Some(1..)))
-            {
-                return StatusCode::BAD_REQUEST;
-            }
-            let body = match timeout(
-                Duration::from_secs(10),
-                bounded(request.into_body(), MAX_POLICY as u64).collect(),
-            )
-            .await
-            {
-                Ok(Ok(body)) => body.to_bytes(),
-                _ => return StatusCode::BAD_REQUEST,
-            };
-            let data: PolicyData = match serde_json::from_slice(&body) {
-                Ok(data) => data,
-                Err(_) => return StatusCode::BAD_REQUEST,
-            };
-            if data.deadline > now() + max_duration as f64 {
-                return StatusCode::BAD_REQUEST;
-            }
-            let policy = match Policy::new(data) {
-                Ok(policy) => policy,
-                Err(_) => return StatusCode::BAD_REQUEST,
-            };
-            if self.assign(policy).is_err() {
-                StatusCode::CONFLICT
-            } else {
-                StatusCode::NO_CONTENT
+            match request.uri().path() {
+                "/revoke" => {
+                    self.revoke();
+                    StatusCode::OK
+                }
+                "/release" => match read_json::<RunRelease>(request).await {
+                    Ok(release) => {
+                        self.release(&release.run_id);
+                        StatusCode::NO_CONTENT
+                    }
+                    Err(status) => status,
+                },
+                "/configure" => {
+                    let grant = match read_json::<RunGrant>(request).await {
+                        Ok(grant) => grant,
+                        Err(status) => return status,
+                    };
+                    if grant.policy.deadline > now() + max_duration as f64 + CLOCK_SKEW_SECONDS {
+                        return StatusCode::BAD_REQUEST;
+                    }
+                    let Ok(policy) = Policy::new(grant.policy) else {
+                        return StatusCode::BAD_REQUEST;
+                    };
+                    if !valid_proxy_token(&grant.proxy_token) {
+                        return StatusCode::BAD_REQUEST;
+                    }
+                    if self.add_run(&grant.proxy_token, policy).is_err() {
+                        StatusCode::CONFLICT
+                    } else {
+                        StatusCode::NO_CONTENT
+                    }
+                }
+                _ => StatusCode::NOT_FOUND,
             }
         }
         .await;
         Ok(empty(status, true))
     }
+}
+
+async fn read_json<T: serde::de::DeserializeOwned>(
+    request: Request<Incoming>,
+) -> Result<T, StatusCode> {
+    if validate_headers(request.headers(), MAX_POLICY as u64).is_err()
+        || request.headers().contains_key(TRANSFER_ENCODING)
+        || !matches!(declared_length(request.headers()), Ok(Some(1..)))
+    {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let body = match timeout(
+        Duration::from_secs(10),
+        bounded(request.into_body(), MAX_POLICY as u64).collect(),
+    )
+    .await
+    {
+        Ok(Ok(body)) => body.to_bytes(),
+        _ => return Err(StatusCode::BAD_REQUEST),
+    };
+    serde_json::from_slice(&body).map_err(|_| StatusCode::BAD_REQUEST)
 }
 
 fn empty(status: StatusCode, close: bool) -> Response<Body> {
@@ -420,8 +691,8 @@ where
     A: AsyncRead + AsyncWrite + Unpin,
     B: AsyncRead + AsyncWrite + Unpin,
 {
-    let mut client_buf = [0_u8; 32768];
-    let mut upstream_buf = [0_u8; 32768];
+    let mut client_buf = [0_u8; 16384];
+    let mut upstream_buf = [0_u8; 16384];
     let mut total = 0_u64;
     loop {
         tokio::select! {
@@ -443,6 +714,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use std::sync::atomic::AtomicUsize;
     use tokio::net::{TcpListener, UnixListener, UnixStream};
 
@@ -491,9 +763,9 @@ mod tests {
         address: std::net::SocketAddr,
         path: &str,
         token: &str,
-        data: &PolicyData,
+        body: &serde_json::Value,
     ) -> String {
-        let body = serde_json::to_string(data).unwrap();
+        let body = body.to_string();
         let request = format!(
             "POST {path} HTTP/1.1\r\nHost: {address}\r\nX-Gateway-Token: {token}\r\nContent-Length: {}\r\n\r\n{body}",
             body.len()
@@ -614,7 +886,11 @@ mod tests {
             loop {
                 let (stream, _) = listener.accept().await.unwrap();
                 let permit = gateway.connections.clone().acquire_owned().await.unwrap();
-                tokio::spawn(gateway.clone().serve_proxy(stream, permit));
+                tokio::spawn(gateway.clone().serve_proxy(
+                    stream,
+                    Entry::Data(permit),
+                    Binding::Assigned,
+                ));
             }
         });
         for (path_part, status) in [
@@ -646,52 +922,7 @@ mod tests {
         upstream_task.abort();
     }
 
-    #[tokio::test]
-    async fn real_tcp_control_assigns_once_and_revokes_an_active_tunnel() {
-        let gateway = Gateway::new().unwrap();
-        let (control_address, control_task) = control(gateway.clone()).await;
-        let proxy_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let proxy_address = proxy_listener.local_addr().unwrap();
-        let service = gateway.clone();
-        let proxy_task = tokio::spawn(async move {
-            loop {
-                let (stream, _) = proxy_listener.accept().await.unwrap();
-                let permit = service.connections.clone().acquire_owned().await.unwrap();
-                tokio::spawn(service.clone().serve_proxy(stream, permit));
-            }
-        });
-        let upstream = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let upstream_address = upstream.local_addr().unwrap();
-        let mut data = policy_data(&format!("https://{upstream_address}"));
-        data.object_store_tls_gateway = true;
-        assert!(
-            post(control_address, "/configure", "wrong", &data)
-                .await
-                .starts_with("HTTP/1.1 403")
-        );
-        assert!(gateway.active_policy().is_err());
-        assert!(
-            post(control_address, "/configure", &"g".repeat(64), &data)
-                .await
-                .starts_with("HTTP/1.1 204")
-        );
-        assert!(
-            post(control_address, "/configure", &"g".repeat(64), &data)
-                .await
-                .starts_with("HTTP/1.1 409")
-        );
-        let mut client = TcpStream::connect(proxy_address).await.unwrap();
-        client
-            .write_all(
-                format!("CONNECT {upstream_address} HTTP/1.1\r\nHost: {upstream_address}\r\n\r\n")
-                    .as_bytes(),
-            )
-            .await
-            .unwrap();
-        let (mut peer, _) = timeout(Duration::from_secs(3), upstream.accept())
-            .await
-            .unwrap()
-            .unwrap();
+    async fn read_head<I: AsyncRead + Unpin>(client: &mut I) -> String {
         let mut response = vec![];
         timeout(Duration::from_secs(3), async {
             loop {
@@ -703,38 +934,349 @@ mod tests {
         })
         .await
         .unwrap();
+        String::from_utf8(response).unwrap()
+    }
+
+    async fn closed(client: &mut TcpStream) -> bool {
+        let mut byte = [0; 1];
+        timeout(Duration::from_secs(3), client.read(&mut byte))
+            .await
+            .unwrap()
+            .unwrap_or(0)
+            == 0
+    }
+
+    fn preamble(token: &str) -> Vec<u8> {
+        [PREAMBLE, token.as_bytes(), b"\n"].concat()
+    }
+
+    #[tokio::test]
+    async fn real_tcp_gateway_binds_connections_to_their_run_and_releases_one_run() {
+        let gateway = Gateway::new().unwrap();
+        let (control_address, control_task) = control(gateway.clone()).await;
+        let proxy_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let proxy_address = proxy_listener.local_addr().unwrap();
+        let service = gateway.clone();
+        let proxy_task = tokio::spawn(async move {
+            loop {
+                let (stream, _) = proxy_listener.accept().await.unwrap();
+                let permit = service.connections.clone().acquire_owned().await.unwrap();
+                tokio::spawn(service.clone().serve_proxy(
+                    stream,
+                    Entry::Data(permit),
+                    Binding::Preamble,
+                ));
+            }
+        });
+        let upstream = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let upstream_address = upstream.local_addr().unwrap();
+        let grant = |run: &str, app: &str, token: &str| {
+            let mut data = policy_data(&format!("https://{upstream_address}"));
+            data.object_store_tls_gateway = true;
+            data.run_id = run.into();
+            data.app_id = app.into();
+            json!({"policy": data, "proxy_token": token})
+        };
+        let (first, second) = ("a".repeat(64), "b".repeat(64));
+        let control_token = "g".repeat(64);
+        let configure = |body: serde_json::Value, token: String| async move {
+            post(control_address, "/configure", &token, &body).await
+        };
         assert!(
-            String::from_utf8(response)
-                .unwrap()
-                .starts_with("HTTP/1.1 200")
+            configure(grant("run-a", "app", &first), "wrong".into())
+                .await
+                .starts_with("HTTP/1.1 403")
         );
-        client.write_all(b"ping").await.unwrap();
-        let mut ping = [0; 4];
-        timeout(Duration::from_secs(3), peer.read_exact(&mut ping))
+        assert!(
+            configure(grant("run-a", "app", &first), control_token.clone())
+                .await
+                .starts_with("HTTP/1.1 204")
+        );
+        assert!(
+            configure(grant("run-a", "app", &second), control_token.clone())
+                .await
+                .starts_with("HTTP/1.1 409"),
+            "One grant per run"
+        );
+        assert!(
+            configure(grant("run-x", "other-app", &second), control_token.clone())
+                .await
+                .starts_with("HTTP/1.1 409"),
+            "A slot's gateway serves one app"
+        );
+        assert!(
+            configure(grant("run-b", "app", "short"), control_token.clone())
+                .await
+                .starts_with("HTTP/1.1 400")
+        );
+        let ahead = |run: &str, seconds: f64| {
+            let mut body = grant(run, "app", &"d".repeat(64));
+            body["policy"]["deadline"] = json!(now() + 3600.0 + seconds);
+            body
+        };
+        assert!(
+            configure(ahead("run-far", 600.0), control_token.clone())
+                .await
+                .starts_with("HTTP/1.1 400"),
+            "A deadline beyond the execution budget is refused"
+        );
+        assert!(
+            configure(ahead("run-skew", 2.0), control_token.clone())
+                .await
+                .starts_with("HTTP/1.1 204"),
+            "A manager clock slightly ahead of this node still grants the full budget"
+        );
+        assert!(
+            post(
+                control_address,
+                "/release",
+                &control_token,
+                &json!({"run_id": "run-skew"})
+            )
+            .await
+            .starts_with("HTTP/1.1 204")
+        );
+        assert!(
+            configure(grant("run-b", "app", &second), control_token.clone())
+                .await
+                .starts_with("HTTP/1.1 204")
+        );
+
+        for opening in [
+            preamble(&"c".repeat(64)),
+            vec![b'x'; preamble(&first).len()],
+        ] {
+            let mut client = TcpStream::connect(proxy_address).await.unwrap();
+            client.write_all(&opening).await.unwrap();
+            assert!(closed(&mut client).await, "Unknown runs reach no policy");
+        }
+
+        let tunnel = |token: String| async move {
+            let mut client = TcpStream::connect(proxy_address).await.unwrap();
+            client.write_all(&preamble(&token)).await.unwrap();
+            client
+                .write_all(
+                    format!(
+                        "CONNECT {upstream_address} HTTP/1.1\r\nHost: {upstream_address}\r\n\r\n"
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .unwrap();
+            client
+        };
+        let mut run_a = tunnel(first.clone()).await;
+        let (_peer_a, _) = timeout(Duration::from_secs(3), upstream.accept())
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(&ping, b"ping");
+        assert!(read_head(&mut run_a).await.starts_with("HTTP/1.1 200"));
+        let mut run_b = tunnel(second.clone()).await;
+        let (mut peer_b, _) = timeout(Duration::from_secs(3), upstream.accept())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(read_head(&mut run_b).await.starts_with("HTTP/1.1 200"));
+
         assert!(
-            post(control_address, "/revoke", &"g".repeat(64), &data)
+            post(
+                control_address,
+                "/release",
+                &control_token,
+                &json!({"run_id": "run-a"})
+            )
+            .await
+            .starts_with("HTTP/1.1 204")
+        );
+        assert!(closed(&mut run_a).await, "Release closes the run's tunnels");
+        run_b.write_all(b"ping").await.unwrap();
+        let mut ping = [0; 4];
+        timeout(Duration::from_secs(3), peer_b.read_exact(&mut ping))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(&ping, b"ping", "Other runs keep their tunnels");
+        assert!(
+            configure(
+                grant("run-a", "app", &"d".repeat(64)),
+                control_token.clone()
+            )
+            .await
+            .starts_with("HTTP/1.1 409"),
+            "A released run cannot be granted again"
+        );
+
+        assert!(
+            post(control_address, "/revoke", &control_token, &json!({}))
                 .await
                 .starts_with("HTTP/1.1 200")
         );
-        let mut closed = [0; 1];
-        assert_eq!(
-            timeout(Duration::from_secs(3), client.read(&mut closed))
-                .await
-                .unwrap()
-                .unwrap(),
-            0
-        );
+        assert!(closed(&mut run_b).await);
         assert!(
-            post(control_address, "/configure", &"g".repeat(64), &data)
-                .await
-                .starts_with("HTTP/1.1 409")
+            configure(
+                grant("run-c", "app", &"e".repeat(64)),
+                control_token.clone()
+            )
+            .await
+            .starts_with("HTTP/1.1 409")
         );
-        assert!(gateway.active_policy().is_err());
         proxy_task.abort();
         control_task.abort();
+    }
+    async fn serve_listener(gateway: Arc<Gateway>, listener: TcpListener) {
+        loop {
+            let (stream, _) = listener.accept().await.unwrap();
+            if let Some(entry) = gateway.enter() {
+                tokio::spawn(
+                    gateway
+                        .clone()
+                        .serve_proxy(stream, entry, Binding::Preamble),
+                );
+            }
+        }
+    }
+
+    async fn upstream_ok() -> (String, tokio::task::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let task = tokio::spawn(async move {
+            loop {
+                let (stream, _) = listener.accept().await.unwrap();
+                tokio::spawn(async move {
+                    let _ = http1::Builder::new()
+                        .serve_connection(
+                            TokioIo::new(stream),
+                            service_fn(|_: Request<Incoming>| async {
+                                Ok::<_, Infallible>(Response::new(Full::new(Bytes::from_static(
+                                    b"ok",
+                                ))))
+                            }),
+                        )
+                        .await;
+                });
+            }
+        });
+        (origin, task)
+    }
+
+    async fn until(condition: impl Fn() -> bool) {
+        timeout(Duration::from_secs(3), async {
+            while !condition() {
+                sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn callback_origin_has_its_own_connection_budget() {
+        let (callback, callback_task) = upstream_ok().await;
+        let (storage, storage_task) = upstream_ok().await;
+        let gateway = Gateway::new().unwrap();
+        let token = "a".repeat(64);
+        let mut data = policy_data(&storage);
+        data.callback_url = callback.clone();
+        gateway.add_run(&token, Policy::new(data).unwrap()).unwrap();
+        let run = gateway.run_for(token.as_bytes()).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(serve_listener(gateway.clone(), listener));
+
+        let mut data_connections = vec![];
+        for _ in 0..RUN_CONNECTIONS {
+            let mut client = TcpStream::connect(address).await.unwrap();
+            client.write_all(&preamble(&token)).await.unwrap();
+            data_connections.push(client);
+        }
+        until(|| run.connections.available_permits() == 0).await;
+
+        let get = |origin: &str, path: &str| {
+            format!(
+                "GET {origin}{path} HTTP/1.1\r\nHost: {}\r\n\r\n",
+                origin.trim_start_matches("http://")
+            )
+        };
+        let opening = preamble(&token);
+        let open = |request: String| {
+            let opening = opening.clone();
+            async move {
+                let mut client = TcpStream::connect(address).await.unwrap();
+                client.write_all(&opening).await.unwrap();
+                raw(client, &request).await
+            }
+        };
+        let jwks = "/api/v1/execution/.well-known/jwks.json";
+        let response = open(get(&callback, jwks)).await;
+        assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+        let response = open(get(&storage, "/bucket/key")).await;
+        assert!(
+            response.starts_with("HTTP/1.1 503"),
+            "Data requests cannot use control permits: {response}"
+        );
+        until(|| run.control.available_permits() == CONTROL_CONNECTIONS).await;
+
+        let mut control_connections = vec![];
+        for _ in 0..CONTROL_CONNECTIONS {
+            let mut client = TcpStream::connect(address).await.unwrap();
+            client.write_all(&preamble(&token)).await.unwrap();
+            control_connections.push(client);
+        }
+        until(|| run.control.available_permits() == 0).await;
+        let mut extra = TcpStream::connect(address).await.unwrap();
+        extra.write_all(&preamble(&token)).await.unwrap();
+        assert!(
+            closed(&mut extra).await,
+            "Control permits are bounded per run"
+        );
+        assert_eq!(run.connections.available_permits(), 0);
+
+        drop(control_connections);
+        until(|| run.control.available_permits() == CONTROL_CONNECTIONS).await;
+        let response = open(get(&callback, jwks)).await;
+        assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+
+        drop(data_connections);
+        server.abort();
+        callback_task.abort();
+        storage_task.abort();
+    }
+
+    #[tokio::test]
+    async fn control_budget_is_separate_per_run() {
+        let gateway = Gateway::new().unwrap();
+        let (first, second) = ("a".repeat(64), "b".repeat(64));
+        for (run, token) in [("run-a", &first), ("run-b", &second)] {
+            let mut data = policy_data("http://objects:9000");
+            data.run_id = run.into();
+            gateway.add_run(token, Policy::new(data).unwrap()).unwrap();
+        }
+        let (a, b) = (
+            gateway.run_for(first.as_bytes()).unwrap(),
+            gateway.run_for(second.as_bytes()).unwrap(),
+        );
+        let held: Vec<_> = (0..CONTROL_CONNECTIONS)
+            .map(|_| gateway.admit(&a, control_entry(&gateway)).unwrap())
+            .collect();
+        assert!(held.iter().all(|admission| admission.control));
+        assert!(gateway.admit(&a, control_entry(&gateway)).is_none());
+        assert!(gateway.admit(&b, control_entry(&gateway)).unwrap().control);
+    }
+
+    fn control_entry(gateway: &Gateway) -> Entry {
+        Entry::Control(gateway.controls.clone().try_acquire_owned().unwrap())
+    }
+
+    #[test]
+    fn connections_beyond_both_gateway_budgets_are_dropped_unread() {
+        let gateway = Gateway::with_capacity(16).unwrap();
+        let held: Vec<_> = std::iter::from_fn(|| gateway.enter()).collect();
+        assert_eq!(held.len(), 16 + MAX_RUNS * CONTROL_CONNECTIONS);
+        assert!(
+            held[..16]
+                .iter()
+                .all(|entry| matches!(entry, Entry::Data(_)))
+        );
+        assert!(gateway.enter().is_none());
     }
 }

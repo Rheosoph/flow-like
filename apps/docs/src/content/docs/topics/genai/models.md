@@ -32,29 +32,30 @@ The generated provider catalog currently includes model builders for:
 | Hosted inference and routing | Groq, OpenRouter, Together AI, Perplexity, Huggingface |
 | Other hosted providers | Cohere, Deepseek, Mistral, Moonshot AI, xAI, Hyperbolic, VoyageAI |
 | Local or compatible endpoints | Ollama, LM Studio, Mozilla any-llm |
-| Personal agent accounts | Claude Code, Codex (ChatGPT), GitHub Copilot, Microsoft 365 Copilot |
+| Personal agent accounts | Claude Code, Antigravity, Codex (ChatGPT), GitHub Copilot, Microsoft 365 Copilot |
 | Additional catalog providers | Galadriel, Mira |
 
 Browse [Generative model provider nodes](/nodes/ai/generative/provider/) for the current set and each node's inputs. Provider availability and model lists can change independently of the docs.
 
 ## Add models from an agent account
 
-In the model catalog, choose **Add model** and select the provider. On desktop, Claude Code and Codex automatically check local sign-in and load a **Model** dropdown from the installed runtime. Choose a model to fill in its name, description, provider icon, tags, and reported capabilities. Review the editable context length when the runtime does not supply a limit. Changes you make to the metadata survive later model selections.
+In the model catalog, choose **Add model** and select the provider. On desktop, Claude Code, Antigravity and Codex automatically check local sign-in and load a **Model** dropdown from the installed runtime. Choose a model to fill in its name, description, provider icon, tags, and reported capabilities. Review the editable context length when the runtime does not supply a limit. Changes you make to the metadata survive later model selections.
 
-Use **Refresh models** after signing in or changing accounts. Refreshing keeps your selected ID, including when the runtime no longer lists it. **Enter a model ID manually** is available if discovery fails or you use a custom executable. Editing an existing Claude Code or Codex Bit on desktop uses the same setup and preserves its saved metadata.
+Use **Refresh models** after signing in or changing accounts. Refreshing keeps your selected ID, including when the runtime no longer lists it. **Enter a model ID manually** is available if discovery fails or you use a custom executable. Editing an existing Claude Code, Antigravity or Codex Bit on desktop uses the same setup and preserves its saved metadata.
 
 Other providers ask for a model ID and credentials. Saving a new model also activates it in the current profile. These entries are ordinary model Bits, so they connect to **Invoke Model** and **Agent from Model** through the existing Model pin. Provider nodes can also build a Bit directly and report whether its provider is available.
 
 | Provider | Setup and execution |
 |----------|---------------------|
 | Claude Code | Desktop only. Install and sign in to Claude Code, then choose a detected model. Flow-Like finds supported IDE installations as well as the CLI. This Bit adapter supports text conversations and launches Claude Code for each completion; an open terminal is unnecessary. |
+| Antigravity | Desktop only. Install the Antigravity CLI (`agy`), run `agy` once to sign in, then choose a model that `agy models` lists. Flow-Like skips the Antigravity editor's launcher, which can also be named `agy`; set `ANTIGRAVITY_CLI_PATH` or the Bit's executable for a custom location. This Bit adapter supports text conversations. It launches `agy` for each completion in an empty working directory and denies its shell, file, URL and MCP tools. |
 | Codex (ChatGPT) | Supply a ChatGPT access token, or use the desktop's cached Codex `auth.json` credentials. Local credential lookup does not refresh tokens or read OS keychain storage. |
 | GitHub Copilot | Supply a GitHub token authorized for Copilot, or an already exchanged Copilot API token. This model provider does not reuse FlowPilot's Copilot SDK session. |
 | Microsoft 365 Copilot | Supply a delegated Microsoft Graph token with Copilot Chat access. The provider selects its own underlying model. This adapter supports text conversations and streaming, without caller-defined tools or model sampling controls. |
 
-Explicit-token providers can execute through the browser's server backend. Claude Code and local Codex credential lookup require desktop execution. Server runs never use the server operator's CLI login.
+Explicit-token providers can execute through the browser's server backend. Claude Code, Antigravity and local Codex credential lookup require desktop execution. Server runs never use the server operator's CLI login.
 
-Claude Code's adapter sends the full Flow-Like conversation in a fresh CLI prompt and returns a validated assistant turn, including requested Flow-Like tool calls. Flow-Like executes those tools. Its stream output arrives after the full turn has been validated. Codex and GitHub Copilot use Rig's model providers and retain Flow-Like's existing agent loop. Provider controls differ: the Claude Code adapter does not apply model sampling settings, and the Codex subscription backend does not honor temperature or maximum output tokens.
+The Claude Code and Antigravity adapters send the full Flow-Like conversation in a fresh CLI prompt and return a validated assistant turn, including requested Flow-Like tool calls. Flow-Like executes those tools. Their stream output arrives after the full turn has been validated. Codex and GitHub Copilot use Rig's model providers and retain Flow-Like's existing agent loop. Provider controls differ: the Claude Code and Antigravity adapters do not apply model sampling settings, and the Codex subscription backend does not honor temperature or maximum output tokens. Antigravity is a model provider only; FlowPilot cannot select it as an agent.
 
 **Find Model** skips external providers that fail the execution host's readiness check. A saved use-case selection also falls back to another active profile model when its external provider is unavailable. Missing credentials, expired tokens, unavailable CLI authentication, and unsupported local execution can trigger fallback. Readiness does not guarantee remaining quota, model entitlement, or a successful later network request. Errors after generation starts are returned to the workflow; the runtime does not replay tool actions on another model.
 
@@ -121,15 +122,21 @@ metadata. Hosted image Bits use your authenticated Flow-Like account; provider
 keys stay on the server.
 
 Administrators can choose **Hosted** when adding an image model, then select
-Cloudflare Workers AI or OpenRouter, an upstream model, an access tier, and a
-per-image price. Hosted Bits have no downloadable model files. Existing local
-generation and personal provider connections remain available.
+Azure AI Foundry, Cloudflare Workers AI or OpenRouter, an upstream model, an
+access tier, and its price. Azure models also need the API flavor of the
+deployment: OpenAI images, Microsoft MAI images or Black Forest Labs. Hosted
+Bits have no downloadable model files. Existing local generation and personal
+provider connections remain available.
 
 Cloudflare supports **FLUX.1 Schnell** with its default square dimensions and
 four steps, and **Stable Diffusion XL Base 1.0** with twenty steps. SDXL also
 accepts a negative prompt and dimensions from 256 to 2048 pixels. OpenRouter
 uses its [dedicated Image API](https://openrouter.ai/docs/guides/overview/multimodal/image-generation/)
-with an image model ID. Optional controls depend on the selected model.
+with an image model ID. Optional controls depend on the selected model. Azure
+controls depend on the flavor: OpenAI images take three fixed sizes, quality and
+transparency; MAI images take free dimensions of at least 768 pixels per side
+and return PNG; Black Forest Labs images take dimensions in multiples of 16
+pixels and a seed.
 
 Flow-Like checks OpenRouter's endpoint capabilities before reserving credits.
 The server caches these records for five minutes. Requested pixel dimensions
@@ -148,7 +155,9 @@ interface. The returned MIME type determines the saved file extension.
 The API reserves credits before generation. Cloudflare uses the catalog's
 configured per-image provider tariff. For OpenRouter, configure the highest
 cost across the model's permitted settings and routed providers; the final
-charge uses its reported cost. Missing cost information or an interrupted
+charge uses its reported cost. Azure token flavors charge the reported tokens
+at the catalog rates, and Black Forest Labs charges per started megapixel of
+the requested size. Missing cost information or an interrupted
 provider response leaves usage reserved for reconciliation. Check usage before
 retrying a failed call. Error responses distinguish invalid options, provider
 access problems, rate limits, timeouts, and failed generation. Flow-Like does
@@ -246,7 +255,9 @@ Use **Invoke SystemOne** to ask several named questions together or supply struc
 
 Local Bits require a native decision-model GGUF supported by the bundled llama.cpp release. Flow-Like starts its server and uses `/v1/systemone`. An ordinary chat GGUF cannot serve this endpoint. Image input requires a supported decision model and its projector. When using **Invoke SystemOne**, supply images as data URLs in the request's `images` array.
 
-Hosted Bits support OpenRouter, Cloudflare Workers AI, TypeSafe, and operator-configured SystemOne services through the Flow-Like API. Hosted calls use the same account authorization, usage tracking, and billing controls as hosted chat. Administrators configure service credentials on the server; Bits identify the provider and model. For an independently managed endpoint, a custom SystemOne Bit uses its own endpoint and credential.
+Hosted Bits support OpenRouter, Cloudflare Workers AI, TypeSafe, Azure AI Foundry, and operator-configured SystemOne services through the Flow-Like API. Hosted calls use the same account authorization, usage tracking, and billing controls as hosted chat. Administrators configure service credentials on the server; Bits identify the provider and model. For an independently managed endpoint, a custom SystemOne Bit uses its own endpoint and credential.
+
+Azure decision Bits use a deployed [Microsoft-Decision-1.1 model](https://learn.microsoft.com/en-us/azure/foundry/foundry-models/how-to/use-foundry-models-microsoft-decision). Select **Azure AI Foundry** and enter the Azure deployment name. The API routes these requests to Foundry's native decision endpoint. Azure chat deployments use separate Llm or Vlm Bits. See [hosted Azure configuration](/self-hosting/docker-compose/configuration/#hosted-azure-and-bedrock-models) for the server endpoint and credential settings.
 
 For a device deployment, export includes the pinned metadata and local assets
 of Bits named by literal IDs on **Load Bit** nodes in the exported Flows and

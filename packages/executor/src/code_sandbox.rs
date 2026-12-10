@@ -4,27 +4,27 @@ pub use flow_like_catalog_code_interpreter::sandbox::{
     SandboxRequest, SandboxResponse, SandboxRuntime, SandboxStatus,
 };
 
-/// `<executor> prepare-sandbox <dir>`: run while building an executor image, instead of serving.
-pub const PREPARE_SANDBOX: &str = "prepare-sandbox";
+const PREPARE_SANDBOX: &str = "prepare-sandbox";
 
-/// The directory to prepare when `args` (without the program name) ask for it.
-pub fn prepare_sandbox_dir(args: &[String]) -> Option<&str> {
-    match args {
-        [command, dir] if command == PREPARE_SANDBOX => Some(dir),
-        _ => None,
+/// For an executor started as `<binary> prepare-sandbox <dir>` while its image is built: fills
+/// `dir` with the sandbox's packages, Python library layer and the core's compiled modules, for
+/// the image to carry and name in [`PREBUILT_DIR_ENV`]. `None` for any other invocation. Every executor
+/// binary calls this first and returns its result.
+pub async fn prepare_sandbox_if_asked() -> Option<flow_like_types::Result<()>> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let [command, dir] = args.as_slice() else {
+        return None;
+    };
+    if command != PREPARE_SANDBOX {
+        return None;
     }
-}
-
-/// Fills `dir` with the sandbox's packages, Python library layer and compiled modules, for an
-/// image to carry and name in [`PREBUILT_DIR_ENV`].
-pub async fn prepare_sandbox(dir: &str) -> flow_like_types::Result<()> {
     let started = std::time::Instant::now();
-    let compiled = WasixHost::new(dir).prepare().await?;
-    println!(
-        "Prepared the code sandbox in {dir}: {} programs and {} libraries compiled in {:?}",
-        compiled.programs,
-        compiled.libraries,
-        started.elapsed()
-    );
-    Ok(())
+    Some(WasixHost::new(dir).prepare().await.map(|prepared| {
+        println!(
+            "Prepared the code sandbox in {dir} in {:?}: {} compiled modules, {} MB",
+            started.elapsed(),
+            prepared.modules,
+            prepared.module_bytes / 1_000_000
+        );
+    }))
 }

@@ -338,15 +338,44 @@ async fn parse_token_response(response: reqwest::Response) -> Result<String> {
 /// Sign data with RS256 (RSA-SHA256)
 fn sign_rs256(private_key_pem: &str, data: &[u8]) -> Result<Vec<u8>> {
     use rsa::{
-        RsaPrivateKey, pkcs1v15::SigningKey, pkcs8::DecodePrivateKey, signature::SignatureEncoding,
-        signature::Signer,
+        PrivateKey, pkcs1v15::SigningKey, pkcs8::DecodePrivateKey, sha2::Sha256,
+        signature::SignatureEncoding, signature::Signer,
     };
 
-    let private_key = RsaPrivateKey::from_pkcs8_pem(private_key_pem)
+    let private_key = PrivateKey::from_pkcs8_pem(private_key_pem)
         .map_err(|e| anyhow!("Failed to parse private key: {}", e))?;
 
-    let signing_key = SigningKey::<sha2::Sha256>::new(private_key);
+    let signing_key = SigningKey::<Sha256>::new(private_key);
     let signature = signing_key.sign(data);
 
     Ok(signature.to_bytes().to_vec())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sign_rs256;
+    use rsa::{
+        PrivateKey,
+        pkcs1v15::{Signature, VerifyingKey},
+        pkcs8::{EncodePrivateKey, LineEnding},
+        sha2::Sha256,
+        signature::Verifier,
+    };
+
+    #[test]
+    fn rs256_signature_verifies_against_the_service_account_public_key() {
+        let key = PrivateKey::new(&mut rand::rng(), 2048).unwrap();
+        let pem = key.to_pkcs8_pem(LineEnding::LF).unwrap();
+        let signature = sign_rs256(&pem, b"header.claims").unwrap();
+
+        let verifying_key = VerifyingKey::<Sha256>::new(key.to_public_key());
+        let signature = Signature::try_from(signature.as_slice()).unwrap();
+        assert!(verifying_key.verify(b"header.claims", &signature).is_ok());
+        assert!(verifying_key.verify(b"header.other", &signature).is_err());
+    }
+
+    #[test]
+    fn rejects_a_key_that_is_not_pkcs8_pem() {
+        assert!(sign_rs256("not a key", b"data").is_err());
+    }
 }

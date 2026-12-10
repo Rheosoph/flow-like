@@ -286,10 +286,14 @@ fn tool_images_note(tools: &[&str]) -> String {
     {
         return "Rendered app page capture(s) from the preceding page tool result (open_app_page / interact_app_page), ordered top-to-bottom. Inspect all images before answering about the page's content.".to_string();
     }
-    format!(
+    let mut note = format!(
         "Images from the preceding tool result(s) of {}, in the order the results list them. Inspect every image before answering about what it shows.",
         tools.join(", ")
-    )
+    );
+    if tools.contains(&flow_like_bot_tools::image::IMAGE_GENERATE) {
+        note.push_str(" Only you see the generated ones: the person you answer sees one only where your reply embeds it as ![description](markdown_url).");
+    }
+    note
 }
 
 fn parse_image_media_type(value: &str) -> Option<ImageMediaType> {

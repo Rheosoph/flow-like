@@ -1,5 +1,17 @@
+pub mod activity;
+pub mod compliance;
+pub mod duties;
 pub mod get_app_scores;
 pub mod get_scores_summary;
+pub mod issues;
 pub mod list_patterns;
 pub mod list_scores;
+pub mod model;
+pub mod models;
+pub mod overview;
+pub mod project;
+pub mod projects;
 pub mod recompute;
+pub mod register;
+pub mod reviews;
+pub mod rules;

@@ -197,6 +197,10 @@ pub fn overrides_for(root: DeletionRoot) -> RootOverrides {
                 ExternalStep::UserQuotaPayloads,
                 ExternalStep::UserSinkRunAs,
                 ExternalStep::UserBotWorkspaces,
+                ExternalStep::UserOwnedApps,
+                ExternalStep::UserStoragePrefixes,
+                ExternalStep::UserStripeSubscription,
+                ExternalStep::UserIdentity,
             ],
             // Inboxes are keyed by principal without foreign keys, for the account and for each
             // of its bots. Memberships go first so no fan-out lands after the entries are gone.

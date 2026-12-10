@@ -52,7 +52,6 @@ import {
 } from "@flow-like/flow-like-ui/state/backend-state/user-state";
 import { invoke } from "@tauri-apps/api/core";
 import { fetcher } from "../../lib/api";
-import { HUB_REFRESH_TIMEOUT_MS } from "../../lib/request-deadline";
 import { ApiResponseError } from "../../lib/api-error";
 import { type IShortcut, appsDB } from "../../lib/apps-db";
 import {
@@ -63,6 +62,7 @@ import {
 	markAllLocalNotificationsRead,
 	markLocalNotificationRead,
 } from "../../lib/notifications-db";
+import { HUB_REFRESH_TIMEOUT_MS } from "../../lib/request-deadline";
 import type { TauriBackend } from "../tauri-provider";
 
 function localToINotification(local: ILocalNotification): INotification {
@@ -800,7 +800,10 @@ export class UserState implements IUserState {
 		return fetcher(
 			this.backend.profile,
 			path,
-			{ method, ...(value === undefined ? {} : { body: JSON.stringify(value) }) },
+			{
+				method,
+				...(value === undefined ? {} : { body: JSON.stringify(value) }),
+			},
 			this.backend.auth,
 		);
 	}
@@ -814,7 +817,11 @@ export class UserState implements IUserState {
 		return this.availabilityRequest("user/availability", "DELETE");
 	}
 	linkCalendar(value: CalendarLinkRequest): Promise<UserAvailability> {
-		return this.availabilityRequest("user/availability/calendars", "POST", value);
+		return this.availabilityRequest(
+			"user/availability/calendars",
+			"POST",
+			value,
+		);
 	}
 	unlinkCalendar(id: string): Promise<UserAvailability> {
 		return this.availabilityRequest(
@@ -823,7 +830,11 @@ export class UserState implements IUserState {
 		);
 	}
 	refreshCalendars(): Promise<UserAvailability> {
-		return this.availabilityRequest("user/availability/calendars/refresh", "POST", {});
+		return this.availabilityRequest(
+			"user/availability/calendars/refresh",
+			"POST",
+			{},
+		);
 	}
 
 	async updateProfileApp(

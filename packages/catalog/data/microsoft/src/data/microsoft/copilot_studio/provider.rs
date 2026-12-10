@@ -92,7 +92,7 @@ impl NodeLogic for CopilotStudioTokenProviderNode {
         let mut node = Node::new(
             "data_microsoft_copilot_studio_provider_token",
             "Copilot Studio (Token)",
-            "Use a delegated Power Platform access token (audience https://api.powerplatform.com, scope CopilotStudio.Copilots.Invoke), for example from your own identity broker. App-only tokens are not supported by Copilot Studio.",
+            "Use a delegated Power Platform access token (audience https://api.powerplatform.com, scope CopilotStudio.Copilots.Invoke), for example from your own identity broker. App-only access requires a separately configured agent that supports S2S authentication.",
             CATEGORY,
         );
         node.set_flowscript_name(FLOWSCRIPT_NAMESPACE, "providerToken");

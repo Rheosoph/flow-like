@@ -97,7 +97,7 @@ def unpack(data: bytes, site: pathlib.Path) -> None:
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         for entry in archive.infolist():
             parts = pathlib.PurePosixPath(entry.filename).parts
-            if entry.is_dir() or not parts or any(part in ("", ".", "..") for part in parts):
+            if entry.is_dir() or not parts or any(part in ("", ".", "..", "tests") for part in parts):
                 continue
             if parts[0].endswith(".data"):
                 if len(parts) < 3 or parts[1] not in ("purelib", "platlib"):

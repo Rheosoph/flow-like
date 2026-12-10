@@ -25,7 +25,7 @@ use crate::{
     middleware::jwt::AppUser,
     state::AppState,
     usage_accounting::{
-        HostedRateSnapshot, STATUS_COMPLETED, STATUS_FAILED, STATUS_UNKNOWN_USAGE,
+        HostedRateSnapshot, STATUS_COMPLETED, STATUS_FAILED, STATUS_UNKNOWN_USAGE, TokenTariff,
         UsageInvocationSettlement, UsageInvocationStart, settle_hosted_usage_invocation,
         start_instance_usage_invocation, start_usage_invocation,
     },
@@ -55,7 +55,7 @@ pub(crate) fn catalog_provider(bit: &Bit) -> Result<ModelProvider, ApiError> {
             .ok_or_else(|| ApiError::bad_request("Image Bit has no provider"))?,
     )
     .map_err(|_| ApiError::bad_request("Invalid image provider configuration"))?;
-    let implementation = providers::Provider::from_name(&provider.provider_name)?;
+    let implementation = providers::Provider::for_provider(&provider)?;
     let model = provider.model_id.as_deref().unwrap_or_default();
     if model.is_empty()
         || model.len() > 256
@@ -70,16 +70,10 @@ pub(crate) fn catalog_provider(bit: &Bit) -> Result<ModelProvider, ApiError> {
             "Hosted images require a valid upstream model ID",
         ));
     }
-    providers::validate_model(implementation, model)?;
-    if provider.api_surface.is_some()
-        || provider.params.as_ref().is_some_and(|params| {
-            params.iter().any(|(key, value)| {
-                key != "tier" || value.as_str().is_none_or(|tier| tier.trim().is_empty())
-            })
-        })
-    {
+    providers::validate_model(&implementation, model)?;
+    if provider.api_surface.is_some() {
         return Err(ApiError::bad_request(
-            "Hosted images accept only a tier provider parameter; credentials and endpoints belong to the server",
+            "Hosted images do not select an API surface; the provider defines the request",
         ));
     }
     if bit.download_link.is_some()
@@ -93,6 +87,16 @@ pub(crate) fn catalog_provider(bit: &Bit) -> Result<ModelProvider, ApiError> {
         ));
     }
     Ok(provider)
+}
+
+/// The catalog tariff of one image request: a request fee, or the provider flavor's token or
+/// megapixel prices. Without a request it is the tariff of the smallest billable request.
+pub(crate) fn image_tariff(
+    bit: &Bit,
+    pricing: &serde_json::Map<String, serde_json::Value>,
+    request: Option<&HostedImageRequest>,
+) -> Result<TokenTariff, ApiError> {
+    providers::Provider::for_provider(&catalog_provider(bit)?)?.tariff(pricing, request)
 }
 
 async fn official_bit(state: &AppState, id: &str) -> Result<Bit, ApiError> {
@@ -119,7 +123,7 @@ async fn lookup_catalog(db: &sea_orm::DatabaseConnection, id: &str) -> Result<Bi
         "prompt": "A lighthouse beside a calm sea",
         "aspect_ratio": "16:9"
     })),
-    description = "Generate one image with a hosted OpenRouter or Cloudflare model. The model field is an official catalog Bit ID. Prompts accept up to 2048 characters; the response contains one base64 PNG, JPEG or WebP image with its MIME type. Requires the model's access tier and available quota.",
+    description = "Generate one image with a hosted OpenRouter, Cloudflare or Azure model. The model field is an official catalog Bit ID. Prompts accept up to 2048 characters; the response contains one base64 PNG, JPEG or WebP image with its MIME type. Requires the model's access tier and available quota.",
     responses(
         (status = 200, description = "The catalog model ID and one image in data, with b64_json and mime_type fields", body = serde_json::Value),
         (status = 400, description = "The request or selected model configuration is invalid"),
@@ -166,10 +170,11 @@ async fn generate_authorized_image(
     providers::validate_request(&payload)?;
     let bit = official_bit(&state, &payload.model).await?;
     let provider = catalog_provider(&bit)?;
-    let implementation = providers::Provider::from_name(&provider.provider_name)?;
+    let implementation = providers::Provider::for_provider(&provider)?;
     let model_id = provider.model_id.clone().unwrap_or_default();
-    providers::wire_body(implementation, &model_id, &payload)?;
-    let rate = crate::bit_pricing::hosted_image_rate(&bit)?;
+    providers::wire_body(&implementation, &model_id, &payload)?;
+    let rate = crate::bit_pricing::hosted_image_rate(&bit, Some(&payload))?;
+    let (estimated_input, estimated_output) = implementation.estimated_tokens(&payload)?;
     if instance.is_none() {
         let payer =
             crate::quota::resolve_payer(&state, Some(&context.user_id), context.app_id.as_deref())
@@ -177,8 +182,8 @@ async fn generate_authorized_image(
         enforce_tier(&payer, &state, &provider).await?;
     }
     // Resolve secrets before reserving credits, then obtain fresh credentials in the worker.
-    let connection = providers::connection(&state, implementation, &model_id).await?;
-    providers::prepared_body(&connection, implementation, &model_id, &payload)?;
+    let connection = providers::connection(&state, &implementation, &model_id).await?;
+    providers::prepared_body(&connection, &implementation, &model_id, &payload)?;
     let start = UsageInvocationStart {
         kind: "image_generation",
         user_id: Some(&context.user_id),
@@ -187,10 +192,10 @@ async fn generate_authorized_image(
         bot_id: context.bot_id.as_deref(),
         conversation_id: context.conversation_id.as_deref(),
         provider: Some(implementation.label()),
-        endpoint: Some(implementation.label()),
+        endpoint: Some(implementation.endpoint()),
         model_id: Some(&model_id),
-        estimated_tokens: 0,
-        estimated_cost_micro_dollars: rate.request_micro_usd,
+        estimated_tokens: estimated_input.saturating_add(estimated_output),
+        estimated_cost_micro_dollars: rate.provider_cost(estimated_input, estimated_output),
         rate: Some(rate.clone()),
     };
     let id = match instance.as_ref() {
@@ -258,15 +263,15 @@ pub(crate) async fn execute_hosted_image(
             ));
         }
         providers::validate_request(&job.payload)?;
-        let implementation = providers::Provider::from_name(&current.provider_name)?;
+        let implementation = providers::Provider::for_provider(&current)?;
         providers::wire_body(
-            implementation,
+            &implementation,
             current.model_id.as_deref().unwrap_or_default(),
             &job.payload,
         )?;
         let connection = providers::connection(
             state,
-            implementation,
+            &implementation,
             current.model_id.as_deref().unwrap_or_default(),
         )
         .await?;
@@ -293,39 +298,37 @@ pub(crate) async fn execute_hosted_image(
     let result = async {
         let result = providers::call(
             connection,
-            implementation,
+            &implementation,
             current.model_id.as_deref().unwrap_or_default(),
             &job.payload,
             timeout_ms,
             provider_request_started,
         )
         .await?;
-        let cost = providers::settlement_cost(
-            implementation,
+        let charge = providers::charge(
+            &implementation,
             result.usage.as_ref(),
-            job.rate.request_micro_usd,
+            &job.rate,
+            &job.payload,
         );
-        let cost_source = if implementation == providers::Provider::Cloudflare {
-            "catalog_image_tariff"
-        } else {
-            "provider"
-        };
         settle_hosted_usage_invocation(
             state,
             Some(&id),
             UsageInvocationSettlement {
-                status: if cost.is_some() {
+                status: if charge.cost.is_some() {
                     STATUS_COMPLETED
                 } else {
                     STATUS_UNKNOWN_USAGE
                 },
-                cost_micro_dollars: cost.unwrap_or(0),
+                input_tokens: charge.input_tokens,
+                output_tokens: charge.output_tokens,
+                cost_micro_dollars: charge.cost.unwrap_or(0),
                 latency_ms: Some(started.elapsed().as_secs_f64() * 1000.0),
                 provider_request_id: result.request_id,
                 raw_usage: Some(serde_json::json!({
                     "image_count": 1,
                     "provider_usage": result.usage,
-                    "cost_source": cost_source,
+                    "cost_source": charge.source,
                 })),
                 ..Default::default()
             },

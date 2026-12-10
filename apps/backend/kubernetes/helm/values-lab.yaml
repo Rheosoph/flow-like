@@ -1,0 +1,101 @@
+# Evaluation profile for three 8 GiB nodes with 100 GiB Longhorn disks.
+# Apply site settings, generated credentials and pinned images after this file.
+# All nodes may share a host; this profile does not establish host availability.
+api:
+  replicaCount: 1
+web:
+  replicaCount: 1
+channels:
+  nats:
+    image: nats:2.15.2-alpine@sha256:afae2fdbe2e326c65e1246cb83b9d05d319188734f3bd577ac8072daae78a10f
+
+# Enable remote table reads after the query image is available and pinned.
+query:
+  enabled: false
+  allowPrivateNetworks: false
+  memoryBytes: 1073741824
+  spillMaxBytes: 1073741824
+  spillSizeLimit: 1Gi
+  modelCacheMaxBytes: 536870912
+  modelCacheSizeLimit: 1Gi
+  resources:
+    requests: {cpu: "500m", memory: "1Gi"}
+    limits: {cpu: "2", memory: "2Gi"}
+compiler:
+  enabled: true
+  maxParallelTargets: 1
+  maxConcurrentJobs: 1
+  resources:
+    requests: {cpu: "250m", memory: "512Mi"}
+    limits: {cpu: "2", memory: "2Gi"}
+signaling:
+  enabled: true
+executorPool:
+  enabled: false
+
+executionManager:
+  replicaCount: 1
+  maxConcurrentExecutions: 6
+  warmPoolSize: 1
+  warmPoolCreationConcurrency: 1
+  sandbox:
+    memoryMb: 1024
+    cpus: 2
+    tmpMb: 128
+    # Four runs of one app share a 1280 MiB runner Pod and 2 CPUs. Each run may
+    # use 512 MiB; together they average 256 MiB before the largest is stopped.
+    runsPerSlot: 4
+    runMemoryMb: 512
+    slotMemoryMb: 1280
+  queueBridge:
+    replicaCount: 1
+    concurrency: 6
+
+# Single-instance database and object store are suitable for recovery exercises.
+# Use a separately managed database for customer production deployments.
+database:
+  internal:
+    persistence:
+      storageClass: longhorn-r3
+      size: 10Gi
+redis:
+  image: redis:7.4.11-alpine@sha256:d9436322172a5b482c187bf1f363d3c4fea086fcca6b9c8a94de8f0f39ed3193
+  master:
+    persistence:
+      storageClass: longhorn-r3
+      size: 2Gi
+rustfs:
+  console:
+    enabled: true
+  persistence:
+    storageClass: longhorn-r3
+    size: 20Gi
+
+# Base application claims total 32 GiB with the internal database, before snapshots.
+# Metrics and dashboards add 6 GiB. Keep their interfaces private.
+monitoring:
+  enabled: true
+  tracing:
+    enabled: false
+  prometheus:
+    image:
+      repository: quay.io/prometheus/prometheus
+      tag: v3.13.6-distroless
+      digest: sha256:a11ae29a22ff7594f9647416160e80aa3c3f2c1af50a0215529c387ba59b9244
+      pullPolicy: IfNotPresent
+    resources:
+      requests: {cpu: "100m", memory: "512Mi"}
+      limits: {cpu: "1", memory: "1Gi"}
+    retention: 2d
+    persistence:
+      storageClass: longhorn-r3
+      size: 5Gi
+  grafana:
+    image:
+      repository: grafana/grafana
+      tag: "13.3.2"
+      digest: sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101
+      pullPolicy: IfNotPresent
+    persistence:
+      storageClass: longhorn-r3
+      size: 1Gi

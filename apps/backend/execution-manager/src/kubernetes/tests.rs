@@ -43,13 +43,16 @@ impl KubeApi for FakeKube {
                 .iter()
                 .filter(|((stored, _), value)| {
                     stored == kind
-                        && selector.split(',').all(|part| {
-                            if let Some((key, expected)) = part.split_once('=') {
-                                value["metadata"]["labels"][key] == expected
-                            } else {
-                                value["metadata"]["labels"].get(part).is_some()
-                            }
-                        })
+                        && selector
+                            .split(',')
+                            .filter(|part| !part.is_empty())
+                            .all(|part| {
+                                if let Some((key, expected)) = part.split_once('=') {
+                                    value["metadata"]["labels"][key] == expected
+                                } else {
+                                    value["metadata"]["labels"].get(part).is_some()
+                                }
+                            })
                 })
                 .map(|(_, value)| value.clone())
                 .collect::<Vec<_>>();
@@ -129,6 +132,9 @@ impl ClaimStore for FakeClaims {
             Ok(added)
         }
     }
+    async fn slot(&self, run_id: &str) -> transport::TransportResult<Option<String>> {
+        Ok(self.values.lock().unwrap().get(run_id).cloned())
+    }
 }
 
 fn config() -> Config {
@@ -154,6 +160,7 @@ fn config() -> Config {
             warm_pool_size: 2,
             warm_create_concurrency: 2,
             warm_idle_seconds: 600,
+            admission_wait: 0,
             installation: "test".into(),
         }),
         image: format!("test/runner@sha256:{}", "a".repeat(64)),
@@ -164,11 +171,19 @@ fn config() -> Config {
         memory_mb: 1024,
         cpus: 1,
         tmp_mb: 256,
+        runs_per_slot: 1,
+        run_memory_mb: 512,
+        shared_memory_mb: None,
         runtime_class: "runsc".into(),
         key_id: "kid".into(),
+        cpu_target: 0.85,
+        lance_io_threads: 16,
+        node_pressure: 0.0,
         node_selector: json!({}),
         tolerations: json!([]),
+        affinity: json!({}),
         pull_secrets: json!([]),
+        ca_config_map: None,
         app_name: "flow-like".into(),
         kubernetes_host: "10.0.0.1".into(),
         kubernetes_port: 443,
@@ -180,11 +195,30 @@ fn payload(run: &str) -> Dispatch {
 }
 
 fn controller() -> (Arc<Manager>, Arc<FakeKube>, Arc<FakeClaims>) {
+    controller_with(config())
+}
+
+fn shared_controller(runs: usize) -> (Arc<Manager>, Arc<FakeKube>, Arc<FakeClaims>) {
+    let mut config = config();
+    config.runs_per_slot = runs;
+    controller_with(config)
+}
+
+fn controller_with(config: Config) -> (Arc<Manager>, Arc<FakeKube>, Arc<FakeClaims>) {
     let kube = Arc::new(FakeKube::default());
     let claims = Arc::new(FakeClaims::default());
-    let manager = Manager::new(config(), kube.clone(), claims.clone()).unwrap();
+    let manager = Manager::new(config, kube.clone(), claims.clone()).unwrap();
     manager.ready.store(true, Ordering::Release);
     (manager, kube, claims)
+}
+
+const MIB: u64 = 1024 * 1024;
+
+fn app_payload(run: &str, app: &str, board: &str) -> Dispatch {
+    let mut payload = payload(run);
+    payload.app_id = app.into();
+    payload.board_id = board.into();
+    payload
 }
 
 #[test]
@@ -204,7 +238,34 @@ fn runner_and_gateway_have_independent_capabilities_and_security_contexts() {
         json!(["/app/execution-slot"])
     );
     let env = runner["spec"]["containers"][0]["env"].as_array().unwrap();
-    assert!(env.iter().any(|item|item["name"]=="HTTP_PROXY" && item["value"]=="http://[fd00::1234]:3128"));
+    let variable = |name: &str| {
+        env.iter()
+            .find(|item| item["name"] == name)
+            .map(|item| item["value"].clone())
+    };
+    assert_eq!(
+        variable("SLOT_GATEWAY_ENDPOINT"),
+        Some(json!("[\"fd00::1234\",3128]"))
+    );
+    assert_eq!(variable("SLOT_RUNS"), Some(json!("1")));
+    assert!(variable("HTTP_PROXY").is_none());
+    assert!(variable("SLOT_RUN_MEMORY_MB").is_none());
+    assert_eq!(variable("SLOT_MEMORY_LIMIT_MB"), Some(json!("1024")));
+    assert_eq!(
+        runner["spec"]["containers"][0]["resources"]["limits"]["memory"],
+        "1024Mi"
+    );
+    assert_eq!(
+        runner["spec"]["containers"][0]["resources"]["requests"]["cpu"],
+        "100m"
+    );
+    assert!(
+        runner["spec"]["containers"][0]["volumeMounts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|mount| mount["mountPath"] == "/run/flow-like")
+    );
     for secret in [
         "GATEWAY_TOKEN",
         "BACKEND_KEY",
@@ -219,6 +280,45 @@ fn runner_and_gateway_have_independent_capabilities_and_security_contexts() {
         json!(["ALL"])
     );
     assert!(runner["spec"]["activeDeadlineSeconds"].as_u64().unwrap() >= 3600 + 600);
+}
+
+#[test]
+fn runner_site_trust_preserves_public_roots_without_mounting_secrets() {
+    let mut config = config();
+    let slot = Slot::new();
+    assert!(
+        !config.pod(&slot, false)["spec"]["volumes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|volume| volume["name"] == "site-trust")
+    );
+    config.ca_config_map = Some("flow-like-trust".into());
+    let runner = config.pod(&slot, false);
+    let spec = &runner["spec"];
+    let trust = &spec["volumes"][1];
+    assert_eq!(trust["configMap"]["name"], "flow-like-trust");
+    assert_eq!(trust["configMap"]["items"][0]["key"], "ca-bundle.crt");
+    assert!(trust.get("secret").is_none());
+    assert!(trust.get("hostPath").is_none());
+    assert_eq!(spec["containers"][0]["volumeMounts"][1]["readOnly"], true);
+    let env = spec["containers"][0]["env"].as_array().unwrap();
+    assert!(env.iter().any(|entry| entry["name"] == "SSL_CERT_FILE"
+        && entry["value"] == "/etc/flow-like/trust/ca-bundle.crt"));
+    assert!(
+        env.iter()
+            .any(|entry| entry["name"] == "NODE_EXTRA_CA_CERTS"
+                && entry["value"] == "/etc/flow-like/trust/ca.crt")
+    );
+    assert_eq!(
+        config.pod(&slot, true)["spec"]["volumes"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(spec["automountServiceAccountToken"], false);
+    assert_eq!(spec["dnsPolicy"], "None");
 }
 
 #[test]
@@ -438,6 +538,254 @@ async fn expired_slots_are_skipped_even_if_preparation_completed_out_of_order() 
     ));
 }
 
+fn waiting_controller(wait: u64, runs: usize) -> (Arc<Manager>, Arc<FakeKube>, Arc<FakeClaims>) {
+    let mut config = config();
+    config.runs_per_slot = runs;
+    let common = Arc::make_mut(&mut config.common);
+    common.admission_wait = wait;
+    common.warm_pool_size = 1;
+    controller_with(config)
+}
+
+async fn reserve_all(manager: &Arc<Manager>, runs: usize) -> Vec<Box<dyn Reservation>> {
+    let mut tasks = tokio::task::JoinSet::new();
+    for i in 0..runs {
+        let manager = manager.clone();
+        tasks.spawn(async move { manager.reserve(&payload(&format!("run-{i}"))).await });
+    }
+    let mut reserved = Vec::new();
+    while let Some(result) = tasks.join_next().await {
+        reserved.push(result.unwrap().unwrap());
+    }
+    reserved
+}
+
+#[tokio::test]
+async fn waiting_runs_get_slots_started_for_them_beyond_the_warm_reserve() {
+    let (manager, _, _) = waiting_controller(30, 1);
+    tokio::spawn(manager.clone().refill());
+    let _reserved = reserve_all(&manager, 4).await;
+    {
+        let state = manager.state.lock().unwrap();
+        assert_eq!(state.active.len(), 4);
+        assert_eq!(state.waiting_runs(), 0);
+    }
+    manager.stopping.cancel();
+}
+
+#[tokio::test]
+async fn waiting_runs_of_one_app_ask_for_as_many_shared_slots_as_they_fill() {
+    let (manager, _, _) = waiting_controller(30, 4);
+    tokio::spawn(manager.clone().refill());
+    let _reserved = reserve_all(&manager, 8).await;
+    {
+        let state = manager.state.lock().unwrap();
+        assert_eq!(state.active.len(), 2);
+        assert!(state.active.len() + state.warm.len() + state.creating <= 3);
+        assert_eq!(state.demanded_slots(|_| 4), 0);
+    }
+    manager.stopping.cancel();
+}
+
+#[test]
+fn shared_slot_pods_size_the_gateway_by_runs_and_carry_the_operators_affinity() {
+    let mut shared = config();
+    shared.runs_per_slot = 8;
+    shared.affinity = json!({"nodeAffinity":{"preferredDuringSchedulingIgnoredDuringExecution":[{"weight":30,"preference":{"matchExpressions":[{"key":"flow-like.io/dedicated","operator":"DoesNotExist"}]}}]}});
+    let slot = Slot::new();
+    let env = |pod: &Value, name: &str| {
+        pod["spec"]["containers"][0]["env"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["name"] == name)
+            .map(|item| item["value"].clone())
+    };
+    let (runner, gateway) = (shared.pod(&slot, false), shared.pod(&slot, true));
+    assert_eq!(env(&gateway, "GATEWAY_CONNECTIONS"), Some(json!("256")));
+    assert_eq!(
+        gateway["spec"]["containers"][0]["resources"]["limits"]["memory"],
+        "160Mi"
+    );
+    assert_eq!(env(&runner, "LANCE_IO_THREADS"), Some(json!("16")));
+    assert_eq!(runner["spec"]["affinity"], shared.affinity);
+    assert_eq!(gateway["spec"]["affinity"], shared.affinity);
+    shared.lance_io_threads = 0;
+    assert!(env(&shared.pod(&slot, false), "LANCE_IO_THREADS").is_none());
+    let single = config();
+    assert_eq!(
+        env(&single.pod(&slot, true), "GATEWAY_CONNECTIONS"),
+        Some(json!("64"))
+    );
+    let runner = single.pod(&slot, false);
+    assert!(env(&runner, "LANCE_IO_THREADS").is_none());
+    assert!(runner["spec"].get("affinity").is_none());
+}
+
+#[tokio::test]
+async fn a_slot_seats_a_run_only_while_the_expected_cost_fits_and_prefers_the_busiest() {
+    let (manager, _, _) = shared_controller(4);
+    let cost = |cpu: f64| Cost {
+        cpu,
+        memory: 64.0 * MIB as f64,
+    };
+    let (busy, quiet) = (Arc::new(Slot::new()), Arc::new(Slot::new()));
+    for slot in [&busy, &quiet] {
+        manager
+            .state
+            .lock()
+            .unwrap()
+            .active
+            .insert(slot.name.clone(), slot.clone());
+    }
+    busy.admit(&app_payload("run-a", "app", "board"), cost(0.5));
+    quiet.admit(&app_payload("run-b", "app", "board"), cost(0.3));
+    let state = manager.state.lock().unwrap();
+    let next = app_payload("run-c", "app", "board");
+    let chosen = manager.pack(&state, &next, cost(0.2)).unwrap();
+    assert_eq!(chosen.name, busy.name, "the busiest slot that fits");
+    let chosen = manager.pack(&state, &next, cost(0.5)).unwrap();
+    assert_eq!(chosen.name, quiet.name, "0.5 + 0.5 cores exceed 0.85");
+    assert!(manager.pack(&state, &next, cost(0.6)).is_none());
+    assert!(
+        manager
+            .pack(&state, &app_payload("run-d", "other", "board"), cost(0.1))
+            .is_none(),
+        "a slot never takes another app's runs"
+    );
+}
+
+#[tokio::test]
+async fn busy_nodes_raise_pressure_and_new_runners_prefer_the_cool_ones() {
+    let mut settings = config();
+    settings.runs_per_slot = 4;
+    settings.node_pressure = 0.8;
+    let (manager, kube, _) = controller_with(settings);
+    let node = |name: &str| {
+        json!({"metadata":{"name":name,"labels":{}},"spec":{},
+            "status":{"allocatable":{"cpu":"4"},"conditions":[{"type":"Ready","status":"True"}]}})
+    };
+    let usage =
+        |name: &str, cpu: &str| json!({"metadata":{"name":name,"labels":{}},"usage":{"cpu":cpu}});
+    {
+        let mut objects = kube.objects.lock().unwrap();
+        for name in ["hot", "cool"] {
+            objects.insert(("nodes".into(), name.into()), node(name));
+        }
+        objects.insert(
+            ("nodes.metrics".into(), "hot".into()),
+            usage("hot", "3900m"),
+        );
+        objects.insert(
+            ("nodes.metrics".into(), "cool".into()),
+            usage("cool", "1000m"),
+        );
+    }
+    tokio::spawn(manager.clone().watch_nodes());
+    for _ in 0..200 {
+        if !manager.placement().1.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let (pressure, cool) = manager.placement();
+    assert!(!pressure);
+    assert_eq!(
+        cool.iter()
+            .map(|(name, _)| name.as_str())
+            .collect::<Vec<_>>(),
+        ["cool"]
+    );
+    let slot = manager.create_slot().await.unwrap();
+    let pod = |suffix: &str| {
+        kube.objects.lock().unwrap()[&("pods".to_owned(), format!("{}-{suffix}", slot.name))]
+            .clone()
+    };
+    let preferred = &pod("runner")["spec"]["affinity"]["nodeAffinity"]["preferredDuringSchedulingIgnoredDuringExecution"];
+    assert_eq!(
+        preferred[0]["preference"]["matchFields"][0]["values"][0],
+        "cool"
+    );
+    assert!(pod("gateway")["spec"].get("affinity").is_none());
+    *manager.nodes.lock().unwrap() =
+        nodes::assess(&[node("hot")], &[usage("hot", "3900m")], &json!([]), 0.8).unwrap();
+    assert!(manager.placement().0);
+    assert!(manager.metrics().contains("executor_node_pressure 1\n"));
+    manager.stopping.cancel();
+}
+
+#[test]
+fn demand_rounds_up_per_app_because_a_slot_never_mixes_apps() {
+    let mut state = State::default();
+    state.waiting.insert("a".into(), 5);
+    state.waiting.insert("b".into(), 1);
+    assert_eq!(state.demanded_slots(|_| 4), 3);
+    assert_eq!(state.demanded_slots(|_| 1), 6);
+    assert_eq!(
+        state.demanded_slots(|app| if app == "a" { 2 } else { 4 }),
+        4,
+        "an app whose runs cost more is offered fewer seats per slot"
+    );
+    state.stop_waiting("b");
+    assert!(!state.waiting.contains_key("b"));
+    assert_eq!(state.waiting_runs(), 5);
+}
+
+#[tokio::test]
+async fn spare_warm_slots_beyond_the_reserve_retire_once_unused_for_a_while() {
+    let (manager, _, _) = waiting_controller(0, 1);
+    let mut old = Slot::new();
+    old.born -= LINGER_SECONDS + 1.0;
+    let young = [Arc::new(Slot::new()), Arc::new(Slot::new())];
+    manager
+        .state
+        .lock()
+        .unwrap()
+        .warm
+        .extend([Arc::new(old), young[0].clone(), young[1].clone()]);
+    manager.sweep_once().await.unwrap();
+    let names: Vec<_> = {
+        let state = manager.state.lock().unwrap();
+        state.warm.iter().map(|slot| slot.name.clone()).collect()
+    };
+    assert_eq!(names, [young[0].name.clone(), young[1].name.clone()]);
+}
+
+#[tokio::test]
+async fn a_waiting_run_is_refused_at_its_deadline_and_stops_counting_as_demand() {
+    let (manager, _, _) = waiting_controller(1, 1);
+    let started = Instant::now();
+    let waiter = tokio::spawn({
+        let manager = manager.clone();
+        async move { manager.reserve(&payload("run")).await.map(|_| ()) }
+    });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(manager.state.lock().unwrap().waiting_runs(), 1);
+    assert!(matches!(waiter.await.unwrap(), Err(Error::NoCapacity)));
+    assert!(started.elapsed() >= Duration::from_secs(1));
+    assert_eq!(manager.state.lock().unwrap().waiting_runs(), 0);
+}
+
+#[tokio::test]
+async fn a_permit_released_before_the_deadline_admits_the_waiting_request() {
+    let capacity = Arc::new(Semaphore::new(1));
+    let held = capacity.clone().try_acquire_owned().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let waiter = tokio::spawn({
+        let capacity = capacity.clone();
+        async move { crate::acquire_until(&capacity, deadline).await }
+    });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    drop(held);
+    let admitted = waiter.await.unwrap();
+    assert!(admitted.is_some());
+    assert!(
+        crate::acquire_until(&capacity, Instant::now() + Duration::from_millis(200))
+            .await
+            .is_none()
+    );
+}
+
 #[tokio::test]
 async fn startup_deadline_bounds_headers_without_shortening_execution_stream() {
     use tokio::io::AsyncWriteExt;
@@ -494,4 +842,326 @@ async fn read_http_head(socket: &mut tokio::net::TcpStream) {
     })
     .await
     .unwrap();
+}
+
+#[test]
+fn shared_slot_pays_shared_pages_once_plus_each_run_budget() {
+    let mut config = config();
+    config.runs_per_slot = 4;
+    let slot = Slot::new();
+    let runner = config.pod(&slot, false);
+    let container = &runner["spec"]["containers"][0];
+    assert_eq!(container["resources"]["limits"]["memory"], "2304Mi");
+    assert_eq!(container["resources"]["requests"]["memory"], "2304Mi");
+    assert_eq!(container["resources"]["requests"]["cpu"], "200m");
+    assert_eq!(container["resources"]["limits"]["cpu"], "1");
+    let env = container["env"].as_array().unwrap();
+    let variable = |name: &str| {
+        env.iter()
+            .find(|item| item["name"] == name)
+            .map(|item| item["value"].clone())
+    };
+    assert_eq!(variable("SLOT_RUNS"), Some(json!("4")));
+    assert_eq!(variable("SLOT_RUN_MEMORY_MB"), Some(json!("512")));
+    assert_eq!(variable("SLOT_MEMORY_LIMIT_MB"), Some(json!("2304")));
+    config.shared_memory_mb = Some(1536);
+    let overcommitted = config.pod(&slot, false);
+    assert_eq!(
+        overcommitted["spec"]["containers"][0]["resources"]["limits"]["memory"],
+        "1536Mi"
+    );
+    assert_eq!(variable("SLOT_TMP_MB"), Some(json!("256")));
+    assert_eq!(
+        runner["spec"]["volumes"][0]["emptyDir"]["sizeLimit"],
+        "16Mi"
+    );
+    assert!(
+        !container["volumeMounts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|mount| mount["mountPath"] == "/run/flow-like")
+    );
+    assert_eq!(
+        config.pod(&slot, true)["spec"]["containers"][0]["resources"]["limits"]["memory"],
+        "144Mi",
+        "128 MiB plus 1 MiB per 8 of the 4 runs' 128 connections"
+    );
+}
+
+#[tokio::test]
+async fn shared_slots_pack_runs_of_one_app_and_keep_apps_apart() {
+    let (manager, kube, _) = shared_controller(2);
+    let (first, second) = (Arc::new(Slot::new()), Arc::new(Slot::new()));
+    manager
+        .state
+        .lock()
+        .unwrap()
+        .warm
+        .extend([first.clone(), second.clone()]);
+    let _one = manager
+        .reserve(&app_payload("run-1", "app", "board"))
+        .await
+        .unwrap();
+    let _two = manager
+        .reserve(&app_payload("run-2", "app", "board"))
+        .await
+        .unwrap();
+    assert_eq!(first.tenancy().runs.len(), 2);
+    assert_eq!(manager.state.lock().unwrap().warm.len(), 1);
+    let _three = manager
+        .reserve(&app_payload("run-3", "app", "board"))
+        .await
+        .unwrap();
+    assert_eq!(second.tenancy().runs.len(), 1);
+    assert!(matches!(
+        manager
+            .reserve(&app_payload("run-4", "other", "board"))
+            .await,
+        Err(Error::NoCapacity)
+    ));
+    assert!(matches!(
+        manager.reserve(&app_payload("run-3", "app", "board")).await,
+        Err(Error::Cancelled)
+    ));
+    assert!(second.tenancy().runs.contains_key("run-3"));
+    assert!(manager.metrics().contains("executor_active 3\n"));
+    assert!(manager.metrics().contains("executor_active_slots 2\n"));
+    assert!(kube.events.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_shared_slot_that_fails_an_admission_takes_no_more_runs() {
+    let (manager, _, _) = shared_controller(2);
+    let slot = Arc::new(Slot::new());
+    manager
+        .state
+        .lock()
+        .unwrap()
+        .active
+        .insert(slot.name.clone(), slot.clone());
+    let run = app_payload("run-1", "app", "board");
+    slot.admit(&run, Cost::default());
+    assert!(
+        manager
+            .execute_slot(&slot, run, Mode::Stream, EventSink::default())
+            .await
+            .is_err()
+    );
+    assert!(slot.tenancy().closed);
+    assert!(
+        manager
+            .pack(
+                &manager.state.lock().unwrap(),
+                &app_payload("run-2", "app", "board"),
+                Cost::default()
+            )
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn a_fresh_slot_another_run_joined_keeps_it_when_the_first_claim_fails() {
+    let (manager, _, claims) = shared_controller(2);
+    let slot = Arc::new(Slot::new());
+    slot.admit(&app_payload("run-b", "app", "board"), Cost::default());
+    manager.state.lock().unwrap().warm.push_back(slot.clone());
+    claims
+        .values
+        .lock()
+        .unwrap()
+        .insert("run-a".into(), "elsewhere".into());
+    assert!(matches!(
+        manager.reserve(&app_payload("run-a", "app", "board")).await,
+        Err(Error::Cancelled)
+    ));
+    let state = manager.state.lock().unwrap();
+    assert!(
+        state.warm.is_empty(),
+        "A slot bound to an app is never warm"
+    );
+    assert!(state.active.contains_key(&slot.name));
+    let tenancy = slot.tenancy();
+    assert!(tenancy.runs.contains_key("run-b"));
+    assert!(!tenancy.runs.contains_key("run-a"));
+    assert_eq!(tenancy.app.as_deref(), Some("app"));
+}
+
+#[tokio::test]
+async fn memory_exhaustion_names_the_same_culprit_to_every_run() {
+    let (manager, kube, _) = shared_controller(3);
+    let slot = manager.create_slot().await.unwrap();
+    for (run, board) in [
+        ("run-a", "board-a"),
+        ("run-b", "board-b"),
+        ("run-c", "board-c"),
+    ] {
+        slot.admit(&app_payload(run, "app", board), Cost::default());
+    }
+    slot.observe("run-a", Some(200 * MIB), None, None);
+    slot.observe("run-a", Some(300 * MIB), None, None);
+    slot.observe("run-b", Some(380 * MIB), None, None);
+    slot.observe("run-b", Some(380 * MIB), None, None);
+    slot.observe("run-c", Some(50 * MIB), Some(60 * MIB), None);
+    {
+        let mut objects = kube.objects.lock().unwrap();
+        let pod = objects
+            .get_mut(&("pods".into(), format!("{}-runner", slot.name)))
+            .unwrap();
+        pod["status"]["phase"] = "Failed".into();
+        pod["status"]["containerStatuses"] =
+            json!([{"state":{"terminated":{"reason":"OOMKilled","exitCode":137}}}]);
+    }
+    let victim = manager.sandbox_failure(&slot, "run-b").await.unwrap();
+    let culprit = manager.sandbox_failure(&slot, "run-a").await.unwrap();
+    assert!(
+        matches!(&victim, Error::Stopped(message) if message.contains("run run-a (board board-a)") && message.contains("300 MiB") && message.contains("1792 MiB")),
+        "{victim}"
+    );
+    assert!(
+        matches!(&culprit, Error::Stopped(message) if message.starts_with("This run most likely exhausted") && message.contains("2 other runs")),
+        "{culprit}"
+    );
+    assert!(slot.tenancy().dead && slot.tenancy().closed);
+    assert!(
+        manager
+            .metrics()
+            .contains("executor_sandbox_memory_exhausted_total 1\n")
+    );
+}
+
+#[tokio::test]
+async fn a_sandbox_ended_for_another_reason_is_reported_as_such() {
+    let (manager, kube, _) = controller();
+    let slot = manager.create_slot().await.unwrap();
+    slot.admit(&payload("run"), Cost::default());
+    kube.objects
+        .lock()
+        .unwrap()
+        .get_mut(&("pods".into(), format!("{}-runner", slot.name)))
+        .unwrap()["status"] = json!({"phase":"Failed","reason":"DeadlineExceeded"});
+    let error = manager.sandbox_failure(&slot, "run").await.unwrap();
+    assert!(
+        matches!(&error, Error::Stopped(message) if message.contains("(DeadlineExceeded)")),
+        "{error}"
+    );
+}
+
+#[test]
+fn supervisor_stops_become_user_facing_reasons() {
+    let (manager, _, _) = shared_controller(4);
+    let budget = manager.stop_error(
+        &json!({"reason":"memory_budget","memory_bytes":600 * MIB,"limit_bytes":512 * MIB}),
+    );
+    assert!(
+        matches!(&budget, Error::Stopped(message) if message.contains("600 MiB") && message.contains("512 MiB")),
+        "{budget}"
+    );
+    let pressure = manager.stop_error(&json!({"reason":"memory_pressure","memory_bytes":300 * MIB,"available_bytes":10 * MIB,"neighbours":1}));
+    assert!(
+        matches!(&pressure, Error::Stopped(message) if message.contains("protect 1 other run:") && message.contains("300 MiB")),
+        "{pressure}"
+    );
+    assert!(matches!(
+        manager.stop_error(&json!({"reason":"cancelled"})),
+        Error::Cancelled
+    ));
+    assert_eq!(manager.state.lock().unwrap().memory_stops, 2);
+}
+
+#[tokio::test]
+async fn idle_shared_slots_linger_then_close_against_packing() {
+    let (manager, _, _) = shared_controller(2);
+    let slot = Arc::new(Slot::new());
+    manager
+        .state
+        .lock()
+        .unwrap()
+        .active
+        .insert(slot.name.clone(), slot.clone());
+    slot.admit(&payload("run"), Cost::default());
+    assert!(manager.idle_shared_slots().is_empty());
+    {
+        let mut tenancy = slot.tenancy();
+        tenancy.runs.clear();
+        tenancy.idle_since = now();
+    }
+    assert!(manager.idle_shared_slots().is_empty());
+    assert!(
+        manager
+            .pack(
+                &manager.state.lock().unwrap(),
+                &payload("next"),
+                Cost::default()
+            )
+            .is_some()
+    );
+    slot.tenancy().idle_since = now() - LINGER_SECONDS - 1.0;
+    assert_eq!(manager.idle_shared_slots().len(), 1);
+    assert!(slot.tenancy().closed);
+    assert!(
+        manager
+            .pack(
+                &manager.state.lock().unwrap(),
+                &payload("next"),
+                Cost::default()
+            )
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn cancelling_a_shared_run_falls_back_to_terminating_its_slot() {
+    let (manager, kube, claims) = shared_controller(2);
+    let slot = manager.create_slot().await.unwrap();
+    assert!(claims.claim("run", &slot.name).await.unwrap());
+    for suffix in ["-runner", "-gateway"] {
+        kube.objects
+            .lock()
+            .unwrap()
+            .get_mut(&("pods".into(), format!("{}{suffix}", slot.name)))
+            .unwrap()["status"]["podIP"] = Value::Null;
+    }
+    assert_eq!(manager.cancel("run").await.unwrap()["terminated"], true);
+    assert!(
+        kube.get("configmaps", &manager.config.marker_name("run"))
+            .await
+            .unwrap()
+            .is_some()
+    );
+    for suffix in ["-runner", "-gateway"] {
+        assert!(
+            kube.get("pods", &format!("{}{suffix}", slot.name))
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+}
+
+#[tokio::test]
+async fn cancel_through_a_claim_spares_a_pod_bound_to_another_run() {
+    let (manager, kube, claims) = controller();
+    let slot = manager.create_slot().await.unwrap();
+    assert!(claims.claim("run", &slot.name).await.unwrap());
+    for suffix in ["-runner", "-gateway"] {
+        kube.request(
+            Method::PATCH,
+            "pods",
+            Some(&format!("{}{suffix}", slot.name)),
+            Some(manager.config.bind("other", now() + 60.0, now())),
+            &[],
+        )
+        .await
+        .unwrap();
+    }
+    assert_eq!(manager.cancel("run").await.unwrap()["terminated"], true);
+    for suffix in ["-runner", "-gateway"] {
+        assert!(
+            kube.get("pods", &format!("{}{suffix}", slot.name))
+                .await
+                .unwrap()
+                .is_some()
+        );
+    }
 }

@@ -4,6 +4,7 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 #[path = "../../shared/api_bootstrap.rs"]
 mod bootstrap;
 mod compute_attempt;
+mod table_committer;
 mod telemetry;
 
 use flow_like_api::construct_router;
@@ -16,6 +17,9 @@ use tracing::Instrument;
 #[flow_like_types::tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Error> {
     let telemetry = telemetry::init()?;
+    if table_committer::selected() {
+        return table_committer::run(telemetry).await;
+    }
     let app = initialize()
         .instrument(
             tracing::info_span!(target: "flow_like::observability", parent: None, "api.initialize"),

@@ -49,6 +49,8 @@ class LocalChannel {
 }
 
 const PROMPT_TITLE = "Third-Party Authorization Required";
+const initialPageUrl = window.location.href;
+const hostedOrigin = "https://workflows.company.test:8443";
 const hub = getApiOrigin();
 const requirement = {
 	provider_id: "google",
@@ -134,6 +136,7 @@ async function click(element: Element | null | undefined) {
 }
 
 beforeEach(async () => {
+	window.location.href = `${hostedOrigin}/a/published-app`;
 	(
 		globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
 	).IS_REACT_ACT_ENVIRONMENT = true;
@@ -178,6 +181,7 @@ afterEach(async () => {
 	release();
 	vi.restoreAllMocks();
 	vi.unstubAllGlobals();
+	window.location.href = initialPageUrl;
 });
 
 describe("HostedOAuthPrompt", () => {
@@ -193,11 +197,15 @@ describe("HostedOAuthPrompt", () => {
 		await click(button("Authorize"));
 		await until(() => opened.length === 1);
 		expect(opened[0].startsWith(`${google.auth_url}?`)).toBe(true);
+		expect(new URL(opened[0]).searchParams.get("redirect_uri")).toBe(
+			`${hostedOrigin}/thirdparty/callback`,
+		);
 
 		// The callback tab exchanges the code, stores the sign-in and announces it.
 		const state = new URL(opened[0]).searchParams.get("state") ?? "";
 		const pending = await oauthTokenStore.getPendingAuth(state);
 		if (!pending) throw new Error("Authorize stored no pending sign-in");
+		expect(pending.redirectUri).toBe(`${hostedOrigin}/thirdparty/callback`);
 		const token: IStoredOAuthToken = {
 			providerId: "google",
 			binding: pending.binding,

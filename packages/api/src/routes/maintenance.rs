@@ -339,18 +339,8 @@ const CAPACITY_REPAIR_BUDGET: std::time::Duration = std::time::Duration::from_se
 async fn run_sweep(state: &AppState) -> Result<RunSweepMaintenanceResult, ApiError> {
     recover_capacity_and_payloads(state).await;
     traced!(
-        "maintenance.quota_unstarted_releases",
-        crate::quota::recover_unstarted_releases(&state.db, state.db_dialect, 100)
-    )
-    .await?;
-    traced!(
-        "maintenance.quota_flag_stale",
-        crate::quota::flag_stale(&state.db, 100)
-    )
-    .await?;
-    traced!(
-        "maintenance.quota_runtime_receipts",
-        crate::quota::reconcile_runtime_receipts(state)
+        "maintenance.quota_recovery",
+        crate::quota::recover_stale(state)
     )
     .await?;
     traced!(

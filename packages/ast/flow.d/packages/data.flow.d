@@ -5860,9 +5860,9 @@ declare namespace microsoft {
         function filterInteractions({ interactions: Struct[], interactionType?: string }): { filtered: Struct[], count: int };
 
         /**
-         * Get Microsoft 365 Copilot interaction history (prompts and responses)
+         * Export Copilot interactions using a Microsoft Graph (Token) provider with application permission AiEnterpriseInteraction.Read.All. Delegated OAuth is not supported by this endpoint.
          * @node data_microsoft_copilot_get_interactions @alias dataMicrosoftCopilotGetInteractions
-         * @param provider — Microsoft Graph provider
+         * @param provider — Microsoft Graph (Token) provider with application permission AiEnterpriseInteraction.Read.All
          * @param userId — User ID to get interactions for
          * @param appClassFilter (optional) — Filter by app (e.g., IPM.SkypeTeams.Message.Copilot.BizChat)
          * @param top (optional) — Maximum number of results
@@ -5875,9 +5875,10 @@ declare namespace microsoft {
         function getInteractions({ provider: Struct, userId: string, appClassFilter?: string, top?: int, useBeta?: bool }): { interactions: Struct[], count: int, errorMessage: string };
 
         /**
-         * Get a specific AI insight from a Teams meeting
+         * Get a specific AI insight from a Teams meeting. Requires a Microsoft 365 Copilot license; User.Read resolves the signed-in user when User ID is empty.
          * @node data_microsoft_copilot_get_meeting_insight @alias dataMicrosoftCopilotGetMeetingInsight
          * @param provider — Microsoft Graph provider
+         * @param userId (optional) — User object ID; leave empty to resolve the signed-in user. Access still depends on the token's permissions.
          * @param meetingId — Online meeting ID
          * @param insightId — AI insight ID
          * @returns insight
@@ -5886,10 +5887,10 @@ declare namespace microsoft {
          * @returns errorMessage
          * @impure has side effects / drives control flow
          */
-        function getMeetingInsight({ provider: Struct, meetingId: string, insightId: string }): { insight: Struct, actionItems: Struct[], meetingNotes: Struct[], errorMessage: string };
+        function getMeetingInsight({ provider: Struct, userId?: string, meetingId: string, insightId: string }): { insight: Struct, actionItems: Struct[], meetingNotes: Struct[], errorMessage: string };
 
         /**
-         * Get the current user's Copilot settings and preferences
+         * Unverified integration: /me/settings/copilot is not a documented Microsoft Graph endpoint, and no supported permission is established. This node is not qualified for use.
          * @node data_microsoft_copilot_get_user_settings @alias dataMicrosoftCopilotGetUserSettings
          * @param provider — Microsoft Graph provider
          * @returns settings — Raw settings data
@@ -5899,16 +5900,17 @@ declare namespace microsoft {
         function getUserSettings({ provider: Struct }): { settings: Struct, errorMessage: string };
 
         /**
-         * Get AI-generated meeting notes and action items from Teams meetings
+         * Get AI-generated meeting notes and action items from Teams meetings. Requires a Microsoft 365 Copilot license; User.Read resolves the signed-in user when User ID is empty.
          * @node data_microsoft_copilot_list_meeting_insights @alias dataMicrosoftCopilotListMeetingInsights
          * @param provider — Microsoft Graph provider
+         * @param userId (optional) — User object ID; leave empty to resolve the signed-in user. Access still depends on the token's permissions.
          * @param meetingId — Online meeting ID
          * @returns insights
          * @returns count
          * @returns errorMessage
          * @impure has side effects / drives control flow
          */
-        function listMeetingInsights({ provider: Struct, meetingId: string }): { insights: Struct[], count: int, errorMessage: string };
+        function listMeetingInsights({ provider: Struct, userId?: string, meetingId: string }): { insights: Struct[], count: int, errorMessage: string };
 
         /**
          * Perform hybrid semantic and lexical search across OneDrive for work or school content using the official Microsoft 365 Copilot Search API
@@ -5929,15 +5931,17 @@ declare namespace microsoft {
          * Subscribe to change notifications for Copilot interactions
          * @node data_microsoft_copilot_subscribe_notifications @alias dataMicrosoftCopilotSubscribeNotifications
          * @param provider — Microsoft Graph provider
+         * @param userId (optional) — User object ID; leave empty to resolve the signed-in user. Access still depends on the token's permissions.
          * @param notificationUrl — Webhook URL to receive notifications
-         * @param expirationMinutes (optional) — Subscription expiration time
+         * @param expirationMinutes (optional) — 1-4320 minutes. More than 60 requires a lifecycle URL; Graph raises values below 45 to 45.
+         * @param lifecycleNotificationUrl (optional) — HTTPS endpoint for lifecycle notifications; required when expiration exceeds 60 minutes
          * @param clientState (optional) — Optional client state for validation
          * @returns subscriptionId
          * @returns expirationDateTime
          * @returns errorMessage
          * @impure has side effects / drives control flow
          */
-        function subscribeNotifications({ provider: Struct, notificationUrl: string, expirationMinutes?: int, clientState?: string }): { subscriptionId: string, expirationDateTime: string, errorMessage: string };
+        function subscribeNotifications({ provider: Struct, userId?: string, notificationUrl: string, expirationMinutes?: int, lifecycleNotificationUrl?: string, clientState?: string }): { subscriptionId: string, expirationDateTime: string, errorMessage: string };
     }
 
     namespace copilotStudio {
@@ -6003,7 +6007,7 @@ declare namespace microsoft {
         /**
          * List the Copilot Studio agents in the Dataverse environments the user can access (Dataverse bot table). Signs in to Microsoft Dataverse separately; plain chat users may lack read access to the bot table. Each result carries a connection string and agent reference.
          * @node data_microsoft_copilot_studio_list_agents @alias dataMicrosoftCopilotStudioListAgents
-         * @param environmentUrl (optional) — Dataverse URL of one environment (https://<org>.crm.dynamics.com); leave empty for all accessible environments
+         * @param environmentUrl (optional) — Dataverse application or Web API origin (https://<org>[.api].crm[N].dynamics.com); leave empty for all accessible environments
          * @param publishedOnly (optional) — Only return agents that have been published
          * @returns agents — Agents with their environment, connection string and agent reference
          * @returns errorMessage — Why listing failed
@@ -6030,7 +6034,7 @@ declare namespace microsoft {
         function providerOauth(): Struct;
 
         /**
-         * Use a delegated Power Platform access token (audience https://api.powerplatform.com, scope CopilotStudio.Copilots.Invoke), for example from your own identity broker. App-only tokens are not supported by Copilot Studio.
+         * Use a delegated Power Platform access token (audience https://api.powerplatform.com, scope CopilotStudio.Copilots.Invoke), for example from your own identity broker. App-only access requires a separately configured agent that supports S2S authentication.
          * @node data_microsoft_copilot_studio_provider_token @alias dataMicrosoftCopilotStudioProviderToken
          * @param token — Delegated Power Platform access token (audience https://api.powerplatform.com)
          * @returns provider — Copilot Studio provider with a delegated Power Platform token
@@ -6509,7 +6513,7 @@ declare namespace microsoft {
          * List Outlook email messages
          * @node data_microsoft_outlook_list_messages @alias dataMicrosoftOutlookListMessages
          * @param provider — Microsoft Graph provider
-         * @param folderId (optional) — Mail folder ID (empty for inbox)
+         * @param folderId (optional) — Mail folder ID or well-known name. Empty lists all messages; use inbox for Inbox.
          * @param filter (optional) — OData filter (e.g., 'isRead eq false')
          * @param top (optional) — Maximum messages to return
          * @returns messages — List of email messages
@@ -6565,6 +6569,81 @@ declare namespace microsoft {
          * @impure has side effects / drives control flow
          */
         function updateCalendarEvent({ provider: Struct, eventId: string, subject?: string, body?: string, startDateTime?: string, endDateTime?: string, timeZone?: string, location?: string }): { event: Struct, errorMessage: string };
+
+        namespace shared {
+            // === Data/Microsoft/Outlook/Shared Mailboxes ===
+
+            /**
+             * Get Shared Message in a mailbox delegated to the signed-in user. Exchange mailbox permissions are also required.
+             * @node data_microsoft_outlook_shared_get_message @alias dataMicrosoftOutlookSharedGetMessage
+             * @param provider — Microsoft Graph provider
+             * @param messageId — The message ID
+             * @param mailbox — User principal name of the shared mailbox. It may differ from its primary email address.
+             * @returns message — The email message
+             * @returns errorMessage
+             * @impure has side effects / drives control flow
+             */
+            function getMessage({ provider: Struct, messageId: string, mailbox: string }): { message: Struct, errorMessage: string };
+
+            /**
+             * Get Shared Message Attachments in a mailbox delegated to the signed-in user. Exchange mailbox permissions are also required.
+             * @node data_microsoft_outlook_shared_get_message_attachments @alias dataMicrosoftOutlookSharedGetMessageAttachments
+             * @param provider — Microsoft Graph provider
+             * @param message — Outlook message from List Messages or Get Message
+             * @param mailbox — User principal name of the shared mailbox. It may differ from its primary email address.
+             * @returns attachments — List of message attachments
+             * @returns count — Number of attachments
+             * @returns errorMessage
+             * @impure has side effects / drives control flow
+             */
+            function getMessageAttachments({ provider: Struct, message: Struct, mailbox: string }): { attachments: Struct[], count: int, errorMessage: string };
+
+            /**
+             * List Shared Mail Folders in a mailbox delegated to the signed-in user. Exchange mailbox permissions are also required.
+             * @node data_microsoft_outlook_shared_list_mail_folders @alias dataMicrosoftOutlookSharedListMailFolders
+             * @param provider — Microsoft Graph provider
+             * @param mailbox — User principal name of the shared mailbox. It may differ from its primary email address.
+             * @returns folders — List of mail folders
+             * @returns count — Number of folders
+             * @returns errorMessage
+             * @impure has side effects / drives control flow
+             */
+            function listMailFolders({ provider: Struct, mailbox: string }): { folders: Struct[], count: int, errorMessage: string };
+
+            /**
+             * List Shared Messages in a mailbox delegated to the signed-in user. Exchange mailbox permissions are also required.
+             * @node data_microsoft_outlook_shared_list_messages @alias dataMicrosoftOutlookSharedListMessages
+             * @param provider — Microsoft Graph provider
+             * @param folderId (optional) — Mail folder ID or well-known name. Empty lists all messages; use inbox for Inbox.
+             * @param filter (optional) — OData filter (e.g., 'isRead eq false')
+             * @param top (optional) — Maximum messages to return
+             * @param mailbox — User principal name of the shared mailbox. It may differ from its primary email address.
+             * @returns messages — List of email messages
+             * @returns count — Number of messages
+             * @returns errorMessage
+             * @impure has side effects / drives control flow
+             */
+            function listMessages({ provider: Struct, folderId?: string, filter?: string, top?: int, mailbox: string }): { messages: Struct[], count: int, errorMessage: string };
+
+            /**
+             * Send from a shared mailbox using its Sent Items folder. Requires Mail.Send.Shared, Exchange Full Access, and Send As or Send on Behalf permission.
+             * @node data_microsoft_outlook_shared_send_message @alias dataMicrosoftOutlookSharedSendMessage
+             * @param provider — Microsoft Graph provider
+             * @param to — Recipient email addresses (comma-separated)
+             * @param cc (optional) — CC recipients (comma-separated)
+             * @param subject — Email subject
+             * @param body — Email body content
+             * @param isHtml (optional) — Whether the body is HTML content
+             * @param attachments — Outlook attachments to include, such as those from Get Message Attachments
+             * @param saveToSentItems (optional) — Save the message to Sent Items folder
+             * @param files (optional) — Files to attach, together at most 3 MiB
+             * @param mailbox — User principal name of the shared mailbox. It may differ from its primary email address.
+             * @param fromAddress — Primary SMTP email address of the shared mailbox. This can differ from its UPN.
+             * @returns errorMessage
+             * @impure has side effects / drives control flow
+             */
+            function sendMessage({ provider: Struct, to: string, cc?: string, subject: string, body: string, isHtml?: bool, attachments: Struct[], saveToSentItems?: bool, files?: Struct[], mailbox: string, fromAddress: string }): string;
+        }
     }
 
     namespace planner {

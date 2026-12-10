@@ -2809,7 +2809,7 @@ fn jwk_key_family_matches(jwk: &Jwk, alg: Algorithm) -> bool {
             matches!(alg, Algorithm::ES256 | Algorithm::ES384)
         }
         AlgorithmParameters::OctetKeyPair(_) => alg == Algorithm::EdDSA,
-        AlgorithmParameters::OctetKey(_) => false,
+        _ => false,
     }
 }
 

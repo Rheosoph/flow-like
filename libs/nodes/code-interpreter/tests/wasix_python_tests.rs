@@ -190,24 +190,21 @@ async fn failures_come_back_as_statuses() {
 
 /// Current-thread, like the Lambda executor that prepares its image with this.
 #[tokio::test]
-async fn a_prepared_directory_serves_a_host_that_neither_downloads_nor_compiles() {
+async fn a_prepared_directory_serves_a_host_that_downloads_nothing_and_writes_no_modules() {
     let prebuilt = tempfile::tempdir().unwrap();
     let Some(baking) = host(prebuilt.path()) else {
         return;
     };
     let started = Instant::now();
-    let compiled = baking.prepare().await.unwrap();
-    eprintln!("prepare: {compiled:?} in {:?}", started.elapsed());
+    let prepared = baking.prepare().await.unwrap();
+    eprintln!("prepare: {prepared:?} in {:?}", started.elapsed());
     for part in ["artifacts", "wasix-python-layer", "wasix-modules"] {
         eprintln!(
             "{part}: {} MB",
             dir_bytes(&prebuilt.path().join(part)) / 1_000_000
         );
     }
-    assert!(
-        compiled.programs >= 3 && compiled.libraries > 100,
-        "{compiled:?}"
-    );
+    assert!(prepared.modules > 3, "{prepared:?}");
     drop(baking);
 
     let data = tempfile::tempdir().unwrap();
@@ -216,29 +213,43 @@ async fn a_prepared_directory_serves_a_host_that_neither_downloads_nor_compiles(
     assert_eq!(offline.download_bytes(), 0);
     assert_eq!(offline.python_layer_download_bytes(), 0);
 
-    let mut request = python(
+    let mut core = python(
         r#"
-import numpy as np, scipy.stats, sklearn.linear_model, statsmodels.api as sm, PIL.Image, lxml.etree
+import numpy as np, pandas as pd, PIL.Image
+outputs["sum"] = int(pd.Series(np.arange(5)).sum())
+"#,
+    );
+    core.packages = vec!["pandas".to_string()];
+    let core = run(&offline, "prepared core", core).await;
+    assert_eq!(
+        core.status,
+        SandboxStatus::Ok,
+        "{:?}\n{}",
+        core.error,
+        core.stderr
+    );
+    assert_eq!(core.outputs, json!({ "sum": 10 }));
+
+    let mut rest = python(
+        r#"
+import numpy as np, sklearn.linear_model
 x = np.arange(10.0)
 fit = sklearn.linear_model.LinearRegression().fit(x.reshape(-1, 1), 2 * x + 1)
 outputs["slope"] = round(float(fit.coef_[0]), 3)
 "#,
     );
-    request.packages = vec!["scikit-learn".to_string()];
-    let response = run(&offline, "prebuilt libraries", request).await;
+    rest.packages = vec!["scikit-learn".to_string()];
+    let rest = run(&offline, "scipy and scikit-learn compiled in memory", rest).await;
     assert_eq!(
-        response.status,
+        rest.status,
         SandboxStatus::Ok,
         "{:?}\n{}",
-        response.error,
-        response.stderr
+        rest.error,
+        rest.stderr
     );
-    assert_eq!(response.outputs, json!({ "slope": 2.0 }));
-    let compiled_here = std::fs::read_dir(data.path().join("wasix-modules"))
-        .map(|entries| entries.count())
-        .unwrap_or(0);
-    assert_eq!(
-        compiled_here, 0,
-        "a module was compiled although it was prebuilt"
+    assert_eq!(rest.outputs, json!({ "slope": 2.0 }));
+    assert!(
+        !data.path().join("wasix-modules").exists(),
+        "a host with a prepared directory wrote compiled modules"
     );
 }

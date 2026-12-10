@@ -168,9 +168,9 @@
 			"ttl_seconds": 14400
 		}
 	},
-	"terms_of_service": "https://great-co.de/eula/",
+	"terms_of_service": "https://flow-like.com/eula",
 	"legal_notice": "https://flow-like.com/legal-notice",
-	"privacy_policy": "https://great-co.de/privacy-policy/",
+	"privacy_policy": "https://flow-like.com/privacy-policy",
 	"contact": {
 		"name": "Support Team",
 		"email": "help@great-co.de",

@@ -992,7 +992,7 @@ mod tests {
         let forged = jsonwebtoken::encode(
             &jsonwebtoken::Header::new(Algorithm::HS256),
             &claims,
-            &jsonwebtoken::EncodingKey::from_secret(b"test-only"),
+            &jsonwebtoken::EncodingKey::from_secret(b"test-only").unwrap(),
         )
         .unwrap();
         assert!(verify_token(&c, &forged, &keys, &activity).is_err());

@@ -36,6 +36,7 @@ spec:
             - secretRef: {name: {{ .Values.rustfs.existingSecret }}}
             {{- end }}
           env:
+            {{- include "flow-like.trustEnv" . | nindent 12 }}
             - name: S3_INTERNAL_ENDPOINT
               value: {{ include "flow-like.objectStoreStsEndpoint" . | quote }}
             - name: STS_ENDPOINT_URL
@@ -58,6 +59,10 @@ spec:
             - name: LOCKED_BUCKET
               value: {{ . | quote }}
             {{- end }}
+          {{- if include "flow-like.trustConfigMap" . }}
+          volumeMounts:
+            {{- include "flow-like.trustMount" . | nindent 12 }}
+          {{- end }}
           securityContext:
             runAsNonRoot: true
             runAsUser: 65532
@@ -67,4 +72,8 @@ spec:
             seccompProfile: {type: RuntimeDefault}
           resources:
             {{- toYaml .Values.rustfs.bootstrap.resources | nindent 12 }}
+      {{- if include "flow-like.trustConfigMap" . }}
+      volumes:
+        {{- include "flow-like.trustVolume" . | nindent 8 }}
+      {{- end }}
 {{- end }}

@@ -16,6 +16,7 @@ import {
 import { useAuth } from "react-oidc-context";
 import { useInvoke } from "../../hooks/use-invoke";
 import { useNetworkStatus } from "../../hooks/use-network-status";
+import { useRecentAppScope } from "../../hooks/use-recent-apps";
 import { isTransportFailure } from "../../lib/api-error";
 import { getApiOrigin } from "../../lib/api-url";
 import {
@@ -943,11 +944,7 @@ export function UsePageContent({
 		return resolvedCurrentEvent;
 	}, [effectiveRouteEvent, resolvedCurrentEvent]);
 
-	const recentUseScope = JSON.stringify([
-		getApiOrigin(backend.profile),
-		backend.profile?.id ?? "",
-		(auth.isAuthenticated ? auth.user?.profile.sub : undefined) ?? "local",
-	]);
+	const recentUseScope = JSON.stringify(useRecentAppScope());
 	const lastTrackedApp = useRef("");
 	useEffect(() => {
 		if (!active || !appId) {

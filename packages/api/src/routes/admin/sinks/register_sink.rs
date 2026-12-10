@@ -128,7 +128,8 @@ pub async fn register_sink(
     };
 
     // Sign the JWT (no expiration - long-lived, revocation via DB)
-    let key = EncodingKey::from_secret(secret.as_bytes());
+    let key = EncodingKey::from_secret(secret.as_bytes())
+        .map_err(|e| ApiError::internal_error(anyhow!("Sink trigger JWT secret: {}", e)))?;
     let token = jsonwebtoken::encode(&Header::new(Algorithm::HS256), &claims, &key)
         .map_err(|e| ApiError::internal_error(anyhow!("JWT encoding error: {}", e)))?;
 

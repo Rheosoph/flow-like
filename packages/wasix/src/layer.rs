@@ -67,10 +67,6 @@ impl Layer {
         self.bytes
     }
 
-    pub(crate) fn files(&self) -> &[(PathBuf, OwnedBuffer)] {
-        &self.files
-    }
-
     /// A fresh tree for one run. Its files can be read but not written; files a run adds count
     /// against `budget`.
     pub fn filesystem(&self, budget: &DynFsMemoryLimiter) -> Result<Arc<mem_fs::FileSystem>> {

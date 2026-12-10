@@ -18,7 +18,6 @@
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
-use flow_like_catalog::initialize as initialize_catalog;
 use flow_like_executor::{
     ExecutorConfig, ExecutorState,
     code_sandbox::prepare_sandbox_if_asked,
@@ -94,8 +93,8 @@ async fn main() -> Result<(), Error> {
 
     tracing::info!("Starting Flow-Like AWS Executor Lambda");
 
-    // Initialize catalog runtime (ONNX execution providers, etc.)
-    initialize_catalog();
+    // ONNX Runtime starts with the first model session: its thread pool would
+    // lengthen every cold start, and most runs never load a model.
     // Build the node registry beside the rest of startup instead of inside the first run. The
     // first request waits for whatever is left of it, never longer than building it there.
     tokio::task::spawn_blocking(flow_like_executor::prepare_runtime);

@@ -1653,6 +1653,7 @@ mod tests {
         }
         for name in [
             "custom:claude-code",
+            "custom:antigravity",
             "custom:codex",
             "Custom:GitHub-Copilot",
             "custom:microsoft-copilot",

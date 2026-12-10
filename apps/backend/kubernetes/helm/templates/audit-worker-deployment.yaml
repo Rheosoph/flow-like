@@ -82,6 +82,7 @@ spec:
           image: {{ include "flow-like.image" (dict "image" .Values.audit.image "global" .Values.global) | quote }}
           imagePullPolicy: {{ .Values.audit.image.pullPolicy }}
           env:
+            {{- include "flow-like.trustEnv" . | nindent 12 }}
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef:
@@ -149,6 +150,7 @@ spec:
           securityContext:
             {{- include "flow-like.containerSecurityContext" . | nindent 12 }}
           volumeMounts:
+            {{- include "flow-like.trustMount" . | nindent 12 }}
             - name: tmp
               mountPath: /tmp
             {{- if .Values.database.caSecret }}
@@ -179,6 +181,7 @@ spec:
         {{- toYaml . | nindent 8 }}
         {{- end }}
       volumes:
+        {{- include "flow-like.trustVolume" . | nindent 8 }}
         - name: tmp
           emptyDir: {sizeLimit: 256Mi}
         {{- if .Values.database.migration.enabled }}

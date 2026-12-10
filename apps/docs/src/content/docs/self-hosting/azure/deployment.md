@@ -25,6 +25,9 @@ docker buildx build \
 
 Supply a complete installation configuration with `provider: "azure"`, your
 Entra/OAuth settings, and the organization's feature and tier configuration.
+For employee browser sign-in, use the shared
+[Entra workforce setup](/self-hosting/entra-id/). It is separate from the managed
+identities used by Azure services below.
 Select exactly one nonempty runtime source:
 
 | Variable | Source |
@@ -40,8 +43,8 @@ referenced secret. OAuth client secrets belong in separate secret-store
 entries referenced by `client_secret_env`; literal client secrets are rejected.
 The public fallback does not configure an Azure installation.
 
-The [Entra External ID fragment](https://github.com/Rheosoph/flow-like/blob/dev/apps/backend/azure/api/entra-external-id.fragment.example.json)
-shows Azure-specific settings. Replace its example tenant, application, and
+For customer identity tenants, the [Entra External ID fragment](https://github.com/Rheosoph/flow-like/blob/dev/apps/backend/azure/api/entra-external-id.fragment.example.json)
+provides a separate example. Replace its example tenant, application, and
 URLs, check discovery, issuer, audience, and JWKS, then merge it into the complete
 configuration. The fragment alone fails schema validation. For shared source
 handling and optional custom compiled defaults, see

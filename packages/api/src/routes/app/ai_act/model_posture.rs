@@ -154,6 +154,8 @@ mod tests {
             systemic_risk: false,
             vetted: true,
             note: None,
+            approval: None,
+            allowed_data: None,
             created_at: now,
             updated_at: now,
         }

@@ -34,6 +34,10 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/{course_id}/structure", get(courses::get_course_structure))
         .route("/{course_id}/meta/media", put(courses::push_course_media))
+        .route(
+            "/{course_id}/meta/media/{upload_id}/complete",
+            post(courses::complete_course_media),
+        )
         // Course assets (referenced via @AssetName in lesson content)
         .route(
             "/{course_id}/assets",

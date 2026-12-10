@@ -176,7 +176,7 @@ async fn write_file(fs: &dyn FileSystem, path: &Path, bytes: &[u8]) -> Result<()
     Ok(())
 }
 
-pub(crate) async fn read_file(fs: &dyn FileSystem, path: &Path) -> Result<Vec<u8>> {
+async fn read_file(fs: &dyn FileSystem, path: &Path) -> Result<Vec<u8>> {
     let mut file = fs
         .new_open_options()
         .read(true)

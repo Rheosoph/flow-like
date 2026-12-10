@@ -383,6 +383,12 @@ pub fn publication_update(
                 "Your publication request was not approved. Review the feedback and try again when you’re ready.",
             )],
         ),
+        "send_back" => (
+            "Changes requested".to_string(),
+            vec![plain(
+                "The reviewer asked for changes before this can be published. Fix the points below, then send a new publication request.",
+            )],
+        ),
         "hold" => (
             "Publication request on hold".to_string(),
             vec![plain(
@@ -605,6 +611,41 @@ pub fn room_invitation(mail: &RoomInvitationMail) -> (String, String) {
     Email {
         preview: format!("{inviter}, invited you to a group chat on Flow-Like."),
         footer,
+        blocks,
+    }
+    .render()
+}
+
+/// Confirmation sent after an account holder schedules deletion of their account.
+pub(crate) fn account_deletion_scheduled(
+    scheduled_for: DateTime<FixedOffset>,
+    restore_url: &str,
+) -> (String, String) {
+    let date = scheduled_for.format("%B %-d, %Y").to_string();
+    let blocks = vec![
+        hero(
+            "Account deletion",
+            format!("Scheduled for {date}"),
+            Some(
+                "Your Flow-Like account is deactivated and scheduled for permanent deletion."
+                    .into(),
+            ),
+        ),
+        text(format!(
+            "Your Flow-Like account is scheduled for deletion on {date}. Sign in before then to restore it."
+        )),
+        button("Open account settings", restore_url),
+        Block::Note(
+            "Active subscriptions have been set to cancel at period end, and automated Events are paused. If you did not request this, sign in right away to cancel deletion and change your password."
+                .into(),
+        ),
+    ];
+    Email {
+        preview: format!(
+            "Your Flow-Like account is scheduled for deletion on {date}. Sign in before then to restore it."
+        ),
+        footer: "You are receiving this because account deletion was requested for your Flow-Like account."
+            .into(),
         blocks,
     }
     .render()

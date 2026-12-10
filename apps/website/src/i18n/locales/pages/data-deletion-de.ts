@@ -3,7 +3,7 @@ export const deDataDeletion = {
 	"dataDeletion.title": "Datenlöschung & Ihre Privatsphäre",
 	"dataDeletion.description":
 		"Erfahren Sie, welche Daten Flow-Like speichert, wie Sie die App anonym nutzen und wie Sie die Löschung Ihrer Daten beantragen können.",
-	"dataDeletion.lastUpdated": "12. Februar 2026",
+	"dataDeletion.lastUpdated": "10. Dezember 2026",
 	"dataDeletion.intro":
 		"Bei Flow-Like setzen wir auf Transparenz und den Schutz Ihrer Privatsphäre. Auf dieser Seite erklären wir, welche Daten wir erheben, wie Sie unsere Anwendungen ohne Konto nutzen können und wie Sie die Löschung Ihrer personenbezogenen Daten beantragen können.",
 
@@ -33,7 +33,7 @@ export const deDataDeletion = {
 	// Pfad 2: Mit Konto
 	"dataDeletion.withAccount.title": "Mit Konto",
 	"dataDeletion.withAccount.subtitle": "Flow-Like-Cloud-Funktionen nutzen",
-	"dataDeletion.withAccount.badge": "Löschantrag erforderlich",
+	"dataDeletion.withAccount.badge": "In der App löschen",
 	"dataDeletion.withAccount.description":
 		"Wenn Sie ein Konto erstellt haben oder Cloud-Dienste nutzen, speichern wir bestimmte Daten, die auf Anfrage gelöscht werden können.",
 
@@ -59,28 +59,28 @@ export const deDataDeletion = {
 		"Wir verfolgen keine Browsing-Aktivitäten außerhalb unserer Dienste",
 
 	// Löschschritte
-	"dataDeletion.withAccount.howToDelete": "So beantragen Sie die Löschung",
-	"dataDeletion.withAccount.step1": "Senden Sie eine E-Mail an",
-	"dataDeletion.withAccount.step1Email": "privacy@flow-like.com",
-	"dataDeletion.withAccount.step1Detail":
-		"von der E-Mail-Adresse, die mit Ihrem Konto verknüpft ist",
-	"dataDeletion.withAccount.step2": "Verwenden Sie die Betreffzeile:",
-	"dataDeletion.withAccount.step2Subject": "Antrag auf Datenlöschung",
+	"dataDeletion.withAccount.howToDelete": "So löschen Sie Ihr Konto",
+	"dataDeletion.withAccount.step1":
+		"Öffnen Sie Einstellungen → Konto → Konto löschen in einer Flow-Like-App oder unter",
+	"dataDeletion.withAccount.step2":
+		"Prüfen Sie die Übersicht und geben Sie zur Bestätigung DELETE ein",
 	"dataDeletion.withAccount.step3":
-		"Bestätigen Sie im E-Mail-Text, dass Sie die Löschung aller personenbezogenen Daten wünschen",
+		"Ihr Konto wechselt für 30 Tage in eine Wiederherstellungsfrist. Melden Sie sich in dieser Zeit an, um es wiederherzustellen.",
 	"dataDeletion.withAccount.processingTime":
-		"Wir bearbeiten Ihren Antrag innerhalb von 30 Tagen und senden Ihnen eine Bestätigung, sobald Ihre Daten gelöscht wurden.",
+		"Falls Sie keinen Zugriff mehr auf Ihr Konto haben, senden Sie bitte eine Anfrage von Ihrer Konto-E-Mail-Adresse an",
 
 	// Nach der Löschung
 	"dataDeletion.withAccount.afterDeletion": "Nach der Löschung",
 	"dataDeletion.withAccount.after1":
-		"Ihr Konto und alle zugehörigen Daten werden dauerhaft entfernt",
+		"Nach Ablauf der 30-tägigen Wiederherstellungsfrist werden Ihr Konto, Ihr Profil und Ihr Login dauerhaft entfernt",
 	"dataDeletion.withAccount.after2":
-		"Cloud-synchronisierte Workflows und Einstellungen werden gelöscht",
+		"Cloud-synchronisierte Workflows, allein gehaltene Apps, Bot-Arbeitsbereiche, Dateien und Push-Tokens werden gelöscht",
 	"dataDeletion.withAccount.after3":
 		"Lokale Daten auf Ihren Geräten bleiben unberührt",
 	"dataDeletion.withAccount.after4":
-		"Dieser Vorgang ist unwiderruflich — die Daten können nicht wiederhergestellt werden",
+		"Nach Ablauf der 30-tägigen Wiederherstellungsfrist kann die Löschung nicht rückgängig gemacht werden",
+	"dataDeletion.withAccount.after5":
+		"Gesetzliche Abrechnungs- und Steuerunterlagen (bis zu 10 Jahre), bereits an andere Empfänger gesendete Nachrichten, Audit-Protokolle geteilter Apps und ausgestellte Zertifikate bleiben erhalten",
 
 	// Abschnitt Rechte
 	"dataDeletion.rights.title": "Ihre Rechte",

@@ -27,7 +27,7 @@ use wasmer_wasix::{Pipe, WasiRuntimeError};
 pub use egress::EgressPolicy;
 pub use layer::Layer;
 pub use limits::FsBudget;
-pub use sandbox::{Precompiled, Sandbox, SandboxConfig, SandboxOutput, SandboxRun};
+pub use sandbox::{Sandbox, SandboxConfig, SandboxOutput, SandboxRun};
 pub use toolbox::PinnedPackage;
 pub use virtual_fs;
 pub use virtual_fs::limiter::DynFsMemoryLimiter;

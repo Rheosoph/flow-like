@@ -498,8 +498,8 @@
 			"failed": "Deine Antwort konnte nicht gesendet werden. Versuche es erneut.",
 			"label": "Freigabeanfrage",
 			"once": "Einmal erlauben",
-			"run": "",
-			"runHint": "",
+			"run": "Alles in diesem Durchlauf erlauben",
+			"runHint": "Führt diesen Aufruf und alle späteren Aufrufe dieses Durchlaufs ohne Rückfrage aus. Bei Löschungen und Änderungen an Einstellungen wird weiterhin gefragt.",
 			"secret": {
 				"decline": "Ablehnen",
 				"declined": "Abgelehnt",
@@ -2958,7 +2958,7 @@
 					"lastRun": "Letzter Lauf",
 					"pages": "Seiten",
 					"schedule": "Zeitplan",
-					"startsOn": "Startet durch",
+					"startsOn": "Startet bei",
 					"updated": "Aktualisiert",
 					"week": "Diese Woche"
 				},

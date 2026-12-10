@@ -91,8 +91,17 @@ function MediaTile({
 	className?: string;
 }>) {
 	const { t } = useTranslation("chat");
-	const [source, setSource] = useState(file.thumbnailUrl || file.url);
+	const origin = file.thumbnailUrl || file.url;
+	const links = `${file.thumbnailUrl ?? ""}\n${file.url}`;
+	const [shownLinks, setShownLinks] = useState(links);
+	const [source, setSource] = useState(origin);
 	const [failed, setFailed] = useState(false);
+	// A re-signed link replaces one that lapsed; it gets a fresh load.
+	if (shownLinks !== links) {
+		setShownLinks(links);
+		setSource(origin);
+		setFailed(false);
+	}
 	const isVideo = file.type === "video";
 
 	// A video without a thumbnail still paints its first frame from the element

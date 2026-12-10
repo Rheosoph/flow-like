@@ -10,7 +10,10 @@ use crate::{
     error::ApiError,
     middleware::jwt::AppUser,
     permission::global_permission::GlobalPermission,
-    routes::LanguageParams,
+    routes::{
+        LanguageParams,
+        app::meta::{MediaItem, artwork},
+    },
     state::AppState,
 };
 use axum::{
@@ -751,6 +754,8 @@ pub enum CourseMediaItem {
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct CourseMediaQuery {
+    #[serde(default)]
+    pub completion: bool,
     #[serde(default = "default_language")]
     pub language: String,
     pub item: CourseMediaItem,
@@ -760,6 +765,8 @@ pub struct CourseMediaQuery {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct PushCourseMediaResponse {
     pub signed_url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub upload_id: Option<String>,
 }
 
 #[utoipa::path(
@@ -771,7 +778,8 @@ pub struct PushCourseMediaResponse {
         ("course_id" = String, Path, description = "Course identifier"),
         ("language" = Option<String>, Query, description = "Language code (default en)"),
         ("item" = String, Query, description = "Media item: icon or thumbnail"),
-        ("extension" = String, Query, description = "File extension (e.g. png, webp)")
+        ("extension" = String, Query, description = "File extension (e.g. png, webp)"),
+        ("completion" = Option<bool>, Query, description = "Stage artwork until its completion endpoint succeeds")
     ),
     responses(
         (status = 200, description = "Signed upload URL", body = PushCourseMediaResponse),
@@ -793,6 +801,34 @@ pub async fn push_course_media(
         .one(&state.db)
         .await?
         .ok_or(ApiError::NOT_FOUND)?;
+
+    if query.completion {
+        let metadata = meta::Entity::find()
+            .filter(meta::Column::CourseId.eq(&course_id))
+            .filter(meta::Column::Lang.eq(&query.language))
+            .one(&state.db)
+            .await?
+            .ok_or(ApiError::NOT_FOUND)?;
+        let item = match query.item {
+            CourseMediaItem::Icon => MediaItem::Icon,
+            CourseMediaItem::Thumbnail => MediaItem::Thumbnail,
+        };
+        let (signed_url, upload_id) = artwork::prepare(
+            &state,
+            &user.sub()?,
+            &metadata,
+            &FlowPath::from("media")
+                .join("courses")
+                .join(course_id.as_str()),
+            item,
+            &query.extension,
+        )
+        .await?;
+        return Ok(Json(PushCourseMediaResponse {
+            signed_url,
+            upload_id: Some(upload_id),
+        }));
+    }
 
     let item_id = create_id();
     let extension = normalize_media_extension(&query.extension)?;
@@ -868,7 +904,48 @@ pub async fn push_course_media(
 
     Ok(Json(PushCourseMediaResponse {
         signed_url: signed_url.to_string(),
+        upload_id: None,
     }))
+}
+
+#[utoipa::path(
+    post, path = "/courses/{course_id}/meta/media/{upload_id}/complete", tag = "courses",
+    params(
+        ("course_id" = String, Path), ("upload_id" = String, Path),
+        ("language" = Option<String>, Query, description = "Language used during preparation (default en)")
+    ),
+    responses((status = 200, description = "Artwork published"), (status = 409, description = "Upload incomplete or metadata changed")),
+    security(("bearer_auth" = []), ("api_key" = []), ("pat" = []))
+)]
+pub async fn complete_course_media(
+    State(state): State<AppState>,
+    Extension(user): Extension<AppUser>,
+    Path((course_id, upload_id)): Path<(String, String)>,
+    Query(query): Query<LanguageParams>,
+) -> Result<Json<()>, ApiError> {
+    user.check_global_permission(&state, GlobalPermission::WriteCourses)
+        .await?;
+    course::Entity::find_by_id(&course_id)
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::NOT_FOUND)?;
+    let metadata = meta::Entity::find()
+        .filter(meta::Column::CourseId.eq(&course_id))
+        .filter(meta::Column::Lang.eq(query.language.as_deref().unwrap_or("en")))
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::NOT_FOUND)?;
+    artwork::complete(
+        &state,
+        &user.sub()?,
+        &metadata,
+        &FlowPath::from("media")
+            .join("courses")
+            .join(course_id.as_str()),
+        &upload_id,
+    )
+    .await?;
+    Ok(Json(()))
 }
 
 #[utoipa::path(

@@ -21,6 +21,7 @@ ENV CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS}
 # Use BuildKit cache mounts for faster rebuilds
 RUN --mount=type=cache,target=/cargo-home,id=cargo-home-rust-beta-2026-09-27,sharing=shared \
     --mount=type=cache,target=/app/target,id=cargo-target-sink-services-rust-beta-2026-09-27,sharing=locked \
+    sh .github/scripts/refresh-cargo-source-mtimes.sh && \
     CARGO_HOME=/cargo-home cargo build --locked --release --package docker-compose-sink-services && \
     cp /app/target/release/docker-compose-sink-services /tmp/docker-compose-sink-services
 

@@ -1,5 +1,6 @@
 const UNSUPPORTED_PROVIDERS = new Set([
 	"custom:claude-code",
+	"custom:antigravity",
 	"custom:codex",
 	"custom:github-copilot",
 	"custom:microsoft-copilot",

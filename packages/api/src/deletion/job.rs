@@ -33,6 +33,8 @@ pub const STATUSES: [&str; 4] = [STATUS_QUEUED, STATUS_RUNNING, STATUS_DONE, STA
 
 /// How long a claim holds a job before another worker may resume it.
 pub const LEASE: Duration = Duration::from_secs(5 * 60);
+/// Restorable grace period before a user-requested account deletion runs.
+pub const ACCOUNT_DELETION_GRACE: chrono::Duration = chrono::Duration::days(30);
 /// Failed passes before a job stops being retried automatically.
 pub const MAX_ATTEMPTS: i32 = 5;
 /// Chunks between cursor writes; each write also extends the lease.
@@ -234,40 +236,120 @@ pub async fn enqueue_in(
             .await?
         }
         Some(job) => job,
-        None => {
-            let now = now();
-            Entity::insert(ActiveModel {
-                id: Set(create_id()),
-                root_kind: Set(root_kind.to_owned()),
-                root_id: Set(root_id.to_owned()),
-                status: Set(STATUS_QUEUED.to_owned()),
-                phase: Set(0),
-                cursor: Set(None),
-                attempts: Set(0),
-                lease_until: Set(None),
-                last_error: Set(None),
-                requested_by: Set(requested_by.map(str::to_owned)),
-                created_at: Set(now),
-                updated_at: Set(now),
-            })
-            .on_conflict(
-                OnConflict::columns([Column::RootKind, Column::RootId])
-                    .do_nothing()
-                    .to_owned(),
-            )
-            .exec_without_returning(txn)
-            .await?;
-            find_by_root(txn, root_kind, root_id)
-                .await?
-                .ok_or_else(|| {
-                    sea_orm::DbErr::RecordNotFound(format!(
-                        "DeletionJob {root_kind}/{root_id} vanished after insert"
-                    ))
-                })?
-        }
+        None => insert_job(txn, root_kind, root_id, requested_by, None).await?,
     };
     tombstone(txn, root, root_id).await?;
     Ok(job)
+}
+
+async fn insert_job(
+    txn: &DatabaseTransaction,
+    root_kind: &str,
+    root_id: &str,
+    requested_by: Option<&str>,
+    lease_until: Option<DateTime<FixedOffset>>,
+) -> Result<Model, sea_orm::DbErr> {
+    let now = now();
+    Entity::insert(ActiveModel {
+        id: Set(create_id()),
+        root_kind: Set(root_kind.to_owned()),
+        root_id: Set(root_id.to_owned()),
+        status: Set(STATUS_QUEUED.to_owned()),
+        phase: Set(0),
+        cursor: Set(None),
+        attempts: Set(0),
+        lease_until: Set(lease_until.map(|ts| ts.trunc_subsecs(3))),
+        last_error: Set(None),
+        requested_by: Set(requested_by.map(str::to_owned)),
+        created_at: Set(now),
+        updated_at: Set(now),
+    })
+    .on_conflict(
+        OnConflict::columns([Column::RootKind, Column::RootId])
+            .do_nothing()
+            .to_owned(),
+    )
+    .exec_without_returning(txn)
+    .await?;
+    find_by_root(txn, root_kind, root_id).await?.ok_or_else(|| {
+        sea_orm::DbErr::RecordNotFound(format!(
+            "DeletionJob {root_kind}/{root_id} vanished after insert"
+        ))
+    })
+}
+
+/// Schedule a restorable deletion that must not run before `not_before`.
+///
+/// Grace period mechanism without a schema change: a scheduled job is stored as
+/// a `QUEUED` `DeletionJob` row with `leaseUntil = not_before`. Because
+/// [`due_jobs`] and [`claim`] require `leaseUntil IS NULL OR leaseUntil < now`,
+/// the worker ignores the row until the grace window elapses, and [`unschedule_in`]
+/// can cancel it safely before then.
+pub async fn schedule_in(
+    txn: &DatabaseTransaction,
+    root: DeletionRoot,
+    root_id: &str,
+    requested_by: Option<&str>,
+    not_before: DateTime<FixedOffset>,
+) -> Result<Model, ApiError> {
+    plan_for(root)?;
+    let root_kind = root.kind();
+    let current = now();
+    let existing = find_by_root(txn, root_kind, root_id).await?;
+    let job = match existing {
+        Some(job)
+            if job.status == STATUS_QUEUED && job.lease_until.is_some_and(|l| l > current) =>
+        {
+            job
+        }
+        Some(job) if job.status == STATUS_RUNNING || job.status == STATUS_QUEUED => {
+            return Err(ApiError::conflict(format!(
+                "{} {root_id} deletion has already started",
+                root.table_name()
+            )));
+        }
+        Some(job) => {
+            Entity::delete_by_id(job.id).exec(txn).await?;
+            insert_job(txn, root_kind, root_id, requested_by, Some(not_before)).await?
+        }
+        None => insert_job(txn, root_kind, root_id, requested_by, Some(not_before)).await?,
+    };
+    tombstone(txn, root, root_id).await?;
+    Ok(job)
+}
+
+/// Cancel a scheduled deletion while it is still inside its grace window.
+///
+/// Returns `true` only if a `QUEUED` job with a future `leaseUntil` was deleted.
+/// Cannot race [`claim`], because `claim` requires `leaseUntil < now`.
+pub async fn unschedule_in(
+    txn: &DatabaseTransaction,
+    root: DeletionRoot,
+    root_id: &str,
+) -> Result<bool, ApiError> {
+    let result = Entity::delete_many()
+        .filter(Column::RootKind.eq(root.kind()))
+        .filter(Column::RootId.eq(root_id))
+        .filter(Column::Status.eq(STATUS_QUEUED))
+        .filter(Column::LeaseUntil.gt(now()))
+        .exec(txn)
+        .await?;
+    Ok(result.rows_affected == 1)
+}
+
+/// Remove a finished (`DONE`) job row so a reused subject identifier can create a fresh root.
+pub async fn clear_done(
+    state: &AppState,
+    root: DeletionRoot,
+    root_id: &str,
+) -> Result<bool, ApiError> {
+    let result = Entity::delete_many()
+        .filter(Column::RootKind.eq(root.kind()))
+        .filter(Column::RootId.eq(root_id))
+        .filter(Column::Status.eq(STATUS_DONE))
+        .exec(&state.db)
+        .await?;
+    Ok(result.rows_affected > 0)
 }
 
 async fn find_by_root(
@@ -812,6 +894,26 @@ mod tests {
         assert_eq!(status_after_failure(MAX_ATTEMPTS - 1), STATUS_QUEUED);
         assert_eq!(status_after_failure(MAX_ATTEMPTS), STATUS_FAILED);
         assert_eq!(status_after_failure(MAX_ATTEMPTS + 1), STATUS_FAILED);
+    }
+
+    #[test]
+    fn account_deletion_grace_is_thirty_days_and_due_jobs_respect_future_lease() {
+        assert_eq!(ACCOUNT_DELETION_GRACE, chrono::Duration::days(30));
+
+        let future = now() + ACCOUNT_DELETION_GRACE;
+        assert_eq!(future.timestamp_subsec_micros() % 1_000, 0);
+
+        let sql = SeaQuery::select()
+            .expr(Expr::val(1))
+            .from(Entity)
+            .and_where(Column::Status.is_in([STATUS_QUEUED, STATUS_RUNNING]))
+            .and_where(
+                Condition::any()
+                    .add(Column::LeaseUntil.is_null())
+                    .add(Column::LeaseUntil.lt(now())),
+            )
+            .to_string(PostgresQueryBuilder);
+        assert!(sql.contains(r#""DeletionJob"."leaseUntil" <"#), "{sql}");
     }
 
     /// Every root whose table carries a state column must be flipped by

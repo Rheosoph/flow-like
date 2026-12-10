@@ -7,6 +7,10 @@
 {{- if not .Values.networkPolicy.enabled }}{{ fail "per_run isolation requires an enforcing CNI and networkPolicy.enabled=true" }}{{- end }}
 {{- if gt (int .Values.executionManager.warmPoolSize) (int .Values.executionManager.maxConcurrentExecutions) }}{{ fail "executionManager.warmPoolSize must not exceed maxConcurrentExecutions" }}{{- end }}
 {{- if or (lt (int .Values.executionManager.workerThreads) 1) (gt (int .Values.executionManager.workerThreads) 64) }}{{ fail "executionManager.workerThreads must be between 1 and 64" }}{{- end }}
+{{- if or (lt (int .Values.executionManager.sandbox.runsPerSlot) 1) (gt (int .Values.executionManager.sandbox.runsPerSlot) 32) }}{{ fail "executionManager.sandbox.runsPerSlot must be between 1 and 32" }}{{- end }}
+{{- if lt (int .Values.executionManager.sandbox.runMemoryMb) 64 }}{{ fail "executionManager.sandbox.runMemoryMb must be at least 64" }}{{- end }}
+{{- $slotMemory := int (.Values.executionManager.sandbox.slotMemoryMb | default 0) }}
+{{- if and (gt $slotMemory 0) (lt $slotMemory (add 256 (int .Values.executionManager.sandbox.runMemoryMb))) }}{{ fail "executionManager.sandbox.slotMemoryMb must be 0 or at least 256 + runMemoryMb" }}{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -63,6 +67,7 @@ spec:
             periodSeconds: 10
           resources: {{ toYaml .Values.executionManager.resources | nindent 12 }}
           env:
+            {{- include "flow-like.trustEnv" . | nindent 12 }}
             - name: NAMESPACE
               valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
             - name: POD_NAME
@@ -72,8 +77,10 @@ spec:
             - name: POD_IP
               valueFrom: {fieldRef: {fieldPath: status.podIP}}
             - {name: APP_NAME, value: {{ include "flow-like.name" . | quote }}}
+            - {name: RUST_LOG, value: info}
             - {name: EXECUTION_INSTALLATION_ID, value: {{ .Release.Name | quote }}}
             - {name: SANDBOX_IMAGE, value: {{ $sandbox | quote }}}
+            - {name: SANDBOX_CA_CONFIGMAP, value: {{ include "flow-like.trustConfigMap" . | quote }}}
             - {name: SANDBOX_GATEWAY_IMAGE, value: {{ $image | quote }}}
             - {name: SANDBOX_RUNTIME_CLASS, value: {{ required "runtimeClass.name is required for per_run isolation" .Values.runtimeClass.name | quote }}}
             - {name: MAX_CONCURRENT_EXECUTIONS, value: {{ .Values.executionManager.maxConcurrentExecutions | quote }}}
@@ -81,6 +88,7 @@ spec:
             - {name: WARM_POOL_SIZE, value: {{ .Values.executionManager.warmPoolSize | quote }}}
             - {name: WARM_POOL_MAX_AGE_SECONDS, value: {{ .Values.executionManager.warmPoolMaxAgeSeconds | quote }}}
             - {name: WARM_POOL_CREATION_CONCURRENCY, value: {{ .Values.executionManager.warmPoolCreationConcurrency | quote }}}
+            - {name: EXECUTION_ADMISSION_WAIT_SECONDS, value: {{ .Values.executionManager.admissionWaitSeconds | default 0 | quote }}}
             - {name: EXECUTION_TIMEOUT_SECONDS, value: {{ .Values.executor.timeout | quote }}}
             - {name: EXECUTION_STARTUP_GRACE_SECONDS, value: {{ .Values.executionManager.startupGraceSeconds | quote }}}
             - {name: EXECUTION_TERMINAL_GRACE_SECONDS, value: {{ .Values.executionManager.terminalGraceSeconds | quote }}}
@@ -88,8 +96,17 @@ spec:
             - {name: SANDBOX_MEMORY_MB, value: {{ .Values.executionManager.sandbox.memoryMb | quote }}}
             - {name: SANDBOX_CPUS, value: {{ .Values.executionManager.sandbox.cpus | quote }}}
             - {name: SANDBOX_TMP_MB, value: {{ .Values.executionManager.sandbox.tmpMb | quote }}}
+            - {name: SANDBOX_RUNS_PER_SLOT, value: {{ .Values.executionManager.sandbox.runsPerSlot | quote }}}
+            - {name: SANDBOX_RUN_MEMORY_MB, value: {{ .Values.executionManager.sandbox.runMemoryMb | quote }}}
+            {{- if gt $slotMemory 0 }}
+            - {name: SANDBOX_SLOT_MEMORY_MB, value: {{ $slotMemory | quote }}}
+            {{- end }}
             - {name: SANDBOX_NODE_SELECTOR, value: {{ .Values.executionManager.sandbox.nodeSelector | toJson | quote }}}
             - {name: SANDBOX_TOLERATIONS, value: {{ .Values.executionManager.sandbox.tolerations | toJson | quote }}}
+            - {name: SANDBOX_AFFINITY, value: {{ .Values.executionManager.sandbox.affinity | default dict | toJson | quote }}}
+            - {name: SANDBOX_CPU_TARGET, value: {{ .Values.executionManager.sandbox.cpuTarget | quote }}}
+            - {name: SANDBOX_LANCE_IO_THREADS, value: {{ .Values.executionManager.sandbox.lanceIoThreads | int | quote }}}
+            - {name: NODE_PRESSURE_CPU, value: {{ .Values.executionManager.nodePressureCpu | quote }}}
             - {name: SANDBOX_IMAGE_PULL_SECRETS, value: {{ .Values.global.imagePullSecrets | toJson | quote }}}
             - {name: EXECUTION_CALLBACK_URL, value: {{ printf "http://%s-api:%d" (include "flow-like.fullname" .) (int .Values.api.service.port) | quote }}}
             {{- if eq .Values.channels.transport "nats" }}
@@ -113,8 +130,10 @@ spec:
               valueFrom:
                 secretKeyRef: {name: {{ include "flow-like.jwtSecretName" . }}, key: BACKEND_KID}
           volumeMounts:
+            {{- include "flow-like.trustMount" . | nindent 12 }}
             - {name: execution-token, mountPath: /secrets/execution, readOnly: true}
       volumes:
+        {{- include "flow-like.trustVolume" . | nindent 8 }}
         - name: execution-token
           secret:
             secretName: {{ include "flow-like.executionSecretName" . }}

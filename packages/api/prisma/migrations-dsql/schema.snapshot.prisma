@@ -96,6 +96,11 @@ model AiActModelRegistry {
 
   note String?
 
+  /// Admin decision: approved | restricted | blocked. Null means not decided yet.
+  approval    String?
+  /// Data classes the model may receive (public, internal, personal, sensitive). Null means no limit recorded.
+  allowedData Json?
+
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
 

@@ -18,6 +18,7 @@ import remarkBreaks from "remark-breaks";
 import remarkEmoji from "remark-emoji";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
+import { useApiAccountId } from "../../hooks/use-api-account-id";
 import {
 	type EditorUser,
 	PLATE_JSON_PREFIX,
@@ -702,17 +703,18 @@ export const TextEditor = memo(function TextEditor({
 	const inheritedUpload = useContext(EditorUploadContext);
 	const auth = useContext(AuthContext);
 	const profile = auth?.user?.profile;
+	const apiAccountId = useApiAccountId();
 	const resolvedUser = useMemo(
 		() =>
 			currentUser ??
-			(profile?.sub
+			(apiAccountId
 				? {
-						id: profile.sub,
-						name: publicNameFromClaims(profile) ?? profile.sub,
-						avatarUrl: profile.picture,
+						id: apiAccountId,
+						name: publicNameFromClaims(profile) ?? apiAccountId,
+						avatarUrl: profile?.picture,
 					}
 				: undefined),
-		[currentUser, profile],
+		[currentUser, profile, apiAccountId],
 	);
 	const inheritedAppId = useContext(AIUsageAppContext);
 	const resolvedAppId = appId ?? inheritedUpload?.appId ?? inheritedAppId;

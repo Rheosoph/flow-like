@@ -42,6 +42,7 @@ export const koCommon = {
 	"footer.copyright": "© 2026 Flow-Like - 뮌헨에서 ❤️로 제작",
 	"footer.eula": "EULA",
 	"footer.privacy": "개인정보 처리방침",
+	"footer.trustCenter": "신뢰 센터",
 	"footer.legal": "법적 고지",
 	"footer.dataDeletion": "데이터 삭제",
 

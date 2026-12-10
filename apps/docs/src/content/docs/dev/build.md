@@ -69,6 +69,15 @@ The desktop build also needs:
 Platform-specific native libraries and mobile toolchains have additional
 requirements. Use the task you intend to run as the final source of truth.
 
+Browser cryptography builds from `packages/device-crypto/web/Cargo.toml` and its
+own lockfile. It shares the native Rust source and dependency settings while
+excluding unrelated server workspace members. The board renderer already has a
+separate workspace at `packages/board-canvas`. Both browser builds use locked
+dependencies and select the `wasm-bindgen` tool version from their own lockfile.
+When changing device-crypto dependencies, keep its browser manifest and lockfile
+aligned with the native declarations and root lockfile. Container CI checks that
+parity with `bun test packages/device-crypto/tests/browser-workspace.test.ts`.
+
 ## Run the desktop app
 
 The top-level task detects the current operating system and architecture:
