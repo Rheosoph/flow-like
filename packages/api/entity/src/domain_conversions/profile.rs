@@ -21,6 +21,10 @@ impl From<template_profile::Model> for Profile {
             secure: model.secure,
             bits: model.bit_ids.unwrap_or_default().into_inner(),
             custom_bits: vec![],
+            template_bots: model
+                .bots
+                .and_then(|bots| serde_json::from_value(bots).ok())
+                .unwrap_or_default(),
             hub: model.hub,
             hubs: model.hubs.unwrap_or_default().into_inner(),
             interests: model.interests.unwrap_or_default().into_inner(),
@@ -49,6 +53,10 @@ impl From<Profile> for template_profile::Model {
                 .apps
                 .and_then(|apps| serde_json::to_value(apps).ok()),
             bit_ids: Some(profile.bits.into()),
+            bots: (!profile.template_bots.is_empty())
+                .then(|| serde_json::to_value(profile.template_bots).ok())
+                .flatten(),
+            app_approvals: None,
             hub: profile.hub,
             hubs: Some(profile.hubs.into()),
             interests: Some(profile.interests.into()),
@@ -81,15 +89,38 @@ mod tests {
                 connection_mode: ConnectionMode::Straight,
             },
             theme: Some(serde_json::json!({ "appearance": "dark" })),
+            template_bots: vec![flow_like::profile::TemplateBot {
+                id: "bot-1".to_string(),
+                name: "Research Bot".to_string(),
+                description: Some("Helps with research".to_string()),
+                instructions: Some("Cite sources".to_string()),
+                appearance: serde_json::json!({ "kind": "pip" }),
+                preset_id: Some("research".to_string()),
+                model: Some(serde_json::json!({ "primary": "model-1", "fallbacks": [] })),
+                embedding_model: None,
+                stt_model: None,
+                tts_model: None,
+                image_model: None,
+                vision_model: None,
+                subtask_model: None,
+                classification: None,
+                capabilities: vec!["profile_apps".to_string(), "internet".to_string()],
+                location: Some("server".to_string()),
+                app_ids: vec!["starter-app".to_string()],
+                others_can_invite: false,
+            }],
             home_layout: Some(serde_json::json!({ "version": 1, "widgets": [] })),
             home_default_id: Some("unrelated-default".to_string()),
             ..Profile::default()
         };
-        let restored = Profile::from(template_profile::Model::from(profile.clone()));
+        let model = template_profile::Model::from(profile.clone());
+        assert!(model.app_approvals.is_none());
+        let restored = Profile::from(model);
         assert_eq!(restored.id, profile.id);
         assert_eq!(restored.apps, profile.apps);
         assert_eq!(restored.settings, profile.settings);
         assert_eq!(restored.theme, profile.theme);
+        assert_eq!(restored.template_bots, profile.template_bots);
         assert_eq!(restored.icon, profile.icon);
         assert_eq!(restored.thumbnail, profile.thumbnail);
         assert_eq!(restored.description, profile.description);
@@ -106,9 +137,11 @@ mod tests {
         let mut model = template_profile::Model::from(Profile::default());
         model.apps = None;
         model.settings = None;
+        model.bots = None;
         let restored = Profile::from(model);
         assert!(restored.apps.is_none());
         assert_eq!(restored.settings, Settings::default());
+        assert!(restored.template_bots.is_empty());
     }
 
     #[test]

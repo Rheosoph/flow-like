@@ -478,10 +478,10 @@ mod tests {
             matches!(require_openid_sub(&AppUser::Unauthorized), Err(e) if e.status() == StatusCode::UNAUTHORIZED)
         );
         let api_key = AppUser::APIKey(crate::middleware::jwt::ApiKey {
+            key_id: "key-1".into(),
+            api_key: "secret-1234".into(),
             app_id: "app-1".into(),
-            technical_user_id: "tu-1".into(),
-            role_id: "role-1".into(),
-            key_hash: "hash".into(),
+            creator_user_id: Some("user-1".into()),
         });
         let err = require_openid_sub(&api_key).unwrap_err();
         assert_eq!(err.status(), StatusCode::FORBIDDEN);

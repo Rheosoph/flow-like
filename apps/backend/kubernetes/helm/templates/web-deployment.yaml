@@ -40,6 +40,44 @@ spec:
               value: {{ .Values.web.runtimeConfig.redirectUrl | quote }}
             - name: FLOW_LIKE_WEB_LOGOUT_URL
               value: {{ .Values.web.runtimeConfig.logoutUrl | quote }}
+            {{- with .Values.web.branding }}
+            {{- if .name }}
+            - name: FLOW_LIKE_WEB_BRAND_NAME
+              value: {{ .name | quote }}
+            {{- end }}
+            {{- if .title }}
+            - name: FLOW_LIKE_WEB_BRAND_TITLE
+              value: {{ .title | quote }}
+            {{- end }}
+            {{- if .description }}
+            - name: FLOW_LIKE_WEB_BRAND_DESCRIPTION
+              value: {{ .description | quote }}
+            {{- end }}
+            {{- if .siteUrl }}
+            - name: FLOW_LIKE_WEB_BRAND_SITE_URL
+              value: {{ .siteUrl | quote }}
+            {{- end }}
+            {{- if .logoUrl }}
+            - name: FLOW_LIKE_WEB_BRAND_LOGO_URL
+              value: {{ .logoUrl | quote }}
+            {{- end }}
+            {{- if .logoLightUrl }}
+            - name: FLOW_LIKE_WEB_BRAND_LOGO_LIGHT_URL
+              value: {{ .logoLightUrl | quote }}
+            {{- end }}
+            {{- if .faviconUrl }}
+            - name: FLOW_LIKE_WEB_BRAND_FAVICON_URL
+              value: {{ .faviconUrl | quote }}
+            {{- end }}
+            {{- if .ogImageUrl }}
+            - name: FLOW_LIKE_WEB_BRAND_OG_IMAGE_URL
+              value: {{ .ogImageUrl | quote }}
+            {{- end }}
+            {{- if .themeColor }}
+            - name: FLOW_LIKE_WEB_BRAND_THEME_COLOR
+              value: {{ .themeColor | quote }}
+            {{- end }}
+            {{- end }}
           ports:
             - name: http
               containerPort: 3001
@@ -70,11 +108,21 @@ spec:
             {{- include "flow-like.trustMount" . | nindent 12 }}
             - name: tmp
               mountPath: /tmp
+            {{- if .Values.web.branding.assetsConfigMapName }}
+            - name: web-branding-assets
+              mountPath: /etc/flow-like/branding
+              readOnly: true
+            {{- end }}
       volumes:
         {{- include "flow-like.trustVolume" . | nindent 8 }}
         - name: tmp
           emptyDir:
             sizeLimit: 256Mi
+        {{- if .Values.web.branding.assetsConfigMapName }}
+        - name: web-branding-assets
+          configMap:
+            name: {{ .Values.web.branding.assetsConfigMapName | quote }}
+        {{- end }}
       {{- with .Values.web.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

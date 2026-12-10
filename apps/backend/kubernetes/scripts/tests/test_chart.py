@@ -471,6 +471,30 @@ class ChartTest(unittest.TestCase):
         self.assertEqual(env["FLOW_LIKE_WEB_REDIRECT_URL"]["value"], "https://web.example.test/callback")
         self.assertEqual(env["FLOW_LIKE_WEB_LOGOUT_URL"]["value"], "https://web.example.test/")
 
+    def test_web_branding_renders_env_vars_and_configmap_only_when_configured(self):
+        default_pod = self.resource("Deployment", "web")["spec"]["template"]["spec"]
+        self.assertNotIn("web-branding-assets", [v["name"] for v in default_pod["volumes"]])
+        docs = self.render(
+            "--set-string",
+            "web.branding.name=Acme Hub,web.branding.title=Acme Portal,web.branding.description=Workflow Hub,web.branding.siteUrl=https://portal.acme.test,web.branding.logoUrl=/app-logo.webp,web.branding.logoLightUrl=/app-logo-light.webp,web.branding.faviconUrl=/favicon.svg,web.branding.ogImageUrl=https://cdn.acme.test/og.png,web.branding.themeColor=#123456,web.branding.assetsConfigMapName=acme-branding-assets",
+        )
+        env = self.env("web", docs)
+        self.assertEqual(env["FLOW_LIKE_WEB_BRAND_NAME"]["value"], "Acme Hub")
+        self.assertEqual(env["FLOW_LIKE_WEB_BRAND_TITLE"]["value"], "Acme Portal")
+        self.assertEqual(env["FLOW_LIKE_WEB_BRAND_DESCRIPTION"]["value"], "Workflow Hub")
+        self.assertEqual(env["FLOW_LIKE_WEB_BRAND_SITE_URL"]["value"], "https://portal.acme.test")
+        self.assertEqual(env["FLOW_LIKE_WEB_BRAND_LOGO_URL"]["value"], "/app-logo.webp")
+        self.assertEqual(env["FLOW_LIKE_WEB_BRAND_LOGO_LIGHT_URL"]["value"], "/app-logo-light.webp")
+        self.assertEqual(env["FLOW_LIKE_WEB_BRAND_FAVICON_URL"]["value"], "/favicon.svg")
+        self.assertEqual(env["FLOW_LIKE_WEB_BRAND_OG_IMAGE_URL"]["value"], "https://cdn.acme.test/og.png")
+        self.assertEqual(env["FLOW_LIKE_WEB_BRAND_THEME_COLOR"]["value"], "#123456")
+        pod = self.resource("Deployment", "web", docs)["spec"]["template"]["spec"]
+        volumes = {v["name"]: v for v in pod["volumes"]}
+        self.assertEqual(volumes["web-branding-assets"]["configMap"]["name"], "acme-branding-assets")
+        mounts = {m["name"]: m for m in pod["containers"][0]["volumeMounts"]}
+        self.assertEqual(mounts["web-branding-assets"]["mountPath"], "/etc/flow-like/branding")
+        self.assertTrue(mounts["web-branding-assets"]["readOnly"])
+
     def test_hosted_frontend_destination_is_configurable_and_chart_managed(self):
         self.assertEqual(self.env("api")["FRONTEND_BASE_URL"]["value"], "http://localhost:3001")
         self.assertEqual(self.env("api")["FRONTEND_SHELL_URL"]["value"], "http://flow-like-web:3001/a")

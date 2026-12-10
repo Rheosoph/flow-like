@@ -1171,7 +1171,15 @@ fn sanitize_schema_node(value: Value, allow_boolean_schema: bool) -> Value {
                 }
             }
 
-            for key in ["items", "not", "if", "then", "else", "contains", "propertyNames"] {
+            for key in [
+                "items",
+                "not",
+                "if",
+                "then",
+                "else",
+                "contains",
+                "propertyNames",
+            ] {
                 if let Some(child) = obj.get_mut(key) {
                     let taken = std::mem::take(child);
                     *child = sanitize_schema_node(taken, false);
@@ -1197,7 +1205,7 @@ fn sanitize_schema_node(value: Value, allow_boolean_schema: bool) -> Value {
     }
 }
 
-fn sanitize_parameters_json_schema(schema: Value) -> Value {
+pub(crate) fn sanitize_json_schema(schema: Value) -> Value {
     sanitize_schema_node(schema, false)
 }
 
@@ -1211,7 +1219,7 @@ fn gemini_function_declarations(tools: Vec<ToolDefinition>) -> Value {
             if !tool.parameters.is_null() {
                 decl.insert(
                     "parametersJsonSchema".to_string(),
-                    sanitize_parameters_json_schema(tool.parameters),
+                    sanitize_json_schema(tool.parameters),
                 );
             }
             Value::Object(decl)
@@ -1225,12 +1233,24 @@ fn gemini_function_declarations(tools: Vec<ToolDefinition>) -> Value {
 /// `const` schemas into `"type": ""`). Moving function declarations into `additional_params.tools`
 /// with `parametersJsonSchema` preserves full JSON Schema support on Gemini `v1beta`.
 fn gemini_request(_model: &str, mut request: CompletionRequest) -> CompletionRequest {
-    if request.max_tokens.is_some() || request.temperature.is_some() {
+    let output_schema = request
+        .output_schema
+        .take()
+        .and_then(|schema| serde_json::to_value(&schema).ok())
+        .map(sanitize_json_schema);
+    if request.max_tokens.is_some() || request.temperature.is_some() || output_schema.is_some() {
         let config = super::body_params(&mut request)
             .entry("generationConfig")
             .or_insert_with(|| serde_json::json!({}));
         if config.is_null() {
             *config = serde_json::json!({});
+        }
+        if let Some(schema) = output_schema
+            && let Some(config_obj) = config.as_object_mut()
+        {
+            config_obj.remove("responseSchema");
+            config_obj.insert("responseMimeType".to_string(), json!("application/json"));
+            config_obj.insert("responseJsonSchema".to_string(), schema);
         }
     }
     if !request.tools.is_empty() {
@@ -2071,7 +2091,7 @@ mod tests {
     #[tokio::test]
     async fn tools_travel_as_parameters_json_schema_for_both_transports() {
         use crate::llm::test_support::typeless_tool;
-        use rig::completion::{Completion, ToolDefinition};
+        use rig::completion::ToolDefinition;
         use rig::message::ToolChoice;
         use serde_json::{Value, json};
         use std::collections::HashMap;
@@ -2154,10 +2174,13 @@ mod tests {
                 .provider()
                 .await
                 .unwrap()
-                .into_client()
-                .completion_model("gemini-2.5-flash");
+                .dynamic_model("gemini-2.5-flash");
             let builder = CompletionModel::completion_request(&handle, RigMessage::user("hi"))
-                .tools(vec![typeless_tool(), complex_tool.clone(), empty_tool.clone()])
+                .tools(vec![
+                    typeless_tool(),
+                    complex_tool.clone(),
+                    empty_tool.clone(),
+                ])
                 .tool_choice(ToolChoice::Required)
                 .additional_params(json!({ "tools": [{ "googleSearch": {} }] }));
             let request = builder.build();
@@ -2222,8 +2245,7 @@ mod tests {
             assert!(declarations[2].get("parametersJsonSchema").is_none());
 
             assert_eq!(
-                body["toolConfig"]["functionCallingConfig"]["mode"],
-                "ANY",
+                body["toolConfig"]["functionCallingConfig"]["mode"], "ANY",
                 "stream={streaming}: {body}"
             );
         }
@@ -2231,7 +2253,9 @@ mod tests {
 
     #[tokio::test]
     async fn history_invoke_sends_tools_as_parameters_json_schema() {
-        use crate::history::{HistoryFunction, HistoryMessage, HistoryTool, Role};
+        use crate::history::{
+            HistoryFunction, HistoryFunctionParameters, HistoryMessage, Role, Tool, ToolType,
+        };
         use crate::llm::test_support::typeless_tool;
         use serde_json::{Value, json};
         use std::collections::HashMap;
@@ -2271,15 +2295,18 @@ mod tests {
             "gemini-2.5-flash".to_string(),
             vec![HistoryMessage::from_string(Role::User, "Hello")],
         );
-        history.tools = Some(vec![HistoryTool {
-            tool_type: "function".to_string(),
+        history.tools = Some(vec![Tool {
+            tool_type: ToolType::Function,
             function: HistoryFunction {
                 name: typeless.name.clone(),
                 description: Some(typeless.description.clone()),
-                parameters: Some(typeless.parameters.clone()),
-                strict: None,
+                parameters: serde_json::from_value::<HistoryFunctionParameters>(
+                    typeless.parameters.clone(),
+                )
+                .unwrap(),
             },
         }]);
+        let expected_parameters = history.tools_to_rig().unwrap()[0].parameters.clone();
 
         model.invoke(&history, None).await.unwrap();
 
@@ -2287,6 +2314,6 @@ mod tests {
         let decl = &body["tools"][0]["functionDeclarations"][0];
         assert!(decl.get("parameters").is_none(), "{decl}");
         assert_eq!(decl["name"], typeless.name);
-        assert_eq!(decl["parametersJsonSchema"], typeless.parameters);
+        assert_eq!(decl["parametersJsonSchema"], expected_parameters);
     }
 }

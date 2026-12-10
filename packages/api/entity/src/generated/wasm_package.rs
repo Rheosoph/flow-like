@@ -27,6 +27,7 @@ pub struct Model {
     #[sea_orm(column_type = "Text", nullable)]
     pub repository: Option<String>,
     pub verified: bool,
+    pub listed: Option<bool>,
     #[sea_orm(column_name = "downloadCount")]
     pub download_count: i64,
     #[sea_orm(column_name = "wasmPath", column_type = "Text")]

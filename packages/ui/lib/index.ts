@@ -45,6 +45,8 @@ export * from "./importer/index";
 export * from "./time/now";
 export * from "./set-query-params";
 export * from "./theme";
+export * from "./profile-themes";
+export * from "./profile-themes";
 export * from "./sync-db";
 export * from "./board-sync-events";
 export * from "./page-contract-drift";

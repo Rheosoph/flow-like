@@ -32,7 +32,7 @@ import type {
 } from "../a2ui/types";
 import { useBuilder } from "./BuilderContext";
 
-type Translate = ReturnType<typeof useTranslation>["t"];
+type Translate = ReturnType<typeof useTranslation<"flow">>["t"];
 
 export function describeMicroWidgetReload(
 	report: MicroWidgetReloadReport,

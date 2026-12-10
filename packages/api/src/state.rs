@@ -1525,6 +1525,9 @@ impl State {
         } = load_runtime_config(&secrets)
             .instrument(init_span!("api.init.config"))
             .await;
+        crate::mail::layout::configure_branding(crate::mail::layout::EmailBranding::from_hub(
+            &platform_config,
+        ));
 
         let oidc_clients = crate::oidc_http::clients_from_env(
             platform_config

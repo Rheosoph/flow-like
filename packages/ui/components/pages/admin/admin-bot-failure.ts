@@ -1,6 +1,6 @@
 import type { useTranslation } from "@flow-like/locales";
 
-type Translate = ReturnType<typeof useTranslation>["t"];
+type Translate = ReturnType<typeof useTranslation<"admin">>["t"];
 
 export function failureLabel(t: Translate, errorCode: string | null) {
 	switch (errorCode) {

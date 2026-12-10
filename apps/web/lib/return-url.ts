@@ -30,6 +30,31 @@ export function sanitizeReturnUrl(url: unknown): string | null {
 	}
 }
 
+const ONBOARDING_ROUTE = "/onboarding";
+const ONBOARDING_NEXT_PARAM = "next";
+
+function onboardingDestination(url: unknown): string | null {
+	const sanitized = sanitizeReturnUrl(url);
+	if (!sanitized) return null;
+	const { pathname } = new URL(sanitized, "https://return.flow-like.invalid");
+	return pathname.replace(/\/$/, "") === ONBOARDING_ROUTE ? null : sanitized;
+}
+
+/** Onboarding that sends the user on to `destination` once they have a profile. */
+export function onboardingHref(destination?: string | null): string {
+	const next = onboardingDestination(destination);
+	return next
+		? `${ONBOARDING_ROUTE}?${ONBOARDING_NEXT_PARAM}=${encodeURIComponent(next)}`
+		: ONBOARDING_ROUTE;
+}
+
+/** The destination an onboarding URL's query carries, if it is a safe local path. */
+export function onboardingReturnUrl(search: string): string | null {
+	return onboardingDestination(
+		new URLSearchParams(search).get(ONBOARDING_NEXT_PARAM),
+	);
+}
+
 export function currentRelativeUrl(): string | undefined {
 	if (typeof window === "undefined") return undefined;
 	return (

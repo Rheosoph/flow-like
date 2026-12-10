@@ -17,7 +17,7 @@ use sea_orm::{
 };
 
 /// A new bot row with a fresh `bot_` id. `system` is set for Assistant and Flux only.
-pub(super) fn new_bot_row(
+pub(crate) fn new_bot_row(
     owner_id: &str,
     system: Option<BotSystemKind>,
     preset_id: Option<String>,

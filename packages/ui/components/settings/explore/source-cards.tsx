@@ -84,7 +84,7 @@ export function summaryAlert(
 		return {
 			kind: "warn",
 			message: summary.error,
-			action: t("retry", "Retry"),
+			action: t("settings:retry", "Retry"),
 		};
 	}
 	const small = summary.storage?.num_small_fragments ?? 0;
@@ -92,18 +92,18 @@ export function summaryAlert(
 		return {
 			kind: "warn",
 			message: t(
-				"countSmallFragmentsSlowEveryRead",
+				"settings:countSmallFragmentsSlowEveryRead",
 				"{{count}} small fragments slow every read",
 				{ count: small },
 			),
-			action: t("optimize", "Optimize"),
+			action: t("settings:optimize", "Optimize"),
 		};
 	}
 	if (!summary.consumers.object_type) {
 		return {
 			kind: "info",
-			message: t("notInTheSemanticLayer", "Not in the semantic layer"),
-			action: t("mapToObjectType", "Map to object type"),
+			message: t("settings:notInTheSemanticLayer", "Not in the semantic layer"),
+			action: t("settings:mapToObjectType", "Map to object type"),
 		};
 	}
 	if (
@@ -113,10 +113,10 @@ export function summaryAlert(
 		return {
 			kind: "warn",
 			message: t(
-				"noIndexFiltersScanEveryRow",
+				"settings:noIndexFiltersScanEveryRow",
 				"No index — filters scan every row",
 			),
-			action: t("buildIndex", "Build index"),
+			action: t("settings:buildIndex", "Build index"),
 		};
 	}
 	return null;

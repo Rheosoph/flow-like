@@ -1,5 +1,9 @@
 import { describe, expect, it } from "bun:test";
-import { sanitizeReturnUrl } from "./return-url";
+import {
+	onboardingHref,
+	onboardingReturnUrl,
+	sanitizeReturnUrl,
+} from "./return-url";
 
 describe("post-login return URLs", () => {
 	it("preserves normal local paths, queries and fragments", () => {
@@ -66,5 +70,44 @@ describe("post-login return URLs", () => {
 		]) {
 			expect(sanitizeReturnUrl(path)).toBeNull();
 		}
+	});
+});
+
+describe("onboarding destinations", () => {
+	it("carries the page the gate interrupted through onboarding", () => {
+		const href = onboardingHref("/use?id=app-1#chat");
+		expect(href).toBe("/onboarding?next=%2Fuse%3Fid%3Dapp-1%23chat");
+		expect(onboardingReturnUrl(href.slice(href.indexOf("?")))).toBe(
+			"/use?id=app-1#chat",
+		);
+	});
+
+	it("sends the root, onboarding itself and unsafe values to plain onboarding", () => {
+		for (const destination of [
+			undefined,
+			null,
+			"/",
+			"/onboarding",
+			"/onboarding/?next=%2Flibrary",
+			"//evil.example",
+			"https://evil.example",
+		]) {
+			expect(onboardingHref(destination)).toBe("/onboarding");
+		}
+	});
+
+	it("ignores a next parameter that is missing or not a local path", () => {
+		for (const search of [
+			"",
+			"?next=",
+			"?next=https%3A%2F%2Fevil.example",
+			"?next=%2F%2Fevil.example",
+			"?next=%2Fonboarding",
+		]) {
+			expect(onboardingReturnUrl(search)).toBeNull();
+		}
+		expect(onboardingReturnUrl("?next=%2Fonboarding%2Fwelcome")).toBe(
+			"/onboarding/welcome",
+		);
 	});
 });

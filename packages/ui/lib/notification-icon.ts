@@ -1,4 +1,5 @@
 import dynamicIconImports from "lucide-react/dynamicIconImports";
+import { getPlatformLogoUrl } from "./public-web-config";
 
 export const FLOW_LIKE_NOTIFICATION_ICON = "/app-logo.webp";
 
@@ -70,10 +71,11 @@ export function notificationIconCandidates(
 	appIcon?: unknown,
 ): NotificationIconSource[] {
 	const explicit = typeof icon === "string" ? icon.trim() : undefined;
+	const fallbackLogo = getPlatformLogoUrl("dark");
 	const candidates = [
 		explicit === FLOW_LIKE_NOTIFICATION_ICON ? undefined : explicit,
 		appIcon,
-		FLOW_LIKE_NOTIFICATION_ICON,
+		fallbackLogo,
 	];
 	const seen = new Set<string>();
 	return candidates.flatMap((candidate) => {

@@ -12,6 +12,7 @@ pub mod create_default;
 pub mod delete_profile;
 pub mod get_profile_bits;
 pub mod get_profiles;
+pub mod instantiate_template;
 pub(crate) mod media;
 mod persistence;
 pub(crate) use persistence::update_profile_revision;
@@ -95,6 +96,11 @@ pub(crate) fn is_profile_unique_violation(err: &sea_orm::DbErr) -> bool {
         || (err.contains("duplicate key value") && err.contains("Profile"))
 }
 
+pub(crate) fn external_image_url(image_id: &str) -> Option<String> {
+    (image_id.starts_with("https://") || image_id.starts_with("http://"))
+        .then(|| image_id.to_string())
+}
+
 /// Sign a profile image URL for reading.
 /// The icon/thumbnail fields store just the filename, we construct the full path here.
 pub async fn sign_profile_image(
@@ -102,6 +108,9 @@ pub async fn sign_profile_image(
     image_id: &str,
     state: &AppState,
 ) -> flow_like_types::Result<String> {
+    if let Some(url) = external_image_url(image_id) {
+        return Ok(url);
+    }
     let master_store = state.master_credentials().await?;
     let master_store = master_store.to_store(false).await?;
     let file_name = if let Some((stem, _ext)) = image_id.rsplit_once('.') {
@@ -123,6 +132,10 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/", get(get_profiles::get_profiles))
         .route("/sync", post(sync_profiles::sync_profiles))
+        .route(
+            "/from-template",
+            post(instantiate_template::instantiate_template),
+        )
         .route(
             "/{profile_id}",
             post(upsert_profile::upsert_profile).delete(delete_profile::delete_profile),

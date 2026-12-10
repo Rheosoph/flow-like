@@ -13,7 +13,7 @@ import type {
 	ExploreTypeFilter,
 } from "./explore-types";
 
-type StoreT = ReturnType<typeof useTranslation>["t"];
+type StoreT = ReturnType<typeof useTranslation<"store">>["t"];
 
 export function useExploreLabels() {
 	const { t } = useTranslation("store");

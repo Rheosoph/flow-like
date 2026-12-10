@@ -11,6 +11,7 @@ import type {
 	IHomeDefaults,
 	IHomeLayout,
 } from "@flow-like/flow-like-ui/components/home/types";
+import { getApiOrigin } from "@flow-like/flow-like-ui/lib/api-url";
 import type {
 	AvailabilityUpdate,
 	CalendarLinkRequest,
@@ -31,7 +32,10 @@ import type {
 	NotificationType,
 } from "@flow-like/flow-like-ui/state/backend-state/types";
 import {
+	type IAccountDeletionStatus,
 	type IBillingSession,
+	type IInstantiateProfileTemplateRequest,
+	type IInstantiateProfileTemplateResponse,
 	type IPricingResponse,
 	type IPushTargetStatus,
 	type IRegisterPushTargetRequest,
@@ -50,7 +54,10 @@ import {
 	partitionLookupIds,
 	userLookupFromClaims,
 } from "@flow-like/flow-like-ui/state/backend-state/user-state";
+import { IConnectionMode } from "@flow-like/flow-like-ui/types";
+import { createId } from "@paralleldrive/cuid2";
 import { invoke } from "@tauri-apps/api/core";
+import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
 import { fetcher } from "../../lib/api";
 import { ApiResponseError } from "../../lib/api-error";
 import { type IShortcut, appsDB } from "../../lib/apps-db";
@@ -62,6 +69,8 @@ import {
 	markAllLocalNotificationsRead,
 	markLocalNotificationRead,
 } from "../../lib/notifications-db";
+import { profileHubOrigin } from "../../lib/profile-hub";
+import { type OnlineProfile, toLocalProfile } from "../../lib/profile-sync";
 import { HUB_REFRESH_TIMEOUT_MS } from "../../lib/request-deadline";
 import type { TauriBackend } from "../tauri-provider";
 
@@ -1101,6 +1110,48 @@ export class UserState implements IUserState {
 		return result;
 	}
 
+	async getAccountDeletion(): Promise<IAccountDeletionStatus> {
+		if (!this.backend.profile || !this.backend.auth) {
+			throw new Error("Profile or auth context not available");
+		}
+
+		return fetcher<IAccountDeletionStatus>(
+			this.backend.profile,
+			"user/deletion",
+			{ method: "GET" },
+			this.backend.auth,
+		);
+	}
+
+	async requestAccountDeletion(): Promise<IAccountDeletionStatus> {
+		if (!this.backend.profile || !this.backend.auth) {
+			throw new Error("Profile or auth context not available");
+		}
+
+		return fetcher<IAccountDeletionStatus>(
+			this.backend.profile,
+			"user/deletion",
+			{
+				method: "POST",
+				body: JSON.stringify({ confirmation: "DELETE" }),
+			},
+			this.backend.auth,
+		);
+	}
+
+	async restoreAccount(): Promise<IAccountDeletionStatus> {
+		if (!this.backend.profile || !this.backend.auth) {
+			throw new Error("Profile or auth context not available");
+		}
+
+		return fetcher<IAccountDeletionStatus>(
+			this.backend.profile,
+			"user/deletion",
+			{ method: "DELETE" },
+			this.backend.auth,
+		);
+	}
+
 	async getUserWidgets(language?: string): Promise<IUserWidgetInfo[]> {
 		const mergedWidgets = new Map<string, IUserWidgetInfo>();
 
@@ -1196,6 +1247,179 @@ export class UserState implements IUserState {
 		}
 
 		return Array.from(mergedWidgets.values());
+	}
+
+	private resolveTemplateHubOrigin(hubOrigin?: string): string {
+		const fixedHub = process.env.NEXT_PUBLIC_API_URL;
+		if (fixedHub !== undefined) {
+			const fixedOrigin = profileHubOrigin(fixedHub);
+			if (hubOrigin?.trim() && profileHubOrigin(hubOrigin) !== fixedOrigin) {
+				throw new Error("This desktop build is configured for a fixed hub.");
+			}
+			return fixedOrigin;
+		}
+		if (hubOrigin?.trim()) {
+			return profileHubOrigin(hubOrigin);
+		}
+		return getApiOrigin(this.backend.profile);
+	}
+
+	async getProfileTemplates(hubOrigin?: string): Promise<IProfile[]> {
+		const origin = this.resolveTemplateHubOrigin(hubOrigin);
+		const response = await tauriFetch(`${origin}/api/v1/info/profiles`, {
+			method: "GET",
+			headers: { Accept: "application/json" },
+		});
+		if (!response.ok) {
+			throw new Error(
+				`Failed to load profile templates (${response.status} ${response.statusText})`,
+			);
+		}
+		const payload: unknown = await response.json();
+		return Array.isArray(payload) ? (payload as IProfile[]) : [];
+	}
+
+	async instantiateProfileTemplate(
+		request: IInstantiateProfileTemplateRequest,
+		hubOrigin?: string,
+	): Promise<IInstantiateProfileTemplateResponse> {
+		const targetOrigin = this.resolveTemplateHubOrigin(hubOrigin);
+		const currentOrigin = this.backend.profile
+			? getApiOrigin(this.backend.profile)
+			: null;
+		const canUseHubAuth = Boolean(
+			this.backend.profile &&
+				this.backend.auth &&
+				this.hasRemoteAccessToken() &&
+				currentOrigin === targetOrigin,
+		);
+
+		if (canUseHubAuth && this.backend.profile && this.backend.auth) {
+			const raw = await fetcher<{
+				profile: OnlineProfile;
+				joined_app_ids?: string[];
+				already_member_app_ids?: string[];
+				skipped_app_ids?: string[];
+				created_bots?: IInstantiateProfileTemplateResponse["created_bots"];
+				skipped_bots?: IInstantiateProfileTemplateResponse["skipped_bots"];
+			}>(
+				this.backend.profile,
+				"profile/from-template",
+				{
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({
+						template_id: request.template_id,
+						...(request.profile_id ? { profile_id: request.profile_id } : {}),
+						...(request.name !== undefined ? { name: request.name } : {}),
+						...(request.description !== undefined
+							? { description: request.description }
+							: {}),
+						hub: targetOrigin,
+					}),
+				},
+				this.backend.auth,
+			);
+
+			const localProfile: ISettingsProfile = toLocalProfile(raw.profile);
+			localProfile.hub_profile.hub = targetOrigin;
+			localProfile.hub_profile.secure = targetOrigin.startsWith("https://");
+			await invoke("upsert_profile", { profile: localProfile });
+
+			const createdBots = raw.created_bots ?? [];
+			if (createdBots.length > 0) {
+				const createdIds = createdBots.map((bot) => bot.id);
+				const allProfiles =
+					await invoke<Record<string, ISettingsProfile>>("get_profiles");
+				for (const [id, existing] of Object.entries(allProfiles ?? {})) {
+					if (id === localProfile.hub_profile.id) continue;
+					const existingHidden = existing.hub_profile.hidden_bots ?? [];
+					const mergedHidden = Array.from(
+						new Set([...existingHidden, ...createdIds]),
+					);
+					if (mergedHidden.length !== existingHidden.length) {
+						await invoke("upsert_profile", {
+							profile: {
+								...existing,
+								hub_profile: {
+									...existing.hub_profile,
+									hidden_bots: mergedHidden,
+								},
+							},
+						});
+					}
+				}
+			}
+
+			window.dispatchEvent(new CustomEvent("flow-like:profile-sync"));
+			return {
+				profile: localProfile.hub_profile,
+				joined_app_ids: raw.joined_app_ids ?? [],
+				already_member_app_ids: raw.already_member_app_ids ?? [],
+				skipped_app_ids: raw.skipped_app_ids ?? [],
+				created_bots: createdBots,
+				skipped_bots: raw.skipped_bots ?? [],
+				mode: "hub",
+			};
+		}
+
+		// Signed-out or unauthenticated custom hub: create local profile from public template metadata.
+		const templates = await this.getProfileTemplates(targetOrigin);
+		const template = templates.find(
+			(item) => (item.id ?? item.name) === request.template_id,
+		);
+		if (!template) {
+			throw new Error("Starter profile template not found on this hub.");
+		}
+		const now = new Date().toISOString();
+		const localProfile: ISettingsProfile = {
+			hub_profile: {
+				id: request.profile_id || createId(),
+				name: request.name?.trim() || template.name,
+				description:
+					request.description !== undefined
+						? request.description
+						: (template.description ?? null),
+				icon: template.icon ?? null,
+				thumbnail: template.thumbnail ?? null,
+				interests: template.interests ?? [],
+				tags: template.tags ?? [],
+				theme: template.theme ?? null,
+				home_layout: null,
+				home_default_id: template.id ?? null,
+				hidden_bots: [],
+				bits: template.bits ?? [],
+				apps: template.apps ?? [],
+				custom_bits: [],
+				shortcuts: [],
+				hub: targetOrigin,
+				secure: targetOrigin.startsWith("https://"),
+				hubs: [targetOrigin],
+				settings: template.settings ?? {
+					connection_mode: IConnectionMode.Simplebezier,
+				},
+				created: now,
+				updated: now,
+			},
+			execution_settings: {
+				gpu_mode: true,
+				max_context_size: 32000,
+			},
+			created: now,
+			updated: now,
+		};
+
+		await invoke("upsert_profile", { profile: localProfile });
+		window.dispatchEvent(new CustomEvent("flow-like:profile-sync"));
+		return {
+			profile: localProfile.hub_profile,
+			joined_app_ids: [],
+			already_member_app_ids: [],
+			skipped_app_ids: [],
+			created_bots: [],
+			skipped_bots: [],
+			mode: "local_only",
+		};
 	}
 
 	async getUserTemplates(language?: string): Promise<IUserTemplateInfo[]> {

@@ -53,7 +53,7 @@ import {
 	StatTile,
 } from "./telemetry/telemetry-shared";
 
-type Translate = ReturnType<typeof useTranslation>["t"];
+type Translate = ReturnType<typeof useTranslation<"admin">>["t"];
 
 const KPI_KEYS = ["turns", "bots", "people", "failed", "spend"] as const;
 

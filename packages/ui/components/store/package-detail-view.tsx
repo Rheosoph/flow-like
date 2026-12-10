@@ -29,13 +29,19 @@ import {
 	User,
 } from "lucide-react";
 import Link from "next/link";
-import { useState } from "react";
+import { useCallback, useState } from "react";
+import { toast } from "sonner";
 import { useInvoke } from "../../hooks/use-invoke";
+import { apiErrorMessage } from "../../lib/api-error";
 import {
 	readManifestAccess,
 	readManifestOAuthScopes,
 } from "../../lib/app-package-overview";
 import { getErrorMessage } from "../../lib/error-message";
+import {
+	exportPackageVersionBundle,
+	triggerBrowserDownload,
+} from "../../lib/package-transfer";
 import {
 	readManifestWidgetBundleHash,
 	readManifestWidgets,
@@ -176,9 +182,15 @@ function NodeCard({
 function VersionRow({
 	version,
 	isLatest,
+	onDownload,
+	downloading,
+	downloadDisabled,
 }: {
 	version: PackageVersion;
 	isLatest: boolean;
+	onDownload?: () => void;
+	downloading?: boolean;
+	downloadDisabled?: boolean;
 }) {
 	const { t } = useTranslation("store");
 	const isPending = version.status === PackageStatus.PendingReview;
@@ -205,10 +217,28 @@ function VersionRow({
 					<Badge variant="destructive">{t("yanked", "Yanked")}</Badge>
 				)}
 			</div>
-			<RelativeTime
-				className="shrink-0 text-sm text-muted-foreground"
-				value={version.publishedAt}
-			/>
+			<div className="flex shrink-0 items-center gap-3">
+				<RelativeTime
+					className="text-sm text-muted-foreground"
+					value={version.publishedAt}
+				/>
+				{onDownload && (
+					<Button
+						type="button"
+						size="sm"
+						variant="outline"
+						disabled={downloadDisabled}
+						onClick={onDownload}
+					>
+						{downloading ? (
+							<Loader2 className="size-3.5 animate-spin" />
+						) : (
+							<Download className="size-3.5" />
+						)}
+						{t("common:download", "Download")}
+					</Button>
+				)}
+			</div>
 		</div>
 	);
 }
@@ -285,10 +315,42 @@ export function PackageDetailView(props: PackageDetailViewProps) {
 	const backend = useBackend();
 	const accessLabels = useAccessLabels();
 	const [addToProjectOpen, setAddToProjectOpen] = useState(false);
+	const [downloadingVersion, setDownloadingVersion] = useState<string | null>(
+		null,
+	);
 	const profile = useInvoke(
 		backend.userState.getSettingsProfile,
 		backend.userState,
 		[],
+	);
+
+	const handleDownloadVersion = useCallback(
+		async (version: string) => {
+			const hubProfile = profile.data?.hub_profile;
+			if (!fetcher || !hubProfile || !pkg?.id) return;
+			setDownloadingVersion(version);
+			try {
+				const { blob, fileName } = await exportPackageVersionBundle({
+					fetcher,
+					profile: hubProfile,
+					auth,
+					packageId: pkg.id,
+					version,
+				});
+				triggerBrowserDownload(blob, fileName);
+			} catch (error) {
+				toast.error(
+					t("common:workspaceDownloadFailed", "Download failed: {{message}}", {
+						message: apiErrorMessage(error, getErrorMessage(error)),
+					}),
+				);
+			} finally {
+				setDownloadingVersion((current) =>
+					current === version ? null : current,
+				);
+			}
+		},
+		[auth, fetcher, pkg?.id, profile.data, t],
 	);
 
 	const { data: meta } = useQuery<PackageMeta | null>({
@@ -1157,13 +1219,29 @@ export function PackageDetailView(props: PackageDetailViewProps) {
 									</p>
 								) : (
 									<div className="divide-y">
-										{versions.map((v) => (
-											<VersionRow
-												key={v.version}
-												version={v}
-												isLatest={v.version === latestVersion}
-											/>
-										))}
+										{versions.map((v) => {
+											const canDownloadVersion =
+												Boolean(fetcher && profile.data?.hub_profile) &&
+												hasAccess !== false &&
+												!v.yanked &&
+												v.status !== PackageStatus.Rejected &&
+												v.status !== PackageStatus.Disabled &&
+												(v.status !== PackageStatus.PendingReview || canManage);
+											return (
+												<VersionRow
+													key={v.version}
+													version={v}
+													isLatest={v.version === latestVersion}
+													onDownload={
+														canDownloadVersion
+															? () => void handleDownloadVersion(v.version)
+															: undefined
+													}
+													downloading={downloadingVersion === v.version}
+													downloadDisabled={downloadingVersion !== null}
+												/>
+											);
+										})}
 									</div>
 								)}
 							</CardContent>

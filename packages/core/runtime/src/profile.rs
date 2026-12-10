@@ -233,6 +233,55 @@ impl Hash for ProfileCustomBit {
     }
 }
 
+fn default_template_bot_appearance() -> Value {
+    serde_json::json!({ "kind": "pip" })
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+pub struct TemplateBot {
+    #[serde(default = "flow_like_types::create_id")]
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub instructions: Option<String>,
+    #[serde(default = "default_template_bot_appearance")]
+    pub appearance: Value,
+    #[serde(default)]
+    pub preset_id: Option<String>,
+    #[serde(default)]
+    pub model: Option<Value>,
+    #[serde(default)]
+    pub embedding_model: Option<String>,
+    #[serde(default)]
+    pub stt_model: Option<String>,
+    #[serde(default)]
+    pub tts_model: Option<String>,
+    #[serde(default)]
+    pub image_model: Option<String>,
+    #[serde(default)]
+    pub vision_model: Option<String>,
+    #[serde(default)]
+    pub subtask_model: Option<String>,
+    #[serde(default)]
+    pub classification: Option<Value>,
+    #[serde(default)]
+    pub capabilities: Vec<String>,
+    #[serde(default)]
+    pub location: Option<String>,
+    #[serde(default)]
+    pub app_ids: Vec<String>,
+    #[serde(default)]
+    pub others_can_invite: bool,
+}
+
+impl Hash for TemplateBot {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        serde_json::to_string(self).unwrap_or_default().hash(state);
+    }
+}
+
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, Hash, PartialEq, Eq)]
 pub struct Profile {
     #[serde(default = "flow_like_types::create_id")]
@@ -279,6 +328,8 @@ pub struct Profile {
     #[serde(default)]
     #[schemars(with = "Vec<Bit>")]
     pub custom_bits: Vec<ProfileCustomBit>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub template_bots: Vec<TemplateBot>,
     #[serde(default)]
     pub settings: Settings,
     pub updated: String,
@@ -297,6 +348,7 @@ impl Default for Profile {
             hubs: vec![],
             bits: vec![],
             custom_bits: vec![],
+            template_bots: vec![],
             icon: Some("".to_string()),
             interests: vec![],
             tags: vec![],

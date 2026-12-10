@@ -20,6 +20,8 @@ use utoipa::ToSchema;
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct TwoStepPublishRequest {
     pub manifest: flow_like_wasm_schema::manifest::PackageManifest,
+    #[serde(default)]
+    pub release_notes: Option<String>,
 }
 
 /// POST /registry/publish
@@ -120,8 +122,15 @@ pub async fn publish(
             .and_then(|u| u.email)
     };
 
+    let release_notes = request
+        .release_notes
+        .as_deref()
+        .map(str::trim)
+        .filter(|notes| !notes.is_empty())
+        .map(str::to_owned);
+
     let response = registry
-        .finalize_publish(request.manifest.clone(), &sub, email)
+        .finalize_publish(request.manifest.clone(), &sub, email, release_notes)
         .await?;
 
     audit_branch!(

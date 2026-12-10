@@ -86,6 +86,14 @@ same web deployment. Setup derives it from `PUBLIC_WEB_URL`, defaulting to
 `/frontend` to API. See [Hosted frontends](/self-hosting/containers/#host-chat-form-and-page-frontends)
 for the static rewrites and existing login callback.
 
+### Web branding and transactional email appearance
+
+Self-hosted deployments can inject custom platform branding into the web container without rebuilding the image. Set fields under `web.branding` (`name`, `title`, `description`, `siteUrl`, `logoUrl`, `logoLightUrl`, `faviconUrl`, `ogImageUrl`, and `themeColor`), or pass the corresponding `FLOW_LIKE_WEB_BRAND_*` environment variables when running Docker Compose. At container startup, `runtime-config.py` rewrites page titles, canonical links, Open Graph and Twitter meta tags, favicons, and `site.webmanifest`.
+
+To replace the bundled logo and icon files in Kubernetes, set `web.branding.assetsConfigMapName` to a ConfigMap. It is mounted at `/etc/flow-like/branding`, and keys with these names are served from the web root in place of the bundled files: `app-logo.webp`, `app-logo-light.webp`, `app-logo.png`, `favicon.svg`, `favicon-32x32.png`, `favicon-16x16.png`, `apple-touch-icon.png`, `og.png`, `android-chrome-192x192.png`, and `android-chrome-512x512.png`. Other keys are ignored. Docker Compose does not mount this directory, so point the `FLOW_LIKE_WEB_BRAND_*_URL` variables at hosted files instead.
+
+Transactional emails read an optional `branding` object (`company_name`, `logo_url`, `primary_color`, and `accent_color`) from `flow-like.config.json`. Any omitted field keeps the default Flow-Like email styling.
+
 ## Run reply channels
 
 The generated deployment uses NATS for interactive run replies. The API issues

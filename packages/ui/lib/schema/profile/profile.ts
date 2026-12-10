@@ -31,10 +31,39 @@ export interface IProfile {
 	home_layout?: IHomeLayout | null;
 	home_default_id?: string | null;
 	tags?: string[];
+	template_bots?: ITemplateBot[];
 	// biome-ignore lint/suspicious/noExplicitAny: the hub stores any JSON here (`Option<Value>`), and the settings page and theme loaders read it as an ITheme without narrowing; typing it means narrowing at those call sites.
 	theme?: any;
 	thumbnail?: null | string;
 	updated: string;
+	[property: string]: unknown;
+}
+
+export interface ITemplateBot {
+	id: string;
+	name: string;
+	description?: string | null;
+	instructions?: string | null;
+	appearance: Record<string, unknown>;
+	preset_id?: string | null;
+	model?: {
+		primary?: string | null;
+		fallbacks?: string[];
+	} | null;
+	embedding_model?: string | null;
+	stt_model?: string | null;
+	tts_model?: string | null;
+	image_model?: string | null;
+	vision_model?: string | null;
+	subtask_model?: string | null;
+	classification?: {
+		classification?: string;
+		pii?: boolean;
+	} | null;
+	capabilities: string[];
+	location?: string | null;
+	app_ids: string[];
+	others_can_invite?: boolean;
 	[property: string]: unknown;
 }
 

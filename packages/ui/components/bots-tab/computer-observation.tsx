@@ -177,7 +177,7 @@ export function ObservedComputerImage({
 	);
 }
 
-type Translate = ReturnType<typeof useTranslation>["t"];
+type Translate = ReturnType<typeof useTranslation<"bots">>["t"];
 
 function actionLabel(t: Translate, kind: string): string {
 	switch (kind) {

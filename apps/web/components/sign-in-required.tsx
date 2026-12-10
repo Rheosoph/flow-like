@@ -19,12 +19,21 @@ import Image from "next/image";
 import Link from "next/link";
 import { useState } from "react";
 import { useAuth } from "react-oidc-context";
+import {
+	getPlatformBranding,
+	getPlatformLogoUrl,
+	getPlatformName,
+} from "../lib/public-config";
 import { currentRelativeUrl } from "../lib/return-url";
 
 export function SignInRequired() {
 	const { t } = useTranslation("common");
 	const auth = useAuth();
 	const [isRedirecting, setIsRedirecting] = useState(false);
+	const branding = getPlatformBranding();
+	const brandName = branding.name ?? t("flowlike2", "Flow-Like");
+	const lightLogo = getPlatformLogoUrl("light");
+	const darkLogo = getPlatformLogoUrl("dark");
 
 	const handleSignIn = async () => {
 		setIsRedirecting(true);
@@ -59,22 +68,22 @@ export function SignInRequired() {
 					<div className="relative">
 						<div className="absolute inset-0 bg-primary/30 blur-xl rounded-full" />
 						<Image
-							src="/app-logo-light.webp"
-							alt={t("flowlike2", "Flow-Like")}
+							src={lightLogo}
+							alt={brandName}
 							width={56}
 							height={56}
 							className="dark:hidden relative w-10 h-10 sm:w-14 sm:h-14"
 						/>
 						<Image
-							src="/app-logo.webp"
-							alt={t("flowlike2", "Flow-Like")}
+							src={darkLogo}
+							alt={brandName}
 							width={56}
 							height={56}
 							className="hidden dark:block relative w-10 h-10 sm:w-14 sm:h-14"
 						/>
 					</div>
 					<span className="text-2xl sm:text-3xl font-bold tracking-tight bg-gradient-to-r from-foreground to-foreground/70 bg-clip-text">
-						{t("flowlike2", "Flow-Like")}
+						{branding.name ? getPlatformName() : t("flowlike2", "Flow-Like")}
 					</span>
 				</div>
 

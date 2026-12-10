@@ -59,4 +59,34 @@ class NativeDevicePolicyTest {
             JSONObject(valid.toString()).put("requestDeadline", 999), JSONObject(valid.toString()).put("format", "png"),
         )) assertThrows(IllegalArgumentException::class.java) { NativeClipboardPolicy.validate(value, 1000) }
     }
+
+    @Test fun locationDisclosureExplainsBackgroundAndForegroundAccessWithoutEmDashes() {
+        val backgroundPrompt = NativeLocationDisclosureCopy.content(background = true, opensSettings = false)
+        assertTrue(backgroundPrompt.lead.contains("even when the app is closed or not in use"))
+        assertTrue(backgroundPrompt.lead.contains("Location Events"))
+        assertTrue(backgroundPrompt.lead.contains("bot place reminders"))
+        assertNull(backgroundPrompt.settingsHint)
+        assertEquals("Continue", backgroundPrompt.positiveLabel)
+        assertEquals("Not now", backgroundPrompt.negativeLabel)
+
+        val backgroundSettings = NativeLocationDisclosureCopy.content(background = true, opensSettings = true)
+        assertTrue(backgroundSettings.lead.contains("even when the app is closed or not in use"))
+        assertTrue(backgroundSettings.settingsHint?.contains("Allow all the time") == true)
+        assertEquals("Open Android settings", backgroundSettings.positiveLabel)
+
+        val foregroundPrompt = NativeLocationDisclosureCopy.content(background = false, opensSettings = false)
+        assertTrue(foregroundPrompt.lead.contains("location features"))
+        assertEquals("Continue", foregroundPrompt.positiveLabel)
+        assertEquals("Not now", foregroundPrompt.negativeLabel)
+
+        val secondStep = NativeLocationDisclosureCopy.backgroundSettingsStep()
+        assertTrue(secondStep.lead.contains("closed or not in use"))
+        assertEquals("Open Android settings", secondStep.positiveLabel)
+
+        for (content in listOf(backgroundPrompt, backgroundSettings, foregroundPrompt, secondStep)) {
+            assertFalse(content.title.contains("—"))
+            assertFalse(content.lead.contains("—"))
+            assertTrue(content.bullets.none { it.contains("—") })
+        }
+    }
 }

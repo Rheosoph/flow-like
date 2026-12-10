@@ -12,6 +12,7 @@ import type {
 	IUserLookup,
 } from "@flow-like/flow-like-ui/state/backend-state/types";
 import type {
+	IAccountDeletionStatus,
 	IBillingSession,
 	IPricingResponse,
 	IPushTargetStatus,
@@ -181,6 +182,23 @@ export class EmptyUserState implements IUserState {
 	}
 
 	getBillingSession(): Promise<IBillingSession> {
+		throw new Error("Method not implemented.");
+	}
+
+	getAccountDeletion(): Promise<IAccountDeletionStatus> {
+		return Promise.resolve({
+			scheduled: false,
+			scheduled_for: null,
+			requested_at: null,
+			restorable: false,
+		});
+	}
+
+	requestAccountDeletion(): Promise<IAccountDeletionStatus> {
+		throw new Error("Method not implemented.");
+	}
+
+	restoreAccount(): Promise<IAccountDeletionStatus> {
 		throw new Error("Method not implemented.");
 	}
 

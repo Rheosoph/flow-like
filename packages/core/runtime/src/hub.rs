@@ -332,11 +332,23 @@ pub struct Hub {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub widget_storage: Vec<HubWidgetStorage>,
 
+    /// Optional branding overrides for transactional emails and hub identity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branding: Option<HubBranding>,
+
     #[serde(skip)]
     recursion_guard: Option<Arc<Mutex<RecursionGuard>>>,
 
     #[serde(skip)]
     http_client: Option<Arc<HTTPClient>>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, JsonSchema, Deserialize, PartialEq, Eq)]
+pub struct HubBranding {
+    pub company_name: Option<String>,
+    pub logo_url: Option<String>,
+    pub primary_color: Option<String>,
+    pub accent_color: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema, Clone, PartialEq, Eq)]

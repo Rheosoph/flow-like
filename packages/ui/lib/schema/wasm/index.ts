@@ -262,6 +262,7 @@ export interface RegistryEntry {
 	updatedAt: string;
 	source: PackageSource;
 	verified: boolean;
+	listed?: boolean;
 	price: number;
 	visibility: string;
 	currentUserPermission?: number;
@@ -305,6 +306,7 @@ export interface PackageSummary {
 	status: PackageStatus;
 	keywords: string[];
 	verified: boolean;
+	listed?: boolean;
 	price: number;
 	visibility: string;
 	primaryCategory?: WasmPackageCategory;
@@ -416,6 +418,7 @@ export interface PackageDetails {
 	status: PackageAdminStatus;
 	visibility: PackageVisibility;
 	verified: boolean;
+	listed?: boolean;
 	downloadCount: number;
 	wasmSize: number;
 	nodes: PackageNodeEntry[];

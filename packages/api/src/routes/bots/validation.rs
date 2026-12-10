@@ -28,7 +28,7 @@ pub(super) const BOT_SERVER_LIMIT_REACHED: &str = "BOT_SERVER_LIMIT_REACHED";
 
 /// The preset id and settings of a new bot: every field goes through the same validation as
 /// an update of an empty bot, so a fixed capability can't be switched on.
-pub(super) fn create_settings(
+pub(crate) fn create_settings(
     request: CreateBotRequest,
 ) -> Result<(Option<String>, BotSettings), ApiError> {
     let (preset_id, empty, fields) = new_bot(request)?;

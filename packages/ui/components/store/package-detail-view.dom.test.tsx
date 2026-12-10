@@ -281,7 +281,13 @@ describe("PackageDetailView owner surface", () => {
 		const panel = host.querySelector('[role="tabpanel"][data-state="active"]');
 		expect(panel?.id.endsWith("-content-versions")).toBe(true);
 		expect(panel?.textContent).toContain("0.3.0");
-		expect(panel?.querySelectorAll("button")).toHaveLength(0);
+		const buttons = Array.from(panel?.querySelectorAll("button") ?? []);
+		expect(buttons.every((b) => !/install/i.test(b.textContent ?? ""))).toBe(
+			true,
+		);
+		expect(buttons.some((b) => b.textContent?.trim() === "Download")).toBe(
+			true,
+		);
 	});
 
 	test("without a device install store the store offers Add to project, not Install", async () => {

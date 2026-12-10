@@ -26,7 +26,9 @@ import { useTranslation } from "@flow-like/locales";
 import { invoke } from "@tauri-apps/api/core";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useAuth } from "react-oidc-context";
 import { CartesianGrid, Line, LineChart, XAxis } from "recharts";
+import { toast } from "sonner";
 import { useTauriInvoke } from "../../../components/useInvoke";
 
 const chartConfig = {
@@ -42,12 +44,14 @@ const chartConfig = {
 
 export default function ProfileCreation() {
 	const { t } = useTranslation("common");
+	const auth = useAuth();
 	const backend = useBackend();
 	const { manager } = useDownloadManager();
 	const invalidate = useInvalidateInvoke();
 	const router = useRouter();
 	const queryClient = useQueryClient();
-	const intervalRef = useRef<any>(null);
+	const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+	const profilesAddedRef = useRef(false);
 	const searchParams = useSearchParams();
 	const [stats, setStats] = useState<
 		{
@@ -67,21 +71,54 @@ export default function ProfileCreation() {
 	const [filter, setFilter] = useState(new Set<string>());
 	const [totalSize, setTotalSize] = useState(0);
 
-	async function addProfiles(profiles: ISettingsProfile[]) {
-		for await (const profile of profiles) {
-			await invoke("upsert_profile", { profile });
-		}
+	const instantiateProfileTemplate =
+		backend.userState.instantiateProfileTemplate;
+	const addProfiles = useCallback(
+		async (profiles: ISettingsProfile[]) => {
+			const canInstantiate =
+				auth.isAuthenticated && !!instantiateProfileTemplate;
+			for (const profile of profiles) {
+				const templateId = profile.hub_profile.id;
+				if (canInstantiate && templateId && instantiateProfileTemplate) {
+					try {
+						await instantiateProfileTemplate({ template_id: templateId });
+						continue;
+					} catch (error) {
+						console.warn(
+							`Setting up starter profile ${templateId} on the hub failed; creating it on this device only.`,
+							error,
+						);
+						toast.warning(
+							t(
+								"onboarding.hubSetupFallback",
+								"{{name}} could not be set up on your hub, so it was created on this device only. Its shared apps and bots were not added.",
+								{ name: profile.hub_profile.name },
+							),
+						);
+					}
+				}
+				await invoke("upsert_profile", { profile });
+			}
 
-		await invoke("native_auth_complete_onboarding");
-		await invalidate(backend.userState.getProfile, []);
-		await invalidate(backend.userState.getSettingsProfile, []);
-		await queryClient.invalidateQueries({
-			queryKey: ["getNativeAuthContext"],
-		});
-		await queryClient.invalidateQueries({
-			queryKey: ["get", "profiles"],
-		});
-	}
+			await invoke("native_auth_complete_onboarding");
+			await invalidate(backend.userState.getProfile, []);
+			await invalidate(backend.userState.getSettingsProfile, []);
+			await queryClient.invalidateQueries({
+				queryKey: ["getNativeAuthContext"],
+			});
+			await queryClient.invalidateQueries({
+				queryKey: ["get", "profiles"],
+			});
+		},
+		[
+			auth.isAuthenticated,
+			backend.userState,
+			instantiateProfileTemplate,
+			invalidate,
+			queryClient,
+			t,
+		],
+	);
 
 	useEffect(() => {
 		if (!defaultProfiles.data) return;
@@ -90,42 +127,41 @@ export default function ProfileCreation() {
 				.getAll("profiles")
 				.map((profile) => profile.replaceAll("profiles=", "")),
 		);
-		if (selected.size === 0) router.push("/onboarding");
+		if (selected.size === 0) {
+			router.push("/onboarding");
+			return;
+		}
 
 		const filteredProfiles = defaultProfiles.data[0].filter((profile) =>
 			selected.has(profile[0].hub_profile.id ?? ""),
 		);
 		const foundBits = new Map<string, IBit>();
-		const filter = new Set<string>();
-		filteredProfiles.forEach(([profile, bits]) => {
-			bits.forEach((bit) => {
+		const nextFilter = new Set<string>();
+		for (const [, profileBits] of filteredProfiles) {
+			for (const bit of profileBits) {
 				foundBits.set(bit.id, bit);
-				filter.add(bit.hash);
-			});
-		});
+				nextFilter.add(bit.hash);
+			}
+		}
 
 		setBits(Array.from(foundBits.values()));
-		setFilter(filter);
-		addProfiles(filteredProfiles.map(([profile]) => profile));
-	}, [defaultProfiles.data, searchParams, router]);
+		setFilter(nextFilter);
+		// Hub instantiation creates a new profile per call, so refetches must not repeat it.
+		if (profilesAddedRef.current) return;
+		profilesAddedRef.current = true;
+		addProfiles(filteredProfiles.map(([profile]) => profile)).catch((error) => {
+			console.error("Saving the selected starter profiles failed", error);
+			toast.error(
+				t(
+					"onboarding.profileSaveFailed",
+					"Your starting profiles could not be saved. Go back and choose them again.",
+				),
+			);
+		});
+	}, [defaultProfiles.data, searchParams, router, addProfiles, t]);
 
 	useEffect(() => {
-		calculateStats();
-
-		intervalRef.current = setInterval(() => {
-			calculateStats();
-		}, 1000);
-
-		return () => {
-			clearInterval(intervalRef.current);
-		};
-	}, [filter]);
-
-	useEffect(() => {
-		async function finalize() {
-			router.push("/onboarding/done");
-		}
-		if (doneCounter >= 5 && bits.length > 0) finalize();
+		if (doneCounter >= 5 && bits.length > 0) router.push("/onboarding/done");
 	}, [doneCounter, bits, router]);
 
 	const calculateStats = useCallback(async () => {
@@ -160,12 +196,19 @@ export default function ProfileCreation() {
 
 		if (measurement.total >= measurement.max) {
 			setDoneCounter((prev) => prev + 1);
-			console.log("Done Counter", doneCounter);
 			return;
 		}
 
 		setDoneCounter(0);
-	}, [doneCounter, filter, manager]);
+	}, [filter, manager]);
+
+	useEffect(() => {
+		calculateStats();
+		intervalRef.current = setInterval(calculateStats, 1000);
+		return () => {
+			if (intervalRef.current) clearInterval(intervalRef.current);
+		};
+	}, [calculateStats]);
 
 	return (
 		<div className="min-h-screen w-full flex items-center justify-center">
@@ -231,6 +274,7 @@ export default function ProfileCreation() {
 							{humanFileSize(stats[stats.length - 1]?.speed ?? 0)} / s
 						</div>
 						<button
+							type="button"
 							onClick={() => {
 								router.push("/onboarding/done");
 							}}

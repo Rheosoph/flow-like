@@ -292,6 +292,7 @@ fn profile_model_to_core(model: profile::Model) -> Profile {
         home_default_id: model.home_default_id,
         bits: model.bit_ids.unwrap_or_default().into(),
         custom_bits: vec![],
+        template_bots: vec![],
         settings: model
             .settings
             .and_then(|value| serde_json::from_value(value).ok())
@@ -1797,7 +1798,7 @@ pub(crate) async fn run_global_chat(
             .await?
             .ok_or_else(|| {
                 ApiError::bad_request(
-                    "No profile found for this user. A synced profile with model Bits is required to use FlowPilot in the browser.",
+                    "No profile found for this user. Finish onboarding in the app to create a profile with model Bits, then use FlowPilot in the browser.",
                 )
             })?;
     let mut bot =

@@ -4,11 +4,21 @@
 
 use chrono::{DateTime, FixedOffset};
 
-use super::layout::{Badge, Block, Email, Speaker, Tone, Value, plain, strong};
+use super::layout::{Badge, Block, Email, Speaker, Tone, Value, current_branding, plain, strong};
 
 const SOLUTION: &str = "24-Hour Solution";
-const TEAM: &str = "Flow-Like team";
-const REVIEW_TEAM: &str = "Flow-Like review team";
+
+fn brand_name() -> String {
+    current_branding().brand_name
+}
+
+fn team_name() -> String {
+    format!("{} team", brand_name())
+}
+
+fn review_team_name() -> String {
+    format!("{} review team", brand_name())
+}
 
 fn hero(eyebrow: &str, title: impl Into<String>, subtitle: Option<String>) -> Block {
     Block::Hero {
@@ -31,9 +41,9 @@ fn callout(tone: Tone, label: &str, body: &str) -> Block {
 }
 
 /// Words from Flow-Like's own people, signed with the logo.
-fn from_team(team: &str, body: &str) -> Block {
+fn from_team(team: impl Into<String>, body: &str) -> Block {
     Block::Quote {
-        speaker: Speaker::Team(team.to_string()),
+        speaker: Speaker::Team(team.into()),
         body: body.to_string(),
     }
 }
@@ -208,7 +218,7 @@ pub fn solution_status_update(
         text(description),
     ];
     if let Some(message) = present(message) {
-        blocks.push(from_team(TEAM, message));
+        blocks.push(from_team(team_name(), message));
     }
     blocks.push(button("View the full status", tracking_url));
     Email {
@@ -234,7 +244,7 @@ pub fn solution_log_added(
         Some(format!("New update for {company_name}")),
     )];
     if let Some(details) = present(details) {
-        blocks.push(from_team(TEAM, details));
+        blocks.push(from_team(team_name(), details));
     }
     blocks.push(Block::Details {
         title: None,
@@ -272,12 +282,13 @@ pub fn solution_delivered(
         ),
     ];
     if let Some(notes) = present(delivery_notes) {
-        blocks.push(from_team(TEAM, notes));
+        blocks.push(from_team(team_name(), notes));
     }
     blocks.push(button("Access your solution", tracking_url));
-    blocks.push(Block::Note(
-        "Thank you for choosing Flow-Like. We hope this solution transforms your workflow.".into(),
-    ));
+    blocks.push(Block::Note(format!(
+        "Thank you for choosing {}. We hope this solution transforms your workflow.",
+        brand_name()
+    )));
     Email {
         preview: format!("Your {SOLUTION} for {company_name} has been delivered."),
         footer: format!("You’re receiving this because your {SOLUTION} was delivered."),
@@ -327,12 +338,15 @@ pub fn package_review_update(
         },
     ];
     if let Some(comment) = present(reviewer_comment) {
-        blocks.push(from_team(REVIEW_TEAM, comment));
+        blocks.push(from_team(review_team_name(), comment));
     }
     blocks.push(button("View the package", package_url));
     Email {
         preview: format!("{headline}: {package_name}"),
-        footer: "You’re receiving this because you published a package on Flow-Like.".into(),
+        footer: format!(
+            "You’re receiving this because you published a package on {}.",
+            brand_name()
+        ),
         blocks,
     }
     .render()
@@ -417,13 +431,14 @@ pub fn publication_update(
         },
     ];
     if let Some(message) = present(reviewer_message) {
-        blocks.push(from_team(REVIEW_TEAM, message));
+        blocks.push(from_team(review_team_name(), message));
     }
     blocks.push(button(format!("View the {entity}"), app_url));
     Email {
         preview: format!("{headline}: {app_name}"),
         footer: format!(
-            "You’re receiving this because you requested publication for your {entity} on Flow-Like."
+            "You’re receiving this because you requested publication for your {entity} on {}.",
+            brand_name()
         ),
         blocks,
     }
@@ -467,7 +482,10 @@ pub fn purchase_confirmation(
     }
     Email {
         preview: format!("You now have access to {package_name}."),
-        footer: "You’re receiving this because you made a purchase on Flow-Like.".into(),
+        footer: format!(
+            "You’re receiving this because you made a purchase on {}.",
+            brand_name()
+        ),
         blocks,
     }
     .render()
@@ -534,13 +552,14 @@ pub fn order_confirmation(order: &OrderConfirmation) -> (String, String) {
 
 /// A notice about the reader's devices, with the page in Flow-Like it is about.
 pub fn device_notice(title: &str, description: &str, url: &str) -> (String, String) {
+    let brand = brand_name();
     Email {
         preview: description.to_string(),
-        footer: "You’re receiving this because you manage devices on Flow-Like.".into(),
+        footer: format!("You’re receiving this because you manage devices on {brand}."),
         blocks: vec![
             hero("Devices", title, None),
             text(description),
-            button("Open in Flow-Like", url),
+            button(format!("Open in {brand}"), url),
         ],
     }
     .render()
@@ -561,6 +580,7 @@ pub struct RoomInvitationMail<'a> {
 }
 
 pub fn room_invitation(mail: &RoomInvitationMail) -> (String, String) {
+    let brand = brand_name();
     let title = mail.room.map_or_else(
         || "Join a group chat".to_string(),
         |room| format!("Join “{room}”"),
@@ -570,7 +590,7 @@ pub fn room_invitation(mail: &RoomInvitationMail) -> (String, String) {
         "Group chat invitation",
         title,
         Some(format!(
-            "{inviter}, invited you to this group chat on Flow-Like."
+            "{inviter}, invited you to this group chat on {brand}."
         )),
     )];
     if let Some(reason) = present(mail.reason) {
@@ -586,7 +606,7 @@ pub fn room_invitation(mail: &RoomInvitationMail) -> (String, String) {
         Some(expires) => {
             blocks.push(button("Join the chat", mail.url));
             blocks.push(Block::Note(format!(
-                "Joining takes a free Flow-Like account, which you create on the way. The link works once, until {}.",
+                "Joining takes a free {brand} account, which you create on the way. The link works once, until {}.",
                 expires.format("%B %-d, %Y")
             )));
             blocks.push(Block::Note(
@@ -594,22 +614,20 @@ pub fn room_invitation(mail: &RoomInvitationMail) -> (String, String) {
                     .into(),
             ));
             format!(
-                "You’re receiving this because {} approved their bot’s invitation of this address on Flow-Like.",
+                "You’re receiving this because {} approved their bot’s invitation of this address on {brand}.",
                 mail.owner
             )
         }
         None => {
             blocks.push(button("Open your invitations", mail.url));
-            blocks.push(Block::Note(
-                "Accept or decline it in Flow-Like. Nobody in the chat reads anything from you before you accept."
-                    .into(),
-            ));
-            "You’re receiving this by email because you haven’t opened Flow-Like for a week."
-                .to_string()
+            blocks.push(Block::Note(format!(
+                "Accept or decline it in {brand}. Nobody in the chat reads anything from you before you accept."
+            )));
+            format!("You’re receiving this by email because you haven’t opened {brand} for a week.")
         }
     };
     Email {
-        preview: format!("{inviter}, invited you to a group chat on Flow-Like."),
+        preview: format!("{inviter}, invited you to a group chat on {brand}."),
         footer,
         blocks,
     }
@@ -621,18 +639,18 @@ pub(crate) fn account_deletion_scheduled(
     scheduled_for: DateTime<FixedOffset>,
     restore_url: &str,
 ) -> (String, String) {
+    let brand = brand_name();
     let date = scheduled_for.format("%B %-d, %Y").to_string();
     let blocks = vec![
         hero(
             "Account deletion",
             format!("Scheduled for {date}"),
-            Some(
-                "Your Flow-Like account is deactivated and scheduled for permanent deletion."
-                    .into(),
-            ),
+            Some(format!(
+                "Your {brand} account is deactivated and scheduled for permanent deletion."
+            )),
         ),
         text(format!(
-            "Your Flow-Like account is scheduled for deletion on {date}. Sign in before then to restore it."
+            "Your {brand} account is scheduled for deletion on {date}. Sign in before then to restore it."
         )),
         button("Open account settings", restore_url),
         Block::Note(
@@ -642,10 +660,11 @@ pub(crate) fn account_deletion_scheduled(
     ];
     Email {
         preview: format!(
-            "Your Flow-Like account is scheduled for deletion on {date}. Sign in before then to restore it."
+            "Your {brand} account is scheduled for deletion on {date}. Sign in before then to restore it."
         ),
-        footer: "You are receiving this because account deletion was requested for your Flow-Like account."
-            .into(),
+        footer: format!(
+            "You are receiving this because account deletion was requested for your {brand} account."
+        ),
         blocks,
     }
     .render()

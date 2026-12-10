@@ -195,30 +195,6 @@
 				}
 			}
 		},
-		"push_notifications": {
-			"description": "Push notification provider configuration",
-			"$ref": "#/$defs/PushNotificationsConfig",
-			"default": {
-				"enabled": false,
-				"allow_mobile": true,
-				"allow_desktop": false,
-				"provider": null,
-				"channel_id": null,
-				"fcm": null,
-				"aws_sns": null,
-				"azure_notification_hubs": null
-			}
-		},
-		"forking": {
-			"description": "Fork-an-app feature configuration",
-			"$ref": "#/$defs/ForkingConfig",
-			"default": {
-				"enabled": true,
-				"max_size_bytes": 1073741824,
-				"max_file_count": 10000,
-				"allow_unauthenticated_to_offline": false
-			}
-		},
 		"payments": {
 			"$ref": "#/$defs/PaymentsConfig",
 			"default": {
@@ -254,6 +230,61 @@
 				"legacy_checkout_until": null,
 				"legal_texts": []
 			}
+		},
+		"push_notifications": {
+			"description": "Push notification provider configuration",
+			"$ref": "#/$defs/PushNotificationsConfig",
+			"default": {
+				"enabled": false,
+				"allow_mobile": true,
+				"allow_desktop": false,
+				"provider": null,
+				"channel_id": null,
+				"fcm": null,
+				"aws_sns": null,
+				"azure_notification_hubs": null
+			}
+		},
+		"forking": {
+			"description": "Fork-an-app feature configuration",
+			"$ref": "#/$defs/ForkingConfig",
+			"default": {
+				"enabled": true,
+				"max_size_bytes": 1073741824,
+				"max_file_count": 10000,
+				"allow_unauthenticated_to_offline": false
+			}
+		},
+		"conversion": {
+			"description": "Upgrade / conversion experience configuration",
+			"$ref": "#/$defs/ConversionConfig",
+			"default": {
+				"enabled": true,
+				"mode": "consumer",
+				"headline": null,
+				"subheadline": null,
+				"contact": null,
+				"contact_message": null,
+				"tier_display": {}
+			}
+		},
+		"widget_storage": {
+			"description": "Where apps' Flow-Like storage files are served. A widget can only be\ngranted `{origin}{path_prefix}{appId}/` on these origins, never the\nwhole origin.",
+			"type": "array",
+			"items": {
+				"$ref": "#/$defs/HubWidgetStorage"
+			}
+		},
+		"branding": {
+			"description": "Optional branding overrides for transactional emails and hub identity.",
+			"anyOf": [
+				{
+					"$ref": "#/$defs/HubBranding"
+				},
+				{
+					"type": "null"
+				}
+			]
 		}
 	},
 	"required": [
@@ -303,6 +334,7 @@
 			"type": "object",
 			"properties": {
 				"issuer": {
+					"description": "Exact token issuer (`iss`) accepted by the API. When omitted for an\nexisting deployment, `authority` remains the compatibility fallback.",
 					"type": ["string", "null"]
 				},
 				"authority": {
@@ -312,6 +344,7 @@
 					"type": ["string", "null"]
 				},
 				"audience": {
+					"description": "Exact token audience accepted by the API. Defaults to `client_id`,\nwhich is the correct target for OIDC ID tokens and Cognito tokens.",
 					"type": ["string", "null"]
 				},
 				"redirect_uri": {
@@ -333,13 +366,16 @@
 					"type": ["string", "null"]
 				},
 				"user_info_source": {
-					"type": "string",
-					"enum": ["user_info_endpoint", "access_token_claims"],
+					"description": "Fetch profile claims from UserInfo by default. Access-token claims mode\nrequires a separate API audience and explicit delegated scopes.",
+					"$ref": "#/$defs/OpenIdUserInfoSource",
 					"default": "user_info_endpoint"
 				},
 				"required_access_token_scopes": {
+					"description": "Exact delegated scope names required in the access token's scp or scope claim.",
 					"type": "array",
-					"items": { "type": "string" },
+					"items": {
+						"type": "string"
+					},
 					"default": []
 				},
 				"jwks_url": {
@@ -367,6 +403,10 @@
 				}
 			},
 			"required": ["jwks_url"]
+		},
+		"OpenIdUserInfoSource": {
+			"type": "string",
+			"enum": ["user_info_endpoint", "access_token_claims"]
 		},
 		"OpenIdProxy": {
 			"type": "object",
@@ -452,6 +492,10 @@
 				"wasm_package_user_management": {
 					"type": "boolean",
 					"default": false
+				},
+				"telemetry": {
+					"type": "boolean",
+					"default": false
 				}
 			},
 			"required": [
@@ -486,10 +530,6 @@
 				{
 					"type": "object",
 					"properties": {
-						"provider": {
-							"type": "string",
-							"const": "cloudflare"
-						},
 						"turn_key_id_secret_ref": {
 							"description": "Secret-store reference containing the Cloudflare TURN key identifier.",
 							"type": "string"
@@ -502,9 +542,13 @@
 							"description": "Lifetime of each client credential. Cloudflare accepts at most 48 hours.",
 							"type": "integer",
 							"format": "uint32",
-							"maximum": 172800,
 							"minimum": 300,
+							"maximum": 172800,
 							"default": 14400
+						},
+						"provider": {
+							"type": "string",
+							"const": "cloudflare"
 						}
 					},
 					"required": [
@@ -662,8 +706,8 @@
 					"type": "string"
 				},
 				"tls": {
-					"default": "tls",
-					"$ref": "#/$defs/SmtpTlsMode"
+					"$ref": "#/$defs/SmtpTlsMode",
+					"default": "tls"
 				}
 			},
 			"required": ["host_env", "port_env", "username_env", "password_env"]
@@ -720,6 +764,23 @@
 					"type": "integer",
 					"format": "int32"
 				},
+				"max_runtime_ms": {
+					"description": "Monthly cloud workflow runtime in milliseconds; negative means unlimited.",
+					"type": "integer",
+					"format": "int64",
+					"default": -1
+				},
+				"max_concurrent_executions": {
+					"type": "integer",
+					"format": "int32",
+					"default": -1
+				},
+				"max_ai_cost_micros": {
+					"description": "Monthly hosted AI allowance in EUR millionths, including serving costs.",
+					"type": "integer",
+					"format": "int64",
+					"default": -1
+				},
 				"execution_tier": {
 					"type": "string"
 				},
@@ -743,21 +804,6 @@
 				},
 				"product_id": {
 					"type": ["string", "null"]
-				},
-				"max_runtime_ms": {
-					"type": "integer",
-					"format": "int64",
-					"default": -1
-				},
-				"max_ai_cost_micros": {
-					"type": "integer",
-					"format": "int64",
-					"default": -1
-				},
-				"max_concurrent_executions": {
-					"type": "integer",
-					"format": "int32",
-					"default": -1
 				}
 			},
 			"required": [
@@ -782,7 +828,8 @@
 					"type": "boolean"
 				},
 				"preferred_username": {
-					"type": "boolean"
+					"type": "boolean",
+					"default": false
 				},
 				"avatar": {
 					"type": "boolean"
@@ -801,7 +848,6 @@
 				"email",
 				"name",
 				"username",
-				"preferred_username",
 				"avatar",
 				"additional_information",
 				"description",
@@ -891,7 +937,8 @@
 				},
 				"mcp_url": {
 					"description": "Optional: the provider's MCP endpoint, which may receive the provider's token.",
-					"type": ["string", "null"]
+					"type": ["string", "null"],
+					"default": null
 				}
 			},
 			"required": ["name", "auth_url", "token_url"]
@@ -1041,6 +1088,26 @@
 				}
 			}
 		},
+		"AuditLevel": {
+			"description": "How much of the mutation surface the audit trail records. Each level includes\neverything below it. Execution lifecycle records additionally follow\n`AuditConfig::log_executions`.",
+			"oneOf": [
+				{
+					"description": "Identity, access, credentials, publication, deletions and platform administration.",
+					"type": "string",
+					"const": "minimal"
+				},
+				{
+					"description": "Minimal plus content changes: boards, events, pages, widgets, files, tables, settings.",
+					"type": "string",
+					"const": "standard"
+				},
+				{
+					"description": "Standard plus every request attempt and outcome, editor commands, graph row\nwrites, file read grants and execution lifecycle records.",
+					"type": "string",
+					"const": "verbose"
+				}
+			]
+		},
 		"AuditRetention": {
 			"description": "Retention, sealing and signing cadence. Evidence is pruned only once its month is\narchived to the audit bucket, so a deployment without `AUDIT_BUCKET` keeps every\nevidence record; activity records are deleted after their window.",
 			"type": "object",
@@ -1109,7 +1176,7 @@
 					"default": 1000
 				},
 				"epoch_interval_seconds": {
-					"description": "Sign an epoch once the oldest unanchored seal is this old, or earlier when 2,000\nseals wait. Each epoch is one request to the key service, so this sets its cost:\n300 s means at most 12 routine signatures an hour.",
+					"description": "Sign an epoch once the oldest unanchored seal is this old, or earlier when 20,000\nseals wait. Each epoch is one request to the key service, so this sets its cost:\n300 s means at most 12 routine signatures an hour.",
 					"type": "integer",
 					"format": "uint32",
 					"minimum": 0,
@@ -1128,173 +1195,6 @@
 					"format": "uint32",
 					"minimum": 0,
 					"default": 3
-				}
-			}
-		},
-		"AuditLevel": {
-			"description": "How much of the mutation surface the audit trail records. Each level includes\neverything below it. Execution lifecycle records additionally follow\n`AuditConfig::log_executions`.",
-			"oneOf": [
-				{
-					"description": "Identity, access, credentials, publication, deletions and platform administration.",
-					"type": "string",
-					"const": "minimal"
-				},
-				{
-					"description": "Minimal plus content changes: boards, events, pages, widgets, files, tables, settings.",
-					"type": "string",
-					"const": "standard"
-				},
-				{
-					"description": "Standard plus every request attempt and outcome, editor commands, graph row\nwrites, file read grants and execution lifecycle records.",
-					"type": "string",
-					"const": "verbose"
-				}
-			]
-		},
-		"PushNotificationsConfig": {
-			"type": "object",
-			"properties": {
-				"enabled": {
-					"type": "boolean",
-					"default": false
-				},
-				"allow_mobile": {
-					"type": "boolean",
-					"default": true
-				},
-				"allow_desktop": {
-					"type": "boolean",
-					"default": false
-				},
-				"provider": {
-					"anyOf": [
-						{
-							"$ref": "#/$defs/PushNotificationProviderType"
-						},
-						{
-							"type": "null"
-						}
-					]
-				},
-				"channel_id": {
-					"type": ["string", "null"]
-				},
-				"fcm": {
-					"anyOf": [
-						{
-							"$ref": "#/$defs/FcmPushNotificationsConfig"
-						},
-						{
-							"type": "null"
-						}
-					]
-				},
-				"aws_sns": {
-					"anyOf": [
-						{
-							"$ref": "#/$defs/AwsSnsPushNotificationsConfig"
-						},
-						{
-							"type": "null"
-						}
-					]
-				},
-				"azure_notification_hubs": {
-					"anyOf": [
-						{
-							"$ref": "#/$defs/AzureNotificationHubsPushNotificationsConfig"
-						},
-						{
-							"type": "null"
-						}
-					]
-				}
-			}
-		},
-		"PushNotificationProviderType": {
-			"type": "string",
-			"enum": ["fcm", "aws_sns", "azure_notification_hubs"]
-		},
-		"FcmPushNotificationsConfig": {
-			"type": "object",
-			"properties": {
-				"project_id": {
-					"type": "string"
-				},
-				"service_account_json_env": {
-					"type": "string"
-				}
-			},
-			"required": ["project_id", "service_account_json_env"]
-		},
-		"AwsSnsPushNotificationsConfig": {
-			"type": "object",
-			"properties": {
-				"android_platform_application_arn_env": {
-					"type": "string"
-				},
-				"ios_platform_application_arn_env": {
-					"type": "string"
-				},
-				"region_env": {
-					"type": ["string", "null"]
-				}
-			},
-			"required": [
-				"android_platform_application_arn_env",
-				"ios_platform_application_arn_env"
-			]
-		},
-		"AzureNotificationHubsPushNotificationsConfig": {
-			"type": "object",
-			"properties": {
-				"namespace": {
-					"type": "string"
-				},
-				"hub_name": {
-					"type": "string"
-				},
-				"sas_key_name_env": {
-					"type": "string"
-				},
-				"sas_key_value_env": {
-					"type": "string"
-				}
-			},
-			"required": [
-				"namespace",
-				"hub_name",
-				"sas_key_name_env",
-				"sas_key_value_env"
-			]
-		},
-		"ForkingConfig": {
-			"description": "Fork-an-app feature config. Controls quotas and the unauthenticated-fork\npath. Defaults are conservative: feature on, 1 GB / 10k file cap, no\nanonymous forking.",
-			"type": "object",
-			"properties": {
-				"enabled": {
-					"description": "Global kill switch — when false, every fork endpoint refuses",
-					"type": "boolean",
-					"default": true
-				},
-				"max_size_bytes": {
-					"description": "Hard cap on the total bytes copied in a single fork",
-					"type": "integer",
-					"format": "uint64",
-					"minimum": 0,
-					"default": 1073741824
-				},
-				"max_file_count": {
-					"description": "Hard cap on the number of objects copied in a single fork",
-					"type": "integer",
-					"format": "uint64",
-					"minimum": 0,
-					"default": 10000
-				},
-				"allow_unauthenticated_to_offline": {
-					"description": "Whether anonymous (unauthenticated) callers may fork a public+free app\nto an offline (desktop) destination",
-					"type": "boolean",
-					"default": false
 				}
 			}
 		},
@@ -1489,6 +1389,277 @@
 				}
 			},
 			"required": ["kind", "version", "locale"]
+		},
+		"PushNotificationsConfig": {
+			"type": "object",
+			"properties": {
+				"enabled": {
+					"type": "boolean",
+					"default": false
+				},
+				"allow_mobile": {
+					"type": "boolean",
+					"default": true
+				},
+				"allow_desktop": {
+					"type": "boolean",
+					"default": false
+				},
+				"provider": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/PushNotificationProviderType"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"channel_id": {
+					"type": ["string", "null"]
+				},
+				"fcm": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/FcmPushNotificationsConfig"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"aws_sns": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/AwsSnsPushNotificationsConfig"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"azure_notification_hubs": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/AzureNotificationHubsPushNotificationsConfig"
+						},
+						{
+							"type": "null"
+						}
+					]
+				}
+			}
+		},
+		"PushNotificationProviderType": {
+			"type": "string",
+			"enum": ["fcm", "aws_sns", "azure_notification_hubs"]
+		},
+		"FcmPushNotificationsConfig": {
+			"type": "object",
+			"properties": {
+				"project_id": {
+					"type": "string"
+				},
+				"service_account_json_env": {
+					"type": "string"
+				}
+			},
+			"required": ["project_id", "service_account_json_env"]
+		},
+		"AwsSnsPushNotificationsConfig": {
+			"type": "object",
+			"properties": {
+				"android_platform_application_arn_env": {
+					"type": "string"
+				},
+				"ios_platform_application_arn_env": {
+					"type": "string"
+				},
+				"region_env": {
+					"type": ["string", "null"]
+				}
+			},
+			"required": [
+				"android_platform_application_arn_env",
+				"ios_platform_application_arn_env"
+			]
+		},
+		"AzureNotificationHubsPushNotificationsConfig": {
+			"type": "object",
+			"properties": {
+				"namespace": {
+					"type": "string"
+				},
+				"hub_name": {
+					"type": "string"
+				},
+				"sas_key_name_env": {
+					"type": "string"
+				},
+				"sas_key_value_env": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"namespace",
+				"hub_name",
+				"sas_key_name_env",
+				"sas_key_value_env"
+			]
+		},
+		"ForkingConfig": {
+			"description": "Fork-an-app feature config. Controls quotas and the unauthenticated-fork\npath. Defaults are conservative: feature on, 1 GB / 10k file cap, no\nanonymous forking.",
+			"type": "object",
+			"properties": {
+				"enabled": {
+					"description": "Global kill switch — when false, every fork endpoint refuses",
+					"type": "boolean",
+					"default": true
+				},
+				"max_size_bytes": {
+					"description": "Hard cap on the total bytes copied in a single fork",
+					"type": "integer",
+					"format": "uint64",
+					"minimum": 0,
+					"default": 1073741824
+				},
+				"max_file_count": {
+					"description": "Hard cap on the number of objects copied in a single fork",
+					"type": "integer",
+					"format": "uint64",
+					"minimum": 0,
+					"default": 10000
+				},
+				"allow_unauthenticated_to_offline": {
+					"description": "Whether anonymous (unauthenticated) callers may fork a public+free app\nto an offline (desktop) destination",
+					"type": "boolean",
+					"default": false
+				}
+			}
+		},
+		"ConversionConfig": {
+			"description": "Upgrade / conversion experience configuration",
+			"type": "object",
+			"properties": {
+				"enabled": {
+					"description": "When false, plan-limit errors surface as plain messages without the\nupgrade dialog",
+					"type": "boolean",
+					"default": true
+				},
+				"mode": {
+					"$ref": "#/$defs/ConversionMode",
+					"default": "consumer"
+				},
+				"headline": {
+					"description": "Headline override for the upgrade dialog",
+					"type": ["string", "null"]
+				},
+				"subheadline": {
+					"description": "Supporting line under the headline",
+					"type": ["string", "null"]
+				},
+				"contact": {
+					"description": "Contact used in enterprise mode and for the enterprise tier CTA;\nfalls back to the hub contact when unset",
+					"anyOf": [
+						{
+							"$ref": "#/$defs/Contact"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"contact_message": {
+					"description": "Custom message shown on the enterprise contact card",
+					"type": ["string", "null"]
+				},
+				"tier_display": {
+					"description": "Per-tier marketing metadata keyed by tier id (FREE, PREMIUM, ...)",
+					"type": "object",
+					"additionalProperties": {
+						"$ref": "#/$defs/TierDisplay"
+					},
+					"default": {}
+				}
+			}
+		},
+		"ConversionMode": {
+			"description": "Decides what users see when they hit a plan limit: a self-service upgrade\nflow (consumer) or a \"contact us\" card (enterprise deployments).",
+			"type": "string",
+			"enum": ["consumer", "enterprise"]
+		},
+		"TierDisplay": {
+			"description": "Marketing metadata for a tier, keyed by tier id in `ConversionConfig`.",
+			"type": "object",
+			"properties": {
+				"monthly_price_cents": {
+					"type": ["integer", "null"],
+					"format": "int64"
+				},
+				"annual_price_cents": {
+					"type": ["integer", "null"],
+					"format": "int64"
+				},
+				"currency": {
+					"type": ["string", "null"]
+				},
+				"display_name": {
+					"description": "Name shown instead of the raw tier key (e.g. \"Starter\" for FREE)",
+					"type": ["string", "null"]
+				},
+				"tagline": {
+					"description": "One-line value proposition under the tier name",
+					"type": ["string", "null"]
+				},
+				"features": {
+					"description": "Curated feature bullets shown in addition to the derived limit facts",
+					"type": "array",
+					"items": {
+						"type": "string"
+					},
+					"default": []
+				},
+				"highlight": {
+					"description": "Marks the recommended tier — gets the \"Most popular\" treatment",
+					"type": "boolean",
+					"default": false
+				},
+				"badge": {
+					"description": "Badge text overriding the default highlight label",
+					"type": ["string", "null"]
+				}
+			}
+		},
+		"HubWidgetStorage": {
+			"type": "object",
+			"properties": {
+				"origin": {
+					"description": "`scheme://host` the content bucket is served from",
+					"type": "string"
+				},
+				"path_prefix": {
+					"description": "Path before the app id, starting and ending with `/`",
+					"type": "string"
+				}
+			},
+			"required": ["origin", "path_prefix"]
+		},
+		"HubBranding": {
+			"type": "object",
+			"properties": {
+				"company_name": {
+					"type": ["string", "null"]
+				},
+				"logo_url": {
+					"type": ["string", "null"]
+				},
+				"primary_color": {
+					"type": ["string", "null"]
+				},
+				"accent_color": {
+					"type": ["string", "null"]
+				}
+			}
 		}
 	}
 }

@@ -95,7 +95,7 @@ pub(super) async fn admit_server_bot<C: ConnectionTrait>(
 /// Refuses a new bot of the owner past the all-bots safety cap ([`MAX_CUSTOM_BOTS`]) and, on
 /// the server, past their plan. The caller holds the owner's `bot-owner` lock, so both counts
 /// are exact under concurrent creates.
-pub(super) async fn admit_new_bot<C: ConnectionTrait>(
+pub(crate) async fn admit_new_bot<C: ConnectionTrait>(
     db: &C,
     owner_id: &str,
     location: BotLocation,
@@ -270,7 +270,7 @@ async fn verify_references<C: ConnectionTrait>(
 }
 
 /// Server and managed-device bots may only send decision context through a catalog-hosted System One model.
-pub(super) async fn verify_decision_model<C: ConnectionTrait>(
+pub(crate) async fn verify_decision_model<C: ConnectionTrait>(
     db: &C,
     settings: &BotSettings,
 ) -> Result<(), ApiError> {

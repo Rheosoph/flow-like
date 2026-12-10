@@ -75,6 +75,7 @@ import {
 	useBotsNavTarget,
 } from "@flow-like/flow-like-ui/components/global-chat/bots-nav-avatar";
 import { ChatActivityBadge } from "@flow-like/flow-like-ui/components/global-chat/chat-activity";
+import { ImportHubProfileDialog } from "@flow-like/flow-like-ui/components/profile-templates";
 import { ProfileAvatar } from "@flow-like/flow-like-ui/components/profile/profile-avatar";
 import { appDenProps } from "@flow-like/flow-like-ui/lib/bot-den/app-targets";
 import { ownsWindowChrome } from "@flow-like/flow-like-ui/lib/chrome-route";
@@ -87,6 +88,7 @@ import {
 	Check,
 	ChevronRight,
 	ChevronsUpDown,
+	Download,
 	Edit3Icon,
 	LogInIcon,
 	type LucideIcon,
@@ -354,6 +356,7 @@ function Profiles() {
 	const { isMobile } = useSidebar();
 	const auth = useAuth();
 	const [createDialogOpen, setCreateDialogOpen] = useState(false);
+	const [importDialogOpen, setImportDialogOpen] = useState(false);
 	const [newProfileName, setNewProfileName] = useState("");
 	const [newProfileDescription, setNewProfileDescription] = useState("");
 	const [isCreating, setIsCreating] = useState(false);
@@ -651,6 +654,17 @@ function Profiles() {
 								</DialogFooter>
 							</DialogContent>
 						</Dialog>
+						<DropdownMenuItem
+							className="gap-2 p-2"
+							onSelect={() => setImportDialogOpen(true)}
+						>
+							<div className="flex size-6 items-center justify-center rounded-md border bg-background">
+								<Download className="size-4" />
+							</div>
+							<div className="font-medium text-muted-foreground">
+								{t("importHubProfile", "Import hub profile")}
+							</div>
+						</DropdownMenuItem>
 						<a href="/settings/profiles">
 							<DropdownMenuItem className="gap-2 p-2">
 								<div className="flex size-6 items-center justify-center rounded-md border bg-background">
@@ -664,6 +678,23 @@ function Profiles() {
 					</DropdownMenuContent>
 				</DropdownMenu>
 			</SidebarMenuItem>
+			<ImportHubProfileDialog
+				open={importDialogOpen}
+				onOpenChange={setImportDialogOpen}
+				allowCustomHub={false}
+				onImported={async (result) => {
+					await Promise.allSettled([
+						invalidate(backend.userState.getProfiles, []),
+						invalidate(backend.userState.getAllSettingsProfiles, []),
+					]);
+					if (result.profile.id) {
+						await handleProfileChange(result.profile.id);
+					}
+					if (backend.botState?.listBots) {
+						await invalidate(backend.botState.listBots, []);
+					}
+				}}
+			/>
 		</SidebarMenu>
 	);
 }

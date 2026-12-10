@@ -179,7 +179,7 @@ async fn attach(
 /// Attaches the app unless it already is; true when this call attached it. A bot's workspace is
 /// never attached: its own is always in reach and another bot's is not shared. The caller holds
 /// the bot's lock, so the [`MAX_APPS_PER_BOT`] count is exact.
-pub(super) async fn attach_in<C: ConnectionTrait>(
+pub(crate) async fn attach_in<C: ConnectionTrait>(
     txn: &C,
     owner_id: &str,
     bot_id: &str,

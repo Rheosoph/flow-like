@@ -910,7 +910,8 @@ mod tests {
             .and_where(
                 Condition::any()
                     .add(Column::LeaseUntil.is_null())
-                    .add(Column::LeaseUntil.lt(now())),
+                    .add(Column::LeaseUntil.lt(now()))
+                    .into(),
             )
             .to_string(PostgresQueryBuilder);
         assert!(sql.contains(r#""DeletionJob"."leaseUntil" <"#), "{sql}");

@@ -1236,7 +1236,7 @@ function toggled<T>(set: Set<T>, value: T): Set<T> {
 
 function inputLabel(
 	input: InputFilter,
-	t: ReturnType<typeof useTranslation>["t"],
+	t: ReturnType<typeof useTranslation<"settings">>["t"],
 ): string {
 	switch (input) {
 		case "text":

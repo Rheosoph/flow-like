@@ -6,6 +6,7 @@ import {
 	ArrowRight,
 	CheckCircle2,
 	ExternalLink,
+	EyeOff,
 	FileCode,
 	Server,
 	ShieldCheck,
@@ -28,6 +29,7 @@ import {
 	Avatar,
 	AvatarFallback,
 	AvatarImage,
+	Badge,
 	RelativeTime,
 	Skeleton,
 } from "../../ui";
@@ -210,6 +212,12 @@ function RegistryCard({
 						visibility={entry.visibility}
 						className="text-muted-foreground"
 					/>
+					{entry.listed === false && (
+						<Badge variant="outline" className="gap-1">
+							<EyeOff className="size-3" />
+							{t("unlisted", "Unlisted")}
+						</Badge>
+					)}
 				</Field>
 				{pending && (
 					<Field label={t("inReview", "In review")}>

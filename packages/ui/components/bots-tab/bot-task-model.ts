@@ -101,23 +101,29 @@ export function describePlace(
 	const options = { place: place.label };
 	const trigger =
 		place.on === "enter"
-			? t("panel.tasks.place.enter", "When you arrive at {{place}}", options)
+			? t(
+					"bots:panel.tasks.place.enter",
+					"When you arrive at {{place}}",
+					options,
+				)
 			: place.on === "exit"
-				? t("panel.tasks.place.exit", "When you leave {{place}}", options)
+				? t("bots:panel.tasks.place.exit", "When you leave {{place}}", options)
 				: t(
-						"panel.tasks.place.both",
+						"bots:panel.tasks.place.both",
 						"When you arrive at or leave {{place}}",
 						options,
 					);
 	const parts = [
 		trigger,
 		place.repeat
-			? t("panel.tasks.place.repeat", "every time")
-			: t("panel.tasks.place.once", "once"),
+			? t("bots:panel.tasks.place.repeat", "every time")
+			: t("bots:panel.tasks.place.once", "once"),
 	];
 	const until = place.until ? formatMoment(place.until, locale) : undefined;
 	if (until)
-		parts.push(t("panel.tasks.place.until", "until {{when}}", { when: until }));
+		parts.push(
+			t("bots:panel.tasks.place.until", "until {{when}}", { when: until }),
+		);
 	return parts.join(" · ");
 }
 
