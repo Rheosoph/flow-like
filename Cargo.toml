@@ -343,7 +343,7 @@ jsonschema = { version = "0.33.0", default-features = false }
 rmcp = { version = "=1.7.0", features = ["auth", "client", "client-side-sse", "macros", "transport-streamable-http-client-reqwest", "transport-streamable-http-server"] }
 thiserror = "2.0.17"
 mimalloc = { version = "0.1.48", default-features = false }
-lettre = { version = "0.11.24", default-features = false, features = ["tokio1-rustls-tls", "builder", "hostname", "pool", "smtp-transport"] }
+lettre = { version = "0.11.26", default-features = false, features = ["tokio1-rustls-tls", "builder", "hostname", "pool", "smtp-transport"] }
 reqwest = { version = "0.12.28", default-features = false, features = ["json", "rustls-tls"] }
 markitdown = { git = "https://github.com/Rheosoph/markitdown-rs.git", rev = "762a5d45aa4e8189661d0846ba055150b01310d2", default-features = false, features = ["rustls-tls", "static-liblzma"] }
 kube = "5.2"
@@ -359,7 +359,7 @@ sourcemap = "9.3"
 
 rdev = { git = "https://github.com/Rheosoph/rdev", branch = "macos-thread-safety" }
 
-wasmtime = { version = "=48.0.10", default-features = false, features = [
+wasmtime = { version = "=48.0.11", default-features = false, features = [
     "anyhow",
     "async",
     "component-model",
@@ -374,8 +374,8 @@ wasmtime = { version = "=48.0.10", default-features = false, features = [
     "threads",
     "wit-parser",
 ] }
-wasmtime-wasi = "=48.0.10"
-wasmtime-wasi-http = "=48.0.10"
+wasmtime-wasi = "=48.0.11"
+wasmtime-wasi-http = "=48.0.11"
 
 [patch.crates-io]
 # Server role credentials do not need interactive login providers. Desktop and

@@ -90,6 +90,7 @@ def certificate_extension(der, name, title):
 
 def fetch_server_certificate(config, certificate):
     context = ssl.create_default_context(ssl.Purpose.SERVER_AUTH, cafile=str(certificate))
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.hostname_checks_common_name = False
     names = config["dns"]["names"]
     der = None

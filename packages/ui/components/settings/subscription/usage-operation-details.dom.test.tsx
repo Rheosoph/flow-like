@@ -16,12 +16,18 @@ let detail = {
 	providerCostMicroUsd: 3,
 	estimated: true,
 } as QuotaOperationDetail;
+function required<T>(value: T | null | undefined, what: string): T {
+	if (value == null) throw new Error(`${what} is missing`);
+	return value;
+}
+
 let enabled = false;
 let scope: unknown[] = [];
 // bun keeps globals and module mocks for every later file in the process, so both are
 // captured first and put back in afterAll.
 const actual = {
 	invoke: { ...(await import("../../../hooks/use-invoke")) },
+	apiAccount: { ...(await import("../../../hooks/use-api-account-id")) },
 	backendState: { ...(await import("../../../state/backend-state")) },
 	oidc: { ...(await import("react-oidc-context")) },
 	locales: { ...(await import("@flow-like/locales")) },
@@ -63,6 +69,10 @@ mock.module("../../../hooks/use-invoke", () => ({
 		};
 	},
 }));
+mock.module("../../../hooks/use-api-account-id", () => ({
+	...actual.apiAccount,
+	useApiAccountId: () => "payer",
+}));
 mock.module("../../../state/backend-state", () => ({
 	...actual.backendState,
 	useBackend: () => ({ userState: { getQuotaOperationDetail: () => {} } }),
@@ -78,6 +88,7 @@ mock.module("@flow-like/locales", () => ({
 afterAll(() => {
 	mock.restore();
 	mock.module("../../../hooks/use-invoke", () => actual.invoke);
+	mock.module("../../../hooks/use-api-account-id", () => actual.apiAccount);
 	mock.module("../../../state/backend-state", () => actual.backendState);
 	mock.module("react-oidc-context", () => actual.oidc);
 	mock.module("@flow-like/locales", () => actual.locales);
@@ -116,15 +127,17 @@ test("operation details use an accessible lazy-loaded panel and retain estimates
 	);
 	expect(enabled).toBe(false);
 	expect(window.document.querySelector('[role="dialog"]')).toBeNull();
-	const trigger = container.querySelector("button")!;
+	const trigger = required(container.querySelector("button"), "trigger");
 	await act(async () => {
 		trigger.focus();
 		trigger.click();
 	});
 	expect(enabled).toBe(true);
 	expect(scope).toEqual(["payer"]);
-	const panel = window.document.querySelector('[role="dialog"]')!;
-	expect(panel).not.toBeNull();
+	const panel = required(
+		window.document.querySelector('[role="dialog"]'),
+		"details panel",
+	);
 	expect(panel.getAttribute("aria-labelledby")).toBeTruthy();
 	expect(panel.getAttribute("aria-describedby")).toBeTruthy();
 	expect(panel.textContent).toContain("Operation details");
@@ -136,15 +149,21 @@ test("operation details use an accessible lazy-loaded panel and retain estimates
 	expect(panel.textContent).not.toContain("Embedding tokens");
 	expect(panel.textContent).toContain("Awaiting final usage");
 	expect(container.textContent).not.toContain("Input bytes");
-	const close = Array.from(panel.querySelectorAll("button")).find(
-		(button) => button.textContent === "Close",
-	)!;
+	const close = required(
+		Array.from(panel.querySelectorAll("button")).find(
+			(button) => button.textContent === "Close",
+		),
+		"close button",
+	);
 	await act(async () => close.click());
 	expect(enabled).toBe(false);
 	expect(window.document.querySelector('[role="dialog"]')).toBeNull();
 	detail = { ...detail, fundingClass: "byok", status: "completed" };
 	await act(async () => trigger.click());
-	const ownPanel = window.document.querySelector('[role="dialog"]')!;
+	const ownPanel = required(
+		window.document.querySelector('[role="dialog"]'),
+		"own-model panel",
+	);
 	expect(ownPanel.textContent).toContain("Your provider");
 	expect(ownPanel.textContent).toContain("No hosted AI allowance used");
 	expect(ownPanel.textContent).toContain(

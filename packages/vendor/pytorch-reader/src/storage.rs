@@ -11,7 +11,7 @@ use std::fs::File;
 use std::io::{self, BufReader, Read};
 use std::path::Path;
 use std::sync::Mutex;
-use zip::read::ZipFile;
+use zip::read::{ArchiveOffset, Config, ZipFile};
 use zip::{CompressionMethod, ZipArchive, ZipReadOptions};
 
 use crate::{MAX_PICKLE_SIZE, PytorchError};
@@ -134,7 +134,14 @@ impl ZipSource {
         // The stream gets a duplicate of the handle rather than an open of its own, so a
         // replacement of `path` cannot slip in between two opens. The duplicate shares the
         // cursor, which is why `file` is only ever read at explicit offsets.
-        let mut archive = ZipArchive::new(BufReader::new(file.try_clone()?))?;
+        // torch.save writes the archive from byte 0. zip >= 9.1 can misdetect the offset of
+        // valid checkpoints ("Invalid Central Directory header"), so it is not detected.
+        let mut archive = ZipArchive::with_config(
+            Config {
+                archive_offset: ArchiveOffset::Known(0),
+            },
+            BufReader::new(file.try_clone()?),
+        )?;
         archive.validate_header_consistency()?;
 
         let names = archive.file_names().collect::<Result<Vec<_>, _>>()?;
