@@ -1,8 +1,8 @@
 use aws_sdk_sesv2::{
     primitives::Blob,
     types::{
-        Attachment, AttachmentContentDisposition, Body, Content, Destination, EmailContent,
-        Message, MessageHeader,
+        Attachment, AttachmentContentDisposition, AttachmentContentTransferEncoding, Body,
+        Content, Destination, EmailContent, Message, MessageHeader,
     },
 };
 use flow_like::hub::MailConfig;
@@ -66,6 +66,8 @@ fn headers(message: &AutomationEmailMessage) -> Result<Option<Vec<MessageHeader>
     Ok((!headers.is_empty()).then_some(headers))
 }
 
+/// SES assembles an attachment as SEVEN_BIT unless told otherwise, which puts raw binary into
+/// the MIME part and relays mangle it, so every attachment is base64 in the message.
 fn attachments(message: &AutomationEmailMessage) -> Result<Option<Vec<Attachment>>> {
     if message.attachments.is_empty() {
         return Ok(None);
@@ -78,6 +80,7 @@ fn attachments(message: &AutomationEmailMessage) -> Result<Option<Vec<Attachment
                 .file_name(&attachment.filename)
                 .content_type(&attachment.content_type)
                 .content_disposition(AttachmentContentDisposition::Attachment)
+                .content_transfer_encoding(AttachmentContentTransferEncoding::Base64)
                 .raw_content(Blob::new(attachment.content.clone()))
                 .build()?)
         })
@@ -165,6 +168,10 @@ mod tests {
         assert_eq!(
             attachment.content_disposition(),
             Some(&AttachmentContentDisposition::Attachment)
+        );
+        assert_eq!(
+            attachment.content_transfer_encoding(),
+            Some(&AttachmentContentTransferEncoding::Base64)
         );
         assert_eq!(attachment.raw_content().as_ref(), b"%PDF-1.7 order");
     }

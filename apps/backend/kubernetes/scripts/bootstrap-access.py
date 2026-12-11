@@ -267,23 +267,20 @@ def init_ca(directory):
 def validate_leaf(secret, config):
     if secret is None or secret.get("type") != "kubernetes.io/tls" or not all(secret.get("data", {}).get(key) for key in ("tls.crt", "tls.key")):
         raise ValueError("existing-secret mode requires a complete kubernetes.io/tls Secret in the application namespace")
-    with tempfile.TemporaryDirectory(prefix="flow-like-tls-check-") as temporary:
-        directory = Path(temporary)
-        for key in ("tls.crt", "tls.key"):
-            path = directory / key
-            path.write_bytes(base64.b64decode(secret["data"][key], validate=True))
-            path.chmod(0o600)
-        openssl("x509", "-in", str(directory / "tls.crt"), "-checkend", "86400", "-noout")
-        if b"CA:TRUE" in openssl("x509", "-in", str(directory / "tls.crt"), "-text", "-noout"):
-            raise ValueError("The supplied TLS certificate must be a leaf, not a signing CA")
-        for name in config["dns"]["names"]:
-            # Some OpenSSL versions return success even when -checkhost reports
-            # a mismatch. Inspect the result as well as the process exit code.
-            result = openssl("x509", "-in", str(directory / "tls.crt"), "-checkhost", name, "-noout")
-            if b"does NOT match certificate" in result or b"does match certificate" not in result:
-                raise ValueError("The supplied TLS certificate does not cover every declared hostname")
-        if openssl("x509", "-in", str(directory / "tls.crt"), "-pubkey", "-noout") != openssl("pkey", "-in", str(directory / "tls.key"), "-pubout"):
-            raise ValueError("The supplied TLS certificate and private key do not match")
+    # The key reaches OpenSSL on stdin only; it is never written to disk.
+    certificate = base64.b64decode(secret["data"]["tls.crt"], validate=True)
+    private_key = base64.b64decode(secret["data"]["tls.key"], validate=True)
+    openssl("x509", "-checkend", "86400", "-noout", input_value=certificate)
+    if b"CA:TRUE" in openssl("x509", "-text", "-noout", input_value=certificate):
+        raise ValueError("The supplied TLS certificate must be a leaf, not a signing CA")
+    for name in config["dns"]["names"]:
+        # Some OpenSSL versions return success even when -checkhost reports
+        # a mismatch. Inspect the result as well as the process exit code.
+        result = openssl("x509", "-checkhost", name, "-noout", input_value=certificate)
+        if b"does NOT match certificate" in result or b"does match certificate" not in result:
+            raise ValueError("The supplied TLS certificate does not cover every declared hostname")
+    if openssl("x509", "-pubkey", "-noout", input_value=certificate) != openssl("pkey", "-pubout", input_value=private_key):
+        raise ValueError("The supplied TLS certificate and private key do not match")
 
 
 def owned(resource):

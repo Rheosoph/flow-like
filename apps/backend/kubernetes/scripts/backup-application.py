@@ -96,7 +96,7 @@ def configure(args, site):
         json.dump(result, stream, indent=2)
         stream.write("\n")
     print(json.dumps({"configuration": str(args.output), "namespace": result["namespace"],
-                      "secretNames": result["secrets"], "configMapNames": result["configMaps"],
+                      "secretCount": len(result["secrets"]), "configMapNames": result["configMaps"],
                       "excludedComponents": result["excludedComponents"],
                       "status": "Public allowlist written from the reviewed render and live database identity. No cluster resources changed."}, indent=2))
 

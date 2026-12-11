@@ -56,11 +56,12 @@ jobs:
           cache-key: tests-ci
 
       # The runner has been shut down while the API and desktop test crates
-      # compile side by side; swap absorbs that memory peak.
+      # compile side by side; swap absorbs that memory peak. 8 GiB ran out once
+      # the Wasmer runtime joined the workspace (2026-12-10).
       - name: Add memory headroom for the workspace test build
         run: |
           swapfile="$RUNNER_TEMP/flow-like-build.swap"
-          sudo fallocate -l 8G "$swapfile"
+          sudo fallocate -l 16G "$swapfile"
           sudo chmod 600 "$swapfile"
           sudo mkswap "$swapfile"
           sudo swapon "$swapfile"
