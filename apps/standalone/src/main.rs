@@ -256,7 +256,7 @@ async fn main() -> Result<()> {
     // Transitive deps enable both ring and aws-lc-rs, so rustls cannot infer a default for
     // libraries that call ClientConfig::builder() (tokio-tungstenite wss://).
     let _ = flow_like_standalone::crypto::tls_provider().install_default();
-    #[cfg(all(feature = "bot-host", not(all(windows, target_arch = "aarch64"))))]
+    #[cfg(all(feature = "bot-host", not(windows)))]
     serve_sandbox_worker().await;
     let cli = Cli::parse();
     tracing_subscriber::fmt()
@@ -1192,7 +1192,7 @@ async fn validate_for_install(config: &PlacementConfig) -> Result<()> {
 
 /// Started as a sandbox worker, serves and exits; otherwise lets this agent's sandbox runs use
 /// workers of this executable.
-#[cfg(all(feature = "bot-host", not(all(windows, target_arch = "aarch64"))))]
+#[cfg(all(feature = "bot-host", not(windows)))]
 async fn serve_sandbox_worker() {
     use flow_like_bot_tools::shell::wasix_worker;
     if let Some(data_dir) = wasix_worker::requested() {

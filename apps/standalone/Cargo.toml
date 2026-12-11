@@ -121,8 +121,9 @@ flow-like-model-provider = { workspace = true, optional = true }
 [target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
 flow-like-bot-machine = { workspace = true, optional = true }
 
-# WASIX for the bot shell; Wasmer's coroutines (corosensei) have no AArch64 Windows support.
-[target.'cfg(not(all(windows, target_arch = "aarch64")))'.dependencies]
+# WASIX for the bot shell; Wasmer 7.6 has no compiler backend for Windows (Cranelift, LLVM and
+# Singlepass all `compile_error!` there; only V8 is offered).
+[target.'cfg(not(windows))'.dependencies]
 flow-like-bot-tools = { workspace = true, optional = true, features = ["wasix"] }
 
 [target.'cfg(unix)'.dependencies]
