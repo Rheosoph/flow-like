@@ -11,6 +11,8 @@ import type {
 	SqlParameterOptions,
 	SqlParameterOptionsRequest,
 	SqlQueryDescription,
+	StudioForecastInspectPayload,
+	StudioForecastInspection,
 	StudioForecastPayload,
 	StudioForecastResult,
 	StudioForecastSummary,
@@ -57,6 +59,15 @@ export class EmptyQueryState implements IQueryState {
 		_payload: StudioForecastPayload,
 		_userScoped?: boolean,
 	): Promise<StudioForecastResult> {
+		return Promise.reject(
+			new Error("Forecasting is unavailable in this backend."),
+		);
+	}
+	inspectForecast(
+		_appId: string,
+		_payload: StudioForecastInspectPayload,
+		_userScoped?: boolean,
+	): Promise<StudioForecastInspection> {
 		return Promise.reject(
 			new Error("Forecasting is unavailable in this backend."),
 		);

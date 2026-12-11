@@ -16,4 +16,4 @@ Download the training, held-out and live rows:
 @MLHoldout
 @MLLive
 
-Record the target, feature order and baseline. Both training classes are equally frequent, so always predicting one class gives a 50% training baseline. Keep the held-out labels out of fitting and tuning. Optional OCR/vision classes use separate pretrained models.
+Record the target, feature order and baseline. Both training classes are equally frequent, so always predicting one class gives a 50% training baseline. Keep the held-out labels out of fitting and tuning. The optional OCR lesson uses the Desktop OCR engine, with a separate ONNX extension; object detection needs a compatible pretrained export.

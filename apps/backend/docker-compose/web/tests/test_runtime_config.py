@@ -175,6 +175,136 @@ class RuntimeConfigTests(unittest.TestCase):
         self.assertIn("proxy_pass_request_headers off;", proxy)
         self.assertNotIn("$args", proxy)
         self.assertNotIn("$request_uri", proxy)
+        self.assertIn("include /tmp/flow-like-web/root.conf;", source)
+
+    def test_branding_env_and_html_rewriting_preserve_unbranded_hosted_shell(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            html_src = root / "src"
+            html_src.mkdir()
+            (html_src / "_next" / "static").mkdir(parents=True)
+            (html_src / "_next" / "static" / "chunk.js").write_text("console.log(1);")
+            (html_src / "app-logo.webp").write_bytes(b"default-logo")
+            (html_src / "a.html").write_text(
+                '<!doctype html><html><head><title>Flow-Like</title></head><body>hosted</body></html>'
+            )
+            (html_src / "index.html").write_text(
+                '<!doctype html><html><head>'
+                '<title>Flow-Like Web App</title>'
+                '<meta name="description" content="Default desc"/>'
+                '<link rel="canonical" href="https://app.flow-like.com/"/>'
+                '<meta property="og:site_name" content="Flow-Like"/>'
+                '<meta property="og:title" content="Flow-Like Web App"/>'
+                '<meta property="og:description" content="Default desc"/>'
+                '<meta property="og:image" content="https://app.flow-like.com/og.png"/>'
+                '<meta property="og:url" content="https://app.flow-like.com"/>'
+                '<meta name="twitter:title" content="Flow-Like Web App"/>'
+                '<meta name="twitter:description" content="Default desc"/>'
+                '<meta name="twitter:image" content="https://app.flow-like.com/og.png"/>'
+                '<meta name="theme-color" content="#ffffff"/>'
+                '<link rel="icon" href="/favicon.svg" type="image/svg+xml"/>'
+                '<link rel="icon" href="/favicon-32x32.png" sizes="32x32"/>'
+                '<link rel="apple-touch-icon" href="/apple-touch-icon.png"/>'
+                '<script>const keep="<title>DoNotTouch</title><meta property=\\"og:title\\" content=\\"keep\\">";</script>'
+                '</head><body>app<script>self.__next_f.push([1,"<title>BodyKeep</title>"])</script></body></html>'
+            )
+            (html_src / "site.webmanifest").write_text(json.dumps({
+                "name": "Flow-Like",
+                "short_name": "Flow-Like",
+                "description": "Default",
+                "theme_color": "#0ea5e9",
+                "icons": [{"src": "/android-chrome-192x192.png", "sizes": "192x192"}],
+            }))
+            assets_dir = root / "assets"
+            assets_dir.mkdir()
+            (assets_dir / "app-logo.webp").write_bytes(b"custom-logo")
+            (assets_dir / "ignored.txt").write_text("ignored")
+
+            output = root / "out" / "runtime-config.js"
+            root_conf = root / "out" / "root.conf"
+            html_root = root / "out" / "html-root"
+
+            runtime.write_config(
+                output,
+                {
+                    "FLOW_LIKE_WEB_API_URL": "https://api.acme.test",
+                    "FLOW_LIKE_WEB_BRAND_NAME": 'Acme & "Co" <Lab>',
+                    "FLOW_LIKE_WEB_BRAND_TITLE": "Acme Portal",
+                    "FLOW_LIKE_WEB_BRAND_DESCRIPTION": "Internal workflows",
+                    "FLOW_LIKE_WEB_BRAND_SITE_URL": "https://portal.acme.test",
+                    "FLOW_LIKE_WEB_BRAND_FAVICON_URL": "/custom-icon.svg",
+                    "FLOW_LIKE_WEB_BRAND_OG_IMAGE_URL": "https://cdn.acme.test/og.png",
+                    "FLOW_LIKE_WEB_BRAND_THEME_COLOR": "#123456",
+                },
+                root_conf=root_conf,
+                html_src=html_src,
+                html_root=html_root,
+                assets_dir=assets_dir,
+            )
+
+            self.assertEqual(root_conf.read_text(), f'root "{html_root}";\n')
+            index_html = (html_root / "index.html").read_text()
+            self.assertIn("<title>Acme Portal</title>", index_html)
+            self.assertIn('<meta property="og:site_name" content="Acme &amp; &quot;Co&quot; &lt;Lab&gt;"/>', index_html)
+            self.assertIn('<meta name="description" content="Internal workflows"/>', index_html)
+            self.assertIn('<link rel="canonical" href="https://portal.acme.test"/>', index_html)
+            self.assertIn('<meta property="og:image" content="https://cdn.acme.test/og.png"/>', index_html)
+            self.assertIn('<meta name="theme-color" content="#123456"/>', index_html)
+            self.assertIn('<link rel="icon" href="/custom-icon.svg"/>', index_html)
+            self.assertNotIn("/favicon-32x32.png", index_html)
+            self.assertIn('const keep="<title>DoNotTouch</title>', index_html)
+            self.assertIn('<title>BodyKeep</title>', index_html)
+
+            # Hosted shell remains unbranded and symlinked.
+            self.assertTrue((html_root / "a.html").is_symlink())
+            self.assertIn("<title>Flow-Like</title>", (html_root / "a.html").read_text())
+
+            # Mounted allowlisted assets override defaults; non-allowlisted files are ignored.
+            self.assertTrue((html_root / "app-logo.webp").is_symlink())
+            self.assertEqual((html_root / "app-logo.webp").read_bytes(), b"custom-logo")
+            self.assertFalse((html_root / "ignored.txt").exists())
+
+            manifest = json.loads((html_root / "site.webmanifest").read_text())
+            self.assertEqual(manifest["name"], "Acme Portal")
+            self.assertEqual(manifest["short_name"], 'Acme & "Co" <Lab>')
+            self.assertEqual(manifest["theme_color"], "#123456")
+
+            config_payload = output.read_text().removeprefix(
+                "window.__FLOW_LIKE_PUBLIC_CONFIG__=Object.freeze("
+            ).removesuffix(");\n")
+            parsed = json.loads(config_payload)
+            self.assertEqual(parsed["branding"]["logoUrl"], "/app-logo.webp")
+            self.assertEqual(parsed["branding"]["name"], 'Acme & "Co" <Lab>')
+
+    def test_unbranded_startup_uses_readonly_src_directly_and_rejects_bad_branding(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            html_src = root / "src"
+            html_src.mkdir()
+            output = root / "out" / "runtime-config.js"
+            root_conf = root / "out" / "root.conf"
+            html_root = root / "out" / "html-root"
+
+            runtime.write_config(
+                output,
+                {"FLOW_LIKE_WEB_API_URL": "https://api.example.test"},
+                root_conf=root_conf,
+                html_src=html_src,
+                html_root=html_root,
+                assets_dir=root / "missing-assets",
+            )
+            self.assertEqual(root_conf.read_text(), f'root "{html_src}";\n')
+            self.assertFalse(html_root.exists())
+
+            for bad_env in (
+                {"FLOW_LIKE_WEB_BRAND_THEME_COLOR": "red"},
+                {"FLOW_LIKE_WEB_BRAND_LOGO_URL": "javascript:alert(1)"},
+                {"FLOW_LIKE_WEB_BRAND_LOGO_URL": "/../secret"},
+                {"FLOW_LIKE_WEB_BRAND_FAVICON_URL": "//evil.test/icon.png"},
+                {"FLOW_LIKE_WEB_BRAND_NAME": "line1\nline2"},
+            ):
+                with self.subTest(bad_env=bad_env), self.assertRaises(ValueError):
+                    runtime.build_config({"FLOW_LIKE_WEB_API_URL": "https://api.example.test", **bad_env})
 
 
 if __name__ == "__main__":

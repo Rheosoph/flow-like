@@ -22,6 +22,7 @@ RUN set -eu && \
     esac && \
     yum update -y && \
     yum install -y \
+        findutils \
         clang \
         cmake \
         git \
@@ -71,6 +72,7 @@ COPY . .
 RUN --mount=type=cache,id=flow-like-rust-beta-2026-09-27-amazonlinux2023-${TARGETARCH}-registry,target=/root/.cargo/registry,sharing=locked \
     --mount=type=cache,id=flow-like-rust-beta-2026-09-27-amazonlinux2023-${TARGETARCH}-git,target=/root/.cargo/git,sharing=locked \
     --mount=type=cache,id=flow-like-rust-beta-2026-09-27-amazonlinux2023-${TARGETARCH}-target,target=/app/target,sharing=locked \
+    sh .github/scripts/refresh-cargo-source-mtimes.sh && \
     source "$HOME"/.cargo/env && \
     if [ -n "${CARGO_BUILD_JOBS:-}" ]; then export CARGO_BUILD_JOBS; fi && \
     if [ "$TARGETARCH" = "arm64" ]; then export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-Clink-arg=-fuse-ld=lld"; fi && \
@@ -109,5 +111,12 @@ COPY --from=build /opt/onnxruntime/ThirdPartyNotices.txt /usr/share/licenses/onn
 COPY --from=build /app/aws-executor-async ${LAMBDA_RUNTIME_DIR}/bootstrap
 
 RUN chmod +x ${LAMBDA_RUNTIME_DIR}/bootstrap
+
+# The code sandbox, ready (see apps/backend/aws/executor/Dockerfile): about 600 MB of packages,
+# Python library layer and the core's modules compiled for this architecture, so no instance
+# downloads anything or compiles the core.
+ENV FLOW_LIKE_WASIX_PREBUILT_DIR=/opt/flow-like/wasix
+RUN ${LAMBDA_RUNTIME_DIR}/bootstrap prepare-sandbox "${FLOW_LIKE_WASIX_PREBUILT_DIR}" \
+    && chmod -R a+rX "${FLOW_LIKE_WASIX_PREBUILT_DIR}"
 
 CMD ["bootstrap"]

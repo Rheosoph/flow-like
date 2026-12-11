@@ -25,7 +25,15 @@
 			"icon": "media/app-logo.webp",
 			"banner": "assets/course-banner-v2.webp"
 		},
-		"assets": [],
+		"assets": [
+			{
+				"name": "BoardVersions",
+				"file": "assets/BoardVersions.webp",
+				"kind": "IMAGE",
+				"mimeType": "image/webp",
+				"replace": true
+			}
+		],
 		"appLinks": [],
 		"modules": [
 			{
@@ -55,11 +63,11 @@
 										},
 										{
 											"id": "answer-1",
-											"label": "The App’s theme"
+											"label": "The device download progress alone, because Apps inherit every installed version"
 										},
 										{
 											"id": "answer-2",
-											"label": "The source Flow’s canvas position"
+											"label": "The package listing alone, because registry availability proves App linkage"
 										}
 									],
 									"correct": [
@@ -88,11 +96,11 @@
 									"options": [
 										{
 											"id": "answer-1",
-											"label": "Assume a high rating explains the permission"
+											"label": "Install it first because a verification badge covers every use case"
 										},
 										{
 											"id": "answer-2",
-											"label": "Grant it because the node has a short name"
+											"label": "Assume a formatter cannot make network calls despite its declared access"
 										},
 										{
 											"id": "answer-0",
@@ -281,11 +289,11 @@
 										},
 										{
 											"id": "answer-1",
-											"label": "Overwrite every existing copy"
+											"label": "Edit only the source draft and assume existing consumers change with it"
 										},
 										{
 											"id": "answer-2",
-											"label": "Change the old template’s name only"
+											"label": "Replace every existing copy without testing its current contract"
 										}
 									],
 									"correct": [
@@ -293,6 +301,38 @@
 									]
 								},
 								"position": 1
+							},
+							{
+								"id": "course-templates-and-store.check.evidence",
+								"kind": "MULTIPLE_CHOICE",
+								"prompt": "Which two checks belong in a template handoff? Select both.",
+								"explanation": "Test the selected snapshot in its destination and supply resources outside the graph. Existing copies do not track later draft edits; App metadata does not snapshot Flows.",
+								"points": 10,
+								"position": 2,
+								"payload": {
+									"options": [
+										{
+											"id": "evidence-0",
+											"label": "The selected template version produces the known output in a fresh Flow"
+										},
+										{
+											"id": "evidence-2",
+											"label": "Later edits to the source draft automatically update the copy"
+										},
+										{
+											"id": "evidence-1",
+											"label": "Required destination credentials and data resources are configured separately"
+										},
+										{
+											"id": "evidence-3",
+											"label": "Changing the App display version proves the Flow was snapshotted"
+										}
+									],
+									"correct": [
+										"evidence-0",
+										"evidence-1"
+									]
+								}
 							}
 						],
 						"finalAssessment": true

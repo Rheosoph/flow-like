@@ -88,6 +88,7 @@ jobs:
           backend-aws-api
           wasm-host
           api-runtime
+          api-bot-tools
           a2ui-schema
           editor-contracts
           types-data-url

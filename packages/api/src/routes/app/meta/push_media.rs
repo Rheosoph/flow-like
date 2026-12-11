@@ -5,7 +5,7 @@ use crate::{
     entity::meta,
     error::ApiError,
     middleware::jwt::AppUser,
-    routes::app::meta::{MediaItem, MediaQuery, MetaMode, media_item_name},
+    routes::app::meta::{MediaItem, MediaQuery, MetaMode, MetaQuery, artwork, media_item_name},
     state::AppState,
 };
 use axum::{
@@ -19,6 +19,8 @@ use utoipa::ToSchema;
 #[derive(Debug, serde::Serialize, ToSchema)]
 pub struct PushMediaResponse {
     pub signed_url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub upload_id: Option<String>,
 }
 
 #[utoipa::path(
@@ -34,7 +36,8 @@ pub struct PushMediaResponse {
         ("widget_id" = Option<String>, Query, description = "Widget ID"),
         ("group_id" = Option<String>, Query, description = "Suite (app group) ID"),
         ("item" = String, Query, description = "Media item: icon, thumbnail, preview"),
-        ("extension" = String, Query, description = "File extension (e.g. png, webp)")
+        ("extension" = String, Query, description = "File extension (e.g. png, webp)"),
+        ("completion" = Option<bool>, Query, description = "Stage artwork until POST /media/{upload_id}/complete succeeds")
     ),
     responses(
         (status = 200, description = "Signed upload URL", body = PushMediaResponse),
@@ -59,6 +62,25 @@ pub async fn push_media(
     mode.ensure_write_permission(&user, &app_id, &state).await?;
     let language = query.language.clone().unwrap_or_else(|| "en".to_string());
     let media_prefix = mode.media_prefix(&app_id);
+    if query.completion {
+        let metadata = mode
+            .find_existing_meta(&language, &state.db)
+            .await?
+            .ok_or(ApiError::NOT_FOUND)?;
+        let (signed_url, upload_id) = artwork::prepare(
+            &state,
+            &user.sub()?,
+            &metadata,
+            &media_prefix,
+            query.item,
+            &query.extension,
+        )
+        .await?;
+        return Ok(Json(PushMediaResponse {
+            signed_url,
+            upload_id: Some(upload_id),
+        }));
+    }
     let item_id = create_id();
     let item_name = media_item_name(&item_id, &query.extension)?;
     let mode = Arc::new(mode);
@@ -132,5 +154,49 @@ pub async fn push_media(
 
     Ok(Json(PushMediaResponse {
         signed_url: signed_url.to_string(),
+        upload_id: None,
     }))
+}
+
+#[utoipa::path(
+    post,
+    path = "/apps/{app_id}/meta/media/{upload_id}/complete",
+    tag = "meta",
+    description = "Validate and publish staged artwork, then update its metadata. Uses the same language and target query as preparation.",
+    params(
+        ("app_id" = String, Path), ("upload_id" = String, Path),
+        ("language" = Option<String>, Query, description = "Language used during preparation (default en)"),
+        ("template_id" = Option<String>, Query), ("course_id" = Option<String>, Query),
+        ("widget_id" = Option<String>, Query), ("group_id" = Option<String>, Query)
+    ),
+    responses(
+        (status = 200, description = "Artwork published"),
+        (status = 400, description = "Invalid or expired image upload"),
+        (status = 403, description = "Upload owner or target permission mismatch"),
+        (status = 409, description = "Upload incomplete or metadata changed")
+    ),
+    security(("bearer_auth" = []), ("api_key" = []), ("pat" = []))
+)]
+pub async fn complete_media(
+    State(state): State<AppState>,
+    Extension(user): Extension<AppUser>,
+    Path((app_id, upload_id)): Path<(String, String)>,
+    Query(query): Query<MetaQuery>,
+) -> Result<Json<()>, ApiError> {
+    let mode = MetaMode::new(&query, &app_id);
+    mode.ensure_write_permission(&user, &app_id, &state).await?;
+    let language = query.language.as_deref().unwrap_or("en");
+    let metadata = mode
+        .find_existing_meta(language, &state.db)
+        .await?
+        .ok_or(ApiError::NOT_FOUND)?;
+    artwork::complete(
+        &state,
+        &user.sub()?,
+        &metadata,
+        &mode.media_prefix(&app_id),
+        &upload_id,
+    )
+    .await?;
+    Ok(Json(()))
 }

@@ -10,6 +10,14 @@ code = [
     "dep:flow-like-catalog-code-interpreter",
     "flow-like-catalog-code-interpreter/execute",
 ]
+# `shell_run` in a WASIX sandbox (bash, coreutils, Python) where the host has no shell of its
+# own: the executor. API products must never enable it.
+wasix = [
+    "code",
+    "flow-like-catalog-code-interpreter/wasix",
+    "dep:flow-like-wasix",
+    "dep:tempfile",
+]
 documents = [
     "dep:flow-like-catalog-processing",
     "dep:flow-like-catalog-llm",
@@ -48,6 +56,8 @@ chrono.workspace = true
 chrono-tz.workspace = true
 flow-like-bot-memory.workspace = true
 flow-like-catalog-code-interpreter = { workspace = true, optional = true }
+flow-like-wasix = { workspace = true, optional = true }
+tempfile = { version = "3", optional = true }
 flow-like-catalog-data = { workspace = true, optional = true }
 flow-like-catalog-llm = { workspace = true, optional = true }
 flow-like-catalog-media-document = { workspace = true, optional = true }

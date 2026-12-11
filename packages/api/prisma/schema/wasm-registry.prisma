@@ -19,6 +19,9 @@ model WasmPackage {
   status     String  @default("PENDING_REVIEW")
   visibility String  @default("PRIVATE")
   verified   Boolean @default(false)
+  /// Whether this package appears in Store Explore and public registry search.
+  /// NULL or true = listed (default); false = unlisted (forks and direct installs keep working).
+  listed     Boolean?
 
   downloadCount BigInt @default(0)
 

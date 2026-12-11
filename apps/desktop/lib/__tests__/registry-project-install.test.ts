@@ -329,8 +329,9 @@ describe("desktop packages a project pins", () => {
 		"Failed to download package: 502 Bad Gateway: upstream said: 404 Not Found",
 		"Failed to download package: 429 Too Many Requests",
 		"Failed to download package: 408 Request Timeout",
-		"Failed to download WASM from CDN: 403 Forbidden",
-		"Failed to download widget bundle: 404 Not Found",
+		`Failed to download the node binary of ${PACKAGE}@${PINNED}: 403 Forbidden`,
+		`Failed to download the widget bundle of ${PACKAGE}@${PINNED}: 404 Not Found`,
+		`Failed to download the widget bundle of ${PACKAGE}@${PINNED}: the connection timed out (nothing arrived for 60 seconds)`,
 	])(
 		"an install that failed with `%s` is tried again after five seconds",
 		async (failure) => {
@@ -1448,6 +1449,28 @@ describe("desktop widget bundles the hub hands out", () => {
 			state.describeWidgetPolicy({ ...request, appId }),
 		).resolves.toMatchObject({ status: "ok" });
 		expect(bundleFetches()).toHaveLength(2);
+	});
+
+	test("a bundle download of the pinned version that broke off names the download and installs nothing", async () => {
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+		const brokeOff = {
+			error: `Failed to download the widget bundle of ${PACKAGE}@${PINNED}: the connection timed out (nothing arrived for 60 seconds)`,
+		};
+		nativeCommands({
+			registry_describe_widget_policy: () => {
+				throw notInstalled;
+			},
+			registry_cache_widget_bundle: () => {
+				throw brokeOff;
+			},
+		});
+		const state = new RegistryState(backend() as never);
+		const appId = nextProject();
+		await expect(
+			state.describeWidgetPolicy({ ...request, appId }),
+		).rejects.toMatchObject(notFetched(brokeOff.error));
+		expect(bundleFetches()).toEqual([bundleFetchArgs(appId)]);
+		expect(installs()).toEqual([]);
 	});
 
 	test("offline projects and signed-out sessions ask the hub for nothing", async () => {

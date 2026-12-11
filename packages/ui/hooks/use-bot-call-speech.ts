@@ -10,48 +10,31 @@ import { isHostedAudioProvider } from "../lib/bit/hosted-audio";
 import {
 	type BotSpeechVoice,
 	createBotCallSpeech,
-	speechBitReference,
-	speechCharacterLimit,
 } from "../lib/realtime/bot-call-speech";
 import type { CallSpeechOutput } from "../lib/realtime/call-speech-output";
 import { callSpeechText } from "../lib/realtime/call-speech-text";
 import { followPushedReplies } from "../lib/realtime/pushed-reply-speech";
 import { watchReplyStreams } from "../lib/realtime/reply-streams";
 import { asArray } from "../lib/response-shape";
-import { type IBit, IBitTypes } from "../lib/schema/bit/bit";
+import { IBitTypes } from "../lib/schema/bit/bit";
 import { useBackend } from "../state/backend-state";
 import type {
 	IConversation,
 	IInboxEntry,
 } from "../state/backend-state/inbox-state";
+import {
+	isLocalVoice,
+	pinnedVoiceKey,
+	resolvePinnedVoice,
+	speakRequest,
+	voiceOf,
+} from "./use-bot-voice";
 import type { ConversationCallState } from "./use-conversation-call";
 
 const ELECTION_DELAY_MS = 350;
 
 function speechOutputOf(call: ConversationCallState): CallSpeechOutput | null {
 	return call.speechOutput?.() ?? null;
-}
-
-function voiceOf(bit: IBit, local: boolean, hub?: string): BotSpeechVoice {
-	return {
-		bitId: local && (hub || bit.hub) ? `${hub ?? bit.hub}:${bit.id}` : bit.id,
-		local,
-		voice:
-			typeof bit.parameters?.default_voice === "string"
-				? bit.parameters.default_voice.trim() || undefined
-				: undefined,
-		maxInputCharacters: speechCharacterLimit(
-			bit.parameters?.max_input_characters,
-		),
-	};
-}
-
-function localVoice(bit: IBit): boolean {
-	const provider = bit.parameters?.provider?.provider_name;
-	return (
-		typeof provider === "string" &&
-		provider.trim().toLowerCase() === "local:any-tts"
-	);
 }
 
 function latestSpokenText(
@@ -116,7 +99,7 @@ export function useBotCallSpeech({
 				(bit) => bit.type === IBitTypes.Tts,
 			);
 			if (desktop) {
-				for (const bit of bits.filter(localVoice)) {
+				for (const bit of bits.filter(isLocalVoice)) {
 					if (await backend.bitState.isBitInstalled(bit))
 						return voiceOf(bit, true);
 				}
@@ -132,24 +115,10 @@ export function useBotCallSpeech({
 	});
 	const queries = useQueries({
 		queries: modelPins.map((pin) => ({
-			queryKey: ["call-bot-voice", pin, desktop, localOnly],
+			queryKey: pinnedVoiceKey(pin, desktop, localOnly),
 			enabled: Boolean(callId && pin && backend.audioState),
-			queryFn: async (): Promise<BotSpeechVoice | null> => {
-				if (!pin) return null;
-				const reference = speechBitReference(pin);
-				const bit = await backend.bitState.getBit(reference.id, reference.hub);
-				if (bit.type !== IBitTypes.Tts) return null;
-				const provider = bit.parameters?.provider?.provider_name;
-				if (isHostedAudioProvider(provider))
-					return localOnly ? null : voiceOf(bit, false);
-				if (
-					desktop &&
-					localVoice(bit) &&
-					(await backend.bitState.isBitInstalled(bit))
-				)
-					return voiceOf(bit, true, reference.hub);
-				return null;
-			},
+			queryFn: (): Promise<BotSpeechVoice | null> =>
+				resolvePinnedVoice(backend, pin, desktop, localOnly),
 			staleTime: 30_000,
 			retry: false,
 		})),
@@ -200,14 +169,7 @@ export function useBotCallSpeech({
 					: ELECTION_DELAY_MS,
 			progress: () => latest.current.call.speechProgress?.() ?? null,
 			initialEntries: latest.current.entries,
-			synthesize: (voice, text) =>
-				audio.speak({
-					bit_id: voice.bitId,
-					text,
-					local: voice.local,
-					...(voice.voice ? { voice: voice.voice } : {}),
-					format: voice.local ? "wav" : "mp3",
-				}),
+			synthesize: (voice, text) => audio.speak(speakRequest(voice, text)),
 			synthesizeStream: speakStream
 				? (voice, text, signal) =>
 						speakStream(

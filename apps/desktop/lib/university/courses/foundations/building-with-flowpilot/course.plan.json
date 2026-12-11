@@ -23,7 +23,15 @@
 			"icon": "media/app-logo.webp",
 			"banner": "assets/course-banner-v2.webp"
 		},
-		"assets": [],
+		"assets": [
+			{
+				"name": "ReviewCycle",
+				"file": "assets/review-cycle.webp",
+				"kind": "IMAGE",
+				"mimeType": "image/webp",
+				"replace": true
+			}
+		],
 		"modules": [
 			{
 				"id": "mod-flowpilot-meet-your-copilot",
@@ -52,11 +60,11 @@
 										},
 										{
 											"id": "answer-1",
-											"label": "Describe only its approximate screen position"
+											"label": "Describe the logger without opening the board that contains it"
 										},
 										{
 											"id": "answer-2",
-											"label": "Open an unrelated App first"
+											"label": "Select every node and ask for an explanation of the one you mean"
 										}
 									],
 									"correct": [
@@ -122,7 +130,7 @@
 									"options": [
 										{
 											"id": "answer-2",
-											"label": "A request to change every node at once"
+											"label": "An invitation to choose whichever behavior seems most useful"
 										},
 										{
 											"id": "answer-0",
@@ -130,7 +138,7 @@
 										},
 										{
 											"id": "answer-1",
-											"label": "More adjectives about quality"
+											"label": "A request to compile the edit without specifying its output"
 										}
 									],
 									"correct": [
@@ -170,11 +178,11 @@
 										},
 										{
 											"id": "answer-1",
-											"label": "Change the page title"
+											"label": "Confirm that the button is visible and mark the task complete"
 										},
 										{
 											"id": "answer-2",
-											"label": "Treat the screenshot as an execution test"
+											"label": "Bind the button to navigation and assume a refresh run follows"
 										}
 									],
 									"correct": [
@@ -290,6 +298,38 @@
 									]
 								},
 								"position": 1
+							},
+							{
+								"id": "course-building-with-flowpilot.check.evidence",
+								"kind": "MULTIPLE_CHOICE",
+								"prompt": "Which two pieces of evidence belong in the completed edit check? Select both.",
+								"explanation": "Inspecting the graph verifies the constraint; running it verifies the result. A completion statement or compilation alone does not establish the requested behavior.",
+								"points": 10,
+								"position": 2,
+								"payload": {
+									"options": [
+										{
+											"id": "evidence-0",
+											"label": "The reviewed graph preserves the event-to-logger execution connection"
+										},
+										{
+											"id": "evidence-2",
+											"label": "FlowPilot says the task is complete"
+										},
+										{
+											"id": "evidence-1",
+											"label": "A fresh run produces the requested trimmed message"
+										},
+										{
+											"id": "evidence-3",
+											"label": "The edited graph compiles, so every business requirement must be satisfied"
+										}
+									],
+									"correct": [
+										"evidence-0",
+										"evidence-1"
+									]
+								}
 							}
 						],
 						"finalAssessment": true

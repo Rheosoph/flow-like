@@ -7,7 +7,13 @@ Enable [Developer Mode](https://docs.flow-like.com/start/developer-mode/) so the
 3. Name it **Practice label**, choose your source Flow and its numbered version, then create it.
 4. Use that template to create another Flow. Configure any dependencies the template does not carry, then run it.
 
+@BoardVersions
+
+*Manage Board reference: Create Version captures a numbered source version. The screenshot uses a different example Flow; select your tested Normalize Label Flow for Practice label.*
+
 **Expected:** the new Flow produces the recorded output. This verifies the captured graph in a second instance.
+
+If the new Flow differs, check the selected template version and its captured source version, then compare the input and required resources. Recreating the template before finding the mismatch can hide which snapshot failed.
 
 Choosing **Latest** at template creation also captures a snapshot at that moment. It does not subscribe to future draft edits. To distribute a later fix, add a newer source snapshot as another template version and test the version consumers choose.
 

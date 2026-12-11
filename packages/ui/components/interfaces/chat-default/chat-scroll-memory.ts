@@ -31,7 +31,8 @@ export function recallChatScroll(
 	return sessionId ? marks.get(sessionId) : undefined;
 }
 
-function rows(container: HTMLElement): HTMLElement[] {
+/** The transcript's message rows, top to bottom. */
+export function transcriptRows(container: HTMLElement): HTMLElement[] {
 	const found: HTMLElement[] = [];
 	for (const child of container.children) {
 		if (child.hasAttribute(ROW_ATTRIBUTE)) found.push(child as HTMLElement);
@@ -39,8 +40,23 @@ function rows(container: HTMLElement): HTMLElement[] {
 	return found;
 }
 
+/** Index of the first row whose box passes `past`, or `rows.length`; rows are in document order. */
+export function firstRowPast(
+	rows: readonly HTMLElement[],
+	past: (box: DOMRect) => boolean,
+): number {
+	let low = 0;
+	let high = rows.length;
+	while (low < high) {
+		const middle = (low + high) >> 1;
+		if (past(rows[middle].getBoundingClientRect())) high = middle;
+		else low = middle + 1;
+	}
+	return low;
+}
+
 function findRow(container: HTMLElement, rowId: string): HTMLElement | null {
-	for (const row of rows(container)) {
+	for (const row of transcriptRows(container)) {
 		if (row.getAttribute(ROW_ATTRIBUTE) === rowId) return row;
 	}
 	return null;
@@ -52,20 +68,8 @@ export function readChatScrollMark(
 ): ChatScrollMark | null {
 	if (container.clientHeight === 0) return null;
 	const top = container.getBoundingClientRect().top;
-	const list = rows(container);
-	let low = 0;
-	let high = list.length - 1;
-	let first: HTMLElement | null = null;
-	while (low <= high) {
-		const middle = (low + high) >> 1;
-		const row = list[middle];
-		if (row.getBoundingClientRect().bottom > top) {
-			first = row;
-			high = middle - 1;
-		} else {
-			low = middle + 1;
-		}
-	}
+	const list = transcriptRows(container);
+	const first = list[firstRowPast(list, (box) => box.bottom > top)];
 	const rowId = first?.getAttribute(ROW_ATTRIBUTE);
 	if (!first || !rowId) return null;
 	return { rowId, offset: first.getBoundingClientRect().top - top };

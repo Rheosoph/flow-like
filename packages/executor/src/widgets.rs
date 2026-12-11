@@ -12,6 +12,7 @@ use flow_like::bit::Bit;
 use flow_like::flow::compiled::ArtifactWidgetSnapshot;
 use flow_like::models::custom_bit_relay::{relayable, CustomBitRelay};
 use flow_like::state::FlowLikeState;
+use flow_like::utils::http::{HTTPClient, LocalHub};
 use flow_like_types::{anyhow, async_trait};
 use serde::de::DeserializeOwned;
 use std::collections::HashMap;
@@ -53,6 +54,25 @@ impl HubAccess {
             } else {
                 Vec::new()
             },
+        }
+    }
+
+    /// The run's HTTP client, reading the hub's own Bits through the callback.
+    pub(crate) fn bit_client(&self) -> HTTPClient {
+        let catalog = Arc::new(crate::bits::RunBitCatalog::new(
+            &self.callback_url,
+            &self.app_id,
+            &self.jwt,
+        ));
+        match LocalHub::new(&self.callback_url, catalog) {
+            Ok(local) => HTTPClient::new_without_refetch().serving(local),
+            Err(error) => {
+                tracing::warn!(
+                    error = %error,
+                    "The run's callback URL names no hub; its Bits are read over the public catalog"
+                );
+                HTTPClient::new_without_refetch()
+            }
         }
     }
 

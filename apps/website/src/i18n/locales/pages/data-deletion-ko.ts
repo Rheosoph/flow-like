@@ -3,7 +3,7 @@ export const koDataDeletion = {
 	"dataDeletion.title": "데이터 삭제 및 개인정보 보호",
 	"dataDeletion.description":
 		"Flow-Like가 어떤 데이터를 저장하는지, 앱을 익명으로 사용하는 방법, 데이터 삭제를 요청하는 방법을 알아보세요.",
-	"dataDeletion.lastUpdated": "2026년 2월 12일",
+	"dataDeletion.lastUpdated": "2026년 12월 10일",
 	"dataDeletion.intro":
 		"Flow-Like는 투명성과 개인정보 보호를 중요하게 생각합니다. 이 페이지에서는 수집하는 데이터의 종류, 계정 없이 애플리케이션을 사용하는 방법, 개인정보 삭제를 요청하는 방법을 안내합니다.",
 
@@ -33,7 +33,7 @@ export const koDataDeletion = {
 	// 경로 2: 계정 있음
 	"dataDeletion.withAccount.title": "계정 보유 시",
 	"dataDeletion.withAccount.subtitle": "Flow-Like 클라우드 기능 사용",
-	"dataDeletion.withAccount.badge": "삭제 요청 필요",
+	"dataDeletion.withAccount.badge": "앱에서 삭제",
 	"dataDeletion.withAccount.description":
 		"계정을 만들었거나 클라우드 서비스를 이용 중이라면 일부 데이터가 저장되며, 요청 시 삭제할 수 있습니다.",
 
@@ -58,28 +58,28 @@ export const koDataDeletion = {
 		"당사 서비스 외부의 브라우징 활동을 추적하지 않습니다",
 
 	// 삭제 절차
-	"dataDeletion.withAccount.howToDelete": "삭제 요청 방법",
-	"dataDeletion.withAccount.step1": "다음 주소로 이메일을 보내주세요:",
-	"dataDeletion.withAccount.step1Email": "privacy@flow-like.com",
-	"dataDeletion.withAccount.step1Detail":
-		"계정에 등록된 이메일 주소로 발송해 주세요",
-	"dataDeletion.withAccount.step2": "제목은 다음과 같이 작성해 주세요:",
-	"dataDeletion.withAccount.step2Subject": "데이터 삭제 요청",
+	"dataDeletion.withAccount.howToDelete": "계정 삭제 방법",
+	"dataDeletion.withAccount.step1":
+		"Flow-Like 앱 또는 다음 페이지에서 설정 → 계정 → 계정 삭제를 여세요:",
+	"dataDeletion.withAccount.step2":
+		"삭제되는 항목을 확인하고 확인을 위해 DELETE를 입력하세요",
 	"dataDeletion.withAccount.step3":
-		"이메일 본문에 모든 개인 데이터의 삭제를 원한다는 내용을 기재해 주세요",
+		"계정은 30일간의 복구 기간에 들어갑니다. 이 30일 이내에 로그인하면 계정을 복구할 수 있습니다.",
 	"dataDeletion.withAccount.processingTime":
-		"요청은 30일 이내에 처리되며, 데이터 삭제가 완료되면 확인 메일을 보내드립니다.",
+		"계정에 접근할 수 없는 경우 계정에 등록된 이메일 주소로 데이터 삭제 요청을 보내주세요:",
 
 	// 삭제 후
 	"dataDeletion.withAccount.afterDeletion": "삭제 후",
 	"dataDeletion.withAccount.after1":
-		"계정과 모든 관련 데이터가 영구적으로 삭제됩니다",
+		"30일의 복구 기간이 지나면 계정, 프로필, 로그인 정보가 영구적으로 삭제됩니다",
 	"dataDeletion.withAccount.after2":
-		"클라우드에 동기화된 워크플로와 설정이 삭제됩니다",
+		"클라우드에 동기화된 워크플로, 단독 소유 앱, 봇 워크스페이스, 파일, 푸시 토큰이 삭제됩니다",
 	"dataDeletion.withAccount.after3":
 		"기기에 저장된 로컬 데이터는 영향을 받지 않습니다",
 	"dataDeletion.withAccount.after4":
-		"이 작업은 되돌릴 수 없으며 데이터를 복구할 수 없습니다",
+		"30일의 복구 기간 이후에는 삭제를 되돌릴 수 없습니다",
+	"dataDeletion.withAccount.after5":
+		"법령상 보관이 필요한 결제·세무 기록(최대 10년), 다른 수신자에게 이미 전송된 메시지, 공유 앱의 감사 기록 및 발급된 인증서는 유지됩니다",
 
 	// 권리 섹션
 	"dataDeletion.rights.title": "이용자의 권리",

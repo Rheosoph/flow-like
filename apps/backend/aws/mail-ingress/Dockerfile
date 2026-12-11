@@ -2,7 +2,7 @@
 FROM --platform=linux/arm64 public.ecr.aws/amazonlinux/amazonlinux:2023 AS builder
 COPY rust-toolchain.toml /rust-toolchain.toml
 WORKDIR /app
-RUN yum install -y gcc gcc-c++ git make openssl-devel pkgconf-pkg-config xz && \
+RUN yum install -y findutils gcc gcc-c++ git make openssl-devel pkgconf-pkg-config xz && \
     curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain none && \
     /root/.cargo/bin/rustup toolchain install && \
     yum clean all
@@ -11,6 +11,7 @@ ARG CARGO_BUILD_JOBS=1
 COPY . .
 RUN --mount=type=cache,id=flow-like-rust-beta-2026-09-27-amazonlinux2023-arm64-home,target=/cargo-home,sharing=shared \
     --mount=type=cache,id=flow-like-rust-beta-2026-09-27-amazonlinux2023-arm64-target,target=/app/target,sharing=locked \
+    sh .github/scripts/refresh-cargo-source-mtimes.sh && \
     if [ -n "${CARGO_BUILD_JOBS:-}" ]; then export CARGO_BUILD_JOBS; fi && \
     CARGO_HOME=/cargo-home cargo build --locked --release --package aws-mail-ingress && \
     cp /app/target/release/aws-mail-ingress /tmp/bootstrap

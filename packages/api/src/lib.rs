@@ -55,6 +55,7 @@ pub mod compute_attempts;
 pub mod compute_cost;
 pub(crate) mod http_bounds;
 pub(crate) mod media_links;
+pub(crate) mod media_transform;
 pub(crate) mod upload_lifecycle;
 #[cfg(feature = "cosmos")]
 pub(crate) use flow_like_azure_data::cosmos;
@@ -96,6 +97,7 @@ pub mod storage_identity;
 mod storage_queue;
 pub mod storage_reconciler;
 pub mod stripe_connect;
+pub mod table_commit;
 pub mod table_maintenance;
 pub mod teams;
 pub mod telemetry;
@@ -360,7 +362,7 @@ async fn hub_info(
     )?)))
 }
 
-fn public_hub_value(mut hub_value: Value) -> Value {
+pub(crate) fn public_hub_value(mut hub_value: Value) -> Value {
     // Strip sensitive OAuth fields (client_secret_env and client_secret)
     if let Some(oauth_providers) = hub_value.get_mut("oauth_providers")
         && let Some(providers_obj) = oauth_providers.as_object_mut()

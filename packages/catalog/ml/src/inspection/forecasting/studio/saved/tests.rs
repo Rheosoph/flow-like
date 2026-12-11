@@ -80,6 +80,7 @@ fn payload(name: &str, source: &str) -> CreateStudioForecast {
                 past_covariates: vec![],
                 known_covariates: vec![],
                 frequency_ms: None,
+                resample: None,
             },
             horizon: 2,
             quantile_levels: vec![0.1, 0.5, 0.9],

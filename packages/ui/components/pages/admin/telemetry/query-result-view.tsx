@@ -149,7 +149,9 @@ function TruncationNotice({ compact }: { readonly compact: boolean }) {
 					{t("cappedAt", "Capped at")}{" "}
 					{TELEMETRY_QUERY_MAX_ROWS.toLocaleString()} rows.
 				</span>{" "}
-				{`Part of the selected range is missing from this result and from the CSV export. Narrow the time range, pick a coarser interval, or drop the breakdown.`}
+				{
+					"Part of the selected range is missing from this result and from the CSV export. Narrow the time range, pick a coarser interval, or drop the breakdown."
+				}
 			</div>
 		</div>
 	);

@@ -107,6 +107,7 @@ async fn server_decision_models_require_hosted_systemone_and_survive_unrelated_e
     let db = database().await;
     for (id, kind, provider) in [
         ("decision-hosted", BitType::SystemOne, "hosted:typesafe"),
+        ("decision-azure", BitType::SystemOne, "hosted:azure"),
         ("decision-local", BitType::SystemOne, "Local"),
         ("decision-custom", BitType::SystemOne, "custom:systemone"),
         ("chat-hosted", BitType::Llm, "hosted:openrouter"),
@@ -127,6 +128,18 @@ async fn server_decision_models_require_hosted_systemone_and_survive_unrelated_e
         .unwrap();
     }
     let bot = custom_bot(&db, "owner", "Decider", at(0)).await;
+    let azure_request =
+        serde_json::from_value(json!({ "model": { "decision": "decision-azure" } })).unwrap();
+    let azure_saved = patch_in(&db, "owner", &bot.id, azure_request)
+        .await
+        .unwrap();
+    assert_eq!(
+        BotSettings::from_row(&azure_saved.bot)
+            .model
+            .decision
+            .as_deref(),
+        Some("decision-azure")
+    );
     for id in [
         "decision-local",
         "decision-custom",

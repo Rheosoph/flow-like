@@ -2,6 +2,7 @@ import { afterAll, expect, mock, test } from "bun:test";
 import { Window } from "happy-dom";
 import { act, useState } from "react";
 import type { LayoutStyle } from "../../lib/flow-auto-layout";
+import type { LayoutScope } from "./auto-layout-dialog";
 
 const window = new Window({ url: "https://localhost" });
 Object.assign(window, { SyntaxError, TypeError, Error });
@@ -95,3 +96,78 @@ for (const [label, expected] of [
 		}
 	});
 }
+
+test("the whole-board scope applies to every layer and resets when reopened", async () => {
+	const selected: Array<[LayoutStyle, LayoutScope]> = [];
+	let setOpen: (open: boolean) => void = () => {};
+	function Harness() {
+		const [open, changeOpen] = useState(true);
+		setOpen = changeOpen;
+		return (
+			<AutoLayoutDialog
+				open={open}
+				onOpenChange={changeOpen}
+				onSelect={(style, scope) => selected.push([style, scope])}
+				selectionCount={3}
+				hasLayers
+			/>
+		);
+	}
+	const container = window.document.createElement("div");
+	window.document.body.appendChild(container);
+	const root = createRoot(container as unknown as HTMLElement);
+	const dialog = () => window.document.querySelector('[role="dialog"]');
+	const tab = (label: string) =>
+		Array.from(dialog()?.querySelectorAll('[role="tab"]') ?? []).find(
+			(candidate) => candidate.textContent === label,
+		);
+	const card = (label: string) =>
+		Array.from(dialog()?.querySelectorAll("button") ?? []).find(
+			(candidate) => candidate.querySelector("span")?.textContent === label,
+		);
+	try {
+		await act(async () => root.render(<Harness />));
+		expect(tab("This layer")?.getAttribute("aria-selected")).toBe("true");
+		expect(dialog()?.textContent).toContain("3 selected nodes");
+
+		await act(async () => {
+			tab("All layers & functions")?.dispatchEvent(
+				new window.MouseEvent("mousedown", { bubbles: true, button: 0 }),
+			);
+		});
+		expect(dialog()?.textContent).toContain("every layer and function");
+		expect(dialog()?.textContent).not.toContain("3 selected nodes");
+
+		await act(async () => card("Routed")?.click());
+		expect(selected).toEqual([["routed", "board"]]);
+		expect(dialog()).toBeNull();
+
+		await act(async () => setOpen(true));
+		expect(tab("This layer")?.getAttribute("aria-selected")).toBe("true");
+		await act(async () => card("Compact")?.click());
+		expect(selected).toEqual([
+			["routed", "board"],
+			["compact", "layer"],
+		]);
+	} finally {
+		await act(async () => root.unmount());
+		container.remove();
+	}
+});
+
+test("without layers there is no scope to choose", async () => {
+	const container = window.document.createElement("div");
+	window.document.body.appendChild(container);
+	const root = createRoot(container as unknown as HTMLElement);
+	try {
+		await act(async () =>
+			root.render(
+				<AutoLayoutDialog open onOpenChange={() => {}} onSelect={() => {}} />,
+			),
+		);
+		expect(window.document.querySelector('[role="tablist"]')).toBeNull();
+	} finally {
+		await act(async () => root.unmount());
+		container.remove();
+	}
+});

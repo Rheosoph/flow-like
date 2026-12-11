@@ -5,6 +5,7 @@ import { MapPinIcon, UserRoundIcon } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useAuth } from "react-oidc-context";
+import { useApiAccountId } from "../../hooks/use-api-account-id";
 import { useConversation, useSendInboxEntry } from "../../hooks/use-inbox";
 import { useUserAvailability } from "../../hooks/use-user-availability";
 import { useUserIdentity } from "../../hooks/use-user-lookup";
@@ -63,7 +64,8 @@ export function UserContextCard({
 	const formId = useId();
 	const { t } = useTranslation("bots");
 	const auth = useAuth();
-	const account = auth.user?.profile.sub;
+	const apiAccountId = useApiAccountId();
+	const account = apiAccountId;
 	const conversation = useConversation(request.conversation_id).data;
 	const availability = useUserAvailability({
 		local: conversation?.local,

@@ -1,3 +1,4 @@
+import { requireArtworkUpload } from "@flow-like/flow-like-ui/lib/artwork-upload";
 import type {
 	AppLinkUpsertBody,
 	AppRefUpsertBody,
@@ -648,6 +649,7 @@ export class UniversityClient {
 		);
 	}
 
+	/** Legacy URL-only upload. Use uploadCourseMedia to publish validated artwork. */
 	async getCourseMediaUploadUrl(
 		courseId: string,
 		query: CourseMediaUploadQuery,
@@ -671,7 +673,14 @@ export class UniversityClient {
 		body: UniversityUploadBody,
 		options: SignedUploadOptions = {},
 	): Promise<void> {
-		const signedUrl = await this.getCourseMediaUploadUrl(courseId, query);
+		const prepared = requireArtworkUpload(
+			await this.request<unknown>(
+				"PUT",
+				`/courses/${encodePathSegment(courseId)}/meta/media`,
+				{ query: { ...query, completion: true } },
+			),
+		);
+		const signedUrl = prepared.signed_url;
 		const bodyContentType =
 			body instanceof Blob && body.type
 				? body.type
@@ -681,6 +690,15 @@ export class UniversityClient {
 			contentType: options.contentType ?? bodyContentType,
 			signal: options.signal ?? this.#signal,
 		});
+		await this.request(
+			"POST",
+			`/courses/${encodePathSegment(courseId)}/meta/media/${prepared.upload_id}/complete`,
+			{
+				query: { language: query.language ?? "en" },
+				response: "void",
+				signal: options.signal ?? this.#signal,
+			},
+		);
 	}
 
 	async uploadCourseAsset(

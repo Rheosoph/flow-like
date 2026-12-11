@@ -133,6 +133,10 @@ pub struct PackageVersion {
     pub widget_bundle_size: Option<u64>,
 }
 
+fn default_listed() -> bool {
+    true
+}
+
 /// Full registry entry for a package
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -151,6 +155,8 @@ pub struct RegistryEntry {
     pub source: PackageSource,
     #[serde(default)]
     pub verified: bool,
+    #[serde(default = "default_listed")]
+    pub listed: bool,
     #[serde(default)]
     pub price: i64,
     #[serde(default)]
@@ -201,6 +207,8 @@ pub struct PackageSummary {
     pub status: PackageStatus,
     pub keywords: Vec<String>,
     pub verified: bool,
+    #[serde(default = "default_listed")]
+    pub listed: bool,
     #[serde(default)]
     pub price: i64,
     #[serde(default)]
@@ -450,5 +458,27 @@ mod tests {
         summary.viewer_permission = Some(bits(WasmPackagePermission::Maintainer));
         let json = serde_json::to_value(&summary).unwrap();
         assert_eq!(json["viewerPermission"], 2);
+    }
+
+    #[test]
+    fn summary_listed_defaults_to_true_and_roundtrips_false() {
+        let mut summary: PackageSummary = serde_json::from_value(serde_json::json!({
+            "id": "pkg",
+            "name": "Pkg",
+            "description": "",
+            "latestVersion": "1.0.0",
+            "downloadCount": 0,
+            "status": "active",
+            "keywords": [],
+            "verified": false
+        }))
+        .unwrap();
+        assert!(summary.listed);
+
+        summary.listed = false;
+        let json = serde_json::to_value(&summary).unwrap();
+        assert_eq!(json["listed"], false);
+        let roundtrip: PackageSummary = serde_json::from_value(json).unwrap();
+        assert!(!roundtrip.listed);
     }
 }

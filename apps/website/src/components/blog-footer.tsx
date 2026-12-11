@@ -189,6 +189,12 @@ export function BlogFooter() {
 						<FooterLink href="/privacy-policy">
 							{t("footer.privacy")}
 						</FooterLink>
+						<FooterLink
+							href="https://app.eu.vanta.com/rheosoph.com/trust/6m0qz76rggk0fr9ete3k4"
+							external
+						>
+							{t("footer.trustCenter")}
+						</FooterLink>
 						<FooterLink href="/legal-notice">{t("footer.legal")}</FooterLink>
 						<FooterLink href="/thirdparty">
 							{t("footer.link.thirdParty")}

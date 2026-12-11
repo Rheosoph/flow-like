@@ -18,4 +18,23 @@ spec:
       name: metrics
   selector:
     {{- include "flow-like.api.selectorLabels" . | nindent 4 }}
+---
+# Lists the ready API Pods by address. Each API routes a table's commits to one of
+# them, so a table has one committer.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "flow-like.fullname" . }}-api-peers
+  labels:
+    {{- include "flow-like.api.labels" . | nindent 4 }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: false
+  ports:
+    - port: 8080
+      targetPort: http
+      protocol: TCP
+      name: http
+  selector:
+    {{- include "flow-like.api.selectorLabels" . | nindent 4 }}
 {{- end }}

@@ -23,6 +23,7 @@ export function SystemOneConfiguration({
 	const settings = record(provider.params);
 	const name = String(provider.provider_name ?? "Local");
 	const hosted = name.toLowerCase().startsWith("hosted:");
+	const azure = name.toLowerCase() === "hosted:azure";
 	const custom = name.startsWith("custom:");
 	const device = name === "device";
 	const options = [
@@ -95,14 +96,23 @@ export function SystemOneConfiguration({
 				</div>
 				{(hosted || custom) && (
 					<div className="space-y-2">
-						<Label htmlFor={`${id}-model`}>Model ID</Label>
+						<Label htmlFor={`${id}-model`}>
+							{azure ? "Azure deployment name" : "Model ID"}
+						</Label>
 						<Input
 							id={`${id}-model`}
 							value={String(provider.model_id ?? "")}
+							placeholder={azure ? "my-decision-deployment" : undefined}
 							onChange={(event) =>
 								updateProvider({ model_id: event.target.value })
 							}
 						/>
+						{azure && (
+							<p className="text-xs text-muted-foreground">
+								Use the deployment name of a Microsoft-Decision model in your
+								Foundry resource.
+							</p>
+						)}
 					</div>
 				)}
 				{device && (

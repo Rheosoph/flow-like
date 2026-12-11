@@ -4,7 +4,8 @@ use flow_like::flow_like_storage::{
     databases::workbench::{WorkbenchSurface, saved_query::SavedQuerySurface},
 };
 use flow_like_catalog_ml::inspection::forecasting::studio::{
-    self, StudioForecastRequest, StudioForecastResult,
+    self, StudioForecastInspectRequest, StudioForecastInspection, StudioForecastRequest,
+    StudioForecastResult,
 };
 use serde::Deserialize;
 use tauri::AppHandle;
@@ -110,6 +111,27 @@ pub async fn query_forecast(
         views,
         &ColumnReader::Unrestricted,
         payload.request,
+    )
+    .await?)
+}
+
+#[tauri::command(async)]
+pub async fn query_forecast_inspect(
+    app_handle: AppHandle,
+    app_id: String,
+    payload: StudioForecastInspectRequest,
+    user_scoped: Option<bool>,
+) -> Result<StudioForecastInspection, TauriFunctionError> {
+    let connection =
+        super::graph::graph_connection(&app_handle, &app_id, user_scoped.unwrap_or(false)).await?;
+    let views =
+        super::saved_queries::collect_views(&connection, SavedQuerySurface::Native, None).await?;
+    Ok(studio::run_inspection(
+        &connection,
+        WorkbenchSurface::Native,
+        views,
+        &ColumnReader::Unrestricted,
+        payload,
     )
     .await?)
 }

@@ -9,6 +9,8 @@ import {
 import {
 	createHostedImageBit,
 	isHostedImageGeneration,
+	updateAzureImageFlavor,
+	updateAzureImageSetting,
 	updateHostedImageBit,
 	updateHostedImageTier,
 	validateHostedImageParameters,
@@ -137,6 +139,80 @@ describe("hosted image generation", () => {
 				provider: { ...parameters().provider, api_surface: "ChatCompletions" },
 			}),
 		).toContain("API surface");
+	});
+
+	test("Azure flavors validate their own settings and price units", () => {
+		const tokens = {
+			input_micro_usd_per_million_tokens: 5_000_000,
+			output_micro_usd_per_million_tokens: 38_000_000,
+		};
+		const megapixels = {
+			request_micro_usd: 30_000,
+			additional_megapixel_micro_usd: 15_000,
+		};
+		const azure = (params: Record<string, unknown>, pricing: object) => ({
+			provider: {
+				provider_name: "hosted:azure",
+				model_id: "FLUX.2-pro",
+				params,
+			},
+			pricing,
+		});
+		for (const [params, pricing] of [
+			[{ flavor: "openai", tier: "PRO" }, tokens],
+			[{ flavor: "mai" }, tokens],
+			[{ flavor: "mai", max_pixels: 2_359_296 }, tokens],
+			[{ flavor: "bfl", route: "flux-2-pro" }, megapixels],
+			[
+				{ flavor: "bfl", route: "flux-2-pro", max_pixels: 1_048_576 },
+				megapixels,
+			],
+		] as const)
+			expect(validateHostedImageParameters(azure(params, pricing))).toBeNull();
+		for (const [params, pricing, message] of [
+			[{}, tokens, "flavor"],
+			[{ flavor: "dall-e" }, tokens, "flavor"],
+			[{ flavor: "openai", route: "flux-2-pro" }, tokens, "route"],
+			[{ flavor: "openai", endpoint: "https://x.test" }, tokens, "server"],
+			[{ flavor: "mai", max_pixels: 1024 }, tokens, "Maximum pixels"],
+			[{ flavor: "mai", max_pixels: "1048576" }, tokens, "Maximum pixels"],
+			[{ flavor: "bfl" }, megapixels, "route"],
+			[{ flavor: "bfl", route: "../openai" }, megapixels, "route"],
+			[{ flavor: "mai" }, megapixels, "priced in"],
+			[{ flavor: "bfl", route: "flux-2-pro" }, tokens, "priced in"],
+			[
+				{ flavor: "bfl", route: "flux-2-pro" },
+				{ request_micro_usd: 30_000 },
+				"additional megapixel",
+			],
+			[
+				{ flavor: "openai" },
+				{ ...tokens, output_micro_usd_per_million_tokens: -1 },
+				"output tokens",
+			],
+		] as const)
+			expect(validateHostedImageParameters(azure(params, pricing))).toContain(
+				message,
+			);
+		const selected = updateAzureImageFlavor(
+			azure({ flavor: "bfl", route: "flux-2-pro", tier: "PRO" }, megapixels),
+			"mai",
+		);
+		expect(selected.provider).toMatchObject({
+			params: { tier: "PRO", flavor: "mai" },
+		});
+		expect(selected.pricing).toEqual({});
+		const capped = updateAzureImageSetting(selected, "max_pixels", "2359296");
+		expect(capped.provider).toMatchObject({
+			params: { flavor: "mai", max_pixels: 2_359_296 },
+		});
+		const cleared = updateAzureImageSetting(capped, "max_pixels", " ");
+		expect(cleared.provider).toMatchObject({
+			params: { tier: "PRO", flavor: "mai" },
+		});
+		expect((cleared.provider as { params: object }).params).not.toHaveProperty(
+			"max_pixels",
+		);
 	});
 
 	test("hosted registration never uploads weights and retains reviewed metadata", async () => {

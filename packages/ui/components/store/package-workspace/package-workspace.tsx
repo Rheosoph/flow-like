@@ -13,6 +13,7 @@ import {
 	LogIn,
 	Package,
 	RotateCw,
+	Upload,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -45,6 +46,7 @@ import {
 } from "../../ui";
 import { getPackageInitials } from "../package-card";
 import { packageStoreHref } from "../package-navigation";
+import { PackageUploadDialog } from "../package-upload-dialog";
 import { AccessTab } from "./access-tab";
 import { ListingTab } from "./listing-tab";
 import { NodesTab } from "./nodes-tab";
@@ -526,6 +528,7 @@ function WorkspaceHeader({
 	name,
 	iconUrl,
 	local,
+	primaryAction,
 	storeHref,
 }: Readonly<{
 	access: ShellAccess;
@@ -534,6 +537,7 @@ function WorkspaceHeader({
 	name: string;
 	iconUrl?: string;
 	local?: PackageWorkspaceLocal;
+	primaryAction?: ReactNode;
 	storeHref?: string;
 }>) {
 	const { t } = useTranslation("common");
@@ -584,7 +588,7 @@ function WorkspaceHeader({
 						</Link>
 					</Button>
 				)}
-				{local?.primaryAction}
+				{local?.primaryAction ?? primaryAction}
 			</div>
 		</header>
 	);
@@ -798,6 +802,14 @@ function WorkspaceShell({
 	}, [managed, queryClient, router]);
 
 	const id = packageId || local?.header?.id || "";
+	const [uploadOpen, setUploadOpen] = useState(false);
+	const browserUploadButton =
+		managed && full ? (
+			<Button onClick={() => setUploadOpen(true)}>
+				<Upload className="size-4" />
+				{t("workspaceUploadVersion", "Upload version")}
+			</Button>
+		) : undefined;
 	const name =
 		(managed && (meta.data?.name?.trim() || managed.manifest.name?.trim())) ||
 		local?.header?.name ||
@@ -828,6 +840,7 @@ function WorkspaceShell({
 				name={name}
 				iconUrl={managed ? (meta.data?.icon ?? undefined) : undefined}
 				local={local}
+				primaryAction={browserUploadButton}
 				storeHref={storeHref}
 			/>
 			{banner && (
@@ -951,7 +964,7 @@ function WorkspaceShell({
 								displayName={name}
 								isOwner={full.isOwner}
 								canInstall={!!desktop?.canInstall}
-								publishAction={local?.primaryAction}
+								publishAction={local?.primaryAction ?? browserUploadButton}
 								diskVersion={local?.header?.version}
 								fetcher={fetcher}
 								auth={auth}
@@ -961,6 +974,16 @@ function WorkspaceShell({
 					</>
 				)}
 			</Tabs>
+			{managed && full && (
+				<PackageUploadDialog
+					open={uploadOpen}
+					onOpenChange={setUploadOpen}
+					existingEntry={managed}
+					fetcher={fetcher}
+					auth={auth}
+					onPublished={() => selectTab("releases")}
+				/>
+			)}
 		</WorkspaceFrame>
 	);
 }

@@ -1280,6 +1280,29 @@ mod tests {
     }
 
     #[test]
+    fn user_plan_runs_owned_apps_storage_stripe_and_identity_before_memberships_and_root() {
+        let plan = plan_for(DeletionRoot::User).unwrap();
+        let memberships = drain_index(&plan, "Membership");
+        let root = plan.steps.len() - 1;
+        assert_eq!(plan.steps[root], Step::DeleteRoot);
+        for step in [
+            ExternalStep::UserOwnedApps,
+            ExternalStep::UserStoragePrefixes,
+            ExternalStep::UserStripeSubscription,
+            ExternalStep::UserIdentity,
+        ] {
+            let pos = plan
+                .position(&Step::External(step))
+                .unwrap_or_else(|| panic!("{step:?} missing:\n{}", render(&plan)));
+            assert!(
+                pos < memberships,
+                "{step:?} must run before Membership drain"
+            );
+            assert!(pos < root, "{step:?} must run before DeleteRoot");
+        }
+    }
+
+    #[test]
     fn user_plan_keeps_the_by_value_bot_references_it_does_not_sweep() {
         let overrides = overrides_for(DeletionRoot::User);
         for (table, column) in [("App", "botId"), ("BotPermission", "grantedBy")] {

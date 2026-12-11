@@ -59,6 +59,15 @@ export interface WidgetCapabilities {
 	 * app, package and user. Viewers see and delete it in Settings › Storage.
 	 */
 	storage?: boolean;
+	/**
+	 * Cross-origin isolate the widget's own frame, so `SharedArrayBuffer` and
+	 * shared-memory WebAssembly threads work. The host serves the widget
+	 * document with `Document-Isolation-Policy: isolate-and-credentialless`;
+	 * the app page itself is not isolated. Needs `workers`. Only Chromium-based
+	 * hosts honor it, so check `self.crossOriginIsolated` and fall back to one
+	 * thread. Other sites' images and fonts load without cookies.
+	 */
+	threads?: boolean;
 }
 
 /** CSP fetch directives a widget may extend, in canonical order. */

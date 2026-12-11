@@ -47,6 +47,9 @@ IMAGE_PATHS = {
     "query": [("query", "image")],
     "signaling": [("signaling", "image")],
     "object-store-init": [("rustfs", "bootstrap", "image")],
+    # Built from the any-embedding repository with the model baked in; never resolved from REPOSITORIES.
+    "embedding-gateway": [("embeddings", "gateway", "image")],
+    "embedding-worker": [("embeddings", "worker", "image")],
 }
 NODE_SELECTOR_PATHS = [("audit",), ("api",), ("web",), ("compiler",), ("query",), ("signaling",), ("executionManager",), ("executionManager", "sandbox"), ("monitoring", "prometheus"), ("monitoring", "grafana")]
 
@@ -116,10 +119,14 @@ def resolve_digest(host, repository, tag, opener=urllib.request.urlopen):
     return digest
 
 
-def resolve_all(registry, tag, opener=urllib.request.urlopen):
+def resolve_all(registry, tag, opener=urllib.request.urlopen, components=None):
     host, prefix = split_registry(registry)
+    selected = list(REPOSITORIES) if components is None else list(dict.fromkeys(components))
+    if not selected or any(component not in REPOSITORIES for component in selected):
+        raise ValueError("select at least one known image component")
     resolved = {}
-    for component, name in REPOSITORIES.items():
+    for component in selected:
+        name = REPOSITORIES[component]
         path = f"{prefix}/{name}" if prefix else name
         try:
             digest = resolve_digest(host, path, tag, opener)
@@ -142,8 +149,9 @@ def image_values(resolved, tag, existing=None, pull_secrets=(), arch=None):
             for key in path[:-1]:
                 target = target.setdefault(key, {})
             target[path[-1]] = {"repository": repository, "tag": tag, "digest": digest, "pullPolicy": "IfNotPresent"}
-    repository, digest = resolved["executor"]
-    values.setdefault("executionManager", {}).setdefault("sandbox", {})["image"] = f"{repository}@{digest}"
+    if "executor" in resolved:
+        repository, digest = resolved["executor"]
+        values.setdefault("executionManager", {}).setdefault("sandbox", {})["image"] = f"{repository}@{digest}"
     if pull_secrets:
         values["global"]["imagePullSecrets"] = [{"name": name} for name in pull_secrets]
     if arch:
@@ -169,13 +177,14 @@ def main():
     parser.add_argument("--output", type=Path, default=ROOT / ".generated" / "values-images.yaml")
     parser.add_argument("--pull-secret", action="append", default=[], metavar="NAME", help="docker-registry Secret name for global.imagePullSecrets (repeatable)")
     parser.add_argument("--arch", choices=["amd64", "arm64"], help="pin every workload with a nodeSelector to this node architecture")
+    parser.add_argument("--component", action="append", choices=list(REPOSITORIES), help="resolve only this component (repeatable); defaults to all components; does not enable or disable chart features")
     args = parser.parse_args()
     if not TAG_PATTERN.fullmatch(args.tag):
         raise ValueError("--tag must match [A-Za-z0-9_][A-Za-z0-9_.-]{0,127}")
     for name in args.pull_secret:
         if not re.fullmatch(r"[a-z0-9]([-a-z0-9.]*[a-z0-9])?", name) or len(name) > 253:
             raise ValueError(f"--pull-secret {name!r} is not a valid Secret name")
-    resolved = resolve_all(args.registry, args.tag)
+    resolved = resolve_all(args.registry, args.tag, components=args.component)
     existing = json.loads(args.output.read_text(encoding="utf-8")) if args.output.exists() else {}
     write_values(args.output, image_values(resolved, args.tag, existing, args.pull_secret, args.arch))
     for component, (repository, digest) in resolved.items():

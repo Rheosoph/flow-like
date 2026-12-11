@@ -101,6 +101,7 @@ pub struct SkillCallArgs {
     pub tool: String,
     /// The tool's arguments by pin name, as its `input_schema` describes.
     #[serde(default)]
+    #[schemars(schema_with = "crate::spec::optional_object_schema")]
     pub arguments: Option<Value>,
 }
 

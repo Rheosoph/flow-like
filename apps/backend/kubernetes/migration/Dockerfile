@@ -7,7 +7,7 @@
 
 FROM oven/bun:1.4.4-debian
 
-COPY LICENSE /usr/share/licenses/flow-like/LICENSE
+COPY --chmod=0644 LICENSE /usr/share/licenses/flow-like/LICENSE
 
 # Install necessary tools
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -19,17 +19,18 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /workspace
 
 # Share the reviewed Prisma, pg, and dotenv versions with Compose migrations.
-COPY apps/backend/docker-compose/db-init/package.json apps/backend/docker-compose/db-init/bun.lock ./
+COPY --chmod=0644 apps/backend/docker-compose/db-init/package.json apps/backend/docker-compose/db-init/bun.lock ./
 RUN bun install --frozen-lockfile --production
 
 # Copy the prisma schema from packages/api, plus the guarded, idempotent SQL
 # that must run before `db push` on an existing database (column type changes
 # Prisma emits without the USING clause they need; CockroachDB and PostgreSQL)
 COPY packages/api/prisma/schema ./prisma/schema
-COPY packages/api/prisma/pre-push.ts ./prisma/pre-push.ts
+COPY --chmod=0644 packages/api/prisma/pre-push.ts ./prisma/pre-push.ts
 COPY packages/api/prisma/pre-push ./prisma/pre-push
-COPY packages/api/scripts/make-prisma-mirror.sh /usr/local/bin/make-prisma-mirror.sh
-RUN chmod +x /usr/local/bin/make-prisma-mirror.sh
+COPY --chmod=0755 packages/api/scripts/make-prisma-mirror.sh /usr/local/bin/make-prisma-mirror.sh
+RUN find /workspace/prisma -type d -exec chmod 0755 {} + && \
+    find /workspace/prisma -type f -exec chmod 0644 {} +
 
 # Create a minimal prisma.config.ts for migrations
 RUN cat > ./prisma.config.ts <<'CONFIGEOF'
@@ -43,11 +44,10 @@ export default defineConfig({
 });
 CONFIGEOF
 
-COPY apps/backend/kubernetes/migration/run-migration.sh /usr/local/bin/run-migration.sh
-COPY apps/backend/shared/audit_database_roles.ts /workspace/audit_database_roles.ts
-COPY apps/backend/kubernetes/migration/wait-for-migration.ts /usr/local/bin/wait-for-migration.ts
+COPY --chmod=0755 apps/backend/kubernetes/migration/run-migration.sh /usr/local/bin/run-migration.sh
+COPY --chmod=0644 apps/backend/shared/audit_database_roles.ts /workspace/audit_database_roles.ts
+COPY --chmod=0644 apps/backend/kubernetes/migration/wait-for-migration.ts /usr/local/bin/wait-for-migration.ts
 
-RUN chmod +x /usr/local/bin/run-migration.sh
 RUN bash -n /usr/local/bin/run-migration.sh \
     && bun -e 'await import("/usr/local/bin/wait-for-migration.ts")' \
     && node_modules/@prisma/engines/schema-engine-* --version \

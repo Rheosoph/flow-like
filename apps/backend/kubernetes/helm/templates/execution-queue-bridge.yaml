@@ -1,4 +1,11 @@
 {{- if and (eq .Values.execution.isolationMode "per_run") (or (eq .Values.execution.backend "redis") (eq .Values.execution.asyncBackend "redis")) }}
+{{- $bridge := .Values.executionManager.queueBridge }}
+{{- $concurrency := int ($bridge.concurrency | default 0) }}
+{{- if eq $concurrency 0 }}
+{{- $total := mul (int .Values.executionManager.replicaCount) (int .Values.executionManager.maxConcurrentExecutions) }}
+{{- $replicas := max 1 (int $bridge.replicaCount) }}
+{{- $concurrency = min 1024 (div (add $total (sub $replicas 1)) $replicas) }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -45,10 +52,12 @@ spec:
             httpGet: {path: /health, port: http}
           resources: {{ toYaml .Values.executionManager.queueBridge.resources | nindent 12 }}
           env:
+            {{- include "flow-like.trustEnv" . | nindent 12 }}
             - {name: PORT, value: "9000"}
             - {name: EXECUTION_ISOLATION_MODE, value: per_run}
             - {name: QUEUE_WORKER_ENABLED, value: "true"}
-            - {name: MAX_CONCURRENT_EXECUTIONS, value: {{ .Values.executionManager.queueBridge.concurrency | quote }}}
+            - {name: MAX_CONCURRENT_EXECUTIONS, value: {{ $concurrency | quote }}}
+            - {name: QUEUE_WORKER_CONCURRENCY, value: {{ $concurrency | quote }}}
             - {name: EXECUTION_TIMEOUT_SECONDS, value: {{ .Values.executor.timeout | quote }}}
             - {name: EXECUTION_STARTUP_GRACE_SECONDS, value: {{ .Values.executionManager.startupGraceSeconds | quote }}}
             - {name: EXECUTION_TERMINAL_GRACE_SECONDS, value: {{ .Values.executionManager.terminalGraceSeconds | quote }}}
@@ -61,9 +70,11 @@ spec:
             - {name: EXECUTION_MANAGER_TOKEN_FILE, value: /secrets/execution/EXECUTION_MANAGER_TOKEN}
             {{- include "flow-like.redisEnv" . | nindent 12 }}
           volumeMounts:
+            {{- include "flow-like.trustMount" . | nindent 12 }}
             - {name: execution-token, mountPath: /secrets/execution, readOnly: true}
             - {name: tmp, mountPath: /tmp}
       volumes:
+        {{- include "flow-like.trustVolume" . | nindent 8 }}
         - name: execution-token
           secret:
             secretName: {{ include "flow-like.executionSecretName" . }}

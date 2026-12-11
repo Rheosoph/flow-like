@@ -1,6 +1,8 @@
 mod backend;
 #[cfg(feature = "code")]
 mod catalog;
+#[cfg(feature = "wasix")]
+mod wasix;
 
 use std::net::{IpAddr, ToSocketAddrs};
 use std::sync::Arc;
@@ -23,6 +25,8 @@ use crate::spec::{Approval, ToolSpec, schema_of};
 pub use backend::{LanguageSupport, RunRequest, RunResponse, RunStatus, SandboxBackend};
 #[cfg(feature = "code")]
 pub use catalog::CatalogSandbox;
+#[cfg(feature = "wasix")]
+pub use wasix::WasixCodeSandbox;
 
 pub const CODE_RUN: &str = "code_run";
 
@@ -30,15 +34,17 @@ const MAX_RESULT_IMAGES: usize = 4;
 const MAX_RESULT_IMAGE_BYTES: usize = 4 * 1024 * 1024;
 
 pub(crate) fn default_backend() -> Option<Arc<dyn SandboxBackend>> {
-    #[cfg(feature = "code")]
-    return catalog::default_backend();
+    #[cfg(feature = "wasix")]
+    return Some(Arc::new(wasix::WasixCodeSandbox::shared()));
+    #[cfg(all(feature = "code", not(feature = "wasix")))]
+    return Some(Arc::new(catalog::CatalogSandbox::shared()));
     #[cfg(not(feature = "code"))]
     None
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct CodeRunArgs {
-    /// `python` (3.12 standard library; with `packages` the scientific build) or `javascript`
+    /// `python` (standard library; with `packages` the scientific libraries) or `javascript`
     /// (QuickJS, ES2023, no Node or browser APIs).
     pub language: String,
     /// The program. It finds `inputs` (a dict) and fills `outputs` (a JSON-serialisable dict); it runs in

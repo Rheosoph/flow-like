@@ -144,6 +144,7 @@ mod tests {
             ("custom:github-copilot", false),
             ("custom:microsoft-copilot", false),
             ("custom:claude-code", false),
+            ("custom:antigravity", false),
             ("hosted:openai", false),
             ("openai", false),
             ("local", false),

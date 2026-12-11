@@ -446,6 +446,17 @@ export const WASM_PACKAGE_CATEGORIES = Object.keys(
 export const APP_TO_PACKAGE_CATEGORIES: Readonly<
 	Record<IAppCategory, readonly WasmPackageCategory[]>
 > = {
+	DocumentsKnowledge: ["DOCUMENT_PROCESSING"],
+	DataAnalytics: ["DATA_TRANSFORMATION", "ANALYTICS_REPORTING", "AI_ML"],
+	DeveloperTools: ["DEVOPS", "INTEGRATION_CONNECTORS"],
+	Operations: ["WORKFLOW_AUTOMATION", "LOGISTICS"],
+	SalesMarketing: ["ANALYTICS_REPORTING", "ECOMMERCE"],
+	CustomerSupport: ["COMMUNICATION", "INTEGRATION_CONNECTORS"],
+	HrPeople: ["HR_PEOPLE"],
+	SecurityCompliance: ["SECURITY_IDENTITY", "COMPLIANCE_REGULATORY"],
+	IndustrialIot: ["IOT_INDUSTRIAL", "ROBOTICS_PHYSICAL_AI", "MANUFACTURING"],
+	ScienceEngineering: ["SCIENTIFIC_ENGINEERING", "GEOSPATIAL"],
+	LearningUniversity: ["EDUCATION"],
 	Anime: [],
 	Business: ["ANALYTICS_REPORTING", "INTEGRATION_CONNECTORS"],
 	Communication: ["COMMUNICATION"],

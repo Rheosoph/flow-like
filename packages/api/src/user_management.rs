@@ -57,6 +57,17 @@ impl UserManagement {
             }
         }
     }
+
+    pub async fn delete_user(&self, username: &str) -> flow_like_types::Result<()> {
+        match self {
+            #[cfg(feature = "cognito")]
+            UserManagement::Cognito(cognito) => cognito.delete_user(username).await,
+            UserManagement::None => {
+                let _ = username;
+                Ok(())
+            }
+        }
+    }
 }
 
 #[cfg(test)]

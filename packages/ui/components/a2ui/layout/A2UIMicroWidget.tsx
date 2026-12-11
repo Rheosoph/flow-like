@@ -1,6 +1,7 @@
 "use client";
 
 import type { WidgetMediaState } from "@flow-like/widget-sdk";
+import { useApiAccountId } from "../../../hooks/use-api-account-id";
 import {
 	createMicroWidgetMedia,
 	publicWidgetProps,
@@ -19,15 +20,27 @@ import type {
 import { validateSchema } from "@flow-like/widget-sdk";
 import { TriangleAlert } from "lucide-react";
 import { useTheme } from "next-themes";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useAuth } from "react-oidc-context";
+import {
+	useCallback,
+	useEffect,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import { useInvoke } from "../../../hooks/use-invoke";
+import { usePackageTransferProgress } from "../../../hooks/use-package-transfer-progress";
 import { getApiUrl } from "../../../lib/api-url";
 import { isTauri } from "../../../lib/platform";
-import { cn } from "../../../lib/utils";
+import type {
+	PackageTransferPart,
+	PackageTransferProgress,
+} from "../../../lib/schema/wasm";
+import { cn, humanFileSize } from "../../../lib/utils";
 import type { WidgetStorageScope } from "../../../lib/widget-storage/store";
 import { useBackend, useSignedIn } from "../../../state/backend-state";
 import { Card, CardContent } from "../../ui/card";
+import { Progress } from "../../ui/progress";
 import { Skeleton } from "../../ui/skeleton";
 import {
 	useActionContext,
@@ -68,13 +81,17 @@ import {
 	shouldUseHttpSchemeBridge,
 } from "../micro-widget-host";
 import { createMicroWidgetMicrophone } from "../micro-widget-microphone";
+import { createMicroWidgetParking } from "../micro-widget-parking";
 import { useMicroWidgetReloader } from "../micro-widget-reload";
 import {
 	createMicroWidgetResources,
 	resolveAppResource,
 } from "../micro-widget-resource";
 import { MicroWidgetNoticeSlot } from "../micro-widget-runtime-banner";
-import { microWidgetFrameSandbox } from "../micro-widget-sandbox-policy";
+import {
+	microWidgetFrameAllow,
+	microWidgetFrameSandbox,
+} from "../micro-widget-sandbox-policy";
 import { createMicroWidgetStorage } from "../micro-widget-storage";
 import {
 	type MicroWidgetUpload,
@@ -278,6 +295,53 @@ function resolveLocale(): string {
 
 type Translate = ReturnType<typeof useTranslation>["t"];
 
+function transferPartLabel(part: PackageTransferPart, t: Translate): string {
+	switch (part) {
+		case "widgetBundle":
+			return t("widgetDownloadingBundle", "Downloading the widgets…");
+		case "nodeBinary":
+			return t("widgetDownloadingNodes", "Downloading the package's nodes…");
+		case "precompiledNodes":
+			return t(
+				"widgetDownloadingPrecompiled",
+				"Downloading the package's precompiled nodes…",
+			);
+	}
+}
+
+/** Over the skeleton of a widget whose package files are still downloading. */
+function MicroWidgetDownload({
+	progress,
+}: {
+	readonly progress: PackageTransferProgress;
+}) {
+	const { t } = useTranslation("common");
+	const received = humanFileSize(progress.received, true);
+	return (
+		<output className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 p-4 text-center text-sm">
+			<span className="font-medium">{transferPartLabel(progress.part, t)}</span>
+			{progress.total ? (
+				<>
+					<Progress
+						value={Math.min(100, (progress.received / progress.total) * 100)}
+						className="h-1.5 w-full max-w-xs"
+					/>
+					<span className="text-xs tabular-nums text-muted-foreground">
+						{t("widgetDownloadedOf", "{{received}} of {{total}}", {
+							received,
+							total: humanFileSize(progress.total, true),
+						})}
+					</span>
+				</>
+			) : (
+				<span className="text-xs tabular-nums text-muted-foreground">
+					{received}
+				</span>
+			)}
+		</output>
+	);
+}
+
 function grantErrorMessage(
 	state: Extract<MicroWidgetGrantState, { status: "error" }>,
 	t: Translate,
@@ -402,13 +466,14 @@ function MicroWidgetFrame({
 	const resourceStorageRef = useRef({ appId, storage: backend.storageState });
 	resourceStorageRef.current = { appId, storage: backend.storageState };
 	const uploadTargetRef = useMicroWidgetUploadTarget();
-	const auth = useAuth();
+	const apiAccountId = useApiAccountId();
 	const storageScopeRef = useRef<WidgetStorageScope | undefined>(undefined);
 	storageScopeRef.current = appId
-		? { userId: auth?.user?.profile?.sub ?? "anonymous", appId, packageId }
+		? { userId: apiAccountId ?? "anonymous", appId, packageId }
 		: undefined;
 
 	const desktop = isTauri();
+	const transfer = usePackageTransferProgress(packageId);
 	// Consent, capabilities and hosts come from the backend's descriptor of the
 	// installed bundle or published version; the page contract is only read to
 	// pick the fallback for backends that cannot describe widgets.
@@ -460,6 +525,13 @@ function MicroWidgetFrame({
 	);
 
 	const iframeRef = useRef<HTMLIFrameElement>(null);
+	const pageActive = usePageActive();
+	const [parking] = useState(() =>
+		createMicroWidgetParking(pageActive, performance.now()),
+	);
+	useLayoutEffect(() => {
+		parking.setActive(pageActive, performance.now());
+	}, [parking, pageActive]);
 	const [nonce] = useState(generateNonce);
 	const [phase, setPhase] = useState<Phase>("loading");
 	const [errorMessage, setErrorMessage] = useState<string>("");
@@ -565,9 +637,10 @@ function MicroWidgetFrame({
 	// The frame is the host-authored wrapper; it relays envelopes to the widget.
 	const post = useCallback(
 		(envelope: FlwEnvelope, transfer: Transferable[] = []) => {
+			parking.posted(envelope.type, performance.now());
 			iframeRef.current?.contentWindow?.postMessage(envelope, "*", transfer);
 		},
-		[],
+		[parking],
 	);
 
 	const buildThemeState = useCallback((): ThemeState => {
@@ -629,6 +702,13 @@ function MicroWidgetFrame({
 	const handleContractEvent = useCallback(
 		async (payload: EventPayload) => {
 			if (preview === true) return;
+			if (!parking.admit(performance.now())) {
+				if (parking.dropped())
+					console.info(
+						`[MicroWidget] page parked: events from "${instanceId}" start no actions until it is shown again (dropped "${payload.name}")`,
+					);
+				return;
+			}
 			if (!buckets.event.tryTake()) {
 				console.warn(
 					`[MicroWidget] rate limit hit, dropped event "${payload.name}" from "${instanceId}"`,
@@ -651,7 +731,15 @@ function MicroWidgetFrame({
 				executeAction,
 			);
 		},
-		[preview, buckets, instanceId, executeAction, componentId, component],
+		[
+			preview,
+			parking,
+			buckets,
+			instanceId,
+			executeAction,
+			componentId,
+			component,
+		],
 	);
 
 	const handleEnvelope = useCallback(
@@ -870,7 +958,6 @@ function MicroWidgetFrame({
 
 	// The frame keeps running while its page is parked behind another route. What the host
 	// plays or records for it is audible and live outside the frame, so that stops.
-	const pageActive = usePageActive();
 	useEffect(() => {
 		if (pageActive) return;
 		mediaRef.current?.pause();
@@ -1074,6 +1161,9 @@ function MicroWidgetFrame({
 				</button>
 			)}
 			{phase !== "ready" && <Skeleton className="absolute inset-0" />}
+			{phase !== "ready" && transfer && (
+				<MicroWidgetDownload progress={transfer} />
+			)}
 			{src ? (
 				<iframe
 					// A new grant is a new document URL and a new handshake.
@@ -1082,6 +1172,7 @@ function MicroWidgetFrame({
 					src={src}
 					title={t("widgetWidgetid", "Widget {{widgetId}}", { widgetId })}
 					sandbox={microWidgetFrameSandbox(framePolicy)}
+					allow={microWidgetFrameAllow(framePolicy)}
 					referrerPolicy="no-referrer"
 					onLoad={handleFrameLoad}
 					onError={onIframeError}

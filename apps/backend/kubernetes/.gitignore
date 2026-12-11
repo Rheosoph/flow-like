@@ -17,6 +17,15 @@ target/
 
 # Local deployment inputs
 .generated/
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+terraform.tfvars
+terraform.tfvars.json
+*.auto.tfvars
+*.auto.tfvars.json
+.flow-like-workspace.json
 values-secrets.yaml
 
 # Python deployment checks

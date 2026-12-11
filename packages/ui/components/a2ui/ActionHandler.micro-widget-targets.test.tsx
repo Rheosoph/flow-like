@@ -121,6 +121,7 @@ async function setupPageHarness() {
 	cleanup.push(() => useBackendStore.setState({ backend: previousBackend }));
 	useBackendStore.getState().setBackend({
 		boardState: {},
+		userState: { getInfo: async () => null },
 		eventState: {
 			upsertEventFeedback: async (
 				appId: string,

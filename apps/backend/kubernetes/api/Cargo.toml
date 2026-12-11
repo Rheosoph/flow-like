@@ -19,6 +19,5 @@ url = "2"
 sea-orm.workspace = true
 tracing.workspace = true
 tower-http.workspace = true
-metrics.workspace = true
-flow-like-telemetry.workspace = true
+flow-like-telemetry = { workspace = true, features = ["http"] }
 tokio = { version = "1", features = ["full"] }

@@ -869,10 +869,11 @@ pub async fn promote_regression_fixture(
             .map_err(|error| ApiError::bad_request(error.to_string()))?;
 
     // Grade the recorded run from its stored Lance artifacts — the baseline
-    // future replays are compared against. A missing or unreadable log table
-    // yields an `error` baseline, never a green light.
+    // future replays are compared against. A run that logged nothing has no
+    // table; an unreadable one, or one missing although the run logged, yields
+    // an `error` baseline, never a green light.
     let db = open_runs_db(&state, &sub, &app_id, &board_id).await?;
-    let grade = grade_run(collect_lance_evidence(&db, &body.run_id).await);
+    let grade = grade_run(collect_lance_evidence(&db, &body.run_id, row.logs).await);
     let verdict = expectation.unwrap_or(grade.verdict);
     let error_class = if verdict == TestVerdict::Pass {
         None

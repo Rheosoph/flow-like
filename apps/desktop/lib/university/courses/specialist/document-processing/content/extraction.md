@@ -11,3 +11,14 @@ Use **Pages to Markdown** when you need a combined string, keeping page markers.
 Model transcription may change numbers or miss text. Empty output is one quality signal; partial text, broken tables and missing pages also matter. Record which extraction method produced each page and which checks passed.
 
 If your profile has no vision model, retain the scan as a review item. Do not record it as successfully extracted. Complete the digital path, then return when the prerequisite is available.
+
+## Decide at page level
+
+| Page result | Next step | Completion evidence |
+| --- | --- | --- |
+| Required facts match the original | Build the structured record | Source page and checked field values |
+| Text exists but a required fee or date is missing | Retry that page or request review | Missing field and chosen method |
+| Image-only page, configured vision model available | AI Extract Document, then compare facts | Transcription plus comparison with the image |
+| Image-only page, no suitable model | Keep `review_required` | Source preserved and reason recorded |
+
+For `mixed-agreement.pdf`, keep two page outcomes even if the final record has one agreement ID. A successful first page must not hide an unread second page. The following structure lesson consumes only checked facts and retains the original page references.

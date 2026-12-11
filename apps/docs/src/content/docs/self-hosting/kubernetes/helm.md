@@ -16,7 +16,7 @@ files and apply credentials as existing Kubernetes Secrets.
 | API and web | One replica each |
 | Audit worker | Separate Deployment, database role and service account |
 | Rust execution manager | One replica, ten active runs, two additional warm slots |
-| Queue bridge | One Redis consumer with concurrency ten |
+| Queue bridge | One Redis consumer, as many jobs in flight as the managers have capacity |
 | Single-use runner and gateway | Created dynamically for each warm slot |
 | RustFS | One persistent Pod, initializer and two public data gateway replicas |
 | Redis | Authenticated single instance with persistence |
@@ -100,15 +100,17 @@ All referenced Secrets must exist in the release namespace.
 | `llm.xai.existingSecret` | `HOSTED_XAI_API_KEY` |
 | `llm.gemini.existingSecret` | `HOSTED_GEMINI_API_KEY` |
 | `llm.cloudflare.existingSecret` | `HOSTED_CLOUDFLARE_API_TOKEN`, `HOSTED_CLOUDFLARE_ACCOUNT_ID` |
+| `llm.azure.existingSecret` | `HOSTED_AZURE_API_KEY`, `HOSTED_AZURE_ENDPOINT` |
 
 Setup generates these contracts together. `BACKEND_KEY` and `BACKEND_PUB`
 contain base64-encoded ES256 PEM material; Kubernetes Secret encoding is a
 separate layer. Executors receive the public material only.
 
 Provider Secrets are mounted only into the API. Set the matching
-`llm.<provider>.enabled` flag to `true`. Speech and image requests use fixed
-upstream URLs; the optional OpenRouter and OpenAI endpoints above apply to
-their chat routes.
+`llm.<provider>.enabled` flag to `true`. Speech, Cloudflare image and
+OpenRouter image requests use fixed upstream URLs; the optional OpenRouter and
+OpenAI endpoints above apply to their chat routes. Azure chat and image
+requests share the resource in `HOSTED_AZURE_ENDPOINT`.
 
 External Redis requires `redis.enabled=false`. External SQL requires
 `database.type=external`; set `database.external.provider` to `postgresql`
@@ -148,7 +150,7 @@ compiled into its image, from the same `FLOW_LIKE_CONFIG` build input as the API
 image (`FLOW_LIKE_BUILD_CONFIG` in `scripts/build-images.sh`). It needs no config
 Secret or mount. `api.runtimeConfig` overrides the API's configuration only and
 never reaches the worker, so a changed audit policy needs a rebuilt worker image.
-The worker waits for the migration Job of its revision before it starts; that Job
+The worker waits for the current migration Job before it starts; that Job
 owns and verifies the SQL boundary between the API and worker logins. To pause
 the worker, set `audit.replicaCount=0`: nothing is sealed or archived while it is
 scaled down, and grants and credentials are untouched.
@@ -254,6 +256,14 @@ ingress:
 Object data ingress is configured separately under `rustfs.gateway.ingress`.
 Preserve its signed host and path. Keep internal STS, manager, database, Redis
 and metrics endpoints private.
+
+The bundled NATS broker uses a separate Ingress with the exact path from
+`channels.nats.websocketPath`, which defaults to `/nats`, on the same hosts,
+ingress class and TLS settings. It inherits `ingress.annotations`;
+`ingress.natsAnnotations` adds or overrides annotations only for the broker.
+Its default Traefik priority is `1000`, so the API or web `/` prefix cannot take
+the WebSocket request. If you set a higher priority on those routes, raise the
+broker priority above it. This annotation applies only to Traefik.
 
 The chart derives nginx streaming timeouts from execution duration. Other ingress
 controllers and upstream load balancers need equivalent settings.

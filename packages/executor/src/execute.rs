@@ -346,6 +346,26 @@ pub(crate) fn enter_environment(state: &mut FlowLikeState, environment: Executio
     };
 }
 
+/// Writing runs commit table appends in groups through the API; shadow runs have read-only storage.
+pub(crate) async fn attach_append_committer(
+    state: &FlowLikeState,
+    request: &ExecutionRequest,
+    claims: &crate::jwt::ExecutorClaims,
+) {
+    if request.shadow {
+        return;
+    }
+    state
+        .config
+        .write()
+        .await
+        .register_append_committer(Arc::new(crate::append_commit::ApiAppendCommitter::new(
+            &claims.callback_url,
+            &request.executor_jwt,
+            &claims.run_id,
+        )));
+}
+
 pub(crate) async fn build_flow_state(
     credentials: &flow_like::credentials::SharedCredentials,
     hub: Option<HubAccess>,
@@ -385,7 +405,10 @@ pub(crate) async fn build_flow_state(
     // Load model provider configuration from environment
     let model_provider_config = ModelProviderConfiguration::default();
 
-    let http_client = HTTPClient::new_without_refetch();
+    let http_client = match &hub {
+        Some(hub) => hub.bit_client(),
+        None => HTTPClient::new_without_refetch(),
+    };
     let mut state =
         FlowLikeState::new_with_model_config(flow_config, http_client, model_provider_config);
     enter_environment(&mut state, ExecutionEnvironment::server_default());
@@ -483,13 +506,76 @@ fn rejection_progress_update(stage: RejectionStage, summary: RunSummary) -> Prog
         lease_token: None,
         lease_duration_ms: None,
         summary,
+        ..Default::default()
     }
 }
 
-/// Records a run the executor refused and marks its row as rejected so
-/// listings keep the rejection markers. A strict queue delivery stays
-/// retryable and only accepts lease-protected terminal writes, so it is left
-/// unmarked.
+/// The lease-protected terminal update that fails a queued run the executor
+/// refused, in the shape the API gives a run it refuses itself: the rejection
+/// stage as the current step and the reason as the error, beside the
+/// rejection's summary.
+fn rejection_failure_update(
+    lease: &QueueLeaseContext,
+    stage: RejectionStage,
+    reason: &ExecutorError,
+    summary: RunSummary,
+) -> ProgressUpdateRequest {
+    ProgressUpdateRequest {
+        progress: None,
+        current_step: Some(stage.operation_id()),
+        status: Some("failed".to_string()),
+        output_len: None,
+        error: Some(reason.to_string()),
+        job_id: Some(lease.job_id.clone()),
+        lease_token: Some(lease.token.clone()),
+        lease_duration_ms: None,
+        summary,
+        ..Default::default()
+    }
+}
+
+/// A refused run whose log line could not be written still ends Fatal; its
+/// log count stays unknown.
+fn unlogged_rejection_summary() -> RunSummary {
+    RunSummary {
+        log_level: Some(LogLevel::Fatal.to_u8()),
+        ..RunSummary::default()
+    }
+}
+
+/// Fails a queued run this delivery owns but refused before starting it.
+///
+/// Nothing else closes such a run in time: a redelivery inside the lease
+/// window is acknowledged as a duplicate, and an invocation that is never
+/// redelivered leaves the row open until the run sweeper's grace period ends.
+/// A later delivery finds the run terminal and settles without executing.
+async fn fail_refused_queue_run(
+    claims: &ExecutorClaims,
+    executor_jwt: &str,
+    config: &ExecutorConfig,
+    lease: &QueueLeaseContext,
+    stage: RejectionStage,
+    error: &ExecutorError,
+    summary: RunSummary,
+) {
+    let url = format!(
+        "{}/api/v1/execution/progress",
+        claims.callback_url.trim_end_matches('/')
+    );
+    let update = rejection_failure_update(lease, stage, error, summary);
+    if let Err(failure) = fail_leased_run(&url, executor_jwt, lease, &update, config).await {
+        tracing::warn!(
+            error = %failure,
+            run_id = %claims.run_id,
+            "Failed to close a queued run that never started; its queue or the run sweeper settles it"
+        );
+    }
+}
+
+/// Records a run the executor refused and settles its row. Outside strict
+/// queue mode the row is marked as rejected so listings keep the rejection
+/// markers, and the dispatcher reports the failure. A strict queue delivery
+/// holds the run lease, so it fails the run itself.
 async fn report_executor_rejection(
     state: &Arc<FlowLikeState>,
     request: &ExecutionRequest,
@@ -500,12 +586,21 @@ async fn report_executor_rejection(
     error: &ExecutorError,
 ) {
     let summary =
-        record_executor_rejection(state, request, &claims.run_id, stage, error.to_string())
-            .await
-            .unwrap_or_default();
-    if queue_lease.is_some() {
+        record_executor_rejection(state, request, &claims.run_id, stage, error.to_string()).await;
+    if let Some(lease) = queue_lease {
+        fail_refused_queue_run(
+            claims,
+            &request.executor_jwt,
+            config,
+            lease,
+            stage,
+            error,
+            summary.unwrap_or_else(unlogged_rejection_summary),
+        )
+        .await;
         return;
     }
+    let summary = summary.unwrap_or_default();
     let url = format!(
         "{}/api/v1/execution/progress",
         claims.callback_url.trim_end_matches('/')
@@ -543,7 +638,7 @@ struct PushEventsRequest {
 }
 
 /// API-compatible progress update request
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 struct ProgressUpdateRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     progress: Option<i32>,
@@ -561,6 +656,15 @@ struct ProgressUpdateRequest {
     lease_token: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     lease_duration_ms: Option<i64>,
+    /// Compute evidence the API records in place of a separate quota callback.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    compute: Option<serde_json::Value>,
+    /// The run's last events, stored ahead of its terminal status.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    events: Option<Vec<ApiEventInput>>,
+    /// The runtime quota settlement, applied after the terminal status.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    quota_finish: Option<serde_json::Value>,
     #[serde(flatten)]
     summary: RunSummary,
 }
@@ -568,7 +672,7 @@ struct ProgressUpdateRequest {
 /// API acknowledgement returned only after the execution state store has
 /// accepted the progress update (or confirmed that the run is already
 /// terminal). Queue consumers use this as their settlement barrier.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 struct ProgressUpdateResponse {
     accepted: bool,
     status: String,
@@ -576,12 +680,47 @@ struct ProgressUpdateResponse {
     lease_acquired: Option<bool>,
     #[serde(default)]
     lease_expires_at: Option<i64>,
+    /// The API takes events, quota settlement and compute evidence on the
+    /// terminal update. Older APIs never set it.
+    #[serde(default)]
+    terminal_bundle: Option<bool>,
+    #[serde(default)]
+    quota_settled: Option<bool>,
+    #[serde(default)]
+    compute_recorded: Option<bool>,
 }
 
 #[derive(Clone, Debug)]
 struct QueueLeaseContext {
     job_id: String,
     token: String,
+    /// When the last acknowledged claim or renewal was sent.
+    renewed_at: Arc<std::sync::Mutex<tokio::time::Instant>>,
+}
+
+impl QueueLeaseContext {
+    fn new(job_id: String, token: String) -> Self {
+        Self {
+            job_id,
+            token,
+            renewed_at: Arc::new(std::sync::Mutex::new(tokio::time::Instant::now())),
+        }
+    }
+
+    fn renewed(&self, sent_at: tokio::time::Instant) {
+        if let Ok(mut renewed_at) = self.renewed_at.lock() {
+            *renewed_at = sent_at;
+        }
+    }
+
+    /// A lease past half its duration is renewed before the terminal write,
+    /// so a slow final callback cannot outlive it.
+    fn needs_renewal(&self, lease_duration_ms: i64) -> bool {
+        let half = Duration::from_millis(lease_duration_ms.max(0) as u64 / 2);
+        self.renewed_at
+            .lock()
+            .map_or(true, |renewed_at| renewed_at.elapsed() >= half)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -616,6 +755,8 @@ pub async fn execute(
     let mut callback_task = CallbackTask::default();
     let quota_token = request.executor_jwt.clone();
     let mut compute_start = match verify_jwt_async(&quota_token).await {
+        // A strict delivery's lease claim carries its start evidence.
+        Ok(_) if config.terminal_status_ack_required() => crate::quota::ComputeStart::default(),
         Ok(claims) => crate::quota::start_compute(&claims, &quota_token).await,
         Err(_) => crate::quota::ComputeStart::default(),
     };
@@ -651,7 +792,7 @@ pub async fn execute(
 
 #[derive(Default)]
 struct CallbackTask {
-    handle: Option<tokio::task::JoinHandle<Result<(), ExecutorError>>>,
+    handle: Option<tokio::task::JoinHandle<Result<Vec<ExecutionEvent>, ExecutorError>>>,
 }
 
 impl CallbackTask {
@@ -751,16 +892,18 @@ async fn execute_inner(
     // Strict queue mode first acquires one conditional Cosmos lease. A live
     // owner serializes deliveries; an expired owner can be taken over; and a
     // terminal run is an idempotent broker redelivery that must not execute.
+    // The claim also carries the attempt's start evidence, and its answer says
+    // whether the terminal update may carry the run's last callbacks too.
+    // Without a claim, the token the API signed says so.
+    let mut terminal_bundle =
+        !config.terminal_status_ack_required() && claims.terminal_bundle && !teams_callbacks;
     let queue_lease = if config.terminal_status_ack_required() {
         if request.job_id.is_empty() {
             return Err(ExecutorError::InvalidRequest(
                 "strict queue execution requires a broker job ID".to_string(),
             ));
         }
-        let lease = QueueLeaseContext {
-            job_id: request.job_id.clone(),
-            token: create_id(),
-        };
+        let lease = QueueLeaseContext::new(request.job_id.clone(), create_id());
         let progress_url = format!(
             "{}/api/v1/execution/progress",
             claims.callback_url.trim_end_matches('/')
@@ -768,7 +911,14 @@ async fn execute_inner(
         let client = callback_client();
         {
             check_execution_deadline(&config)?;
-            let start_update = lease_progress_update(&lease, config.strict_lease_duration_ms());
+            let start_compute = crate::quota::BundledCompute::current(&claims, "started");
+            let start_update = ProgressUpdateRequest {
+                compute: start_compute
+                    .as_ref()
+                    .map(crate::quota::BundledCompute::report),
+                ..lease_progress_update(&lease, config.strict_lease_duration_ms())
+            };
+            let sent_at = tokio::time::Instant::now();
             let acknowledgement = send_progress(
                 &progress_url,
                 &request.executor_jwt,
@@ -777,8 +927,19 @@ async fn execute_inner(
                 &client,
             )
             .await?;
+            if let Some(start_compute) = &start_compute {
+                if !start_compute.confirm(acknowledgement.compute_recorded) {
+                    *compute_start =
+                        crate::quota::start_compute(&claims, &request.executor_jwt).await;
+                }
+            }
 
-            match interpret_start_acknowledgement(&acknowledgement)? {
+            let claimed = interpret_start_acknowledgement(&acknowledgement)?;
+            if claimed == StartAcknowledgement::Execute {
+                lease.renewed(sent_at);
+                terminal_bundle = acknowledgement.terminal_bundle == Some(true) && !teams_callbacks;
+            }
+            match claimed {
                 StartAcknowledgement::Execute => (),
                 StartAcknowledgement::Busy { expires_at } => {
                     tracing::info!(
@@ -832,11 +993,24 @@ async fn execute_inner(
         Ok(state) => state,
         Err(error) => {
             report_unstarted_failure(&claims, &request, &config, &error).await;
+            if let Some(lease) = queue_lease.as_ref() {
+                fail_refused_queue_run(
+                    &claims,
+                    &request.executor_jwt,
+                    &config,
+                    lease,
+                    RejectionStage::Setup,
+                    &error,
+                    unlogged_rejection_summary(),
+                )
+                .await;
+            }
             return Err(error);
         }
     };
     let execution_environment = state.execution_environment;
     let state = Arc::new(state);
+    attach_append_committer(&state, &request, &claims).await;
     let (wasm_nodes, failed_wasm_package_ids) = match wasm_report {
         Ok(loaded) => loaded,
         Err(error) => {
@@ -877,6 +1051,7 @@ async fn execute_inner(
             callback_lease,
             teams_callbacks,
             callback_channel,
+            terminal_bundle,
         )
         .await;
         if let Err(error) = &result {
@@ -1361,13 +1536,13 @@ async fn execute_inner(
             .expect("callback task exists")
             .await;
         callback_task.handle = None;
-        match callback_result {
+        let held_events = match callback_result {
             Ok(Err(error)) if teams_callbacks && queue_lease.is_none() => {
                 report_teams_callback_failure(&claims, &executor_jwt, &config, &error).await;
                 return Err(error);
             }
             Ok(result) if queue_lease.is_some() => result?,
-            Ok(_) => {}
+            Ok(result) => result.unwrap_or_default(),
             Err(error) if queue_lease.is_some() || teams_callbacks => {
                 let error = ExecutorError::Callback(format!("callback task failed: {error}"));
                 if queue_lease.is_none() {
@@ -1377,22 +1552,47 @@ async fn execute_inner(
             }
             Err(error) => {
                 tracing::warn!(error = %error, "Callback task stopped unexpectedly");
+                Vec::new()
+            }
+        };
+        Ok::<_, ExecutorError>(held_events)
+    };
+    // The receipt is stored before the terminal update carries the settlement.
+    let bundled_quota_finish = async {
+        let quota = quota_lease.as_ref().filter(|_| terminal_bundle)?;
+        match quota
+            .bundled_finish(workflow_duration_ms, &quota_status)
+            .await
+        {
+            Ok(finish) => Some(finish),
+            Err(error) => {
+                tracing::warn!(error = %error, "Runtime receipt could not be prepared; the quota settles on its own");
+                None
             }
         }
-        Ok::<(), ExecutorError>(())
     };
     // A consumer reads the run's logs once it sees the terminal status and has no
     // later signal to wait for, so they are written while the last events go out
     // and before that status is reported.
-    let (delivered, ()) = tokio::join!(delivery, persist_run_logs(pending_logs));
+    let (delivered, (), quota_finish) = tokio::join!(
+        delivery,
+        persist_run_logs(pending_logs),
+        bundled_quota_finish
+    );
+    let mut quota_settled = false;
 
     let terminal = async {
-        delivered?;
+        let held_events = delivered?;
 
-        // The last event upload may consume most of the previous lease window.
-        // Renew once immediately before the terminal conditional write so a slow
-        // callback cannot turn a successful workflow into an expired-owner race.
-        if let Some(lease) = queue_lease.as_ref() {
+        // A slow final event upload may consume most of the lease window. Renew
+        // a lease past half its duration before the terminal conditional write
+        // so a slow callback cannot turn a successful workflow into an
+        // expired-owner race.
+        if let Some(lease) = queue_lease
+            .as_ref()
+            .filter(|lease| lease.needs_renewal(config.strict_lease_duration_ms()))
+        {
+            let sent_at = tokio::time::Instant::now();
             let renewal = send_progress(
                 &format!(
                     "{}/api/v1/execution/progress",
@@ -1412,9 +1612,14 @@ async fn execute_inner(
                     "execution lease was not renewed before terminal acknowledgement".to_string(),
                 ));
             }
+            lease.renewed(sent_at);
         }
 
-        // Send final progress update
+        // The terminal update carries the last events, the quota settlement and
+        // the attempt's end evidence when the API takes them.
+        let finish_compute = terminal_bundle
+            .then(|| crate::quota::BundledCompute::current(&claims, "completed"))
+            .flatten();
         let progress_update = ProgressUpdateRequest {
             progress: Some(100),
             current_step: None,
@@ -1424,6 +1629,12 @@ async fn execute_inner(
             job_id: queue_lease.as_ref().map(|lease| lease.job_id.clone()),
             lease_token: queue_lease.as_ref().map(|lease| lease.token.clone()),
             lease_duration_ms: None,
+            compute: finish_compute
+                .as_ref()
+                .map(crate::quota::BundledCompute::report),
+            events: (!held_events.is_empty())
+                .then(|| held_events.iter().map(api_event_input).collect()),
+            quota_finish: quota_finish.clone(),
             summary,
         };
 
@@ -1441,7 +1652,7 @@ async fn execute_inner(
         )
         .await;
 
-        if config.terminal_status_ack_required() {
+        let acknowledgement = if config.terminal_status_ack_required() {
             let acknowledgement = progress_result?;
             ensure_terminal_acknowledgement(&acknowledgement, &status)?;
             if !acknowledgement.accepted {
@@ -1451,14 +1662,42 @@ async fn execute_inner(
                     "terminal status was already persisted by an earlier delivery"
                 );
             }
-        } else if let Err(error) = progress_result {
-            tracing::warn!(error = %error, "Failed to send final progress update");
+            Some(acknowledgement)
+        } else {
+            progress_result
+                .inspect_err(
+                    |error| tracing::warn!(error = %error, "Failed to send final progress update"),
+                )
+                .ok()
+        };
+        if let Some(acknowledgement) = &acknowledgement {
+            quota_settled = quota_finish.is_some() && acknowledgement.quota_settled == Some(true);
+            if let Some(finish_compute) = &finish_compute {
+                finish_compute.confirm(acknowledgement.compute_recorded);
+            }
+        }
+        let bundle_taken = acknowledgement
+            .as_ref()
+            .is_some_and(|acknowledgement| acknowledgement.terminal_bundle == Some(true));
+        if !held_events.is_empty() && !bundle_taken {
+            // The update did not land, or an older API took the status but not
+            // the events it carried.
+            store_late_events(
+                &claims,
+                &executor_jwt,
+                &config,
+                queue_lease.as_ref(),
+                &held_events,
+            )
+            .await;
         }
         Ok::<(), ExecutorError>(())
     }
     .await;
 
-    settle_quota_lease(quota_lease.as_ref(), workflow_duration_ms, &quota_status).await;
+    if !quota_settled {
+        settle_quota_lease(quota_lease.as_ref(), workflow_duration_ms, &quota_status).await;
+    }
     terminal?;
 
     Ok(ExecutionResult {
@@ -1619,6 +1858,7 @@ async fn report_teams_callback_failure(
         lease_token: None,
         lease_duration_ms: None,
         summary: RunSummary::default(),
+        ..Default::default()
     };
     if let Err(report_error) = send_progress(
         &format!(
@@ -1657,6 +1897,34 @@ async fn settle_quota_lease(
     };
     if let Err(error) = lease.finish(duration_ms, status).await {
         tracing::error!(error = %error, status, "Failed to settle the runtime quota");
+    }
+}
+
+/// Sends events the terminal update carried when the API did not take them.
+/// The run's outcome is already decided, so a failure is only logged.
+async fn store_late_events(
+    claims: &ExecutorClaims,
+    executor_jwt: &str,
+    config: &ExecutorConfig,
+    queue_lease: Option<&QueueLeaseContext>,
+    events: &[ExecutionEvent],
+) {
+    let url = format!(
+        "{}/api/v1/execution/events",
+        claims.callback_url.trim_end_matches('/')
+    );
+    if let Err(failure) = send_events_to_api(
+        &url,
+        executor_jwt,
+        events,
+        config,
+        &callback_client(),
+        queue_lease,
+        false,
+    )
+    .await
+    {
+        tracing::error!(error = %failure.error, unsent = events.len(), "The run's last events were not delivered");
     }
 }
 
@@ -1822,6 +2090,9 @@ impl FlushPacer {
     }
 }
 
+/// Sends the run's events until its sender closes. With `hold_final`, the last
+/// chunk is handed back for the terminal update to carry instead of being sent.
+#[allow(clippy::too_many_arguments)]
 async fn run_callback_batcher(
     mut event_rx: mpsc::UnboundedReceiver<ExecutionEvent>,
     claims: ExecutorClaims,
@@ -1830,7 +2101,8 @@ async fn run_callback_batcher(
     queue_lease: Option<QueueLeaseContext>,
     teams_callbacks: bool,
     run_channel: RunChannel,
-) -> Result<(), ExecutorError> {
+    hold_final: bool,
+) -> Result<Vec<ExecutionEvent>, ExecutorError> {
     let callback = EventsCallback {
         url: format!(
             "{}/api/v1/execution/events",
@@ -1885,11 +2157,19 @@ async fn run_callback_batcher(
                         }
                     }
                     None => {
+                        if hold_final {
+                            let held = batch.split_off(batch.len().saturating_sub(callback.chunk_size));
+                            callback.flush(&mut batch, "Failed to send final events batch").await?;
+                            if batch.is_empty() {
+                                return Ok(held);
+                            }
+                            batch.extend(held);
+                        }
                         callback.flush(&mut batch, "Failed to send final events batch").await?;
                         if !batch.is_empty() {
                             tracing::error!(unsent = batch.len(), "Events callback still failing at run end; events were not delivered");
                         }
-                        return Ok(());
+                        return Ok(Vec::new());
                     }
                 }
             }
@@ -2089,6 +2369,7 @@ fn lease_progress_update(
         lease_token: Some(lease.token.clone()),
         lease_duration_ms: Some(lease_duration_ms),
         summary: RunSummary::default(),
+        ..Default::default()
     }
 }
 
@@ -2112,16 +2393,40 @@ pub async fn report_queue_failure(
         "{}/api/v1/execution/progress",
         claims.callback_url.trim_end_matches('/')
     );
-    let client = callback_client();
-    let lease = QueueLeaseContext {
-        job_id: job_id.to_string(),
-        token: create_id(),
+    let lease = QueueLeaseContext::new(job_id.to_string(), create_id());
+    let update = ProgressUpdateRequest {
+        progress: None,
+        current_step: None,
+        status: Some("failed".to_string()),
+        output_len: None,
+        error: Some(error.to_string()),
+        job_id: Some(lease.job_id.clone()),
+        lease_token: Some(lease.token.clone()),
+        lease_duration_ms: None,
+        summary: RunSummary::default(),
+        ..Default::default()
     };
+    fail_leased_run(&progress_url, executor_jwt, &lease, &update, config).await
+}
 
+/// Persists `update`, a terminal `Failed`, through the strict lease contract.
+///
+/// The API accepts a terminal write only from the current, unexpired delivery
+/// owner, so this claims or renews `lease` first. A run that is already
+/// terminal counts as settled. When another delivery holds a live lease the
+/// run is left to that owner and an error is returned.
+async fn fail_leased_run(
+    progress_url: &str,
+    executor_jwt: &str,
+    lease: &QueueLeaseContext,
+    update: &ProgressUpdateRequest,
+    config: &ExecutorConfig,
+) -> Result<(), ExecutorError> {
+    let client = callback_client();
     let acknowledgement = send_progress(
-        &progress_url,
+        progress_url,
         executor_jwt,
-        &lease_progress_update(&lease, config.strict_lease_duration_ms()),
+        &lease_progress_update(lease, config.strict_lease_duration_ms()),
         config,
         &client,
     )
@@ -2137,19 +2442,8 @@ pub async fn report_queue_failure(
         }
     }
 
-    let update = ProgressUpdateRequest {
-        progress: None,
-        current_step: None,
-        status: Some("failed".to_string()),
-        output_len: None,
-        error: Some(error.to_string()),
-        job_id: Some(lease.job_id.clone()),
-        lease_token: Some(lease.token.clone()),
-        lease_duration_ms: None,
-        summary: RunSummary::default(),
-    };
     let acknowledgement =
-        send_progress(&progress_url, executor_jwt, &update, config, &client).await?;
+        send_progress(progress_url, executor_jwt, update, config, &client).await?;
     ensure_terminal_acknowledgement(&acknowledgement, &ExecutionStatus::Failed)
 }
 
@@ -2167,6 +2461,7 @@ async fn maintain_queue_lease(
     loop {
         tokio::time::sleep(config.strict_lease_renewal()).await;
         let update = lease_progress_update(lease, config.strict_lease_duration_ms());
+        let sent_at = tokio::time::Instant::now();
         let acknowledgement =
             match send_progress(&progress_url, executor_jwt, &update, config, &client).await {
                 Ok(acknowledgement) => acknowledgement,
@@ -2174,6 +2469,7 @@ async fn maintain_queue_lease(
             };
         match interpret_start_acknowledgement(&acknowledgement) {
             Ok(StartAcknowledgement::Execute) => {
+                lease.renewed(sent_at);
                 tracing::debug!("renewed strict queue execution lease");
             }
             Ok(StartAcknowledgement::Busy { .. }) => {
@@ -2528,6 +2824,7 @@ mod callback_event_identity_tests {
             None,
             true,
             RunChannel::default(),
+            false,
         )
         .await
         .unwrap();
@@ -2571,6 +2868,7 @@ mod callback_event_identity_tests {
                 None,
                 teams_callbacks,
                 RunChannel::default(),
+                false,
             )
             .await;
             assert_eq!(result.is_err(), teams_callbacks);
@@ -2597,6 +2895,7 @@ mod callback_event_identity_tests {
             None,
             false,
             RunChannel::default(),
+            false,
         )
         .await
         .unwrap();
@@ -2693,11 +2992,60 @@ mod callback_event_identity_tests {
         drop(tx);
         let mut config = ExecutorConfig::default();
         config.callback_retries = 2;
-        let result =
-            run_callback_batcher(rx, claims, "token".into(), config, None, true, channel).await;
+        let result = run_callback_batcher(
+            rx,
+            claims,
+            "token".into(),
+            config,
+            None,
+            true,
+            channel,
+            false,
+        )
+        .await
+        .map(drop);
         let attempts = received.lock().await.len();
         server.abort();
         (result, attempts)
+    }
+
+    /// Full chunks still go out as they fill; what is left when the run ends
+    /// is handed back for the terminal update.
+    #[tokio::test]
+    async fn a_held_final_chunk_is_handed_back_instead_of_sent() {
+        let (claims, received, server) = callback_server(axum::http::StatusCode::OK).await;
+        let (tx, rx) = mpsc::unbounded_channel();
+        for _ in 0..5 {
+            tx.send(event("run", 0)).unwrap();
+        }
+        drop(tx);
+        let mut config = ExecutorConfig::default();
+        config.max_batch_size = 2;
+        let held = run_callback_batcher(
+            rx,
+            claims,
+            "token".into(),
+            config,
+            None,
+            false,
+            RunChannel::default(),
+            true,
+        )
+        .await
+        .unwrap();
+        let sent: Vec<i64> = received
+            .lock()
+            .await
+            .iter()
+            .flat_map(|batch| batch["events"].as_array().unwrap().clone())
+            .map(|event| event["sequence"].as_i64().unwrap())
+            .collect();
+        assert_eq!(sent, [0, 1, 2, 3]);
+        assert_eq!(
+            held.iter().map(|event| event.sequence).collect::<Vec<_>>(),
+            [4]
+        );
+        server.abort();
     }
 
     #[tokio::test]
@@ -3429,6 +3777,7 @@ mod callback_acknowledgement_tests {
                 nodes: Some(vec![("n1".to_string(), 1), ("n2".to_string(), 3)]),
                 logs: Some(7),
             },
+            ..Default::default()
         };
 
         assert_eq!(
@@ -3444,17 +3793,96 @@ mod callback_acknowledgement_tests {
             })
         );
 
-        let lease = QueueLeaseContext {
-            job_id: "job-1".into(),
-            token: "token-1".into(),
-        };
+        let lease = QueueLeaseContext::new("job-1".into(), "token-1".into());
         let renewal = serde_json::to_value(lease_progress_update(&lease, 1_000)).unwrap();
-        for key in ["log_level", "event_version", "nodes", "logs"] {
+        for key in [
+            "log_level",
+            "event_version",
+            "nodes",
+            "logs",
+            "compute",
+            "events",
+            "quota_finish",
+        ] {
             assert!(
                 renewal.get(key).is_none(),
                 "{key} leaked into a lease renewal"
             );
         }
+    }
+
+    #[test]
+    fn terminal_update_carries_its_bundle_beside_the_summary() {
+        let mut event = ExecutionEvent {
+            id: String::new(),
+            run_id: "run-1".into(),
+            sequence: 0,
+            event_type: EventType::Log,
+            payload: serde_json::json!({"message": "Execution completed"}),
+            created_at: chrono::Utc::now(),
+        };
+        assign_callback_identity(&mut event, 4);
+        let update = ProgressUpdateRequest {
+            status: Some("completed".into()),
+            compute: Some(serde_json::json!({"status": "completed"})),
+            events: Some(vec![api_event_input(&event)]),
+            quota_finish: Some(serde_json::json!({"attempt_id": "a", "runtime_ms": 9})),
+            summary: RunSummary {
+                logs: Some(0),
+                ..RunSummary::default()
+            },
+            ..Default::default()
+        };
+        let value = serde_json::to_value(&update).unwrap();
+        assert_eq!(value["compute"]["status"], "completed");
+        assert_eq!(value["events"][0]["sequence"], 4);
+        assert_eq!(value["events"][0]["id"], execution_event_id("run-1", 4));
+        assert_eq!(value["quota_finish"]["runtime_ms"], 9);
+        assert_eq!(value["logs"], 0);
+    }
+
+    #[test]
+    fn only_a_token_from_a_current_api_offers_the_terminal_bundle() {
+        let mut token = serde_json::json!({
+            "sub": "user-1", "run_id": "run-1", "app_id": "app-1", "board_id": "board-1",
+            "callback_url": "https://api.example", "typ": "executor", "iss": "flow-like",
+            "aud": "flow-like-executor", "iat": 0, "nbf": 0, "exp": 0, "jti": "jti-1"
+        });
+        let older: ExecutorClaims = serde_json::from_value(token.clone()).unwrap();
+        assert!(!older.terminal_bundle);
+        token["terminal_bundle"] = true.into();
+        let current: ExecutorClaims = serde_json::from_value(token).unwrap();
+        assert!(current.terminal_bundle);
+    }
+
+    #[test]
+    fn an_older_api_answer_offers_no_terminal_bundle() {
+        let claim: ProgressUpdateResponse = serde_json::from_value(serde_json::json!({
+            "accepted": true, "status": "Running", "lease_acquired": true, "lease_expires_at": 1
+        }))
+        .unwrap();
+        assert_eq!(claim.terminal_bundle, None);
+        assert_eq!(claim.compute_recorded, None);
+
+        let claim: ProgressUpdateResponse = serde_json::from_value(serde_json::json!({
+            "accepted": true, "status": "Running", "lease_acquired": true,
+            "lease_expires_at": 1, "terminal_bundle": true, "compute_recorded": true
+        }))
+        .unwrap();
+        assert_eq!(claim.terminal_bundle, Some(true));
+        assert_eq!(claim.compute_recorded, Some(true));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_lease_is_renewed_before_the_terminal_write_only_past_half_its_duration() {
+        let lease = QueueLeaseContext::new("job-1".into(), "token-1".into());
+        assert!(!lease.needs_renewal(300_000));
+        tokio::time::advance(Duration::from_secs(149)).await;
+        assert!(!lease.needs_renewal(300_000));
+        tokio::time::advance(Duration::from_secs(1)).await;
+        assert!(lease.needs_renewal(300_000));
+        lease.renewed(tokio::time::Instant::now());
+        assert!(!lease.needs_renewal(300_000));
     }
 
     #[test]
@@ -3480,12 +3908,143 @@ mod callback_acknowledgement_tests {
         );
     }
 
+    fn rejection_summary() -> RunSummary {
+        RunSummary {
+            log_level: Some(4),
+            event_version: None,
+            nodes: Some(Vec::new()),
+            logs: Some(1),
+        }
+    }
+
+    fn queue_lease() -> QueueLeaseContext {
+        QueueLeaseContext::new("job-1".into(), "token-1".into())
+    }
+
+    #[test]
+    fn queued_rejection_fails_the_run_with_its_stage_through_the_lease() {
+        let update = rejection_failure_update(
+            &queue_lease(),
+            RejectionStage::Resolution,
+            &ExecutorError::BoardLoad("failed to fetch compiled artifact".into()),
+            rejection_summary(),
+        );
+
+        assert_eq!(
+            serde_json::to_value(&update).unwrap(),
+            serde_json::json!({
+                "current_step": "rejected:resolution",
+                "status": "failed",
+                "error": ExecutorError::BoardLoad("failed to fetch compiled artifact".into()).to_string(),
+                "job_id": "job-1",
+                "lease_token": "token-1",
+                "log_level": 4,
+                "nodes": [],
+                "logs": 1
+            })
+        );
+    }
+
+    /// A progress endpoint that answers a lease claim with `claim` and a
+    /// terminal write with `Failed`, recording every body it receives.
+    async fn progress_server(
+        claim: serde_json::Value,
+    ) -> (
+        ExecutorClaims,
+        Arc<tokio::sync::Mutex<Vec<serde_json::Value>>>,
+        tokio::task::JoinHandle<()>,
+    ) {
+        let received = Arc::new(tokio::sync::Mutex::new(Vec::new()));
+        let captured = received.clone();
+        let router = axum::Router::new().route(
+            "/api/v1/execution/progress",
+            axum::routing::post(move |axum::Json(body): axum::Json<serde_json::Value>| {
+                let captured = captured.clone();
+                let claim = claim.clone();
+                async move {
+                    let answer = if body["status"] == "running" {
+                        claim
+                    } else {
+                        serde_json::json!({"accepted": true, "status": "Failed"})
+                    };
+                    captured.lock().await.push(body);
+                    axum::Json(answer)
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let task = tokio::spawn(async move {
+            axum::serve(listener, router).await.unwrap();
+        });
+        let claims = serde_json::from_value(serde_json::json!({
+            "sub":"user", "run_id":"run", "app_id":"app", "board_id":"board",
+            "callback_url":format!("http://{address}/"), "typ":"executor", "iss":"flow-like",
+            "aud":"flow-like-executor", "iat":0, "nbf":0, "exp":0, "jti":"test"
+        }))
+        .unwrap();
+        (claims, received, task)
+    }
+
+    async fn fail_refused_run_against(claim: serde_json::Value) -> Vec<serde_json::Value> {
+        let (claims, received, server) = progress_server(claim).await;
+        let mut config = ExecutorConfig::default().with_required_terminal_status_ack();
+        config.callback_retries = 0;
+        fail_refused_queue_run(
+            &claims,
+            "jwt",
+            &config,
+            &queue_lease(),
+            RejectionStage::Resolution,
+            &ExecutorError::BoardLoad("failed to fetch compiled artifact".into()),
+            rejection_summary(),
+        )
+        .await;
+        server.abort();
+        let bodies = received.lock().await;
+        bodies.clone()
+    }
+
+    #[tokio::test]
+    async fn a_refused_queued_run_renews_its_lease_and_then_fails() {
+        let bodies = fail_refused_run_against(serde_json::json!({
+            "accepted": true, "status": "Running", "lease_acquired": true, "lease_expires_at": 1
+        }))
+        .await;
+
+        assert_eq!(bodies.len(), 2);
+        assert_eq!(bodies[0]["status"], "running");
+        assert_eq!(bodies[0]["job_id"], "job-1");
+        assert_eq!(bodies[0]["lease_token"], "token-1");
+        assert_eq!(bodies[0]["lease_duration_ms"], 300_000);
+        assert_eq!(bodies[1]["status"], "failed");
+        assert_eq!(bodies[1]["current_step"], "rejected:resolution");
+        assert_eq!(bodies[1]["lease_token"], "token-1");
+        assert_eq!(bodies[1]["log_level"], 4);
+        assert!(bodies[1].get("lease_duration_ms").is_none());
+    }
+
+    #[tokio::test]
+    async fn a_refused_queued_run_is_left_to_a_live_owner_or_a_settled_state() {
+        for claim in [
+            serde_json::json!({
+                "accepted": false, "status": "Running", "lease_acquired": false,
+                "lease_expires_at": 42_000
+            }),
+            serde_json::json!({"accepted": false, "status": "Timeout", "lease_acquired": false}),
+        ] {
+            let bodies = fail_refused_run_against(claim).await;
+            assert_eq!(bodies.len(), 1, "only the lease claim was sent");
+            assert_eq!(bodies[0]["status"], "running");
+        }
+    }
+
     fn acknowledgement(accepted: bool, status: &str) -> ProgressUpdateResponse {
         ProgressUpdateResponse {
             accepted,
             status: status.to_string(),
             lease_acquired: Some(accepted),
-            lease_expires_at: None,
+            ..Default::default()
         }
     }
 
@@ -3564,7 +4123,7 @@ mod callback_acknowledgement_tests {
                 let _finished = Finished(task_finished);
                 task_started.notify_one();
                 std::future::pending::<()>().await;
-                Ok(())
+                Ok(Vec::new())
             })),
         };
         started.notified().await;
@@ -3590,7 +4149,7 @@ mod callback_acknowledgement_tests {
                 let _finished = NotifyOnDrop(task_finished);
                 task_started.notify_one();
                 std::future::pending::<()>().await;
-                Ok(())
+                Ok(Vec::new())
             })),
         };
         started.notified().await;

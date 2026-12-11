@@ -1,6 +1,7 @@
 "use client";
 
 import {
+	AccountDeletionBanner,
 	type ITelemetryClient,
 	TelemetryConsentPrompt,
 	addTelemetryBreadcrumb,
@@ -231,6 +232,8 @@ export function TelemetryProvider({
 
 	const settingsRef = useRef<ITelemetrySettings | undefined>(undefined);
 	settingsRef.current = settings;
+	const tRef = useRef(t);
+	tRef.current = t;
 
 	const profile = useInvoke(
 		backend.userState.getProfile,
@@ -330,6 +333,7 @@ export function TelemetryProvider({
 			};
 
 			const drain = async () => {
+				const t = tRef.current;
 				await drainBuffer<IQueuedTelemetryEvent>({
 					drainCommand: "drain_telemetry_events",
 					ackCommand: "ack_telemetry_events",
@@ -480,6 +484,7 @@ export function TelemetryProvider({
 
 	return (
 		<>
+			<AccountDeletionBanner />
 			{children}
 			{showConsentPrompt && (
 				<TelemetryConsentPrompt

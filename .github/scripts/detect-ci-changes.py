@@ -22,7 +22,7 @@ FRONTEND_TREES = (
 )
 PROSE_SUFFIXES = {".md", ".mdx", ".rst"}
 UI_TREES = (
-    "packages/ui/", "packages/locales/", "packages/widget-sdk/", "packages/widget-bundler/",
+    "apps/web/", "packages/ui/", "packages/locales/", "packages/widget-sdk/", "packages/widget-bundler/",
     "apps/docs/scripts/", "apps/docs/src/content/", "scripts/biome-changed.mjs", "patches/",
 )
 UI_FILES = {"package.json", "bun.lock", "bunfig.toml", "biome.json"}

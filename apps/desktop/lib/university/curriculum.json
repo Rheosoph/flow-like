@@ -4,26 +4,41 @@
 		{
 			"id": "path-first-workflow",
 			"slug": "first-workflow",
-			"name": "Build your first workflow",
-			"description": "Create and verify your first deterministic workflow. Choose Control Flow next when you need decisions or collections, or FlowPilot when you want help editing.",
+			"name": "Start here: your first working flow",
+			"description": "New to Flow-Like? Create First Run, print a result, then turn the same project into a label normalizer. No model or provider is needed for the core lessons. Finish with a working graph and a repeatable check before choosing a goal below.",
 			"courses": [
 				"courses/foundations/welcome-to-flow-like/course.plan.json",
 				"courses/foundations/thinking-in-flows/course.plan.json"
 			],
 			"electives": [
 				"courses/foundations/control-flow/course.plan.json",
-				"courses/foundations/building-with-flowpilot/course.plan.json",
-				"courses/foundations/templates-and-store/course.plan.json"
+				"courses/foundations/building-with-flowpilot/course.plan.json"
+			]
+		},
+		{
+			"id": "path-integrate-automate",
+			"slug": "integrate-automate",
+			"name": "Automate work",
+			"description": "Turn a manual handoff into a checked API workflow. Start after Start here, or when you can wire and inspect a deterministic flow. Build an App, configure its Event, then handle an API request and a partial failure. The browser and recipe courses are optional next applications.",
+			"courses": [
+				"courses/foundations/apps-for-builders/course.plan.json",
+				"courses/specialist/events/course.plan.json",
+				"courses/specialist/api-integrations/course.plan.json"
+			],
+			"electives": [
+				"courses/foundations/control-flow/course.plan.json",
+				"courses/specialist/automation-recipes/course.plan.json",
+				"courses/specialist/rpa-automation/course.plan.json",
+				"courses/specialist/document-processing/course.plan.json",
+				"courses/specialist/platform-sdks/course.plan.json"
 			]
 		},
 		{
 			"id": "path-ai-assistant",
 			"slug": "ai-assistant",
-			"name": "Build an AI workflow",
-			"description": "Configure a model and validate its structured output. For grounded answers, take Storage and Tables before RAG. Choose Agentic in Flow-Like when the assistant needs bounded tools; document and vision work are separate options.",
+			"name": "Build AI workflows",
+			"description": "Extract typed records from messy requests and check uncertain answers. Start after Start here, or when you can trace execution and data through a flow. Configure a model first; provider access or a supported local model is required. Add retrieval or bounded tools only when your project needs them. Take Storage and Tables before the RAG elective.",
 			"courses": [
-				"courses/foundations/welcome-to-flow-like/course.plan.json",
-				"courses/foundations/thinking-in-flows/course.plan.json",
 				"courses/foundations/models-and-profiles/course.plan.json",
 				"courses/specialist/structured-ai-output/course.plan.json"
 			],
@@ -38,74 +53,21 @@
 		{
 			"id": "path-team-app",
 			"slug": "team-app",
-			"name": "Build a team data app",
-			"description": "Give a workflow a usable interface, durable records, and configured entry points.",
+			"name": "Build and ship apps",
+			"description": "Build a small team queue, give it an interface, and prepare a release you can diagnose and roll back. Start after Start here, or when you can build and inspect a working flow. The first four courses build the App; the remaining three prepare it for team use. Online release and access exercises need an account and the stated permissions.",
 			"courses": [
-				"courses/foundations/welcome-to-flow-like/course.plan.json",
-				"courses/foundations/thinking-in-flows/course.plan.json",
 				"courses/foundations/apps-for-builders/course.plan.json",
 				"courses/specialist/events/course.plan.json",
 				"courses/specialist/data-in-flow-like/course.plan.json",
-				"courses/specialist/interfaces-and-pages/course.plan.json"
-			],
-			"electives": [
-				"courses/advanced/app-governance/course.plan.json",
-				"courses/advanced/connected-apps/course.plan.json"
-			]
-		},
-		{
-			"id": "path-integrate-automate",
-			"slug": "integrate-automate",
-			"name": "Connect systems and automate work",
-			"description": "Connect an existing App to an external API. This path assumes you can configure an Event and choose its execution host; take Apps for Builders and Events first if those skills are new. Recipes and desktop automation are optional applications.",
-			"courses": [
-				"courses/foundations/welcome-to-flow-like/course.plan.json",
-				"courses/foundations/thinking-in-flows/course.plan.json",
-				"courses/specialist/api-integrations/course.plan.json"
-			],
-			"electives": [
-				"courses/foundations/apps-for-builders/course.plan.json",
-				"courses/specialist/events/course.plan.json",
-				"courses/foundations/control-flow/course.plan.json",
-				"courses/specialist/automation-recipes/course.plan.json",
-				"courses/specialist/rpa-automation/course.plan.json",
-				"courses/specialist/document-processing/course.plan.json"
-			]
-		},
-		{
-			"id": "path-extend-platform",
-			"slug": "extend-platform",
-			"name": "Extend Flow-Like",
-			"description": "Read and edit a graph through FlowScript. Choose Custom Nodes to extend the node catalog, or Platform SDKs to call Flow-Like from application code. Complete each elective’s stated prerequisites before starting.",
-			"courses": [
-				"courses/foundations/welcome-to-flow-like/course.plan.json",
-				"courses/foundations/thinking-in-flows/course.plan.json",
-				"courses/specialist/flowscript/course.plan.json"
-			],
-			"electives": [
-				"courses/specialist/custom-nodes/course.plan.json",
-				"courses/specialist/platform-sdks/course.plan.json",
-				"courses/specialist/api-integrations/course.plan.json",
-				"courses/advanced/connected-apps/course.plan.json"
-			]
-		},
-		{
-			"id": "path-ship-operate",
-			"slug": "ship-operate",
-			"name": "Release and operate a team app",
-			"description": "Diagnose runs, release tested versions, assign access, and operate the deployment.",
-			"courses": [
-				"courses/foundations/welcome-to-flow-like/course.plan.json",
-				"courses/foundations/thinking-in-flows/course.plan.json",
-				"courses/foundations/apps-for-builders/course.plan.json",
+				"courses/specialist/interfaces-and-pages/course.plan.json",
 				"courses/specialist/debugging-and-observability/course.plan.json",
 				"courses/specialist/release-and-rollback/course.plan.json",
 				"courses/advanced/app-governance/course.plan.json"
 			],
 			"electives": [
+				"courses/advanced/connected-apps/course.plan.json",
 				"courses/advanced/self-hosting/course.plan.json",
-				"courses/foundations/templates-and-store/course.plan.json",
-				"courses/advanced/connected-apps/course.plan.json"
+				"courses/foundations/templates-and-store/course.plan.json"
 			]
 		}
 	]

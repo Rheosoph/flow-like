@@ -42,6 +42,7 @@ export const svCommon = {
 	"footer.copyright": "© 2026 Flow-Like - Gjord med ❤️ i München",
 	"footer.eula": "EULA",
 	"footer.privacy": "Integritetspolicy",
+	"footer.trustCenter": "Förtroendecenter",
 	"footer.legal": "Juridiskt meddelande",
 	"footer.dataDeletion": "Radering av data",
 

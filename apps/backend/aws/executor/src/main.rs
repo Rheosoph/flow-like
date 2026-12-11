@@ -10,13 +10,18 @@
 //! - `POST /execute/sse` - Execute with Server-Sent Events
 //! - `POST /warm` - Ready a fresh environment (node registry) for an expected run
 //! - `GET /health` - Health check
+//!
+//! `bootstrap prepare-sandbox <dir>` runs while building the image instead: it fills `dir` with
+//! the code sandbox's packages, Python library layer and compiled modules
+//! (`FLOW_LIKE_WASIX_PREBUILT_DIR`), so environments neither download nor compile them.
 
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
-use flow_like_catalog::initialize as initialize_catalog;
 use flow_like_executor::{
-    ExecutorConfig, ExecutorState, executor_router,
+    ExecutorConfig, ExecutorState,
+    code_sandbox::prepare_sandbox_if_asked,
+    executor_router,
     quota::{CURRENT_COMPUTE, ComputeContext},
 };
 use flow_like_types::dispatch::DIRECT_LAMBDA_INVOKE_API_ID;
@@ -82,10 +87,14 @@ async fn main() -> Result<(), Error> {
         .with(tracing_subscriber::fmt::layer().with_filter(env_filter))
         .init();
 
+    if let Some(prepared) = prepare_sandbox_if_asked().await {
+        return Ok(prepared?);
+    }
+
     tracing::info!("Starting Flow-Like AWS Executor Lambda");
 
-    // Initialize catalog runtime (ONNX execution providers, etc.)
-    initialize_catalog();
+    // ONNX Runtime starts with the first model session: its thread pool would
+    // lengthen every cold start, and most runs never load a model.
     // Build the node registry beside the rest of startup instead of inside the first run. The
     // first request waits for whatever is left of it, never longer than building it there.
     tokio::task::spawn_blocking(flow_like_executor::prepare_runtime);

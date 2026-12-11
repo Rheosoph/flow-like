@@ -217,11 +217,15 @@ export interface IOAuth2Config {
 }
 
 export interface IOpenIDConfig {
+	issuer?: null | string;
 	authority?: null | string;
 	client_id?: null | string;
+	audience?: null | string;
 	cognito?: null | ICognitoConfig;
 	discovery_url?: null | string;
 	user_info_url?: null | string;
+	user_info_source?: "user_info_endpoint" | "access_token_claims";
+	required_access_token_scopes?: string[];
 	jwks_url: string;
 	post_logout_redirect_uri?: null | string;
 	proxy?: null | IOpenIDProxy;

@@ -75,7 +75,13 @@ pub(super) fn validate_target(raw: &str) -> Result<BedrockTarget, ApiError> {
             .strip_suffix(".api.aws")
             .filter(|region| !region.starts_with("cn-"))
             .ok_or_else(invalid)?;
-        if !matches!(url.path(), "/v1/chat/completions" | "/v1/responses") {
+        if !matches!(
+            url.path(),
+            "/v1/chat/completions"
+                | "/v1/responses"
+                | "/openai/v1/chat/completions"
+                | "/openai/v1/responses"
+        ) {
             return Err(invalid());
         }
         (region, "bedrock-mantle")
@@ -234,6 +240,16 @@ mod tests {
                 "eu-west-1",
                 "bedrock-mantle",
             ),
+            (
+                "https://bedrock-mantle.us-east-1.api.aws/openai/v1/chat/completions",
+                "us-east-1",
+                "bedrock-mantle",
+            ),
+            (
+                "https://bedrock-mantle.eu-west-1.api.aws/openai/v1/responses",
+                "eu-west-1",
+                "bedrock-mantle",
+            ),
         ] {
             assert_eq!(
                 validate_target(url).unwrap(),
@@ -267,7 +283,6 @@ mod tests {
             "https://bedrock-runtime.us-east-1.extra.amazonaws.com/openai/v1/chat/completions",
             "https://bedrock-runtime.us--east-1.amazonaws.com/openai/v1/chat/completions",
             "https://bedrock-mantle.us-east-1.api.aws.evil.test/v1/chat/completions",
-            "https://bedrock-mantle.us-east-1.api.aws/openai/v1/chat/completions",
             "https://bedrock-mantle.cn-north-1.api.aws/v1/chat/completions",
             "https://sts.us-east-1.amazonaws.com/",
             "https://127.0.0.1/openai/v1/chat/completions",

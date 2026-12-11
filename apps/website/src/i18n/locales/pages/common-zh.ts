@@ -41,6 +41,7 @@ export const zhCommon = {
 	"footer.copyright": "© 2026 Flow-Like - 用 ❤️ 在慕尼黑制作",
 	"footer.eula": "最终用户许可协议",
 	"footer.privacy": "隐私政策",
+	"footer.trustCenter": "信任中心",
 	"footer.legal": "法律声明",
 	"footer.dataDeletion": "数据删除",
 

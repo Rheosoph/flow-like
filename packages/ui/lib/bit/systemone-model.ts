@@ -5,6 +5,7 @@ export const SYSTEMONE_HOSTED_PROVIDERS = [
 	{ value: "hosted:openrouter", label: "OpenRouter" },
 	{ value: "hosted:typesafe", label: "TypeSafe" },
 	{ value: "hosted:cloudflare", label: "Cloudflare Workers AI" },
+	{ value: "hosted:azure", label: "Azure AI Foundry" },
 	{
 		value: "hosted:systemone_compatible",
 		label: "Configured SystemOne endpoint",

@@ -54,14 +54,14 @@ fn points(
     }
     let mut series = Vec::new();
     for (index, source) in prepared.request.series.iter().enumerate() {
-        let (last, frequency) = prepared.clocks[index];
+        let (last, step_size) = prepared.clocks[index];
         let mut point_values = Vec::new();
         let mut quantiles = Vec::new();
         for (target, name) in prepared.targets.iter().enumerate() {
             let mut target_points = Vec::new();
             let mut target_quantiles = Vec::new();
             for step in 0..prepared.request.horizon {
-                let time = future_timestamp(last, frequency, step + 1)?;
+                let time = future_timestamp(last, step_size, step + 1)?;
                 let point = indexed.remove(&(&source.id, name, time)).ok_or_else(|| {
                     anyhow!(
                         "Saved forecast is missing a prediction for its target, series or timestamp"

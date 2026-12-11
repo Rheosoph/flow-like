@@ -23,7 +23,7 @@ fn category_label(category: &AppCategory) -> &'static str {
     match category {
         AppCategory::Health => "HEALTH",
         AppCategory::Finance => "FINANCE",
-        AppCategory::Education => "EDUCATION",
+        AppCategory::Education | AppCategory::LearningUniversity => "EDUCATION",
         AppCategory::Business => "BUSINESS",
         AppCategory::Social => "SOCIAL",
         AppCategory::Communication => "COMMUNICATION",
@@ -232,4 +232,19 @@ pub async fn scan_and_classify(
     let signals = scan_app_signals(state, sub, app_id, app).await?;
     let classification = classify(answers, &signals);
     Ok((signals, classification))
+}
+
+#[cfg(test)]
+mod taxonomy_tests {
+    use super::{AppCategory, Signals, category_label};
+
+    #[test]
+    fn learning_university_preserves_the_education_category_signal() {
+        let signals = Signals {
+            primary_category: Some(category_label(&AppCategory::LearningUniversity).to_string()),
+            ..Signals::default()
+        };
+        assert_eq!(signals.primary_category.as_deref(), Some("EDUCATION"));
+        assert!(signals.category_is_annex_iii_prior());
+    }
 }

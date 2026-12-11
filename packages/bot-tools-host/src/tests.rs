@@ -732,3 +732,62 @@ async fn an_executor_job_saves_a_linked_conversation_file_into_the_workspace() {
         flow_like_bot_tools::error::code::NOT_FOUND
     );
 }
+
+/// What the executor's `/tool` runs once a job's credentials resolved: `shell_run` and `code_run`
+/// on the WASIX sandbox over the bot's workspace. Needs bot-tools' `wasix` feature (`--features
+/// flow-like-bot-tools/wasix`) and `FLOW_LIKE_WASIX_PREBUILT_DIR` naming a directory
+/// `WasixHost::prepare` filled; skips without either. Current-thread, like the Lambda executor.
+#[tokio::test]
+async fn shell_and_code_run_on_the_wasix_sandbox_over_the_workspace() {
+    if std::env::var_os("FLOW_LIKE_WASIX_PREBUILT_DIR").is_none() {
+        eprintln!("FLOW_LIKE_WASIX_PREBUILT_DIR is not set; skipping");
+        return;
+    }
+    let (env, _) = env(false, vec![]).await;
+    if env.shell().is_none() {
+        eprintln!("built without bot-tools' wasix feature; skipping");
+        return;
+    }
+    let written = call(
+        &env,
+        "file_write",
+        json!({ "path": "data/sales.csv", "content": "region,amount\nnorth,3\nsouth,4\nnorth,5\n" }),
+    )
+    .await;
+    assert!(written.is_ok(), "{:?}", written.error);
+
+    let shell = call(
+        &env,
+        "shell_run",
+        json!({
+            "command": "python3 -c \"import pandas as pd; pd.read_csv('data/sales.csv').groupby('region').amount.sum().to_csv('data/totals.csv')\" && wc -l < data/totals.csv",
+            "shell": true,
+        }),
+    )
+    .await;
+    assert!(shell.is_ok(), "{:?}", shell.error);
+    assert_eq!(shell.result["exit_code"], 0, "{}", shell.result["stderr"]);
+    assert_eq!(shell.result["stdout"].as_str().map(str::trim), Some("3"));
+    let totals = call(&env, "file_read", json!({ "file": "data/totals.csv" })).await;
+    assert!(totals.is_ok(), "{:?}", totals.error);
+    assert_eq!(totals.result["text"], "region,amount\nnorth,8\nsouth,4\n");
+
+    let code = call(
+        &env,
+        "code_run",
+        json!({
+            "language": "python",
+            "packages": ["pandas"],
+            "files": ["data/totals.csv"],
+            "code": "import pandas as pd\ntotals = pd.read_csv('/flow/in/totals.csv')\noutputs['north'] = int(totals.set_index('region').amount['north'])",
+        }),
+    )
+    .await;
+    assert!(code.is_ok(), "{:?}", code.error);
+    assert_eq!(
+        code.result["outputs"],
+        json!({ "north": 8 }),
+        "{}",
+        code.result["stderr"]
+    );
+}

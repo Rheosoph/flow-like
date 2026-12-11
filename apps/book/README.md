@@ -164,7 +164,7 @@ art belongs under `apps/book/src/assets/workflows`.
 
 - [STRUCTURE.md](STRUCTURE.md): parts, chapters, subchapters, summaries, evidence, and
   interview dependencies
-- [INTERVIEWS.md](INTERVIEWS.md): completed source interviews, future sessions, and the
-  open fact-check queue
+- `INTERVIEWS.md`: completed source interviews, future sessions, and the open fact-check
+  queue. It is kept outside the repository (gitignored) and never committed.
 - [SOURCE_MAP.md](SOURCE_MAP.md): repository evidence and implementation caveats to use
   while drafting

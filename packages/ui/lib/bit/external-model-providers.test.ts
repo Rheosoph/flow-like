@@ -4,6 +4,7 @@ import {
 	discoverExternalModelCatalog,
 	externalModelMetadata,
 	externalModelProviders,
+	isNativeOnlyProviderName,
 	providerFieldValues,
 	specificExternalModels,
 } from "./external-model-providers";
@@ -199,6 +200,25 @@ describe("external model connection setup", () => {
 		expect(connection.secrets).toEqual({});
 	});
 
+	test("native Antigravity setup is desktop-only, text-only and discovers its own models", () => {
+		const antigravity = provider("antigravity");
+		expect(antigravity.providerName).toBe("custom:antigravity");
+		expect(antigravity.nativeOnly).toBe(true);
+		expect(antigravity.textOnly).toBe(true);
+		expect(antigravity.discoveryProvider).toBe("antigravity");
+		const connection = providerFieldValues(antigravity, {
+			model_id: "gemini-3-pro",
+			executable: "/Users/me/.local/bin/agy",
+		});
+		expect(connection.params).toEqual({
+			model_id: "gemini-3-pro",
+			executable: "/Users/me/.local/bin/agy",
+		});
+		expect(connection.secrets).toEqual({});
+		expect(isNativeOnlyProviderName(" Custom:Antigravity ")).toBe(true);
+		expect(isNativeOnlyProviderName("custom:codex")).toBe(false);
+	});
+
 	test("existing Azure configuration keeps its deployment and secret separation", () => {
 		const connection = providerFieldValues(
 			{
@@ -361,6 +381,22 @@ describe("external model metadata", () => {
 			icon: "/provider/anthropic.webp",
 			tags: ["claude-code", "chat", "reasoning"],
 			contextLength: 200_000,
+			vision: false,
+		});
+	});
+
+	test("Antigravity metadata stays text-only and uses the Gemini artwork", () => {
+		expect(
+			externalModelMetadata("antigravity", {
+				id: "gemini-3-pro",
+				name: "Gemini 3 Pro",
+				supportsVision: true,
+			}),
+		).toEqual({
+			name: "Gemini 3 Pro",
+			description: "Gemini 3 Pro via Antigravity.",
+			icon: "/provider/gemini.webp",
+			tags: ["antigravity", "chat"],
 			vision: false,
 		});
 	});

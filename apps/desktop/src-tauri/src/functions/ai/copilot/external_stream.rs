@@ -540,7 +540,7 @@ pub(super) fn external_agent_stream_delta(
     match backend {
         FlowPilotAgentBackendKind::Codex => codex_agent_message_delta(value, state),
         FlowPilotAgentBackendKind::ClaudeCode => claude_agent_message_delta(value, state),
-        FlowPilotAgentBackendKind::GithubCopilot => None,
+        FlowPilotAgentBackendKind::GithubCopilot | FlowPilotAgentBackendKind::Antigravity => None,
     }
 }
 

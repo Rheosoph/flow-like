@@ -289,6 +289,16 @@ pub(crate) fn web_invitations_url(state: &AppState) -> Result<String, ApiError> 
     Ok(web.to_string())
 }
 
+pub(crate) fn web_account_url(state: &AppState) -> String {
+    match public_origins(state) {
+        Ok((_, mut web)) => {
+            web.set_path(&format!("{}/account", web.path().trim_end_matches('/')));
+            web.to_string()
+        }
+        Err(_) => "https://app.flow-like.com/account".to_string(),
+    }
+}
+
 /// The web app and the public API origins invitation pages link to.
 fn public_origins(state: &AppState) -> Result<(Url, Url), ApiError> {
     let configured_base = std::env::var("FRONTEND_BASE_URL").ok();

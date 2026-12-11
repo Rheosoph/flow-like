@@ -30,6 +30,7 @@ class ClassificationTests(unittest.TestCase):
     def test_ui_checks_follow_the_ui_package_and_its_inputs(self):
         for path in (
             "packages/ui/components/button.tsx", "packages/locales/locales/en/common.json",
+            "apps/web/lib/oauth-service.ts", "apps/web/lib/oauth-service.test.ts",
             "bun.lock", "package.json", "apps/docs/src/content/docs/studio/flowscript.md",
         ):
             with self.subTest(path=path):

@@ -50,11 +50,16 @@ use crate::databases::df_provider::{lance_table_provider, with_lance_order_pushd
 use crate::databases::lance_filter_params::orient_spatial_relations;
 
 use super::VectorStore;
+use super::append_commit::{
+    APPEND_ID_PROPERTY, AppendCommit, AppendCommitSlot, AppendCommitter, AppendScope,
+    CommitOutcome, find_committed_append,
+};
 use super::schema::{
     PrimaryKeyRejected, TableInputRejected, primary_key_columns, primary_key_ineligibility,
     primary_key_marker_update, without_managed_field_metadata,
 };
 pub use flow_like_storage_contracts::column_metadata::{ColumnMetadata, ColumnReader};
+use prost::Message;
 
 #[path = "lancedb_columns.rs"]
 mod columns;
@@ -70,6 +75,10 @@ mod mutation_tests;
 #[cfg(test)]
 #[path = "compaction_tests.rs"]
 mod compaction_tests;
+
+#[cfg(test)]
+#[path = "append_commit_tests.rs"]
+mod append_commit_tests;
 
 /// Tables live at the database root, so LanceDB's namespace manifest only
 /// costs a LIST + GET per connect and creates `__manifest` in fresh roots.
@@ -267,6 +276,7 @@ pub struct LanceDBVectorStore {
     table_name: String,
     write_options: Option<WriteOptions>,
     selector: DatabaseSelector,
+    append_committer: Option<AppendCommitSlot>,
     mutation_adapter: Option<Arc<dyn LogicalTableMutationAdapter>>,
     last_write_receipt: Arc<std::sync::RwLock<Option<LocalWriteReceipt>>>,
     /// ID columns upserts ruled out as the table key, with the column's type and
@@ -276,6 +286,56 @@ pub struct LanceDBVectorStore {
     column_reader: ColumnReader,
     /// Why the initial open failed for a reason other than a missing table.
     open_error: Option<Arc<str>>,
+}
+
+/// How long a run waits for a queued append to appear before committing it itself.
+#[cfg(not(test))]
+const QUEUED_APPEND_DEADLINE: std::time::Duration = std::time::Duration::from_secs(20);
+#[cfg(test)]
+const QUEUED_APPEND_DEADLINE: std::time::Duration = std::time::Duration::from_secs(2);
+const QUEUED_APPEND_FIRST_LOOK: std::time::Duration = std::time::Duration::from_millis(750);
+const QUEUED_APPEND_LONGEST_POLL: std::time::Duration = std::time::Duration::from_secs(3);
+/// Commits whose outcome stayed unknown are repeated; the append id makes that safe.
+const UNKNOWN_COMMIT_RETRIES: u32 = 3;
+
+/// Commits `transaction` unless an append with its id is already in the table.
+async fn commit_append_keyed(
+    dataset: Arc<lance::Dataset>,
+    transaction: lance::dataset::transaction::Transaction,
+) -> lance::Result<lance::Dataset> {
+    lance::dataset::CommitBuilder::new(dataset)
+        .with_append_idempotency_property(APPEND_ID_PROPERTY)
+        .execute(transaction)
+        .await
+}
+
+/// Waits until a committer that queued `append_id` has committed it; `false` at the
+/// deadline or when the table cannot be read, after which the run commits it itself.
+async fn await_queued_append(dataset: &lance::Dataset, append_id: &str, table_name: &str) -> bool {
+    let deadline = flow_like_types::tokio::time::Instant::now() + QUEUED_APPEND_DEADLINE;
+    let mut checked = dataset.version().version;
+    let mut pause = QUEUED_APPEND_FIRST_LOOK;
+    loop {
+        flow_like_types::tokio::time::sleep_until(
+            (flow_like_types::tokio::time::Instant::now() + pause).min(deadline),
+        )
+        .await;
+        match find_committed_append(dataset, checked, append_id).await {
+            Ok((Some(_), _)) => return true,
+            Ok((None, latest)) => checked = latest,
+            Err(error) => {
+                eprintln!(
+                    "Could not look for a queued append to table '{table_name}', committing it \
+                     directly: {error}"
+                );
+                return false;
+            }
+        }
+        if flow_like_types::tokio::time::Instant::now() >= deadline {
+            return false;
+        }
+        pause = (pause * 3 / 2).min(QUEUED_APPEND_LONGEST_POLL);
+    }
 }
 
 async fn open_existing_table(
@@ -320,6 +380,158 @@ impl LanceDBVectorStore {
     pub fn with_mutation_adapter(mut self, adapter: Arc<dyn LogicalTableMutationAdapter>) -> Self {
         self.mutation_adapter = Some(adapter);
         self
+    }
+
+    /// Route appends to existing tables through `committer` instead of committing each one.
+    pub fn with_append_committer(
+        mut self,
+        committer: Arc<dyn AppendCommitter>,
+        scope: AppendScope,
+    ) -> Self {
+        self.append_committer = Some(AppendCommitSlot::new(committer, scope));
+        self
+    }
+
+    /// Writes `batches` as an append through the committer. Returns `false` without
+    /// writing anything when the store must append the regular way.
+    async fn try_committed_append(&self, batches: &[RecordBatch]) -> Result<bool> {
+        let Some(slot) = self.append_committer.as_ref() else {
+            return Ok(false);
+        };
+        if slot.is_unsupported()
+            || self.is_durably_managed()
+            || self.selector.is_read_only()
+            || self.selector.branch != "main"
+            || batches.is_empty()
+        {
+            return Ok(false);
+        }
+        let Some(table) = self.table.as_ref() else {
+            return Ok(false);
+        };
+        let Some(wrapper) = table.dataset() else {
+            return Ok(false);
+        };
+        wrapper.ensure_mutable()?;
+        let schema = table.schema().await?;
+        if batches
+            .iter()
+            .any(|batch| batch.schema().fields() != schema.fields())
+        {
+            return Ok(false);
+        }
+
+        let dataset = wrapper.get().await?;
+        let append_id = slot.committer.append_id();
+        let mut params = self
+            .write_options
+            .as_ref()
+            .and_then(|options| options.lance_write_params.clone())
+            .unwrap_or_default();
+        params.mode = lance::dataset::WriteMode::Append;
+        let mut properties = params
+            .transaction_properties
+            .as_deref()
+            .cloned()
+            .unwrap_or_default();
+        properties.insert(APPEND_ID_PROPERTY.to_string(), append_id.clone());
+        params.transaction_properties = Some(Arc::new(properties));
+        let transaction = lance::dataset::InsertBuilder::new(dataset.clone())
+            .with_params(&params)
+            .execute_uncommitted(batches.to_vec())
+            .await
+            .map_err(|err| {
+                anyhow!(
+                    "Error writing append files for table '{}': {err}",
+                    self.table_name
+                )
+            })?;
+
+        let request = AppendCommit {
+            scope: slot.scope,
+            branch: self.selector.branch.clone(),
+            table: self.table_name.clone(),
+            append_id: append_id.clone(),
+            transaction: lance_table::format::pb::Transaction::from(&transaction).encode_to_vec(),
+        };
+        match slot.committer.commit(request).await {
+            CommitOutcome::Committed { .. } => {
+                wrapper.reload().await?;
+                return Ok(true);
+            }
+            CommitOutcome::Queued => {
+                if await_queued_append(&dataset, &append_id, &self.table_name).await {
+                    wrapper.reload().await?;
+                    return Ok(true);
+                }
+            }
+            CommitOutcome::NotCommitted => {}
+            CommitOutcome::Unsupported => slot.mark_unsupported(),
+        }
+        self.commit_append_once(table, dataset, transaction).await?;
+        Ok(true)
+    }
+
+    /// Commits a staged append the committer did not confirm. The append id makes
+    /// this a no-op when a committer already added it, and lets an unknown outcome be
+    /// retried. On failure, an empty append under the same id settles the question for
+    /// good: once it lands, no committer can add the rows anymore.
+    async fn commit_append_once(
+        &self,
+        table: &Table,
+        dataset: Arc<lance::Dataset>,
+        transaction: lance::dataset::transaction::Transaction,
+    ) -> Result<()> {
+        let wrapper = table
+            .dataset()
+            .ok_or_else(|| anyhow!("Table '{}' is not a native table", self.table_name))?;
+        let mut retries = 0;
+        let error = loop {
+            match commit_append_keyed(dataset.clone(), transaction.clone()).await {
+                Ok(committed) => {
+                    wrapper.update(committed);
+                    return Ok(());
+                }
+                Err(error) if error.append_already_committed_version().is_some() => {
+                    wrapper.reload().await?;
+                    return Ok(());
+                }
+                Err(error)
+                    if error.is_commit_status_unknown() && retries < UNKNOWN_COMMIT_RETRIES =>
+                {
+                    retries += 1;
+                    flow_like_types::tokio::time::sleep(std::time::Duration::from_millis(
+                        250 * u64::from(retries),
+                    ))
+                    .await;
+                }
+                Err(error) => break error,
+            }
+        };
+
+        let mut fence = transaction;
+        fence.uuid = flow_like_types::create_id();
+        fence.operation = lance::dataset::transaction::Operation::Append {
+            fragments: Vec::new(),
+        };
+        match commit_append_keyed(dataset, fence).await {
+            Ok(_) => {
+                wrapper.reload().await?;
+                Err(anyhow!(
+                    "Error committing append to table '{}': {error}",
+                    self.table_name
+                ))
+            }
+            Err(fence_error) if fence_error.append_already_committed_version().is_some() => {
+                wrapper.reload().await?;
+                Ok(())
+            }
+            Err(fence_error) => Err(anyhow!(
+                "Error committing append to table '{}': {error}. Whether another committer \
+                 added it could not be settled: {fence_error}",
+                self.table_name
+            )),
+        }
     }
 
     pub fn is_durably_managed(&self) -> bool {
@@ -445,6 +657,7 @@ impl LanceDBVectorStore {
             write_options: None,
             selector: DatabaseSelector::default(),
             mutation_adapter: None,
+            append_committer: None,
             last_write_receipt: Default::default(),
             unmarkable_keys: Default::default(),
             column_reader: ColumnReader::default(),
@@ -473,6 +686,7 @@ impl LanceDBVectorStore {
             write_options: None,
             selector: DatabaseSelector::default(),
             mutation_adapter: None,
+            append_committer: None,
             last_write_receipt: Default::default(),
             unmarkable_keys: Default::default(),
             column_reader: ColumnReader::default(),
@@ -496,6 +710,7 @@ impl LanceDBVectorStore {
             write_options: None,
             selector,
             mutation_adapter: None,
+            append_committer: None,
             last_write_receipt: Default::default(),
             unmarkable_keys: Default::default(),
             column_reader: ColumnReader::default(),
@@ -543,6 +758,7 @@ impl LanceDBVectorStore {
             write_options: None,
             selector,
             mutation_adapter: None,
+            append_committer: None,
             last_write_receipt: Default::default(),
             unmarkable_keys: Default::default(),
             column_reader: ColumnReader::default(),
@@ -578,6 +794,7 @@ impl LanceDBVectorStore {
         )
         .await?;
         store.write_options = self.write_options.clone();
+        store.append_committer = self.append_committer.clone();
         store.column_reader = self.column_reader.clone();
         Ok(store)
     }
@@ -596,6 +813,7 @@ impl LanceDBVectorStore {
             .await?
         };
         store.write_options = self.write_options.clone();
+        store.append_committer = self.append_committer.clone();
         store.column_reader = self.column_reader.clone();
         Ok(store)
     }
@@ -703,6 +921,7 @@ impl LanceDBVectorStore {
                 ..Default::default()
             },
             mutation_adapter: None,
+            append_committer: None,
             last_write_receipt: Default::default(),
             unmarkable_keys: Default::default(),
             column_reader: self.column_reader.clone(),
@@ -940,6 +1159,7 @@ impl LanceDBVectorStore {
             write_options: self.write_options.clone(),
             selector: DatabaseSelector::default(),
             mutation_adapter: None,
+            append_committer: None,
             last_write_receipt: Default::default(),
             unmarkable_keys: Default::default(),
             column_reader: self.column_reader.clone(),
@@ -1671,6 +1891,12 @@ impl LanceDBVectorStore {
 
         let table = self.table.clone().unwrap();
         let batch = crate::geometry::normalize_batch(&items[0], &table.schema().await?)?;
+        if self
+            .try_committed_append(std::slice::from_ref(&batch))
+            .await?
+        {
+            return Ok(());
+        }
         let mut add = table.add(vec![batch]);
         if let Some(opts) = &self.write_options {
             add = add.write_options(opts.clone());
@@ -2675,6 +2901,19 @@ impl VectorStore for LanceDBVectorStore {
 
         let items = self.write_batch_reader(items).await?;
         let table = self.table.clone().unwrap();
+        let items = if self.append_committer.is_some() {
+            let schema = items.schema();
+            let batches = items.collect::<std::result::Result<Vec<_>, _>>()?;
+            if self.try_committed_append(&batches).await? {
+                return Ok(());
+            }
+            Box::new(arrow_array::RecordBatchIterator::new(
+                batches.into_iter().map(Ok),
+                schema,
+            )) as ValueBatchReader
+        } else {
+            items
+        };
         let mut add = table.add(items);
         if let Some(opts) = &self.write_options {
             add = add.write_options(opts.clone());

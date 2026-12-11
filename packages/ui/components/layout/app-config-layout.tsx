@@ -18,6 +18,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { configRouteFillsHeight } from "../../lib/config-route";
+import { getPlatformLogoUrl } from "../../lib/public-web-config";
 import {
 	type IApp,
 	IAppVisibility,
@@ -444,7 +445,7 @@ export function AppConfigLayout({
 										<div className="relative">
 											<Avatar className="w-9 h-9 border border-border/50 shadow-sm">
 												<AvatarImage
-													src={metadata?.icon ?? "/app-logo.webp"}
+													src={metadata?.icon ?? getPlatformLogoUrl("dark")}
 													alt={`${metadata?.name ?? appId} icon`}
 												/>
 												<AvatarFallback className="text-xs font-semibold">

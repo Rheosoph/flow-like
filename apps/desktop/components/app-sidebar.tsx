@@ -74,6 +74,7 @@ import {
 	useBotsNavTarget,
 } from "@flow-like/flow-like-ui/components/global-chat/bots-nav-avatar";
 import { BotsNavBadge } from "@flow-like/flow-like-ui/components/global-chat/bots-nav-badge";
+import { ImportHubProfileDialog } from "@flow-like/flow-like-ui/components/profile-templates";
 import { ProfileAvatar } from "@flow-like/flow-like-ui/components/profile/profile-avatar";
 import {
 	flushCachedProfileDraft,
@@ -100,6 +101,7 @@ import {
 	Check,
 	ChevronRight,
 	ChevronsUpDown,
+	Download,
 	Edit3Icon,
 	type LucideIcon,
 	Plus,
@@ -422,6 +424,7 @@ function InnerSidebar() {
 function Profiles() {
 	const { t } = useTranslation("common");
 	const [createProfile, setCreateProfile] = useState<boolean>(false);
+	const [importProfile, setImportProfile] = useState<boolean>(false);
 	const auth = useAuth();
 	const backend = useBackend();
 	const invalidate = useInvalidateInvoke();
@@ -692,6 +695,17 @@ function Profiles() {
 								{t("addProfile", "Add profile")}
 							</div>
 						</DropdownMenuItem>
+						<DropdownMenuItem
+							className="gap-2 p-2"
+							onClick={() => setImportProfile(true)}
+						>
+							<div className="flex size-6 items-center justify-center rounded-md border bg-background">
+								<Download className="size-4" />
+							</div>
+							<div className="font-medium text-muted-foreground">
+								{t("importHubProfile", "Import hub profile")}
+							</div>
+						</DropdownMenuItem>
 						<Link href="/settings/profiles">
 							<DropdownMenuItem className="gap-2 p-2">
 								<div className="flex size-6 items-center justify-center rounded-md border bg-background">
@@ -709,6 +723,28 @@ function Profiles() {
 				open={createProfile}
 				setOpen={setCreateProfile}
 				onCreate={handleCreateProfile}
+			/>
+			<ImportHubProfileDialog
+				open={importProfile}
+				onOpenChange={setImportProfile}
+				allowCustomHub={!process.env.NEXT_PUBLIC_API_URL}
+				defaultHub={
+					process.env.NEXT_PUBLIC_API_URL ??
+					currentProfile.data?.hub_profile.hub ??
+					"https://api.flow-like.com"
+				}
+				onImported={async (result) => {
+					await profiles.refetch();
+					await invalidate(backend.userState.getProfile, []);
+					await invalidate(backend.userState.getAllSettingsProfiles, []);
+					await currentProfile.refetch();
+					if (result.profile.id) {
+						await handleProfileChange(result.profile.id);
+					}
+					if (backend.botState?.listBots) {
+						await invalidate(backend.botState.listBots, []);
+					}
+				}}
 			/>
 			<AlertDialog
 				open={!!deleteTarget}

@@ -11,6 +11,10 @@ fn agent_backend_labels_are_stable_snake_case() {
         backend_label(FlowPilotAgentBackendKind::GithubCopilot),
         "github_copilot"
     );
+    assert_eq!(
+        backend_label(FlowPilotAgentBackendKind::Antigravity),
+        "antigravity"
+    );
 }
 
 #[test]

@@ -3,6 +3,7 @@ import {
 	type LessonAppCopy,
 	isAzureBlobStorageUrl,
 } from "@flow-like/flow-like-ui";
+import { uploadArtwork } from "@flow-like/flow-like-ui/lib/artwork-upload";
 import type {
 	AttemptResult,
 	CertificateView,
@@ -128,31 +129,29 @@ export const learnApi = {
 		file: File,
 		language = "en",
 	): Promise<void> {
-		const signedUrl = await learnApi.getCourseMediaUploadUrl(
-			profile,
-			auth,
-			courseId,
-			item,
-			file,
+		const params = qs({
 			language,
-		);
-		const headers: HeadersInit = {
-			"Content-Type": file.type || "application/octet-stream",
-		};
-		if (isAzureBlobStorageUrl(signedUrl)) {
-			headers["x-ms-blob-type"] = "BlockBlob";
-		}
-
-		const response = await fetch(signedUrl, {
-			method: "PUT",
-			body: file,
-			headers,
+			item,
+			extension: file.name.split(".").pop() ?? "png",
+			completion: true,
 		});
-		if (!response.ok) {
-			throw new Error(`Failed to upload course media: ${response.statusText}`);
-		}
+		const prepared = await fetcher<unknown>(
+			profile,
+			`/courses/${courseId}/meta/media${params}`,
+			{ method: "PUT" },
+			auth,
+		);
+		await uploadArtwork(prepared, file, (uploadId) =>
+			fetcher(
+				profile,
+				`/courses/${courseId}/meta/media/${uploadId}/complete${qs({ language })}`,
+				{ method: "POST" },
+				auth,
+			),
+		);
 	},
 
+	/** Legacy URL-only upload. Use uploadCourseMedia to publish validated artwork. */
 	async getCourseMediaUploadUrl(
 		profile: IProfile,
 		auth: AuthContextProps,

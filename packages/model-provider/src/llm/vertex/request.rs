@@ -77,7 +77,8 @@ pub async fn build(
     let params = Params::from(additional_params);
     let output_schema = output_schema
         .map(|schema| serde_json::to_value(&schema))
-        .transpose()?;
+        .transpose()?
+        .map(super::super::gemini::sanitize_json_schema);
     let tool_config = (!tools.is_empty()).then(|| tool_config(tool_choice.as_ref()));
     let mut tool_values: Vec<Value> = function_declarations(tools).into_iter().collect();
     tool_values.extend(params.tools);
@@ -364,11 +365,16 @@ fn function_declarations(tools: Vec<ToolDefinition>) -> Option<Value> {
     let declarations: Vec<Value> = tools
         .into_iter()
         .map(|tool| {
-            json!({
-                "name": tool.name,
-                "description": tool.description,
-                "parametersJsonSchema": tool.parameters,
-            })
+            let mut decl = Map::new();
+            decl.insert("name".to_string(), Value::String(tool.name));
+            decl.insert("description".to_string(), Value::String(tool.description));
+            if !tool.parameters.is_null() {
+                decl.insert(
+                    "parametersJsonSchema".to_string(),
+                    super::super::gemini::sanitize_json_schema(tool.parameters),
+                );
+            }
+            Value::Object(decl)
         })
         .collect();
     Some(json!({ "functionDeclarations": declarations }))
@@ -731,5 +737,71 @@ mod tests {
         .unwrap_err()
         .to_string();
         assert!(refused.contains("'f'"), "{refused}");
+    }
+
+    #[tokio::test]
+    async fn tool_and_output_schemas_are_sanitized_for_vertex() {
+        let mut req = request(vec![Message::user("Go")]);
+        req.tools = vec![
+            ToolDefinition {
+                name: "complex".into(),
+                description: "Complex tool".into(),
+                parameters: json!({
+                    "$schema": "https://json-schema.org/draft/2020-12/schema",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                        "mode": { "const": "fast", "description": "Mode" },
+                        "anything": true
+                    }
+                }),
+            },
+            ToolDefinition {
+                name: "no_params".into(),
+                description: "No params".into(),
+                parameters: Value::Null,
+            },
+        ];
+        req.output_schema = Some(
+            serde_json::from_value(json!({
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "properties": {
+                    "kind": { "const": "summary" }
+                }
+            }))
+            .unwrap(),
+        );
+
+        let body = body(req).await;
+        let declarations = body["tools"][0]["functionDeclarations"]
+            .as_array()
+            .expect("functionDeclarations");
+        assert_eq!(declarations.len(), 2);
+
+        let complex_schema = &declarations[0]["parametersJsonSchema"];
+        assert!(complex_schema.get("$schema").is_none());
+        assert_eq!(complex_schema["additionalProperties"], false);
+        assert_eq!(
+            complex_schema["properties"]["mode"],
+            json!({
+                "enum": ["fast"],
+                "type": "string",
+                "description": "Mode"
+            })
+        );
+        assert_eq!(complex_schema["properties"]["anything"], json!({}));
+
+        assert!(declarations[1].get("parametersJsonSchema").is_none());
+
+        let response_schema = &body["generationConfig"]["responseJsonSchema"];
+        assert!(response_schema.get("$schema").is_none());
+        assert_eq!(
+            response_schema["properties"]["kind"],
+            json!({
+                "enum": ["summary"],
+                "type": "string"
+            })
+        );
     }
 }

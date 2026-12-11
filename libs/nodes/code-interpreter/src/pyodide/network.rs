@@ -60,7 +60,7 @@ impl GuestNetwork {
     }
 }
 
-fn host_without_port(host: &str) -> &str {
+pub(crate) fn host_without_port(host: &str) -> &str {
     let host = host.trim();
     if host.starts_with('[') {
         return host

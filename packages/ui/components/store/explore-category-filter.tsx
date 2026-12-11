@@ -142,7 +142,7 @@ export function ExploreCategoryFilter({
 				</DropdownMenuTrigger>
 				<DropdownMenuContent
 					align="end"
-					className="max-h-[min(24rem,var(--radix-dropdown-menu-content-available-height))] w-60 rounded-xl"
+					className="max-h-[min(24rem,var(--radix-dropdown-menu-content-available-height))] w-72 max-w-[calc(100vw-2rem)] rounded-xl"
 				>
 					<DropdownMenuLabel>{browseLabel}</DropdownMenuLabel>
 					<DropdownMenuSeparator />

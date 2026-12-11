@@ -216,16 +216,20 @@ function parse(
 		);
 	if (typeof value !== "number" && typeof value !== "string")
 		throw new Error("Timestamp must contain dates or numeric Unix epochs.");
+	const unit = nativeTimestampUnit(typeName);
+	// Native micro- and nanosecond timestamps (DataFusion's date_bin/date_trunc) arrive as
+	// JSON numbers above 2^53. A whole-millisecond value still prints as its exact digits,
+	// and anything finer fails the whole-millisecond check below, as it does on the server.
 	if (
 		typeof value === "number" &&
-		(!Number.isFinite(value) || Math.abs(value) > Number.MAX_SAFE_INTEGER)
+		(!Number.isFinite(value) ||
+			(!unit && Math.abs(value) > Number.MAX_SAFE_INTEGER))
 	)
 		throw new Error(
 			"Timestamp has lost numeric precision. Use an integer or text column.",
 		);
 	const text = String(value).trim();
 	const numeric = numericTextPattern.test(text);
-	const unit = nativeTimestampUnit(typeName);
 	if (/^timestamp\b/i.test(typeName) && !unit)
 		throw new Error("Unknown native timestamp unit.");
 	if (unit && numeric) {
@@ -291,6 +295,13 @@ export function parseForecastTimestamp(
 	}
 }
 
+export interface ForecastTimestampSample {
+	/** Preview row, counted from 1. */
+	row: number;
+	raw: string;
+	timestamp: number;
+}
+
 export function inspectForecastTimestamps(
 	values: readonly unknown[],
 	typeName: string,
@@ -298,10 +309,10 @@ export function inspectForecastTimestamps(
 ): {
 	format?: ForecastTimestampFormat;
 	label: string;
-	samples: { raw: string; timestamp: number }[];
+	samples: ForecastTimestampSample[];
 	error?: string;
 } {
-	const samples: { raw: string; timestamp: number }[] = [];
+	const samples: ForecastTimestampSample[] = [];
 	let resolved: ForecastTimestampFormat | undefined;
 	let representation: string | undefined;
 	for (const [index, value] of values.entries()) {
@@ -318,7 +329,11 @@ export function inspectForecastTimestamps(
 			resolved = parsed.format;
 			representation = parsed.representation;
 			if (samples.length < 3)
-				samples.push({ raw: String(value), timestamp: parsed.timestamp });
+				samples.push({
+					row: index + 1,
+					raw: String(value),
+					timestamp: parsed.timestamp,
+				});
 		} catch (error) {
 			return {
 				label: "Check timestamp format",

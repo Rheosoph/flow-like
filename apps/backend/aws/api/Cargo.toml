@@ -17,6 +17,7 @@ flow-like-storage.workspace = true
 flow-like-catalog = { workspace = true, features = ["server-local-metadata"] }
 mimalloc.workspace = true
 lambda_http.workspace = true
+aws_lambda_events = { version = "0.16.1", default-features = false, features = ["sqs"] }
 axum.workspace = true
 tower.workspace = true
 serde = { workspace = true, features = ["derive", "rc"] }

@@ -6,7 +6,7 @@ use std::{
 
 use crate::{
     bit::{Bit, BitModelPreference, BitTypes},
-    hub::{BitSearchQuery, Hub, bit_exists_on_hub, hub_origin},
+    hub::{BitSearchQuery, Hub, bit_exists_on_hub, hub_api_url, hub_origin},
     models::device::DeviceModelProbe,
     state::CompletionModelCapabilities,
     utils::http::HTTPClient,
@@ -29,6 +29,24 @@ fn split_profile_bit_reference(reference: &str) -> Option<(&str, &str)> {
     }
 
     Some((hub, bit_id))
+}
+
+/// The Bit id a reference names, whether written `id` or `hub:id`.
+pub fn bit_reference_id(reference: &str) -> &str {
+    split_profile_bit_reference(reference).map_or(reference, |(_, id)| id)
+}
+
+/// One key per hub however its address is spelled: `api.example.com`,
+/// `https://api.example.com/` and `https://api.example.com/api/v1` are one hub.
+fn hub_identity(hub: &str) -> String {
+    hub_api_url(hub, true, &[])
+        .ok()
+        .map(|url| url.origin())
+        .filter(url::Origin::is_tuple)
+        .map_or_else(
+            || hub.trim().to_ascii_lowercase(),
+            |origin| origin.ascii_serialization(),
+        )
 }
 
 /// What the host can run while a model is selected, and how candidates are probed.
@@ -76,6 +94,8 @@ pub enum NoRunnableModel {
     InProfile,
     /// The model the caller named needs a local completion runtime the host lacks.
     Named { model_id: String },
+    /// The model the caller named is neither a custom model nor on a hub the profile reads.
+    Unknown { model_id: String },
 }
 
 impl std::fmt::Display for NoRunnableModel {
@@ -85,6 +105,10 @@ impl std::fmt::Display for NoRunnableModel {
             Self::Named { model_id } => write!(
                 formatter,
                 "Model {model_id} requires a local completion runtime that this host cannot execute"
+            ),
+            Self::Unknown { model_id } => write!(
+                formatter,
+                "Model {model_id} is not a custom model or on any hub of this profile"
             ),
         }
     }
@@ -209,6 +233,55 @@ impl Hash for ProfileCustomBit {
     }
 }
 
+fn default_template_bot_appearance() -> Value {
+    serde_json::json!({ "kind": "pip" })
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+pub struct TemplateBot {
+    #[serde(default = "flow_like_types::create_id")]
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub instructions: Option<String>,
+    #[serde(default = "default_template_bot_appearance")]
+    pub appearance: Value,
+    #[serde(default)]
+    pub preset_id: Option<String>,
+    #[serde(default)]
+    pub model: Option<Value>,
+    #[serde(default)]
+    pub embedding_model: Option<String>,
+    #[serde(default)]
+    pub stt_model: Option<String>,
+    #[serde(default)]
+    pub tts_model: Option<String>,
+    #[serde(default)]
+    pub image_model: Option<String>,
+    #[serde(default)]
+    pub vision_model: Option<String>,
+    #[serde(default)]
+    pub subtask_model: Option<String>,
+    #[serde(default)]
+    pub classification: Option<Value>,
+    #[serde(default)]
+    pub capabilities: Vec<String>,
+    #[serde(default)]
+    pub location: Option<String>,
+    #[serde(default)]
+    pub app_ids: Vec<String>,
+    #[serde(default)]
+    pub others_can_invite: bool,
+}
+
+impl Hash for TemplateBot {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        serde_json::to_string(self).unwrap_or_default().hash(state);
+    }
+}
+
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, Hash, PartialEq, Eq)]
 pub struct Profile {
     #[serde(default = "flow_like_types::create_id")]
@@ -255,6 +328,8 @@ pub struct Profile {
     #[serde(default)]
     #[schemars(with = "Vec<Bit>")]
     pub custom_bits: Vec<ProfileCustomBit>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub template_bots: Vec<TemplateBot>,
     #[serde(default)]
     pub settings: Settings,
     pub updated: String,
@@ -273,6 +348,7 @@ impl Default for Profile {
             hubs: vec![],
             bits: vec![],
             custom_bits: vec![],
+            template_bots: vec![],
             icon: Some("".to_string()),
             interests: vec![],
             tags: vec![],
@@ -479,7 +555,9 @@ impl Profile {
             unavailable_model: None,
         };
         if let Some(model_id) = model_id {
-            let bit = self.find_bit(model_id, http_client.clone()).await?;
+            let bit = self
+                .find_selected_model(model_id, http_client.clone())
+                .await?;
             if Self::falls_back_when_unavailable(&bit) {
                 if selection.admits(&bit) && selection.is_available(&bit).await {
                     return Ok(bit);
@@ -511,7 +589,7 @@ impl Profile {
         devices: Option<&DeviceModelProbe>,
         http_client: Arc<HTTPClient>,
     ) -> Result<Bit> {
-        let bit = self.find_bit(model_id, http_client).await?;
+        let bit = self.find_selected_model(model_id, http_client).await?;
         if !matches!(bit.bit_type, BitTypes::Llm | BitTypes::Vlm) {
             return Err(anyhow!(
                 "Selected model `{model_id}` is not a completion model. Choose a language model."
@@ -577,10 +655,10 @@ impl Profile {
             devices: devices.map(DeviceModelProbe::for_selection),
             unavailable_model: None,
         };
-        let reference = self.bits.iter().find(|reference| {
-            split_profile_bit_reference(reference).map_or(reference.as_str(), |(_, id)| id)
-                == model_id
-        });
+        let reference = self
+            .bits
+            .iter()
+            .find(|reference| bit_reference_id(reference) == model_id);
         if let Some(reference) = reference
             && let Ok(bit) = self.get_profile_bit(reference, http_client.clone()).await
             && matches!(bit.bit_type, BitTypes::Llm | BitTypes::Vlm)
@@ -868,9 +946,35 @@ impl Profile {
         ))
     }
 
+    /// [`Self::find_bit`] for a model the caller selected; one found nowhere asks for another pick.
+    async fn find_selected_model(
+        &self,
+        model_id: &str,
+        http_client: Arc<HTTPClient>,
+    ) -> Result<Bit> {
+        self.find_bit(model_id, http_client).await.map_err(|error| {
+            error.context(NoRunnableModel::Unknown {
+                model_id: model_id.to_string(),
+            })
+        })
+    }
+
+    /// The Bit `bit_id` names: a custom Bit, a Bit of the hub a `hub:id` reference
+    /// names, or for a bare id the first of the profile's hubs that has it.
     pub async fn find_bit(&self, bit_id: &str, http_client: Arc<HTTPClient>) -> Result<Bit> {
         if let Some(custom) = self.custom_bit(bit_id) {
             return Ok(custom);
+        }
+
+        if let Some((hub, id)) = split_profile_bit_reference(bit_id) {
+            if let Some(custom) = self.custom_bit(id) {
+                return Ok(custom);
+            }
+            let source = Hub::new(hub, http_client).await?;
+            return source
+                .get_bit(id)
+                .await
+                .map_err(|error| anyhow!("Bit {id} not found on hub {hub}: {error}"));
         }
 
         let hubs = self.get_available_hubs(http_client).await?;
@@ -913,14 +1017,6 @@ impl Profile {
     async fn get_profile_bit(&self, bit_ref: &str, http_client: Arc<HTTPClient>) -> Result<Bit> {
         if bit_ref.trim().is_empty() {
             return Err(anyhow!("Invalid bit format: {}", bit_ref));
-        }
-
-        if let Some((hub, bit_id)) = split_profile_bit_reference(bit_ref) {
-            if let Some(custom) = self.custom_bit(bit_id) {
-                return Ok(custom);
-            }
-            let hub = Hub::new(hub, http_client).await?;
-            return hub.get_bit(bit_id).await;
         }
 
         self.find_bit(bit_ref, http_client).await
@@ -994,28 +1090,31 @@ impl Profile {
             .await
     }
 
+    /// The hubs this profile reads Bits from, each once however its address is
+    /// spelled, the hub this process serves first.
     pub async fn get_available_hubs(&self, http_client: Arc<HTTPClient>) -> Result<Vec<Hub>> {
-        let mut hubs = HashSet::new();
-        if !self.hub.trim().is_empty() {
-            hubs.insert(self.hub.clone());
-        }
-
-        for hub in &self.hubs {
-            if !hub.trim().is_empty() {
-                hubs.insert(hub.clone());
-            }
-        }
-
-        self.bits.iter().for_each(|id| {
-            if let Some((hub, _bit_id)) = split_profile_bit_reference(id) {
-                hubs.insert(hub.to_string());
-            }
-        });
-
-        let hub_futures: Vec<_> = hubs
+        let referenced = self
+            .bits
             .iter()
-            .map(|hub| {
-                let hub = hub.clone();
+            .filter_map(|reference| split_profile_bit_reference(reference).map(|(hub, _)| hub));
+        let mut seen = HashSet::new();
+        let hubs: Vec<String> = std::iter::once(self.hub.as_str())
+            .chain(self.hubs.iter().map(String::as_str))
+            .chain(referenced)
+            .map(str::trim)
+            .filter(|hub| !hub.is_empty() && seen.insert(hub_identity(hub)))
+            .map(str::to_string)
+            .collect();
+        let mut ranked = Vec::with_capacity(hubs.len());
+        for hub in hubs {
+            let remote = http_client.local_catalog(&hub).await.is_none();
+            ranked.push((remote, hub));
+        }
+        ranked.sort_by_key(|(remote, _)| *remote);
+
+        let hub_futures: Vec<_> = ranked
+            .into_iter()
+            .map(|(_, hub)| {
                 let http_client = http_client.clone();
                 task::spawn(async move { Hub::new(&hub, http_client).await })
             })
@@ -2065,5 +2164,227 @@ mod tests {
             assert_eq!(selected.id, "fallback");
             assert_eq!(connector.calls(), 2);
         }
+    }
+}
+
+#[cfg(test)]
+mod local_hub_tests {
+    use super::{NoRunnableModel, Profile};
+    use crate::{
+        bit::{Bit, BitModelClassification, BitModelPreference, BitTypes, LLMParameters},
+        hub::{BitSearchQuery, Hub, LocalBitCatalog},
+        state::CompletionModelCapabilities,
+        utils::http::{HTTPClient, LocalHub},
+    };
+    use flow_like_model_provider::provider::ModelProvider;
+    use flow_like_types::{Result, async_trait, tokio};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    const OWN: &str = "https://api.example.com";
+    const CALLBACK: &str = "http://flow-like-api:8080";
+
+    struct Catalog {
+        bits: Vec<Bit>,
+        reads: AtomicUsize,
+        describes_itself: bool,
+    }
+
+    #[async_trait]
+    impl LocalBitCatalog for Catalog {
+        async fn hub(&self) -> Result<Hub> {
+            if !self.describes_itself {
+                return Err(flow_like_types::anyhow!("hub info unavailable"));
+            }
+            let mut hub: Hub =
+                serde_json::from_str(include_str!("../../../../flow-like.config.json"))?;
+            hub.domain = OWN.to_string();
+            hub.hubs = vec![];
+            Ok(hub)
+        }
+
+        async fn get_bit(&self, bit_id: &str) -> Result<Option<Bit>> {
+            self.reads.fetch_add(1, Ordering::SeqCst);
+            Ok(self.bits.iter().find(|bit| bit.id == bit_id).cloned())
+        }
+
+        async fn search_bits(&self, _query: &BitSearchQuery) -> Result<Vec<Bit>> {
+            Ok(self.bits.clone())
+        }
+    }
+
+    fn catalog_at(
+        address: &str,
+        ids: &[&str],
+        describes_itself: bool,
+    ) -> (Arc<Catalog>, Arc<HTTPClient>) {
+        let catalog = Arc::new(Catalog {
+            bits: ids
+                .iter()
+                .map(|id| Bit {
+                    id: id.to_string(),
+                    hub: OWN.to_string(),
+                    bit_type: BitTypes::Llm,
+                    parameters: serde_json::to_value(LLMParameters {
+                        context_length: 128_000,
+                        model_classification: BitModelClassification::default(),
+                        data_classification: None,
+                        provider: ModelProvider {
+                            api_surface: None,
+                            provider_name: "hosted:azure".to_string(),
+                            model_id: Some(id.to_string()),
+                            version: None,
+                            params: None,
+                        },
+                    })
+                    .unwrap(),
+                    ..Bit::default()
+                })
+                .collect(),
+            reads: AtomicUsize::new(0),
+            describes_itself,
+        });
+        let local = LocalHub::new(address, catalog.clone()).unwrap();
+        (
+            catalog,
+            Arc::new(HTTPClient::new_without_refetch().serving(local)),
+        )
+    }
+
+    fn served(ids: &[&str]) -> (Arc<Catalog>, Arc<HTTPClient>) {
+        catalog_at("api.example.com", ids, true)
+    }
+
+    #[tokio::test]
+    async fn a_run_reaches_its_hubs_bits_at_the_callback_and_under_the_hubs_domain() {
+        let (catalog, http_client) = catalog_at(CALLBACK, &["router", "sol"], true);
+        let profile = Profile {
+            hub: CALLBACK.to_string(),
+            bits: vec!["router".to_string(), "api.example.com:sol".to_string()],
+            ..Profile::default()
+        };
+
+        let bit = profile
+            .resolve_completion_model(
+                None,
+                &BitModelPreference::default(),
+                false,
+                CompletionModelCapabilities::default(),
+                None,
+                http_client.clone(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(bit.id, "router");
+        for (reference, id) in [("router", "router"), ("api.example.com:sol", "sol")] {
+            let bit = profile
+                .find_bit(reference, http_client.clone())
+                .await
+                .unwrap();
+            assert_eq!(bit.id, id, "{reference}");
+        }
+        assert!(catalog.reads.load(Ordering::SeqCst) >= 4);
+    }
+
+    #[tokio::test]
+    async fn a_catalog_that_cannot_describe_its_hub_is_not_used() {
+        let (catalog, http_client) = catalog_at("127.0.0.1:9", &["router"], false);
+
+        assert!(http_client.local_catalog("127.0.0.1:9").await.is_none());
+        assert!(Hub::new("127.0.0.1:9", http_client).await.is_err());
+        assert_eq!(catalog.reads.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn the_served_hubs_bits_resolve_from_its_catalog_however_they_are_referenced() {
+        let (catalog, http_client) = served(&["router", "sol", "terra", "decision"]);
+        let profile = Profile {
+            hub: "api.example.com".to_string(),
+            bits: vec![
+                "router".to_string(),
+                "api.example.com:sol".to_string(),
+                "https://api.example.com/:terra".to_string(),
+                "HTTPS://API.EXAMPLE.COM/api/v1:decision".to_string(),
+            ],
+            ..Profile::default()
+        };
+
+        for (reference, id) in [
+            ("router", "router"),
+            ("api.example.com:sol", "sol"),
+            ("https://api.example.com/:terra", "terra"),
+            ("HTTPS://API.EXAMPLE.COM/api/v1:decision", "decision"),
+        ] {
+            let bit = profile
+                .find_bit(reference, http_client.clone())
+                .await
+                .unwrap();
+            assert_eq!(bit.id, id, "{reference}");
+        }
+        assert_eq!(catalog.reads.load(Ordering::SeqCst), 4);
+    }
+
+    #[tokio::test]
+    async fn every_spelling_of_one_hub_is_asked_once() {
+        let (_, http_client) = served(&[]);
+        let profile = Profile {
+            hub: "https://api.example.com".to_string(),
+            hubs: vec![
+                "api.example.com".to_string(),
+                " https://api.example.com/api/v1/ ".to_string(),
+            ],
+            bits: vec!["api.example.com:router".to_string()],
+            ..Profile::default()
+        };
+
+        let hubs = profile.get_available_hubs(http_client).await.unwrap();
+        assert_eq!(hubs.len(), 1);
+        assert_eq!(hubs[0].domain, OWN);
+    }
+
+    #[tokio::test]
+    async fn a_bit_of_another_hub_is_never_read_from_the_served_catalog() {
+        let (catalog, http_client) = served(&["router"]);
+        let profile = Profile {
+            hub: "api.example.com".to_string(),
+            ..Profile::default()
+        };
+
+        assert!(
+            profile
+                .find_bit("127.0.0.1:9:router", http_client)
+                .await
+                .is_err()
+        );
+        assert_eq!(catalog.reads.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn a_selected_model_found_nowhere_asks_for_another_pick() {
+        let (_, http_client) = served(&[]);
+        let profile = Profile {
+            hub: "api.example.com".to_string(),
+            ..Profile::default()
+        };
+
+        let error = profile
+            .resolve_completion_model(
+                Some("deleted-model"),
+                &BitModelPreference::default(),
+                false,
+                CompletionModelCapabilities::default(),
+                None,
+                http_client,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<NoRunnableModel>(),
+            Some(&NoRunnableModel::Unknown {
+                model_id: "deleted-model".to_string()
+            })
+        );
     }
 }

@@ -35,6 +35,16 @@ function savedTemplate(): IProfile {
 			custom_default: "keep",
 		},
 		theme: { accent: "violet" },
+		template_bots: [
+			{
+				id: "bot-1",
+				name: "Helper",
+				appearance: { kind: "pip" },
+				capabilities: ["memory", "profile_apps"],
+				location: "server",
+				app_ids: ["saved-app"],
+			},
+		],
 		hubs: ["secondary.example"],
 		tags: ["Knowledge"],
 		interests: ["Research"],
@@ -164,5 +174,41 @@ describe("profile template model", () => {
 			"research-starter",
 			"operations",
 		]);
+	});
+
+	test("duplicating preserves and deep-clones template theme and starter bots", () => {
+		const source: IProfile = {
+			...savedTemplate(),
+			theme: {
+				id: "Ocean Breeze",
+				light: { primary: "#0284c7" },
+				dark: { primary: "#38bdf8" },
+			},
+			template_bots: [
+				{
+					id: "bot-1",
+					name: "Docs Guide",
+					description: "Answers docs questions",
+					instructions: "Be concise",
+					appearance: { kind: "pip" },
+					capabilities: ["memory", "profile_apps"],
+					location: "server",
+					app_ids: ["saved-app"],
+					others_can_invite: true,
+				},
+			],
+		};
+		const copy = createProfileTemplate("fallback.example", source);
+		expect(copy.theme).toEqual(source.theme);
+		expect(copy.template_bots).toEqual(source.template_bots);
+		copy.template_bots?.[0]?.capabilities.push("internet");
+		(copy.theme as { light: Record<string, string> }).light.primary = "#000000";
+		expect(source.template_bots?.[0]?.capabilities).toEqual([
+			"memory",
+			"profile_apps",
+		]);
+		expect(
+			(source.theme as { light: Record<string, string> }).light.primary,
+		).toBe("#0284c7");
 	});
 });

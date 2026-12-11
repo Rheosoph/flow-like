@@ -6,6 +6,9 @@ import { join, resolve } from "node:path";
 import { runInNewContext } from "node:vm";
 import { getApiOrigin, getApiUrl } from "./api-url";
 import {
+	getPlatformBranding,
+	getPlatformLogoUrl,
+	getPlatformName,
 	getPublicApiUrl,
 	getPublicWebConfig,
 	resolvePublicWebConfig,
@@ -206,5 +209,60 @@ describe("public web runtime configuration", () => {
 			"https://build.example.test/callback",
 		);
 		expect(getPublicWebConfig().logoutUrl).toBe("https://build.example.test/");
+	});
+
+	test("resolves validated branding overrides and falls back safely to defaults", () => {
+		setEnvironment("NEXT_PUBLIC_FLOW_LIKE_RUNTIME_CONFIG", "1");
+		browser({
+			version: 1,
+			apiUrl: "https://api.acme.test",
+			branding: {
+				name: "Acme Workflows",
+				title: "Acme Portal",
+				description: "Enterprise workflows",
+				siteUrl: "https://portal.acme.test/",
+				logoUrl: "/brand/logo.webp",
+				logoLightUrl: "https://cdn.acme.test/logo-light.webp",
+				faviconUrl: "/favicon.svg",
+				ogImageUrl: "https://cdn.acme.test/og.png",
+				themeColor: "#112233",
+			},
+		});
+		expect(getPlatformBranding()).toEqual({
+			name: "Acme Workflows",
+			title: "Acme Portal",
+			description: "Enterprise workflows",
+			siteUrl: "https://portal.acme.test",
+			logoUrl: "/brand/logo.webp",
+			logoLightUrl: "https://cdn.acme.test/logo-light.webp",
+			faviconUrl: "/favicon.svg",
+			ogImageUrl: "https://cdn.acme.test/og.png",
+			themeColor: "#112233",
+		});
+		expect(getPlatformName()).toBe("Acme Workflows");
+		expect(getPlatformLogoUrl("dark")).toBe("/brand/logo.webp");
+		expect(getPlatformLogoUrl("light")).toBe(
+			"https://cdn.acme.test/logo-light.webp",
+		);
+
+		const emojiName = "🚀".repeat(120);
+		browser({
+			version: 1,
+			apiUrl: "https://api.acme.test",
+			branding: { name: emojiName },
+		});
+		expect(getPlatformName()).toBe(emojiName);
+
+		browser({
+			version: 1,
+			apiUrl: "https://api.acme.test",
+			branding: {
+				logoUrl: "javascript:alert(1)",
+			},
+		});
+		expect(() => getPublicWebConfig()).toThrow();
+		expect(getPlatformName()).toBe("Flow-Like");
+		expect(getPlatformLogoUrl("dark")).toBe("/app-logo.webp");
+		expect(getPlatformLogoUrl("light")).toBe("/app-logo-light.webp");
 	});
 });

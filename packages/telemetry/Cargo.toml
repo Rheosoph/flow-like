@@ -6,6 +6,8 @@ description = "Process telemetry shared by the container backends: OTLP trace ex
 
 [features]
 default = []
+# Request metrics middleware for axum routers (`http::track`).
+http = ["dep:axum"]
 # OTLP export to telemetry.googleapis.com, authorized with the workload's
 # metadata-server token. `tls-roots` compiles TLS with the image's
 # ca-certificates bundle into the tonic channel; the endpoint is https-only, and
@@ -22,6 +24,8 @@ gcp = [
 ]
 
 [dependencies]
+axum = { workspace = true, optional = true }
+metrics.workspace = true
 metrics-exporter-prometheus.workspace = true
 opentelemetry.workspace = true
 opentelemetry_sdk.workspace = true
@@ -39,3 +43,7 @@ tonic = { version = "0.14.5", default-features = false, features = [
     "tls-native-roots",
     "tls-ring",
 ], optional = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt"] }
+tower = { workspace = true, features = ["util"] }

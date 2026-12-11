@@ -228,6 +228,16 @@ export async function del<T>(
 	return (await response.json()) as T;
 }
 
+const KEEPALIVE_BODY_LIMIT = 32_768;
+
+// Browsers reject keepalive requests whose in-flight bodies exceed 64 KiB, and cannot size streamed or form bodies up front.
+function fitsKeepalive(body: RequestInit["body"]): boolean {
+	if (body == null) return true;
+	if (typeof body !== "string" || body.length >= KEEPALIVE_BODY_LIMIT)
+		return false;
+	return new TextEncoder().encode(body).byteLength < KEEPALIVE_BODY_LIMIT;
+}
+
 export async function fetcher<T>(
 	profile: IProfile,
 	path: string,
@@ -262,7 +272,7 @@ export async function fetcher<T>(
 			{
 				...options,
 				headers,
-				keepalive: true,
+				keepalive: options?.keepalive ?? fitsKeepalive(options?.body),
 			},
 			auth,
 		);

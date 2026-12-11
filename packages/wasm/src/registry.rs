@@ -113,13 +113,13 @@ impl RegistryEntry {
     }
 }
 
-/// Cached package data for offline use
+/// What an install leaves on disk. The node binary stays in its file: an
+/// answer carrying it reached the webview as a JSON array several times its
+/// size.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CachedPackage {
     /// Registry entry metadata
     pub entry: RegistryEntry,
-    /// WASM binary data
-    pub wasm_data: Vec<u8>,
     /// When this was cached
     pub cached_at: chrono::DateTime<chrono::Utc>,
     /// Cache expiry time

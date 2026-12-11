@@ -61,26 +61,54 @@ flow-like.gcp.config.json
 **/values-secret*.yaml
 **/values-secrets.yml
 **/values-secret*.yml
-.claude/settings.local.json
-**/.claude/settings.local.json
-.claude/CLAUDE.local.md
-**/.claude/CLAUDE.local.md
+# Agent state; worktrees are full repository copies with their own local files.
+**/.claude/
+# Local deployment inputs: Helm overrides, OpenTofu state, plans and variables,
+# and kubeconfigs carry live credentials.
+**/values-local.yaml
+**/values-local.yml
+**/.terraform/
+**/*.tfplan
+**/*.tfvars
+**/*.tfvars.json
+**/*.kubeconfig
+**/kubeconfig
+**/.flow-like-workspace.json
+# Signing material and per-tool secret stores.
+**/.envrc
+**/.dev.vars
+**/.dev.vars.*
+**/*.p8
+**/*.jks
+**/*.keystore
+**/keystore.properties
+**/*.mobileprovision
+**/*.provisionprofile
+**/.pypirc
+**/.docker/config.json
+**/.terraformrc
+**/terraform.rc
+**/.vercel/
 
 # Large files and caches
-*.log
-tmp/
-apps/desktop/dist/
+**/*.log
+**/tmp/
+**/dist/
 apps/desktop/out/
 apps/desktop/.tauri/
 apps/desktop/src-tauri/gen/
 apps/desktop/src-tauri/binaries/linux/x64/libggml-vulkan.so*
 apps/desktop/src-tauri/binaries/win/x64/ggml-vulkan.dll
-apps/web-app/dist/
-apps/website/dist/
-apps/docs/dist/
-apps/embedded/dist/
+apps/desktop/src-tauri/binaries/mac/arm/flow-like-mlx-service-*
+apps/desktop/src-tauri/binaries/mac/arm/mlx-resources/
+apps/desktop/src-tauri/binaries/apple-native/
+apps/desktop/src-tauri/binaries/odbc/
+apps/desktop/src-tauri/runtimes/stablediffusion/
 thirdparty/
 tests/data/
+packages/catalog/onnx/tests/models/
+libs/nodes/code-interpreter/python-interpreter/vendor/
+packages/api/prisma-postgres-mirror/
 # Rust embeds the MCP browser inspector when building the API and web catalog.
 assets/*
 !assets/mcp-inspector.html
@@ -92,13 +120,31 @@ assets/*
 **/_build/
 **/build/
 .codacy/
+**/.venv/
+**/.pytest_cache/
+**/.ruff_cache/
+**/.zig-cache/
+**/.wrangler/
+**/*.pyo
+**/*.cwasm
+apps/*/.astro/
+# Generated frontend assets; image builds regenerate them.
+**/public/editors/
+**/public/maplibre/
+**/public/excalidraw/
+apps/*/public/board-canvas/
+apps/*/public/device-crypto/
+apps/web/public/monaco/
+tests/board-parity-browser/public/
+tests/board-render-browser/egui/tools/
+tests/board-render-browser/egui/pkg/
 
 # IDE and OS
 .vscode/
 .idea/
-*.swp
-*.swo
-.DS_Store
+**/*.swp
+**/*.swo
+**/.DS_Store
 
 # Managed live-deployment exclusions
 api.config.json
@@ -120,5 +166,27 @@ apps/backend/**/secrets/**
 .agents/
 .local-notes/
 
+# Workstation notes, audits, captures and reports: security findings, browser
+# profiles with cookies and customer documents.
+todo/
+output/
+reports/
+artifacts/
+logs/
+coverage/
+.tools/
+.tmp-*
+.VSCodeCounter/
+notes.md
+design-qa.md
+capture-result.json
+host-drag.png
+apps/book/INTERVIEWS.md
+:memory:.ses
+**/nohup.out
+
 # Kubernetes generated Secrets must never enter application image contexts.
 apps/backend/kubernetes/.generated/**
+
+# Synthetic Teams signing key used only by #[cfg(test)].
+!packages/api/src/teams/testdata/connector-test-key.pem

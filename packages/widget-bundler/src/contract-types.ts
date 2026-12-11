@@ -72,6 +72,7 @@ export const WIDGET_CAPABILITY_KEYS = [
 	"links",
 	"uploads",
 	"storage",
+	"threads",
 ] as const satisfies readonly (keyof WidgetCapabilities)[];
 
 export type ContractInputType =
@@ -177,6 +178,15 @@ export function validateContract(contract: WidgetContract): string[] {
 	) {
 		errors.push(
 			`Unsupported contractVersion ${contract.contractVersion} for widget '${contract.id}' (supported: ${BASE_CONTRACT_VERSION}, or ${CONTRACT_VERSION} with csp)`,
+		);
+	}
+
+	if (
+		contract.capabilities?.threads === true &&
+		contract.capabilities.workers !== true
+	) {
+		errors.push(
+			`Widget '${contract.id}' declares threads and must also declare workers`,
 		);
 	}
 

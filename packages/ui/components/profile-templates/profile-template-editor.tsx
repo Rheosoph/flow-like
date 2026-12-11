@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
 	ArrowLeft,
 	ArrowUpRight,
+	Bot,
 	Boxes,
 	Check,
 	Image,
@@ -47,6 +48,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "../ui/tabs";
 import { Textarea } from "../ui/textarea";
 import { ProfileBitsPicker } from "./profile-bits-picker";
 import { ProfileMediaField } from "./profile-media-field";
+import { ProfileTemplateBotsEditor } from "./profile-template-bots-editor";
 import {
 	clearProfileTemplateDraft,
 	readProfileTemplateDraft,
@@ -57,6 +59,7 @@ import {
 	prepareProfileTemplate,
 } from "./profile-template-model";
 import { ProfileTemplatePreview } from "./profile-template-preview";
+import { ProfileTemplateThemeEditor } from "./profile-template-theme-editor";
 import { ProfileTemplateStatus } from "./profile-templates-page";
 import { useProfileTemplates } from "./use-profile-templates";
 
@@ -391,7 +394,7 @@ function ProfileTemplateEditor({
 				<div className="grid items-start gap-7 xl:grid-cols-[minmax(0,1fr)_320px]">
 					<div className="min-w-0">
 						<Tabs value={tab} onValueChange={setTab}>
-							<TabsList className="mb-6 grid h-auto w-full grid-cols-4 gap-1 p-1">
+							<TabsList className="mb-6 grid h-auto w-full grid-cols-5 gap-1 p-1">
 								<TabsTrigger
 									className="gap-1.5 px-1 py-2.5 text-xs sm:text-sm"
 									value="identity"
@@ -417,6 +420,16 @@ function ProfileTemplateEditor({
 									Apps
 									<span className="text-muted-foreground">
 										{draft.apps?.length ?? 0}
+									</span>
+								</TabsTrigger>
+								<TabsTrigger
+									className="gap-1.5 px-1 py-2.5 text-xs sm:text-sm"
+									value="bots"
+								>
+									<Bot className="hidden h-4 w-4 sm:block" />
+									Bots
+									<span className="text-muted-foreground">
+										{draft.template_bots?.length ?? 0}
 									</span>
 								</TabsTrigger>
 								<TabsTrigger
@@ -535,7 +548,7 @@ function ProfileTemplateEditor({
 							>
 								<Section
 									title="A useful starting collection"
-									description="Include apps and choose which ones appear in favorites or the sidebar. Each app keeps its own access requirements."
+									description="Include free, active apps that users join automatically when choosing this template, and choose which ones appear in favorites or the sidebar. Private apps record your admin approval when you save."
 								>
 									<fieldset
 										disabled={saving}
@@ -625,11 +638,39 @@ function ProfileTemplateEditor({
 								</Section>
 							</TabsContent>
 							<TabsContent
+								value="bots"
+								forceMount
+								hidden={tab !== "bots"}
+								className="space-y-6 data-[state=inactive]:hidden"
+							>
+								<Section
+									title="Workspace starter bots"
+									description="Define custom bots created inside this profile for every new user and hidden automatically on their other profiles."
+								>
+									<ProfileTemplateBotsEditor
+										bots={draft.template_bots ?? []}
+										templateApps={draft.apps ?? []}
+										onChange={(template_bots) =>
+											update("template_bots", template_bots)
+										}
+									/>
+								</Section>
+							</TabsContent>
+							<TabsContent
 								value="settings"
 								forceMount
 								hidden={tab !== "settings"}
 								className="space-y-6 data-[state=inactive]:hidden"
 							>
+								<Section
+									title="Workspace theme"
+									description="Select a built-in theme preset or paste a tweakcn CSS theme to apply when this template is imported."
+								>
+									<ProfileTemplateThemeEditor
+										theme={draft.theme}
+										onChange={(theme) => update("theme", theme)}
+									/>
+								</Section>
 								<Section
 									title="Their first home"
 									description="Profiles follow the latest main home unless you publish a home specifically for this template."

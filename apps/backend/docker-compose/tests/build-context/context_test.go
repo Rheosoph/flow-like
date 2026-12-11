@@ -81,6 +81,9 @@ func TestRequiredWorkspaceInputsRemainInContext(t *testing.T) {
 		"apps/backend/execution-manager/src/kubernetes/slot.rs",
 		"apps/backend/kubernetes/flow-like.config.example.json",
 		"apps/backend/docker-compose/flow-like.config.example.json",
+		"apps/backend/kubernetes/helm/values-secrets.yaml.example",
+		"packages/ui/components/flow/logs/board-graph.ts",
+		"packages/api/src/teams/testdata/connector-test-key.pem",
 	}
 	err := filepath.WalkDir(filepath.Join(root, "packages/secrets/src"), func(path string, entry os.DirEntry, err error) error {
 		if err != nil {
@@ -140,6 +143,22 @@ func TestSyntheticDeploymentSecretsAreExcluded(t *testing.T) {
 		".kube/config", "nested/.kube/config",
 		"signing.key", "nested/signing.key", "nested/client.p12", "client.pfx",
 		"terraform.tfstate", "nested/terraform.tfstate.backup",
+		"apps/backend/kubernetes/helm/values-local.yaml",
+		"apps/backend/kubernetes/opentofu/proxmox/.terraform/terraform.tfstate",
+		"apps/backend/kubernetes/opentofu/proxmox/terraform.tfvars",
+		"nested/prod.auto.tfvars.json", "nested/release.tfplan",
+		"nested/lab.kubeconfig", "nested/kubeconfig", "nested/.flow-like-workspace.json",
+		".envrc", "apps/web/.dev.vars", "apps/web/.dev.vars.production",
+		"nested/AuthKey_ABC123.p8", "nested/release.jks", "nested/upload.keystore",
+		"nested/keystore.properties", "nested/app.mobileprovision", "nested/.pypirc",
+		"nested/.docker/config.json", ".terraformrc", "nested/.vercel/project.json",
+		".claude/settings.local.json", ".claude/worktrees/wf/apps/backend/kubernetes/helm/values-local.yaml",
+		"nested/.claude/agent-memory-local/notes.md",
+		"todo/security-audit/credentials.md", "todo/harness/.profile/Default/Network/Cookies",
+		"output/pdf/customer-brief.pdf", "reports/audit.json", "artifacts/run/artifact.json",
+		"notes.md", "apps/book/INTERVIEWS.md",
+		"apps/web/.wrangler/state/v3/d1/miniflare-D1DatabaseObject/db.sqlite",
+		"nested/.env.swp",
 	} {
 		t.Run(path, func(t *testing.T) {
 			excluded, err := matcher.MatchesOrParentMatches(path)
@@ -164,6 +183,19 @@ func TestLocalBuildOutputsAreExcluded(t *testing.T) {
 		"apps/desktop/src-tauri/binaries/linux/x64/libggml-vulkan.so",
 		"apps/desktop/src-tauri/binaries/win/x64/ggml-vulkan.dll",
 		"assets/example-large-model.bin", "assets/nested/example.bin",
+		"packages/core/tmp/example.pdf", "apps/backend/kubernetes/tmp/bin/kind",
+		"apps/desktop/src-tauri/llama.log", "libs/wasm-sdk/wasm-sdk-typescript/dist/index.js",
+		"tools/model-evaluator/.venv/bin/python", "nested/.pytest_cache/v/cache/nodeids",
+		"nested/.ruff_cache/CACHEDIR.TAG", "templates/wasm-node-zig/.zig-cache/h/example.txt",
+		"apps/docs/.astro/collections/docs.schema.json",
+		"apps/desktop/src-tauri/runtimes/stablediffusion/.source/CMakeLists.txt",
+		"apps/desktop/src-tauri/binaries/mac/arm/mlx-resources/example.bundle/Info.plist",
+		"apps/desktop/src-tauri/binaries/apple-native/FlowLikeNative.framework/FlowLikeNative",
+		"packages/catalog/onnx/tests/models/example.onnx",
+		"libs/nodes/code-interpreter/python-interpreter/vendor/example.py",
+		"apps/web/public/editors/example/index.html", "apps/desktop/public/maplibre/6.4.1/maplibre-gl.js",
+		"apps/web/public/excalidraw/0.18.1/fonts/example.woff2", "apps/web/public/monaco/0.54.0/LICENSE",
+		"apps/web/public/board-canvas/Inter-Medium.ttf", "apps/desktop/public/device-crypto/example.wasm",
 	} {
 		t.Run(path, func(t *testing.T) {
 			excluded, err := matcher.MatchesOrParentMatches(path)

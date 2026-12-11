@@ -670,6 +670,18 @@ impl AuthorInfo {
     }
 }
 
+fn default_listed() -> bool {
+    true
+}
+
+/// Condition matching packages that are listed in Explore and public registry search.
+/// NULL or true means listed; false means unlisted.
+pub(crate) fn listed_package_condition() -> sea_orm::Condition {
+    sea_orm::Condition::any()
+        .add(wasm_package::Column::Listed.is_null())
+        .add(wasm_package::Column::Listed.eq(true))
+}
+
 /// Extended package summary with additional metadata for UI
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct PackageDetails {
@@ -684,6 +696,8 @@ pub struct PackageDetails {
     pub keywords: Vec<String>,
     pub status: String,
     pub verified: bool,
+    #[serde(default = "default_listed")]
+    pub listed: bool,
     pub download_count: u64,
     pub wasm_size: u64,
     pub nodes: serde_json::Value,
@@ -1154,6 +1168,7 @@ impl ServerRegistry {
                             .eq(WasmPackageVisibility::PublicRequestAccess),
                     ),
             )
+            .filter(listed_package_condition())
             .order_by_desc(wasm_package::Column::DownloadCount)
             .all(&self.db)
             .await?;
@@ -1171,6 +1186,7 @@ impl ServerRegistry {
                     status: PackageStatus::Active,
                     keywords: pkg.keywords.unwrap_or_default().into(),
                     verified: pkg.verified,
+                    listed: pkg.listed.unwrap_or(true),
                     price: pkg.price,
                     visibility: vis,
                     primary_category: pkg.primary_category.as_ref().map(db_cat_to_string),
@@ -1427,6 +1443,7 @@ impl ServerRegistry {
             keywords: pkg.keywords.unwrap_or_default().into(),
             status,
             verified: pkg.verified,
+            listed: pkg.listed.unwrap_or(true),
             download_count: pkg.download_count as u64,
             wasm_size,
             nodes,
@@ -1681,6 +1698,7 @@ impl ServerRegistry {
                 download_url: String::new(),
             },
             verified: pkg.verified,
+            listed: pkg.listed.unwrap_or(true),
             price,
             visibility: vis,
             avg_rating: pkg.avg_rating,
@@ -1727,6 +1745,7 @@ impl ServerRegistry {
                     wasm_package::Column::Visibility.eq(WasmPackageVisibility::PublicRequestAccess),
                 ),
         );
+        query = query.filter(listed_package_condition());
 
         // Filter by verified only
         if filters.verified_only {
@@ -1829,6 +1848,7 @@ impl ServerRegistry {
                     status: status_to_package_status(&pkg.status),
                     keywords: pkg.keywords.unwrap_or_default().into(),
                     verified: pkg.verified,
+                    listed: pkg.listed.unwrap_or(true),
                     price: pkg.price,
                     visibility: vis,
                     primary_category: pkg.primary_category.as_ref().map(db_cat_to_string),
@@ -1932,6 +1952,12 @@ impl ServerRegistry {
                             .add(public_cond)
                             .add(wasm_package::Column::Status.eq(WasmPackageStatus::Active));
                     }
+                    // Lookups by id resolve installed and forked packages, so unlisted ones stay reachable.
+                    if ids.is_none() {
+                        public_cond = Condition::all()
+                            .add(public_cond)
+                            .add(listed_package_condition());
+                    }
 
                     let mut own_cond =
                         Condition::all().add(wasm_package::Column::Id.is_in(user_package_ids));
@@ -1954,6 +1980,9 @@ impl ServerRegistry {
                     if !filters.include_deprecated {
                         query = query
                             .filter(wasm_package::Column::Status.eq(WasmPackageStatus::Active));
+                    }
+                    if ids.is_none() {
+                        query = query.filter(listed_package_condition());
                     }
                 }
             }
@@ -2055,6 +2084,7 @@ impl ServerRegistry {
                     status: status_to_package_status(&pkg.status),
                     keywords: pkg.keywords.unwrap_or_default().into(),
                     verified: pkg.verified,
+                    listed: pkg.listed.unwrap_or(true),
                     price: pkg.price,
                     visibility: vis,
                     primary_category: pkg.primary_category.as_ref().map(db_cat_to_string),
@@ -2197,6 +2227,7 @@ impl ServerRegistry {
         manifest: PackageManifest,
         submitter_id: &str,
         _submitter_email: Option<String>,
+        release_notes: Option<String>,
     ) -> flow_like_types::Result<PublishResponse> {
         use crate::entity::sea_orm_active_enums::{WasmPackageStatus, WasmReviewAction};
 
@@ -2391,6 +2422,7 @@ impl ServerRegistry {
                 status: Set(WasmPackageStatus::Active),
                 visibility: Set(WasmPackageVisibility::Private),
                 verified: Set(false),
+                listed: Set(None),
                 download_count: Set(0),
                 wasm_path: Set(stored_wasm_path.clone()),
                 wasm_hash: Set(hash.clone()),
@@ -2473,8 +2505,8 @@ impl ServerRegistry {
             nodes: Set(serde_json::Value::Array(vec![])),
             widgets: Set(widgets_json.clone()),
             skills: Set(skills_json.clone()),
-            release_notes: Set(None),
-            min_flow_like_version: Set(None),
+            release_notes: Set(release_notes),
+            min_flow_like_version: Set(manifest.min_flow_like_version.clone()),
             yanked: Set(false),
             status: Set(WasmPackageStatus::PendingReview),
             // Widgets-only packages have nothing to compile
@@ -2902,29 +2934,49 @@ impl ServerRegistry {
         Ok(resolved_reviews)
     }
 
-    /// Update package status directly (admin)
-    pub async fn update_status(
+    /// Update package status, verified, or listed state directly (admin)
+    pub async fn update_package_admin(
         &self,
         package_id: &str,
-        status: &str,
+        status: Option<&str>,
         verified: Option<bool>,
+        listed: Option<bool>,
     ) -> flow_like_types::Result<()> {
-        let now = chrono::Utc::now().fixed_offset();
-        let new_status = status_to_enum(status);
+        if status.is_none() && verified.is_none() && listed.is_none() {
+            return Ok(());
+        }
 
+        let Some(_pkg) = wasm_package::Entity::find_by_id(package_id)
+            .one(&self.db)
+            .await?
+        else {
+            return Err(flow_like_types::anyhow!(
+                "Package not found: {}",
+                package_id
+            ));
+        };
+
+        let now = chrono::Utc::now().fixed_offset();
         let mut update_model = wasm_package::ActiveModel {
             id: Set(package_id.to_string()),
-            status: Set(new_status.clone()),
             updated_at: Set(now),
             ..Default::default()
         };
+
+        if let Some(status) = status {
+            let new_status = status_to_enum(status);
+            if new_status == crate::entity::sea_orm_active_enums::WasmPackageStatus::Active {
+                update_model.published_at = Set(Some(now));
+            }
+            update_model.status = Set(new_status);
+        }
 
         if let Some(v) = verified {
             update_model.verified = Set(v);
         }
 
-        if new_status == crate::entity::sea_orm_active_enums::WasmPackageStatus::Active {
-            update_model.published_at = Set(Some(now));
+        if let Some(l) = listed {
+            update_model.listed = Set(Some(l));
         }
 
         update_model.update(&self.db).await?;
@@ -3044,6 +3096,7 @@ impl ServerRegistry {
                     status: status_to_package_status(&pkg.status),
                     keywords: pkg.keywords.unwrap_or_default().into(),
                     verified: pkg.verified,
+                    listed: pkg.listed.unwrap_or(true),
                     price: pkg.price,
                     visibility: vis,
                     primary_category: pkg.primary_category.as_ref().map(db_cat_to_string),

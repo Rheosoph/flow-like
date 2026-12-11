@@ -216,6 +216,7 @@ class NativeDialogBuilder(private val context: Context) {
     private var items: Array<String>? = null
     private var itemClick: DialogInterface.OnClickListener? = null
     private var onCancel: DialogInterface.OnCancelListener? = null
+    private var canceledOnTouchOutside: Boolean = true
     private val actions = linkedMapOf<Int, Pair<CharSequence, DialogInterface.OnClickListener?>>()
     fun setTitle(value: CharSequence) = apply { title = value }
     fun setMessage(value: CharSequence) = apply { message = value }
@@ -225,6 +226,7 @@ class NativeDialogBuilder(private val context: Context) {
     fun setNegativeButton(text: CharSequence, listener: DialogInterface.OnClickListener?) = apply { actions[DialogInterface.BUTTON_NEGATIVE] = text to listener }
     fun setNeutralButton(text: CharSequence, listener: DialogInterface.OnClickListener?) = apply { actions[DialogInterface.BUTTON_NEUTRAL] = text to listener }
     fun setOnCancelListener(listener: DialogInterface.OnCancelListener) = apply { onCancel = listener }
+    fun setCanceledOnTouchOutside(value: Boolean) = apply { canceledOnTouchOutside = value }
     fun create(): AlertDialog {
         val buttons = LinkedHashMap(actions)
         if (items != null && DialogInterface.BUTTON_NEGATIVE !in buttons) {
@@ -232,7 +234,7 @@ class NativeDialogBuilder(private val context: Context) {
         }
         return NativeDialog(context, title, message, view, items, itemClick, buttons).apply {
             setOnCancelListener(onCancel)
-            setCanceledOnTouchOutside(true)
+            setCanceledOnTouchOutside(canceledOnTouchOutside)
         }
     }
     fun show(): AlertDialog = create().apply { show() }

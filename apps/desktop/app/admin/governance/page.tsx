@@ -1,72 +1,26 @@
 "use client";
 
-import {
-	AdminAppRequestDetail,
-	AdminPublicationsPage,
-	Skeleton,
-} from "@flow-like/flow-like-ui";
+import { GovernanceOverviewPage, govHref } from "@flow-like/flow-like-ui";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useCallback } from "react";
+import { Suspense, useEffect } from "react";
 
-function RequestDetailWrapper() {
-	const searchParams = useSearchParams();
+function GovernanceOverviewRoute() {
 	const router = useRouter();
-	const requestId = searchParams.get("id") ?? "";
+	const legacyRequestId = useSearchParams().get("id");
 
-	const handleBack = useCallback(() => router.back(), [router]);
+	useEffect(() => {
+		if (legacyRequestId)
+			router.replace(govHref.reviews(`publication:${legacyRequestId}`));
+	}, [legacyRequestId, router]);
 
-	return <AdminAppRequestDetail requestId={requestId} onBack={handleBack} />;
+	if (legacyRequestId) return null;
+	return <GovernanceOverviewPage />;
 }
 
-function ListContent() {
-	const router = useRouter();
-
-	const handleNavigateToPackage = useCallback(
-		(packageId: string) => {
-			router.push(`/admin/packages?id=${encodeURIComponent(packageId)}`);
-		},
-		[router],
-	);
-
-	const handleSelectRequest = useCallback(
-		(requestId: string) => {
-			router.push(`/admin/governance?id=${encodeURIComponent(requestId)}`);
-		},
-		[router],
-	);
-
-	const handleNavigateToSuites = useCallback(() => {
-		router.push("/admin/governance/suites");
-	}, [router]);
-
+export default function Page() {
 	return (
-		<AdminPublicationsPage
-			onNavigateToPackage={handleNavigateToPackage}
-			onSelectRequest={handleSelectRequest}
-			onNavigateToSuites={handleNavigateToSuites}
-		/>
-	);
-}
-
-function PageContent() {
-	const searchParams = useSearchParams();
-	const requestId = searchParams.get("id");
-
-	if (requestId) {
-		return (
-			<Suspense fallback={<Skeleton className="h-full w-full" />}>
-				<RequestDetailWrapper />
-			</Suspense>
-		);
-	}
-
-	return <ListContent />;
-}
-
-export default function AdminGovernancePage() {
-	return (
-		<Suspense fallback={<Skeleton className="h-full w-full" />}>
-			<PageContent />
+		<Suspense fallback={null}>
+			<GovernanceOverviewRoute />
 		</Suspense>
 	);
 }

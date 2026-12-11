@@ -19,7 +19,7 @@ import {
 	toOrgBot,
 } from "./org-chart-model";
 import { OrgBotAvatar, TeamTile } from "./org-chart-parts";
-import { InputRail, OutputRail, RailHeads } from "./org-chart-ports";
+import { InputRail, OutputRail, RailHeads, wireTone } from "./org-chart-ports";
 import {
 	AddBotRow,
 	BotRow,
@@ -238,7 +238,7 @@ function Connector({
 	last,
 	active,
 }: Readonly<{ first: boolean; last: boolean; active: boolean }>) {
-	const tone = active ? "bg-primary" : "bg-border";
+	const tone = wireTone(active);
 	return (
 		<>
 			<span
@@ -271,10 +271,7 @@ export function OrgTree({ node }: Readonly<{ node: OrgTeamNode }>) {
 			/>
 			{node.children.length > 0 && (
 				<>
-					<span
-						aria-hidden
-						className={cn("h-6 w-px", childLit ? "bg-primary" : "bg-border")}
-					/>
+					<span aria-hidden className={cn("h-6 w-px", wireTone(childLit))} />
 					<div className="flex items-start">
 						{node.children.map((child, index) => (
 							<div

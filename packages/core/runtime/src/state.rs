@@ -110,6 +110,10 @@ pub struct FlowLikeCallbacks {
     /// Default write options for LanceDB. Android overrides these to add its object store wrapper.
     #[cfg(feature = "flow-runtime")]
     pub lance_write_options: Option<flow_like_storage::lancedb::table::WriteOptions>,
+    /// Commits cloud runs' table appends in groups through the API. Unset on desktop and local runs.
+    #[cfg(feature = "flow-runtime")]
+    pub append_committer:
+        Option<Arc<dyn flow_like_storage::databases::vector::append_commit::AppendCommitter>>,
     /// Where finished runs record their summary row. Hosts that report runs
     /// elsewhere (the cloud executor) leave this unset.
     pub run_index: Option<Arc<dyn crate::flow::execution::run_index::RunIndex>>,
@@ -136,6 +140,8 @@ impl Default for FlowLikeCallbacks {
             lance_write_options: Some(
                 flow_like_storage::lancedb_write_options::default_write_options(),
             ),
+            #[cfg(feature = "flow-runtime")]
+            append_committer: None,
             run_index: None,
         }
     }
@@ -243,6 +249,14 @@ impl FlowLikeConfig {
         options: flow_like_storage::lancedb::table::WriteOptions,
     ) {
         self.callbacks.lance_write_options = Some(options);
+    }
+
+    #[cfg(feature = "flow-runtime")]
+    pub fn register_append_committer(
+        &mut self,
+        committer: Arc<dyn flow_like_storage::databases::vector::append_commit::AppendCommitter>,
+    ) {
+        self.callbacks.append_committer = Some(committer);
     }
 
     pub fn register_run_index(
@@ -602,16 +616,20 @@ const RETAINED_LANCE_METADATA_CACHE_BYTES: usize =
         256 * 1024 * 1024
     };
 
-/// Index and metadata cache bytes for a Lance session. On Lambda the configured
-/// memory is the whole process budget, so the caches take an eighth and a
-/// sixteenth of it; elsewhere the retained caps apply.
+/// Index and metadata cache bytes for a Lance session. Where the process has a
+/// memory budget (`FLOW_LIKE_MEMORY_LIMIT_MB` from a sandbox, or Lambda's
+/// configured memory) the caches take an eighth and a sixteenth of it;
+/// elsewhere the retained caps apply.
 #[cfg(feature = "flow-runtime")]
 fn lance_cache_capacity() -> (usize, usize) {
-    let lambda_memory = std::env::var("AWS_LAMBDA_FUNCTION_MEMORY_SIZE")
-        .ok()
-        .and_then(|mib| mib.trim().parse::<usize>().ok())
-        .map(|mib| mib.saturating_mul(1024 * 1024));
-    lance_cache_capacity_for(lambda_memory)
+    let budget = [
+        "FLOW_LIKE_MEMORY_LIMIT_MB",
+        "AWS_LAMBDA_FUNCTION_MEMORY_SIZE",
+    ]
+    .iter()
+    .find_map(|name| std::env::var(name).ok()?.trim().parse::<usize>().ok())
+    .map(|mib| mib.saturating_mul(1024 * 1024));
+    lance_cache_capacity_for(budget)
 }
 
 #[cfg(feature = "flow-runtime")]
@@ -1130,7 +1148,6 @@ impl FlowLikeState {
             lancedb::query::{ExecutableQuery, QueryBase},
             serde_arrow,
         };
-        use flow_like_types::anyhow;
         use futures::TryStreamExt;
 
         use crate::flow::execution::log::StoredLogMessage;
@@ -1138,21 +1155,22 @@ impl FlowLikeState {
         let limit = limit.unwrap_or(100);
         let offset = offset.unwrap_or(0);
 
-        let db = {
-            let guard = self.config.read().await;
-
-            guard.callbacks.build_logs_database.clone()
+        let db = match self.open_run_log_table_direct(meta).await? {
+            std::result::Result::Ok(table) => table,
+            // A run that logged nothing has no table. One whose count says it
+            // logged keeps the not-found error: its logs are gone.
+            std::result::Result::Err(missing) if meta.logs.unwrap_or(0) == 0 => {
+                tracing::debug!(run_id = %meta.run_id, error = %missing, "Run has no log table");
+                return Ok(Vec::new());
+            }
+            std::result::Result::Err(missing) => {
+                return Err(flow_like_types::Error::new(missing).context(format!(
+                    "Run {} logged {} messages but its log table is missing",
+                    meta.run_id,
+                    meta.logs.unwrap_or_default()
+                )));
+            }
         };
-
-        let db_fn = db
-            .as_ref()
-            .ok_or_else(|| anyhow!("No log database configured"))?;
-        let base_path = Path::from("runs")
-            .join(meta.app_id.clone())
-            .join(meta.board_id.clone());
-        let db = db_fn(base_path.clone()).execute().await?;
-
-        let db = db.open_table(meta.run_id.clone()).execute().await?;
         let mut q = db.query();
 
         if !query.is_empty() {
@@ -1185,6 +1203,19 @@ impl FlowLikeState {
         &self,
         meta: &LogMeta,
     ) -> flow_like_types::Result<Option<flow_like_storage::lancedb::Table>> {
+        Ok(self.open_run_log_table_direct(meta).await?.ok())
+    }
+
+    /// Opens the run's table by name, without listing the board's other runs.
+    /// The inner `Err` is LanceDB's not-found error for a run without a table.
+    #[cfg(feature = "flow-runtime")]
+    async fn open_run_log_table_direct(
+        &self,
+        meta: &LogMeta,
+    ) -> flow_like_types::Result<
+        Result<flow_like_storage::lancedb::Table, flow_like_storage::lancedb::Error>,
+    > {
+        use flow_like_storage::lancedb;
         use flow_like_types::anyhow;
 
         let db_fn = {
@@ -1195,11 +1226,15 @@ impl FlowLikeState {
         let base_path =
             crate::flow::execution::run_index::runs_base_path(&meta.app_id, &meta.board_id);
         let db = db_fn(base_path).execute().await?;
-        let names = db.table_names().execute().await?;
-        if !names.iter().any(|name| name == &meta.run_id) {
-            return Ok(None);
+        // LanceDB unwraps name validation when it derives the table URI.
+        lancedb::utils::validate_table_name(&meta.run_id)?;
+        match db.open_table(&meta.run_id).execute().await {
+            std::result::Result::Ok(table) => Ok(std::result::Result::Ok(table)),
+            std::result::Result::Err(missing @ lancedb::Error::TableNotFound { .. }) => {
+                Ok(std::result::Result::Err(missing))
+            }
+            std::result::Result::Err(error) => Err(error.into()),
         }
-        Ok(Some(db.open_table(&meta.run_id).execute().await?))
     }
 
     #[cfg(feature = "flow-runtime")]

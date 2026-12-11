@@ -160,6 +160,9 @@ impl ApiError {
             NoRunnableModel::Named { .. } => {
                 "The selected model runs on your own devices, not in the cloud. Choose a hosted model to get an answer here."
             }
+            NoRunnableModel::Unknown { .. } => {
+                "The selected model is no longer available. Choose another model to get an answer here."
+            }
         };
         tracing::warn!("No runnable model: {error:#}");
         Some(Self::coded(
@@ -849,5 +852,20 @@ mod tests {
                 assert_eq!(error.report_policy, ReportPolicy::Ignore);
             }
         }
+    }
+
+    #[test]
+    fn a_selected_model_found_nowhere_asks_for_another_instead_of_reporting_a_fault() {
+        use flow_like::profile::NoRunnableModel;
+
+        let missing =
+            flow_like_types::anyhow!("Bit not found: gone").context(NoRunnableModel::Unknown {
+                model_id: "gone".to_string(),
+            });
+        let error = ApiError::from(missing);
+        assert_eq!(error.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(error.public_code(), "PROFILE_MODEL_REQUIRED");
+        assert!(error.public_message().unwrap().contains("another model"));
+        assert_eq!(error.report_policy, ReportPolicy::Ignore);
     }
 }

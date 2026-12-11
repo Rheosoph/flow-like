@@ -5,6 +5,7 @@
 //! messages is kept in this process for the conversation's next turn (see [`Compaction`]).
 
 use super::*;
+use flow_like_model_provider::cost_meter::CostMeter;
 use flow_like_model_provider::llm::CompletionModelHandle;
 use flow_like_model_provider::llm::prompt_cache::CacheScope;
 use flow_like_model_provider::response::{CompactionStats, ContextUsage};
@@ -932,7 +933,8 @@ async fn stream_summary(
             .tools(attempt.tools.clone())
             .tool_choice(rig::message::ToolChoice::None)
     };
-    let mut stream = tokio::time::timeout_at(first_chunk, request.stream())
+    let cost = CostMeter::default();
+    let mut stream = tokio::time::timeout_at(first_chunk, cost.measure(request.stream()))
         .await
         .map_err(|_| no_response())?
         .map_err(|error| SummaryError::new(Failure::Request, error))?;
@@ -944,9 +946,9 @@ async fn stream_summary(
     let mut started = false;
     loop {
         let next = if started {
-            tokio::time::timeout(SUMMARY_IDLE_TIMEOUT, stream.next()).await
+            tokio::time::timeout(SUMMARY_IDLE_TIMEOUT, cost.measure(stream.next())).await
         } else {
-            tokio::time::timeout_at(first_chunk, stream.next()).await
+            tokio::time::timeout_at(first_chunk, cost.measure(stream.next())).await
         };
         let chunk = match next {
             Ok(Some(chunk)) => chunk,
@@ -979,7 +981,8 @@ async fn stream_summary(
             StreamedAssistantContent::Reasoning(_)
             | StreamedAssistantContent::ReasoningDelta { .. } => reasoned = true,
             StreamedAssistantContent::Final(response) => {
-                if let Some(usage) = response.token_usage().map(Usage::from_rig) {
+                if let Some(mut usage) = response.token_usage().map(Usage::from_rig) {
+                    usage.cost = cost.take();
                     let mut total = usage_record.lock().unwrap_or_else(|e| e.into_inner());
                     match total.as_mut() {
                         Some(total) => total.accumulate(&usage),

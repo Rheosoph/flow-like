@@ -296,3 +296,65 @@ describe("University API client", () => {
 		await expect(client.listCourses()).rejects.toThrow("expected an array");
 	});
 });
+
+describe("course artwork completion", () => {
+	test("uploads then completes with the same course and language", async () => {
+		const calls: { url: string; method: string | undefined }[] = [];
+		stubFetch(async (input, init) => {
+			const url = String(input);
+			calls.push({ url, method: init?.method });
+			if (url.includes("/meta/media?"))
+				return jsonResponse({
+					signed_url: "https://storage.example/staged",
+					upload_id: "upload1",
+				});
+			return jsonResponse(null);
+		});
+		const client = createUniversityClient({
+			baseUrl: "https://flow.example",
+			pat: "pat_test.secret",
+		});
+		await client.uploadCourseMedia(
+			"course1",
+			{ language: "de", item: "icon", extension: "png" },
+			new Blob(["fixture"]),
+		);
+		expect(calls).toHaveLength(3);
+		expect(calls[0]?.url).toContain("completion=true");
+		expect(calls[1]).toEqual({
+			url: "https://storage.example/staged",
+			method: "PUT",
+		});
+		expect(calls[2]).toEqual({
+			url: "https://flow.example/api/v1/courses/course1/meta/media/upload1/complete?language=de",
+			method: "POST",
+		});
+	});
+
+	test("a failed transfer does not complete or alter published metadata", async () => {
+		const calls: string[] = [];
+		stubFetch(async (input) => {
+			const url = String(input);
+			calls.push(url);
+			if (url.includes("/meta/media?"))
+				return jsonResponse({
+					signed_url: "https://storage.example/staged",
+					upload_id: "upload1",
+				});
+			return new Response("failed", { status: 403 });
+		});
+		const client = createUniversityClient({
+			baseUrl: "https://flow.example",
+			pat: "pat_test.secret",
+		});
+		await expect(
+			client.uploadCourseMedia(
+				"course1",
+				{ item: "icon", extension: "png" },
+				new Blob(["fixture"]),
+			),
+		).rejects.toThrow();
+		expect(calls).toHaveLength(2);
+		expect(calls.some((url) => url.includes("/complete"))).toBe(false);
+	});
+});

@@ -3,7 +3,7 @@
 #
 # The CLI is installed into tools/i18n rather than the workspace: the root
 # package.json pins `glob` and `minimatch` to old majors for security, and
-# i18next-cli needs glob 13 / minimatch 10. Resolution walks up from the CLI's
+# i18next-cli needs newer glob / minimatch majors. Resolution walks up from the CLI's
 # own directory, so the nested install wins while the cwd stays at the repo
 # root — which is what `i18next.config.ts` resolves its source globs against.
 set -euo pipefail

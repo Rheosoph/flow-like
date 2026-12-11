@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { createI18n } from "@flow-like/locales";
 import { renderToStaticMarkup } from "react-dom/server";
+import { bitRating } from "../../lib/bit/model-rating";
 import { type IBit, IBitTypes } from "../../lib/schema/bit/bit";
-import { BitRatingBadge } from "./model-rating";
+import { BitRatingBadge, ModelRatingPanel } from "./model-rating";
 
 createI18n({ language: "en" });
 
@@ -14,6 +15,28 @@ function bit(type: IBitTypes, evaluations: Record<string, unknown>): IBit {
 }
 
 describe("BitRatingBadge in mixed asset lists", () => {
+	test("shows the source, date and deployment caveat of a measured benchmark", () => {
+		const rating = bitRating(
+			bit(IBitTypes.Llm, {
+				artificial_analysis_intelligence_index: 51,
+				artificial_analysis_intelligence_index_version: "5.0.2",
+				benchmark_status: "measured",
+				benchmark_source_url: "https://artificialanalysis.ai/models/example",
+				benchmark_verified_at: "2026-12-06",
+				benchmark_notes:
+					"Published Max-effort benchmark; deployment defaults were not measured.",
+			}),
+		);
+		if (!rating) throw new Error("Expected a measured rating");
+		const html = renderToStaticMarkup(
+			<ModelRatingPanel rating={rating} type={IBitTypes.Llm} />,
+		);
+		expect(html).toContain("AA v5.0.2");
+		expect(html).toContain("https://artificialanalysis.ai/models/example");
+		expect(html).toContain("2026-12-06");
+		expect(html).toContain("deployment defaults were not measured");
+	});
+
 	test("shows the category quality estimate for speech models", () => {
 		const markup = renderToStaticMarkup(
 			<BitRatingBadge

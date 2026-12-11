@@ -127,6 +127,40 @@ describe("AttachmentStrip", () => {
 		expect(opened).toBe(1);
 	});
 
+	test("an image that failed loads again once its link is re-signed", async () => {
+		const { AttachmentStrip } = await import("./attachment-strip");
+		const { container, root } = await setup();
+		const stored = "storage://apps/bot/app/bot/files/plan.png";
+		const signed = (signature: string) =>
+			attachment({
+				url: `https://bucket.test/plan.png?sig=${signature}`,
+				sourceUrl: stored,
+				displayName: "plan.png",
+				type: "image",
+			});
+
+		await act(async () => {
+			root.render(
+				<AttachmentStrip files={[signed("lapsed")]} onFileClick={() => {}} />,
+			);
+		});
+		await act(async () => {
+			container
+				.querySelector("img")
+				?.dispatchEvent(new window.Event("error") as never);
+		});
+		expect(container.querySelector("img")).toBeNull();
+
+		await act(async () => {
+			root.render(
+				<AttachmentStrip files={[signed("fresh")]} onFileClick={() => {}} />,
+			);
+		});
+		expect(container.querySelector("img")?.getAttribute("src")).toBe(
+			"https://bucket.test/plan.png?sig=fresh",
+		);
+	});
+
 	test("overflowing chips keep a +N more control", async () => {
 		const { AttachmentStrip } = await import("./attachment-strip");
 		const { container, root } = await setup();

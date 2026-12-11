@@ -10,10 +10,10 @@
 		"test": "bun test"
 	},
 	"dependencies": {
-		"@azure/identity": "4.13.1",
+		"@azure/identity": "4.14.1",
 		"dotenv": "17.2.3",
 		"pg": "8.23.0",
-		"prisma": "^7.2.0"
+		"prisma": "^7.10.1"
 	},
 	"devDependencies": {
 		"@types/bun": "latest",
@@ -21,6 +21,7 @@
 	},
 	"trustedDependencies": ["@prisma/engines", "prisma"],
 	"overrides": {
-		"fast-uri": "3.1.8"
+		"effect": "3.22.5",
+		"fast-uri": "3.1.9"
 	}
 }

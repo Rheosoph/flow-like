@@ -27,7 +27,7 @@ import { Input } from "../ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { CourseBoardGlyph } from "./course-board-glyph";
 import { CourseCard } from "./course-card";
-import { LearningPathCard } from "./learning-path-card";
+import { LearningPathChooser } from "./learning-path-chooser";
 
 interface CourseCatalogProps {
 	readonly courses: ReadonlyArray<CourseListItem>;
@@ -51,6 +51,7 @@ const categories: ReadonlyArray<{
 	readonly label: string;
 }> = [
 	{ value: "ALL", label: "All topics" },
+	{ value: "GENERAL", label: "General" },
 	{ value: "GETTING_STARTED", label: "Getting started" },
 	{ value: "FLOWS", label: "Flows" },
 	{ value: "PAGES", label: "Pages" },
@@ -83,7 +84,7 @@ const TIERS: ReadonlyArray<{
 
 export function CourseCatalog({
 	courses,
-	paths = [],
+	paths: rawPaths = [],
 	progressByCourseId,
 	onSelect,
 	stats,
@@ -93,6 +94,10 @@ export function CourseCatalog({
 	onOpenAuthoring,
 }: CourseCatalogProps) {
 	const { t } = useTranslation();
+	const paths = useMemo(
+		() => rawPaths.filter((path) => path.is_published),
+		[rawPaths],
+	);
 	const [query, setQuery] = useState("");
 	const [category, setCategory] =
 		useState<(typeof categories)[number]["value"]>("ALL");
@@ -196,8 +201,8 @@ export function CourseCatalog({
 		depth: {
 			title: t("depth", "Depth"),
 			note: t(
-				"whereFlowLikeStopsBeingAToolAndStartsBeingAPlatform",
-				"Where Flow-Like stops being a tool and starts being a platform.",
+				"extendTheCatalogAndOperateYourDeployment",
+				"Extend the catalog and operate your deployment.",
 			),
 		},
 	};
@@ -294,7 +299,7 @@ export function CourseCatalog({
 								/>
 								<SegmentedSelect
 									label={t("topic", "Topic")}
-									options={categories.map((c) => ({
+									options={availableCategories.map((c) => ({
 										value: c.value,
 										label: c.label,
 									}))}
@@ -328,8 +333,8 @@ export function CourseCatalog({
 						</h2>
 						<p className="max-w-[58ch] font-serif text-[17.5px] leading-[1.6] text-muted-foreground">
 							{t(
-								"everyCourseShipsARealApp",
-								"Every course ships a real App that clones into your library when you enroll. The lessons are the commentary — the board is the deliverable.",
+								"learnWithGuidedPractice",
+								"Build workflows with guided lessons, practice files, and checks for your results. Start with one working flow, then choose a goal.",
 							)}
 						</p>
 					</>
@@ -338,10 +343,7 @@ export function CourseCatalog({
 				<div className="flex flex-wrap items-center gap-x-6 gap-y-1.5 pt-1 font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
 					{firstVisit ? (
 						<>
-							<Fact
-								value={courses.length}
-								label={t("appsToBuild", "to build")}
-							/>
+							<Fact value={courses.length} label={t("courses", "courses")} />
 							<Fact
 								value={Math.max(1, Math.round(totalMinutes / 60))}
 								label={t("hoursOfMaterial", "hours of material")}
@@ -358,7 +360,10 @@ export function CourseCatalog({
 						</>
 					) : (
 						<>
-							<Fact value={stats?.completed ?? 0} label={t("built", "built")} />
+							<Fact
+								value={stats?.completed ?? 0}
+								label={t("completed", "completed")}
+							/>
 							<Fact
 								value={inProgress.length}
 								label={t("inProgress", "in progress")}
@@ -376,10 +381,7 @@ export function CourseCatalog({
 			{firstVisit && recommended && (
 				<FeatureCourse
 					course={recommended}
-					kicker={t(
-						"startHereNothingToSetUp",
-						"Start here · nothing to set up",
-					)}
+					kicker={t("startYourFirstWorkflow", "Start your first workflow")}
 					action={t("startCourse", "Start course")}
 					onSelect={onSelect}
 				/>
@@ -395,29 +397,11 @@ export function CourseCatalog({
 			)}
 
 			{paths.length > 0 && !isFiltering && (
-				<section className="flex flex-col gap-3">
-					<div className="flex items-baseline gap-3">
-						<h2 className="text-sm font-semibold tracking-tight">
-							{t("learningPaths", "Learning paths")}
-						</h2>
-						<p className="text-xs text-muted-foreground">
-							{t(
-								"finishACourseToEnergizeTheNextWire",
-								"Finish a course to energize the next wire.",
-							)}
-						</p>
-					</div>
-					<div className="flex flex-col gap-3">
-						{paths.map((path) => (
-							<LearningPathCard
-								key={path.id}
-								path={path}
-								progressByCourseId={progressByCourseId}
-								onSelectCourse={onSelect}
-							/>
-						))}
-					</div>
-				</section>
+				<LearningPathChooser
+					paths={paths}
+					progressByCourseId={progressByCourseId}
+					onSelectCourse={onSelect}
+				/>
 			)}
 
 			{availableCategories.length > 2 && (

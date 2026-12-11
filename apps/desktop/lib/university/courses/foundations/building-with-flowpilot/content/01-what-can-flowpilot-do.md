@@ -1,4 +1,6 @@
-Open your two-node practice Flow and open FlowPilot in the board editor. Select Print Info and send:
+Use the **First Run** App from Welcome. Keep Arrival Notice as a reference and create **Assisted notice**, a practice Flow with Simple Event → Print Info and Message `Parcel received`. Run it once before asking FlowPilot for an edit.
+
+You need a configured FlowPilot model for this course. If the model picker is empty or inference cannot start, finish **Models & Profiles** first. Then open FlowPilot in Assisted notice's board editor, select Print Info and send:
 
 ```text
 Explain what this selected node does and what starts it. Do not change the board.

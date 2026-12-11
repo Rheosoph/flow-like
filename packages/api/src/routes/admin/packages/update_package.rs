@@ -14,6 +14,7 @@ use utoipa::ToSchema;
 pub struct UpdateRequest {
     pub status: Option<String>,
     pub verified: Option<bool>,
+    pub listed: Option<bool>,
 }
 
 #[utoipa::path(
@@ -44,14 +45,19 @@ pub async fn update_package(
         .as_ref()
         .ok_or_else(|| ApiError::bad_request("WASM registry not configured"))?;
 
-    if let Some(status) = &request.status {
+    if request.status.is_some() || request.verified.is_some() || request.listed.is_some() {
         registry
-            .update_status(&package_id, status, request.verified)
+            .update_package_admin(
+                &package_id,
+                request.status.as_deref(),
+                request.verified,
+                request.listed,
+            )
             .await?;
-    } else if let Some(verified) = request.verified {
-        registry
-            .update_status(&package_id, "active", Some(verified))
-            .await?;
+    }
+
+    if request.listed.is_some() {
+        crate::routes::store::explore::invalidate_live_explore_cache(&state).await;
     }
 
     audit!(

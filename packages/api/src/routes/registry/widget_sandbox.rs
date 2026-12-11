@@ -45,10 +45,11 @@ use axum::response::{IntoResponse, Response};
 use flow_like::hub::hub_origin;
 use flow_like_wasm_schema::widget_bundle::widget_entry_path;
 use flow_like_wasm_schema::widget_frame::{
-    BASELINE_GRANT_SEGMENT, FrameSandbox, WIDGET_ASSET_CSP, decode_runtime_component,
-    inject_document_csp_meta, is_bundle_source, is_frame_widget_id, is_valid_package_id,
-    is_web_grant_token, split_grant_segment, widget_child_document_urls, widget_document_csp,
-    widget_frame_csp, widget_frame_document, widget_frame_meta_csp,
+    BASELINE_GRANT_SEGMENT, DOCUMENT_ISOLATION_POLICY_HEADER, FrameSandbox, WIDGET_ASSET_CSP,
+    decode_runtime_component, inject_document_csp_meta, is_bundle_source, is_frame_widget_id,
+    is_valid_package_id, is_web_grant_token, split_grant_segment, widget_child_document_urls,
+    widget_document_csp, widget_document_isolation, widget_frame_csp, widget_frame_document,
+    widget_frame_meta_csp,
 };
 use flow_like_wasm_schema::widget_policy::{
     EngineGate, MAX_WIDGET_DOCUMENT_CSP_BYTES, WidgetPolicy, WidgetPolicyDescriptor,
@@ -349,9 +350,15 @@ pub fn document_response(
     );
     let csp = widget_document_csp(sources, policy, local_media, true);
     let mut response = (html_headers(csp), body).into_response();
-    response
-        .headers_mut()
-        .insert(header::VARY, HeaderValue::from_static("user-agent"));
+    let headers = response.headers_mut();
+    headers.insert(header::VARY, HeaderValue::from_static("user-agent"));
+    // Only the widget document is isolated, never the wrapper or the app page.
+    if let Some(isolation) = widget_document_isolation(policy) {
+        headers.insert(
+            HeaderName::from_static(DOCUMENT_ISOLATION_POLICY_HEADER),
+            HeaderValue::from_static(isolation),
+        );
+    }
     response
 }
 
@@ -1415,6 +1422,57 @@ mod tests {
         let csp = header(&gated, header::CONTENT_SECURITY_POLICY).to_string();
         assert!(csp.contains("media-src 'none';"), "{csp}");
         assert!(csp.contains("connect-src data: blob:;"));
+    }
+
+    #[tokio::test]
+    async fn widget_sandbox_isolates_only_documents_whose_policy_grants_threads() {
+        let sources = bundle_sources(
+            &["https://api.flow-like.com".to_string()],
+            WIDGET_SANDBOX_ROUTE,
+            PKG,
+            VERSION,
+        );
+        let entry = b"<!doctype html><html><head></head><body></body></html>";
+        let isolation = HeaderName::from_static("document-isolation-policy");
+
+        let baseline = document_response(&sources, &WidgetPolicy::default(), entry, true);
+        assert!(baseline.headers().get(&isolation).is_none());
+        let mut contract = contract(&["https://tiles.example-maps.com"]);
+        let declared =
+            document_response(&sources, &descriptor(&contract, false).policy, entry, true);
+        assert!(declared.headers().get(&isolation).is_none());
+
+        let mut capabilities = contract.capabilities.clone().unwrap_or_default();
+        capabilities.threads = Some(true);
+        contract.capabilities = Some(capabilities);
+        let policy = descriptor(&contract, false).policy;
+        assert!(policy.threads);
+        let isolated = document_response(&sources, &policy, entry, true);
+        assert_eq!(
+            header(&isolated, isolation.clone()),
+            "isolate-and-credentialless"
+        );
+        // The CSP and the sandbox are the ones a widget without threads gets.
+        let mut plain_policy = policy.clone();
+        plain_policy.threads = false;
+        assert_eq!(
+            header(&isolated, header::CONTENT_SECURITY_POLICY),
+            widget_document_csp(&sources, &plain_policy, true, true)
+        );
+        // Previews never get it.
+        assert!(
+            document_response(&sources, &descriptor(&contract, true).policy, entry, true)
+                .headers()
+                .get(&isolation)
+                .is_none()
+        );
+
+        // The wrapper and bundle files are never isolated.
+        let frame =
+            frame_response("../../", &sources, WIDGET, "0", FrameSandbox::of(&policy)).unwrap();
+        assert!(frame.headers().get(&isolation).is_none());
+        let asset = asset_response("shared/pin.svg", b"<svg/>".to_vec(), false);
+        assert!(asset.headers().get(&isolation).is_none());
     }
 
     #[test]

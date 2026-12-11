@@ -25,9 +25,10 @@ use flow_like_wasm::widget_bundle::{
     BUNDLE_MANIFEST_PATH, WidgetBundleManifest, widget_entry_path, widget_store_dir,
 };
 use flow_like_wasm::widget_frame::{
-    BASELINE_GRANT_SEGMENT, FrameSandbox, WIDGET_ASSET_CSP, inject_document_csp_meta,
-    is_desktop_grant_id, is_valid_bundle_hash, is_valid_package_id, widget_child_document_urls,
-    widget_document_csp, widget_frame_csp, widget_frame_document, widget_frame_meta_csp,
+    BASELINE_GRANT_SEGMENT, DOCUMENT_ISOLATION_POLICY_HEADER, FrameSandbox, WIDGET_ASSET_CSP,
+    inject_document_csp_meta, is_desktop_grant_id, is_valid_bundle_hash, is_valid_package_id,
+    widget_child_document_urls, widget_document_csp, widget_document_isolation, widget_frame_csp,
+    widget_frame_document, widget_frame_meta_csp,
 };
 use flow_like_wasm::widget_policy::{EngineGate, WidgetPolicy};
 use flow_like_wasm::widget_range::WantedRange;
@@ -374,12 +375,18 @@ fn document_response(
         widget_document_csp(&bundle_sources, policy, gate.local_media, include_sandbox)
     };
     let body = inject_document_csp_meta(&body, &csp(false));
-    cross_origin_headers(http::Response::builder())
+    let mut builder = cross_origin_headers(http::Response::builder())
         .status(http::StatusCode::OK)
         .header(http::header::CONTENT_TYPE, "text/html; charset=utf-8")
         .header(http::header::CONTENT_SECURITY_POLICY, csp(true))
         .header(http::header::CACHE_CONTROL, "no-store")
-        .header(http::header::REFERRER_POLICY, "no-referrer")
+        .header(http::header::REFERRER_POLICY, "no-referrer");
+    // Only the widget document is isolated (`threads`), never the app page.
+    // Windows WebView2 is Chromium and honors it; WebKit webviews ignore it.
+    if let Some(isolation) = widget_document_isolation(policy) {
+        builder = builder.header(DOCUMENT_ISOLATION_POLICY_HEADER, isolation);
+    }
+    builder
         .body(body)
         .unwrap_or_else(|_| status_response(http::StatusCode::INTERNAL_SERVER_ERROR))
 }
@@ -1124,6 +1131,54 @@ mod tests {
             &format!("/{PACKAGE}/{bundle_hash}/widgets/sales-chart/index.{gid}.html"),
         );
         assert_baseline_document(&revoked, &bundle_hash);
+    }
+
+    #[test]
+    fn only_documents_granted_threads_are_isolated() {
+        let store = TempStore::new("isolation");
+        let bundle_hash = store.install();
+        let grants = grants();
+        let document_path =
+            |gid: &str| format!("/{PACKAGE}/{bundle_hash}/widgets/sales-chart/index.{gid}.html");
+        let isolation = |response: &http::Response<Vec<u8>>| {
+            header(response, "document-isolation-policy").map(str::to_string)
+        };
+
+        assert_eq!(isolation(&store.get(&grants, &document_path("0"))), None);
+        let plain = mint(&grants, &bundle_hash, "sales-chart", network_policy());
+        assert_eq!(isolation(&store.get(&grants, &document_path(&plain))), None);
+
+        let threads_policy = WidgetPolicy {
+            threads: true,
+            ..network_policy()
+        };
+        let gid = mint(&grants, &bundle_hash, "sales-chart", threads_policy.clone());
+        let document = store.get(&grants, &document_path(&gid));
+        assert_eq!(
+            isolation(&document).as_deref(),
+            Some("isolate-and-credentialless")
+        );
+        // The CSP is the one the policy gets without threads.
+        let without = WidgetPolicy {
+            threads: false,
+            ..threads_policy
+        };
+        let bundle = bundle_source(PACKAGE, &bundle_hash);
+        assert_eq!(
+            csp(&document),
+            widget_document_csp(&[bundle], &without, true, true)
+        );
+
+        // The wrapper and bundle files are never isolated.
+        let frame = store.get(
+            &grants,
+            &format!("/{PACKAGE}/{bundle_hash}/frame/sales-chart/{gid}"),
+        );
+        assert_eq!(isolation(&frame), None);
+        assert_eq!(
+            isolation(&store.get(&grants, &format!("/{PACKAGE}/{bundle_hash}/index.html"))),
+            None
+        );
     }
 
     #[test]

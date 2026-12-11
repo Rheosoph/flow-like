@@ -18,6 +18,7 @@ export interface PriceText {
 	main: string;
 	sub: string;
 	free: boolean;
+	referenceDetails?: string;
 }
 
 /** A price as one short figure plus the unit it is charged in. */
@@ -25,12 +26,25 @@ export function usePriceText() {
 	const { t } = useTranslation("common");
 	return useCallback(
 		(price: ModelPrice, size?: string): PriceText => {
+			const source =
+				price.reference?.source === "azure" ? "Azure" : "OpenRouter";
 			const paid = (main: string, sub: string) => ({
 				main: price.reference && price.kind !== "unlisted" ? `≈ ${main}` : main,
 				sub: price.reference
-					? `OpenRouter · ${sub || t("providerReference", "provider reference")}`
+					? `${source} · ${sub || t("providerReference", "provider reference")}`
 					: sub,
 				free: false,
+				...(price.reference && {
+					referenceDetails: `${source}: ${price.reference.basis} ${t(
+						"priceReferenceCheckedAt",
+						"Prices checked {{date}}.",
+						{
+							date: new Date(price.reference.checkedAt)
+								.toISOString()
+								.slice(0, 10),
+						},
+					)}`,
+				}),
 			});
 			switch (price.kind) {
 				case "tokens":
@@ -512,6 +526,8 @@ export function ModelPricePanel({
 			{price.reference && (
 				<div className="space-y-1 border-t border-dashed pt-2 text-[11.5px] text-muted-foreground">
 					<p>
+						{price.reference.source === "azure" ? "Azure" : "OpenRouter"}
+						{" · "}
 						{t("priceReferenceCheckedAt", "Prices checked {{date}}.", {
 							date: new Date(price.reference.checkedAt)
 								.toISOString()

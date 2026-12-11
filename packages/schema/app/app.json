@@ -168,6 +168,18 @@
 			"description": "The owner refuses bots here; every host answers a bot's access with `APP_REFUSES_BOTS`.",
 			"type": "boolean",
 			"default": false
+		},
+		"app_type": {
+			"description": "Owner-declared app type. Unset until the owner classifies it.",
+			"anyOf": [
+				{
+					"$ref": "#/$defs/AppType"
+				},
+				{
+					"type": "null"
+				}
+			],
+			"default": null
 		}
 	},
 	"required": [
@@ -225,7 +237,18 @@
 				"Games",
 				"Business",
 				"Communication",
-				"Anime"
+				"Anime",
+				"DocumentsKnowledge",
+				"DataAnalytics",
+				"DeveloperTools",
+				"Operations",
+				"SalesMarketing",
+				"CustomerSupport",
+				"HrPeople",
+				"SecurityCompliance",
+				"IndustrialIot",
+				"ScienceEngineering",
+				"LearningUniversity"
 			]
 		},
 		"AppExecutionMode": {
@@ -263,6 +286,21 @@
 					"type": ["string", "null"]
 				}
 			}
+		},
+		"AppType": {
+			"type": "string",
+			"enum": [
+				"Agent",
+				"CustomInterface",
+				"DataFocus",
+				"DataPipeline",
+				"Analytics",
+				"Form",
+				"Automation",
+				"ApiService",
+				"KnowledgeBase",
+				"Learning"
+			]
 		}
 	}
 }

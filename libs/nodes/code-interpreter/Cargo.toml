@@ -18,6 +18,9 @@ execute = [
     "dep:sha2",
     "dep:zip",
 ]
+# The WASIX sandbox on Wasmer: Python 3.13 with the scientific library layer, bash and coreutils,
+# for bot code and the bot shell. Executors and desktops only: API products must never link it.
+wasix = ["execute", "dep:flow-like-wasix"]
 # AOT-compile python.wasm into the binary at build time for zero cold-start.
 # Requires python.wasm to be available (via PYTHON_WASM_PATH env or standard paths).
 # Implies `execute` since there's no point bundling without runtime support.
@@ -47,6 +50,7 @@ futures.workspace = true
 
 # Heavy execution dependencies — only compiled with the `execute` feature.
 flow-like-wasm = { workspace = true, optional = true, features = ["execution", "component-model"] }
+flow-like-wasix = { workspace = true, optional = true }
 # Workspace wasmtime versions — deduplicates with packages/wasm.
 wasmtime = { workspace = true, optional = true }
 wasmtime-wasi = { workspace = true, optional = true }

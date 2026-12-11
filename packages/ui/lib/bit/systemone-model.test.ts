@@ -19,6 +19,24 @@ const fixture = (): IBit =>
 	}) as IBit;
 
 describe("SystemOne authoring", () => {
+	test("Azure decision deployments use hosted credentials and the native surface", () => {
+		const parameters = {
+			context_length: 4096,
+			provider: {
+				provider_name: "hosted:azure",
+				model_id: "my-decision-deployment",
+				api_surface: "SystemOne",
+			},
+		};
+		expect(validateSystemOneParameters(parameters)).toBeNull();
+		expect(validateSystemOneParameters(parameters, "custom")).not.toBeNull();
+		expect(
+			validateSystemOneParameters({
+				...parameters,
+				provider: { ...parameters.provider, model_id: "" },
+			}),
+		).toContain("model ID");
+	});
 	test("accepts the native provider contract and rejects chat API settings", () => {
 		expect(validateSystemOneParameters(createSystemOneParameters())).toBeNull();
 		for (const { value } of SYSTEMONE_HOSTED_PROVIDERS) {

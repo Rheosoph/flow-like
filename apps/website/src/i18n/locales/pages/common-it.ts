@@ -42,6 +42,7 @@ export const itCommon = {
 	"footer.copyright": "© 2026 Flow-Like - Fatto con ❤️ a Monaco",
 	"footer.eula": "EULA",
 	"footer.privacy": "Informativa sulla privacy",
+	"footer.trustCenter": "Centro di fiducia",
 	"footer.legal": "Note legali",
 	"footer.dataDeletion": "Cancellazione dei dati",
 

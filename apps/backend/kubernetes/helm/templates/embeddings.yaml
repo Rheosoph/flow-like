@@ -1,0 +1,249 @@
+{{- if .Values.embeddings.enabled }}
+{{- $e := .Values.embeddings }}
+{{- $name := include "flow-like.fullname" . }}
+{{- if not .Values.networkPolicy.enabled }}
+{{- fail "embeddings.enabled requires networkPolicy.enabled and a CNI that enforces NetworkPolicy; the worker has no application authentication" }}
+{{- end }}
+{{- $_ := required "embeddings.existingSecret with INTERNAL_EMBEDDING_SECRET is required" $e.existingSecret }}
+{{- $_ := required "embeddings.model.repository is required" $e.model.repository }}
+{{- range .Values.api.env }}
+{{- if has .name (list "INTERNAL_EMBEDDING_ENDPOINT" "INTERNAL_EMBEDDING_SECRET") }}
+{{- fail "embeddings.enabled manages INTERNAL_EMBEDDING_ENDPOINT and INTERNAL_EMBEDDING_SECRET; remove duplicate api.env entries" }}
+{{- end }}
+{{- end }}
+{{- range $role := list "gateway" "worker" }}
+{{- $image := (index $e $role).image }}
+{{- $_ := required (printf "embeddings.%s.image.repository is required" $role) $image.repository }}
+{{- if not (regexMatch "^sha256:[a-f0-9]{64}$" (default "" $image.digest)) }}
+{{- fail (printf "embeddings.%s.image.digest must pin a verified image; the chart does not build or download models" $role) }}
+{{- end }}
+{{- end }}
+{{- if not (regexMatch "^[a-z0-9][a-z0-9.-]{0,62}$" $e.model.name) }}
+{{- fail "embeddings.model.name must be a lowercase gateway model alias of at most 63 characters" }}
+{{- end }}
+{{- if not (regexMatch "^[a-f0-9]{40}$" $e.model.revision) }}
+{{- fail "embeddings.model.revision must identify the full 40-character model commit baked into the image" }}
+{{- end }}
+{{- if not (has $e.model.type (list "text" "image" "multimodal")) }}
+{{- fail "embeddings.model.type must be text, image or multimodal" }}
+{{- end }}
+{{- if not (has $e.worker.dtype (list "float32" "bfloat16")) }}
+{{- fail "embeddings.worker.dtype must be float32 or bfloat16; EmbeddingGemma 2 cannot use float16" }}
+{{- end }}
+{{- range $item := list (dict "name" "model.dimensions" "value" $e.model.dimensions) (dict "name" "model.maxTokens" "value" $e.model.maxTokens) (dict "name" "worker.batchSize" "value" $e.worker.batchSize) (dict "name" "worker.cpuThreads" "value" $e.worker.cpuThreads) (dict "name" "worker.concurrency" "value" $e.worker.concurrency) (dict "name" "worker.encodeParallelism" "value" $e.worker.encodeParallelism) (dict "name" "gateway.timeoutSeconds" "value" $e.gateway.timeoutSeconds) (dict "name" "gateway.rateLimitRpm" "value" $e.gateway.rateLimitRpm) }}
+{{- if or (lt (int $item.value) 1) (ne (float64 (int $item.value)) (float64 $item.value)) }}
+{{- fail (printf "embeddings.%s must be a positive whole number" $item.name) }}
+{{- end }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}-embedding-models
+  labels:
+    {{- include "flow-like.labels" . | nindent 4 }}
+data:
+  config.yaml: |
+    models:
+      - name: {{ $e.model.name | quote }}
+        model: {{ $e.model.repository | quote }}
+        model_revision: {{ $e.model.revision | quote }}
+        type: {{ $e.model.type | quote }}
+        dimensions: {{ $e.model.dimensions }}
+        max_tokens: {{ $e.model.maxTokens }}
+{{- range $role := list "gateway" "worker" }}
+{{- $settings := index $e $role }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}-embedding-{{ $role }}
+  labels:
+    {{- include "flow-like.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: embedding-{{ $role }}
+spec:
+  replicas: 1
+  # A second full model may exceed node memory during a rolling update.
+  strategy: {type: Recreate}
+  selector:
+    matchLabels:
+      {{- include "flow-like.selectorLabels" $ | nindent 6 }}
+      app.kubernetes.io/component: embedding-{{ $role }}
+  template:
+    metadata:
+      labels:
+        {{- include "flow-like.selectorLabels" $ | nindent 8 }}
+        app.kubernetes.io/component: embedding-{{ $role }}
+      annotations:
+        flow-like.io/embedding-model: {{ $e.model.repository | quote }}
+        flow-like.io/embedding-revision: {{ $e.model.revision | quote }}
+        checksum/embedding-model: {{ $e.model | toJson | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+      {{- with $.Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if eq $role "worker" }}
+      {{- with $e.worker.runtimeClassName }}
+      runtimeClassName: {{ . | quote }}
+      {{- end }}
+      {{- with $e.worker.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $e.worker.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $e.worker.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- end }}
+      containers:
+        - name: {{ $role }}
+          image: {{ include "flow-like.image" (dict "image" $settings.image "global" $.Values.global) | quote }}
+          imagePullPolicy: {{ $settings.image.pullPolicy }}
+          securityContext:
+            {{- include "flow-like.containerSecurityContext" $ | nindent 12 }}
+          ports: [{name: http, containerPort: 8080}]
+          env:
+            - {name: HOME, value: /tmp/app-home}
+            {{- if eq $role "gateway" }}
+            - name: API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $e.existingSecret }}
+                  key: INTERNAL_EMBEDDING_SECRET
+            - {name: CONFIG_PATH, value: /etc/any-embedding/config.yaml}
+            - name: {{ printf "WORKER_URL_%s" ($e.model.name | replace "-" "_" | replace "." "_" | upper) }}
+              value: {{ printf "http://%s-embedding-worker:8080" $name | quote }}
+            - {name: WORKER_TIMEOUT_SECONDS, value: {{ $e.gateway.timeoutSeconds | quote }}}
+            - {name: RATE_LIMIT_RPM, value: {{ $e.gateway.rateLimitRpm | quote }}}
+            - {name: TRUST_X_FORWARDED_FOR, value: "false"}
+            {{- else }}
+            - {name: MODEL_NAME, value: {{ $e.model.repository | quote }}}
+            - {name: MODEL_TYPE, value: {{ $e.model.type | quote }}}
+            - {name: MODEL_PATH, value: /app/model}
+            - {name: MODEL_DTYPE, value: {{ $e.worker.dtype | quote }}}
+            - {name: MODEL_BATCH_SIZE, value: {{ $e.worker.batchSize | quote }}}
+            - {name: MODEL_MAX_SEQ_LENGTH, value: {{ $e.model.maxTokens | quote }}}
+            - {name: WORKER_CPU_LIMIT, value: {{ $e.worker.cpuThreads | quote }}}
+            - {name: WORKER_CONCURRENCY, value: {{ $e.worker.concurrency | quote }}}
+            - {name: WORKER_ENCODE_PARALLELISM, value: {{ $e.worker.encodeParallelism | quote }}}
+            - {name: MODEL_WARMUP, value: {{ $e.worker.warmup | quote }}}
+            - {name: MODEL_PREFETCH, value: "false"}
+            - {name: HF_HOME, value: /tmp/hf-home}
+            - {name: HF_HUB_OFFLINE, value: "1"}
+            - {name: TRANSFORMERS_OFFLINE, value: "1"}
+            - {name: HF_HUB_DISABLE_TELEMETRY, value: "1"}
+            - {name: TRITON_CACHE_DIR, value: /tmp/triton-cache}
+            - {name: TORCHINDUCTOR_CACHE_DIR, value: /tmp/inductor-cache}
+            {{- end }}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            {{- if eq $role "gateway" }}
+            - {name: models-config, mountPath: /etc/any-embedding, readOnly: true}
+            {{- end }}
+          startupProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: {{ if eq $role "worker" }}90{{ else }}12{{ end }}
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 2
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 30
+            timeoutSeconds: 5
+          resources:
+            {{- toYaml $settings.resources | nindent 12 }}
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: {{ if eq $role "worker" }}{{ $e.worker.temporaryStorage }}{{ else }}64Mi{{ end }}
+        {{- if eq $role "gateway" }}
+        - name: models-config
+          configMap: {name: {{ $name }}-embedding-models}
+        {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-embedding-{{ $role }}
+  labels:
+    {{- include "flow-like.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: embedding-{{ $role }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "flow-like.selectorLabels" $ | nindent 4 }}
+    app.kubernetes.io/component: embedding-{{ $role }}
+  ports: [{name: http, port: 8080, targetPort: http}]
+{{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-embedding-gateway
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "flow-like.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: embedding-gateway
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "flow-like.api.selectorLabels" . | nindent 14 }}
+      ports: [{protocol: TCP, port: 8080}]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "flow-like.selectorLabels" . | nindent 14 }}
+              app.kubernetes.io/component: embedding-worker
+      ports: [{protocol: TCP, port: 8080}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-embedding-worker
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "flow-like.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: embedding-worker
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "flow-like.selectorLabels" . | nindent 14 }}
+              app.kubernetes.io/component: embedding-gateway
+      ports: [{protocol: TCP, port: 8080}]
+  egress: []
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-api-embeddings
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "flow-like.api.selectorLabels" . | nindent 6 }}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "flow-like.selectorLabels" . | nindent 14 }}
+              app.kubernetes.io/component: embedding-gateway
+      ports: [{protocol: TCP, port: 8080}]
+{{- end }}

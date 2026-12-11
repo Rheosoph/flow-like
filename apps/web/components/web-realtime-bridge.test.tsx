@@ -58,6 +58,12 @@ vi.mock("@tanstack/react-query", () => ({
 	useQueryClient: () => harness.queryClient,
 }));
 vi.mock("react-oidc-context", () => ({ useAuth: () => harness.auth }));
+vi.mock("@flow-like/flow-like-ui/hooks/use-api-account-id", () => ({
+	useApiAccountId: () =>
+		harness.auth.isAuthenticated
+			? `api-${harness.auth.user.profile.sub}`
+			: undefined,
+}));
 vi.mock("../lib/session-request", () => ({
 	prepareSessionRequest: harness.prepare,
 }));
@@ -292,7 +298,7 @@ describe("authenticated web realtime bridge", () => {
 			{
 				enabled: true,
 				scope: JSON.stringify(["https://hub.test", "issuer", "user-a"]),
-				userId: "user-a",
+				userId: "api-user-a",
 			},
 			undefined,
 		);
@@ -302,7 +308,7 @@ describe("authenticated web realtime bridge", () => {
 			{
 				enabled: true,
 				scope: JSON.stringify(["https://hub.test", "issuer", "user-b"]),
-				userId: "user-b",
+				userId: "api-user-b",
 			},
 			undefined,
 		);

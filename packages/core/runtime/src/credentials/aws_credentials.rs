@@ -119,9 +119,14 @@ pub fn sse_kms_storage_options(config: Option<&BucketConfig>) -> Vec<(String, St
     options
 }
 
+/// Offers HTTP/2 by ALPN, so the concurrent requests of a run share one connection to an
+/// endpoint that speaks it; AWS S3 and plain-HTTP endpoints stay on HTTP/1.1.
+pub(crate) const S3_HTTP2: (&str, &str) = ("http1_only", "false");
+
 /// Options shared by API-side and execution-side LanceDB connections.
 pub fn s3_storage_options(config: Option<&BucketConfig>) -> Vec<(String, String)> {
     let mut options = sse_kms_storage_options(config);
+    options.push((S3_HTTP2.0.into(), S3_HTTP2.1.into()));
     if let Some(config) = config {
         if let Some(endpoint) = &config.endpoint {
             options.push(("aws_endpoint".into(), endpoint.clone()));
@@ -290,7 +295,8 @@ impl SharedCredentialsTrait for AwsSharedCredentials {
                 )
                 .with_bucket_name(bucket_name)
                 .with_region(&self.region)
-                .with_copy_if_not_exists(s3_copy_if_not_exists(bucket_config));
+                .with_copy_if_not_exists(s3_copy_if_not_exists(bucket_config))
+                .with_config(S3_HTTP2.0.parse()?, S3_HTTP2.1);
 
             if let Some(token) = &self.session_token {
                 builder = builder.with_token(token);
@@ -526,6 +532,9 @@ mod tests {
         assert!(options.contains(&("aws_endpoint".into(), "http://object-gateway:9000".into())));
         assert!(options.contains(&("aws_virtual_hosted_style_request".into(), "false".into())));
         assert!(options.contains(&("allow_http".into(), "true".into())));
+        for options in [&options, &s3_storage_options(None)] {
+            assert!(options.contains(&("http1_only".into(), "false".into())));
+        }
         for (key, _) in options {
             key.parse::<AmazonS3ConfigKey>()
                 .expect("Lance options must be recognized by object_store");

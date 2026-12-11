@@ -364,9 +364,10 @@ pub trait ToolEnv: Send + Sync {
             .unwrap_or_default()
     }
 
-    /// The process runner behind `shell_run`; `None` on hosts that cannot run commands.
+    /// The process runner behind `shell_run`; the WASIX sandbox shell (feature `wasix`) when the
+    /// host supplies none, else `None`.
     fn shell(&self) -> Option<Arc<dyn ShellBackend>> {
-        None
+        crate::shell::default_backend(self.limits())
     }
 
     /// The browser behind the `browser_*` tools, one per bot and conversation; `None` on hosts

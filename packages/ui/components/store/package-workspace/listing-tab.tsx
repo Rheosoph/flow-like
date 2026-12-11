@@ -1,10 +1,12 @@
 "use client";
 
 import { useTranslation } from "@flow-like/locales";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
 	CheckCircle2,
 	Download,
 	Eye,
+	EyeOff,
 	ImageIcon,
 	type LucideIcon,
 	PartyPopper,
@@ -17,10 +19,13 @@ import {
 	type RefObject,
 	useCallback,
 	useEffect,
+	useId,
 	useMemo,
 	useRef,
 	useState,
 } from "react";
+import { toast } from "sonner";
+import { apiErrorMessage } from "../../../lib/api-error";
 import { readManifestAccess } from "../../../lib/app-package-overview";
 import {
 	type PackageMeta,
@@ -33,12 +38,20 @@ import {
 	AvatarFallback,
 	AvatarImage,
 	Button,
+	Card,
+	CardContent,
+	CardDescription,
+	CardHeader,
+	CardTitle,
+	Label,
 	Skeleton,
+	Switch,
 } from "../../ui";
 import { PackageCard, getPackageInitials } from "../package-card";
 import { PackageMetaTab } from "../package-meta-tab";
 import { PackagePricingCard } from "../package-pricing-card";
 import { PublicationRequestCard } from "./publication-cards";
+import { invalidatePackageLists, useHubProfile } from "./use-workspace-data";
 import {
 	type ListingField,
 	humanizeKey,
@@ -118,6 +131,10 @@ export function ListingTab({
 		isOwner &&
 		entry.visibility !== "local" &&
 		entry.status !== PackageStatus.Disabled;
+	const showListingVisibility =
+		isOwner &&
+		entry.visibility !== "local" &&
+		entry.status !== PackageStatus.Disabled;
 	const showPublicationRequest =
 		isOwner &&
 		entry.visibility === "private" &&
@@ -154,6 +171,14 @@ export function ListingTab({
 							auth={auth}
 						/>
 					</div>
+					{showListingVisibility && (
+						<ExploreListingCard
+							packageId={entry.id}
+							listed={entry.listed ?? true}
+							fetcher={fetcher}
+							auth={auth}
+						/>
+					)}
 					{showPricing && (
 						<PackagePricingCard
 							packageId={entry.id}
@@ -174,6 +199,95 @@ export function ListingTab({
 				<StorePreview entry={entry} meta={meta} loading={metaLoading} />
 			</div>
 		</div>
+	);
+}
+
+function ExploreListingCard({
+	packageId,
+	listed,
+	fetcher,
+	auth,
+}: Readonly<{
+	packageId: string;
+	listed: boolean;
+	fetcher: GenericFetcher;
+	auth?: unknown;
+}>) {
+	const { t } = useTranslation("store");
+	const switchId = useId();
+	const queryClient = useQueryClient();
+	const profile = useHubProfile();
+
+	const toggleMutation = useMutation({
+		mutationFn: async (next: boolean) => {
+			if (!profile.data) throw new Error("Profile not loaded");
+			return fetcher<{ listed: boolean }>(
+				profile.data.hub_profile,
+				`registry/package/${encodeURIComponent(packageId)}/listing`,
+				{
+					method: "PATCH",
+					body: JSON.stringify({ listed: next }),
+					headers: { "Content-Type": "application/json" },
+				},
+				auth,
+			);
+		},
+		onSuccess: (data) => {
+			toast.success(
+				data.listed
+					? t("packageShownInExplore", "Package is now shown in Explore.")
+					: t(
+							"packageHiddenFromExplore",
+							"Package is now hidden from Explore.",
+						),
+			);
+			invalidatePackageLists(queryClient, packageId);
+			queryClient.invalidateQueries({ queryKey: ["admin", "packages"] });
+		},
+		onError: (error) =>
+			toast.error(
+				apiErrorMessage(
+					error,
+					t(
+						"failedToUpdateExploreListing",
+						"Failed to update Explore listing visibility",
+					),
+				),
+			),
+	});
+
+	return (
+		<Card>
+			<CardHeader>
+				<CardTitle className="flex items-center gap-2 text-base">
+					{listed ? (
+						<Eye className="h-4 w-4" />
+					) : (
+						<EyeOff className="h-4 w-4" />
+					)}
+					{t("exploreListing", "Explore Listing")}
+				</CardTitle>
+				<CardDescription>
+					{t(
+						"exploreListingDescription",
+						"Hide app-specific packages from Store Explore and public package search. Apps that use this package and forks of those apps keep working.",
+					)}
+				</CardDescription>
+			</CardHeader>
+			<CardContent>
+				<div className="flex items-center justify-between gap-4">
+					<Label htmlFor={switchId} className="cursor-pointer font-medium">
+						{t("showInExplore", "Show in Explore")}
+					</Label>
+					<Switch
+						id={switchId}
+						checked={listed}
+						disabled={toggleMutation.isPending}
+						onCheckedChange={(checked) => toggleMutation.mutate(checked)}
+					/>
+				</div>
+			</CardContent>
+		</Card>
 	);
 }
 
@@ -318,7 +432,9 @@ function StorePreview({
 				title={t("workspaceStorePreview", "Store preview")}
 				action={
 					<span className="shrink-0 text-xs text-muted-foreground">
-						{t("workspaceAsSeenInExplore", "as seen in Explore")}
+						{entry.listed === false
+							? t("workspaceHiddenFromExplore", "hidden from Explore")
+							: t("workspaceAsSeenInExplore", "as seen in Explore")}
 					</span>
 				}
 				bodyClassName="flex flex-col gap-3"

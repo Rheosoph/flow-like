@@ -102,6 +102,7 @@ describe("custom request parameters", () => {
 			"MLX",
 			"Hosted",
 			"custom:claude-code",
+			"custom:antigravity",
 			"custom:codex",
 			"custom:github-copilot",
 			"custom:microsoft-copilot",

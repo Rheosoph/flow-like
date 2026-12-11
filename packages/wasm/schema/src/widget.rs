@@ -156,6 +156,11 @@ pub struct WidgetCapabilities {
     /// Keep data in the host's browser storage, per app, package and user.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub storage: Option<bool>,
+    /// Cross-origin isolate the widget's own frame (`Document-Isolation-Policy`)
+    /// for `SharedArrayBuffer` and shared-memory WebAssembly threads. Needs
+    /// `workers`; effective only in Chromium-based hosts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub threads: Option<bool>,
 }
 
 /// Typed contract of a package widget (`contract.json`)
@@ -243,6 +248,16 @@ impl WidgetContract {
                 "Unsupported contractVersion {} for widget '{}' (supported: {}, or {} with csp)",
                 version, self.id, BASE_CONTRACT_VERSION, CONTRACT_VERSION
             )),
+        }
+
+        if let Some(capabilities) = &self.capabilities
+            && capabilities.threads == Some(true)
+            && capabilities.workers != Some(true)
+        {
+            errors.push(format!(
+                "Widget '{}' declares threads and must also declare workers",
+                self.id
+            ));
         }
 
         if let Some(purposes) = &self.csp {
@@ -362,15 +377,38 @@ mod tests {
 
     #[test]
     fn widget_capabilities_roundtrip_and_reject_unknown_fields() {
-        let value = serde_json::json!({"contractVersion":1,"id":"globe","capabilities":{"workers":true,"media":true,"microphone":true,"wasm":true,"downloads":true,"links":true,"uploads":true,"storage":true}});
+        let value = serde_json::json!({"contractVersion":1,"id":"globe","capabilities":{"workers":true,"media":true,"microphone":true,"wasm":true,"downloads":true,"links":true,"uploads":true,"storage":true,"threads":true}});
         let contract: WidgetContract = serde_json::from_value(value).unwrap();
         let serialized = serde_json::to_value(contract).unwrap();
         assert_eq!(serialized["capabilities"]["downloads"], true);
         assert_eq!(serialized["capabilities"]["links"], true);
         assert_eq!(serialized["capabilities"]["uploads"], true);
         assert_eq!(serialized["capabilities"]["storage"], true);
+        assert_eq!(serialized["capabilities"]["threads"], true);
         assert!(serde_json::from_value::<WidgetContract>(serde_json::json!({"contractVersion":1,"id":"globe","capabilities":{"sameOrigin":true}})).is_err());
         assert!(serde_json::from_value::<WidgetContract>(serde_json::json!({"contractVersion":1,"id":"globe","capabilities":{"resources":true}})).is_err());
+    }
+
+    #[test]
+    fn widget_threads_require_workers() {
+        let mut contract = WidgetContract::new("sales-chart");
+        contract.capabilities = Some(WidgetCapabilities {
+            threads: Some(true),
+            ..WidgetCapabilities::default()
+        });
+        let errors = contract.validate().unwrap_err();
+        assert!(errors.iter().any(|e| e.contains("declares threads")));
+        contract.capabilities = Some(WidgetCapabilities {
+            threads: Some(true),
+            workers: Some(true),
+            ..WidgetCapabilities::default()
+        });
+        assert!(contract.validate().is_ok());
+        contract.capabilities = Some(WidgetCapabilities {
+            threads: Some(false),
+            ..WidgetCapabilities::default()
+        });
+        assert!(contract.validate().is_ok());
     }
 
     fn sample_contract() -> WidgetContract {

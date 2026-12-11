@@ -3,8 +3,11 @@
 //! A table only degrades when it is written, and storage accounting (a file tracker, or the
 //! storage reconciler where the store sends no events) touches a dataset's ledger row
 //! (`objectKey` ending in `.lance/`) whenever it changes. A pass therefore looks only at tables
-//! written recently and idle since, checks their manifest against the thresholds in
-//! [`LanceDBVectorStore::maintenance_needs`], and compacts or re-indexes them. History is never
+//! written recently, checks their manifest against the thresholds in
+//! [`LanceDBVectorStore::maintenance_needs`], and compacts or re-indexes them. It does not wait
+//! for writers to pause: Lance rebases a compaction over concurrent appends, and deletes or
+//! updates that collide with it retry, while a table that grows by an append every run would
+//! never pause and so never be compacted. Long-idle tables come first. History is never
 //! pruned; that stays an explicit Optimize. AWS runs passes from its maintenance schedule,
 //! long-running APIs from [`spawn_table_maintenance`].
 
@@ -17,9 +20,6 @@ use sea_orm::{ConnectionTrait, DbErr, Statement};
 
 use crate::{credentials::RuntimeCredentials, error::ApiError, state::AppState};
 
-/// Writers get this long to finish a burst before their table is touched, so maintenance
-/// rarely races a run's own commits.
-const IDLE: Duration = Duration::from_secs(120);
 /// Longer than the schedule interval, so every write burst is checked even if a pass fails.
 const DEFAULT_LOOKBACK: Duration = Duration::from_secs(1_800);
 const LOOKBACK_ENV: &str = "TABLE_MAINTENANCE_LOOKBACK_SECS";
@@ -66,7 +66,6 @@ fn lookback() -> Duration {
 async fn recently_written(
     state: &AppState,
     after: DateTime<Utc>,
-    before: DateTime<Utc>,
 ) -> Result<Vec<TableLocation>, DbErr> {
     let rows = state
         .db
@@ -74,10 +73,10 @@ async fn recently_written(
             state.db.get_database_backend(),
             format!(
                 r#"SELECT "objectKey" FROM "FileAccountingObject"
-                WHERE "updatedAt" > $1 AND "updatedAt" <= $2 AND "size" > 0 AND "objectKey" LIKE '%.lance/'
+                WHERE "updatedAt" > $1 AND "size" > 0 AND "objectKey" LIKE '%.lance/'
                 ORDER BY "updatedAt" LIMIT {MAX_CANDIDATES}"#
             ),
-            [after.into(), before.into()],
+            [after.into()],
         ))
         .await?;
     let mut locations = Vec::with_capacity(rows.len());
@@ -107,7 +106,7 @@ async fn maintain_table(
 pub async fn run_pass(state: &AppState) -> Result<TableMaintenanceResult, ApiError> {
     let started = Instant::now();
     let now = Utc::now();
-    let candidates = recently_written(state, now - lookback(), now - IDLE).await?;
+    let candidates = recently_written(state, now - lookback()).await?;
     let credentials = state.master_credentials().await?;
     let mut result = TableMaintenanceResult::default();
     for (index, location) in candidates.iter().enumerate() {

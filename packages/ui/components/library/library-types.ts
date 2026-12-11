@@ -1,3 +1,4 @@
+import { parseDateValue } from "../../lib/date";
 import { asArray, isRecord } from "../../lib/response-shape";
 import type { IApp } from "../../lib/schema/app/app";
 import type { IMetadata } from "../../lib/schema/bit/bit-pack";
@@ -42,7 +43,7 @@ function byTimestamp(a?: ISystemTime, b?: ISystemTime): number {
  * a board would not either. The later of the two is what a user means by when
  * they last touched a project.
  */
-function lastTouched(item: LibraryItem): ISystemTime | undefined {
+export function lastTouched(item: LibraryItem): ISystemTime | undefined {
 	return byTimestamp(item.app?.updated_at, item.updated_at) <= 0
 		? item.app?.updated_at
 		: item.updated_at;
@@ -97,6 +98,56 @@ export function sortAppPairsByRecency<
 
 export function sortItems(items: LibraryItem[], mode: SortMode): LibraryItem[] {
 	return [...items].sort((a, b) => compareItems(a, b, mode));
+}
+
+/** Epoch milliseconds of {@link lastTouched}, or 0 when neither timestamp is set. */
+export function lastTouchedMs(item: LibraryItem): number {
+	return parseDateValue(lastTouched(item))?.getTime() ?? 0;
+}
+
+/**
+ * Below this many apps the whole library fits in a glance, so a "jump back in"
+ * row or an updates rail only repeats cards that sit a few rows further down.
+ */
+export const RECENT_SHELVES_MIN_APPS = 8;
+export const JUMP_BACK_IN_LIMIT = 6;
+export const RECENTLY_UPDATED_LIMIT = 6;
+export const RECENTLY_UPDATED_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
+
+/**
+ * The apps this user opened last, most recent first. Pinned and favorite apps
+ * are left out: they already sit at the top of the page.
+ */
+export function recentlyUsedItems(
+	items: readonly LibraryItem[],
+	uses: readonly { appId: string }[],
+	excluded: ReadonlySet<string>,
+	limit = JUMP_BACK_IN_LIMIT,
+): LibraryItem[] {
+	const byId = new Map(items.map((item) => [item.id, item]));
+	const result: LibraryItem[] = [];
+	for (const use of uses) {
+		if (result.length >= limit) break;
+		const item = byId.get(use.appId);
+		if (item && !excluded.has(item.id)) result.push(item);
+	}
+	return result;
+}
+
+/** Apps touched within the window, newest first. */
+export function recentlyUpdatedItems(
+	items: readonly LibraryItem[],
+	now: number,
+	limit = RECENTLY_UPDATED_LIMIT,
+	windowMs = RECENTLY_UPDATED_WINDOW_MS,
+): LibraryItem[] {
+	return sortItems(
+		items.filter((item) => {
+			const touched = lastTouchedMs(item);
+			return touched > 0 && now - touched <= windowMs;
+		}),
+		"recent",
+	).slice(0, limit);
 }
 
 /**

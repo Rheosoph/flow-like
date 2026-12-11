@@ -15,6 +15,7 @@ ARG FLOW_LIKE_CONFIG_SHA256
 RUN --mount=type=secret,id=flow_like_config,target=/tmp/flow-like.gcp.config.json \
     --mount=type=cache,target=/cargo-home,id=cargo-home-rust-beta-2026-09-27,sharing=shared \
     --mount=type=cache,target=/app/target,id=cargo-target-audit-worker-gcp-rust-beta-2026-09-27,sharing=locked \
+    sh .github/scripts/refresh-cargo-source-mtimes.sh && \
     if [ -e /tmp/flow-like.gcp.config.json ]; then \
         test -s /tmp/flow-like.gcp.config.json \
         && test -n "$FLOW_LIKE_CONFIG_SHA256" \

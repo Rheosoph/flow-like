@@ -40,11 +40,18 @@ for id in [1, 2]:
             assert read() == {"kind": "ping"}
     frame = {"kind": "call", "id": id, "method": "POST",
              "path": "/devices/release-smoke-device/bots/poll",
-             "body": {"host_id": "device:release-smoke-device"}}
+             "body": {"host_id": "device:release-smoke-device",
+                      "capabilities": ["voice_calls", "web_research"]}}
     if mode == "wrong_path":
         frame["path"] = "/devices/other-device/bots/poll"
     if mode == "wrong_body":
-        frame["body"] = {"host_id": "device:other-device"}
+        frame["body"]["host_id"] = "device:other-device"
+    if mode == "missing_capabilities":
+        del frame["body"]["capabilities"]
+    if mode == "invalid_capabilities":
+        frame["body"]["capabilities"] = "voice_calls"
+    if mode == "extra_body_field":
+        frame["body"]["ready_bot_ids"] = ["release-smoke-bot"]
     data = json.dumps(frame).encode()
     for byte in struct.pack(">I", len(data)) + data:
         os.write(1, bytes([byte]))
@@ -99,7 +106,8 @@ class WorkerSmokeTests(unittest.TestCase):
         self.assertTrue(process.stdin.closed)
 
     def test_wrong_device_scope_is_rejected(self):
-        for mode in ["wrong_path", "wrong_body"]:
+        for mode in ["wrong_path", "wrong_body", "missing_capabilities", "invalid_capabilities",
+                     "extra_body_field"]:
             with self.subTest(mode=mode), self.assertRaisesRegex(RuntimeError, "scoped poll"):
                 smoke.exercise_worker(self.worker(mode), startup_timeout=5)
 

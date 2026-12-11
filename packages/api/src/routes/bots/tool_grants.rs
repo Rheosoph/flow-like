@@ -45,7 +45,7 @@ async fn grant_host_owner<C: ConnectionTrait>(
     user: &AppUser,
     bot_id: &str,
 ) -> Result<String, ApiError> {
-    if matches!(user, AppUser::Bot(bot) if bot.turn_id.starts_with("direct:")) {
+    if matches!(user, AppUser::Bot(bot) if bot_caller::is_direct_turn(&bot.turn_id)) {
         return Err(ApiError::forbidden(
             "A direct bot app token cannot access tool approvals",
         ));

@@ -29,6 +29,8 @@ pub async fn ensure_user_exists(state: &AppState, sub: &str) -> Result<(), crate
         return Ok(());
     }
 
+    guard_deleted_account_resurrection(state, sub).await?;
+
     let now = chrono::Utc::now().fixed_offset();
     let user = user::ActiveModel {
         id: sea_orm::ActiveValue::Set(sub.to_string()),
@@ -51,6 +53,32 @@ pub async fn ensure_user_exists(state: &AppState, sub: &str) -> Result<(), crate
         }
         Err(e) => Err(e.into()),
     }
+}
+
+/// Prevents a recently purged account from being resurrected by a lingering token or
+/// background request within 24 hours of deletion completing. After 24 hours the finished
+/// job row is cleared so generic OIDC hubs that reuse subject identifiers can sign up again.
+pub(crate) async fn guard_deleted_account_resurrection(
+    state: &AppState,
+    sub: &str,
+) -> Result<(), crate::error::ApiError> {
+    let Some(job) =
+        crate::deletion::job::find(state, crate::deletion::DeletionRoot::User, sub).await?
+    else {
+        return Ok(());
+    };
+    if job.status == crate::deletion::job::STATUS_DONE {
+        let cutoff = chrono::Utc::now().fixed_offset() - chrono::Duration::hours(24);
+        if job.updated_at > cutoff {
+            return Err(crate::error::ApiError::coded(
+                axum::http::StatusCode::GONE,
+                "ACCOUNT_DELETED",
+                "This account was deleted",
+            ));
+        }
+        crate::deletion::job::clear_done(state, crate::deletion::DeletionRoot::User, sub).await?;
+    }
+    Ok(())
 }
 
 /// Uploads are signed for the file's real extension and the media-transformer
@@ -87,6 +115,7 @@ pub mod bits;
 pub mod bootstrap;
 pub mod contacts;
 pub mod data_query;
+pub mod deletion;
 pub mod get_invites;
 pub mod groups;
 pub mod handle;
@@ -124,6 +153,12 @@ pub fn routes() -> Router<AppState> {
             axum::routing::delete(pat::delete_pat::delete_pat),
         )
         .route("/info", get(user_info).put(upsert_info::upsert_info))
+        .route(
+            "/deletion",
+            get(deletion::get_status)
+                .post(deletion::request)
+                .delete(deletion::restore),
+        )
         .route(
             "/availability",
             get(availability::get)

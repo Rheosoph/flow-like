@@ -1,5 +1,6 @@
 "use client";
 import { FlowWrapper } from "@flow-like/flow-like-ui/components/flow/flow-wrapper";
+import { useApiAccountId } from "@flow-like/flow-like-ui/hooks/use-api-account-id";
 import { disposeNodeSuggestionEngine } from "@flow-like/flow-like-ui/lib/node-suggestions/engine";
 import { useTabDormancy } from "@flow-like/flow-like-ui/lib/tab-dormancy";
 import { useGlobalChatStore } from "@flow-like/flow-like-ui/state/global-chat/global-chat-store";
@@ -8,7 +9,6 @@ import { useTranslation } from "@flow-like/locales";
 import "@xyflow/react/dist/style.css";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useMemo } from "react";
-import { useAuth } from "react-oidc-context";
 
 const BOARD_DORMANCY_AFTER_MS = 3 * 60_000;
 const MODAL_CONTENT =
@@ -26,7 +26,7 @@ function boardTabBusy() {
 export default function FlowEditPage() {
 	const { t } = useTranslation("common");
 	const searchParams = useSearchParams();
-	const auth = useAuth();
+	const apiAccountId = useApiAccountId();
 	const dormant = useTabDormancy(BOARD_DORMANCY_AFTER_MS, boardTabBusy);
 	useEffect(() => {
 		if (dormant) disposeNodeSuggestionEngine();
@@ -50,7 +50,7 @@ export default function FlowEditPage() {
 			appId={appId}
 			nodeId={nodeId}
 			version={version}
-			sub={auth.user?.profile?.sub}
+			sub={apiAccountId}
 			externalAssistant
 		/>
 	);

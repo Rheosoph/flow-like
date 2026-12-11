@@ -50,24 +50,20 @@ import {
 	ADMIN_SECTIONS,
 	AdminDashboardNavigation,
 } from "./admin-dashboard-navigation";
+import { useGovOverview } from "./governance/api";
+import { govHref } from "./governance/links";
 
 const UsageOverviewSection = lazy(() =>
 	import("./admin-dashboard-details").then((module) => ({
 		default: module.UsageOverviewSection,
 	})),
 );
-const GovernanceScoresSummary = lazy(() =>
-	import("./admin-dashboard-details").then((module) => ({
-		default: module.GovernanceScoresSummary,
+const GovernanceDashboardSummary = lazy(() =>
+	import("./governance/dashboard-summary").then((module) => ({
+		default: module.GovernanceDashboardSummary,
 	})),
 );
 const SystemHealth = lazy(() => import("./admin-dashboard-system"));
-
-interface GovernanceSummary {
-	criticalApps: number;
-	flaggedApps: number;
-	totalApps: number;
-}
 
 function useDashboardQuery<T>({
 	profile,
@@ -400,20 +396,6 @@ export function AdminDashboardPage({
 		path: "admin/packages/stats",
 		select: normalizeRegistryStats,
 	});
-	const appReviews = useDashboardQuery({
-		...context,
-		queryKey: ["admin", "publication", "requests", "dashboard"],
-		enabled: publishing,
-		path: "admin/publication/requests?status=PENDING&page=1&limit=1",
-		select: (data) => responseCount(data),
-	});
-	const suiteReviews = useDashboardQuery({
-		...context,
-		queryKey: ["admin", "publication", "suites", "dashboard"],
-		enabled: publishing,
-		path: "admin/publication/suites?status=PENDING&page=1&limit=1",
-		select: (data) => responseCount(data),
-	});
 	const solutionReviews = useDashboardQuery({
 		...context,
 		queryKey: ["admin", "solutions", "open-count"],
@@ -421,21 +403,9 @@ export function AdminDashboardPage({
 		path: "admin/solutions?page=1&limit=1&status=PENDING_REVIEW",
 		select: (data) => responseCount(data),
 	});
-	const governance = useDashboardQuery({
-		...context,
-		queryKey: ["admin", "governance", "scores", "summary"],
-		enabled: publishing,
-		path: "admin/governance/scores/summary",
-		select: (data) => {
-			const raw = data as GovernanceSummary;
-			return {
-				...raw,
-				criticalApps: responseCount(raw, "criticalApps"),
-				flaggedApps: responseCount(raw, "flaggedApps"),
-				totalApps: responseCount(raw, "totalApps"),
-			};
-		},
-	});
+	const governance = useGovOverview(publishing);
+	const governanceKpis = governance.data?.kpis;
+	const blocking = governanceKpis?.blocking ?? 0;
 	const alerts = useDashboardQuery({
 		...context,
 		queryKey: ["admin", "telemetry", "alerts", "dashboard-count"],
@@ -447,53 +417,44 @@ export function AdminDashboardPage({
 	if (publishing) {
 		queues.push({
 			id: "governance",
-			title: t("dashboardGovernanceFindings", "Governance findings"),
-			description: governance.data?.criticalApps
-				? t(
-						"dashboardCriticalFindings",
-						governance.data.criticalApps === 1
-							? "{{count}} app has critical scores. Review it first."
-							: "{{count}} apps have critical scores. Review these first.",
-						{ count: governance.data.criticalApps },
-					)
-				: t(
-						"dashboardFlaggedFindings",
-						"Apps with security or quality scores that need review.",
-					),
-			href: "/admin/governance/scores",
+			title: t("dashboardGovernanceIssues", "Governance issues"),
+			description:
+				blocking > 0
+					? t(
+							"dashboardGovernanceBlocking",
+							"{{count}} issues stop a publish. Fix these first.",
+							{
+								count: blocking,
+								defaultValue_one:
+									"{{count}} issue stops a publish. Fix it first.",
+							},
+						)
+					: t(
+							"dashboardGovernanceActions",
+							"Open actions on projects, models and EU AI Act duties.",
+						),
+			href: govHref.overview(),
 			icon: ShieldAlert,
-			priority: governance.data?.criticalApps ? 0 : 2,
-			critical: (governance.data?.criticalApps ?? 0) > 0,
+			priority: blocking > 0 ? 0 : 2,
+			critical: blocking > 0,
 			...queryState(
 				governance,
-				governance.data
-					? governance.data.criticalApps + governance.data.flaggedApps
+				governanceKpis
+					? governanceKpis.blocking + governanceKpis.action
 					: undefined,
 			),
 		});
 		queues.push({
-			id: "apps",
-			title: t("dashboardAppPublications", "App publications"),
+			id: "reviews",
+			title: t("dashboardGovernanceReviews", "Waiting for review"),
 			description: t(
-				"dashboardAppPublicationsDescription",
-				"Review apps waiting to be published.",
+				"dashboardGovernanceReviewsDescription",
+				"Apps, suites, assessments and models waiting for a decision.",
 			),
-			href: "/admin/governance",
+			href: govHref.reviews(),
 			icon: BookOpen,
 			priority: 3,
-			...queryState(appReviews, appReviews.data),
-		});
-		queues.push({
-			id: "suites",
-			title: t("dashboardSuitePublications", "Suite publications"),
-			description: t(
-				"dashboardSuitePublicationsDescription",
-				"Review suites waiting to be published.",
-			),
-			href: "/admin/governance/suites",
-			icon: LayoutGrid,
-			priority: 4,
-			...queryState(suiteReviews, suiteReviews.data),
+			...queryState(governance, governanceKpis?.waitingForReview),
 		});
 	}
 	if (telemetry)
@@ -589,7 +550,7 @@ export function AdminDashboardPage({
 		},
 		{
 			show: publishing,
-			href: "/admin/governance",
+			href: govHref.reviewsOfKind("publication"),
 			label: t("dashboardOpenPublications", "Open publications"),
 			icon: BookOpen,
 		},
@@ -763,10 +724,11 @@ export function AdminDashboardPage({
 													>
 														{t(
 															"dashboardAttentionAreas",
-															attentionCount === 1
-																? "{{count}} queue to review"
-																: "{{count}} queues to review",
-															{ count: attentionCount },
+															"{{count}} queues to review",
+															{
+																count: attentionCount,
+																defaultValue_one: "{{count}} queue to review",
+															},
 														)}
 													</Badge>
 												)}
@@ -882,13 +844,13 @@ export function AdminDashboardPage({
 													{publishing && (
 														<Metric
 															label={t(
-																"dashboardScoredApps",
-																"Apps with governance scores",
+																"dashboardGovernedProjects",
+																"Projects under governance",
 															)}
-															value={governance.data?.totalApps}
+															value={governance.data?.projectCount}
 															loading={governance.isPending}
 															error={governance.isError}
-															href="/admin/governance/scores"
+															href={govHref.projects()}
 														/>
 													)}
 												</div>
@@ -911,11 +873,7 @@ export function AdminDashboardPage({
 								{publishing && (
 									<TabsContent value="governance">
 										<Suspense fallback={<PanelLoading />}>
-											<GovernanceScoresSummary
-												profile={profile.data}
-												permission={info.data?.permission}
-												accountId={info.data?.id}
-											/>
+											<GovernanceDashboardSummary />
 										</Suspense>
 									</TabsContent>
 								)}

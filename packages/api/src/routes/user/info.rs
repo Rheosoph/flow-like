@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::{
-    entity::user,
+    entity::{template_profile, user},
     error::ApiError,
     execution::subject::account_user_id,
     middleware::jwt::{AppUser, ExecutorUse},
@@ -20,7 +20,7 @@ use axum::{
     extract::{Path, State},
 };
 use flow_like_types::{anyhow, create_id};
-use sea_orm::{ActiveModelTrait, EntityTrait};
+use sea_orm::{ActiveModelTrait, EntityTrait, PaginatorTrait};
 
 /// Sometimes when the user still has an old jwt, the user info is not updated correctly.
 /// In these cases, we want to update the value correctly.
@@ -172,6 +172,8 @@ pub async fn user_info(
         return Err(ApiError::NOT_FOUND);
     }
 
+    crate::routes::user::guard_deleted_account_resurrection(&state, &sub).await?;
+
     let handle = handle_for(
         &state.db,
         &sub,
@@ -211,8 +213,15 @@ pub async fn user_info(
         Err(err) => return Err(err.into()),
     };
 
-    // Create default profile for new user
-    if let Err(e) = create_default_profile(&state, &sub).await {
+    // Create default profile only when the hub defines no starter templates;
+    // hubs with starter profiles let first-run onboarding instantiate one.
+    let template_count = template_profile::Entity::find()
+        .count(&state.db)
+        .await
+        .unwrap_or(0);
+    if template_count == 0
+        && let Err(e) = create_default_profile(&state, &sub).await
+    {
         tracing::warn!(
             "Failed to create default profile for new user {}: {}",
             sub,

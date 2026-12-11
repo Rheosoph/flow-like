@@ -2809,7 +2809,7 @@ fn jwk_key_family_matches(jwk: &Jwk, alg: Algorithm) -> bool {
             matches!(alg, Algorithm::ES256 | Algorithm::ES384)
         }
         AlgorithmParameters::OctetKeyPair(_) => alg == Algorithm::EdDSA,
-        AlgorithmParameters::OctetKey(_) => false,
+        _ => false,
     }
 }
 
@@ -3614,6 +3614,24 @@ struct McpToolEntry {
     schema: Value,
     node_id: String,
     argument_aliases: HashMap<String, String>,
+    unfillable_arguments: Vec<UnfillableArgument>,
+}
+
+struct ToolMetadata {
+    name: String,
+    description: Option<String>,
+    schema: Value,
+    argument_aliases: HashMap<String, String>,
+    unfillable_arguments: Vec<UnfillableArgument>,
+}
+
+/// A required argument whose pin has no stored default. The Generic Event leaves such a pin
+/// unset when the caller omits it, so the run fails at its first read and the caller only
+/// sees a run failure.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct UnfillableArgument {
+    public_name: String,
+    pin_name: String,
 }
 
 fn mcp_options_response(headers: &HeaderMap) -> Response {
@@ -4203,7 +4221,23 @@ async fn mcp_tool_call_response(
         return Ok(Some(json_rpc_error(id, -32602, &reason)));
     };
 
-    let normalized_arguments = normalize_tool_arguments(arguments, &tool);
+    let normalized_arguments = normalize_tool_arguments(&arguments, &tool);
+    let missing = missing_tool_arguments(&normalized_arguments, &tool);
+    if !missing.is_empty() {
+        let reason = missing_tool_arguments_text(&tool.name, &missing);
+        let body = serde_json::to_vec(&arguments).ok().map(Bytes::from);
+        record_inbound_rejection(
+            state,
+            event_row,
+            rejection::RejectionStage::Payload,
+            reason.clone(),
+            body.as_ref(),
+        )
+        .await;
+        return Ok(Some(
+            json!({"jsonrpc": "2.0", "id": id, "result": mcp_tool_error(reason)}),
+        ));
+    }
     let mut args = normalized_arguments
         .as_object()
         .cloned()
@@ -4233,10 +4267,7 @@ async fn mcp_tool_call_response(
             "content": [{"type": "text", "text": result_text(&value)}],
             "isError": false
         }),
-        Err(err) => json!({
-            "content": [{"type": "text", "text": mcp_error_text(&err)}],
-            "isError": true
-        }),
+        Err(err) => mcp_tool_error(mcp_error_text(&err)),
     };
     if let Some(chat) = chat {
         chat.attach(&mut result);
@@ -4293,29 +4324,27 @@ fn mcp_tool_entries(board: &Board, function_refs: &[String]) -> Vec<McpToolEntry
         let Some(node) = board.nodes.get(node_id) else {
             continue;
         };
-        let (base_name, description, schema, argument_aliases) = tool_metadata(node, &board.refs);
-        let mut name = base_name.clone();
+        let metadata = tool_metadata(node, &board.refs);
+        let mut name = metadata.name.clone();
         let mut suffix = 2u32;
         while used_names.contains(&name) {
-            name = format!("{}_{}", base_name, suffix);
+            name = format!("{}_{}", metadata.name, suffix);
             suffix += 1;
         }
         used_names.insert(name.clone());
         out.push(McpToolEntry {
             name,
-            description,
-            schema,
+            description: metadata.description,
+            schema: metadata.schema,
             node_id: node_id.clone(),
-            argument_aliases,
+            argument_aliases: metadata.argument_aliases,
+            unfillable_arguments: metadata.unfillable_arguments,
         });
     }
     out
 }
 
-fn tool_metadata(
-    node: &Node,
-    board_refs: &HashMap<String, String>,
-) -> (String, Option<String>, Value, HashMap<String, String>) {
+fn tool_metadata(node: &Node, board_refs: &HashMap<String, String>) -> ToolMetadata {
     let name_source = if node.friendly_name.trim().is_empty() {
         node.name.as_str()
     } else {
@@ -4325,6 +4354,7 @@ fn tool_metadata(
     let description = resolved_mcp_description(&node.description, board_refs);
     let mut properties = serde_json::Map::new();
     let mut required = Vec::new();
+    let mut unfillable_arguments = Vec::new();
     let mut argument_aliases = HashMap::new();
     let mut used_argument_names = std::collections::HashSet::new();
     for pin in node.pins.values() {
@@ -4357,9 +4387,16 @@ fn tool_metadata(
             }
         } else {
             required.push(argument_name.clone());
+            if pin.default_value.is_none() {
+                unfillable_arguments.push(UnfillableArgument {
+                    public_name: argument_name.clone(),
+                    pin_name: pin.name.clone(),
+                });
+            }
         }
         properties.insert(argument_name, schema);
     }
+    unfillable_arguments.sort_unstable_by(|a, b| a.public_name.cmp(&b.public_name));
 
     let mut schema = json!({
         "type": "object",
@@ -4373,7 +4410,13 @@ fn tool_metadata(
         obj.insert("required".to_string(), json!(required));
     }
 
-    (name, description, schema, argument_aliases)
+    ToolMetadata {
+        name,
+        description,
+        schema,
+        argument_aliases,
+        unfillable_arguments,
+    }
 }
 
 pub(crate) fn sanitize_identifier(input: &str) -> String {
@@ -4502,9 +4545,45 @@ pub(crate) fn pin_schema(
     }
 }
 
-fn normalize_tool_arguments(arguments: Value, tool: &McpToolEntry) -> Value {
+fn mcp_tool_error(text: String) -> Value {
+    json!({
+        "content": [{"type": "text", "text": text}],
+        "isError": true
+    })
+}
+
+/// Matches keys the way the Generic Event does: exact pin name, else lowercase without `_`.
+fn payload_match_key(key: &str) -> String {
+    key.to_lowercase().replace('_', "")
+}
+
+fn missing_tool_arguments(arguments: &Value, tool: &McpToolEntry) -> Vec<String> {
+    let provided: std::collections::HashSet<String> = arguments
+        .as_object()
+        .map(|args| args.keys().map(|key| payload_match_key(key)).collect())
+        .unwrap_or_default();
+    tool.unfillable_arguments
+        .iter()
+        .filter(|argument| !provided.contains(&payload_match_key(&argument.pin_name)))
+        .map(|argument| argument.public_name.clone())
+        .collect()
+}
+
+fn missing_tool_arguments_text(tool: &str, missing: &[String]) -> String {
+    let noun = if missing.len() == 1 {
+        "argument"
+    } else {
+        "arguments"
+    };
+    format!(
+        "Missing required {noun} for {tool}: {}. Call it again with every argument its inputSchema lists under required.",
+        missing.join(", ")
+    )
+}
+
+fn normalize_tool_arguments(arguments: &Value, tool: &McpToolEntry) -> Value {
     let Some(args) = arguments.as_object() else {
-        return arguments;
+        return arguments.clone();
     };
     let mut normalized = serde_json::Map::new();
     for (key, value) in args {
@@ -6056,7 +6135,8 @@ mod tests {
         node.add_output_pin("_client", "Client", "Client", super::VariableType::Struct);
         let refs = super::HashMap::new();
 
-        let (_, _, schema, aliases) = super::tool_metadata(&node, &refs);
+        let metadata = super::tool_metadata(&node, &refs);
+        let (schema, aliases) = (metadata.schema, metadata.argument_aliases);
         assert_eq!(schema["type"], json!("object"));
         assert_eq!(schema["properties"], json!({}));
         assert!(schema.get("required").is_none());
@@ -6068,7 +6148,8 @@ mod tests {
             "Maximum notes",
             super::VariableType::Integer,
         );
-        let (_, _, schema, aliases) = super::tool_metadata(&node, &refs);
+        let metadata = super::tool_metadata(&node, &refs);
+        let (schema, aliases) = (metadata.schema, metadata.argument_aliases);
         assert_eq!(
             schema["properties"],
             json!({"limit": {"type": "integer", "description": "Maximum notes"}})
@@ -6098,7 +6179,7 @@ mod tests {
         .set_default_value(Some(json!(20)));
         let refs = super::HashMap::new();
 
-        let (_, _, schema, _) = super::tool_metadata(&node, &refs);
+        let schema = super::tool_metadata(&node, &refs).schema;
         assert_eq!(schema["required"], json!(["query"]));
         assert_eq!(
             schema["properties"]["limit"],
@@ -6127,10 +6208,88 @@ mod tests {
         .set_default_value(Some(json!(null)));
         let refs = super::HashMap::new();
 
-        let (_, _, schema, _) = super::tool_metadata(&node, &refs);
+        let metadata = super::tool_metadata(&node, &refs);
+        let schema = metadata.schema;
         assert!(schema.get("required").is_none());
         assert_eq!(schema["properties"]["query"]["default"], json!(""));
         assert_eq!(schema["properties"]["cursor"]["default"], json!(""));
+        assert!(metadata.unfillable_arguments.is_empty());
+    }
+
+    fn get_template_tool() -> super::McpToolEntry {
+        let mut node = super::Node::new("events_generic", "Get Template", "Get", "Tests");
+        node.add_output_pin(
+            "template",
+            "Template",
+            "Template name",
+            super::VariableType::String,
+        );
+        node.add_output_pin(
+            "doc_format",
+            "Format",
+            "Output format",
+            super::VariableType::String,
+        )
+        .set_default_value(Some(json!("pdf")));
+        node.add_output_pin("note", "Note", "Free text", super::VariableType::String)
+            .set_options(PinOptions::new().set_optional(true).build());
+        let metadata = super::tool_metadata(&node, &super::HashMap::new());
+        super::McpToolEntry {
+            name: metadata.name,
+            description: metadata.description,
+            schema: metadata.schema,
+            node_id: "node".to_string(),
+            argument_aliases: metadata.argument_aliases,
+            unfillable_arguments: metadata.unfillable_arguments,
+        }
+    }
+
+    #[test]
+    fn only_required_pins_without_a_stored_default_are_unfillable() {
+        let tool = get_template_tool();
+        assert_eq!(tool.schema["required"], json!(["format", "template"]));
+        assert_eq!(
+            tool.unfillable_arguments,
+            vec![super::UnfillableArgument {
+                public_name: "template".to_string(),
+                pin_name: "template".to_string(),
+            }]
+        );
+    }
+
+    #[test]
+    fn a_tool_call_without_an_unfillable_argument_is_refused_by_name() {
+        let tool = get_template_tool();
+        for arguments in [json!({}), json!({"name": "invoice"}), json!(null)] {
+            let normalized = super::normalize_tool_arguments(&arguments, &tool);
+            assert_eq!(
+                super::missing_tool_arguments(&normalized, &tool),
+                vec!["template".to_string()],
+                "{arguments}"
+            );
+        }
+        assert_eq!(
+            super::missing_tool_arguments_text("get_template", &["template".to_string()]),
+            "Missing required argument for get_template: template. Call it again with every argument its inputSchema lists under required."
+        );
+    }
+
+    #[test]
+    fn a_tool_call_passes_when_the_event_would_match_the_argument() {
+        let tool = get_template_tool();
+        for arguments in [
+            json!({"template": "invoice"}),
+            json!({"Template": "invoice"}),
+            json!({"TEMPLATE": "invoice"}),
+            json!({"tem_plate": "invoice"}),
+            json!({"template": null}),
+        ] {
+            let normalized = super::normalize_tool_arguments(&arguments, &tool);
+            assert!(
+                super::missing_tool_arguments(&normalized, &tool).is_empty(),
+                "{arguments}"
+            );
+        }
     }
 
     #[test]

@@ -1151,9 +1151,28 @@ describe("accentColor", () => {
 			categoryColor(appCategoryForPackage("DOCUMENT_PROCESSING")),
 		);
 		expect(appCategoryForPackage("DOCUMENT_PROCESSING")).toBe(
-			IAppCategory.Productivity,
+			IAppCategory.DocumentsKnowledge,
 		);
-		expect(accentColor("auto", P.privacyBlur)).toBe(categoryColor("Other"));
+		expect(accentColor("auto", P.privacyBlur)).toBe(
+			categoryColor("DataAnalytics"),
+		);
+	});
+
+	test("new package domains use their specific category accents", () => {
+		expect(appCategoryForPackage("EDUCATION")).toBe(
+			IAppCategory.LearningUniversity,
+		);
+		expect(appCategoryForPackage("DEVOPS")).toBe(IAppCategory.DeveloperTools);
+		expect(appCategoryForPackage("HR_PEOPLE")).toBe(IAppCategory.HrPeople);
+		expect(appCategoryForPackage("COMPLIANCE_REGULATORY")).toBe(
+			IAppCategory.SecurityCompliance,
+		);
+		expect(appCategoryForPackage("IOT_INDUSTRIAL")).toBe(
+			IAppCategory.IndustrialIot,
+		);
+		expect(appCategoryForPackage("SCIENTIFIC_ENGINEERING")).toBe(
+			IAppCategory.ScienceEngineering,
+		);
 	});
 
 	test("a collection takes its first preview item's color", () => {

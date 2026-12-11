@@ -55,6 +55,52 @@ export interface WebBackendRef {
 	profile?: IProfile;
 	auth?: AuthContextProps;
 	queryClient?: QueryClient;
+	apiAccount?: { scope: string; id: string };
+}
+
+export function apiAccountScope(backend: WebBackendRef): string | undefined {
+	const auth = backend.auth;
+	if (
+		!auth?.isAuthenticated ||
+		!auth.user?.access_token ||
+		!auth.user.profile.sub
+	)
+		return;
+	return JSON.stringify([
+		getApiOrigin(),
+		auth.user.profile.iss,
+		auth.user.profile.sub,
+	]);
+}
+
+export function getApiAccountId(backend: WebBackendRef): string | undefined {
+	const scope = apiAccountScope(backend);
+	return scope && backend.apiAccount?.scope === scope
+		? backend.apiAccount.id
+		: undefined;
+}
+
+export function rememberApiAccountId(
+	backend: WebBackendRef,
+	scope: string | undefined,
+	id: unknown,
+): string {
+	if (!scope || scope !== apiAccountScope(backend))
+		throw new Error("Your account changed. Try again.");
+	if (typeof id !== "string" || !id)
+		throw new Error("The API returned no account identifier.");
+	backend.apiAccount = { scope, id };
+	return id;
+}
+
+export async function requireApiAccountId(
+	backend: WebBackendRef,
+): Promise<string> {
+	const existing = getApiAccountId(backend);
+	if (existing) return existing;
+	const scope = apiAccountScope(backend);
+	const info = await apiGet<{ id: string }>("user/info", backend.auth);
+	return rememberApiAccountId(backend, scope, info.id);
 }
 
 export function getApiBaseUrl(): string {

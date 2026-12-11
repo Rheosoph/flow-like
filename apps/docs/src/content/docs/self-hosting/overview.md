@@ -36,6 +36,12 @@ before serving API traffic. Existing installations can retain qualified external
 services. A custom S3 endpoint must support the scoped temporary credentials
 required by runtimes and clients.
 
+## Company sign-in
+
+Company browser sign-in can use [Microsoft Entra ID](/self-hosting/entra-id/)
+across these deployment options and cloud backends. Configure the identity
+provider independently of the hosting platform.
+
 ## Execution Backends
 
 The self-hosted API sends interactive requests to a Rust execution manager and

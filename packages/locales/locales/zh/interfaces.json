@@ -4,14 +4,12 @@
 	"2SetTheUrlTo": "2. 将 URL 设置为:",
 	"3AddQueryParametersDynamicallyUsingShortcutVariables": "3. 使用 Shortcuts 变量动态添加查询参数",
 	"accentColor": "强调色",
-	"active": "已启用",
 	"add": "添加",
 	"adjustTheExpressionToSeeUpcomingRuns": "调整表达式以查看接下来的运行时间.",
 	"aHelpfulBotForMyServer": "为我的服务器提供帮助的机器人",
 	"aHelpfulBotPoweredByFlowlike": "由 Flow-Like 驱动的智能机器人",
 	"aiDisclosure": "AI 使用声明",
 	"alias": "别名",
-	"allDone": "全部完成！",
 	"allowAccessWithoutAuthenticationUseWithCaution": "允许无需身份验证即可访问（请谨慎使用）",
 	"allowFileUpload": "允许上传文件",
 	"allowVoiceInput": "允许语音输入",
@@ -28,7 +26,6 @@
 	"arguments": "参数",
 	"arrayLength": "数组({{length}})",
 	"attachImagesOfEmbeddedWidgetsToTheModelapossContextSoVisioncapableModelsCanReactToTheRenderedUi": "将嵌入式小组件的图像附加到模型上下文中，以便支持视觉的模型可以对渲染后的界面做出响应",
-	"attachments": "附件",
 	"audioOnly": "仅音频",
 	"authAuthtext": "认证:  {{authText}}",
 	"authentication": "认证",
@@ -77,7 +74,6 @@
 	"cloudflareTunnel": "Cloudflare Tunnel",
 	"codeExamples": "代码示例",
 	"commandPrefix": "命令前缀",
-	"completedcountLengthCompleted": "已完成 {{completedCount}} / {{length}}",
 	"configureEventSettings": "配置事件设置",
 	"configureIntents": "配置意图",
 	"configureYourTelegramBotWebhookUsingThisCommand": "使用以下命令配置你的 Telegram 机器人回调：",
@@ -93,13 +89,10 @@
 	"countConfigured_zero": "无",
 	"countConfigured_one": "已配置 {{count}} 项",
 	"countConfigured_other": "已配置 {{count}} 项",
-	"countFilesSelected_one": "{{count}} 文件已选择",
-	"countFilesSelected_other": "已选择 {{count}} 个文件",
 	"createLauncherIconsForQuickActions": "为快捷操作创建启动图标",
 	"cronExpression": "Cron 表达式",
 	"cronJob": "Cron 任务",
 	"cssIsSanitizedAndScopedToThisChatUse": "CSS 会经过净化处理, 且仅作用于此聊天. 请使用",
-	"currentlyShowingTheBuiltinExamples": "当前显示的是内置示例",
 	"currentMcpSetup": "当前 MCP 设置",
 	"currentMode": "当前模式",
 	"currentSetup": "当前设置",
@@ -136,9 +129,7 @@
 	"enableVoiceModeWithAutoSilenceDetection": "启用带自动静音检测的语音模式",
 	"endpoint": "端点",
 	"endpointUrl": "端点 URL",
-	"enterJsonValue": "输入 JSON 值",
 	"enterTokenOrGenerateOne": "输入令牌或自动生成",
-	"enterVal": "输入{{val}}",
 	"enterYourTelegramBotToken": "输入你的 Telegram 机器人令牌",
 	"eventId": "事件 ID",
 	"eventTypesWithoutInterfaceSupportHandleDataAutomaticallyWithoutRequiringUserInteraction": "不支持界面的事件类型会自动处理数据，无需用户交互。",
@@ -249,6 +240,19 @@
 	"localPolling": "本地（轮询）",
 	"localSetupGatewayMode": "本地设置（网关模式）",
 	"localSetupPollingMode": "本地设置（轮询模式）",
+	"locationDisclosure": {
+		"backgroundBullet1": "",
+		"backgroundBullet2": "",
+		"backgroundBullet3": "",
+		"backgroundLead": "",
+		"backgroundTitle": "",
+		"foregroundBullet1": "",
+		"foregroundBullet2": "",
+		"foregroundBullet3": "",
+		"foregroundLead": "",
+		"foregroundTitle": "",
+		"privacyPolicy": ""
+	},
 	"logBatchSize": "日志批量大小",
 	"logFlushIntervalMs": "日志刷新间隔（毫秒）",
 	"manualSetupIfAutomaticFails": "手动设置(自动设置失败时)",
@@ -324,16 +328,13 @@
 	"pickADate": "选择日期",
 	"placeholderImage": "占位图片",
 	"platformSpeechtotextSendText": "平台语音转文字(发送文本)",
-	"prefixForBotCommandsDefault": "机器人命令前缀(默认: /)",
 	"prefixForBotCommandsEgHelp": "机器人命令前缀(例如 !help)",
 	"prefixForBotCommandsEgStart": "",
 	"preparingInterface": "",
 	"presetsFollowTheAppModeAndCopyTheirFullSourceIntoTheEditorBelow": "预设会跟随应用模式，并将其完整源码复制到下方的编辑器中。",
 	"primaryEmailAddressForSendingAndReceiving": "用于收发邮件的主要电子邮件地址",
 	"privileged": "特权",
-	"processing": "处理中",
 	"processingData": "",
-	"progress": "进度",
 	"prompts": "提示词",
 	"proTips": "💡 实用技巧",
 	"publicAlias": "公开别名",
@@ -367,14 +368,11 @@
 	"remove": "移除",
 	"removeAlias": "移除别名",
 	"requestBodyJson": "请求体（JSON）",
+	"requiredBearerTokenForApiRequests": "API 请求所需的 Bearer 令牌",
 	"requireVisionModel": "",
 	"requireVisionModelDescription": "",
-	"required": "",
-	"requiredBearerTokenForApiRequests": "API 请求所需的 Bearer 令牌",
-	"reset": "重置",
 	"resources": "资源",
 	"resourcesPrompts": "资源 / 提示",
-	"respondOnlyToMentions": "仅回复提及",
 	"respondToDirectMessages": "回复私信",
 	"respondToMentions": "回复提及",
 	"respondToPrivateMessages": "回复私聊消息",
@@ -382,7 +380,6 @@
 	"responseSettings": "响应设置",
 	"restApiServer": "REST API 服务器",
 	"restartPolicy": "重启策略",
-	"result": "结果",
 	"retry": "",
 	"routeConflicts": "路由冲突",
 	"routes": "路由",
@@ -424,9 +421,7 @@
 	"shownAsACircleSoASquareImageWorksBestStorageImagesAreSecurelyResolvedWheneverTheChatOpens": "以圆形显示，因此正方形图片效果最佳。存储图片会在每次打开聊天时安全解析。",
 	"shownAutomaticallyAfterYouEditAPreset": "编辑预设后会自动显示。",
 	"size": "大小",
-	"sizeBytes": "{{size}} 字节",
 	"small": "小",
-	"somethingWentWrong": "出错了",
 	"spinsUpARemoteRestApiServerEndpointsMethodsAuthenticationAndRequestSchemasAreDeclaredInsideTheWorkflowBoardTheServerIsMountedAt": "启动一个远程 REST API 服务器。端点、方法、身份验证和请求架构均在工作流画布中声明。服务器挂载于",
 	"stepValOfLength": "第 {{val}} 步，共 {{length}} 步",
 	"streamableHttp": "可流式传输的 HTTP",
@@ -580,7 +575,6 @@
 	"teamsTenantIdHelpBot": "",
 	"teamsThisServerDoesNotSupportTeamsBots": "",
 	"teamsUpdateAppAfterChanges": "更改读取权限后，或 Flow-Like 更新 Teams 应用后，请重新下载应用并在 Teams 中更新。",
-	"teamsUpdateAppAfterPermissionChange": "",
 	"teamsUsingTheBotInAnotherTenant": "",
 	"teamsWhatTheBotCanRead": "",
 	"teamsWhatTheBotCanReadHint": "",
@@ -597,9 +591,7 @@
 	"theme": "主题",
 	"theOrbHoldsThisPoseItDoesNotFollowWhatTheAssistantIsActuallyDoing": "该球体会保持此姿态——它并不会跟随助手实际执行的操作。",
 	"theRouteSegmentThatIdentifiesThisTrigger": "标识此触发器的路由段",
-	"theseAreGenericAddingYourOwnReplacesThemEntirely": "这些是通用示例。添加您自己的内容将完全替换它们。",
 	"theTunnelStaysActiveAsLongAsTheCommandRuns": "• 只要命令持续运行，隆道就会保持启用",
-	"thinking": "思考中",
 	"thinkingLevelHigh": "",
 	"thinkingLevelLow": "",
 	"thinkingLevelMid": "",
@@ -610,7 +602,6 @@
 	"thisCssNoLongerMatchesAPreset": "此 CSS 已不匹配任何预设。",
 	"thisEventIsConfiguredToRunRemotelyButNoHubDomainIsAvailableSignInToAHubThatSupportsHttpSinksOrSwitchTheEventToRunLocally": "此事件已配置为远程运行，但没有可用的 Hub 域名。请登录支持 HTTP Sink 的 Hub，或将该事件切换为本地运行。",
 	"thisEventTypeDoesNotSupportACustomInterface": "此事件类型不支持自定义界面",
-	"thisFieldIsRequired": "",
 	"thisGeneratesARandom": "这将生成一个随机",
 	"thisInterfaceExistsButItsContentCouldNotBeFetchedOnThisDevice": "此界面存在，但无法在此设备上获取其内容。",
 	"thisInterfaceHasNotBeenDownloadedToThisDeviceYetItOpensAutomaticallyOnceYouAreBackOnline": "此界面尚未下载到本设备。恢复网络连接后将自动打开。",
@@ -642,8 +633,6 @@
 	"useCases": "💡 使用场景",
 	"useMyTimezone": "使用我的时区",
 	"useTheGenerated": "使用生成的",
-	"valKb": "{{val}} KB",
-	"valMb": "{{val}} MB",
 	"value": "值",
 	"version": "版本",
 	"visualStyle": "视觉样式",
@@ -668,6 +657,7 @@
 		"dock": {
 			"addIt": "",
 			"addThem": "",
+			"afterRun_one": "",
 			"afterRun_other": "",
 			"afterRunChange": "",
 			"afterRunChangeLabel": "",
@@ -678,17 +668,22 @@
 			"backObject": "",
 			"blocked": "",
 			"capButton": "",
+			"capSentence_one": "",
 			"capSentence_other": "",
+			"changes_one": "",
 			"changes_other": "",
 			"cleared": "",
 			"clearedBoth": "",
+			"clearedFiles_one": "",
 			"clearedFiles_other": "",
 			"clearedPart": "",
+			"clearedRuns_one": "",
 			"clearedRuns_other": "",
 			"clearQueue": "",
 			"failed": "",
 			"failedAtStep": "",
 			"failedAtStepTitle": "",
+			"failures_one": "",
 			"failures_other": "",
 			"fieldReset": "",
 			"fileRefusedLink": "",
@@ -699,16 +694,22 @@
 			"holdTitle": "",
 			"inputsIn": "",
 			"inputsInEnter": "",
+			"inputsInMisfit_one": "",
 			"inputsInMisfit_other": "",
+			"inputsInPick_one": "",
 			"inputsInPick_other": "",
+			"leftOutMany_one": "",
 			"leftOutMany_other": "",
 			"leftOutOne": "",
+			"missing_one": "",
 			"missing_other": "",
 			"missingNext": "",
 			"missingPrev": "",
+			"more_one": "",
 			"more_other": "",
 			"nextFile": "",
 			"nextFilesCapped": "",
+			"nextFilesRemoved_one": "",
 			"nextFilesRemoved_other": "",
 			"no": "",
 			"noSave": "",
@@ -726,12 +727,15 @@
 			"paneRunning": "",
 			"panes": "",
 			"paneUnseen": "",
+			"perRunNow_one": "",
 			"perRunNow_other": "",
 			"presetApplied": "",
+			"presetAppliedMisfit_one": "",
 			"presetAppliedMisfit_other": "",
 			"presetDeleted": "",
 			"presetSaved": "",
 			"presetUpdated": "",
+			"problems_one": "",
 			"problems_other": "",
 			"problemsNext": "",
 			"problemsPrev": "",
@@ -760,29 +764,14 @@
 			"startPairs": "",
 			"startPlain": "",
 			"startQueued": "",
+			"startSending_one": "",
 			"startSending_other": "",
 			"startStarted": "",
 			"stop": "",
 			"stopRun": "",
 			"stopTitle": "",
 			"undo": "",
-			"yes": "",
-			"afterRun_one": "",
-			"capSentence_one": "",
-			"changes_one": "",
-			"clearedFiles_one": "",
-			"clearedRuns_one": "",
-			"failures_one": "",
-			"inputsInMisfit_one": "",
-			"inputsInPick_one": "",
-			"leftOutMany_one": "",
-			"missing_one": "",
-			"more_one": "",
-			"nextFilesRemoved_one": "",
-			"perRunNow_one": "",
-			"presetAppliedMisfit_one": "",
-			"problems_one": "",
-			"startSending_one": ""
+			"yes": ""
 		},
 		"field": {
 			"changed": "",
@@ -795,6 +784,7 @@
 			},
 			"clear": "",
 			"clearAria": "",
+			"count_one": "",
 			"count_other": "",
 			"date": {
 				"calendarAria": "",
@@ -803,9 +793,9 @@
 				"placeholder": "",
 				"previousMonth": "",
 				"readsAs": "",
+				"readsAsPast_one": "",
 				"readsAsPast_other": "",
-				"shortcutHint": "",
-				"readsAsPast_one": ""
+				"shortcutHint": ""
 			},
 			"file": {
 				"addIt": "",
@@ -906,25 +896,26 @@
 			"show": "",
 			"showAria": "",
 			"unsupported": "",
-			"withheldPlaceholder": "",
-			"count_one": ""
+			"withheldPlaceholder": ""
 		},
 		"preset": {
 			"button": {
 				"aria": {
 					"active": "",
+					"edited_one": "",
 					"edited_other": "",
-					"none": "",
-					"edited_one": ""
+					"none": ""
 				},
 				"label": "",
 				"title": ""
 			},
 			"menu": {
+				"changes_one": "",
 				"changes_other": "",
 				"delete": "",
 				"empty": "",
 				"find": "",
+				"more_one": "",
 				"more_other": "",
 				"noMatch": "",
 				"onOpen": "",
@@ -932,14 +923,13 @@
 				"saveFirst": "",
 				"saveNew": "",
 				"title": "",
-				"update": "",
-				"changes_one": "",
-				"more_one": ""
+				"update": ""
 			},
 			"save": {
 				"cancel": "",
 				"clash": "",
 				"count": "",
+				"defaults_one": "",
 				"defaults_other": "",
 				"files": "",
 				"hint": "",
@@ -956,8 +946,7 @@
 				"submit": "",
 				"submitUpdate": "",
 				"title": "",
-				"titleUpdate": "",
-				"defaults_one": ""
+				"titleUpdate": ""
 			},
 			"sheet": {
 				"close": ""
@@ -968,8 +957,8 @@
 				"change": "",
 				"changeAria": "",
 				"none": "",
-				"summary_other": "",
-				"summary_one": ""
+				"summary_one": "",
+				"summary_other": ""
 			},
 			"filter": {
 				"all": "",
@@ -1016,24 +1005,24 @@
 		"shell": {
 			"home": "",
 			"leave": {
+				"files_one": "",
 				"files_other": "",
 				"leave": "",
 				"one": "",
+				"runs_one": "",
 				"runs_other": "",
 				"stay": "",
 				"title": "",
-				"two": "",
-				"files_one": "",
-				"runs_one": ""
+				"two": ""
 			},
 			"live": {
+				"capReached_one": "",
 				"capReached_other": "",
 				"done": "",
 				"failed": "",
 				"failedAt": "",
 				"lost": "",
-				"stopped": "",
-				"capReached_one": ""
+				"stopped": ""
 			},
 			"navigate": "",
 			"regionInputs": "",
@@ -1072,15 +1061,15 @@
 		},
 		"short": {
 			"empty": "",
+			"entries_one": "",
 			"entries_other": "",
+			"files_one": "",
 			"files_other": "",
 			"none": "",
 			"off": "",
 			"on": "",
 			"today": "",
-			"yesterday": "",
-			"entries_one": "",
-			"files_one": ""
+			"yesterday": ""
 		},
 		"stage": {
 			"action": {
@@ -1101,6 +1090,9 @@
 			"bar": {
 				"doneIn": "",
 				"failedAfter": "",
+				"inLine_ordinal_one": "",
+				"inLine_ordinal_two": "",
+				"inLine_ordinal_few": "",
 				"inLine_ordinal_other": "",
 				"pinned": "",
 				"reason": {
@@ -1110,14 +1102,11 @@
 					"promptCancelled": "",
 					"removedFromQueue": ""
 				},
+				"sendingSoon_one": "",
 				"sendingSoon_other": "",
 				"step": "",
 				"stoppedAt": "",
-				"waitingForPlace": "",
-				"inLine_ordinal_one": "",
-				"inLine_ordinal_two": "",
-				"inLine_ordinal_few": "",
-				"sendingSoon_one": ""
+				"waitingForPlace": ""
 			},
 			"chips": {
 				"changedTo": "",
@@ -1126,6 +1115,7 @@
 			},
 			"compare": {
 				"beside": "",
+				"differ_one": "",
 				"differ_other": "",
 				"hint": "",
 				"input": "",
@@ -1137,8 +1127,7 @@
 				"secondRun": "",
 				"unpin": "",
 				"widen": "",
-				"widenBeside": "",
-				"differ_one": ""
+				"widenBeside": ""
 			},
 			"empty": {
 				"hint": "",
@@ -1175,10 +1164,10 @@
 				"unpin": ""
 			},
 			"more": {
-				"failed_other": "",
-				"label_other": "",
 				"failed_one": "",
-				"label_one": ""
+				"failed_other": "",
+				"label_one": "",
+				"label_other": ""
 			},
 			"note": {
 				"failure": {
@@ -1243,10 +1232,10 @@
 				"steps": ""
 			},
 			"steps": {
+				"finished_one": "",
 				"finished_other": "",
 				"hide": "",
-				"show": "",
-				"finished_one": ""
+				"show": ""
 			},
 			"strip": {
 				"label": ""
@@ -1281,6 +1270,5 @@
 		}
 	},
 	"yourAppName": "你的应用名称",
-	"yourDiscordBotToken": "你的 Discord 机器人令牌",
-	"yourTaskCompletedSuccessfully": "你的任务已成功完成"
+	"yourDiscordBotToken": "你的 Discord 机器人令牌"
 }

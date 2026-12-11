@@ -64,6 +64,20 @@ def wait_for_exit(process, timeout, expected, context):
     return result
 
 
+def is_scoped_poll(frame, previous_id):
+    body = frame.get("body")
+    return (set(frame) == {"kind", "id", "method", "path", "body"}
+            and frame["kind"] == "call" and frame["method"] == "POST"
+            and frame["path"] == f"/devices/{DEVICE}/bots/poll"
+            and isinstance(body, dict) and set(body) == {"host_id", "capabilities"}
+            and body["host_id"] == f"device:{DEVICE}"
+            and isinstance(body["capabilities"], list)
+            and all(isinstance(capability, str) and capability
+                    for capability in body["capabilities"])
+            and type(frame["id"]) is int and frame["id"] > 0
+            and frame["id"] != previous_id)
+
+
 def exercise_worker(process, startup_timeout=60, shutdown_timeout=35, keepalive_interval=5,
                     parent_loss="eof", init_timeout=40):
     if parent_loss == "unconfigured":
@@ -88,13 +102,9 @@ def exercise_worker(process, startup_timeout=60, shutdown_timeout=35, keepalive_
     previous_id = None
     for _ in range(2):
         frame = read_frame(process.stdout, deadline, keepalive)
-        if (set(frame) != {"kind", "id", "method", "path", "body"}
-                or frame["kind"] != "call" or frame["method"] != "POST"
-                or frame["path"] != f"/devices/{DEVICE}/bots/poll"
-                or frame["body"] != {"host_id": f"device:{DEVICE}"}
-                or type(frame["id"]) is not int or frame["id"] <= 0
-                or frame["id"] == previous_id):
-            raise RuntimeError("Worker did not send the expected scoped poll")
+        if not is_scoped_poll(frame, previous_id):
+            received = json.dumps(frame, separators=(",", ":"))[:2048]
+            raise RuntimeError(f"Worker did not send the expected scoped poll: {received}")
         previous_id = frame["id"]
         body = json.dumps({"bots": [], "turns": [], "next_poll_ms": 500}).encode()
         write_frame(process.stdin, {

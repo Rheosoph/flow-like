@@ -3,7 +3,7 @@ import {
 	getBezierPath,
 	getSmoothStepPath,
 	getStraightPath,
-} from "@xyflow/react";
+} from "@xyflow/system";
 import { buildLayoutGraph } from "./build";
 import { REROUTE_HEIGHT, REROUTE_WIDTH, stableHandleOffset } from "./measure";
 import type { AutoLayoutInput, LEdge, LGraph, LayoutBox } from "./types";

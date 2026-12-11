@@ -6,6 +6,7 @@ import {
 	describeMicroWidgetSandbox,
 	isMicroWidgetLocalSource,
 	isMicroWidgetNetworkSource,
+	microWidgetFrameAllow,
 	microWidgetFrameSandbox,
 	serializeMicroWidgetCsp,
 } from "./micro-widget-sandbox-policy";
@@ -27,7 +28,15 @@ const fixture = JSON.parse(
 		),
 		"utf8",
 	),
-) as { documentCsp: DocumentCspCase[] };
+) as {
+	documentCsp: DocumentCspCase[];
+	documentIsolation: {
+		name: string;
+		policy: WidgetPolicy;
+		header: string | null;
+		frameAllow: string | null;
+	}[];
+};
 
 /** These cases exercise the Rust builder's input hardening; descriptors never carry such values. */
 const BACKEND_HARDENING_CASES = new Set([
@@ -258,5 +267,31 @@ describe("describeMicroWidgetSandbox", () => {
 		// a stored or received policy may carry it; unknown keys stay rejected
 		expect(readWidgetPolicy({ links: true })).toEqual({ links: true });
 		expect(readWidgetPolicy({ popups: true })).toBeNull();
+	});
+
+	test("threads isolates the widget document only, as the fixture pins it", () => {
+		expect(fixture.documentIsolation.length).toBeGreaterThanOrEqual(5);
+		for (const entry of fixture.documentIsolation) {
+			expect({
+				name: entry.name,
+				header:
+					describeMicroWidgetSandbox(entry.policy).isolation?.value ?? null,
+				frameAllow: microWidgetFrameAllow(entry.policy) ?? null,
+			}).toEqual({
+				name: entry.name,
+				header: entry.header,
+				frameAllow: entry.frameAllow,
+			});
+		}
+		// the CSP and the sandbox tokens do not change with threads
+		const withThreads = describeMicroWidgetSandbox({ threads: true });
+		const baseline = describeMicroWidgetSandbox({});
+		expect(withThreads.csp).toEqual(baseline.csp);
+		expect(withThreads.sandbox).toEqual(baseline.sandbox);
+		expect(microWidgetFrameSandbox({ threads: true })).toBe(
+			"allow-scripts allow-forms",
+		);
+		expect(microWidgetFrameAllow(null)).toBeUndefined();
+		expect(readWidgetPolicy({ threads: true })).toEqual({ threads: true });
 	});
 });

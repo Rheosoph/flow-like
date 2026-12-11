@@ -43,12 +43,14 @@ spec:
             capabilities: {drop: [ALL]}
             seccompProfile: {type: RuntimeDefault}
           volumeMounts:
+            {{- include "flow-like.trustMount" . | nindent 12 }}
             - {name: tmp, mountPath: /tmp}
           readinessProbe:
             httpGet: {path: /ready, port: http}
           livenessProbe:
             httpGet: {path: /health, port: http}
           env:
+            {{- include "flow-like.trustEnv" . | nindent 12 }}
             - name: EXECUTION_ISOLATION_MODE
               value: trusted_shared
             - name: EXECUTION_TIMEOUT_SECONDS
@@ -94,6 +96,7 @@ spec:
             {{- toYaml . | nindent 12 }}
           {{- end }}
       volumes:
+        {{- include "flow-like.trustVolume" . | nindent 8 }}
         - name: tmp
           emptyDir: {sizeLimit: 256Mi}
 {{- end }}

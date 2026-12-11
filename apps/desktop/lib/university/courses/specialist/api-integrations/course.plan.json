@@ -388,6 +388,38 @@
 										"choice-1"
 									]
 								}
+							},
+							{
+								"id": "challenge-api-response-evidence-v1",
+								"kind": "MULTIPLE_CHOICE",
+								"prompt": "A read returns 503, and a separate create request times out after sending its body. Which two responses fit the evidence?",
+								"explanation": "A read may be safe to retry within limits. A timed-out write has an unknown outcome; reconcile it or use an enforced idempotency contract. Authentication failures need a credential repair.",
+								"points": 10,
+								"position": 3,
+								"payload": {
+									"options": [
+										{
+											"id": "bounded-read",
+											"label": "Retry the read with a finite attempt limit and delay."
+										},
+										{
+											"id": "reconcile-write",
+											"label": "Check the create operation’s recorded outcome before repeating it."
+										},
+										{
+											"id": "repeat-create",
+											"label": "Repeat the create immediately because a timeout proves no record was written."
+										},
+										{
+											"id": "all-failures",
+											"label": "Apply the same three-retry policy to every failure, including 401."
+										}
+									],
+									"correct": [
+										"bounded-read",
+										"reconcile-write"
+									]
+								}
 							}
 						],
 						"appRefs": []

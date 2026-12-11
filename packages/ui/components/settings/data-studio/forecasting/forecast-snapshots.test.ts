@@ -282,3 +282,45 @@ it("retains timestamp interpretation in saved requests and invalidates a run whe
 		}).request.mapping.timestamp_format,
 	).toBeUndefined();
 });
+
+describe("resample in saved forecasts", () => {
+	const resample = {
+		every: 100,
+		unit: "millisecond" as const,
+		aggregation: "sum" as const,
+		empty_intervals: "zero" as const,
+	};
+
+	it("round-trips through capture and restore and changes the fingerprint", () => {
+		const combined = request();
+		combined.mapping = {
+			...combined.mapping,
+			frequency_ms: undefined,
+			resample,
+		};
+		const restored = restoreForecastSetup(captureForecastRequest(combined));
+		expect(restored.request.mapping.resample).toEqual(resample);
+		expect(forecastRequestFingerprint(restored.request)).toBe(
+			forecastRequestFingerprint(combined),
+		);
+		expect(forecastRequestFingerprint(combined)).not.toBe(
+			forecastRequestFingerprint({
+				...combined,
+				mapping: { ...combined.mapping, resample: { ...resample, every: 200 } },
+			}),
+		);
+	});
+
+	it("treats an omitted resample and null as the same setup", () => {
+		const plain = request();
+		const withNull = JSON.parse(
+			JSON.stringify({
+				...plain,
+				mapping: { ...plain.mapping, resample: null },
+			}),
+		);
+		expect(forecastRequestFingerprint(withNull)).toBe(
+			forecastRequestFingerprint(plain),
+		);
+	});
+});

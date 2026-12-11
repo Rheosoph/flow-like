@@ -153,14 +153,16 @@ async function openTab(label: string) {
 }
 
 describe("AdminDashboardPage", () => {
-	it("renders Rust registry counts and combines disjoint governance risk groups", async () => {
+	it("renders Rust registry counts and governance issues from the overview", async () => {
 		await render();
 		await settled(() => {
 			expect(queue("Package reviews").textContent).toMatch(/4$/);
-			expect(queue("Governance findings").textContent).toMatch(/7$/);
-			expect(queue("Governance findings").textContent).toContain(
-				"2 apps have critical scores",
+			expect(queue("Governance issues").textContent).toMatch(/7$/);
+			expect(queue("Governance issues").textContent).toContain(
+				"2 issues stop a publish",
 			);
+			expect(queue("Waiting for review").textContent).toMatch(/9$/);
+			expect(container.textContent).toContain("Projects under governance36");
 			expect(queue("Unacknowledged alerts").textContent).toMatch(/2$/);
 			expect(container.textContent).toContain("Active packages42");
 			expect(container.textContent).toContain("Package downloads28,493");
@@ -168,7 +170,7 @@ describe("AdminDashboardPage", () => {
 		const first = container.querySelector(
 			"section[aria-labelledby='admin-attention-heading'] a",
 		);
-		expect(first?.textContent).toContain("Governance findings");
+		expect(first?.textContent).toContain("Governance issues");
 	});
 
 	it("only fetches and links queues allowed by the user's role", async () => {
@@ -178,8 +180,11 @@ describe("AdminDashboardPage", () => {
 			expect(queue("Solution requests").textContent).toMatch(/3$/),
 		);
 		expect(
-			fixture.calls.filter((path) => path.startsWith("admin/")),
-		).toHaveLength(4);
+			fixture.calls.filter((path) => path.startsWith("admin/")).sort(),
+		).toEqual([
+			"admin/governance/overview",
+			"admin/solutions?page=1&limit=1&status=PENDING_REVIEW",
+		]);
 		expect(
 			fixture.calls.some((path) =>
 				/packages|telemetry|usage|resources|logs/.test(path),
@@ -263,6 +268,30 @@ describe("AdminDashboardPage", () => {
 			expect(fixture.calls).toContain("admin/logs/chain-status");
 			expect(client.isFetching()).toBe(0);
 		});
+	});
+
+	it("summarises governance on its tab from the shared overview request", async () => {
+		await render();
+		await settled(() =>
+			expect(queue("Governance issues").textContent).toMatch(/7$/),
+		);
+		await openTab("Governance");
+		await settled(() => {
+			const panel = container.querySelector(
+				"[role='tabpanel'][data-state='active']",
+			);
+			expect(panel?.querySelector("h2")?.textContent).toBe(
+				"2 things are blocking, 5 need action",
+			);
+			expect(panel?.textContent).toContain("Uses a blocked model");
+			expect(panel?.textContent).toContain("Invoice review");
+			expect(
+				panel?.querySelector('a[href="/admin/governance"]')?.textContent,
+			).toContain("Open governance");
+		});
+		expect(
+			fixture.calls.filter((path) => path === "admin/governance/overview"),
+		).toHaveLength(1);
 	});
 
 	it("filters navigation by descriptions and restores the tool list when cleared", async () => {

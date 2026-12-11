@@ -25,7 +25,15 @@
 			"icon": "media/app-logo.webp",
 			"banner": "assets/course-banner-v2.webp"
 		},
-		"assets": [],
+		"assets": [
+			{
+				"name": "AddingModelToProfile",
+				"file": "assets/AddingModelToProfile.webp",
+				"kind": "IMAGE",
+				"mimeType": "image/webp",
+				"replace": true
+			}
+		],
 		"appLinks": [],
 		"modules": [
 			{
@@ -55,11 +63,11 @@
 										},
 										{
 											"id": "answer-1",
-											"label": "Whether the App was renamed"
+											"label": "Whether restarting the App can replace Profile assignment"
 										},
 										{
 											"id": "answer-2",
-											"label": "Whether a public listing was submitted"
+											"label": "Whether the same model was assigned to a different Profile"
 										}
 									],
 									"correct": [
@@ -88,11 +96,11 @@
 									"options": [
 										{
 											"id": "answer-1",
-											"label": "Whether its name contains Pro"
+											"label": "Whether the model can describe images in a text-only conversation"
 										},
 										{
 											"id": "answer-2",
-											"label": "Whether it has the largest text context"
+											"label": "Whether its text context is larger than another candidate"
 										},
 										{
 											"id": "answer-0",
@@ -206,11 +214,11 @@
 									"options": [
 										{
 											"id": "answer-1",
-											"label": "The App’s storage folder name"
+											"label": "Whether the Profile switch also changes the node’s saved literal model ID"
 										},
 										{
 											"id": "answer-2",
-											"label": "The placement of the node on the canvas"
+											"label": "Whether downloading the new model automatically replaces all node selections"
 										},
 										{
 											"id": "answer-0",
@@ -293,6 +301,38 @@
 									]
 								},
 								"position": 1
+							},
+							{
+								"id": "course-models-and-profiles.check.evidence",
+								"kind": "MULTIPLE_CHOICE",
+								"prompt": "Which two facts matter before reusing a notes embedding index? Select both.",
+								"explanation": "Stored and query embeddings need a compatible vector space. Equal dimensions alone do not establish that compatibility; chat-model naming is unrelated.",
+								"points": 10,
+								"position": 2,
+								"payload": {
+									"options": [
+										{
+											"id": "evidence-0",
+											"label": "The model and configuration that produced its stored vectors"
+										},
+										{
+											"id": "evidence-2",
+											"label": "Only whether the two vector arrays have the same length"
+										},
+										{
+											"id": "evidence-1",
+											"label": "Whether query vectors use the matching model and configuration"
+										},
+										{
+											"id": "evidence-3",
+											"label": "Whether the chat model has the same display name as the index"
+										}
+									],
+									"correct": [
+										"evidence-0",
+										"evidence-1"
+									]
+								}
 							}
 						],
 						"finalAssessment": true

@@ -142,8 +142,8 @@ describe("useBotEditor in create mode", () => {
 
 		await perform("goTo", "location");
 		await perform("setLocation", "server");
-		expect(current().draft.capabilities).toEqual(["code_execution", "memory"]);
-		expect(current().removedCapabilities).toEqual(["command_line"]);
+		expect(current().draft.capabilities).toContain("command_line");
+		expect(current().removedCapabilities).toEqual([]);
 	});
 
 	test("unrelated words start a blank bot that keeps them as its description", async () => {
@@ -198,11 +198,8 @@ describe("useBotEditor in edit mode", () => {
 			bot({ capabilities: ["internet", "computer_use", "command_line"] }),
 		);
 		await perform("setLocation", "server");
-		expect(current().draft.capabilities).toEqual(["internet"]);
-		expect(current().removedCapabilities).toEqual([
-			"computer_use",
-			"command_line",
-		]);
+		expect(current().draft.capabilities).toEqual(["internet", "command_line"]);
+		expect(current().removedCapabilities).toEqual(["computer_use"]);
 		expect(current().restoredCapabilities).toEqual([]);
 
 		await perform("setLocation", "desktop");
@@ -212,10 +209,7 @@ describe("useBotEditor in edit mode", () => {
 			"command_line",
 		]);
 		expect(current().removedCapabilities).toEqual([]);
-		expect(current().restoredCapabilities).toEqual([
-			"computer_use",
-			"command_line",
-		]);
+		expect(current().restoredCapabilities).toEqual(["computer_use"]);
 		expect(current().updateRequest).toEqual({});
 		expect(current().dirty).toBe(false);
 	});

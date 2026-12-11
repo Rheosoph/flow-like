@@ -544,7 +544,7 @@ pub(crate) async fn load_profile(
     }
     loaded.ok_or_else(|| {
         ApiError::bad_request(
-            "No profile found for the owner. A synced profile with a language model is required",
+            "No profile found for the owner. The bot's owner must finish onboarding in the app to create a profile with a language model",
         )
     })
 }

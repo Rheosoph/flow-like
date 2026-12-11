@@ -814,6 +814,43 @@
 			"reason": "reserved-name"
 		}
 	],
+	"documentIsolation": [
+		{
+			"name": "baseline has no isolation",
+			"policy": {},
+			"header": null,
+			"frameAllow": null
+		},
+		{
+			"name": "workers and wasm alone do not isolate",
+			"policy": { "workers": true, "wasm": true, "storage": true },
+			"header": null,
+			"frameAllow": null
+		},
+		{
+			"name": "threads false is off",
+			"policy": { "threads": false },
+			"header": null,
+			"frameAllow": null
+		},
+		{
+			"name": "threads isolates the document only",
+			"policy": { "threads": true },
+			"header": "isolate-and-credentialless",
+			"frameAllow": "cross-origin-isolated"
+		},
+		{
+			"name": "threads next to workers, wasm and network sources",
+			"policy": {
+				"workers": true,
+				"wasm": true,
+				"threads": true,
+				"csp": { "imgSrc": ["https://a.tile.openstreetmap.org"] }
+			},
+			"header": "isolate-and-credentialless",
+			"frameAllow": "cross-origin-isolated"
+		}
+	],
 	"documentCsp": [
 		{
 			"name": "desktop baseline",
@@ -821,6 +858,15 @@
 				"flow-widget://localhost/com.example.maps/a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90/"
 			],
 			"policy": {},
+			"includeSandbox": true,
+			"expected": "default-src 'none'; script-src 'unsafe-inline' flow-widget://localhost/com.example.maps/a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90/; style-src 'unsafe-inline' flow-widget://localhost/com.example.maps/a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90/; img-src data: blob: flow-widget://localhost/com.example.maps/a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90/; font-src data: blob: flow-widget://localhost/com.example.maps/a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90/; connect-src data: blob:; worker-src 'none'; media-src data: blob:; frame-src 'none'; child-src 'none'; object-src 'none'; manifest-src 'none'; base-uri 'none'; form-action 'none'; sandbox allow-scripts allow-forms"
+		},
+		{
+			"name": "threads leaves the document policy unchanged",
+			"bundleSources": [
+				"flow-widget://localhost/com.example.maps/a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90/"
+			],
+			"policy": { "threads": true },
 			"includeSandbox": true,
 			"expected": "default-src 'none'; script-src 'unsafe-inline' flow-widget://localhost/com.example.maps/a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90/; style-src 'unsafe-inline' flow-widget://localhost/com.example.maps/a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90/; img-src data: blob: flow-widget://localhost/com.example.maps/a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90/; font-src data: blob: flow-widget://localhost/com.example.maps/a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90/; connect-src data: blob:; worker-src 'none'; media-src data: blob:; frame-src 'none'; child-src 'none'; object-src 'none'; manifest-src 'none'; base-uri 'none'; form-action 'none'; sandbox allow-scripts allow-forms"
 		},
@@ -1102,6 +1148,18 @@
 		},
 		{
 			"policy": { "storage": false },
+			"digest": "sha256:ec9c5579f6d6bb3d79429fc0060276aa6fcf98f0de1172830aa1502b3331da95"
+		},
+		{
+			"policy": { "threads": true },
+			"digest": "sha256:aaad03e5047850560d4150ea438e1986b06bea3a4391fd8cd15393f143b4dfcd"
+		},
+		{
+			"policy": { "workers": true, "threads": true },
+			"digest": "sha256:b9e0db299fd661cac4a7ab968dd13337333173b5d8f6412f8d4423456b52d676"
+		},
+		{
+			"policy": { "threads": false },
 			"digest": "sha256:ec9c5579f6d6bb3d79429fc0060276aa6fcf98f0de1172830aa1502b3331da95"
 		},
 		{

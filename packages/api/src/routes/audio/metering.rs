@@ -202,6 +202,7 @@ pub(super) fn rate(
         api_micro_usd_per_million_ms: 20_001,
         serving_request_micro_usd: 1,
         max_request_ms: MAX_REQUEST_MS,
+        routed_models: Default::default(),
     };
     rate.validate()?;
     Ok(rate)

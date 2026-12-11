@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useAuth } from "react-oidc-context";
+import { useApiAccountId } from "../../hooks/use-api-account-id";
 import { getApiOrigin } from "../../lib/api-url";
 import { type IBackendState, useBackend } from "../../state/backend-state";
 import type { ExecuteSqlResult } from "../../state/backend-state/query-state";
@@ -102,8 +102,8 @@ export function useHomeData(
 	overrides?: Record<string, unknown>,
 ) {
 	const backend = useBackend();
-	const auth = useAuth();
-	const viewerId = auth?.user?.profile?.sub;
+	const apiAccountId = useApiAccountId();
+	const viewerId = apiAccountId;
 	const [revision, setRevision] = useState(0);
 	const [, setExpiryTick] = useState(0);
 	const fresh = useRef(false);

@@ -51,6 +51,33 @@ describe("web forecasting transport", () => {
 	);
 });
 
+describe("web forecast inspection transport", () => {
+	beforeEach(() => vi.resetAllMocks());
+
+	test.each([false, true])(
+		"posts to the inspect route with user scope %s",
+		async (userScoped) => {
+			const backend = { auth: { isAuthenticated: true } };
+			const state = new WebQueryState(backend as never);
+			const reply = { ready: true, findings: [] };
+			const request = { sql: payload.sql, mapping: payload.mapping };
+			mocks.apiPost.mockResolvedValue(reply);
+			expect(await state.inspectForecast("app-1", request, userScoped)).toBe(
+				reply,
+			);
+			expect(mocks.apiPost).toHaveBeenCalledWith(
+				`apps/app-1/db/queries/forecast/inspect${userScoped ? "?scope=user" : ""}`,
+				request,
+				backend.auth,
+			);
+			mocks.apiPost.mockRejectedValueOnce(new Error("Not found"));
+			await expect(state.inspectForecast("app-1", request)).rejects.toThrow(
+				"Not found",
+			);
+		},
+	);
+});
+
 describe("saved prediction transport", () => {
 	beforeEach(() => vi.resetAllMocks());
 

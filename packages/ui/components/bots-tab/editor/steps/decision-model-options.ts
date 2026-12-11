@@ -8,6 +8,7 @@ const HOSTED = new Set([
 	"hosted:openrouter",
 	"hosted:typesafe",
 	"hosted:cloudflare",
+	"hosted:azure",
 	"hosted:systemone_compatible",
 ]);
 const LOCAL = new Set([

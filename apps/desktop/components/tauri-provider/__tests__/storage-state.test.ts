@@ -56,7 +56,7 @@ describe("desktop storage downloads", () => {
 		"%s preserves new signatures for overwritten files",
 		async (method, endpoint) => {
 			const backend = {
-				isOffline: vi.fn().mockResolvedValue(false),
+				storesFilesLocally: vi.fn().mockResolvedValue(false),
 				profile: {},
 				auth: {},
 				queryClient: {},
@@ -105,7 +105,7 @@ describe("desktop storage listing refresh", () => {
 		"%s refreshes remote storage through the URL",
 		async (method, endpoint) => {
 			const backend = {
-				isOffline: vi.fn().mockResolvedValue(false),
+				storesFilesLocally: vi.fn().mockResolvedValue(false),
 				profile: {},
 				auth: {},
 				queryClient: {},
@@ -143,7 +143,7 @@ describe("desktop storage listing refresh", () => {
 		"%s keeps offline listings local",
 		async (method, _endpoint, command) => {
 			const state = new StorageState({
-				isOffline: vi.fn().mockResolvedValue(true),
+				storesFilesLocally: vi.fn().mockResolvedValue(true),
 			} as never);
 			await state[method]("app", "docs", { refresh: true });
 			expect(mocks.invoke).toHaveBeenCalledWith(command, {
@@ -175,7 +175,7 @@ describe("desktop storage rename", () => {
 		"%s sends hub renames only to remote storage",
 		async (method, endpoint) => {
 			const backend = {
-				isOffline: vi.fn().mockResolvedValue(false),
+				storesFilesLocally: vi.fn().mockResolvedValue(false),
 				profile: {},
 				auth: {},
 				queryClient: {},
@@ -205,7 +205,7 @@ describe("desktop storage rename", () => {
 		"%s sends offline renames to its scoped native command",
 		async (method, _endpoint, command) => {
 			const state = new StorageState({
-				isOffline: vi.fn().mockResolvedValue(true),
+				storesFilesLocally: vi.fn().mockResolvedValue(true),
 			} as never);
 			for (const isDir of [false, true]) {
 				await state[method]("app", "docs/old%20name", "new 100% name", isDir);
@@ -224,7 +224,7 @@ describe("desktop storage rename", () => {
 		"%s propagates remote errors without falling back to a local rename",
 		async (method) => {
 			const state = new StorageState({
-				isOffline: vi.fn().mockResolvedValue(false),
+				storesFilesLocally: vi.fn().mockResolvedValue(false),
 				profile: {},
 				auth: {},
 				queryClient: {},
@@ -241,7 +241,7 @@ describe("desktop storage rename", () => {
 		"%s propagates native rename errors",
 		async (method) => {
 			const state = new StorageState({
-				isOffline: vi.fn().mockResolvedValue(true),
+				storesFilesLocally: vi.fn().mockResolvedValue(true),
 			} as never);
 			mocks.invoke.mockRejectedValueOnce(new Error("File is in use"));
 			await expect(state[method]("app", "old", "new", false)).rejects.toThrow(
@@ -255,7 +255,7 @@ describe("desktop storage rename", () => {
 		"%s rejects an uninitialized remote backend",
 		async (method) => {
 			const state = new StorageState({
-				isOffline: vi.fn().mockResolvedValue(false),
+				storesFilesLocally: vi.fn().mockResolvedValue(false),
 			} as never);
 			await expect(state[method]("app", "old", "new", false)).rejects.toThrow(
 				"not properly initialized for renaming",
@@ -282,7 +282,7 @@ describe("desktop storage replacement", () => {
 		temporaryPath = "";
 		controller = new AbortController();
 		state = new StorageState({
-			isOffline: vi.fn().mockResolvedValue(true),
+			storesFilesLocally: vi.fn().mockResolvedValue(true),
 		} as never);
 		mocks.dirname.mockResolvedValue("/storage/docs");
 		mocks.resolve.mockImplementation(async (...parts: string[]) =>

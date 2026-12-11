@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
 	apiGet: vi.fn(),
+	apiDelete: vi.fn(),
+	requireApiAccountId: vi.fn(),
 }));
 
 vi.mock("@flow-like/flow-like-ui", () => ({
@@ -11,7 +13,8 @@ vi.mock("@flow-like/flow-like-ui", () => ({
 }));
 
 vi.mock("./api-utils", () => ({
-	apiDelete: vi.fn(),
+	apiDelete: mocks.apiDelete,
+	requireApiAccountId: mocks.requireApiAccountId,
 	apiGet: mocks.apiGet,
 	apiPatch: vi.fn(),
 	apiPost: vi.fn(),
@@ -54,5 +57,26 @@ describe("web app packages", () => {
 		await expect(
 			new WebAppState({ auth } as never).listPackages("app-1"),
 		).rejects.toBe(failure);
+	});
+
+	test("leaving a project uses the verified API account ID", async () => {
+		mocks.requireApiAccountId.mockResolvedValue("api-pairwise-subject");
+		const reference = {
+			auth: {
+				user: { access_token: "token", profile: { sub: "spa-subject" } },
+			},
+		};
+		await new WebAppState(reference as never).leaveApp("app-1");
+		expect(mocks.requireApiAccountId).toHaveBeenCalledWith(reference);
+		expect(mocks.apiDelete).toHaveBeenCalledWith(
+			"apps/app-1/team/api-pairwise-subject",
+			reference.auth,
+		);
+		mocks.apiDelete.mockClear();
+		mocks.requireApiAccountId.mockRejectedValue(new Error("unavailable"));
+		await expect(
+			new WebAppState(reference as never).leaveApp("app-1"),
+		).rejects.toThrow("unavailable");
+		expect(mocks.apiDelete).not.toHaveBeenCalled();
 	});
 });

@@ -20,6 +20,7 @@ ENV CARGO_BUILD_JOBS=2
 
 RUN --mount=type=cache,target=/cargo-home,id=cargo-home-rust-beta-2026-09-27,sharing=shared \
     --mount=type=cache,target=/app/target,id=cargo-target-gcp-executor-rust-beta-2026-09-27,sharing=locked \
+    sh .github/scripts/refresh-cargo-source-mtimes.sh && \
     CARGO_HOME=/cargo-home cargo build --locked --release --package gcp-executor \
     && strip -s /app/target/release/gcp-executor \
     && cp /app/target/release/gcp-executor /tmp/gcp-executor
@@ -55,6 +56,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl gnupg \
 
 WORKDIR /app
 COPY --from=builder --chown=flowlike:flowlike /tmp/gcp-executor /app/executor
+
+# The code sandbox, ready (see apps/backend/aws/executor/Dockerfile): about 600 MB of packages,
+# Python library layer and the core's modules compiled for this architecture, so no instance
+# downloads anything or compiles the core.
+ENV FLOW_LIKE_WASIX_PREBUILT_DIR=/opt/flow-like/wasix
+RUN /app/executor prepare-sandbox "${FLOW_LIKE_WASIX_PREBUILT_DIR}" \
+    && chmod -R a+rX "${FLOW_LIKE_WASIX_PREBUILT_DIR}"
 
 USER 10001:10001
 # Cloud Run overrides PORT; it is set here so the image is runnable as-is and so

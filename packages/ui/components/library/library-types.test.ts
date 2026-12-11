@@ -4,6 +4,8 @@ import type { IMetadata } from "../../lib/schema/bit/bit-pack";
 import type { LibraryItem } from "./library-types";
 import {
 	appPairs,
+	recentlyUpdatedItems,
+	recentlyUsedItems,
 	sortAppPairsByRecency,
 	sortItems,
 	sortItemsByRank,
@@ -181,5 +183,48 @@ describe("appPairs", () => {
 	test("reads a non-list response as no rows", () => {
 		expect(appPairs({ errorType: "Runtime" } as unknown as Pair[])).toEqual([]);
 		expect(appPairs(undefined)).toEqual([]);
+	});
+});
+
+describe("recentlyUsedItems", () => {
+	const library = [item("a", "A"), item("b", "B"), item("c", "C")];
+	const uses = (...appIds: string[]) => appIds.map((appId) => ({ appId }));
+
+	test("follows the order the apps were opened in", () => {
+		expect(
+			ids(recentlyUsedItems(library, uses("c", "a", "b"), new Set())),
+		).toEqual(["c", "a", "b"]);
+	});
+
+	test("skips shelved apps and apps no longer in the library", () => {
+		expect(
+			ids(recentlyUsedItems(library, uses("gone", "a", "b"), new Set(["a"]))),
+		).toEqual(["b"]);
+	});
+
+	test("stops at the limit", () => {
+		expect(
+			ids(recentlyUsedItems(library, uses("a", "b", "c"), new Set(), 2)),
+		).toEqual(["a", "b"]);
+	});
+});
+
+describe("recentlyUpdatedItems", () => {
+	const day = 24 * 60 * 60;
+	const now = 100 * day * 1000;
+
+	test("keeps apps touched within the window, newest first", () => {
+		const items = [
+			item("old", "Old", 50 * day),
+			item("new", "New", 99 * day),
+			item("mid", "Mid", 90 * day),
+			item("never", "Never"),
+		];
+		expect(ids(recentlyUpdatedItems(items, now))).toEqual(["new", "mid"]);
+	});
+
+	test("reads the later of the app and metadata timestamps", () => {
+		const items = [item("a", "A", 10 * day, 0, 98 * day)];
+		expect(ids(recentlyUpdatedItems(items, now))).toEqual(["a"]);
 	});
 });

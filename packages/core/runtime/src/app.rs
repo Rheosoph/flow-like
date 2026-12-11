@@ -75,6 +75,17 @@ pub enum AppCategory {
     Business = 18,
     Communication = 19,
     Anime = 20,
+    DocumentsKnowledge = 21,
+    DataAnalytics = 22,
+    DeveloperTools = 23,
+    Operations = 24,
+    SalesMarketing = 25,
+    CustomerSupport = 26,
+    HrPeople = 27,
+    SecurityCompliance = 28,
+    IndustrialIot = 29,
+    ScienceEngineering = 30,
+    LearningUniversity = 31,
 }
 
 /// What kind of thing the app is, structurally — an agent, a pipeline, a form.
@@ -89,6 +100,10 @@ pub enum AppType {
     DataPipeline = 3,
     Analytics = 4,
     Form = 5,
+    Automation = 6,
+    ApiService = 7,
+    KnowledgeBase = 8,
+    Learning = 9,
 }
 
 #[derive(Clone, Serialize, Deserialize, JsonSchema)]

@@ -12,6 +12,10 @@ Use the fixture values below if you want a record of expected inputs.
 
 @PracticeFiles
 
+@RouteEventMap
+
+The diagram shows the routing model, using `/reports` as its example. In this lab, use your own `/practice-request` route and Event. The path identifies the Event; the Event selects the interface and execution target. Keep the route, Event ID and selected entry node in your notes so a missing form and a missing run can be investigated separately.
+
 A route maps a path to a UI Event. The Event selects the surface, such as a form, chat or Page. A Page by itself does not own an address. Paths start with `/` and must be unique within the app. Use `/` for the app's default surface when you are ready to configure it.
 
 ## Check a failure

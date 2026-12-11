@@ -34,6 +34,64 @@ pub struct ForecastTableMapping {
     /// Positive spacing in milliseconds. Omit to infer it from each series' history.
     #[serde(default)]
     pub frequency_ms: Option<i64>,
+    /// Combine rows into fixed intervals before forecasting. Omit to use rows as they are.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resample: Option<ForecastResample>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ForecastResample {
+    /// Interval length in `unit`s, at least 1.
+    pub every: u32,
+    pub unit: ForecastIntervalUnit,
+    /// How the rows inside one interval become a single value.
+    pub aggregation: ForecastAggregation,
+    /// What an interval without rows holds. Count is always 0.
+    #[serde(default)]
+    pub empty_intervals: ForecastEmptyIntervals,
+    /// Fixed units only: interval boundaries fall on origin_ms + k times the interval. Omit for UTC
+    /// alignment (days at midnight UTC, weeks on Monday 00:00 UTC).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin_ms: Option<i64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ForecastIntervalUnit {
+    Millisecond,
+    Second,
+    Minute,
+    Hour,
+    Day,
+    Week,
+    Month,
+    Quarter,
+    Year,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ForecastAggregation {
+    Sum,
+    Mean,
+    Min,
+    Max,
+    /// Earliest row in the interval.
+    First,
+    /// Latest row in the interval.
+    Last,
+    /// Number of rows, nulls included.
+    Count,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ForecastEmptyIntervals {
+    /// Empty intervals are missing observations.
+    #[default]
+    Missing,
+    /// Empty intervals count as 0.
+    Zero,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -55,6 +113,22 @@ pub enum ForecastTimestampFormat {
     test
 ))]
 mod timestamps;
+
+#[cfg(any(
+    feature = "studio",
+    feature = "inference",
+    feature = "forecasting",
+    test
+))]
+pub(crate) mod calendar;
+
+#[cfg(any(
+    feature = "studio",
+    feature = "inference",
+    feature = "forecasting",
+    test
+))]
+pub(crate) mod resample;
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct ForecastTableMetadata {
@@ -78,6 +152,9 @@ pub struct ForecastTableMetadata {
     test
 ))]
 pub(crate) mod preparation {
+    pub(crate) use super::calendar::SeriesStep;
+    use super::calendar::infer_months;
+    use super::resample::resample_rows;
     use super::*;
     use crate::inspection::auto_training_tables::TemporalUnit;
     #[cfg(any(feature = "inference", feature = "forecasting", test))]
@@ -90,7 +167,7 @@ pub(crate) mod preparation {
     pub(crate) struct PreparedForecast {
         pub request: ForecastRequest,
         pub targets: Vec<String>,
-        pub clocks: Vec<(i64, i64)>,
+        pub clocks: Vec<(i64, SeriesStep)>,
     }
 
     impl ForecastTableMapping {
@@ -120,6 +197,26 @@ pub(crate) mod preparation {
                     "Forecast column mappings must be nonempty and distinct"
                 ));
             }
+            if let Some(resample) = &self.resample {
+                if resample.every == 0 {
+                    return Err(anyhow!("The resample interval must be at least 1"));
+                }
+                if resample.origin_ms.is_some() && resample.unit.fixed_ms().is_none() {
+                    return Err(anyhow!(
+                        "origin_ms only applies to fixed interval units (milliseconds to weeks), not months, quarters or years"
+                    ));
+                }
+                if self.frequency_ms.is_some() {
+                    return Err(anyhow!(
+                        "Set either a resample interval or a fixed frequency, not both"
+                    ));
+                }
+                if !self.known_covariates.is_empty() {
+                    return Err(anyhow!(
+                        "Combining rows per interval does not support known future covariates yet; aggregate the future values in the source SQL instead"
+                    ));
+                }
+            }
             Ok(())
         }
     }
@@ -129,7 +226,7 @@ pub(crate) mod preparation {
             .ok_or_else(|| anyhow!("Mapped forecast column '{column}' is missing"))
     }
 
-    fn numeric(row: &Value, column: &str, nullable: bool) -> Result<Option<f32>> {
+    pub(super) fn number(row: &Value, column: &str, nullable: bool) -> Result<Option<f64>> {
         let value = cell(row, column)?;
         if value.is_null() && nullable {
             return Ok(None);
@@ -141,7 +238,14 @@ pub(crate) mod preparation {
             pattern.is_match(text).then(|| text.parse::<f64>().ok()).flatten()
         }).ok_or_else(|| {
             anyhow!("Forecast column '{column}' must contain finite numbers or numeric text; remove currency symbols and thousands separators")
-        })? as f32;
+        })?;
+        Ok(Some(value))
+    }
+
+    fn numeric(row: &Value, column: &str, nullable: bool) -> Result<Option<f32>> {
+        let Some(value) = number(row, column, nullable)?.map(|value| value as f32) else {
+            return Ok(None);
+        };
         if !value.is_finite() {
             return Err(anyhow!(
                 "Forecast column '{column}' exceeds finite f32 values"
@@ -152,10 +256,11 @@ pub(crate) mod preparation {
 
     type Groups = BTreeMap<String, Vec<(i64, Value)>>;
 
-    fn group_rows(
+    pub(crate) fn group_rows(
         rows: Vec<Value>,
         mapping: &ForecastTableMapping,
         units: &BTreeMap<String, TemporalUnit>,
+        allow_duplicates: bool,
     ) -> Result<(Groups, Option<bool>)> {
         let mut groups = Groups::new();
         let mut id_is_string = None;
@@ -187,19 +292,53 @@ pub(crate) mod preparation {
         }
         for (id, rows) in &mut groups {
             rows.sort_by_key(|(time, _)| *time);
-            if rows.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            if !allow_duplicates && rows.windows(2).any(|pair| pair[0].0 == pair[1].0) {
                 return Err(anyhow!("Series '{id}' contains duplicate timestamps"));
             }
         }
         Ok((groups, id_is_string))
     }
 
-    pub(crate) fn future_timestamp(last: i64, frequency: i64, step: usize) -> Result<i64> {
-        i64::try_from(step)
-            .ok()
-            .and_then(|step| frequency.checked_mul(step))
-            .and_then(|offset| last.checked_add(offset))
-            .ok_or_else(|| anyhow!("Forecast timestamps overflow epoch milliseconds"))
+    pub(crate) fn future_timestamp(last: i64, step: SeriesStep, steps: usize) -> Result<i64> {
+        let steps = i64::try_from(steps)
+            .map_err(|_| anyhow!("Forecast timestamps overflow epoch milliseconds"))?;
+        step.shift(last, steps)
+    }
+
+    fn observed_step(
+        id: &str,
+        rows: &[(i64, Value)],
+        frequency_ms: Option<i64>,
+    ) -> Result<SeriesStep> {
+        let times = rows.iter().map(|(time, _)| *time).collect::<Vec<_>>();
+        let frequency = match frequency_ms {
+            Some(frequency) => frequency,
+            None if rows.len() > 1 => rows[1]
+                .0
+                .checked_sub(rows[0].0)
+                .ok_or_else(|| anyhow!("Series '{id}' timestamp spacing overflows"))?,
+            None => {
+                return Err(anyhow!(
+                    "Series '{id}' needs two historical rows or an explicit frequency_ms"
+                ));
+            }
+        };
+        if frequency > 0
+            && rows
+                .windows(2)
+                .all(|pair| pair[1].0.checked_sub(pair[0].0) == Some(frequency))
+        {
+            return Ok(SeriesStep::Fixed(frequency));
+        }
+        match frequency_ms {
+            None => infer_months(&times),
+            Some(_) => None,
+        }
+        .ok_or_else(|| {
+            anyhow!(
+                "Series '{id}' must have regular timestamp spacing; fill missing rows explicitly before forecasting"
+            )
+        })
     }
 
     pub(crate) fn prepare(
@@ -233,9 +372,10 @@ pub(crate) mod preparation {
                 "Combined history and future rows exceed the table row budget"
             ));
         }
-        let (groups, history_id_kind) = group_rows(rows, mapping, units)?;
+        let (groups, history_id_kind) =
+            group_rows(rows, mapping, units, mapping.resample.is_some())?;
         let (mut future, future_id_kind) = match future {
-            Some((rows, units)) => group_rows(rows, mapping, units)?,
+            Some((rows, units)) => group_rows(rows, mapping, units, false)?,
             None => (Groups::new(), None),
         };
         if let (Some(history_kind), Some(future_kind)) = (history_id_kind, future_id_kind)
@@ -257,29 +397,15 @@ pub(crate) mod preparation {
         let mut clocks = Vec::with_capacity(groups.len());
         let mut elements = 0usize;
         for (id, rows) in groups {
-            let frequency = match mapping.frequency_ms {
-                Some(frequency) => frequency,
-                None if rows.len() > 1 => rows[1]
-                    .0
-                    .checked_sub(rows[0].0)
-                    .ok_or_else(|| anyhow!("Series '{id}' timestamp spacing overflows"))?,
+            let (rows, step) = match &mapping.resample {
+                Some(resample) => resample_rows(&id, &rows, mapping, resample, budget)?,
                 None => {
-                    return Err(anyhow!(
-                        "Series '{id}' needs two historical rows or an explicit frequency_ms"
-                    ));
+                    let step = observed_step(&id, &rows, mapping.frequency_ms)?;
+                    (rows, step)
                 }
             };
-            if frequency <= 0
-                || rows
-                    .windows(2)
-                    .any(|pair| pair[1].0.checked_sub(pair[0].0) != Some(frequency))
-            {
-                return Err(anyhow!(
-                    "Series '{id}' must have regular timestamp spacing; fill missing rows explicitly before forecasting"
-                ));
-            }
             let last = rows.last().expect("groups contain rows").0;
-            future_timestamp(last, frequency, horizon)?;
+            future_timestamp(last, step, horizon)?;
             let columns = mapping
                 .targets
                 .len()
@@ -336,8 +462,8 @@ pub(crate) mod preparation {
                         "future_source must contain exactly {horizon} rows for series '{id}'"
                     ));
                 }
-                for (step, (time, _)) in future_rows.iter().enumerate() {
-                    if *time != future_timestamp(last, frequency, step + 1)? {
+                for (index, (time, _)) in future_rows.iter().enumerate() {
+                    if *time != future_timestamp(last, step, index + 1)? {
                         return Err(anyhow!(
                             "future_source timestamps do not continue series '{id}' at its regular interval"
                         ));
@@ -364,7 +490,7 @@ pub(crate) mod preparation {
                 past_covariates,
                 known_covariates,
             });
-            clocks.push((last, frequency));
+            clocks.push((last, step));
         }
         if !future.is_empty() {
             return Err(anyhow!(
@@ -410,14 +536,14 @@ pub(crate) mod preparation {
             .map(|level| format!("q_{}", level.to_string().replace('.', "_")))
             .collect::<Vec<_>>();
         for (series_index, series) in result.series.iter().enumerate() {
-            let (last, frequency) = prepared.clocks[series_index];
+            let (last, step_size) = prepared.clocks[series_index];
             for (target_index, target) in prepared.targets.iter().enumerate() {
                 for step in 0..prepared.request.horizon {
                     let mut row = json!({
                         "sample_id": format!("{run_id}:{series_index}:{target_index}:{step}"),
                         "run_id": run_id,
                         "series_id": series.id,
-                        "timestamp_ms": future_timestamp(last, frequency, step + 1)?,
+                        "timestamp_ms": future_timestamp(last, step_size, step + 1)?,
                         "target": target,
                         "point": series.point[target_index][step],
                         "point_statistic": result.point_statistic,
@@ -665,6 +791,7 @@ impl NodeLogic for ForecastNode {
             "Forecast regularly spaced series from a table and write future points and quantiles to a table",
             "AI/ML/Forecasting",
         );
+        node.set_version(2);
         node.set_flowscript_name("inspection", "forecast");
         node.add_icon("/flow/icons/chart-network.svg");
         node.set_long_running(true);
@@ -693,7 +820,7 @@ impl NodeLogic for ForecastNode {
         node.add_input_pin(
             "mapping",
             "Column Mapping",
-            "Timestamp, series ID, target and covariate columns; no automatic resampling",
+            "Timestamp, series ID, target and covariate columns, and an optional resample interval that combines rows per interval",
             VariableType::Struct,
         )
         .set_schema::<ForecastTableMapping>()

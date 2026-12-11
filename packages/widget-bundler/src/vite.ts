@@ -1,6 +1,10 @@
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
-import type { HtmlTagDescriptor, Plugin } from "vite";
+import type { Connect, HtmlTagDescriptor, Plugin } from "vite";
+import {
+	DOCUMENT_ISOLATION_POLICY_HEADER,
+	WIDGET_DOCUMENT_ISOLATION_POLICY,
+} from "./csp";
 import { type ExtractResult, extractContract } from "./extract";
 import { contractScriptContent } from "./inline";
 
@@ -69,6 +73,53 @@ export function contractTagForHtml(
 }
 
 /**
+ * Isolation header of a dev or preview request for a widget document: the
+ * `Document-Isolation-Policy` value when the widget declares `threads`, so
+ * local development matches what hosts serve once the viewer grants it.
+ * Only the widget's own document gets it; chunks and assets stay as they are.
+ */
+export function isolationHeaderForRequest(
+	rootDir: string,
+	requestUrl: string | undefined,
+): string | null {
+	if (!requestUrl) return null;
+	let pathname: string;
+	try {
+		pathname = decodeURIComponent(
+			new URL(requestUrl, "http://localhost").pathname,
+		);
+	} catch {
+		return null;
+	}
+	const match = /^\/src\/widgets\/([^/]+)\/index\.html$/.exec(pathname);
+	if (!match?.[1]) return null;
+	const configPath = join(
+		resolve(rootDir),
+		"src",
+		"widgets",
+		match[1],
+		"widget.config.ts",
+	);
+	if (!existsSync(configPath)) return null;
+	try {
+		return cachedExtract(configPath).contract.capabilities?.threads === true
+			? WIDGET_DOCUMENT_ISOLATION_POLICY
+			: null;
+	} catch {
+		// The contract error surfaces through the HTML transform and `validate`.
+		return null;
+	}
+}
+
+function isolationMiddleware(root: () => string): Connect.NextHandleFunction {
+	return (req, res, next) => {
+		const isolation = isolationHeaderForRequest(root(), req.url);
+		if (isolation) res.setHeader(DOCUMENT_ISOLATION_POLICY_HEADER, isolation);
+		next();
+	};
+}
+
+/**
  * Vite plugin for widget framework groups: discovers `src/widgets/{id}/index.html`
  * as build inputs (one entry per widget id), routes entry/chunk/asset output
  * into `shared/` so `pack` can collect deduplicated chunks, and injects the
@@ -103,6 +154,12 @@ export function flowLikeWidgets(): Plugin {
 					},
 				},
 			};
+		},
+		configureServer(server) {
+			server.middlewares.use(isolationMiddleware(() => root));
+		},
+		configurePreviewServer(server) {
+			server.middlewares.use(isolationMiddleware(() => root));
 		},
 		transformIndexHtml: {
 			order: "pre",

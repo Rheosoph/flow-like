@@ -356,7 +356,7 @@ pub async fn channel_status(
     delete,
     path = "/channels/{channel_id}",
     tag = "channels",
-    description = "Delete every row of the channel; called by the run when it finishes.",
+    description = "Delete every row of the channel. A run that opened requests calls it when it finishes; the rows of a run that opened none expire and are swept.",
     params(("channel_id" = String, Path, description = "Channel (run) id")),
     responses((status = 200, description = "Channel closed")),
     security(("executor_jwt" = []), ("bearer_auth" = []))

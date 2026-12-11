@@ -115,41 +115,70 @@ export function responseFor(
 			hasMore: !empty,
 		};
 	}
-	if (
-		route === "admin/publication/requests" ||
-		route === "admin/publication/suites"
-	) {
-		if (url.searchParams.get("status") !== "PENDING")
-			throw new Error("Invalid publication status filter");
+	if (route === "admin/governance/overview")
 		return {
-			requests: [],
-			total: count(route.endsWith("suites") ? 2 : 7),
-			page: 1,
-			limit: 1,
-			has_more: !empty,
-		};
-	}
-	if (route === "admin/governance/scores/summary")
-		return {
-			criticalApps: count(2),
-			flaggedApps: count(5),
-			totalApps: count(36),
-			worstApps: list([
+			checkedAt: now,
+			projectCount: count(36),
+			aiActEnabled: true,
+			kpis: {
+				blocking: count(2),
+				action: count(5),
+				waitingForReview: count(9),
+				oldestReviewAt: empty ? null : "2026-09-01T08:00:00Z",
+				highRisk: count(1),
+				highRiskOpen: count(1),
+				aiSpend30dMicros: count(412_000_000),
+				spendingProjects: count(12),
+			},
+			issues: list([
 				{
+					id: "model_blocked:research-assistant:openai/legacy",
+					kind: "model_blocked",
+					severity: "blocking",
 					appId: "research-assistant",
 					appName: "Research assistant",
-					worstScore: 3,
-					security: 3,
-					privacy: 6,
+					since: "2026-09-03T09:00:00Z",
+					dueAt: null,
+					params: { model: "legacy" },
 				},
 				{
+					id: "assessment_missing:invoice-review",
+					kind: "assessment_missing",
+					severity: "action",
 					appId: "invoice-review",
 					appName: "Invoice review",
-					worstScore: 4,
-					security: 7,
-					privacy: 4,
+					since: null,
+					dueAt: null,
+					params: {},
 				},
 			]),
+			reviews: list([
+				{
+					id: "publication:req-1",
+					kind: "publication",
+					subjectId: "req-1",
+					appId: "invoice-review",
+					groupId: null,
+					title: "Invoice review",
+					targetVisibility: "public",
+					status: "pending",
+					requestedBy: null,
+					requestedAt: "2026-09-01T08:00:00Z",
+					risk: "limited",
+					assessmentStatus: "submitted",
+					appCount: null,
+					usedBy: null,
+				},
+			]),
+			riskCounts: {
+				prohibited: 0,
+				high: count(1),
+				limited: count(4),
+				minimal: count(9),
+				not_assessed: count(3),
+				no_ai: count(19),
+			},
+			badges: { models: count(2), reviews: count(9), compliance: count(3) },
 		};
 	if (route === "admin/ai-act/inventory/export")
 		return list([
