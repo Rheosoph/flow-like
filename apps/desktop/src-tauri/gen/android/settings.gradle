@@ -1,3 +1,5 @@
+apply from: 'gradle/patched-dependencies.settings.gradle.kts'
+
 include ':app'
 include ':runtime'
 

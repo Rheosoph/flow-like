@@ -11,6 +11,7 @@ use sea_orm::{
     EntityTrait, QueryFilter, QueryOrder, QuerySelect,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use utoipa::ToSchema;
 
 pub const STATUS_PENDING: &str = "pending";
@@ -48,6 +49,59 @@ pub struct HostedRateSnapshot {
     pub serving_request_micro_usd: i64,
     #[serde(default = "default_request_timeout_ms")]
     pub max_request_ms: i64,
+    /// For a model router: the tariff of every model it may answer with, keyed by model
+    /// name. The base rates above stay the routing fee; a reply is charged both.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub routed_models: BTreeMap<String, TokenTariff>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct TokenTariff {
+    pub input_micro_usd_per_million_tokens: i64,
+    pub output_micro_usd_per_million_tokens: i64,
+    #[serde(default)]
+    pub request_micro_usd: i64,
+}
+
+impl TokenTariff {
+    fn is_valid(&self) -> bool {
+        self.input_micro_usd_per_million_tokens >= 0
+            && self.output_micro_usd_per_million_tokens >= 0
+            && self.request_micro_usd >= 0
+    }
+
+    fn cost(&self, input_tokens: i64, output_tokens: i64) -> i64 {
+        rounded_ratio(
+            i128::from(input_tokens.max(0)) * i128::from(self.input_micro_usd_per_million_tokens)
+                + i128::from(output_tokens.max(0))
+                    * i128::from(self.output_micro_usd_per_million_tokens),
+            1_000_000,
+        )
+        .saturating_add(self.request_micro_usd)
+    }
+}
+
+/// Providers name the answering model as `<model>` or `<model>-<release date>`
+/// (`gpt-5-mini-2025-08-07`, `claude-haiku-4-5-20251001`).
+fn names_routed_model(reported: &str, model: &str) -> bool {
+    let reported = reported.trim();
+    if reported.eq_ignore_ascii_case(model) {
+        return true;
+    }
+    let Some(date) = reported
+        .get(..model.len())
+        .filter(|head| head.eq_ignore_ascii_case(model))
+        .and_then(|_| reported[model.len()..].strip_prefix('-'))
+    else {
+        return false;
+    };
+    let digits = date.bytes().filter(u8::is_ascii_digit).count();
+    digits == 8
+        && match date.len() {
+            8 => true,
+            10 => date.as_bytes()[4] == b'-' && date.as_bytes()[7] == b'-',
+            _ => false,
+        }
 }
 
 fn default_provider_pricing_available() -> bool {
@@ -86,6 +140,10 @@ impl HostedRateSnapshot {
             || self.api_micro_usd_per_million_ms < 0
             || self.serving_request_micro_usd < 0
             || !(1..=840_000).contains(&self.max_request_ms)
+            || self
+                .routed_models
+                .iter()
+                .any(|(model, tariff)| model.trim().is_empty() || !tariff.is_valid())
         {
             return Err(ApiError::internal(
                 "Hosted model has an invalid accounting rate",
@@ -95,18 +153,52 @@ impl HostedRateSnapshot {
     }
 
     pub fn provider_cost(&self, input_tokens: i64, output_tokens: i64) -> i64 {
-        rounded_ratio(
-            i128::from(input_tokens.max(0)) * i128::from(self.input_micro_usd_per_million_tokens)
-                + i128::from(output_tokens.max(0))
-                    * i128::from(self.output_micro_usd_per_million_tokens),
-            1_000_000,
-        )
-        .saturating_add(self.request_micro_usd)
+        self.provider_cost_for(None, input_tokens, output_tokens)
     }
 
-    pub fn known_provider_cost(&self, input_tokens: i64, output_tokens: i64) -> Option<i64> {
+    /// A router reply is charged the routing fee plus the tariff of the model that
+    /// answered. Without a known answering model it is charged the dearest routed
+    /// tariff, so a reservation never falls below its settlement.
+    pub fn provider_cost_for(
+        &self,
+        model: Option<&str>,
+        input_tokens: i64,
+        output_tokens: i64,
+    ) -> i64 {
+        let base = TokenTariff {
+            input_micro_usd_per_million_tokens: self.input_micro_usd_per_million_tokens,
+            output_micro_usd_per_million_tokens: self.output_micro_usd_per_million_tokens,
+            request_micro_usd: self.request_micro_usd,
+        }
+        .cost(input_tokens, output_tokens);
+        let routed = model
+            .and_then(|model| self.routed_tariff(model))
+            .map(|tariff| tariff.cost(input_tokens, output_tokens))
+            .or_else(|| {
+                self.routed_models
+                    .values()
+                    .map(|tariff| tariff.cost(input_tokens, output_tokens))
+                    .max()
+            })
+            .unwrap_or(0);
+        base.saturating_add(routed)
+    }
+
+    pub fn routed_tariff(&self, model: &str) -> Option<&TokenTariff> {
+        self.routed_models
+            .iter()
+            .find(|(name, _)| names_routed_model(model, name))
+            .map(|(_, tariff)| tariff)
+    }
+
+    pub fn known_provider_cost(
+        &self,
+        model: Option<&str>,
+        input_tokens: i64,
+        output_tokens: i64,
+    ) -> Option<i64> {
         self.provider_pricing_available
-            .then(|| self.provider_cost(input_tokens, output_tokens))
+            .then(|| self.provider_cost_for(model, input_tokens, output_tokens))
     }
 
     pub fn provider_cost_bytes(&self, input_bytes: i64) -> Result<i64, ApiError> {
@@ -964,6 +1056,7 @@ mod tests {
             api_micro_usd_per_million_ms: 20_001,
             serving_request_micro_usd: 0,
             max_request_ms: 240_000,
+            routed_models: Default::default(),
         }
     }
 
@@ -987,10 +1080,10 @@ mod tests {
         rate.provider_pricing_available = false;
         rate.input_micro_usd_per_million_tokens = 0;
         rate.output_micro_usd_per_million_tokens = 0;
-        assert_eq!(rate.known_provider_cost(1_000, 250), None);
+        assert_eq!(rate.known_provider_cost(None, 1_000, 250), None);
 
         rate.provider_pricing_available = true;
-        assert_eq!(rate.known_provider_cost(1_000, 250), Some(0));
+        assert_eq!(rate.known_provider_cost(None, 1_000, 250), Some(0));
     }
 
     #[test]
@@ -1000,7 +1093,7 @@ mod tests {
         let saved = serde_json::to_value(&rate).unwrap();
         let restored: HostedRateSnapshot = serde_json::from_value(saved).unwrap();
         assert!(!restored.provider_pricing_available);
-        assert_eq!(restored.known_provider_cost(1_000, 250), None);
+        assert_eq!(restored.known_provider_cost(None, 1_000, 250), None);
     }
 
     #[test]
@@ -1012,7 +1105,119 @@ mod tests {
             .remove("provider_pricing_available");
         let restored: HostedRateSnapshot = serde_json::from_value(saved).unwrap();
         assert!(restored.provider_pricing_available);
-        assert_eq!(restored.known_provider_cost(1_000, 250), Some(2_000));
+        assert_eq!(restored.known_provider_cost(None, 1_000, 250), Some(2_000));
+        assert!(!saved_has_routed_models(&restored));
+    }
+
+    fn saved_has_routed_models(rate: &HostedRateSnapshot) -> bool {
+        serde_json::to_value(rate)
+            .unwrap()
+            .get("routed_models")
+            .is_some()
+    }
+
+    fn router_rate() -> HostedRateSnapshot {
+        let mut rate = rate();
+        rate.input_micro_usd_per_million_tokens = 154_000;
+        rate.output_micro_usd_per_million_tokens = 0;
+        rate.request_micro_usd = 0;
+        rate.routed_models = BTreeMap::from([
+            (
+                "gpt-5-mini".to_owned(),
+                TokenTariff {
+                    input_micro_usd_per_million_tokens: 275_000,
+                    output_micro_usd_per_million_tokens: 2_200_000,
+                    request_micro_usd: 0,
+                },
+            ),
+            (
+                "gpt-5".to_owned(),
+                TokenTariff {
+                    input_micro_usd_per_million_tokens: 1_375_000,
+                    output_micro_usd_per_million_tokens: 11_000_000,
+                    request_micro_usd: 0,
+                },
+            ),
+        ]);
+        rate
+    }
+
+    #[test]
+    fn a_router_reply_costs_the_routing_fee_plus_the_answering_models_tariff() {
+        let rate = router_rate();
+        // 1M input at 0.154 + 0.275, 100k output at 2.2/M.
+        assert_eq!(
+            rate.known_provider_cost(Some("gpt-5-mini-2025-08-07"), 1_000_000, 100_000),
+            Some(154_000 + 275_000 + 220_000)
+        );
+        assert_eq!(
+            rate.provider_cost_for(Some("GPT-5-2025-08-07"), 1_000_000, 0),
+            154_000 + 1_375_000
+        );
+        assert_eq!(
+            rate.provider_cost_for(Some("gpt-5"), 1_000_000, 0),
+            154_000 + 1_375_000
+        );
+    }
+
+    #[test]
+    fn a_router_reply_from_an_unpriced_model_is_charged_the_dearest_tariff() {
+        let rate = router_rate();
+        let dearest = 154_000 + 1_375_000 + 1_100_000;
+        assert_eq!(
+            rate.provider_cost_for(Some("grok-4"), 1_000_000, 100_000),
+            dearest
+        );
+        assert_eq!(rate.provider_cost_for(None, 1_000_000, 100_000), dearest);
+        assert_eq!(rate.provider_cost(1_000_000, 100_000), dearest);
+        assert!(
+            rate.provider_cost_for(Some("gpt-5-mini-2025-08-07"), 1_000_000, 100_000) < dearest
+        );
+    }
+
+    #[test]
+    fn a_routed_model_name_matches_only_itself_or_a_dated_release() {
+        let rate = router_rate();
+        for unrelated in [
+            "gpt-5-mini-high",
+            "gpt-5-nano-2025-08-07",
+            "gpt-5-2025-08",
+            "gpt-5-2025_08_07",
+            "gpt-5-202508070",
+            "gpt",
+        ] {
+            assert!(rate.routed_tariff(unrelated).is_none(), "{unrelated}");
+        }
+        assert!(rate.routed_tariff("gpt-5-20250807").is_some());
+        assert_eq!(
+            rate.routed_tariff("gpt-5-mini-2025-08-07")
+                .unwrap()
+                .input_micro_usd_per_million_tokens,
+            275_000
+        );
+    }
+
+    #[test]
+    fn a_router_reservation_keeps_its_tariffs_and_rejects_negative_ones() {
+        let rate = router_rate();
+        assert!(saved_has_routed_models(&rate));
+        let restored: HostedRateSnapshot =
+            serde_json::from_value(serde_json::to_value(&rate).unwrap()).unwrap();
+        assert_eq!(restored.routed_models, rate.routed_models);
+        assert!(restored.validate().is_ok());
+
+        let mut negative = router_rate();
+        negative
+            .routed_models
+            .get_mut("gpt-5")
+            .unwrap()
+            .output_micro_usd_per_million_tokens = -1;
+        assert!(negative.validate().is_err());
+        let mut unnamed = router_rate();
+        unnamed
+            .routed_models
+            .insert(" ".to_owned(), TokenTariff::default());
+        assert!(unnamed.validate().is_err());
     }
 
     #[test]

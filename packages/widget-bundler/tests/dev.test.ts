@@ -268,6 +268,11 @@ describe("harnessHtml", () => {
 		expect(html).toContain('setAttribute("sandbox", "allow-scripts")');
 	});
 
+	test("delegates cross-origin isolation to widgets that declare threads", () => {
+		expect(html).toContain("state.contract.capabilities.threads === true");
+		expect(html).toContain('setAttribute("allow", "cross-origin-isolated")');
+	});
+
 	test("is fully self-contained (no external scripts, styles, or hosts)", () => {
 		expect(html).not.toMatch(/<script[^>]+src=/i);
 		expect(html).not.toMatch(/<link\b/i);

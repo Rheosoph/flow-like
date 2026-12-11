@@ -242,6 +242,13 @@ export interface IBillingSession {
 	url: string;
 }
 
+export interface IAccountDeletionStatus {
+	scheduled: boolean;
+	scheduled_for: string | null;
+	requested_at: string | null;
+	restorable: boolean;
+}
+
 export type PushTargetPlatform = "IOS" | "ANDROID" | "DESKTOP";
 
 export interface IRegisterPushTargetRequest {
@@ -414,8 +421,50 @@ export interface IUserState {
 	getQuotaOperations(cursor?: string): Promise<QuotaOperationsPage>;
 	createSubscription(request: ISubscribeRequest): Promise<ISubscribeResponse>;
 	getBillingSession(): Promise<IBillingSession>;
+	getAccountDeletion(): Promise<IAccountDeletionStatus>;
+	requestAccountDeletion(): Promise<IAccountDeletionStatus>;
+	restoreAccount(): Promise<IAccountDeletionStatus>;
 	/** Get all widgets accessible to the user across all apps with ReadWidgets permission */
 	getUserWidgets(language?: string): Promise<IUserWidgetInfo[]>;
 	/** Get all templates accessible to the user across all apps with ReadTemplates permission */
 	getUserTemplates(language?: string): Promise<IUserTemplateInfo[]>;
+	/** List public starter profile templates from a hub (defaults to current hub). */
+	getProfileTemplates?(hubOrigin?: string): Promise<IProfile[]>;
+	/** Instantiate a hub starter profile template into a user profile. */
+	instantiateProfileTemplate?(
+		request: IInstantiateProfileTemplateRequest,
+		hubOrigin?: string,
+	): Promise<IInstantiateProfileTemplateResponse>;
+	/** Create a blank profile directly on the hub when skipping starter templates. */
+	createEmptyProfile?(name?: string, description?: string): Promise<IProfile>;
+}
+
+export interface IInstantiateProfileTemplateRequest {
+	template_id: string;
+	profile_id?: string;
+	name?: string | null;
+	description?: string | null;
+	hub?: string | null;
+}
+
+export interface IInstantiateProfileTemplateBotSummary {
+	id: string;
+	template_bot_id: string;
+	name: string;
+}
+
+export interface IInstantiateProfileTemplateSkippedBot {
+	template_bot_id: string;
+	name: string;
+	reason: string;
+}
+
+export interface IInstantiateProfileTemplateResponse {
+	profile: IProfile;
+	joined_app_ids: string[];
+	already_member_app_ids: string[];
+	skipped_app_ids: string[];
+	created_bots: IInstantiateProfileTemplateBotSummary[];
+	skipped_bots: IInstantiateProfileTemplateSkippedBot[];
+	mode?: "hub" | "local_only";
 }

@@ -40,6 +40,7 @@ pub(crate) fn host_tools(state: &AppState) -> HostTools {
         executor::available(state),
         &routing::code_languages_from_env(),
     )
+    .with_shell(routing::shell_from_env())
 }
 
 pub(crate) fn executor_for(state: &AppState) -> Option<std::sync::Arc<dyn ToolExecutor>> {

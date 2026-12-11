@@ -7,7 +7,7 @@ import EditIcon from "lucide-react/dist/esm/icons/square-pen.js";
 import type { ReactNode } from "react";
 import { cn } from "../../../lib/utils";
 
-const ACTION_CLASS =
+export const ROOM_ACTION_CLASS =
 	"inline-flex size-7 items-center justify-center rounded-md border bg-popover text-muted-foreground shadow-sm outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50";
 
 function RoomAction({
@@ -28,7 +28,7 @@ function RoomAction({
 			aria-label={label}
 			disabled={disabled}
 			onClick={onClick}
-			className={ACTION_CLASS}
+			className={ROOM_ACTION_CLASS}
 		>
 			{children}
 		</button>
@@ -45,6 +45,7 @@ export function RoomMessageActions({
 	onReply,
 	onEdit,
 	onCopy,
+	readAloud,
 	menu,
 }: Readonly<{
 	align: "start" | "end";
@@ -52,6 +53,7 @@ export function RoomMessageActions({
 	onReply?: () => void;
 	onEdit?: () => void;
 	onCopy: () => void;
+	readAloud?: ReactNode;
 	menu?: ReactNode;
 }>) {
 	const { t } = useTranslation("chat");
@@ -80,6 +82,7 @@ export function RoomMessageActions({
 			<RoomAction label={t("copyMessage", "Copy message")} onClick={onCopy}>
 				<CopyIcon className="size-4" />
 			</RoomAction>
+			{readAloud}
 			{menu}
 		</div>
 	);

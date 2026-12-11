@@ -8,6 +8,7 @@ import {
 	useBackend,
 	useInvoke,
 } from "@flow-like/flow-like-ui";
+import { useApiAccountId } from "@flow-like/flow-like-ui/hooks/use-api-account-id";
 import { publicNameFromClaims } from "@flow-like/flow-like-ui/lib/user-display";
 import { useTranslation } from "@flow-like/locales";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -20,6 +21,7 @@ import { learnApi } from "../../../lib/learn-api";
 export default function LeaderboardPage() {
 	const { t } = useTranslation("common");
 	const auth = useAuth();
+	const apiAccountId = useApiAccountId();
 	const queryClient = useQueryClient();
 	const backend = useBackend();
 	const profileQuery = useInvoke(
@@ -153,7 +155,7 @@ export default function LeaderboardPage() {
 				{/* Leaderboard */}
 				<LeaderboardTable
 					entries={leaderboardQuery.data ?? []}
-					currentUserId={auth.user?.profile.sub}
+					currentUserId={apiAccountId}
 				/>
 			</div>
 		</div>

@@ -4,6 +4,10 @@ A **Page** belongs to a flow and provides a full interface. A **Widget** is an a
 
 The visual builder and Dev Mode edit the same A2UI component model. Components have stable IDs, containers reference child IDs, and displayed values can be literals or bindings. Keep the queue heading literal. Bind the changing status.
 
+@PageBuilderReference
+
+This reference screenshot uses a larger support dashboard. Locate Components on the left, the selected Card on the canvas and its properties on the right. Your practice page only needs a heading, status and Refresh button. Its component IDs and results will differ from the screenshot.
+
 ## Start the page
 
 Enable [Developer Mode](https://docs.flow-like.com/start/developer-mode/) to access the editing workspaces. Open your flow and select **Explorer → UI → Create Page** (+). Name the page `Practice queue`, create it, then open it from the Explorer. Add a Column with a Text heading, a second Text component and a Button. Give the second Text the ID `queue-status`; label the button `Refresh`.

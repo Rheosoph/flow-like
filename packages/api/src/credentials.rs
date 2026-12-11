@@ -10,9 +10,9 @@ use flow_like::credentials::SharedCredentials;
 use flow_like::flow::execution::ExecutionEnvironment;
 use flow_like::flow_like_model_provider::egress::ProviderEgress;
 use flow_like::flow_like_storage::files::store::FlowLikeStore;
-use flow_like::hub::{Hub, hub_api_url};
+use flow_like::hub::hub_api_url;
 use flow_like::state::FlowLikeState;
-use flow_like::utils::http::{HTTPClient, HubEgress};
+use flow_like::utils::http::{HTTPClient, HubEgress, LocalHub};
 use flow_like_storage::lance::session::Session as LanceSession;
 use flow_like_storage::lancedb::connection::ConnectBuilder;
 use flow_like_types::Result;
@@ -60,10 +60,15 @@ fn platform_hub_urls<'a>(domain: &'a str, hubs: &'a [String]) -> impl Iterator<I
 /// The hub client of anything the API resolves for a caller. A profile names the hubs its
 /// Bits are read from, and so does every Bit and every hub's own dependency list, so a hub
 /// other than the platform's own must pass the server's egress mode before it is asked.
-pub(crate) fn server_hub_client(platform: &Hub) -> Result<HTTPClient> {
+/// The platform's own Bits are read from its database: asked over HTTP, they would leave
+/// through the public address without a caller, which a private catalog refuses.
+pub(crate) fn server_hub_client(state: &AppState) -> Result<HTTPClient> {
+    let platform = &state.platform_config;
     let own_hubs = platform_hub_urls(&platform.domain, &platform.hubs);
-    HTTPClient::new_without_refetch()
-        .confined_to(HubEgress::new(ProviderEgress::for_server(), own_hubs))
+    let client = HTTPClient::new_without_refetch()
+        .confined_to(HubEgress::new(ProviderEgress::for_server(), own_hubs))?;
+    let catalog = Arc::new(crate::routes::bit::local_catalog::HubBitCatalog::new(state));
+    Ok(client.serving(LocalHub::new(&platform.domain, catalog)?))
 }
 
 /// Validates that a path component (sub, app_id) does not contain path traversal
@@ -494,7 +499,7 @@ impl RuntimeCredentials {
     #[instrument(skip(self, state), level = "debug")]
     pub async fn to_state(&self, state: AppState) -> Result<FlowLikeState> {
         let package_widget_source = state.wasm_registry.clone();
-        let hub_client = server_hub_client(&state.platform_config)?;
+        let hub_client = server_hub_client(&state)?;
         let mut flow_state = match self {
             #[cfg(feature = "aws")]
             RuntimeCredentials::Aws(aws) => aws.to_state(state).await,
@@ -543,6 +548,7 @@ impl RuntimeCredentials {
 #[cfg(test)]
 mod hub_client_tests {
     use super::*;
+    use flow_like::hub::Hub;
 
     #[test]
     fn the_operators_hubs_are_the_platform_domain_and_its_dependency_hubs() {
@@ -589,10 +595,10 @@ mod hub_client_tests {
     #[test]
     fn every_state_and_dependency_lookup_the_api_builds_uses_the_confined_hub_client() {
         let state = include_str!("credentials.rs");
-        assert!(state.contains("let hub_client = server_hub_client(&state.platform_config)?;"));
+        assert!(state.contains("let hub_client = server_hub_client(&state)?;"));
         assert!(state.contains("flow_state.http_client = Arc::new(hub_client);"));
         let dependencies = include_str!("routes/bit/get_with_dependencies.rs");
-        assert!(dependencies.contains("server_hub_client(&state.platform_config)?"));
+        assert!(dependencies.contains("server_hub_client(state)?"));
         assert!(!dependencies.contains("HTTPClient::new_without_refetch()"));
     }
 }

@@ -3,7 +3,7 @@ export const enDataDeletion = {
 	"dataDeletion.title": "Data Deletion & Your Privacy",
 	"dataDeletion.description":
 		"Learn what data Flow-Like stores, how to use the app anonymously, and how to request deletion of your data.",
-	"dataDeletion.lastUpdated": "February 12, 2026",
+	"dataDeletion.lastUpdated": "December 10, 2026",
 	"dataDeletion.intro":
 		"At Flow-Like, we believe in transparency and respect for your privacy. This page explains what data we collect, how you can use our applications without an account, and how to request deletion of your personal information.",
 
@@ -33,7 +33,7 @@ export const enDataDeletion = {
 	// Path 2: With Account
 	"dataDeletion.withAccount.title": "With an Account",
 	"dataDeletion.withAccount.subtitle": "Using Flow-Like cloud features",
-	"dataDeletion.withAccount.badge": "Deletion request required",
+	"dataDeletion.withAccount.badge": "Delete in the app",
 	"dataDeletion.withAccount.description":
 		"If you have created an account or use cloud services, we store some data that can be deleted upon request.",
 
@@ -59,28 +59,28 @@ export const enDataDeletion = {
 		"We do not track browsing activity outside our services",
 
 	// Deletion steps
-	"dataDeletion.withAccount.howToDelete": "How to request deletion",
-	"dataDeletion.withAccount.step1": "Send an email to",
-	"dataDeletion.withAccount.step1Email": "privacy@flow-like.com",
-	"dataDeletion.withAccount.step1Detail":
-		"from the email address associated with your account",
-	"dataDeletion.withAccount.step2": "Use the subject line:",
-	"dataDeletion.withAccount.step2Subject": "Data Deletion Request",
+	"dataDeletion.withAccount.howToDelete": "How to delete your account",
+	"dataDeletion.withAccount.step1":
+		"Open Settings → Account → Delete account in any Flow-Like app or at",
+	"dataDeletion.withAccount.step2":
+		"Review what will be removed and type DELETE to confirm",
 	"dataDeletion.withAccount.step3":
-		"Confirm in the email body that you want all personal data removed",
+		"Your account enters a 30-day restore window. Sign in during those 30 days to restore it.",
 	"dataDeletion.withAccount.processingTime":
-		"We will process your request within 30 days and send you a confirmation once your data has been deleted.",
+		"If you cannot access your account, send a Data Deletion Request from your account email address to",
 
 	// After deletion
 	"dataDeletion.withAccount.afterDeletion": "After deletion",
 	"dataDeletion.withAccount.after1":
-		"Your account and all associated data will be permanently removed",
+		"After the 30-day restore window, your account, profile, and Cognito login are permanently removed",
 	"dataDeletion.withAccount.after2":
-		"Cloud-synced workflows and settings will be deleted",
+		"Cloud-synced workflows, apps you own alone, bot workspaces, files, and push tokens are deleted",
 	"dataDeletion.withAccount.after3":
 		"Local data on your devices will not be affected",
 	"dataDeletion.withAccount.after4":
-		"This action is irreversible — data cannot be recovered",
+		"After the 30-day restore window, the deletion cannot be undone",
+	"dataDeletion.withAccount.after5":
+		"Billing and tax records required by law (up to 10 years), messages already sent to other recipients, shared app audit trails, and issued certificates are retained",
 
 	// Rights section
 	"dataDeletion.rights.title": "Your Rights",

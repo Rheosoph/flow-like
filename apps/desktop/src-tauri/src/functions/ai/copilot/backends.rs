@@ -17,6 +17,7 @@ use super::model_catalog::{
 use super::provider_errors::actionable_external_agent_failure;
 use super::runtime::{SDK_CHAT_ABORT_TIMEOUT, SDK_CONTROL_RPC_TIMEOUT};
 use async_trait::async_trait;
+use flow_like::flow_like_model_provider::llm::antigravity;
 use std::sync::Arc;
 use tauri::AppHandle;
 
@@ -72,10 +73,28 @@ struct ExternalCodeAgentBackend {
 pub(super) fn agent_backend(kind: FlowPilotAgentBackendKind) -> Box<dyn FlowPilotAgentBackend> {
     match kind {
         FlowPilotAgentBackendKind::GithubCopilot => Box::new(GithubCopilotBackend),
-        FlowPilotAgentBackendKind::Codex | FlowPilotAgentBackendKind::ClaudeCode => {
-            Box::new(ExternalCodeAgentBackend { kind })
-        }
+        FlowPilotAgentBackendKind::Codex
+        | FlowPilotAgentBackendKind::ClaudeCode
+        | FlowPilotAgentBackendKind::Antigravity => Box::new(ExternalCodeAgentBackend { kind }),
     }
+}
+
+/// The models of the signed-in Antigravity CLI, from `agy models`.
+async fn list_antigravity_models(
+    executable: &std::path::Path,
+) -> Result<Vec<CopilotModelInfo>, String> {
+    let models = antigravity::list_models(executable, SDK_CONTROL_RPC_TIMEOUT)
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(models
+        .into_iter()
+        .map(|model| {
+            let mut info = CopilotModelInfo::basic(model.id, model.name);
+            info.supports_vision = Some(false);
+            info.is_default = model.is_default;
+            info
+        })
+        .collect())
 }
 
 #[async_trait]
@@ -244,6 +263,12 @@ impl FlowPilotAgentBackend for ExternalCodeAgentBackend {
     }
 
     async fn start(&self, options: FlowPilotBackendStartOptions) -> Result<(), String> {
+        if !self.kind.runs_flowpilot() {
+            return Err(format!(
+                "{} runs model Bits only; FlowPilot cannot use it as an agent.",
+                self.kind.label()
+            ));
+        }
         let cli = find_cli_resolution(self.kind, options.app_handle.as_ref()).ok_or_else(|| {
             actionable_external_agent_failure(
                 self.kind,
@@ -340,6 +365,17 @@ impl FlowPilotAgentBackend for ExternalCodeAgentBackend {
                     models.push(configured_default);
                 }
             }
+            FlowPilotAgentBackendKind::Antigravity => {
+                let cli = find_cli_resolution(self.kind, app_handle).ok_or_else(|| {
+                    actionable_external_agent_failure(
+                        self.kind,
+                        &external_agent_cli_resolution_failure(self.kind),
+                    )
+                })?;
+                models = list_antigravity_models(&cli.executable)
+                    .await
+                    .map_err(|error| actionable_external_agent_failure(self.kind, &error))?;
+            }
             FlowPilotAgentBackendKind::GithubCopilot => {
                 let mut configured_default =
                     CopilotModelInfo::basic("default", "GitHub Copilot configured default");
@@ -410,7 +446,12 @@ impl FlowPilotAgentBackend for ExternalCodeAgentBackend {
             available,
             running,
             executable,
-            message: Some(if available {
+            message: Some(if available && !self.kind.runs_flowpilot() {
+                format!(
+                    "{} CLI runs model Bits on this device ({source:?}).",
+                    self.kind.label(),
+                )
+            } else if available {
                 format!(
                     "{} uses FlowPilot's shared prompt/tool surface through a session-local MCP bridge ({source:?}).",
                     self.kind.label(),

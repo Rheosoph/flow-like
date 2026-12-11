@@ -22,6 +22,8 @@ pub struct CommonConfig {
     pub warm_pool_size: usize,
     pub warm_create_concurrency: usize,
     pub warm_idle_seconds: u64,
+    /// How long a run may wait for free capacity before it is refused.
+    pub admission_wait: u64,
     pub installation: String,
 }
 
@@ -43,6 +45,15 @@ pub fn positive(name: &str, default: u64, maximum: u64) -> Result<u64> {
         .ok()
         .filter(|value| (1..=maximum).contains(value))
         .ok_or_else(|| Error::invalid(format!("{name} must be between 1 and {maximum}")))
+}
+
+pub fn at_most(name: &str, default: u64, maximum: u64) -> Result<u64> {
+    env::var(name)
+        .unwrap_or_else(|_| default.to_string())
+        .parse::<u64>()
+        .ok()
+        .filter(|value| *value <= maximum)
+        .ok_or_else(|| Error::invalid(format!("{name} must be between 0 and {maximum}")))
 }
 
 pub fn safe_id(value: &str) -> bool {
@@ -154,6 +165,11 @@ impl CommonConfig {
                 },
                 if kubernetes { 600 } else { 300 },
                 3600,
+            )?,
+            admission_wait: at_most(
+                "EXECUTION_ADMISSION_WAIT_SECONDS",
+                if kubernetes { 10 } else { 0 },
+                120,
             )?,
             installation: env::var("EXECUTION_INSTALLATION_ID")
                 .unwrap_or_else(|_| "flowlike".into()),

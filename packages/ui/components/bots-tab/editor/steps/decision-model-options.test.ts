@@ -17,6 +17,7 @@ test.each(["server", "device"] as const)(
 			"hosted:openrouter",
 			"hosted:typesafe",
 			"hosted:cloudflare",
+			"hosted:azure",
 			"hosted:systemone_compatible",
 		])
 			expect(isBotDecisionModel(bit(provider), location)).toBe(true);
@@ -27,6 +28,7 @@ test.each(["server", "device"] as const)(
 			"custom:typesafe",
 			"custom:openrouter",
 			"hosted:openai",
+			"hosted:bedrock",
 		])
 			expect(isBotDecisionModel(bit(provider), location)).toBe(false);
 		expect(
@@ -43,6 +45,7 @@ test("desktop bots also offer local, device and custom decision models", () => {
 		"custom:typesafe",
 		"custom:openrouter",
 		"hosted:typesafe",
+		"hosted:azure",
 	])
 		expect(isBotDecisionModel(bit(provider), "desktop")).toBe(true);
 });

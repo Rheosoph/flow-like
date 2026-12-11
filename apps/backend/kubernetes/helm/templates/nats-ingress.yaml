@@ -1,0 +1,32 @@
+{{- if and .Values.ingress.enabled .Values.channels.nats.enabled (eq .Values.channels.transport "nats") }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "flow-like.fullname" . }}-nats
+  labels:
+    {{- include "flow-like.labels" . | nindent 4 }}
+  annotations:
+    {{- $annotations := mergeOverwrite (include "flow-like.ingressAnnotations" . | fromYaml) (.Values.ingress.natsAnnotations | default dict) }}
+    {{- toYaml $annotations | nindent 4 }}
+spec:
+  {{- if .Values.ingress.className }}
+  ingressClassName: {{ .Values.ingress.className }}
+  {{- end }}
+  {{- if .Values.ingress.tls }}
+  tls:
+    {{- toYaml .Values.ingress.tls | nindent 4 }}
+  {{- end }}
+  rules:
+    {{- range .Values.ingress.hosts }}
+    - host: {{ .host | quote }}
+      http:
+        paths:
+          - path: {{ $.Values.channels.nats.websocketPath | quote }}
+            pathType: Exact
+            backend:
+              service:
+                name: {{ include "flow-like.fullname" $ }}-nats
+                port:
+                  number: 8080
+    {{- end }}
+{{- end }}

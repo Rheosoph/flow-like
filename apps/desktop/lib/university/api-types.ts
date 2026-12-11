@@ -282,6 +282,7 @@ export interface OptimizeCourseAssetResponse {
 
 export interface CourseMediaUploadResponse {
 	signed_url: string;
+	upload_id?: string;
 }
 
 export type UniversityUploadBody = Blob | ArrayBuffer | Uint8Array;

@@ -96,6 +96,10 @@ pub struct JobStatus {
     pub error: Option<String>,
 }
 
+fn rfc3339(time: &k8s_openapi::apimachinery::pkg::apis::meta::v1::Time) -> Option<String> {
+    chrono::DateTime::from_timestamp_millis(time.0.as_millisecond()).map(|t| t.to_rfc3339())
+}
+
 /// Kubernetes job dispatcher
 #[derive(Clone)]
 pub struct JobDispatcher {
@@ -385,13 +389,11 @@ impl JobDispatcher {
             _ => ("pending".to_string(), None),
         };
 
-        let started_at = status
-            .and_then(|s| s.start_time.as_ref())
-            .map(|t| t.0.to_rfc3339());
+        let started_at = status.and_then(|s| s.start_time.as_ref()).and_then(rfc3339);
 
         let completed_at = status
             .and_then(|s| s.completion_time.as_ref())
-            .map(|t| t.0.to_rfc3339());
+            .and_then(rfc3339);
 
         Ok(JobStatus {
             job_id: job_id.to_string(),
@@ -546,5 +548,13 @@ mod tests {
         let dispatcher = JobDispatcher::new(KubernetesConfig::default());
         let pod = pod_spec(dispatcher.build_job_spec("job-1", &isolated_request()));
         assert!(pod.image_pull_secrets.is_none());
+    }
+
+    #[test]
+    fn job_times_keep_the_rfc3339_offset_format() {
+        let time = k8s_openapi::apimachinery::pkg::apis::meta::v1::Time(
+            "2026-12-04T09:15:30Z".parse().expect("timestamp"),
+        );
+        assert_eq!(rfc3339(&time).as_deref(), Some("2026-12-04T09:15:30+00:00"));
     }
 }

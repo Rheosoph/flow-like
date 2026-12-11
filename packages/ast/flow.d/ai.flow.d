@@ -1091,6 +1091,19 @@ declare namespace ai {
         function anthropic({ endpoint?: string, apiKey?: string, modelId?: string }): Struct;
 
         /**
+         * Builds a model Bit for the existing model and agent nodes and checks provider availability
+         * @node ai_generative_build_antigravity @alias aiGenerativeBuildAntigravity
+         * @param modelId (optional) — Model identifier offered by this provider
+         * @param contextLength (optional) — Context window in tokens for the selected model
+         * @param executable (optional) — Optional absolute path to the installed Antigravity CLI (agy) on this desktop
+         * @returns model — Model Bit compatible with Invoke Model and Agent from Model
+         * @returns available — The execution host can currently access this provider
+         * @returns unavailableReason — Readiness error, empty when available
+         * @impure has side effects / drives control flow
+         */
+        function antigravity({ modelId?: string, contextLength?: int, executable?: string }): { model: Struct, available: bool, unavailableReason: string };
+
+        /**
          * Builds a model served by Atlas Cloud, a full-modal AI inference platform exposing a single OpenAI-compatible API (DeepSeek, Qwen, GLM, Kimi, MiniMax and more)
          * @node ai_generative_build_atlascloud @alias aiGenerativeBuildAtlascloud
          * @param endpoint (optional) — Atlas Cloud OpenAI-compatible base URL (override only for a proxy)
@@ -2779,7 +2792,7 @@ declare namespace inspection {
      * @node ml_forecast @alias mlForecast
      * @param source — Historical rows with timestamps, targets and optional covariates
      * @param model — Loaded forecasting model
-     * @param mapping — Timestamp, series ID, target and covariate columns; no automatic resampling
+     * @param mapping — Timestamp, series ID, target and covariate columns, and an optional resample interval that combines rows per interval
      * @param horizon (optional) — Number of future steps at the historical interval
      * @param quantileLevels (optional) — Increasing quantiles between zero and one; empty selects the model's native levels
      * @param futureSource (optional) — Required for known covariates: exactly horizon future rows per series, with the same timestamp and ID columns

@@ -62,7 +62,8 @@ pub enum BotCapability {
     ImageGeneration,
     /// Splits work into parallel sub-tasks.
     Delegation,
-    /// A shell. Needs a desktop or device host.
+    /// A shell: the host's own on a desktop or device, a WASIX sandbox (bash, coreutils,
+    /// Python) on the server.
     CommandLine,
     /// End-to-end encryption.
     Encryption,
@@ -151,12 +152,12 @@ impl BotCapability {
             .find(|capability| capability.as_str().eq_ignore_ascii_case(value))
     }
 
-    /// Needs a screen, a shell or a private key only its host holds, so a bot on the server
-    /// can't hold it: the server must never read end-to-end encrypted content.
+    /// Needs a screen or a private key only its host holds, so a bot on the server can't hold
+    /// it: the server must never read end-to-end encrypted content.
     pub fn requires_local_host(self) -> bool {
         matches!(
             self,
-            Self::ComputerUse | Self::BrowserUse | Self::CommandLine | Self::Encryption
+            Self::ComputerUse | Self::BrowserUse | Self::Encryption
         )
     }
 
@@ -371,7 +372,7 @@ mod tests {
     }
 
     #[test]
-    fn only_screen_shell_and_key_capabilities_need_a_local_host() {
+    fn only_screen_and_key_capabilities_need_a_local_host() {
         let local: Vec<BotCapability> = BotCapability::ALL
             .into_iter()
             .filter(|capability| capability.requires_local_host())
@@ -381,11 +382,10 @@ mod tests {
             [
                 BotCapability::ComputerUse,
                 BotCapability::BrowserUse,
-                BotCapability::CommandLine,
                 BotCapability::Encryption
             ]
         );
-        assert!(!BotLocation::Server.allows(BotCapability::CommandLine));
+        assert!(BotLocation::Server.allows(BotCapability::CommandLine));
         assert!(!BotLocation::Server.allows(BotCapability::Encryption));
         assert!(BotLocation::Desktop.allows(BotCapability::Encryption));
         assert!(BotLocation::Device.allows(BotCapability::Encryption));

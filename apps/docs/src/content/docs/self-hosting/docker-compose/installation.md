@@ -26,6 +26,11 @@ Choose an existing OpenID Connect (OIDC) identity provider or let Compose run
 Keycloak for this installation. OIDC supplies the sign-in service used by the
 web and desktop clients.
 
+For company browser sign-in, follow the shared
+[Microsoft Entra ID setup](/self-hosting/entra-id/) before filling in the Hub
+configuration below. It uses the same Entra registrations as other deployment
+platforms.
+
 ### Use an existing identity provider
 
 ```bash
@@ -54,10 +59,12 @@ Review capacity, allowed integrations and URLs in `.env`. Keep
 `EXECUTION_ISOLATION_MODE=per_run` and `COMPOSE_PROFILES=per-run` for isolated
 execution.
 
-Create a maintained hub configuration from the example and replace its OIDC,
-domain, signaling and legal-link placeholders. Include the provider's user-info
-endpoint in `authentication.openid.user_info_url`; user bootstrap needs it even
-when a discovery URL is configured. Select the host-side file:
+Create a maintained Hub configuration from the example and replace its OIDC,
+domain, signaling and legal-link placeholders. The default profile mode requires
+the provider's UserInfo endpoint in `authentication.openid.user_info_url`, even
+when a discovery URL is configured. The [Entra configuration](/self-hosting/entra-id/#5-configure-the-flow-like-hub)
+instead reads validated API access-token claims and sets `user_info_url` to null.
+Select the host-side file:
 
 ```dotenv
 FLOW_LIKE_RUNTIME_CONFIG_FILE=./flow-like.config.json

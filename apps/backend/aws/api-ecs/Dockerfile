@@ -32,6 +32,7 @@ COPY . .
 RUN --mount=type=cache,id=flow-like-rust-beta-2026-09-27-bookworm-${TARGETARCH}-registry,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,id=flow-like-rust-beta-2026-09-27-bookworm-${TARGETARCH}-git,target=/usr/local/cargo/git,sharing=locked \
     --mount=type=cache,id=flow-like-rust-beta-2026-09-27-bookworm-${TARGETARCH}-aws-api-ecs-target,target=/app/target,sharing=locked \
+    sh .github/scripts/refresh-cargo-source-mtimes.sh && \
     set -eu && \
     case "$TARGETARCH" in \
         arm64) target_cpu="$TARGET_CPU_ARM64" ;; \

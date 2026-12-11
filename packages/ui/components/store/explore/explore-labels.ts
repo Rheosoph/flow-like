@@ -13,7 +13,7 @@ import type {
 	ExploreTypeFilter,
 } from "./explore-types";
 
-type StoreT = ReturnType<typeof useTranslation>["t"];
+type StoreT = ReturnType<typeof useTranslation<"store">>["t"];
 
 export function useExploreLabels() {
 	const { t } = useTranslation("store");
@@ -169,13 +169,21 @@ function appTypeLabel(
 		case IAppType.CustomInterface:
 			return t("exploreAppTypeCustomInterface", "Custom Interface");
 		case IAppType.DataFocus:
-			return t("exploreAppTypeDataFocus", "Data Focus");
+			return t("exploreAppTypeDataFocus", "Data App");
 		case IAppType.DataPipeline:
 			return t("exploreAppTypeDataPipeline", "Data Pipeline");
 		case IAppType.Analytics:
 			return t("exploreAppTypeAnalytics", "Dashboards & Analytics");
 		case IAppType.Form:
 			return t("exploreAppTypeForm", "Form");
+		case IAppType.Automation:
+			return t("exploreAppTypeAutomation", "Automation");
+		case IAppType.ApiService:
+			return t("exploreAppTypeApiService", "API & Service");
+		case IAppType.KnowledgeBase:
+			return t("exploreAppTypeKnowledgeBase", "Knowledge Base");
+		case IAppType.Learning:
+			return t("exploreAppTypeLearning", "Learning & Courses");
 		default:
 			return undefined;
 	}

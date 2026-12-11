@@ -15,6 +15,40 @@ setup = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(setup)
 
 class SetupTest(unittest.TestCase):
+    def test_azure_models_generate_one_api_only_secret_reference(self):
+        supplied = {"HOSTED_AZURE_API_KEY": "private-azure-test-key",
+                    "HOSTED_AZURE_ENDPOINT": "https://company.openai.azure.com/"}
+        with patch.dict(os.environ, supplied, clear=True):
+            objects, values = setup.generate("flow-like", "flow-like")
+        reference = values["llm"]["azure"]
+        self.assertEqual(reference, {"enabled": True, "existingSecret": "flow-like-azure"})
+        secret = next(item for item in objects["items"] if item["metadata"]["name"] == reference["existingSecret"])
+        self.assertEqual(secret["stringData"], {**supplied, "HOSTED_AZURE_ENDPOINT": supplied["HOSTED_AZURE_ENDPOINT"].rstrip("/")})
+        for key, value in secret["stringData"].items():
+            self.assertNotIn(value, json.dumps(values))
+            self.assertFalse(any(key in item["stringData"] for item in objects["items"] if item != secret))
+
+    def test_azure_setup_requires_a_complete_https_resource_connection(self):
+        valid = {"HOSTED_AZURE_API_KEY": "private-azure-test-key",
+                 "HOSTED_AZURE_ENDPOINT": "https://company.services.ai.azure.com"}
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertIsNone(setup.azure_model_credentials())
+        with patch.dict(os.environ, valid, clear=True):
+            self.assertEqual(setup.azure_model_credentials(), valid)
+        invalid = [{key: value} for key, value in valid.items()]
+        invalid += [{**valid, "HOSTED_AZURE_ENDPOINT": endpoint} for endpoint in (
+            "http://company.openai.azure.com", "https://user:private-marker@company.openai.azure.com",
+            "https://:private-marker@company.openai.azure.com", "https://company.openai.azure.com:notaport",
+            "https://company.openai.azure.com?key=private-marker", "https://company.openai.azure.com/#private-marker",
+            "https://company.openai.azure.com/openai/deployments/test", " https://company.openai.azure.com")]
+        invalid.append({**valid, "HOSTED_AZURE_API_KEY": " \t"})
+        for environment in invalid:
+            with self.subTest(keys=list(environment)), patch.dict(os.environ, environment, clear=True):
+                with self.assertRaises(ValueError) as error:
+                    setup.azure_model_credentials()
+                self.assertNotIn("private-marker", str(error.exception))
+                self.assertNotIn("private-azure-test-key", str(error.exception))
+
     def test_hosted_frontends_reuse_the_web_origin_for_separate_and_shared_hosts(self):
         web = "https://app.example.test"
         for api in ["https://api.example.test", web]:

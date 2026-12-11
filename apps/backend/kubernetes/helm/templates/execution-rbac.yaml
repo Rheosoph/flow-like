@@ -36,4 +36,36 @@ subjects:
   - kind: ServiceAccount
     name: {{ include "flow-like.fullname" . }}-execution-manager
     namespace: {{ .Release.Namespace }}
+{{- if gt (float64 .Values.executionManager.nodePressureCpu) 0.0 }}
+---
+# Read-only: how busy the nodes are, so slots start where CPU is left.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "flow-like.fullname" . }}-{{ .Release.Namespace }}-execution-nodes
+  labels:
+    {{- include "flow-like.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [get, list]
+  - apiGroups: [metrics.k8s.io]
+    resources: [nodes]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "flow-like.fullname" . }}-{{ .Release.Namespace }}-execution-nodes
+  labels:
+    {{- include "flow-like.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "flow-like.fullname" . }}-{{ .Release.Namespace }}-execution-nodes
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "flow-like.fullname" . }}-execution-manager
+    namespace: {{ .Release.Namespace }}
+{{- end }}
 {{- end }}

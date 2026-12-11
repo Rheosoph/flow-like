@@ -1,7 +1,7 @@
 "use client";
 
 import { type ReactNode, useMemo } from "react";
-import { useAuth } from "react-oidc-context";
+import { useApiAccountId } from "../../hooks/use-api-account-id";
 import { useBotAvatarSync, useBots } from "../../hooks/use-bots";
 import { useConversations, useInvitations } from "../../hooks/use-inbox";
 import { LocalPrincipalsProvider } from "../../hooks/use-user-lookup";
@@ -65,7 +65,7 @@ const GUEST_CREW: CrewData = {
 /** Who reads the crew: the account's sub, `local` where bots live on this device signed out, else a guest. */
 export function useCrewAccount(): { me: string | null; mode: CrewMode } {
 	const signedIn = useSignedIn();
-	const sub = useAuth().user?.profile.sub ?? null;
+	const sub = useApiAccountId() ?? null;
 	const keepsLocalBots = Boolean(useBackend().botState?.local);
 	if (signedIn) return { me: sub, mode: "account" };
 	return keepsLocalBots

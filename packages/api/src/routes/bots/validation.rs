@@ -28,7 +28,7 @@ pub(super) const BOT_SERVER_LIMIT_REACHED: &str = "BOT_SERVER_LIMIT_REACHED";
 
 /// The preset id and settings of a new bot: every field goes through the same validation as
 /// an update of an empty bot, so a fixed capability can't be switched on.
-pub(super) fn create_settings(
+pub(crate) fn create_settings(
     request: CreateBotRequest,
 ) -> Result<(Option<String>, BotSettings), ApiError> {
     let (preset_id, empty, fields) = new_bot(request)?;
@@ -598,8 +598,8 @@ mod tests {
     }
 
     #[test]
-    fn a_server_bot_cannot_hold_screen_or_shell_capabilities() {
-        for capability in ["computer_use", "browser_use", "command_line", "encryption"] {
+    fn a_server_bot_cannot_hold_screen_or_key_capabilities() {
+        for capability in ["computer_use", "browser_use", "encryption"] {
             let error = create(json!({
                 "name": "Hands",
                 "appearance": { "kind": "pip" },
@@ -633,6 +633,19 @@ mod tests {
         )
         .unwrap();
         assert_eq!(moved.location, BotLocation::Server);
+    }
+
+    #[test]
+    fn a_server_bot_holds_the_sandboxed_shell() {
+        let bot = create(json!({
+            "name": "Shell",
+            "appearance": { "kind": "pip" },
+            "capabilities": ["command_line", "code_execution"],
+        }))
+        .unwrap()
+        .1;
+        assert_eq!(bot.location, BotLocation::Server);
+        assert!(bot.has(BotCapability::CommandLine));
     }
 
     #[test]

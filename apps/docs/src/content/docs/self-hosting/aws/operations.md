@@ -14,6 +14,11 @@ the API or file tracker.
 
 ## Build and configure the API
 
+For employee browser sign-in, use the shared
+[Microsoft Entra ID setup](/self-hosting/entra-id/) and supply the complete Hub
+document through a supported [runtime configuration source](/self-hosting/containers/#runtime-api-configuration).
+Entra sign-in is independent of the AWS IAM roles used by these workloads.
+
 Install Rust and Cargo Lambda, then build from the repository root:
 
 ```sh
@@ -82,8 +87,8 @@ environment busy. Elsewhere it defaults to `20000`, a 20-second long poll.
 The API can proxy Bedrock models using its Lambda execution role or ECS task
 role. Publish each model as an official catalog Bit through the admin Bit editor:
 select `hosted:bedrock`, set the provider's model ID, and configure hosted usage
-pricing. The standard workflow client uses Chat Completions for hosted Bedrock
-models. Personal custom models cannot use the installation's Bedrock credentials.
+pricing. Select Chat Completions or Responses to match an API supported by the
+deployed model. Personal custom models cannot use the installation's Bedrock credentials.
 The proxy loads the admin-controlled Bit before signing each upstream request.
 
 A nonempty `HOSTED_BEDROCK_API_KEY` in the API's secret store takes precedence.
@@ -103,7 +108,8 @@ HOSTED_BEDROCK_ENDPOINT=https://bedrock-runtime.eu-central-1.amazonaws.com/opena
 ```
 
 The signer accepts official regional Bedrock Runtime endpoints with
-`/openai/v1` and Mantle endpoints with `/v1`; it rejects other hosts and paths.
+`/openai/v1` and Mantle endpoints with `/v1` or `/openai/v1`; it rejects other
+hosts and paths.
 Choose a model supported by the endpoint and API surface. See
 [Bedrock Chat Completions](https://docs.aws.amazon.com/bedrock/latest/userguide/inference-chat-completions.html)
 for endpoint-specific model IDs.

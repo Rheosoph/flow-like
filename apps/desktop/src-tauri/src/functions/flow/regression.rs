@@ -260,7 +260,8 @@ async fn load_corpus_row(
 
 /// Gather grading evidence for a recorded run from the local log store: one
 /// `ASSERT_%` query and one error-log query on the run's own log table (the
-/// grading twins' shape). A missing or unreadable log table sets
+/// grading twins' shape). A run that logged nothing has no table and no log
+/// evidence. An unreadable table, or a missing one for a run that logged, sets
 /// `log_query_failed`, so the grade becomes `error` — never a green light.
 async fn collect_local_evidence(state: &Arc<FlowLikeState>, meta: &LogMeta) -> RunGradeEvidence {
     let mut evidence = RunGradeEvidence {

@@ -1,7 +1,8 @@
 //! Forecasts over the rows of one statement. Lane L7 of `todo/1140-query-service` owns this file.
 //! The API authorizes the model and says where each checkpoint file is; the service reads the
 //! rows on the app's workbench surface, stages the checkpoint in its model cache and runs the CPU
-//! forecasting engine, all within the request's deadline.
+//! forecasting engine, all within the request's deadline. An inspection reads the same rows and
+//! checks them without a model or a forecast slot.
 
 use super::ServiceConfig;
 use super::ops::{FrameSink, Opened};
@@ -24,32 +25,34 @@ pub(super) async fn execute(
     warnings: Vec<String>,
     started: Instant,
 ) -> Result<(), WireError> {
-    match operation {
-        ForecastOperation::Run {
-            request,
-            shape,
-            model,
-        } => {
-            #[cfg(feature = "forecast")]
-            {
+    #[cfg(feature = "forecast")]
+    {
+        let trailer = |warnings| crate::protocol::Trailer {
+            warnings,
+            elapsed_ms: started.elapsed().as_millis() as u64,
+            ..crate::protocol::Trailer::default()
+        };
+        match operation {
+            ForecastOperation::Run {
+                request,
+                shape,
+                model,
+            } => {
                 let result = run::forecast(opened, request, shape, model, budget, started).await?;
-                let trailer = crate::protocol::Trailer {
-                    warnings,
-                    elapsed_ms: started.elapsed().as_millis() as u64,
-                    ..crate::protocol::Trailer::default()
-                };
-                super::ops::send_json(sink, &result, trailer).await
+                super::ops::send_json(sink, &result, trailer(warnings)).await
             }
-            #[cfg(not(feature = "forecast"))]
-            {
-                let _ = (
-                    opened, request, shape, model, budget, sink, warnings, started,
-                );
-                Err(WireError::new(
-                    crate::protocol::ErrorCode::Unavailable,
-                    "This query service was built without forecasting (cargo feature `forecast`)",
-                ))
+            ForecastOperation::Inspect { request, shape } => {
+                let inspection = run::inspect(opened, request, shape, budget, started).await?;
+                super::ops::send_json(sink, &inspection, trailer(warnings)).await
             }
         }
+    }
+    #[cfg(not(feature = "forecast"))]
+    {
+        let _ = (opened, operation, budget, sink, warnings, started);
+        Err(WireError::new(
+            crate::protocol::ErrorCode::Unavailable,
+            "This query service was built without forecasting (cargo feature `forecast`)",
+        ))
     }
 }

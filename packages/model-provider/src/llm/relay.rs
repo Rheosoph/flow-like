@@ -1761,6 +1761,19 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_price_openrouter_states_through_the_relay_reaches_the_usage() {
+        let mut frames = streamed_frames();
+        frames.last_mut().unwrap()["usage"]["cost"] = json!(0.0031);
+        let (model, server) = relay_endpoint(sse(&frames)).await;
+        let (callback, _) = recording_callback();
+
+        let response = model.invoke(&first_turn(), Some(callback)).await.unwrap();
+
+        server.await.unwrap();
+        assert_eq!(response.usage.cost, Some(0.0031));
+    }
+
+    #[tokio::test]
     async fn calls_that_share_an_id_stay_separate() {
         let frames: Vec<Value> = [
             ResponseChunk::from_tool_call(&weather_call("get_weather", "Paris"), "gemini"),

@@ -12,7 +12,7 @@ fn request_for(
     }
     if !matches!(
         provider.provider_name.trim().to_ascii_lowercase().as_str(),
-        "hosted:cloudflare" | "hosted:openrouter"
+        "hosted:azure" | "hosted:cloudflare" | "hosted:openrouter"
     ) {
         bail!("This provider does not support hosted image generation");
     }
@@ -205,6 +205,16 @@ mod tests {
                 &ImageGenerationProviderOptions::Default
             )
             .is_err()
+        );
+        provider.provider_name = "hosted:azure".into();
+        assert!(
+            request_for(
+                &bit,
+                &provider,
+                &request(),
+                &ImageGenerationProviderOptions::Default
+            )
+            .is_ok()
         );
         provider.provider_name = "hosted:cloudflare".into();
         let mut input = request();

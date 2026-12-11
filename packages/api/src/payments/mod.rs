@@ -7,7 +7,9 @@ use sea_orm::{ConnectionTrait, DatabaseBackend, Statement};
 use crate::{
     error::ApiError,
     state::AppState,
-    stripe_connect::{HttpStripeGateway, STRIPE_API_VERSION, StripeScope},
+    stripe_connect::{
+        HttpStripeGateway, STRIPE_API_VERSION, StripeScope, gateway::secret_key_livemode,
+    },
 };
 
 pub mod accounts;
@@ -70,7 +72,7 @@ pub async fn gateway_for_version(
                     )
                 })?;
             let key = secret.expose_secret();
-            let livemode = key.starts_with("sk_live_") || key.starts_with("rk_live_");
+            let livemode = secret_key_livemode(key) == Some(true);
             if version == STRIPE_API_VERSION && livemode != state.platform_config.payments.livemode
             {
                 return Err(error(

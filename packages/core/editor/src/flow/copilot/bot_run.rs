@@ -1669,7 +1669,9 @@ pub async fn runnable_completion_model(
     let bit = resolve_host_completion_model(state, profile, Some(model_id))
         .await
         .ok()?;
-    (bit.id == model_id && matches!(bit.bit_type, BitTypes::Llm | BitTypes::Vlm)).then_some(bit)
+    (bit.id == crate::profile::bit_reference_id(model_id)
+        && matches!(bit.bit_type, BitTypes::Llm | BitTypes::Vlm))
+    .then_some(bit)
 }
 
 fn capability_label(capability: BotCapability) -> &'static str {
@@ -2603,7 +2605,7 @@ async fn attach_notes(
     ));
 }
 
-const REPLY_FILES_SECTION: &str = "## FILES IN YOUR REPLY\nWhen this turn creates, exports, converts or downloads a file for the person you answer (a PDF, document, spreadsheet, slide deck, archive or image they asked for), attach it with `file_attach` before you answer, without waiting to be asked: a path or link in your text is not a delivered file. Attach only the finished version and name it in a short sentence instead of pasting its path. Pictures shown inside your answer can stay inline (Markdown or an `a2ui` image with their `storage://` link); attach them only when they are the deliverable.";
+const REPLY_FILES_SECTION: &str = "## FILES IN YOUR REPLY\nWhen this turn creates, exports, converts or downloads a file for the person you answer (a PDF, document, spreadsheet, slide deck or archive they asked for), attach it with `file_attach` before you answer, without waiting to be asked: a path or link in your text is not a delivered file. Attach only the finished version and name it in a short sentence instead of pasting its path. Pictures, generated images included, go inside your answer instead: embed each one as `![description](markdown_url)` with its `storage://` link (or as an `a2ui` image). Attach a picture only when the person asked for it as a file.";
 
 /// Offers `file_attach`, answered in core, collecting into the host's `files`.
 fn offer_reply_files(

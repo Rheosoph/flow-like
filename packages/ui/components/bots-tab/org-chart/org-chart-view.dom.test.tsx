@@ -472,7 +472,7 @@ describe("org chart", () => {
 			withApps(async () => {
 				await show();
 				const close = button("Month-end close");
-				expect(close.textContent).toContain("Automation");
+				expect(close.textContent).toContain("Data pipeline");
 				expect(close.textContent).toContain("Daily at 02:00");
 				expect(close.textContent).toContain("7 runs this week");
 				const desk = button("Triage desk");
@@ -480,6 +480,30 @@ describe("org chart", () => {
 				expect(desk.textContent).toContain("Request access");
 				expect(labelled("Uses Month-end close, Triage desk")).toBeTruthy();
 			}));
+
+		test.each([
+			["Automation", "Automation", "Runs, last 14 days"],
+			["ApiService", "API & Service", "Runs, last 14 days"],
+			["KnowledgeBase", "Knowledge Base", "Knowledge"],
+			["Learning", "Learning & Courses", "Activity, last 14 days"],
+		] as const)(
+			"shows %s cards and their available activity",
+			(type, label, section) =>
+				withApps(async () => {
+					org = {
+						...org,
+						apps: org.apps?.map((app) =>
+							app.id === "close" ? { ...app, app_type: type } : app,
+						),
+					};
+					await show();
+					const card = button("Month-end close");
+					expect(card.textContent).toContain(label);
+					expect(card.textContent).toContain("7 runs this week");
+					await act(async () => card.click());
+					expect(container.textContent).toContain(section);
+				}),
+		);
 
 		test("selecting an app lights its bots and opens it from the inspector", () =>
 			withApps(async () => {

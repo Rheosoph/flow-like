@@ -2,7 +2,7 @@
 use crate::web::message_handler::trigger_connected_exec;
 #[cfg(not(feature = "execute"))]
 use flow_like::flow::execution::context::ExecutionContext;
-#[cfg(all(feature = "execute", not(all(feature = "local", feature = "remote"))))]
+#[cfg(all(feature = "execute", not(feature = "remote")))]
 use flow_like::flow::execution::internal_node::InternalNode;
 #[cfg(feature = "execute")]
 use flow_like::flow::execution::{LogLevel, context::ExecutionContext};

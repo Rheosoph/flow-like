@@ -3,7 +3,7 @@ export const ptDataDeletion = {
 	"dataDeletion.title": "Eliminação de dados e a sua privacidade",
 	"dataDeletion.description":
 		"Saiba que dados o Flow-Like armazena, como utilizar a aplicação de forma anónima e como solicitar a eliminação dos seus dados.",
-	"dataDeletion.lastUpdated": "12 de fevereiro de 2026",
+	"dataDeletion.lastUpdated": "10 de dezembro de 2026",
 	"dataDeletion.intro":
 		"Na Flow-Like, acreditamos na transparência e no respeito pela sua privacidade. Esta página explica que dados recolhemos, como pode utilizar as nossas aplicações sem conta e como solicitar a eliminação das suas informações pessoais.",
 
@@ -35,7 +35,7 @@ export const ptDataDeletion = {
 	"dataDeletion.withAccount.title": "Com conta",
 	"dataDeletion.withAccount.subtitle":
 		"Utilizar as funcionalidades cloud do Flow-Like",
-	"dataDeletion.withAccount.badge": "Pedido de eliminação necessário",
+	"dataDeletion.withAccount.badge": "Eliminar na app",
 	"dataDeletion.withAccount.description":
 		"Se criou uma conta ou utiliza serviços cloud, armazenamos alguns dados que podem ser eliminados mediante pedido.",
 
@@ -61,28 +61,28 @@ export const ptDataDeletion = {
 		"Não rastreamos a sua atividade de navegação fora dos nossos serviços",
 
 	// Passos para eliminação
-	"dataDeletion.withAccount.howToDelete": "Como solicitar a eliminação",
-	"dataDeletion.withAccount.step1": "Envie um e-mail para",
-	"dataDeletion.withAccount.step1Email": "privacy@flow-like.com",
-	"dataDeletion.withAccount.step1Detail":
-		"a partir do endereço de e-mail associado à sua conta",
-	"dataDeletion.withAccount.step2": "Utilize o assunto:",
-	"dataDeletion.withAccount.step2Subject": "Pedido de eliminação de dados",
+	"dataDeletion.withAccount.howToDelete": "Como eliminar a sua conta",
+	"dataDeletion.withAccount.step1":
+		"Abra Definições → Conta → Eliminar conta em qualquer aplicação Flow-Like ou em",
+	"dataDeletion.withAccount.step2":
+		"Reveja o que será removido e escreva DELETE para confirmar",
 	"dataDeletion.withAccount.step3":
-		"Confirme no corpo do e-mail que pretende a remoção de todos os seus dados pessoais",
+		"A sua conta entra num período de recuperação de 30 dias. Inicie sessão durante esses 30 dias para a restaurar.",
 	"dataDeletion.withAccount.processingTime":
-		"Processaremos o seu pedido no prazo de 30 dias e enviaremos uma confirmação assim que os seus dados tenham sido eliminados.",
+		"Se não conseguir aceder à sua conta, envie um pedido a partir do endereço de e-mail da sua conta para",
 
 	// Após a eliminação
 	"dataDeletion.withAccount.afterDeletion": "Após a eliminação",
 	"dataDeletion.withAccount.after1":
-		"A sua conta e todos os dados associados serão permanentemente removidos",
+		"Após o período de recuperação de 30 dias, a sua conta, o perfil e o acesso são removidos permanentemente",
 	"dataDeletion.withAccount.after2":
-		"Os workflows e definições sincronizados na cloud serão eliminados",
+		"Os workflows sincronizados na cloud, as aplicações de que é o único membro, os espaços de bots, os ficheiros e os tokens push são eliminados",
 	"dataDeletion.withAccount.after3":
 		"Os dados locais nos seus dispositivos não serão afetados",
 	"dataDeletion.withAccount.after4":
-		"Esta ação é irreversível — os dados não podem ser recuperados",
+		"Após o período de recuperação de 30 dias, a eliminação não pode ser revertida",
+	"dataDeletion.withAccount.after5":
+		"São mantidos os registos fiscais e de faturação exigidos por lei (até 10 anos), as mensagens já enviadas a outros destinatários, os registos de auditoria de aplicações partilhadas e os certificados emitidos",
 
 	// Secção de direitos
 	"dataDeletion.rights.title": "Os seus direitos",

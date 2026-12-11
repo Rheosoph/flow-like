@@ -687,6 +687,10 @@ pub(crate) async fn copilot_chat_native(
     let model_selection = FlowPilotModelSelection::parse(model_id);
     if let FlowPilotChatBackend::Agent(agent_backend) = model_selection.backend {
         return match agent_backend {
+            FlowPilotAgentBackendKind::Antigravity => Err(format!(
+                "{} runs model Bits only; FlowPilot cannot use it as an agent.",
+                agent_backend.label()
+            )),
             FlowPilotAgentBackendKind::GithubCopilot => {
                 let model_id = model_selection
                     .model_id

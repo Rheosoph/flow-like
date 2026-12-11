@@ -7,6 +7,20 @@ REGISTRY="${REGISTRY:-ghcr.io/rheosoph}"
 TAG="${TAG:-local}"
 PUSH="${PUSH:-false}"
 OUTPUT_FILE="${IMAGE_VALUES_FILE:-$BACKEND_DIR/.generated/values-images.yaml}"
+OCI_EXPORT_DIR="${OCI_EXPORT_DIR:-}"
+BUILD_PLATFORM="${BUILD_PLATFORM:-linux/amd64}"
+if [[ -n "$OCI_EXPORT_DIR" ]]; then
+  if [[ "$PUSH" == true ]]; then
+    echo 'OCI_EXPORT_DIR exports local archives and cannot be combined with PUSH=true.' >&2
+    exit 1
+  fi
+  case "$BUILD_PLATFORM" in
+    linux/amd64|linux/arm64) ;;
+    *) echo 'OCI export requires one BUILD_PLATFORM: linux/amd64 or linux/arm64.' >&2; exit 1 ;;
+  esac
+  mkdir -p "$OCI_EXPORT_DIR"
+  OCI_EXPORT_DIR="$(cd "$OCI_EXPORT_DIR" && pwd)"
+fi
 export DOCKER_BUILDKIT=1
 records=$(mktemp)
 trap 'rm -f "$records"' EXIT
@@ -37,11 +51,41 @@ for component in ${COMPONENTS:-api executor execution-manager sink-trigger runti
     extra+=(--build-arg "FLOW_LIKE_CONFIG=$FLOW_LIKE_BUILD_CONFIG")
   fi
   # Web deployment URLs come from Helm runtime settings, not build arguments.
-  docker build -f "$dockerfile" -t "$reference" ${extra[@]+"${extra[@]}"} "$context"
   digest=""
-  if [[ "$PUSH" == true ]]; then
-    docker push "$reference"
-    digest=$(docker image inspect "$reference" --format '{{json .RepoDigests}}' | python3 -c 'import json,sys; repo=sys.argv[1]; values=[x.split("@",1)[1] for x in json.load(sys.stdin) if x.startswith(repo+"@")]; assert values,"pushed image digest missing"; print(values[0])' "$repository")
+  if [[ -n "${CARGO_BUILD_JOBS:-}" ]]; then
+    extra+=(--build-arg "CARGO_BUILD_JOBS=$CARGO_BUILD_JOBS")
+  fi
+  if [[ "$component" == web && -n "${NODE_MAX_OLD_SPACE_SIZE:-}" ]]; then
+    extra+=(--build-arg "NODE_MAX_OLD_SPACE_SIZE=$NODE_MAX_OLD_SPACE_SIZE")
+  fi
+  if [[ "$component" == web && -n "${FLOW_LIKE_BUILD_PARALLELISM:-}" ]]; then
+    extra+=(--build-arg "FLOW_LIKE_BUILD_PARALLELISM=$FLOW_LIKE_BUILD_PARALLELISM")
+  fi
+  if [[ "$component" == web && -n "${FLOW_LIKE_WEB_BUNDLER:-}" ]]; then
+    extra+=(--build-arg "FLOW_LIKE_WEB_BUNDLER=$FLOW_LIKE_WEB_BUNDLER")
+  fi
+  if [[ -n "$OCI_EXPORT_DIR" ]]; then
+    archive="$OCI_EXPORT_DIR/$component.oci.tar"
+    metadata="$OCI_EXPORT_DIR/$component.metadata.json"
+    builder=()
+    [[ -z "${BUILDX_BUILDER:-}" ]] || builder=(--builder "$BUILDX_BUILDER")
+    docker buildx build ${builder[@]+"${builder[@]}"} \
+      --platform "$BUILD_PLATFORM" --provenance=false --sbom=false \
+      --metadata-file "$metadata" --output "type=oci,dest=$archive" \
+      -f "$dockerfile" -t "$reference" ${extra[@]+"${extra[@]}"} "$context"
+    source_id=()
+    [[ -z "${IMAGE_SOURCE_SHA256:-}" ]] || source_id=(--source-id "$IMAGE_SOURCE_SHA256")
+    digest=$(python3 "$SCRIPT_DIR/image_artifacts.py" \
+      --archive "$archive" --metadata "$metadata" \
+      --manifest "$OCI_EXPORT_DIR/artifacts.json" --component "$component" \
+      --repository "$repository" --tag "$TAG" --platform "$BUILD_PLATFORM" \
+      ${source_id[@]+"${source_id[@]}"})
+  else
+    docker build -f "$dockerfile" -t "$reference" ${extra[@]+"${extra[@]}"} "$context"
+    if [[ "$PUSH" == true ]]; then
+      docker push "$reference"
+      digest=$(docker image inspect "$reference" --format '{{json .RepoDigests}}' | python3 -c 'import json,sys; repo=sys.argv[1]; values=[x.split("@",1)[1] for x in json.load(sys.stdin) if x.startswith(repo+"@")]; assert values,"pushed image digest missing"; print(values[0])' "$repository")
+    fi
   fi
   printf '%s\t%s\t%s\t%s\n' "$component" "$repository" "$TAG" "$digest" >> "$records"
 done
@@ -69,6 +113,9 @@ with open(sys.argv[2],'w') as out:
     out.write('\n')
 PY
 printf 'Wrote image values to %s\n' "$OUTPUT_FILE"
-if [[ "$PUSH" != true ]]; then
+if [[ -n "$OCI_EXPORT_DIR" ]]; then
+  printf 'Verified OCI archives and artifacts.json are in %s\n' "$OCI_EXPORT_DIR"
+  echo 'Import every archive on each eligible Kubernetes node before deploying these digest-pinned images.'
+elif [[ "$PUSH" != true ]]; then
   echo 'Per-run Kubernetes deployment also requires pushed manager and executor digests. Set PUSH=true or supply verified digest values.'
 fi

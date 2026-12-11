@@ -19,6 +19,7 @@ import { createId } from "@paralleldrive/cuid2";
 import { Save } from "lucide-react";
 import type React from "react";
 import { useCallback, useMemo, useRef, useState } from "react";
+import { profileHubOrigin } from "../lib/profile-hub";
 
 export interface CreateProfileDialogProps {
 	open: boolean;
@@ -44,6 +45,14 @@ export const CreateProfileDialog: React.FC<CreateProfileDialogProps> = ({
 	);
 	const [name, setName] = useState<string>("");
 	const [description, setDescription] = useState<string>("");
+	const [hub, setHub] = useState<string | null>(null);
+	const fixedHub = process.env.NEXT_PUBLIC_API_URL;
+	const inheritedHub =
+		currentProfile.data?.hub_profile.hub ?? "api.flow-like.com";
+	const defaultHub = inheritedHub.includes("://")
+		? inheritedHub
+		: `${currentProfile.data?.hub_profile.secure === false ? "http" : "https"}://${inheritedHub}`;
+	const hubValue = hub ?? fixedHub ?? defaultHub;
 	const [creating, setCreating] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const busy = useRef(false);
@@ -57,6 +66,24 @@ export const CreateProfileDialog: React.FC<CreateProfileDialogProps> = ({
 	const handleCreate = useCallback(async () => {
 		if (!currentProfile.data) return;
 		if (!canCreate || busy.current) return;
+		let hubOrigin: string;
+		try {
+			hubOrigin = profileHubOrigin(hubValue);
+			if (fixedHub !== undefined && hubOrigin !== profileHubOrigin(fixedHub)) {
+				throw new Error("This desktop build is configured for a fixed hub.");
+			}
+		} catch (error) {
+			setError(error instanceof Error ? error.message : "Invalid hub URL.");
+			return;
+		}
+		let hubs: string[] | undefined;
+		try {
+			if (hubOrigin === profileHubOrigin(defaultHub)) {
+				hubs = currentProfile.data.hub_profile.hubs;
+			}
+		} catch {
+			// A new profile can replace an unusable inherited hub address.
+		}
 		busy.current = true;
 		setCreating(true);
 		setError(null);
@@ -66,6 +93,9 @@ export const CreateProfileDialog: React.FC<CreateProfileDialogProps> = ({
 			...currentProfile.data,
 			hub_profile: {
 				...currentProfile.data.hub_profile,
+				hub: hubOrigin,
+				secure: hubOrigin.startsWith("https://"),
+				hubs: hubs ?? [],
 				id: pendingId.current,
 				name: name.trim(),
 				description: description.trim() || null,
@@ -90,6 +120,7 @@ export const CreateProfileDialog: React.FC<CreateProfileDialogProps> = ({
 			pendingId.current = null;
 			setName("");
 			setDescription("");
+			setHub(null);
 			setOpen(false);
 		} catch (error) {
 			setError(
@@ -101,7 +132,17 @@ export const CreateProfileDialog: React.FC<CreateProfileDialogProps> = ({
 			busy.current = false;
 			setCreating(false);
 		}
-	}, [canCreate, name, description, onCreate, currentProfile.data, setOpen]);
+	}, [
+		canCreate,
+		name,
+		description,
+		hubValue,
+		defaultHub,
+		fixedHub,
+		onCreate,
+		currentProfile.data,
+		setOpen,
+	]);
 
 	return (
 		<Dialog
@@ -135,6 +176,27 @@ export const CreateProfileDialog: React.FC<CreateProfileDialogProps> = ({
 						/>
 					</div>
 
+					<div className="space-y-2">
+						<Label htmlFor="create-profile-hub">Hub API URL</Label>
+						<Input
+							id="create-profile-hub"
+							value={hubValue}
+							onChange={(event) => setHub(event.target.value)}
+							disabled={creating || fixedHub !== undefined}
+							placeholder="https://api.example.com"
+							autoCapitalize="none"
+							spellCheck={false}
+							aria-describedby="create-profile-hub-help"
+						/>
+						<p
+							id="create-profile-hub-help"
+							className="text-sm text-muted-foreground"
+						>
+							{fixedHub !== undefined
+								? "This desktop build uses a fixed hub. A build without an API override is needed to choose another hub."
+								: "Each profile signs in to its own hub. Your existing profiles stay available."}
+						</p>
+					</div>
 					<div className="space-y-2">
 						<Label htmlFor="create-profile-description">
 							{t("descriptionOptional", "Description (optional)")}

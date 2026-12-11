@@ -365,6 +365,38 @@
 										"a"
 									]
 								}
+							},
+							{
+								"id": "challenge-governance-proof-v1",
+								"kind": "MULTIPLE_CHOICE",
+								"prompt": "A new Operator role should execute an Event but never edit it. Which two observations are useful completion evidence?",
+								"explanation": "Test both the allowed and denied operation under the intended role. An elevated account bypasses ordinary permission checks, and a hidden control alone does not establish server denial.",
+								"points": 10,
+								"position": 3,
+								"payload": {
+									"options": [
+										{
+											"id": "run",
+											"label": "A non-elevated account with that role successfully invokes the intended Event."
+										},
+										{
+											"id": "deny",
+											"label": "The same account’s attempted Event configuration change is denied."
+										},
+										{
+											"id": "owner",
+											"label": "The Owner account can invoke it, so the role is confirmed."
+										},
+										{
+											"id": "hidden",
+											"label": "The edit control is hidden, so an untested server operation can be marked passed."
+										}
+									],
+									"correct": [
+										"run",
+										"deny"
+									]
+								}
 							}
 						],
 						"appRefs": []

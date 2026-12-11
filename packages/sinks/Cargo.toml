@@ -35,6 +35,6 @@ aws-sdk-scheduler = { version = "1.59", default-features = false, features = ["d
 aws-config = { version = "1.6", optional = true }
 
 # Kubernetes (optional)
-kube = { version = "0.99", default-features = false, features = ["client", "rustls-tls"], optional = true }
+kube = { version = "5.2", default-features = false, features = ["client", "rustls-tls", "ring"], optional = true }
 k8s-openapi = { workspace = true, optional = true }
 

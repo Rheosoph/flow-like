@@ -3146,6 +3146,7 @@ pub(crate) mod tests {
             (provider("hosted:bedrock"), [I, I, N, N, N]),
             (provider("anthropic"), [L, I, N, N, N]),
             (provider("custom:claude-code"), [L, N, N, N, N]),
+            (provider("custom:antigravity"), [N, N, N, N, N]),
             (
                 provider_with(
                     "custom:anthropic",

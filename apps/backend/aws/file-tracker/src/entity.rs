@@ -46,6 +46,28 @@ pub enum Category {
     Communication,
     #[sea_orm(string_value = "ANIME")]
     Anime,
+    #[sea_orm(string_value = "DOCUMENTS_KNOWLEDGE")]
+    DocumentsKnowledge,
+    #[sea_orm(string_value = "DATA_ANALYTICS")]
+    DataAnalytics,
+    #[sea_orm(string_value = "DEVELOPER_TOOLS")]
+    DeveloperTools,
+    #[sea_orm(string_value = "OPERATIONS")]
+    Operations,
+    #[sea_orm(string_value = "SALES_MARKETING")]
+    SalesMarketing,
+    #[sea_orm(string_value = "CUSTOMER_SUPPORT")]
+    CustomerSupport,
+    #[sea_orm(string_value = "HR_PEOPLE")]
+    HrPeople,
+    #[sea_orm(string_value = "SECURITY_COMPLIANCE")]
+    SecurityCompliance,
+    #[sea_orm(string_value = "INDUSTRIAL_IOT")]
+    IndustrialIot,
+    #[sea_orm(string_value = "SCIENCE_ENGINEERING")]
+    ScienceEngineering,
+    #[sea_orm(string_value = "LEARNING_UNIVERSITY")]
+    LearningUniversity,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, EnumIter, DeriveActiveEnum, Serialize, Deserialize)]

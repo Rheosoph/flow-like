@@ -13,5 +13,5 @@ serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 tracing.workspace = true
 metrics.workspace = true
-flow-like-telemetry.workspace = true
+flow-like-telemetry = { workspace = true, features = ["http"] }
 tokio = { version = "1", features = ["full"] }

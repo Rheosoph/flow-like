@@ -10,7 +10,7 @@ Decide where Equipment Register's resources belong before adding persistence.
 
 Create an App Storage folder named `practice` and upload a small synthetic text file containing `Equipment handbook exercise`. Locate it again from the App's Storage workspace. Do not place personal or production files in this exercise.
 
-**Check:** the file lives under the App's Storage, and your plan puts equipment records in durable storage. This lesson does not create a database or prove another user's access; **Data in Flow-Like** and **App Governance** cover those checks.
+**Check:** the file lives under the App's Storage, and your plan puts equipment records in durable storage. This lesson does not create a database or prove another user's access; **Storage and Tables** and **App Governance** cover those checks.
 
 For a local credential, use **Secret + Runtime Configured**. Such values are excluded from remote execution payloads, so an unattended backend needs its deployment's supported credential mechanism. Before release, follow **Release and Rollback** for tested versions and rollback; the App's version label alone snapshots nothing.
 

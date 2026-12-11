@@ -148,14 +148,24 @@ impl KubeApi for Kube {
             let mut path = url
                 .path_segments_mut()
                 .map_err(|_| TransportError::Invalid)?;
-            if kind == "networkpolicies" {
-                path.extend(["apis", "networking.k8s.io", "v1"]);
-            } else if matches!(kind, "pods" | "configmaps") {
-                path.extend(["api", "v1"]);
-            } else {
-                return Err(TransportError::Invalid);
-            }
-            path.extend(["namespaces", &self.namespace, kind]);
+            match kind {
+                "nodes" if method == Method::GET => path.extend(["api", "v1", "nodes"]),
+                "nodes.metrics" if method == Method::GET => {
+                    path.extend(["apis", "metrics.k8s.io", "v1beta1", "nodes"])
+                }
+                "networkpolicies" => path.extend([
+                    "apis",
+                    "networking.k8s.io",
+                    "v1",
+                    "namespaces",
+                    &self.namespace,
+                    kind,
+                ]),
+                "pods" | "configmaps" => {
+                    path.extend(["api", "v1", "namespaces", &self.namespace, kind])
+                }
+                _ => return Err(TransportError::Invalid),
+            };
             if let Some(name) = name {
                 path.push(name);
             }
@@ -225,6 +235,8 @@ impl KubeApi for Kube {
 pub trait ClaimStore: Send + Sync {
     async fn ping(&self) -> TransportResult<()>;
     async fn claim(&self, run_id: &str, slot_id: &str) -> TransportResult<bool>;
+    /// The slot a run was admitted to, from any manager replica.
+    async fn slot(&self, run_id: &str) -> TransportResult<Option<String>>;
 }
 
 pub struct Claims {
@@ -287,14 +299,14 @@ impl Claims {
         }
     }
 
+    fn key(&self, run_id: &str) -> String {
+        format!("{}{:x}", self.prefix, Sha256::digest(run_id.as_bytes()))
+    }
+
     fn claim_command(&self, run_id: &str, slot_id: &str) -> redis::Cmd {
         let mut command = redis::cmd("SET");
         command
-            .arg(format!(
-                "{}{:x}",
-                self.prefix,
-                Sha256::digest(run_id.as_bytes())
-            ))
+            .arg(self.key(run_id))
             .arg(slot_id)
             .arg("NX")
             .arg("EX")
@@ -329,6 +341,11 @@ impl ClaimStore for Claims {
     async fn claim(&self, run_id: &str, slot_id: &str) -> TransportResult<bool> {
         let value: Option<String> = self.command(&self.claim_command(run_id, slot_id)).await?;
         Ok(value.is_some())
+    }
+    async fn slot(&self, run_id: &str) -> TransportResult<Option<String>> {
+        let mut command = redis::cmd("GET");
+        command.arg(self.key(run_id));
+        self.command(&command).await
     }
 }
 

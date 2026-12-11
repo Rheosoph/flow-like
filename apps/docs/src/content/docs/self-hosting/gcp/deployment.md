@@ -22,6 +22,9 @@ docker buildx build --platform linux/amd64 \
   -f apps/backend/gcp/api/Dockerfile .
 ```
 
+Company browser sign-in can use [Microsoft Entra ID](/self-hosting/entra-id/)
+while this backend continues to use GCP service accounts for cloud resources.
+
 Supply a complete configuration with `provider: "gcp"`, the installation's
 OIDC/OAuth settings, and a `mail.smtp` block. Select exactly one nonempty source:
 
@@ -438,6 +441,10 @@ The GCP image requires `MAIL_PROVIDER=smtp`. In the complete runtime
 configuration, `mail.smtp` names the environment variables containing the relay
 host, port, username, and password. Supply those values through Secret Manager
 references. Scope the relay credential to sending and rotate it independently.
+Set `mail.smtp.tls` to `starttls` for required STARTTLS, commonly on port 587,
+or `tls` for implicit TLS, commonly on port 465. Omitting it retains implicit
+TLS. See [SMTP notifications](/self-hosting/docker-compose/mail/#smtp-notifications)
+for the complete configuration and the required API image support.
 The public fallback has no SMTP block: mail initialization can log
 `SMTP settings required for SMTP provider` and continue without a mail client.
 Verify an outbound email before routing traffic.

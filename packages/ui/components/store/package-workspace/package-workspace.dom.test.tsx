@@ -235,11 +235,14 @@ async function prepare(
 		"../../../state/backend-state"
 	);
 	const { PackageWorkspace } = await import("./package-workspace");
+	const { AuthContext } = await import("react-oidc-context");
 
 	navigation.params = new URLSearchParams(search);
 	useBackendStore.getState().setBackend({
 		profile: undefined,
 		userState: {
+			getInfo: async () => ({}),
+			getProfile: async () => null,
 			getSettingsProfile: async () => ({ hub_profile: { id: "hub" } }),
 		},
 		registryState: { getPackage: async () => null },
@@ -249,9 +252,18 @@ async function prepare(
 		defaultOptions: { queries: { retry: false } },
 	});
 	const render = async (node: ReactNode) => {
+		const wrapped = AuthContext ? (
+			<AuthContext.Provider
+				value={{ isLoading: false, isAuthenticated: false } as never}
+			>
+				{node}
+			</AuthContext.Provider>
+		) : (
+			node
+		);
 		await act(async () =>
 			root.render(
-				<QueryClientProvider client={client}>{node}</QueryClientProvider>,
+				<QueryClientProvider client={client}>{wrapped}</QueryClientProvider>,
 			),
 		);
 		await flush();
@@ -597,6 +609,93 @@ describe("Listing after publish", () => {
 			await act(async () => fix()?.click());
 			const anchors = new Set(Object.values(LISTING_FIELD_ANCHOR));
 			expect(anchors.has(window.document.activeElement?.id ?? "")).toBe(true);
+		},
+		COLD_IMPORT_TIMEOUT_MS,
+	);
+});
+
+describe("Browser upload and download in PackageWorkspace", () => {
+	test(
+		"a maintainer without a local checkout sees Upload version and Download on versions",
+		async () => {
+			const { fetcher } = recordingFetcher(async () =>
+				registryEntry(PackagePermissionBits.Maintainer),
+			);
+			await mount({
+				signedIn: true,
+				auth: SIGNED_IN,
+				fetcher,
+				search: `id=${PACKAGE_ID}&tab=releases`,
+			});
+			await until(() => !!button("Upload version"), "Upload version button");
+
+			expect(host.textContent).toContain("Next release");
+			expect(button("Download")).toBeDefined();
+
+			const { act } = await import("react");
+			await act(async () => button("Upload version")?.click());
+			await until(
+				() =>
+					window.document.body.textContent?.includes("Upload new version") ??
+					false,
+				"upload version dialog",
+			);
+		},
+		COLD_IMPORT_TIMEOUT_MS,
+	);
+});
+
+describe("Explore listing toggle in PackageWorkspace", () => {
+	test(
+		"owner can toggle Show in Explore on the Listing tab",
+		async () => {
+			const requests: { path: string; method?: string; body?: string }[] = [];
+			const { fetcher: baseFetcher } = recordingFetcher(async () =>
+				registryEntry(PackagePermissionBits.Owner),
+			);
+			const fetcher: GenericFetcher = async (profile, path, options, auth) => {
+				requests.push({
+					path,
+					method: options?.method,
+					body: typeof options?.body === "string" ? options.body : undefined,
+				});
+				if (path.endsWith("/listing") && options?.method === "PATCH") {
+					return { listed: false } as never;
+				}
+				return baseFetcher(profile, path, options, auth);
+			};
+			await mount({
+				signedIn: true,
+				auth: SIGNED_IN,
+				fetcher,
+				search: `id=${PACKAGE_ID}&tab=listing`,
+			});
+			await until(
+				() => !!host.querySelector('[role="switch"]'),
+				"the Show in Explore switch",
+			);
+
+			const toggle = host.querySelector('[role="switch"]') as HTMLButtonElement;
+			expect(toggle.getAttribute("aria-checked")).toBe("true");
+
+			const { act } = await import("react");
+			await act(async () => toggle.click());
+			await until(
+				() =>
+					requests.some(
+						(req) =>
+							req.path === `registry/package/${PACKAGE_ID}/listing` &&
+							req.method === "PATCH",
+					),
+				"the listing PATCH request",
+			);
+
+			const patch = requests.find(
+				(req) =>
+					req.path === `registry/package/${PACKAGE_ID}/listing` &&
+					req.method === "PATCH",
+			);
+			expect(patch?.body).toBe(JSON.stringify({ listed: false }));
 		},
 		COLD_IMPORT_TIMEOUT_MS,
 	);

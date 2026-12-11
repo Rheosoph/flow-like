@@ -11,6 +11,8 @@ import type {
 	SqlParameterOptions,
 	SqlParameterOptionsRequest,
 	SqlQueryDescription,
+	StudioForecastInspectPayload,
+	StudioForecastInspection,
 	StudioForecastPayload,
 	StudioForecastResult,
 	StudioForecastSummary,
@@ -188,6 +190,28 @@ export class QueryState implements IQueryState {
 			);
 		}
 		return invoke<StudioForecastResult>("query_forecast", {
+			appId,
+			payload,
+			userScoped: userScoped ?? false,
+		});
+	}
+
+	async inspectForecast(
+		appId: string,
+		payload: StudioForecastInspectPayload,
+		userScoped?: boolean,
+	): Promise<StudioForecastInspection> {
+		if (!(await this.backend.isOffline(appId))) {
+			const profile = this.backend.profile;
+			if (!profile) throw new Error("Select a profile before forecasting.");
+			return fetcher<StudioForecastInspection>(
+				profile,
+				appendScope(`apps/${appId}/db/queries/forecast/inspect`, userScoped),
+				{ method: "POST", body: JSON.stringify(payload) },
+				this.backend.auth,
+			);
+		}
+		return invoke<StudioForecastInspection>("query_forecast_inspect", {
 			appId,
 			payload,
 			userScoped: userScoped ?? false,

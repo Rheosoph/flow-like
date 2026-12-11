@@ -21,7 +21,7 @@ serde_json.workspace = true
 tracing.workspace = true
 tracing-subscriber = { workspace = true, features = ["env-filter"] }
 metrics.workspace = true
-flow-like-telemetry.workspace = true
+flow-like-telemetry = { workspace = true, features = ["http"] }
 
 tokio = { version = "1", features = ["full"] }
 reqwest.workspace = true

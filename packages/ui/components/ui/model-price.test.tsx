@@ -3,16 +3,61 @@ import { createI18n } from "@flow-like/locales";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ModelPrice } from "../../lib/bit/model-pricing";
 import { IBitTypes } from "../../lib/schema/bit/bit";
-import { ModelPricePanel } from "./model-price";
+import { ModelPricePanel, usePriceText } from "./model-price";
 
 createI18n({ language: "en" });
 
 describe("provider price reference display", () => {
+	test("shows Azure provenance and variable router basis without a free or flat price", () => {
+		const price: ModelPrice = {
+			kind: "unlisted",
+			reference: {
+				source: "azure",
+				basis: "Routing fee plus the selected model token charges.",
+				caveats: ["The routing fee has not been verified."],
+				sources: [
+					"https://learn.microsoft.com/azure/ai-foundry/openai/concepts/model-router",
+				],
+				checkedAt: "2026-12-06T12:00:00Z",
+				routingVerified: false,
+				providers: [],
+			},
+		};
+		function CardPrice() {
+			const label = usePriceText()(price);
+			return (
+				<div title={label.referenceDetails}>
+					{label.main}: {label.sub}
+				</div>
+			);
+		}
+		const card = renderToStaticMarkup(<CardPrice />);
+		expect(card).toContain("Price not listed: Azure");
+		expect(card).toContain(
+			"Routing fee plus the selected model token charges.",
+		);
+		expect(card).toContain("Prices checked 2026-12-06.");
+		const detail = renderToStaticMarkup(
+			<ModelPricePanel price={price} type={IBitTypes.Llm} />,
+		);
+		expect(detail).toContain("Azure · Prices checked 2026-12-06.");
+		expect(detail).toContain(price.reference!.basis);
+		expect(detail).toContain(price.reference!.sources[0]);
+		expect(detail).toContain("The routing fee has not been verified.");
+		for (const output of [card, detail]) {
+			expect(output).not.toContain("OpenRouter");
+			expect(output).not.toContain("Free");
+			expect(output).not.toContain("$0");
+			expect(output).not.toContain("Example provider costs");
+		}
+	});
+
 	test("shows representative configuration and provider examples without promising the plan bill", () => {
 		const price: ModelPrice = {
 			kind: "image",
 			perImage: 0.03,
 			reference: {
+				source: "openrouter",
 				basis: "OpenRouter listed price via Publisher.",
 				configuration: "1 output megapixel, no reference images",
 				caveats: ["Provider prices exclude platform fees."],
@@ -36,6 +81,7 @@ describe("provider price reference display", () => {
 
 	test("shows the token and request assumptions behind provider examples", () => {
 		const reference = {
+			source: "openrouter" as const,
 			basis: "Listed price",
 			caveats: [],
 			sources: ["https://openrouter.ai/publisher/model"],
@@ -79,6 +125,7 @@ describe("provider price reference display", () => {
 			perMillion: 15,
 			unit: "bytes",
 			reference: {
+				source: "openrouter",
 				basis: "Fish Audio input byte pricing.",
 				caveats: [],
 				sources: ["https://openrouter.ai/fish-audio/s2.1-pro"],

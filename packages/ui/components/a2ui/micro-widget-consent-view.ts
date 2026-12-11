@@ -35,6 +35,7 @@ export const WIDGET_CAPABILITY_TONE: Readonly<
 	links: "broad",
 	uploads: "known",
 	storage: "known",
+	threads: "known",
 };
 
 /** Capabilities that keep a full row; the rest share "Also asks for". */

@@ -60,6 +60,10 @@ pub struct ExecutorClaims {
     pub payer_sub: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hosted_frontend: bool,
+    /// The issuing API takes the run's last events, quota settlement and
+    /// compute evidence on the terminal progress update.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub terminal_bundle: bool,
     /// User whose private custom Bits this run may call through the API.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub custom_bits_owner: Option<String>,

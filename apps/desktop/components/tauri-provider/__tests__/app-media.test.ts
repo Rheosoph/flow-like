@@ -128,13 +128,16 @@ describe("app artwork upload", () => {
 	// signs right after already points at a file.
 	test("a cloud app uploads the encoded WebP, not the original", async () => {
 		localStoreAnswers("unused");
-		mocks.fetcher.mockResolvedValue({ signed_url: "https://bucket/put" });
+		mocks.fetcher.mockResolvedValue({
+			signed_url: "https://bucket/put",
+			upload_id: "upload1",
+		});
 		mocks.fetch.mockResolvedValue(new Response(null, { status: 200 }));
 
 		await backend(false).appState.pushAppMedia(APP, "thumbnail", PNG);
 
 		expect(mocks.fetcher.mock.calls[0]?.[1]).toBe(
-			`apps/${APP}/meta/media?language=en&item=thumbnail&extension=webp`,
+			`apps/${APP}/meta/media?language=en&item=thumbnail&extension=webp&completion=true`,
 		);
 		const [url, init] = mocks.fetch.mock.calls[0] ?? [];
 		expect(url).toBe("https://bucket/put");
@@ -142,6 +145,10 @@ describe("app artwork upload", () => {
 		expect(new Uint8Array(await (init.body as File).arrayBuffer())).toEqual(
 			WEBP,
 		);
+		expect(mocks.fetcher.mock.calls[1]?.[1]).toBe(
+			`apps/${APP}/meta/media/upload1/complete?language=en&item=thumbnail&extension=webp&completion=true`,
+		);
+		expect(mocks.fetcher.mock.calls[1]?.[2]).toEqual({ method: "POST" });
 	});
 
 	test("an image that cannot be encoded leaves the current artwork alone", async () => {

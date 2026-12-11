@@ -25,7 +25,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::{
-    net::TcpListener,
+    net::{TcpListener, TcpStream},
     sync::{Semaphore, mpsc, oneshot},
     task::JoinSet,
 };
@@ -221,7 +221,11 @@ async fn execute(State(state): State<ServerState>, request: Request) -> Response
         );
     }
     let permit = if state.ready() {
-        state.capacity.clone().try_acquire_owned().ok()
+        crate::acquire_until(
+            &state.capacity,
+            tokio::time::Instant::now() + Duration::from_secs(state.config.admission_wait),
+        )
+        .await
     } else {
         None
     };
@@ -316,17 +320,22 @@ async fn execute(State(state): State<ServerState>, request: Request) -> Response
                 }
             };
             let _ = admitted.send(Ok(()));
+            let run_id = payload.run_id.clone();
+            let supervised = crate::settlement::Supervised::new(&state.config, &payload);
+            let started = std::time::Instant::now();
             let result = reservation.execute(payload, mode, events.clone()).await;
-            if result.is_ok() {
-                state.completed.fetch_add(1, Ordering::Relaxed);
-            } else {
+            if let Some(supervised) = supervised {
+                let status = crate::settlement::terminal_status(&result);
+                tokio::spawn(supervised.report(started.elapsed(), status, run_id.clone()));
+            }
+            if let Err(error) = &result {
+                log_execution_failure(&run_id, error);
                 state.failed.fetch_add(1, Ordering::Relaxed);
                 events
-                    .send(event(
-                        "error",
-                        json!({"message":"Execution interrupted; inspect run status"}),
-                    ))
+                    .send(event("error", json!({"message":failure_message(error)})))
                     .await;
+            } else {
+                state.completed.fetch_add(1, Ordering::Relaxed);
             }
             let _ = settled.send(result);
         };
@@ -384,13 +393,32 @@ async fn execute(State(state): State<ServerState>, request: Request) -> Response
         drop(receiver);
         match settlement.await {
             Ok(Ok(value)) => axum::Json(value).into_response(),
-            _ => error_response(
+            Ok(Err(error)) => {
+                error_response(StatusCode::BAD_GATEWAY, failure_message(&error), false)
+            }
+            Err(_) => error_response(
                 StatusCode::BAD_GATEWAY,
                 "Execution interrupted; inspect run status",
                 false,
             ),
         }
     }
+}
+
+fn failure_message(error: &Error) -> &str {
+    match error {
+        Error::Stopped(message) => message,
+        _ => "Execution interrupted; inspect run status",
+    }
+}
+
+fn log_execution_failure(run_id: &str, error: &Error) {
+    tracing::error!(
+        run_id = crate::diagnostic_run_id(run_id),
+        stage = "execute",
+        error_category = error.diagnostic_category(),
+        "Execution supervision failed"
+    );
 }
 
 async fn cancel(
@@ -447,6 +475,7 @@ async fn serve_with_header_timeout(
 ) -> Result<()> {
     let app = router(state.clone());
     let connections = Arc::new(Semaphore::new(state.config.capacity + 32));
+    let closing = CancellationToken::new();
     let mut tasks = JoinSet::new();
     let mut supervision = tokio::time::interval(Duration::from_millis(250));
     loop {
@@ -457,26 +486,16 @@ async fn serve_with_header_timeout(
             },
             Some(_) = tasks.join_next(), if !tasks.is_empty() => {},
             accepted = listener.accept() => {
-                let (mut socket, _) = accepted?;
-                let Ok(permit) = connections.clone().try_acquire_owned() else {
-                    use tokio::io::AsyncWriteExt;
-                    let _ = tokio::time::timeout(Duration::from_millis(50), socket.write_all(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nX-Execution-Admitted: false\r\nConnection: close\r\n\r\n")).await;
-                    continue;
-                };
-                let service = TowerToHyperService::new(app.clone());
-                tasks.spawn(async move {
-                    let _permit = permit;
-                    let mut transport = tokio_io_timeout::TimeoutStream::new(socket);
-                    transport.set_write_timeout(Some(Duration::from_secs(30)));
-                    let _ = hyper::server::conn::http1::Builder::new().timer(TokioTimer::new()).half_close(true)
-                        .header_read_timeout(header_timeout).max_headers(64)
-                        .serve_connection(TokioIo::new(Box::pin(transport)), service).await;
-                });
+                accept(accepted?.0, &connections, &app, &closing, header_timeout, &mut tasks).await;
             }
         }
     }
     state.draining.store(true, Ordering::Release);
     state.capacity.close();
+    // Kept-alive connections close once idle. New ones are still answered while
+    // runs drain: dispatches with a non-admitted 503 the caller may retry
+    // elsewhere, health and readiness with this replica's real state.
+    closing.cancel();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(state.config.budget() + 60);
     let drained = tokio::time::timeout_at(deadline, async {
         state.backend.shutdown().await?;
@@ -484,12 +503,61 @@ async fn serve_with_header_timeout(
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         Ok::<_, Error>(())
-    })
-    .await;
+    });
+    tokio::pin!(drained);
+    let drained = loop {
+        tokio::select! {
+            drained = &mut drained => break drained,
+            Some(_) = tasks.join_next(), if !tasks.is_empty() => {},
+            accepted = listener.accept() => match accepted {
+                Ok((socket, _)) => accept(socket, &connections, &app, &closing, header_timeout, &mut tasks).await,
+                Err(_) => tokio::time::sleep(Duration::from_millis(50)).await,
+            }
+        }
+    };
+    drop(listener);
     // Stop idle HTTP connections after accepted runs have finished cleanup.
     tasks.abort_all();
     while tasks.join_next().await.is_some() {}
     drained.map_err(|_| Error::internal("Execution drain deadline exceeded"))?
+}
+
+async fn accept(
+    mut socket: TcpStream,
+    connections: &Arc<Semaphore>,
+    app: &Router,
+    closing: &CancellationToken,
+    header_timeout: Duration,
+    tasks: &mut JoinSet<()>,
+) {
+    let Ok(permit) = connections.clone().try_acquire_owned() else {
+        use tokio::io::AsyncWriteExt;
+        let _ = tokio::time::timeout(Duration::from_millis(50), socket.write_all(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nX-Execution-Admitted: false\r\nConnection: close\r\n\r\n")).await;
+        return;
+    };
+    let service = TowerToHyperService::new(app.clone());
+    let closing = closing.clone();
+    tasks.spawn(async move {
+        let _permit = permit;
+        let draining = closing.is_cancelled();
+        let mut transport = tokio_io_timeout::TimeoutStream::new(socket);
+        transport.set_write_timeout(Some(Duration::from_secs(30)));
+        let connection = hyper::server::conn::http1::Builder::new()
+            .timer(TokioTimer::new())
+            .half_close(true)
+            .keep_alive(!draining)
+            .header_read_timeout(header_timeout)
+            .max_headers(64)
+            .serve_connection(TokioIo::new(Box::pin(transport)), service);
+        tokio::pin!(connection);
+        if !draining {
+            tokio::select! {
+                _ = connection.as_mut() => return,
+                _ = closing.cancelled() => connection.as_mut().graceful_shutdown(),
+            }
+        }
+        let _ = connection.await;
+    });
 }
 
 pub async fn shutdown_signal() {

@@ -7,11 +7,12 @@ use axum::{
 use flow_like::bit::{Bit, BitTypes, ForecastingAssetRef};
 use flow_like::state::FlowLikeState;
 use flow_like_catalog_ml::inspection::forecasting::studio::{
-    self, StudioForecastRequest, StudioForecastResult,
+    self, StudioForecastInspectRequest, StudioForecastInspection, StudioForecastRequest,
+    StudioForecastResult,
 };
 use flow_like_catalog_ml::inspection::forecasting_bit::{self, ForecastCheckpoint};
 use flow_like_query::forecast::{ForecastModelSpec, ForecastOperation, ModelFile};
-use flow_like_query::{Operation, QueryShape, SurfaceSpec, ViewSpec};
+use flow_like_query::{Operation, QueryShape, SourceSpec, SurfaceSpec, ViewSpec};
 use flow_like_storage::databases::workbench::saved_query::SavedQuerySurface;
 use flow_like_storage::{files::store::FlowLikeStore, object_store::ObjectStoreExt};
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
@@ -261,30 +262,95 @@ pub async fn forecast_query(
     Query(scope): Query<ScopeParams>,
     Json(payload): Json<ForecastQueryPayload>,
 ) -> Result<Json<StudioForecastResult>, ApiError> {
-    let permission = ensure_any_permission!(
-        user,
-        &app_id,
-        &state,
-        RolePermissions::ReadFiles,
-        RolePermissions::ReadDatabase
-    );
-    if scope
-        .scope
-        .as_deref()
-        .is_some_and(|scope| scope != "user" && scope != "project")
-    {
-        return Err(ApiError::bad_request("scope must be 'user' or 'project'"));
-    }
+    let workbench = ForecastWorkbench::open(&state, &user, &app_id, &scope).await?;
     let model = authorized_model(&state, &user.sub()?, &payload).await?;
     let model = model_spec(&state, &model).await?;
-    let connection = resolve_connection(&state, &user, &app_id, &scope).await?;
-    let views =
-        super::saved_queries::collect_views(&connection, SavedQuerySurface::Native, None).await?;
-    let read = LanceRead::scoped(&user, &permission, &app_id, &scope)?;
-    let source = state.query.lance_source(&state, &read, None).await?;
-    let operation = Operation::Forecast {
-        forecast: ForecastOperation::Run {
-            request: serde_json::to_value(&payload.request)?,
+    let forecast = ForecastOperation::Run {
+        request: serde_json::to_value(&payload.request)?,
+        shape: workbench.shape,
+        model,
+    };
+    let result = forecast_answer(&state, &user, workbench.source, forecast, "forecast").await?;
+    Ok(Json(result))
+}
+
+#[utoipa::path(
+    post,
+    path = "/apps/{app_id}/db/queries/forecast/inspect",
+    tag = "data-studio",
+    description = "Check whether the result of read-only SQL forms a forecastable time series for a column mapping, without running a model. Returns the series' size and spacing, findings such as duplicate timestamps or irregular spacing, and mapping changes that fix them.",
+    params(
+        ("app_id" = String, Path, description = "Application ID"),
+        ("scope" = Option<String>, Query, description = "Scope: 'user' or omit for project")
+    ),
+    request_body = serde_json::Value,
+    responses(
+        (status = 200, description = "Series summary, findings and suggested fixes"),
+        (status = 400, description = "Malformed request or invalid SQL"),
+        (status = 403, description = "App database access denied"),
+        (status = 503, description = "The query service is unavailable or built without forecasting"),
+        (status = 504, description = "Reading or checking the rows ran out of time")
+    ),
+    security(("bearer_auth" = []), ("api_key" = []), ("pat" = []))
+)]
+#[tracing::instrument(name = "POST /apps/{app_id}/db/queries/forecast/inspect", skip_all)]
+pub async fn inspect_forecast_query(
+    State(state): State<AppState>,
+    Extension(user): Extension<AppUser>,
+    Path(app_id): Path<String>,
+    Query(scope): Query<ScopeParams>,
+    Json(request): Json<StudioForecastInspectRequest>,
+) -> Result<Json<StudioForecastInspection>, ApiError> {
+    let workbench = ForecastWorkbench::open(&state, &user, &app_id, &scope).await?;
+    let inspect = ForecastOperation::Inspect {
+        request: serde_json::to_value(&request)?,
+        shape: workbench.shape,
+    };
+    let inspection = forecast_answer(
+        &state,
+        &user,
+        workbench.source,
+        inspect,
+        "forecast inspection",
+    )
+    .await?;
+    Ok(Json(inspection))
+}
+
+/// The app database a forecast reads, after the caller's read permission and scope are checked.
+struct ForecastWorkbench {
+    shape: QueryShape,
+    source: SourceSpec,
+}
+
+impl ForecastWorkbench {
+    async fn open(
+        state: &AppState,
+        user: &AppUser,
+        app_id: &str,
+        scope: &ScopeParams,
+    ) -> Result<Self, ApiError> {
+        let permission = ensure_any_permission!(
+            user,
+            app_id,
+            state,
+            RolePermissions::ReadFiles,
+            RolePermissions::ReadDatabase
+        );
+        if scope
+            .scope
+            .as_deref()
+            .is_some_and(|scope| scope != "user" && scope != "project")
+        {
+            return Err(ApiError::bad_request("scope must be 'user' or 'project'"));
+        }
+        let connection = resolve_connection(state, user, app_id, scope).await?;
+        let views =
+            super::saved_queries::collect_views(&connection, SavedQuerySurface::Native, None)
+                .await?;
+        let read = LanceRead::scoped(user, &permission, app_id, scope)?;
+        let source = state.query.lance_source(state, &read, None).await?;
+        Ok(Self {
             shape: QueryShape::Workbench {
                 surface: SurfaceSpec::Native,
                 views: views
@@ -295,21 +361,30 @@ pub async fn forecast_query(
                     })
                     .collect(),
             },
-            model,
-        },
-    };
+            source,
+        })
+    }
+}
+
+/// Runs `forecast` on the query service against `source` and reads its one JSON answer.
+async fn forecast_answer<T: serde::de::DeserializeOwned>(
+    state: &AppState,
+    user: &AppUser,
+    source: SourceSpec,
+    forecast: ForecastOperation,
+    what: &str,
+) -> Result<T, ApiError> {
     let response = state
         .query
         .run(
-            &query::subject(&user),
-            &query::request(vec![source], 1, operation),
+            &query::subject(user),
+            &query::request(vec![source], 1, Operation::Forecast { forecast }),
         )
         .await?;
-    let result = serde_json::from_value(query::json_answer(response)?).map_err(|error| {
-        tracing::warn!(%error, "The query service sent a forecast the API cannot read");
-        ApiError::bad_gateway("The query service sent an invalid forecast")
-    })?;
-    Ok(Json(result))
+    serde_json::from_value(query::json_answer(response)?).map_err(|error| {
+        tracing::warn!(%error, what, "The query service sent an answer the API cannot read");
+        ApiError::bad_gateway(format!("The query service sent an invalid {what}"))
+    })
 }
 
 #[cfg(test)]

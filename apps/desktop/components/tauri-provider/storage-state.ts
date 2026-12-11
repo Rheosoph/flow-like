@@ -136,7 +136,7 @@ export class StorageState implements IStorageState {
 		prefix: string,
 		userScoped: boolean,
 	): Promise<ArrayBuffer | null> {
-		if (!(await this.backend.isOffline(appId))) return null;
+		if (!(await this.backend.storesFilesLocally(appId))) return null;
 		return invoke<ArrayBuffer>("storage_resource_read", {
 			appId,
 			prefix,
@@ -149,9 +149,9 @@ export class StorageState implements IStorageState {
 		prefix: string,
 		options?: IStorageListOptions,
 	): Promise<IStorageItem[]> {
-		const isOffline = await this.backend.isOffline(appId);
+		const local = await this.backend.storesFilesLocally(appId);
 
-		if (isOffline) {
+		if (local) {
 			const items = await invoke<IStorageItem[]>("storage_list", {
 				appId: appId,
 				prefix: prefix,
@@ -188,9 +188,9 @@ export class StorageState implements IStorageState {
 		prefix: string,
 		options?: IStorageListOptions,
 	): Promise<IStorageItem[]> {
-		const isOffline = await this.backend.isOffline(appId);
+		const local = await this.backend.storesFilesLocally(appId);
 
-		if (isOffline) {
+		if (local) {
 			const items = await invoke<IStorageItem[]>("storage_user_list", {
 				appId: appId,
 				prefix: prefix,
@@ -245,7 +245,7 @@ export class StorageState implements IStorageState {
 		isDir: boolean,
 		scope: StorageScope,
 	): Promise<void> {
-		if (await this.backend.isOffline(appId)) {
+		if (await this.backend.storesFilesLocally(appId)) {
 			await invoke(
 				scope === "user" ? "storage_user_rename" : "storage_rename",
 				{
@@ -277,9 +277,9 @@ export class StorageState implements IStorageState {
 		);
 	}
 	async deleteStorageItems(appId: string, prefixes: string[]): Promise<void> {
-		const isOffline = await this.backend.isOffline(appId);
+		const local = await this.backend.storesFilesLocally(appId);
 
-		if (!isOffline) {
+		if (!local) {
 			if (
 				!this.backend.profile ||
 				!this.backend.auth ||
@@ -310,9 +310,9 @@ export class StorageState implements IStorageState {
 		appId: string,
 		prefixes: string[],
 	): Promise<void> {
-		const isOffline = await this.backend.isOffline(appId);
+		const local = await this.backend.storesFilesLocally(appId);
 
-		if (!isOffline) {
+		if (!local) {
 			if (
 				!this.backend.profile ||
 				!this.backend.auth ||
@@ -343,9 +343,9 @@ export class StorageState implements IStorageState {
 		appId: string,
 		prefixes: string[],
 	): Promise<IStorageItemActionResult[]> {
-		const isOffline = await this.backend.isOffline(appId);
+		const local = await this.backend.storesFilesLocally(appId);
 
-		if (!isOffline) {
+		if (!local) {
 			if (
 				!this.backend.profile ||
 				!this.backend.auth ||
@@ -386,9 +386,9 @@ export class StorageState implements IStorageState {
 		appId: string,
 		prefixes: string[],
 	): Promise<IStorageItemActionResult[]> {
-		const isOffline = await this.backend.isOffline(appId);
+		const local = await this.backend.storesFilesLocally(appId);
 
-		if (!isOffline) {
+		if (!local) {
 			if (
 				!this.backend.profile ||
 				!this.backend.auth ||
@@ -467,8 +467,8 @@ export class StorageState implements IStorageState {
 		onProgress?: BulkUploadProgressCallback,
 		options?: IStorageUploadOptions,
 	): Promise<void> {
-		const isOffline = await this.backend.isOffline(appId);
-		const result = isOffline
+		const local = await this.backend.storesFilesLocally(appId);
+		const result = local
 			? await this.uploadOffline(
 					appId,
 					prefix,

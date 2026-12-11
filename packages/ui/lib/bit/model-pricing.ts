@@ -29,6 +29,7 @@ type ModelPriceValue =
 	| { kind: "unlisted" };
 
 export interface ModelPriceReference {
+	source: "openrouter" | "azure";
 	basis: string;
 	caveats: string[];
 	sources: string[];
@@ -133,7 +134,10 @@ function referencePrice(bit: IBit, value: unknown): ModelPrice {
 	const provider = record(record(bit.parameters).provider);
 	if (
 		reference.version !== 1 ||
-		reference.source !== "openrouter" ||
+		!(
+			reference.source === "openrouter" ||
+			(reference.source === "azure" && providerName(bit) === "hosted:azure")
+		) ||
 		reference.requested_model_id !== provider.model_id ||
 		typeof reference.basis !== "string" ||
 		typeof reference.checked_at !== "string" ||
@@ -152,6 +156,7 @@ function referencePrice(bit: IBit, value: unknown): ModelPrice {
 	});
 	if (!sources.length) return { kind: "unlisted" };
 	const details: ModelPriceReference = {
+		source: reference.source === "azure" ? "azure" : "openrouter",
 		basis: reference.basis,
 		caveats: Array.isArray(reference.caveats)
 			? reference.caveats.filter(

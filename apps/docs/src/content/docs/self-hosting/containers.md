@@ -126,8 +126,9 @@ docker run --env-file ./api.env \
 ```
 
 The selected document configures Hub metadata, OpenID issuer/audience/client
-validation and third-party OAuth endpoints. Keep OAuth client secrets in the
-secret store, referenced by `client_secret_env`; literal
+validation and third-party OAuth endpoints. For company browser sign-in, follow
+the shared [Microsoft Entra ID setup](/self-hosting/entra-id/). Keep OAuth client
+secrets in the secret store, referenced by `client_secret_env`; literal
 `oauth_providers.*.client_secret` values are rejected. Public Hub fields remain
 visible to clients even when the document comes from a secret. Startup errors
 do not include the document contents or secret reference.
@@ -388,27 +389,32 @@ select publication. Pull requests validate images without publishing them.
    `dev`, `main` or `alpha` moves that branch's channel tag.
 2. For a manual run, set `cloud` to `aws`, `gcp`, `azure`, `docker-compose`,
    `kubernetes`, `self-hosted` or `all`. `kubernetes` includes its shared Compose
-   helpers; `self-hosted` selects all sixteen self-hosted repositories on both
+   helpers; `self-hosted` selects all seventeen self-hosted repositories on both
    architectures. Automatic releases select `all`.
-3. After all builds succeed, the `manifest` job validates the complete digest
-   set and uploads `container-images-<commit>-<run>-<attempt>`.
+3. After the builds finish, publication validates each complete deployment set.
+   An `all` run publishes AWS, GCP, Azure and `self-hosted` independently, so a
+   cloud failure does not block the self-hosted images. Compose and Kubernetes
+   stay together because they share image repositories and channel tags.
+   Each complete set uploads `container-images-<commit>-<run>-<attempt>-<cloud>`.
    Its `container-images.json` maps
    workloads and platforms to single-platform digest references.
 4. The same job then creates the per-repository index or manifest copy, applies
    the build tag and the guarded channel tags, and uploads
-   `container-indexes-<commit>-<run>-<attempt>`. Its `container-indexes.json`
+   `container-indexes-<commit>-<run>-<attempt>-<cloud>`. Its `container-indexes.json`
    lists, per repository, the `kind` (`index` or `manifest`), the digest to pin,
    the platforms, the applied `tags` and any `skipped_tags`.
 5. Set package visibility and consumer read access explicitly.
 
 Records bind the Dockerfile and relevant config/CA identity. The `manifest` job
-rejects missing, duplicate, wrong-platform and mixed-build records before
+rejects missing, wrong-platform and foreign-source or foreign-run records before
 registry authentication. Its publication step re-validates the manifest before
-changing release references. A failed matrix can leave individually checked
-images in GHCR without a complete manifest
-and without channel tags. Use **Re-run all jobs** so every record comes from one
-attempt. Pin digests for deployments; save both manifests before their 90-day
-artifact retention expires.
+changing release references. A failed deployment set can leave individually
+checked images in GHCR without updated channel tags. **Re-run failed jobs**
+reuses successful records from earlier attempts of the same run and commit.
+The validator selects the newest record for each target, rejects duplicate
+records within an attempt and rejects records from future attempts. Each image
+retains its original build attempt in the manifest. Pin digests for deployments;
+save both manifests before their 90-day artifact retention expires.
 
 For production, pin the index digest from `container-indexes.json` or the build
 tag; both are immutable. Use a channel tag only where following a channel is the
@@ -488,13 +494,17 @@ Reproduce failures in a trusted environment and handle raw reports as sensitive.
 
 The publication matrix uses native runners and permits at most eight build jobs
 at once. Fifteen helper-image builds share two jobs, one per architecture, and
-run sequentially. Rust and web images retain separate jobs, so the full set of
-64 images uses 51 build jobs. Each helper image keeps its own scans and digest
-record; any failed helper prevents publication of the complete release.
+run sequentially. Rust and web images retain separate jobs. Each helper image
+keeps its own scans and digest record, including when another helper in its
+batch fails. A failed helper blocks only the deployment sets that require it.
 
-Rust builds use at most two Cargo compilation jobs per runner; AWS API and audit
-worker builds use one. ARM64 runner access is required. Measure peak memory,
-disk and build time before raising these limits.
+API, audit worker, runtime and web publication builds use the established
+Namespace large Linux runner profiles for AMD64 and ARM64. Other jobs use
+GitHub-hosted runners. Rust builds use at most two Cargo compilation jobs per
+runner; API and audit worker builds use one. Runtime builds have a six-hour
+timeout. Both web recipes limit native bundler and static-page workers to two.
+Runner access for both architectures is required. Measure peak memory, disk and
+build time before raising these limits.
 
 Images eligible for layer caching have separate GitHub Actions cache scopes.
 Builder layers copy the source checkout, so do not export them to a public registry build-cache
@@ -511,5 +521,5 @@ optional Cargo steps do not export the web builder's `.next` mounts.
 Several AWS recipes use `sharing=locked` on a Cargo target cache and can serialize
 on one BuildKit worker. Separate concurrent workers or cache namespaces when
 needed. Retained native BuildKit workers can preserve large Cargo mounts for
-frequent releases, but the current workflow uses ephemeral GitHub-hosted builders.
+frequent releases, but the current workflow creates a BuildKit builder for each job.
 Keep trusted release caches separate from untrusted builds.

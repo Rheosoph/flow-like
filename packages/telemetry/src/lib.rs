@@ -24,6 +24,8 @@ pub const DEFAULT_OTLP_EXPORT_TIMEOUT: Duration = Duration::from_millis(10_000);
 
 #[cfg(feature = "gcp")]
 pub mod gcp;
+#[cfg(feature = "http")]
+pub mod http;
 
 static PROMETHEUS_HANDLE: OnceLock<PrometheusHandle> = OnceLock::new();
 

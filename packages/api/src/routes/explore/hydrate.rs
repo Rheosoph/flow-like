@@ -201,7 +201,12 @@ pub async fn packages(
     let found = registry
         .search_with_visibility(&filters, None, false, false, None, Some(ids))
         .await?;
-    Ok(index_packages(found.packages))
+    let listed = found
+        .packages
+        .into_iter()
+        .filter(|package| package.listed)
+        .collect();
+    Ok(index_packages(listed))
 }
 
 pub async fn presign_packages<'a>(
@@ -400,8 +405,15 @@ async fn package_refs<C: ConnectionTrait>(
         .column(wasm_package::Column::Name)
         .column(wasm_package::Column::Visibility)
         .column(wasm_package::Column::Status)
+        .column(wasm_package::Column::Listed)
         .filter(wasm_package::Column::Id.is_in(ids.to_vec()))
-        .into_tuple::<(String, String, WasmPackageVisibility, WasmPackageStatus)>();
+        .into_tuple::<(
+            String,
+            String,
+            WasmPackageVisibility,
+            WasmPackageStatus,
+            Option<bool>,
+        )>();
     let metas = meta::Entity::find()
         .filter(meta::Column::WasmPackageId.is_in(ids.to_vec()))
         .order_by_asc(meta::Column::Lang);
@@ -409,34 +421,37 @@ async fn package_refs<C: ConnectionTrait>(
     let mut best = best_meta(metas, DEFAULT_LANGUAGE, |meta| {
         meta.wasm_package_id.as_ref()
     });
-    let tasks = rows.into_iter().map(|(id, name, visibility, status)| {
-        let meta = best.remove(&id).map(|meta| MetaSummary::from_model(&meta));
-        async move {
-            let public = matches!(
-                visibility,
-                WasmPackageVisibility::Public | WasmPackageVisibility::PublicRequestAccess
-            ) && status == WasmPackageStatus::Active;
-            let (name, icon_url, cover_url) = match meta {
-                Some(mut meta) => {
-                    if let Some(store) = store {
-                        meta.presign_media(&id, store).await;
+    let tasks = rows
+        .into_iter()
+        .map(|(id, name, visibility, status, listed)| {
+            let meta = best.remove(&id).map(|meta| MetaSummary::from_model(&meta));
+            async move {
+                let public = matches!(
+                    visibility,
+                    WasmPackageVisibility::Public | WasmPackageVisibility::PublicRequestAccess
+                ) && status == WasmPackageStatus::Active
+                    && listed.unwrap_or(true);
+                let (name, icon_url, cover_url) = match meta {
+                    Some(mut meta) => {
+                        if let Some(store) = store {
+                            meta.presign_media(&id, store).await;
+                        }
+                        (meta.name, meta.icon, meta.thumbnail)
                     }
-                    (meta.name, meta.icon, meta.thumbnail)
-                }
-                None => (name, None, None),
-            };
-            let item = ItemRef {
-                kind: ItemKind::Package,
-                id: id.clone(),
-                name,
-                icon_url,
-                cover_url,
-                public,
-                exists: true,
-            };
-            (id, item)
-        }
-    });
+                    None => (name, None, None),
+                };
+                let item = ItemRef {
+                    kind: ItemKind::Package,
+                    id: id.clone(),
+                    name,
+                    icon_url,
+                    cover_url,
+                    public,
+                    exists: true,
+                };
+                (id, item)
+            }
+        });
     Ok(join_all(tasks).await.into_iter().collect())
 }
 

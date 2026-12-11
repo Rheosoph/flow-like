@@ -11,6 +11,7 @@
 {{- fail "api.runtimeConfig must select at most one of existingSecret, existingConfigMap, secretKeyRef.name or secretRef" }}
 {{- end }}
 {{- $mountRuntime := or $runtime.existingSecret $runtime.existingConfigMap }}
+{{- $replicated := or (gt (int .Values.api.replicaCount) 1) (and .Values.api.autoscaling.enabled (gt (int .Values.api.autoscaling.minReplicas) 1)) }}
 {{- if gt (int $sources) 0 }}
 {{- range .Values.api.env }}
 {{- if has .name (list "FLOW_LIKE_CONFIG_FILE" "FLOW_LIKE_CONFIG_JSON" "FLOW_LIKE_CONFIG_SECRET_REF") }}
@@ -109,6 +110,7 @@ spec:
               containerPort: 9090
               protocol: TCP
           env:
+            {{- include "flow-like.trustEnv" . | nindent 12 }}
             {{- if $mountRuntime }}
             - name: FLOW_LIKE_CONFIG_FILE
               value: /etc/flow-like/flow-like.config.json
@@ -126,6 +128,12 @@ spec:
               value: "8080"
             - name: METRICS_PORT
               value: "9090"
+            - name: POD_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+            - name: FLOW_LIKE_TABLE_COMMIT_PEERS
+              value: "{{ include "flow-like.fullname" . }}-api-peers.{{ .Release.Namespace }}.svc:8080"
             {{- if and .Values.monitoring.enabled .Values.monitoring.tracing.enabled }}
             - name: OTEL_EXPORTER_OTLP_ENDPOINT
               value: "http://{{ include "flow-like.fullname" . }}-tempo:4317"
@@ -215,6 +223,10 @@ spec:
               value: {{ .Values.execution.asyncBackend | quote }}
             - name: EXECUTOR_URL
               value: {{ if .Values.execution.executorUrl }}{{ .Values.execution.executorUrl | quote }}{{ else if eq .Values.execution.isolationMode "per_run" }}{{ printf "http://%s-execution-manager:9000" (include "flow-like.fullname" .) | quote }}{{ else if .Values.executorPool.enabled }}{{ printf "http://%s-executor-pool:%d" (include "flow-like.fullname" .) (int .Values.executorPool.service.port) }}{{ else }}""{{ end }}
+            {{- if and (eq .Values.execution.isolationMode "per_run") .Values.toolExecutor.enabled }}
+            - name: EXECUTOR_TOOL_URL
+              value: {{ printf "http://%s-tool-executor:%d" (include "flow-like.fullname" .) (int .Values.toolExecutor.service.port) | quote }}
+            {{- end }}
             - name: JOB_TIMEOUT_SECONDS
               value: {{ .Values.executor.timeout | quote }}
             - name: JOB_MAX_RETRIES
@@ -225,6 +237,15 @@ spec:
               value: {{ printf "http://%s-api:%d" (include "flow-like.fullname" .) (int .Values.api.service.port) | quote }}
             # Hosted model providers are configured only on the API. Executors
             # call this authenticated proxy through their API_BASE_URL.
+            {{- if .Values.embeddings.enabled }}
+            - name: INTERNAL_EMBEDDING_ENDPOINT
+              value: {{ printf "http://%s-embedding-gateway:8080" (include "flow-like.fullname" .) | quote }}
+            - name: INTERNAL_EMBEDDING_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.embeddings.existingSecret }}
+                  key: INTERNAL_EMBEDDING_SECRET
+            {{- end }}
             {{- if .Values.llm.openrouter.enabled }}
             {{- if .Values.llm.openrouter.existingSecret }}
             - name: OPENROUTER_API_KEY
@@ -474,6 +495,7 @@ spec:
           securityContext:
             {{- include "flow-like.containerSecurityContext" . | nindent 12 }}
           volumeMounts:
+            {{- include "flow-like.trustMount" . | nindent 12 }}
             - name: tmp
               mountPath: /tmp
             {{- if .Values.database.caSecret }}
@@ -511,9 +533,19 @@ spec:
             initialDelaySeconds: 5
             periodSeconds: 5
             failureThreshold: 30
+          {{- with .Values.api.preStopSleepSeconds }}
+          {{- if ge (int .) (int $.Values.api.terminationGracePeriodSeconds) }}
+          {{- fail "api.preStopSleepSeconds must be shorter than api.terminationGracePeriodSeconds" }}
+          {{- end }}
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sleep", {{ . | quote }}]
+          {{- end }}
           resources:
             {{- toYaml .Values.api.resources | nindent 12 }}
       volumes:
+        {{- include "flow-like.trustVolume" . | nindent 8 }}
         {{- if .Values.database.caSecret }}
         - name: database-ca
           secret:
@@ -570,4 +602,28 @@ spec:
       tolerations:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      {{- if $replicated }}
+      # Soft: replicas spread over nodes where they can, and still start where they cannot.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              {{- include "flow-like.api.selectorLabels" . | nindent 14 }}
+      {{- end }}
+{{- if $replicated }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "flow-like.fullname" . }}-api
+  labels:
+    {{- include "flow-like.api.labels" . | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      {{- include "flow-like.api.selectorLabels" . | nindent 6 }}
+{{- end }}
 {{- end }}

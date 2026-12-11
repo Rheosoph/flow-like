@@ -1,6 +1,7 @@
 "use client";
 
 import { Button, useBackend, useHub } from "@flow-like/flow-like-ui";
+import { useApiAccountId } from "@flow-like/flow-like-ui/hooks/use-api-account-id";
 import { useTranslation } from "@flow-like/locales";
 import { updatePassword } from "aws-amplify/auth";
 import { useRouter } from "next/navigation";
@@ -17,11 +18,12 @@ export default function AccountPage() {
 	const backend = useBackend();
 	const hub = useHub();
 	const auth = useAuth();
+	const apiAccountId = useApiAccountId();
 	const router = useRouter();
 	const [passwordOpen, setPasswordOpen] = useState(false);
 	const [emailOpen, setEmailOpen] = useState(false);
 	const poolId = hub.hub?.authentication?.openid?.cognito?.user_pool_id;
-	const sub = auth.user?.profile.sub;
+	const sub = apiAccountId;
 	const identities = auth.user?.profile.identities;
 	const federated = Array.isArray(identities) && identities.length > 0;
 	const ready = Boolean(hub.hub);

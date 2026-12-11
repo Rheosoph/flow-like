@@ -61,7 +61,7 @@ async fn fetch_remote(
             "Invalid claim-check URL binding".into(),
         ));
     }
-    let mut client = reqwest::Client::builder();
+    let mut client = crate::http::client_builder()?;
     if let Some(timeout) = total_timeout {
         client = client
             .user_agent(concat!("flow-like-executor/", env!("CARGO_PKG_VERSION")))

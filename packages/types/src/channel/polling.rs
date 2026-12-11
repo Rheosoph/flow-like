@@ -1,6 +1,7 @@
 //! The default transport: a request row the client flips through the API push endpoint and the
 //! waiter short-polls with exponential backoff.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use super::{
@@ -46,6 +47,9 @@ pub struct PollingChannel<S: ChannelStore> {
     handle: ChannelHandle,
     initial_interval: Duration,
     max_interval: Duration,
+    /// A run that never opened a request has no request rows to delete on
+    /// close; whatever else its channel holds expires and is swept.
+    opened: AtomicBool,
 }
 
 impl<S: ChannelStore> PollingChannel<S> {
@@ -56,6 +60,7 @@ impl<S: ChannelStore> PollingChannel<S> {
             handle,
             initial_interval: DEFAULT_POLL_INTERVAL,
             max_interval: MAX_POLL_INTERVAL,
+            opened: AtomicBool::new(false),
         }
     }
 
@@ -83,6 +88,7 @@ impl<S: ChannelStore> Channel for PollingChannel<S> {
     async fn open(&self, ttl: Duration) -> crate::Result<ChannelTicket> {
         let request_id = new_request_id();
         let expires_at = ticket_deadline(&self.handle, ttl);
+        self.opened.store(true, Ordering::Release);
         self.store
             .register(&self.channel_id, &request_id, expires_at)
             .await?;
@@ -179,6 +185,9 @@ impl<S: ChannelStore> Channel for PollingChannel<S> {
     }
 
     async fn close(&self) {
+        if !self.opened.load(Ordering::Acquire) {
+            return;
+        }
         if let Err(error) = self.store.close(&self.channel_id).await {
             tracing::warn!(%error, channel_id = %self.channel_id, "channel close failed");
         }
@@ -258,6 +267,23 @@ mod tests {
         });
         let outcome = channel.wait(&ticket, None).await.unwrap();
         assert_eq!(outcome, ChannelOutcome::Responded(Value::from("yes")));
+        assert!(store.rows.lock().await.is_empty());
+    }
+
+    #[crate::tokio::test]
+    async fn close_reaches_the_store_only_after_a_request_was_opened() {
+        let store = MemoryStore::default();
+        store
+            .rows
+            .lock()
+            .await
+            .insert("inbound".into(), Some(Value::from("hi")));
+        let channel = PollingChannel::new(store.clone(), handle());
+        channel.close().await;
+        assert_eq!(store.rows.lock().await.len(), 1);
+
+        channel.open(Duration::from_secs(5)).await.unwrap();
+        channel.close().await;
         assert!(store.rows.lock().await.is_empty());
     }
 

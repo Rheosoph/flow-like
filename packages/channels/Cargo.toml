@@ -81,8 +81,8 @@ eventsource-stream = { version = "0.2", optional = true }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["full", "test-util"] }
-rsa = { version = "0.9", default-features = false, features = ["std", "pem"] }
-rand = "0.8"
+rsa = "0.10"
+rand = "0.10"
 
 [[example]]
 name = "nats-channel-worker"

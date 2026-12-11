@@ -27,9 +27,13 @@ import type {
 	LessonAction,
 	LessonAppRef,
 } from "@flow-like/flow-like-ui";
+import { useApiAccountId } from "@flow-like/flow-like-ui/hooks/use-api-account-id";
 import { BOARD_BRIDGE_NATIVE_EVENT } from "@flow-like/flow-like-ui/lib/learn/board-bridge";
+import { remainingLessonChallenges } from "@flow-like/flow-like-ui/lib/learn/challenge-progress";
+import { resolveLessonApp } from "@flow-like/flow-like-ui/lib/learn/lesson-app-resolution";
 import { lessonNeighbors } from "@flow-like/flow-like-ui/lib/learn/lesson-navigation";
 import {
+	type UserCourseEnrollment,
 	type UserLessonProgress,
 	translateId,
 } from "@flow-like/flow-like-ui/lib/learn/types";
@@ -61,6 +65,7 @@ export default function LessonPage() {
 function LessonContentPage() {
 	const { t } = useTranslation("common");
 	const auth = useAuth();
+	const apiAccountId = useApiAccountId();
 	const { hub } = useHub();
 	const searchParams = useSearchParams();
 	const courseId =
@@ -169,7 +174,7 @@ function LessonContentPage() {
 		},
 		onError: (error) => {
 			console.error(error);
-			toast.error("Could not mark lesson complete");
+			toast.error("Could not save your completion. Try again.");
 		},
 	});
 
@@ -197,15 +202,6 @@ function LessonContentPage() {
 		[linkedAppIds],
 	);
 
-	const aliasForApp = useCallback(
-		(appId: string): string | null => {
-			for (const [alias, mappedAppId] of Object.entries(linkedAppIds)) {
-				if (mappedAppId === appId) return alias;
-			}
-			return null;
-		},
-		[linkedAppIds],
-	);
 	const [paneTarget, setPaneTarget] = useState<PaneTarget | null>(null);
 	const [paneTouched, setPaneTouched] = useState(false);
 	const isWideScreen = useIsWideScreen();
@@ -233,22 +229,34 @@ function LessonContentPage() {
 		[oauthService],
 	);
 
-	const resolvePaneAppId = useCallback(
+	const resolvePaneApp = useCallback(
 		async (appId: string | null | undefined, appAlias?: string) => {
-			if (appId) return appId;
-			if (!appAlias || !profile || !courseId) return null;
-			const linked = await learnApi.openSharedApp(
-				getProfile(),
-				auth,
-				courseId,
-				appAlias,
-			);
-			queryClient.invalidateQueries({
-				queryKey: ["learn", "enrollments", "me"],
+			if (!profile || !courseId) return null;
+			const enrollmentKey = [
+				"learn",
+				"enrollments",
+				"me",
+				profileId,
+				auth.user?.profile.sub,
+			];
+			const current =
+				queryClient
+					.getQueryData<UserCourseEnrollment[]>(enrollmentKey)
+					?.find((item) => item.course_id === courseId) ?? enrollment;
+			return resolveLessonApp({
+				appId,
+				alias: appAlias,
+				enrollment: current,
+				openApp: (alias) =>
+					learnApi.openSharedApp(getProfile(), auth, courseId, alias),
+				refreshEnrollment: async () => {
+					const refreshed = await learnApi.myEnrollments(getProfile(), auth);
+					queryClient.setQueryData(enrollmentKey, refreshed);
+					return refreshed.find((item) => item.course_id === courseId);
+				},
 			});
-			return linked.app_id;
 		},
-		[profile, courseId, getProfile, auth, queryClient],
+		[profile, profileId, courseId, getProfile, auth, queryClient, enrollment],
 	);
 
 	const syncCopyPackages = useCallback(
@@ -262,12 +270,20 @@ function LessonContentPage() {
 		async (action: LessonAction): Promise<PaneTarget | null> => {
 			switch (action.kind) {
 				case "NAVIGATE": {
-					const appId = await resolvePaneAppId(action.appId, action.appAlias);
-					if (!appId) return null;
+					const resolved = await resolvePaneApp(action.appId, action.appAlias);
+					if (!resolved) return null;
+					const { appId, alias, enrollment } = resolved;
 					const mode = paneModeForSubpath(action.subpath);
 					const params = action.params ?? {};
 					if (mode === "flows") {
-						const boardId = params.id ?? params.boardId ?? params.board ?? "";
+						const sourceBoardId =
+							params.id ?? params.boardId ?? params.board ?? "";
+						const boardId = translateId(
+							enrollment,
+							alias,
+							"boards",
+							sourceBoardId,
+						);
 						if (!boardId) {
 							return {
 								mode: "flows",
@@ -286,7 +302,13 @@ function LessonContentPage() {
 							mode: "flow",
 							appId,
 							boardId,
-							nodeId: params.node ?? params.focus,
+							nodeId:
+								translateId(
+									enrollment,
+									alias,
+									"nodes",
+									params.node ?? params.focus,
+								) ?? undefined,
 							version,
 							label: t("board", "Board"),
 						};
@@ -295,14 +317,14 @@ function LessonContentPage() {
 						mode,
 						appId,
 						routePath: params.route ?? "/",
-						eventId: params.eventId ?? null,
+						eventId: translateId(enrollment, alias, "events", params.eventId),
 						label: routeLabelForLessonSubpath(action.subpath),
 					};
 				}
 				case "FOCUS_NODE": {
-					const appId = await resolvePaneAppId(action.appId, action.appAlias);
-					if (!appId) return null;
-					const alias = action.appAlias ?? aliasForApp(appId);
+					const resolved = await resolvePaneApp(action.appId, action.appAlias);
+					if (!resolved) return null;
+					const { appId, alias, enrollment } = resolved;
 					const boardId =
 						translateId(enrollment ?? null, alias, "boards", action.boardId) ??
 						action.boardId;
@@ -318,9 +340,9 @@ function LessonContentPage() {
 					};
 				}
 				case "ADD_NODE": {
-					const appId = await resolvePaneAppId(action.appId, action.appAlias);
-					if (!appId) return null;
-					const alias = action.appAlias ?? aliasForApp(appId);
+					const resolved = await resolvePaneApp(action.appId, action.appAlias);
+					if (!resolved) return null;
+					const { appId, alias, enrollment } = resolved;
 					const boardId =
 						translateId(enrollment ?? null, alias, "boards", action.boardId) ??
 						action.boardId;
@@ -332,8 +354,9 @@ function LessonContentPage() {
 					};
 				}
 				case "CREATE_EVENT": {
-					const appId = await resolvePaneAppId(action.appId, action.appAlias);
-					if (!appId) return null;
+					const resolved = await resolvePaneApp(action.appId, action.appAlias);
+					if (!resolved) return null;
+					const { appId } = resolved;
 					return {
 						mode: "events",
 						appId,
@@ -342,11 +365,12 @@ function LessonContentPage() {
 					};
 				}
 				case "OPEN_OR_CLONE_APP": {
-					const appId = await resolvePaneAppId(
+					const resolved = await resolvePaneApp(
 						action.sharedAppId,
 						action.alias,
 					);
-					if (!appId) return null;
+					if (!resolved) return null;
+					const { appId } = resolved;
 					return {
 						mode: "use",
 						appId,
@@ -357,18 +381,23 @@ function LessonContentPage() {
 				}
 			}
 		},
-		[resolvePaneAppId, aliasForApp, enrollment],
+		[resolvePaneApp, t],
 	);
 
 	const dispatch = useCallback(
 		async (action: LessonAction) => {
-			const target = await buildPaneTarget(action);
-			if (!target) {
-				toast.error("Could not open the app for this lesson action");
-				return;
+			try {
+				const target = await buildPaneTarget(action);
+				if (!target) {
+					toast.error("Could not open the practice app. Try again.");
+					return;
+				}
+				setPaneTarget(target);
+				setPaneTouched(true);
+			} catch (error) {
+				console.error(error);
+				toast.error("Could not open the practice app. Try again.");
 			}
-			setPaneTarget(target);
-			setPaneTouched(true);
 		},
 		[buildPaneTarget],
 	);
@@ -384,6 +413,11 @@ function LessonContentPage() {
 	const challenges = useMemo(
 		() => lessonQuery.data?.challenges ?? [],
 		[lessonQuery.data],
+	);
+	const remainingChallenges = useMemo(
+		() =>
+			remainingLessonChallenges(challenges, lessonQuery.data?.attempts ?? []),
+		[challenges, lessonQuery.data?.attempts],
 	);
 	const attemptsByChallenge = useMemo(() => {
 		const byChallenge = new Map<string, ReadonlyArray<ChallengeAttempt>>();
@@ -459,7 +493,13 @@ function LessonContentPage() {
 			}
 		}
 
-		void openDefaultPane();
+		void openDefaultPane().catch((error) => {
+			console.error(error);
+			if (!cancelled)
+				toast.error(
+					"Could not open the practice app. Use its lesson action to try again.",
+				);
+		});
 		return () => {
 			cancelled = true;
 		};
@@ -684,7 +724,16 @@ function LessonContentPage() {
 			estimatedMinutes={lesson?.estimated_minutes}
 			lessonComplete={lessonComplete}
 			completePending={completeMutation.isPending}
-			canComplete={Boolean(lesson)}
+			canComplete={Boolean(lesson) && remainingChallenges === 0}
+			completionHint={
+				remainingChallenges > 0
+					? t(
+							"completeLessonChallengesFirst",
+							"Pass every lesson check before marking this lesson complete. Remaining: {{count}}.",
+							{ count: remainingChallenges },
+						)
+					: undefined
+			}
 			onMarkComplete={() => completeMutation.mutate()}
 			showSplitView={showSplitView}
 			mode={mode}
@@ -693,7 +742,7 @@ function LessonContentPage() {
 			appPanelRef={appPanelRef}
 			paneTarget={paneTarget}
 			onPaneTargetChange={setPaneTarget}
-			authSub={auth.user?.profile?.sub}
+			authSub={apiAccountId}
 			hub={hub}
 			uiEventTypes={uiEventTypes}
 			oauth={{

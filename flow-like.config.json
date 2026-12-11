@@ -97,9 +97,7 @@
 		"enrollment_ttl_seconds": 86400,
 		"release_trust": {
 			"manifest_url": "https://cdn.flow-like.com/standalone/release.jws",
-			"public_keys": [
-				"bBiDwIzIj9LLEfJMS4PDyCwRoJ0E5vnoWgFq5UFNkK4"
-			],
+			"public_keys": ["bBiDwIzIj9LLEfJMS4PDyCwRoJ0E5vnoWgFq5UFNkK4"],
 			"minimum_sequence": 1
 		},
 		"telemetry_tiers": {
@@ -168,13 +166,13 @@
 			"ttl_seconds": 14400
 		}
 	},
-	"terms_of_service": "https://great-co.de/eula/",
+	"terms_of_service": "https://flow-like.com/eula",
 	"legal_notice": "https://flow-like.com/legal-notice",
-	"privacy_policy": "https://great-co.de/privacy-policy/",
+	"privacy_policy": "https://flow-like.com/privacy-policy",
 	"contact": {
 		"name": "Support Team",
-		"email": "help@great-co.de",
-		"url": "https://great-co.de"
+		"email": "help@flow-like.com",
+		"url": "https://flow-like.com"
 	},
 	"max_users_prototype": -1,
 	"default_user_plan": "FREE",

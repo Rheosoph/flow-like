@@ -223,6 +223,7 @@
 			"title": "Build my own"
 		},
 		"eyebrow": "Welcome to Flow-Like",
+		"eyebrowCustom": "Welcome to {{brand}}",
 		"invite": "Joined through an invite? Your team's apps are already in My Apps.",
 		"skip": "I'll look around myself",
 		"title": "What brings you here?",

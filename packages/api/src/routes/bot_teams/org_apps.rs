@@ -82,6 +82,10 @@ pub(crate) fn app_type_name(app_type: &AppType) -> String {
         AppType::DataPipeline => "DataPipeline",
         AppType::Analytics => "Analytics",
         AppType::Form => "Form",
+        AppType::Automation => "Automation",
+        AppType::ApiService => "ApiService",
+        AppType::KnowledgeBase => "KnowledgeBase",
+        AppType::Learning => "Learning",
     }
     .to_string()
 }

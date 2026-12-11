@@ -1,8 +1,8 @@
 use std::sync::LazyLock;
 
-use schemars::JsonSchema;
+use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -27,8 +27,78 @@ pub struct ToolSpec {
     pub input_schema: Value,
 }
 
+const ANY_JSON_TYPES: [&str; 6] = ["object", "array", "string", "number", "boolean", "null"];
+const ANY_JSON_ARRAY_DEPTH: usize = 3;
+const ANY_JSON_DESCRIPTION: &str =
+    "Any JSON value: object, array, string, number, boolean or null.";
+
+/// Typed stand-in for an arbitrary JSON tool argument. schemars renders `serde_json::Value` as a
+/// typeless schema, which OpenAI's strict tool schemas reject and rig's Gemini conversion turns
+/// into `"type": ""`. Array nesting is unrolled to a fixed depth to avoid recursive `$ref`s.
+pub(crate) fn any_json_value_schema(_: &mut SchemaGenerator) -> Schema {
+    let mut items = json!({ "type": ["object", "string", "number", "boolean", "null"] });
+    for _ in 1..ANY_JSON_ARRAY_DEPTH {
+        items = json!({ "type": ANY_JSON_TYPES, "items": items });
+    }
+    json_schema!({
+        "type": ANY_JSON_TYPES,
+        "description": ANY_JSON_DESCRIPTION,
+        "items": items
+    })
+}
+
+/// Typed stand-in for an optional JSON object argument.
+pub(crate) fn optional_object_schema(_: &mut SchemaGenerator) -> Schema {
+    json_schema!({
+        "type": ["object", "null"]
+    })
+}
+
+fn json_type_for_const(value: &Value) -> &'static str {
+    match value {
+        Value::Null => "null",
+        Value::Bool(_) => "boolean",
+        Value::Number(number) => {
+            if number.is_i64() || number.is_u64() {
+                "integer"
+            } else {
+                "number"
+            }
+        }
+        Value::String(_) => "string",
+        Value::Array(_) => "array",
+        Value::Object(_) => "object",
+    }
+}
+
+fn rewrite_const_to_enum(value: &mut Value) {
+    match value {
+        Value::Object(object) => {
+            if let Some(const_value) = object.remove("const") {
+                let inferred_type = json_type_for_const(&const_value);
+                object
+                    .entry("enum")
+                    .or_insert_with(|| Value::Array(vec![const_value]));
+                object
+                    .entry("type")
+                    .or_insert_with(|| Value::String(inferred_type.to_string()));
+            }
+            for child in object.values_mut() {
+                rewrite_const_to_enum(child);
+            }
+        }
+        Value::Array(items) => {
+            for item in items.iter_mut() {
+                rewrite_const_to_enum(item);
+            }
+        }
+        _ => {}
+    }
+}
+
 pub fn schema_of<T: JsonSchema>() -> Value {
     let mut schema = serde_json::to_value(schemars::schema_for!(T)).unwrap_or(Value::Null);
+    rewrite_const_to_enum(&mut schema);
     if let Some(object) = schema.as_object_mut() {
         object.remove("$schema");
         object.remove("title");

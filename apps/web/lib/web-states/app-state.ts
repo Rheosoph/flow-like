@@ -10,11 +10,7 @@ import type {
 	UpsertAppCommentRequest,
 	UpsertAppCommentResponse,
 } from "@flow-like/flow-like-ui";
-import {
-	IExecutionStage,
-	ILogLevel,
-	isAzureBlobStorageUrl,
-} from "@flow-like/flow-like-ui";
+import { IExecutionStage, ILogLevel } from "@flow-like/flow-like-ui";
 import type { IGroup } from "@flow-like/flow-like-ui";
 import {
 	exploreRequestPath,
@@ -31,6 +27,7 @@ import type {
 } from "@flow-like/flow-like-ui/components/store/explore/explore-types";
 import { isMissingResourceError } from "@flow-like/flow-like-ui/lib/api-error";
 import { fetchAllAppPages } from "@flow-like/flow-like-ui/lib/app-listing";
+import { uploadArtwork } from "@flow-like/flow-like-ui/lib/artwork-upload";
 import {
 	type IForkJobView,
 	resolveOnlineFork,
@@ -70,6 +67,7 @@ import {
 	apiPatch,
 	apiPost,
 	apiPut,
+	requireApiAccountId,
 } from "./api-utils";
 
 export class WebAppState implements IAppState {
@@ -148,11 +146,11 @@ export class WebAppState implements IAppState {
 	}
 
 	async leaveApp(appId: string): Promise<void> {
-		const sub = this.backend.auth?.user?.profile.sub;
-		if (!sub) {
-			throw new Error("No signed-in user. Cannot leave app.");
-		}
-		await apiDelete(`apps/${appId}/team/${sub}`, this.backend.auth);
+		const sub = await requireApiAccountId(this.backend);
+		await apiDelete(
+			`apps/${appId}/team/${encodeURIComponent(sub)}`,
+			this.backend.auth,
+		);
 	}
 
 	async searchApps(
@@ -310,32 +308,19 @@ export class WebAppState implements IAppState {
 		params.set("extension", extension ?? "");
 		if (language) params.set("language", language);
 
-		// Step 1: Get signed URL from backend
-		const { signed_url } = await apiPut<{ signed_url: string }>(
+		params.set("completion", "true");
+		const prepared = await apiPut<unknown>(
 			`apps/${appId}/meta/media?${params}`,
 			undefined,
 			this.backend.auth,
 		);
-
-		// Step 2: Upload file directly to signed URL
-		const headers: HeadersInit = {
-			"Content-Type": file.type,
-		};
-
-		// Azure Blob Storage requires x-ms-blob-type header
-		if (isAzureBlobStorageUrl(signed_url)) {
-			headers["x-ms-blob-type"] = "BlockBlob";
-		}
-
-		const response = await fetch(signed_url, {
-			method: "PUT",
-			body: file,
-			headers,
-		});
-
-		if (!response.ok) {
-			throw new Error(`Failed to upload media: ${response.statusText}`);
-		}
+		await uploadArtwork(prepared, file, (uploadId) =>
+			apiPost(
+				`apps/${appId}/meta/media/${uploadId}/complete?${params}`,
+				{},
+				this.backend.auth,
+			),
+		);
 	}
 
 	async changeAppVisibility(

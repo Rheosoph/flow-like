@@ -24,25 +24,36 @@ export function formatAppCategory(category?: string | null): string {
 
 /**
  * Display labels live in the `store` namespace, keyed by the stable enum value.
- * Grouping, ordering and query params keep using the enum — only the rendered
- * label goes through translation.
+ * Grouping, ordering and query params keep using the enum. The rendered label
+ * goes through translation.
  */
 export const CATEGORY_TRANSLATION_KEYS: Record<IAppCategory, string> = {
 	[IAppCategory.Anime]: "categoryAnime",
 	[IAppCategory.Business]: "categoryBusiness",
 	[IAppCategory.Communication]: "categoryCommunication",
+	[IAppCategory.CustomerSupport]: "categoryCustomerSupport",
+	[IAppCategory.DataAnalytics]: "categoryDataAnalytics",
+	[IAppCategory.DeveloperTools]: "categoryDeveloperTools",
+	[IAppCategory.DocumentsKnowledge]: "categoryDocumentsKnowledge",
 	[IAppCategory.Education]: "categoryEducation",
 	[IAppCategory.Entertainment]: "categoryEntertainment",
 	[IAppCategory.Finance]: "categoryFinance",
 	[IAppCategory.FoodAndDrink]: "categoryFoodAndDrink",
 	[IAppCategory.Games]: "categoryGames",
 	[IAppCategory.Health]: "categoryHealth",
+	[IAppCategory.HrPeople]: "categoryHrPeople",
+	[IAppCategory.IndustrialIot]: "categoryIndustrialIot",
+	[IAppCategory.LearningUniversity]: "categoryLearningUniversity",
 	[IAppCategory.Lifestyle]: "categoryLifestyle",
 	[IAppCategory.Music]: "categoryMusic",
 	[IAppCategory.News]: "categoryNews",
+	[IAppCategory.Operations]: "categoryOperations",
 	[IAppCategory.Other]: "categoryOther",
 	[IAppCategory.Photography]: "categoryPhotography",
 	[IAppCategory.Productivity]: "categoryProductivity",
+	[IAppCategory.SalesMarketing]: "categorySalesMarketing",
+	[IAppCategory.ScienceEngineering]: "categoryScienceEngineering",
+	[IAppCategory.SecurityCompliance]: "categorySecurityCompliance",
 	[IAppCategory.Shopping]: "categoryShopping",
 	[IAppCategory.Social]: "categorySocial",
 	[IAppCategory.Sports]: "categorySports",

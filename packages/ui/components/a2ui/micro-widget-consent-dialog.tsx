@@ -10,6 +10,7 @@ import {
 	ExternalLinkIcon,
 	HardDriveIcon,
 	type LucideIcon,
+	MemoryStickIcon,
 	MicIcon,
 	ShieldAlertIcon,
 	ShieldCheckIcon,
@@ -78,6 +79,7 @@ const CAPABILITY_ICONS: Readonly<Record<MicroWidgetCapability, LucideIcon>> = {
 	media: Volume2Icon,
 	workers: CpuIcon,
 	wasm: BinaryIcon,
+	threads: MemoryStickIcon,
 };
 
 function distinct(values: readonly string[]): string[] {
@@ -219,6 +221,19 @@ function EffectiveSandbox({
 					</Badge>
 				))}
 			</div>
+			{sandbox.isolation && (
+				<div
+					className="flex flex-wrap items-center gap-1.5 text-xs"
+					data-widget-isolation
+				>
+					<span className="font-mono text-muted-foreground">
+						{t("widgetCapabilityFrameIsolation", "frame isolation")}
+					</span>
+					<Badge variant="secondary" className="font-mono">
+						{sandbox.isolation.value}
+					</Badge>
+				</div>
+			)}
 			<div className="overflow-x-auto rounded-md border">
 				<table className="w-full text-xs">
 					<thead className="bg-muted/50 text-muted-foreground">

@@ -37,7 +37,20 @@ export interface MicroWidgetSandboxToken {
 export interface MicroWidgetSandboxPolicy {
 	sandbox: MicroWidgetSandboxToken[];
 	csp: MicroWidgetCspDirective[];
+	/** `Document-Isolation-Policy` of the widget document; set only when `threads` is granted. */
+	isolation?: { value: string; grantedBy: "threads" };
 }
+
+/**
+ * `Document-Isolation-Policy` of a widget document whose policy grants
+ * `threads`: only that document is cross-origin isolated, never the app page.
+ * Mirrors `WIDGET_DOCUMENT_ISOLATION_POLICY` in
+ * `packages/wasm/schema/src/widget_frame.rs`.
+ */
+export const MICRO_WIDGET_ISOLATION_POLICY = "isolate-and-credentialless";
+
+/** `allow` of the frame that hosts an isolated widget (`WIDGET_FRAME_ALLOW_ISOLATION`). */
+export const MICRO_WIDGET_FRAME_ALLOW_ISOLATION = "cross-origin-isolated";
 
 export interface MicroWidgetSandboxOptions {
 	/** From the descriptor's `engine`; local media is on unless an engine gate turned it off. */
@@ -146,7 +159,31 @@ export function describeMicroWidgetSandbox(
 		})),
 	];
 
-	return { sandbox, csp };
+	return {
+		sandbox,
+		csp,
+		...(has("threads")
+			? {
+					isolation: {
+						value: MICRO_WIDGET_ISOLATION_POLICY,
+						grantedBy: "threads" as const,
+					},
+				}
+			: {}),
+	};
+}
+
+/**
+ * The `allow` attribute of the frame that hosts a widget under `policy`:
+ * `cross-origin-isolated` for `threads`. It has no effect while the app page
+ * is not isolated and keeps the capability working if the page ever is.
+ */
+export function microWidgetFrameAllow(
+	policy: WidgetPolicy | null | undefined,
+): string | undefined {
+	return policyCapabilities(policy).includes("threads")
+		? MICRO_WIDGET_FRAME_ALLOW_ISOLATION
+		: undefined;
 }
 
 /** The `sandbox` attribute of the frame that hosts a widget under `policy` (the document's sandbox tokens). */

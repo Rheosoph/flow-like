@@ -39,6 +39,7 @@ import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { Skeleton } from "../ui/skeleton";
 import { Textarea } from "../ui/textarea";
+import { AccountDeletionCard } from "./account-deletion-card";
 import {
 	accountDraft,
 	accountError,
@@ -550,6 +551,7 @@ export function ProfilePage({ actions = {} }: { actions?: ProfileActions }) {
 							</div>
 						</CardContent>
 					</Card>
+					<AccountDeletionCard />
 				</div>
 				<aside className="space-y-6">
 					<Card className="bg-muted/20">

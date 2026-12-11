@@ -146,11 +146,13 @@ function build() {
 	const target =
 		process.env.CARGO_TARGET_DIR || join(root, "target/device-crypto-web");
 	const tools = join(root, "target/device-crypto-tools");
-	const lock = readFileSync(join(root, "Cargo.lock"), "utf8");
+	const browser = join(root, "packages/device-crypto/web");
+	const lock = readFileSync(join(browser, "Cargo.lock"), "utf8");
 	const version = lock.match(
 		/\[\[package\]\]\s+name = "wasm-bindgen"\s+version = "([^"]+)"/,
 	)?.[1];
-	if (!version) throw new Error("Cargo.lock does not pin wasm-bindgen");
+	if (!version)
+		throw new Error("The device-crypto browser lockfile must pin wasm-bindgen");
 	const executable =
 		process.env.WASM_BINDGEN ||
 		join(
@@ -186,8 +188,9 @@ function build() {
 	run("rustup", ["target", "add", "wasm32-unknown-unknown"]);
 	run("cargo", [
 		"build",
-		"-p",
-		"flow-like-device-crypto",
+		"--manifest-path",
+		join(browser, "Cargo.toml"),
+		"--locked",
 		"--features",
 		"wasm",
 		"--target",

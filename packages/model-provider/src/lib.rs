@@ -1,5 +1,6 @@
 pub mod audio;
 pub mod authorization;
+pub mod cost_meter;
 pub mod egress;
 pub mod embedding;
 pub mod history;

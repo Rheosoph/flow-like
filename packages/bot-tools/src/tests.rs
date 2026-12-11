@@ -200,6 +200,121 @@ mod envelope {
             );
         }
     }
+
+    #[test]
+    fn every_tool_schema_is_portable() {
+        const TYPE_SUBSTITUTES: [&str; 5] = ["anyOf", "oneOf", "allOf", "enum", "$ref"];
+        const NAMED_CHILDREN: [&str; 5] = [
+            "properties",
+            "patternProperties",
+            "$defs",
+            "definitions",
+            "dependentSchemas",
+        ];
+        const LISTED_CHILDREN: [&str; 5] = ["items", "anyOf", "oneOf", "allOf", "prefixItems"];
+        const NESTED_OBJECT_CHILDREN: [&str; 10] = [
+            "additionalProperties",
+            "unevaluatedProperties",
+            "additionalItems",
+            "unevaluatedItems",
+            "not",
+            "if",
+            "then",
+            "else",
+            "contains",
+            "propertyNames",
+        ];
+        const ROOT_FORBIDDEN: [&str; 5] = ["oneOf", "anyOf", "allOf", "not", "enum"];
+
+        fn check_node(node: &Value, path: &str, violations: &mut Vec<String>) {
+            let Some(schema) = node.as_object() else {
+                violations.push(format!("{path}: boolean schema `{node}` carries no type"));
+                return;
+            };
+            if schema.contains_key("const") {
+                violations.push(format!("{path}: schema uses `const` instead of `enum`"));
+            }
+            let types: Vec<&str> = match schema.get("type") {
+                None => {
+                    if !TYPE_SUBSTITUTES.iter().any(|key| schema.contains_key(*key)) {
+                        violations.push(format!("{path}: schema has no `type`"));
+                    }
+                    Vec::new()
+                }
+                Some(Value::String(name)) => vec![name.as_str()],
+                Some(Value::Array(names))
+                    if !names.is_empty() && names.iter().all(Value::is_string) =>
+                {
+                    names.iter().filter_map(Value::as_str).collect()
+                }
+                Some(other) => {
+                    violations.push(format!(
+                        "{path}: `type` must be a string or a non-empty array of strings, got {other}"
+                    ));
+                    Vec::new()
+                }
+            };
+            if types.contains(&"array") && !schema.contains_key("items") {
+                violations.push(format!("{path}: array schema has no `items`"));
+            }
+            for key in NAMED_CHILDREN {
+                if let Some(Value::Object(named)) = schema.get(key) {
+                    for (name, child) in named {
+                        check_node(child, &format!("{path}/{key}/{name}"), violations);
+                    }
+                }
+            }
+            for key in LISTED_CHILDREN {
+                match schema.get(key) {
+                    Some(Value::Array(listed)) => {
+                        for (index, child) in listed.iter().enumerate() {
+                            check_node(child, &format!("{path}/{key}/{index}"), violations);
+                        }
+                    }
+                    Some(child) if key == "items" => {
+                        check_node(child, &format!("{path}/items"), violations);
+                    }
+                    _ => {}
+                }
+            }
+            for key in NESTED_OBJECT_CHILDREN {
+                if let Some(child) = schema.get(key) {
+                    if matches!(
+                        key,
+                        "additionalProperties"
+                            | "unevaluatedProperties"
+                            | "additionalItems"
+                            | "unevaluatedItems"
+                    ) && child.is_boolean()
+                    {
+                        continue;
+                    }
+                    check_node(child, &format!("{path}/{key}"), violations);
+                }
+            }
+        }
+
+        let mut violations = Vec::new();
+        for spec in specs() {
+            let root = format!("{}:#", spec.name);
+            if spec.input_schema.get("type").and_then(Value::as_str) != Some("object") {
+                violations.push(format!(
+                    "{root}: tool parameters must be a `type: object` schema"
+                ));
+            }
+            for key in ROOT_FORBIDDEN {
+                if spec.input_schema.get(key).is_some() {
+                    violations.push(format!("{root}: top-level `{key}` is forbidden"));
+                }
+            }
+            check_node(&spec.input_schema, &root, &mut violations);
+        }
+        assert!(
+            violations.is_empty(),
+            "bot tool schemas that typed-schema providers reject:\n{}",
+            violations.join("\n")
+        );
+    }
 }
 
 mod files {

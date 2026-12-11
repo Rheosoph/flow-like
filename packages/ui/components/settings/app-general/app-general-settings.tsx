@@ -17,10 +17,10 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useAppCategoryLabel } from "../../../lib/app-category";
 import type { IApp, IMetadata } from "../../../types";
 import { IAppCategory, IAppStatus } from "../../../types";
 import { EuroAmountInput } from "../../payments/euro-amount-input";
+import { AppCategorySelect } from "../../ui/app-category-select";
 import { Badge } from "../../ui/badge";
 import { Button } from "../../ui/button";
 import {
@@ -74,7 +74,6 @@ export function AppGeneralSettings({
 	visibilityStatusSwitcher,
 }: AppGeneralSettingsProps) {
 	const { t } = useTranslation("settings");
-	const categoryLabel = useAppCategoryLabel();
 	const [newTag, setNewTag] = useState("");
 	const [priceValid, setPriceValid] = useState(true);
 	const [isLongDescEditorOpen, setLongDescEditorOpen] = useState(false);
@@ -430,69 +429,31 @@ export function AppGeneralSettings({
 							<Label htmlFor="primary-category">
 								{t("primaryCategory2", "Primary Category")}
 							</Label>
-							<Select
-								value={app?.primary_category ?? IAppCategory.Other}
+							<AppCategorySelect
+								id="primary-category"
+								label={t("primaryCategory2", "Primary Category")}
+								value={app.primary_category ?? IAppCategory.Other}
 								onValueChange={(value) => {
-									if (canEdit) {
-										onAppChange({
-											...app,
-											primary_category: value as IAppCategory,
-										});
-									}
+									if (canEdit) onAppChange({ ...app, primary_category: value });
 								}}
 								disabled={!canEdit}
-							>
-								<SelectTrigger>
-									<SelectValue
-										placeholder={t(
-											"selectPrimaryCategory",
-											"Select primary category",
-										)}
-									/>
-								</SelectTrigger>
-								<SelectContent>
-									{Object.values(IAppCategory).map((category) => (
-										<SelectItem key={category} value={category}>
-											{categoryLabel(category)}
-										</SelectItem>
-									))}
-								</SelectContent>
-							</Select>
+							/>
 						</div>
 						<div className="space-y-2">
 							<Label htmlFor="secondary-category">
 								{t("secondaryCategory2", "Secondary Category")}
 							</Label>
-							<Select
-								value={app?.secondary_category ?? ""}
+							<AppCategorySelect
+								id="secondary-category"
+								label={t("secondaryCategory2", "Secondary Category")}
+								value={app.secondary_category}
+								allowNone
 								onValueChange={(value) => {
-									if (canEdit) {
-										onAppChange({
-											...app,
-											secondary_category:
-												value === "none" ? null : (value as IAppCategory),
-										});
-									}
+									if (canEdit)
+										onAppChange({ ...app, secondary_category: value });
 								}}
 								disabled={!canEdit}
-							>
-								<SelectTrigger>
-									<SelectValue
-										placeholder={t(
-											"selectSecondaryCategory",
-											"Select secondary category",
-										)}
-									/>
-								</SelectTrigger>
-								<SelectContent>
-									<SelectItem value="none">{t("none", "None")}</SelectItem>
-									{Object.values(IAppCategory).map((category) => (
-										<SelectItem key={category} value={category}>
-											{categoryLabel(category)}
-										</SelectItem>
-									))}
-								</SelectContent>
-							</Select>
+							/>
 						</div>
 					</div>
 

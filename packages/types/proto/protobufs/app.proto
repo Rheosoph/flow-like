@@ -29,6 +29,17 @@ enum AppCategory {
   BUSINESS = 18;
   COMMUNICATION = 19;
   ANIME = 20;
+  DOCUMENTS_KNOWLEDGE = 21;
+  DATA_ANALYTICS = 22;
+  DEVELOPER_TOOLS = 23;
+  OPERATIONS = 24;
+  SALES_MARKETING = 25;
+  CUSTOMER_SUPPORT = 26;
+  HR_PEOPLE = 27;
+  SECURITY_COMPLIANCE = 28;
+  INDUSTRIAL_IOT = 29;
+  SCIENCE_ENGINEERING = 30;
+  LEARNING_UNIVERSITY = 31;
 }
 
 // What kind of thing the app is, structurally. Orthogonal to AppCategory,
@@ -41,6 +52,10 @@ enum AppType {
   DATA_PIPELINE = 4;
   ANALYTICS = 5;
   FORM = 6;
+  AUTOMATION = 7;
+  API_SERVICE = 8;
+  KNOWLEDGE_BASE = 9;
+  LEARNING = 10;
 }
 
 enum AppStatus {

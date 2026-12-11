@@ -1,3 +1,4 @@
+import { SOURCE_LANGUAGE, i18n } from "@flow-like/locales";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import type { DownloadEvent } from "@tauri-apps/plugin-updater";
 import { Window } from "happy-dom";
@@ -860,6 +861,105 @@ describe("UpdateProvider", () => {
 				content_length_bytes: 1_000,
 			}),
 		);
+	});
+
+	test("explains a full disk with the space the update needs instead of the native message", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => undefined);
+		// The message of the native updater's `Error::InsufficientDiskSpace`.
+		const fullDisk =
+			"not enough free disk space to install the update: 1572846130 bytes needed, 104857600 bytes available";
+		mocks.check.mockResolvedValue(
+			fakeUpdate("0.1.8", async () => {
+				throw fullDisk;
+			}),
+		);
+
+		await mountProvider();
+
+		await vi.waitFor(() => {
+			expect(mocks.toastError).toHaveBeenCalledWith(
+				"Flow Like could not be updated",
+				expect.objectContaining({
+					description:
+						"There isn't enough free disk space to install the update: it needs 1.5 GB, and 100.0 MB is free. Free up some space and try again.",
+				}),
+			);
+		});
+		expect(mocks.captureTelemetryError).toHaveBeenCalledWith(
+			fullDisk,
+			expect.objectContaining({ culprit: "desktop/updater/download_install" }),
+		);
+	});
+
+	test("shows a size just under a unit in the next unit", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => undefined);
+		mocks.check.mockResolvedValue(
+			fakeUpdate("0.1.8", async () => {
+				throw "not enough free disk space to install the update: 1073741823 bytes needed, 1048575 bytes available";
+			}),
+		);
+
+		await mountProvider();
+
+		await vi.waitFor(() => {
+			expect(mocks.toastError).toHaveBeenCalledWith(
+				"Flow Like could not be updated",
+				expect.objectContaining({
+					description:
+						"There isn't enough free disk space to install the update: it needs 1.0 GB, and 1.0 MB is free. Free up some space and try again.",
+				}),
+			);
+		});
+	});
+
+	test("writes the sizes the way the user's language writes numbers", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => undefined);
+		mocks.check.mockResolvedValue(
+			fakeUpdate("0.1.8", async () => {
+				throw "not enough free disk space to install the update: 1572846130 bytes needed, 104857600 bytes available";
+			}),
+		);
+		await i18n.changeLanguage("de");
+
+		try {
+			await mountProvider();
+
+			await vi.waitFor(() => {
+				expect(mocks.toastError).toHaveBeenCalledWith(
+					"Flow Like konnte nicht aktualisiert werden",
+					expect.objectContaining({
+						description:
+							"Für das Update ist nicht genug Speicherplatz frei: Es braucht 1,5 GB, frei sind 100,0 MB. Gib etwas Speicherplatz frei und versuche es erneut.",
+					}),
+				);
+			});
+		} finally {
+			await i18n.changeLanguage(SOURCE_LANGUAGE);
+		}
+	});
+
+	test("tells the user to move an app that runs from a read-only location", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => undefined);
+		// The message of the native updater's `Error::ReadOnlyInstallLocation`.
+		const readOnly =
+			"the app runs from a read-only location and cannot update itself there: /Volumes/Flow Like/Flow Like.app";
+		mocks.check.mockResolvedValue(
+			fakeUpdate("0.1.8", async () => {
+				throw readOnly;
+			}),
+		);
+
+		await mountProvider();
+
+		await vi.waitFor(() => {
+			expect(mocks.toastError).toHaveBeenCalledWith(
+				"Flow Like could not be updated",
+				expect.objectContaining({
+					description:
+						"Flow Like can't update itself while it runs from a disk image or another read-only location. Move it to your Applications folder, open it from there, and try again.",
+				}),
+			);
+		});
 	});
 
 	test("reports update prompt failures with version and trigger context", async () => {

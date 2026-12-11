@@ -29,6 +29,7 @@ import type {
 	ResolvedExplore,
 } from "@flow-like/flow-like-ui/components/store/explore/explore-types";
 import { fetchAllAppPages } from "@flow-like/flow-like-ui/lib/app-listing";
+import { uploadArtwork } from "@flow-like/flow-like-ui/lib/artwork-upload";
 import {
 	type IForkJobView,
 	resolveOnlineFork,
@@ -1151,10 +1152,8 @@ export class AppState implements IAppState {
 	}
 
 	/**
-	 * Artwork is re-encoded as WebP here, before anything stores it. Readers
-	 * only ever ask for `{id}.webp`, and a cloud upload of any other format
-	 * waits on an asynchronous transformer, so the refresh right after it
-	 * signed a URL to a file that did not exist yet and the card stayed blank.
+	 * Local apps store WebP directly. Online uploads also complete through the
+	 * API, which publishes validated artwork before the UI refreshes metadata.
 	 */
 	async pushAppMedia(
 		appId: string,
@@ -1178,33 +1177,28 @@ export class AppState implements IAppState {
 				"Profile, auth or query client not set. Cannot push app meta.",
 			);
 		}
-		const presigned = await fetcher<{ signed_url?: string }>(
+		const profile = this.backend.profile;
+		const auth = this.backend.auth;
+		const params = new URLSearchParams({
+			language: language ?? "en",
+			item,
+			extension: APP_MEDIA_EXTENSION,
+			completion: "true",
+		});
+		const prepared = await fetcher<unknown>(
 			this.backend.profile,
-			`apps/${appId}/meta/media?language=${language ?? "en"}&item=${item}&extension=${APP_MEDIA_EXTENSION}`,
-			{
-				method: "PUT",
-			},
+			`apps/${appId}/meta/media?${params}`,
+			{ method: "PUT" },
 			this.backend.auth,
 		);
-		const signedUrl = isRecord(presigned) ? presigned.signed_url : undefined;
-		if (typeof signedUrl !== "string" || !signedUrl) {
-			throw new Error(
-				`Media upload for app ${appId} failed: the server returned no upload URL`,
-			);
-		}
-
-		const upload = await fetch(signedUrl, {
-			method: "PUT",
-			body: media,
-			headers: {
-				"Content-Type": media.type,
-			},
-		});
-		if (!upload.ok) {
-			throw new Error(
-				`Media upload for app ${appId} failed (${upload.status} ${upload.statusText})`,
-			);
-		}
+		await uploadArtwork(prepared, media, (uploadId) =>
+			fetcher(
+				profile,
+				`apps/${appId}/meta/media/${uploadId}/complete?${params}`,
+				{ method: "POST" },
+				auth,
+			),
+		);
 	}
 
 	private async pushLocalAppMedia(

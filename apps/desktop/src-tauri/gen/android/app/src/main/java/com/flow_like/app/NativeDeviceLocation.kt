@@ -2,6 +2,7 @@ package com.flow_like.app
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.pm.PackageManager
 import android.location.LocationManager
 import android.os.Handler
@@ -25,7 +26,7 @@ internal fun deviceFailure(code: String, message: String): JSONObject = JSONObje
 internal object NativeDeviceLocation {
     private class Pending(
         val scope: String?, val activity: WeakReference<Activity>, val options: JSONObject,
-        val deadline: Long, val callback: (JSONObject) -> Unit,
+        val timeoutMs: Long, var deadline: Long, val callback: (JSONObject) -> Unit,
     ) {
         val cancellation = CancellationTokenSource()
         var observer: DefaultLifecycleObserver? = null
@@ -33,11 +34,13 @@ internal object NativeDeviceLocation {
         var started = false
         var result: JSONObject? = null
         var timer: Runnable? = null
+        var disclosureDialog: AlertDialog? = null
     }
     private val pending = ConcurrentHashMap<String, Pending>()
     private val main = Handler(Looper.getMainLooper())
     private var permissionOwner: String? = null
     private var permissionActivity: WeakReference<Activity>? = null
+    private const val PERMISSION_PROMPT_TIMEOUT_MS = 600_000L
 
     fun request(activity: Activity, id: String, options: JSONObject, requestPermissions: () -> Unit, callback: (JSONObject) -> Unit) {
         check(Looper.myLooper() == Looper.getMainLooper())
@@ -56,8 +59,16 @@ internal object NativeDeviceLocation {
             if (permissionActivity?.get()?.let { !it.isDestroyed && !it.isFinishing } != true) permissionOwner = null
             val needsPermission = !hasLocation(activity)
             if (needsPermission && permissionOwner != null) { callback(deviceFailure("busy", "A location permission request is already open.")); return }
-            val request = Pending(BotNativeStore(activity).snapshot()?.optString("scope"), WeakReference(activity), JSONObject(options.toString()),
-                minOf(deadline.toLong(), System.currentTimeMillis() + timeout), callback)
+            val fixDeadline = minOf(deadline.toLong(), System.currentTimeMillis() + timeout)
+            val effectiveDeadline = if (needsPermission) System.currentTimeMillis() + PERMISSION_PROMPT_TIMEOUT_MS else fixDeadline
+            val request = Pending(
+                BotNativeStore(activity).snapshot()?.optString("scope"),
+                WeakReference(activity),
+                JSONObject(options.toString()),
+                timeout,
+                effectiveDeadline,
+                callback,
+            )
             check(pending.putIfAbsent(id, request) == null)
             request.awaitingPermission = needsPermission
             request.observer = object : DefaultLifecycleObserver {
@@ -74,9 +85,33 @@ internal object NativeDeviceLocation {
             if (needsPermission) {
                 permissionOwner = id
                 permissionActivity = WeakReference(activity)
-                activity.getSharedPreferences("native-device-permissions", Activity.MODE_PRIVATE).edit().putBoolean("locationAsked", true).apply()
-                try { requestPermissions() }
-                catch (_: Exception) { permissionOwner = null; finish(id, deviceFailure("unavailable", "Location permission could not be requested.")) }
+                request.disclosureDialog = try { NativeLocationDisclosure.show(
+                    activity,
+                    NativeLocationDisclosureCopy.content(background = false, opensSettings = false),
+                    onAccept = {
+                        if (pending[id] !== request || activity.isFinishing || activity.isDestroyed) {
+                            if (permissionOwner == id) permissionOwner = null
+                            finish(id, deviceFailure("cancelled", "The location request ended."))
+                            return@show
+                        }
+                        request.disclosureDialog = null
+                        activity.getSharedPreferences("native-device-permissions", Activity.MODE_PRIVATE).edit().putBoolean("locationAsked", true).apply()
+                        try { requestPermissions() }
+                        catch (_: Exception) {
+                            if (permissionOwner == id) permissionOwner = null
+                            finish(id, deviceFailure("unavailable", "Location permission could not be requested."))
+                        }
+                    },
+                    onDecline = {
+                        if (permissionOwner == id) permissionOwner = null
+                        request.disclosureDialog = null
+                        finish(id, deviceFailure("denied", "Location permission was denied."))
+                    },
+                ) } catch (_: Exception) {
+                    if (permissionOwner == id) permissionOwner = null
+                    finish(id, deviceFailure("unavailable", "The location disclosure could not be shown."))
+                    null
+                }
             } else main.post { advance(id) }
         } catch (_: Exception) { callback(deviceFailure("invalid_input", "Invalid location request or too many pending requests.")) }
     }
@@ -87,7 +122,15 @@ internal object NativeDeviceLocation {
             val request = pending[id] ?: return@post
             if (request.activity.get() !== activity) { finish(id, deviceFailure("cancelled", "The location request ended.")); return@post }
             request.awaitingPermission = false
-            if (!hasLocation(activity)) request.result = deviceFailure("denied", "Location permission was denied.")
+            if (!hasLocation(activity)) {
+                request.result = deviceFailure("denied", "Location permission was denied.")
+            } else {
+                request.deadline = System.currentTimeMillis() + request.timeoutMs
+                request.timer?.let {
+                    main.removeCallbacks(it)
+                    main.postDelayed(it, request.timeoutMs)
+                }
+            }
             advance(id)
         }
     }
@@ -138,6 +181,8 @@ internal object NativeDeviceLocation {
 
     private fun finish(id: String, value: JSONObject) {
         val request = pending.remove(id) ?: return
+        request.disclosureDialog?.let { dialog -> if (dialog.isShowing) try { dialog.dismiss() } catch (_: Exception) {} }
+        request.disclosureDialog = null
         request.cancellation.cancel()
         request.timer?.let { main.removeCallbacks(it) }
         val activity = request.activity.get()

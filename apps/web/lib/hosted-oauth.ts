@@ -27,6 +27,7 @@ import {
 	createWebOAuthRuntime,
 	oauthAccountSession,
 	webOAuthPlatform,
+	webOAuthRedirectUri,
 } from "./web-oauth-runtime";
 
 export type HostedOAuthDecision = "connect" | "skip";
@@ -83,6 +84,7 @@ export class HostedOAuth {
 			tokenStore: oauthTokenStore,
 			getApiBaseUrl: async () => getApiOrigin(),
 			platform: webOAuthPlatform(),
+			redirectUri: webOAuthRedirectUri(),
 		});
 	}
 

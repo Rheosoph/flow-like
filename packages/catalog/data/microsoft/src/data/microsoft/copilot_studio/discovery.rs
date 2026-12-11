@@ -25,7 +25,7 @@ use std::time::Duration;
 const ENVIRONMENTS_URL: &str =
     "https://api.powerplatform.com/environmentmanagement/environments?api-version=2024-10-01";
 const POWER_PLATFORM_HOST: &str = "api.powerplatform.com";
-const GLOBAL_DISCOVERY_URL: &str = "https://globaldisco.crm.dynamics.com/api/discovery/v2.0/Instances?$select=Url,FriendlyName,EnvironmentId,UniqueName,State,TenantId";
+const GLOBAL_DISCOVERY_URL: &str = "https://globaldisco.crm.dynamics.com/api/discovery/v2.0/Instances?$select=ApiUrl,Url,FriendlyName,EnvironmentId,UniqueName,State,TenantId";
 const BOT_COLUMNS: &str = "botid,name,schemaname,publishedon,authenticationmode,accesscontrolpolicy,language,statecode,statuscode";
 const MAX_PAGES: usize = 50;
 const PARALLEL_ENVIRONMENTS: usize = 4;
@@ -95,7 +95,13 @@ async fn get_paged(
 fn page_url(url: &str, allowed_host: &str, operation: &str) -> Result<Url> {
     let parsed =
         Url::parse(url).map_err(|error| anyhow!("{operation}: bad page URL {url}: {error}"))?;
-    if parsed.scheme() != "https" || parsed.host_str() != Some(allowed_host) {
+    if parsed.scheme() != "https"
+        || parsed.host_str() != Some(allowed_host)
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.port().is_some()
+        || parsed.fragment().is_some()
+    {
         return Err(anyhow!(
             "{operation}: refusing to follow a page link to '{}' (expected {allowed_host})",
             parsed.host_str().unwrap_or_default()
@@ -262,18 +268,27 @@ impl NodeLogic for CopilotStudioListEnvironmentsNode {
 struct DataverseInstance {
     url: String,
     host: String,
+    application_host: String,
     environment_id: String,
     name: String,
 }
 
-/// Commercial Dataverse org hosts look like `contoso.crm4.dynamics.com`.
+/// Discovery returns an application host and a Web API host, which may include `.api`.
 fn dataverse_host(url: &str) -> Result<String> {
     let parsed = Url::parse(url.trim())
         .map_err(|error| anyhow!("'{url}' is not a Dataverse URL: {error}"))?;
     let host = parsed.host_str().unwrap_or_default().to_ascii_lowercase();
-    if parsed.scheme() != "https" || !is_dataverse_org_host(&host) {
+    if parsed.scheme() != "https"
+        || !is_dataverse_org_host(&host)
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.port().is_some()
+        || !matches!(parsed.path(), "" | "/")
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+    {
         return Err(anyhow!(
-            "'{url}' is not a commercial Dataverse environment URL (https://<org>.crm[N].dynamics.com)"
+            "'{url}' is not a commercial Dataverse environment origin (https://<org>[.api].crm[N].dynamics.com)"
         ));
     }
     Ok(host)
@@ -281,10 +296,17 @@ fn dataverse_host(url: &str) -> Result<String> {
 
 fn is_dataverse_org_host(host: &str) -> bool {
     let labels: Vec<&str> = host.split('.').collect();
-    let [org, region, "dynamics", "com"] = labels.as_slice() else {
-        return false;
+    let (org, region) = match labels.as_slice() {
+        [org, region, "dynamics", "com"] | [org, "api", region, "dynamics", "com"] => {
+            (*org, *region)
+        }
+        _ => return false,
     };
-    let org_valid = !org.is_empty() && org.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+    let org_valid = !org.is_empty()
+        && org.len() <= 63
+        && !org.starts_with('-')
+        && !org.ends_with('-')
+        && org.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
     let region_valid = region
         .strip_prefix("crm")
         .is_some_and(|digits| digits.chars().all(|c| c.is_ascii_digit()));
@@ -295,16 +317,27 @@ fn parse_instance(value: &Value) -> Option<DataverseInstance> {
     if value["State"].as_i64().is_some_and(|state| state != 0) {
         return None;
     }
-    let url = string_field(value, "Url")?;
+    let application_url = string_field(value, "Url")?;
+    let application_host = dataverse_host(&application_url).ok()?;
+    // Older discovery responses can omit ApiUrl; never fall back from an invalid advertised URL.
+    let url = match value.get("ApiUrl") {
+        None | Some(Value::Null) => application_url,
+        Some(value) => value.as_str()?.to_owned(),
+    };
     let host = dataverse_host(&url).ok()?;
     Some(DataverseInstance {
         url: format!("https://{host}"),
         host,
+        application_host,
         environment_id: string_field(value, "EnvironmentId")?,
         name: string_field(value, "FriendlyName")
             .or_else(|| string_field(value, "UniqueName"))
             .unwrap_or_default(),
     })
+}
+
+fn matches_requested_host(instance: &DataverseInstance, requested_host: Option<&str>) -> bool {
+    requested_host.is_none_or(|host| instance.host == host || instance.application_host == host)
 }
 
 fn authentication_label(mode: Option<i64>) -> &'static str {
@@ -465,7 +498,7 @@ async fn discover_instances(
     let instances = discovered
         .iter()
         .filter_map(parse_instance)
-        .filter(|instance| requested_host.is_none_or(|host| instance.host == host));
+        .filter(|instance| matches_requested_host(instance, requested_host));
     let instances: Vec<DataverseInstance> = instances.collect();
     if let Some(host) = requested_host
         && instances.is_empty()
@@ -569,7 +602,7 @@ impl NodeLogic for CopilotStudioListAgentsNode {
         node.add_input_pin(
             "environment_url",
             "Environment URL",
-            "Dataverse URL of one environment (https://<org>.crm.dynamics.com); leave empty for all accessible environments",
+            "Dataverse application or Web API origin (https://<org>[.api].crm[N].dynamics.com); leave empty for all accessible environments",
             VariableType::String,
         )
         .set_default_value(Some(json!("")));
@@ -640,10 +673,21 @@ mod tests {
             dataverse_host("https://Contoso-Dev.crm.dynamics.com").unwrap(),
             "contoso-dev.crm.dynamics.com"
         );
+        for region in ["crm", "crm4", "crm9", "crm11"] {
+            let host = format!("contoso.api.{region}.dynamics.com");
+            assert_eq!(dataverse_host(&format!("https://{host}/")).unwrap(), host);
+        }
         for url in [
             "http://contoso.crm.dynamics.com",
-            "https://contoso.api.crm.dynamics.com",
             "https://contoso.crm.dynamics.com.evil.com",
+            "https://contoso.api.crm.dynamics.com.evil.com",
+            "https://contoso.api.api.crm.dynamics.com",
+            "https://user:password@contoso.api.crm.dynamics.com",
+            "https://contoso.api.crm.dynamics.com:8443",
+            "https://contoso.api.crm.dynamics.com/api/data/v9.2",
+            "https://contoso.api.crm.dynamics.com/?redirect=elsewhere",
+            "https://contoso.api.crm.dynamics.com/#fragment",
+            "https://-contoso.api.crm.dynamics.com",
             "https://globaldisco.crm.dynamics.com.evil",
             "https://contoso.crmx.dynamics.com",
             "https://contoso.crm.microsoftdynamics.us",
@@ -674,10 +718,70 @@ mod tests {
     }
 
     #[test]
+    fn discovery_uses_api_url_and_accepts_either_advertised_origin_as_filter() {
+        let value = json!({
+            "ApiUrl": "https://contoso.api.crm4.dynamics.com/",
+            "Url": "https://contoso.crm4.dynamics.com/",
+            "EnvironmentId": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+            "State": 0
+        });
+        let instance = parse_instance(&value).unwrap();
+        assert_eq!(instance.url, "https://contoso.api.crm4.dynamics.com");
+        assert_eq!(instance.host, "contoso.api.crm4.dynamics.com");
+        assert!(matches_requested_host(
+            &instance,
+            Some("contoso.api.crm4.dynamics.com")
+        ));
+        assert!(matches_requested_host(
+            &instance,
+            Some("contoso.crm4.dynamics.com")
+        ));
+        assert!(!matches_requested_host(
+            &instance,
+            Some("other.crm4.dynamics.com")
+        ));
+
+        for api_url in [
+            "https://example.com",
+            "",
+            "https://contoso.api.crm4.dynamics.com.evil.com",
+        ] {
+            let mut invalid = value.clone();
+            invalid["ApiUrl"] = json!(api_url);
+            assert!(
+                parse_instance(&invalid).is_none(),
+                "invalid ApiUrl must not fall back to Url"
+            );
+        }
+    }
+
+    #[test]
+    fn pagination_keeps_the_same_https_origin() {
+        let host = "contoso.api.crm4.dynamics.com";
+        assert!(
+            page_url(
+                &format!("https://{host}/api/data/v9.2/bots?$skiptoken=next"),
+                host,
+                "test"
+            )
+            .is_ok()
+        );
+        for url in [
+            "https://contoso.api.crm4.dynamics.com:8443/api/data/v9.2/bots",
+            "https://user@contoso.api.crm4.dynamics.com/api/data/v9.2/bots",
+            "https://contoso.api.crm4.dynamics.com.evil.com/api/data/v9.2/bots",
+            "http://contoso.api.crm4.dynamics.com/api/data/v9.2/bots",
+        ] {
+            assert!(page_url(url, host, "test").is_err());
+        }
+    }
+
+    #[test]
     fn bots_become_agent_infos_with_a_usable_connection_string() {
         let instance = DataverseInstance {
             url: "https://contoso.crm.dynamics.com".to_string(),
             host: "contoso.crm.dynamics.com".to_string(),
+            application_host: "contoso.crm.dynamics.com".to_string(),
             environment_id: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee".to_string(),
             name: "Contoso".to_string(),
         };

@@ -96,8 +96,8 @@ pub fn public_app_condition() -> Condition {
         .add(app::Column::BotId.is_null())
 }
 
-/// Public, active packages. Applied to every direct `WasmPackage` query before ORDER, LIMIT and COUNT, so ranked
-/// lists are never short and counts never reveal hidden packages.
+/// Public, active, listed packages. Applied to every direct `WasmPackage` query before ORDER, LIMIT and
+/// COUNT, so ranked lists are never short and counts never reveal hidden packages.
 pub fn public_package_condition() -> Condition {
     Condition::all()
         .add(wasm_package::Column::Visibility.is_in([
@@ -105,6 +105,7 @@ pub fn public_package_condition() -> Condition {
             WasmPackageVisibility::PublicRequestAccess,
         ]))
         .add(wasm_package::Column::Status.eq(WasmPackageStatus::Active))
+        .add(crate::routes::registry::server::listed_package_condition())
 }
 
 /// Primary or secondary category in `values`; an empty list matches nothing.
@@ -886,10 +887,14 @@ mod tests {
                 r#""WasmPackage"."visibility" IN ('PUBLIC', 'PUBLIC_REQUEST_ACCESS')"#,
             );
             let status = position(&sql, r#""WasmPackage"."status" = 'ACTIVE'"#);
+            let listed = position(
+                &sql,
+                r#"("WasmPackage"."listed" IS NULL OR "WasmPackage"."listed" = TRUE)"#,
+            );
             let order = position(&sql, "ORDER BY");
             let limit = position(&sql, "LIMIT");
             assert!(
-                visibility < order && status < order && order < limit,
+                visibility < order && status < order && listed < order && order < limit,
                 "{sql}"
             );
         }

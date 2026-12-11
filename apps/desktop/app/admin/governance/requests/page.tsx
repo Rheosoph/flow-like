@@ -1,74 +1,26 @@
 "use client";
 
-import {
-	AdminAppRequestDetail,
-	AdminPublicationsPage,
-	Skeleton,
-} from "@flow-like/flow-like-ui";
+import { govHref } from "@flow-like/flow-like-ui";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useCallback } from "react";
+import { Suspense, useEffect } from "react";
 
-function RequestDetailWrapper() {
-	const searchParams = useSearchParams();
+function LegacyRequestsRedirect() {
 	const router = useRouter();
-	const requestId = searchParams.get("id") ?? "";
+	const requestId = useSearchParams().get("id");
 
-	const handleBack = useCallback(() => router.back(), [router]);
-
-	return <AdminAppRequestDetail requestId={requestId} onBack={handleBack} />;
-}
-
-function ListContent() {
-	const router = useRouter();
-
-	const handleNavigateToPackage = useCallback(
-		(packageId: string) => {
-			router.push(`/admin/packages?id=${encodeURIComponent(packageId)}`);
-		},
-		[router],
-	);
-
-	const handleSelectRequest = useCallback(
-		(requestId: string) => {
-			router.push(
-				`/admin/governance/requests?id=${encodeURIComponent(requestId)}`,
-			);
-		},
-		[router],
-	);
-
-	const handleNavigateToSuites = useCallback(() => {
-		router.push("/admin/governance/suites");
-	}, [router]);
-
-	return (
-		<AdminPublicationsPage
-			onNavigateToPackage={handleNavigateToPackage}
-			onSelectRequest={handleSelectRequest}
-			onNavigateToSuites={handleNavigateToSuites}
-		/>
-	);
-}
-
-function PageContent() {
-	const searchParams = useSearchParams();
-	const requestId = searchParams.get("id");
-
-	if (requestId) {
-		return (
-			<Suspense fallback={<Skeleton className="h-full w-full" />}>
-				<RequestDetailWrapper />
-			</Suspense>
+	useEffect(() => {
+		router.replace(
+			govHref.reviews(requestId ? `publication:${requestId}` : undefined),
 		);
-	}
+	}, [requestId, router]);
 
-	return <ListContent />;
+	return null;
 }
 
-export default function AdminGovernanceRequestsPage() {
+export default function Page() {
 	return (
-		<Suspense fallback={<Skeleton className="h-full w-full" />}>
-			<PageContent />
+		<Suspense fallback={null}>
+			<LegacyRequestsRedirect />
 		</Suspense>
 	);
 }

@@ -208,6 +208,12 @@ export function ProjectDashboard({
 		[appId],
 		enabledWithRole && permissions.canListEvents,
 	);
+	const tables = useInvoke(
+		backend.dbState.listTables,
+		backend.dbState,
+		[appId],
+		enabledWithRole && permissions.canWriteApp,
+	);
 	const eventList = useMemo(() => asArray(events.data), [events.data]);
 	const pageList = useMemo(() => asArray(pages.data), [pages.data]);
 	const routeList = useMemo(() => asArray(routes.data), [routes.data]);
@@ -233,8 +239,14 @@ export function ProjectDashboard({
 	);
 	const listing = useListingChecklist(app.data, metadata.data);
 	const suggestedType = useMemo(
-		() => detectAppType(boards.data, eventList, pageList.length),
-		[boards.data, eventList, pageList],
+		() =>
+			detectAppType(
+				boards.data,
+				eventList,
+				pageList.length,
+				asArray(tables.data).length,
+			),
+		[boards.data, eventList, pageList, tables.data],
 	);
 	const boardNames = useMemo(() => {
 		const map = new Map<string, string>();

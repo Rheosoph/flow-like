@@ -562,6 +562,18 @@ export class TauriBackend implements IBackendState {
 		return (await this.appVisibility(appId)) === IAppVisibility.Offline;
 	}
 
+	/**
+	 * Whether an app's stored files are on this device. An app with no local
+	 * manifest (a hosted bot's workspace) keeps them on the hub; signing them
+	 * here hands out `asset://` links to files that do not exist. Signed out,
+	 * the hub is out of reach, so the device is the only place left to look.
+	 */
+	async storesFilesLocally(appId: string): Promise<boolean> {
+		const visibility = await this.appVisibility(appId);
+		if (visibility !== undefined) return visibility === IAppVisibility.Offline;
+		return !(this.auth?.isAuthenticated && this.profile);
+	}
+
 	private async appVisibility(
 		appId: string,
 	): Promise<IAppVisibility | undefined> {

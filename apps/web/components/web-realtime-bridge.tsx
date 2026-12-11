@@ -1,5 +1,7 @@
 "use client";
 
+import { useApiAccountId } from "@flow-like/flow-like-ui/hooks/use-api-account-id";
+
 import { IncomingCallProvider } from "@flow-like/flow-like-ui/components/incoming-call-provider";
 import { unwatchedInboxPredicate } from "@flow-like/flow-like-ui/hooks/use-inbox";
 import { resetAdaptivePolling } from "@flow-like/flow-like-ui/lib/adaptive-polling";
@@ -33,6 +35,7 @@ export function WebRealtimeBridge({ enabled }: { enabled: boolean }) {
 	const hub = getApiOrigin();
 	const issuer = auth.user?.profile.iss;
 	const subject = auth.user?.profile.sub;
+	const apiAccountId = useApiAccountId();
 	const scope = JSON.stringify([hub, issuer, subject]);
 	const token = auth.user?.access_token;
 
@@ -216,9 +219,9 @@ export function WebRealtimeBridge({ enabled }: { enabled: boolean }) {
 
 	return (
 		<IncomingCallProvider
-			enabled={enabled && auth.isAuthenticated && Boolean(subject)}
+			enabled={enabled && auth.isAuthenticated && Boolean(apiAccountId)}
 			scope={scope}
-			userId={subject ?? ""}
+			userId={apiAccountId ?? ""}
 		/>
 	);
 }

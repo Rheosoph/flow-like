@@ -112,6 +112,11 @@ export function uploadToSignedUrl(
 
 		xhr.open(fields ? "POST" : "PUT", signedUrl);
 		if (fields) {
+			// Some S3-compatible stores authenticate STS before reading multipart fields.
+			// Keep the policy-bound token in the form and send the same value as a header.
+			const sessionToken = fields["x-amz-security-token"];
+			if (sessionToken)
+				xhr.setRequestHeader("x-amz-security-token", sessionToken);
 			const form = new FormData();
 			for (const [name, value] of Object.entries(fields))
 				form.append(name, value);

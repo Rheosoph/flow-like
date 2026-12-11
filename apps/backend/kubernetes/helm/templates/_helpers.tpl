@@ -247,9 +247,8 @@ Storage secret name - based on provider
   {{- end -}}
 {{- end -}}
 {{- end }}
-{{/* Keep the current completed Job for replacement API pods; Helm removes it on the next upgrade. */}}
 {{- define "flow-like.migrationJobName" -}}
-{{- printf "%s-db-migrate-%d" (include "flow-like.fullname" . | trunc 40 | trimSuffix "-") .Release.Revision -}}
+{{- printf "%s-db-migrate-%s" (include "flow-like.fullname" . | trunc 40 | trimSuffix "-") (include "flow-like.migrationJobSpec" . | sha256sum | trunc 10) -}}
 {{- end -}}
 
 {{- define "flow-like.redisEnv" -}}
@@ -306,7 +305,7 @@ Storage secret name - based on provider
 {{- end -}}
 
 {{- define "flow-like.objectStoreInitJobName" -}}
-{{- printf "%s-object-init-%d" (include "flow-like.fullname" . | trunc 40 | trimSuffix "-") .Release.Revision -}}
+{{- printf "%s-object-init-%s" (include "flow-like.fullname" . | trunc 40 | trimSuffix "-") (include "flow-like.objectStoreInitJobSpec" . | sha256sum | trunc 10) -}}
 {{- end -}}
 
 {{- define "flow-like.containerSecurityContext" -}}
@@ -354,4 +353,9 @@ Comma-joined global.imagePullSecrets names for controllers that create Pods.
 {{- $names := list -}}
 {{- range .Values.global.imagePullSecrets -}}{{- $names = append $names .name -}}{{- end -}}
 {{- join "," $names -}}
+{{- end -}}
+
+{{- define "flow-like.ingressAnnotations" -}}
+{{- $annotations := mergeOverwrite (dict "nginx.ingress.kubernetes.io/proxy-read-timeout" "3660" "nginx.ingress.kubernetes.io/proxy-send-timeout" "3660" "nginx.ingress.kubernetes.io/proxy-buffering" "off" "nginx.ingress.kubernetes.io/proxy-buffer-size" "16k" "nginx.ingress.kubernetes.io/proxy-next-upstream" "off" "nginx.ingress.kubernetes.io/enable-access-log" "false") .Values.ingress.annotations -}}
+{{- toYaml $annotations -}}
 {{- end -}}

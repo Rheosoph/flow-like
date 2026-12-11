@@ -896,7 +896,7 @@ pub(crate) async fn run_copilot(
             .await?
             .ok_or_else(|| {
                 ApiError::bad_request(
-                    "A synced profile with hosted or customer-configured model Bits is required",
+                    "No profile found for this user. Finish onboarding in the app to create a profile with hosted or customer-configured model Bits",
                 )
             })?;
     if let Some(rejection) = access.rejection(payload.model_id.as_deref()) {

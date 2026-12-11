@@ -32,6 +32,7 @@ interface RawPackageDetails {
 	status: string;
 	visibility: string;
 	verified: boolean;
+	listed?: boolean;
 	downloadCount?: number;
 	download_count?: number;
 	wasmSize?: number;
@@ -128,6 +129,7 @@ function normalizePackage(pkg: RawPackageDetails): PackageDetails {
 		status: pkg.status.toLowerCase() as PackageDetails["status"],
 		visibility: pkg.visibility.toLowerCase() as PackageDetails["visibility"],
 		verified: pkg.verified,
+		listed: pkg.listed ?? true,
 		downloadCount: pkg.downloadCount ?? pkg.download_count ?? 0,
 		wasmSize: pkg.wasmSize ?? pkg.wasm_size ?? 0,
 		nodes: Array.isArray(pkg.nodes) ? pkg.nodes : [],
@@ -235,7 +237,11 @@ export function AdminPackageDetail({
 	});
 
 	const updatePackage = useMutation({
-		mutationFn: async (data: { status?: string; verified?: boolean }) => {
+		mutationFn: async (data: {
+			status?: string;
+			verified?: boolean;
+			listed?: boolean;
+		}) => {
 			if (!profile.data) throw new Error("Profile not loaded");
 			return backend.apiState.patch(
 				profile.data,

@@ -10,6 +10,7 @@ import {
 	setTelemetryConsent,
 } from "@/lib/telemetry-consent";
 import {
+	AccountDeletionBanner,
 	TelemetryConsentPrompt,
 	addTelemetryBreadcrumb,
 	capturePageView,
@@ -265,6 +266,7 @@ export function TelemetryProvider({
 
 	return (
 		<>
+			<AccountDeletionBanner />
 			{children}
 			{showConsentPrompt && (
 				<TelemetryConsentPrompt

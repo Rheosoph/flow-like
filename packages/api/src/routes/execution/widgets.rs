@@ -36,9 +36,12 @@ fn executor_may_read_app(claims: &ExecutionClaims, app_id: &str) -> bool {
             .is_some_and(|chain| chain.iter().any(|chained| chained == app_id))
 }
 
-/// What both widget endpoints ask of a caller: the executor JWT of a run that
-/// may read `app_id`.
-fn ensure_executor_may_read_app(headers: &HeaderMap, app_id: &str) -> Result<(), ApiError> {
+/// What the widget and Bit endpoints ask of a caller: the executor JWT of a run
+/// that may read `app_id`.
+pub(super) fn ensure_executor_may_read_app(
+    headers: &HeaderMap,
+    app_id: &str,
+) -> Result<(), ApiError> {
     let token = super::progress::extract_bearer_token(headers)?;
     let claims = verify_execution_jwt(token).map_err(|e| {
         tracing::warn!(error = %e, "Invalid execution JWT");
@@ -151,6 +154,7 @@ mod tests {
             hosted_frontend: false,
             custom_bits_owner: None,
             unattended: false,
+            terminal_bundle: false,
             technical_user_id: None,
             bot_id: None,
             conv_id: None,

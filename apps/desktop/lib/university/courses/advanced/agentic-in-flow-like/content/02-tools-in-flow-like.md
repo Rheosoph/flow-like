@@ -6,6 +6,14 @@ Create a Flow function named `lookup_service_status` with a string input `servic
 
 The allowlist belongs inside the function. A later model prompt cannot bypass those branches.
 
+| Direct tool input | Expected service | Expected status |
+| --- | --- | --- |
+| `payments` | `payments` | `degraded` |
+| `search` | `search` | `operational` |
+| `billing` | `billing` | `unknown_service` |
+
+Keep these direct checks separate from the chat fixtures. If `billing` returns a real status here, repair the function before registering it. If direct tests pass but the assistant invents a status, inspect its actual tool calls and response instructions.
+
 ## Assemble the agent
 
 1. Feed the model into **Agent from Model**. Set **Max Iterations** to `3`.

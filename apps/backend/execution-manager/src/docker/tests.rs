@@ -22,6 +22,7 @@ fn common() -> Arc<CommonConfig> {
         warm_pool_size: 2,
         warm_create_concurrency: 2,
         warm_idle_seconds: 300,
+        admission_wait: 0,
         installation: "test".into(),
     })
 }

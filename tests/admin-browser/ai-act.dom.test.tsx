@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AdminAiActInventoryPage } from "../../packages/ui/components/pages/admin/admin-ai-act-inventory-page";
+import { AdminAiActAssessmentDetail } from "../../packages/ui/components/pages/admin/admin-ai-act-inventory-page";
 
 const fixture = vi.hoisted(() => ({
 	get: vi.fn(),
@@ -215,7 +215,7 @@ async function render() {
 	await act(async () =>
 		root.render(
 			<QueryClientProvider client={client}>
-				<AdminAiActInventoryPage initialAppId="app-one" />
+				<AdminAiActAssessmentDetail appId="app-one" />
 			</QueryClientProvider>,
 		),
 	);

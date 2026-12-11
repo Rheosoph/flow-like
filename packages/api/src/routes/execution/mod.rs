@@ -12,11 +12,13 @@ use axum::{
     routing::{get, post},
 };
 
+pub mod bits;
 pub mod cancel;
 pub mod models;
 pub mod progress;
 pub mod public_key;
 pub mod quota;
+pub mod tables;
 pub mod widgets;
 
 pub fn routes() -> Router<AppState> {
@@ -24,6 +26,16 @@ pub fn routes() -> Router<AppState> {
         // Executor endpoints (require executor JWT)
         .route("/progress", post(progress::report_progress))
         .route("/quota", post(quota::report))
+        .route("/quota/supervised", post(quota::supervised))
+        .route(
+            "/tables/commit",
+            post(tables::commit_table).layer(DefaultBodyLimit::max(tables::MAX_REQUEST_BYTES)),
+        )
+        .route(
+            "/tables/commit/owned",
+            post(tables::commit_owned_table)
+                .layer(DefaultBodyLimit::max(tables::MAX_REQUEST_BYTES)),
+        )
         .route("/events", post(progress::push_events))
         .route(
             "/apps/{app_id}/teams/send",
@@ -70,6 +82,9 @@ pub fn routes() -> Router<AppState> {
             "/apps/{app_id}/user",
             get(crate::routes::user::info::executor_user_info),
         )
+        .route("/apps/{app_id}/hub", get(bits::get_hub))
+        .route("/apps/{app_id}/bits", post(bits::search_bits))
+        .route("/apps/{app_id}/bits/{bit_id}", get(bits::get_bit))
         .route("/apps/{app_id}/widgets", get(widgets::get_app_widgets))
         .route(
             "/apps/{app_id}/package-widgets",

@@ -2,6 +2,7 @@ package com.flow_like.app
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -20,6 +21,11 @@ import java.lang.ref.WeakReference
 import org.json.JSONObject
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+
+private const val STATE_BACKGROUND_DISCLOSED = "backgroundDisclosed"
+private const val STATE_DIALOG_STEP = "dialogStep"
+private const val STEP_FOREGROUND = "foreground"
+private const val STEP_BACKGROUND = "background"
 
 internal object NativeGeofencePermissions {
     private class Pending(val scope: String?, val activity: WeakReference<Activity>, val callback: (JSONObject) -> Unit) {
@@ -90,31 +96,98 @@ internal object NativeGeofencePermissions {
 class NativeGeofencePermissionActivity : ComponentActivity() {
     private val id get() = intent.getStringExtra("id") ?: ""
     private val background get() = intent.getStringExtra("mode") == "background"
+    private var backgroundDisclosed = false
+    private var dialogStep: String? = null
+    private var activeDialog: AlertDialog? = null
     private val foregroundPermission = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { requestBackgroundOrFinish() }
     private val backgroundPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { done() }
     private val settings = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { done() }
     private fun granted(permission: String) = ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(STATE_BACKGROUND_DISCLOSED, backgroundDisclosed)
+        outState.putString(STATE_DIALOG_STEP, dialogStep)
+    }
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        backgroundDisclosed = state?.getBoolean(STATE_BACKGROUND_DISCLOSED) == true
         if (!NativeGeofencePermissions.current(this, id)) { done(); return }
-        if (state != null) return
-        if (!granted(Manifest.permission.ACCESS_FINE_LOCATION)) {
-            getSharedPreferences("native-device-permissions", MODE_PRIVATE).edit().putBoolean("locationAsked", true).apply()
-            foregroundPermission.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION))
-        }
+        // A recreated activity with no disclosure open is waiting on a launcher, which redelivers its result.
+        val step = state?.getString(STATE_DIALOG_STEP)
+        if (state != null && step == null) return
+        if (step != STEP_BACKGROUND && !granted(Manifest.permission.ACCESS_FINE_LOCATION)) showForegroundDisclosure()
         else requestBackgroundOrFinish()
+    }
+    private fun showForegroundDisclosure() {
+        showDisclosure(STEP_FOREGROUND, NativeLocationDisclosureCopy.content(background = background, opensSettings = false)) {
+            if (!NativeGeofencePermissions.current(this, id)) done()
+            else {
+                if (background) backgroundDisclosed = true
+                getSharedPreferences("native-device-permissions", MODE_PRIVATE).edit().putBoolean("locationAsked", true).apply()
+                foregroundPermission.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION))
+            }
+        }
     }
     private fun requestBackgroundOrFinish() {
         if (!NativeGeofencePermissions.current(this, id)) { done(); return }
         if (!background || !granted(Manifest.permission.ACCESS_FINE_LOCATION) || Build.VERSION.SDK_INT < 29 || granted(Manifest.permission.ACCESS_BACKGROUND_LOCATION)) { done(); return }
-        if (Build.VERSION.SDK_INT == 29) { backgroundPermission.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION); return }
-        NativeUi.dialog(this).setTitle("Allow background location Events")
-            .setMessage("Flow Like uses your location to detect arrival and departure for the Events you enable, even when the app is closed or not in use. You can turn these Events off at any time. To allow this, choose Allow all the time in Android's location settings.")
-            .setPositiveButton("Open settings") { _, _ ->
-                if (NativeGeofencePermissions.current(this, id)) settings.launch(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) else done()
+        if (Build.VERSION.SDK_INT == 29) {
+            if (backgroundDisclosed) {
+                backgroundPermission.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+                return
             }
-            .setNegativeButton("Cancel") { _, _ -> done() }.setOnCancelListener { done() }.show()
+            showDisclosure(STEP_BACKGROUND, NativeLocationDisclosureCopy.content(background = true, opensSettings = false)) {
+                backgroundDisclosed = true
+                if (NativeGeofencePermissions.current(this, id)) {
+                    backgroundPermission.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+                } else done()
+            }
+            return
+        }
+        val content = if (backgroundDisclosed) {
+            NativeLocationDisclosureCopy.backgroundSettingsStep()
+        } else {
+            NativeLocationDisclosureCopy.content(background = true, opensSettings = true)
+        }
+        showDisclosure(STEP_BACKGROUND, content) {
+            if (NativeGeofencePermissions.current(this, id)) {
+                settings.launch(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+            } else done()
+        }
     }
-    private fun done() { NativeGeofencePermissions.complete(this, id); finish() }
-    override fun onDestroy() { if (isFinishing) NativeGeofencePermissions.complete(this, id); super.onDestroy() }
+    private fun showDisclosure(step: String, content: NativeLocationDisclosureCopy.Content, onAccept: () -> Unit) {
+        dialogStep = step
+        activeDialog = try {
+            NativeLocationDisclosure.show(
+                this,
+                content,
+                onAccept = {
+                    activeDialog = null
+                    dialogStep = null
+                    onAccept()
+                },
+                onDecline = {
+                    activeDialog = null
+                    dialogStep = null
+                    done()
+                },
+            )
+        } catch (_: Exception) {
+            dialogStep = null
+            done()
+            null
+        }
+    }
+    private fun done() {
+        activeDialog?.let { dialog -> if (dialog.isShowing) try { dialog.dismiss() } catch (_: Exception) {} }
+        activeDialog = null
+        NativeGeofencePermissions.complete(this, id)
+        finish()
+    }
+    override fun onDestroy() {
+        activeDialog?.let { dialog -> if (dialog.isShowing) try { dialog.dismiss() } catch (_: Exception) {} }
+        activeDialog = null
+        if (isFinishing) NativeGeofencePermissions.complete(this, id)
+        super.onDestroy()
+    }
 }

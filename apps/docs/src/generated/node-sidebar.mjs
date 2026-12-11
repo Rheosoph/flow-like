@@ -457,6 +457,10 @@ export const generatedNodeSidebar = [
                 "slug": "nodes/ai/generative/provider/ai-generative-build-anthropic"
               },
               {
+                "label": "Antigravity Model",
+                "slug": "nodes/ai/generative/provider/ai-generative-build-antigravity"
+              },
+              {
                 "label": "Atlas Cloud Model",
                 "slug": "nodes/ai/generative/provider/ai-generative-build-atlascloud"
               },
@@ -6071,6 +6075,36 @@ export const generatedNodeSidebar = [
               {
                 "label": "Overview",
                 "slug": "nodes/data/microsoft/outlook"
+              },
+              {
+                "label": "Shared Mailboxes",
+                "collapsed": true,
+                "items": [
+                  {
+                    "label": "Overview",
+                    "slug": "nodes/data/microsoft/outlook/shared-mailboxes"
+                  },
+                  {
+                    "label": "Get Shared Message",
+                    "slug": "nodes/data/microsoft/outlook/shared-mailboxes/data-microsoft-outlook-shared-get-message"
+                  },
+                  {
+                    "label": "Get Shared Message Attachments",
+                    "slug": "nodes/data/microsoft/outlook/shared-mailboxes/data-microsoft-outlook-shared-get-message-attachments"
+                  },
+                  {
+                    "label": "List Shared Mail Folders",
+                    "slug": "nodes/data/microsoft/outlook/shared-mailboxes/data-microsoft-outlook-shared-list-mail-folders"
+                  },
+                  {
+                    "label": "List Shared Messages",
+                    "slug": "nodes/data/microsoft/outlook/shared-mailboxes/data-microsoft-outlook-shared-list-messages"
+                  },
+                  {
+                    "label": "Send Shared Message",
+                    "slug": "nodes/data/microsoft/outlook/shared-mailboxes/data-microsoft-outlook-shared-send-message"
+                  }
+                ]
               },
               {
                 "label": "Attachment → Fields",

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { getPlatformLogoUrl } from "../../lib/public-web-config";
 import type { IProfile } from "../../lib/schema/profile/profile";
 import { Avatar } from "../ui/avatar";
 
@@ -54,7 +55,7 @@ function ProfileAvatarImage({ src }: { src?: string }) {
 		<img
 			alt=""
 			className="aspect-square size-full object-cover"
-			src={(src && loadedSrc) || "/app-logo.webp"}
+			src={(src && loadedSrc) || getPlatformLogoUrl("dark")}
 			onError={() => setLoadedSrc(undefined)}
 		/>
 	);

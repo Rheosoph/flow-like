@@ -3,6 +3,7 @@
 use super::backend_types::FlowPilotAgentBackendKind;
 use super::cli_resolution::{CliResolution, augmented_path_with_dirs};
 use super::stream_events::append_bounded_tail;
+use flow_like::flow_like_model_provider::llm::antigravity;
 use std::{path::PathBuf, time::Duration};
 
 pub(super) async fn probe_external_agent_cli(
@@ -214,26 +215,28 @@ pub(super) async fn probe_external_agent_auth(
     kind: FlowPilotAgentBackendKind,
     cli: &CliResolution,
 ) -> Result<ExternalAgentAuthProbe, String> {
-    let args: &[&str] = match kind {
-        FlowPilotAgentBackendKind::Codex => &["login", "status"],
-        FlowPilotAgentBackendKind::ClaudeCode => &["auth", "status"],
+    let (args, timeout_secs): (&[&str], u64) = match kind {
+        FlowPilotAgentBackendKind::Codex => (&["login", "status"], 6),
+        FlowPilotAgentBackendKind::ClaudeCode => (&["auth", "status"], 6),
+        FlowPilotAgentBackendKind::Antigravity => (&["models", "--output-format", "json"], 12),
         FlowPilotAgentBackendKind::GithubCopilot => {
             return Err("GitHub Copilot authentication uses the SDK status API.".to_string());
         }
     };
     let output = tokio::time::timeout(
-        Duration::from_secs(6),
+        Duration::from_secs(timeout_secs),
         tokio::process::Command::new(&cli.executable)
             .args(args)
             .current_dir(std::env::temp_dir())
             .env("PATH", augmented_path_with_dirs(&cli.path_dirs))
+            .env("AGY_CLI_DISABLE_AUTO_UPDATE", "1")
             .kill_on_drop(true)
             .output(),
     )
     .await
     .map_err(|_| {
         format!(
-            "{} authentication status check timed out after 6 seconds",
+            "{} authentication status check timed out after {timeout_secs} seconds",
             kind.label()
         )
     })?
@@ -302,6 +305,42 @@ pub(super) async fn probe_external_agent_auth(
             })
         }
         FlowPilotAgentBackendKind::ClaudeCode => claude_auth_probe_from_success(stdout.as_ref()),
+        FlowPilotAgentBackendKind::Antigravity => {
+            antigravity_auth_probe_from_success(&output.stdout, &process_output_detail(&output))
+        }
         FlowPilotAgentBackendKind::GithubCopilot => unreachable!(),
+    }
+}
+
+pub(super) fn antigravity_auth_probe_from_success(
+    stdout: &[u8],
+    detail: &str,
+) -> Result<ExternalAgentAuthProbe, String> {
+    match antigravity::parse_model_catalog(stdout) {
+        Ok(models) => Ok(ExternalAgentAuthProbe {
+            authenticated: true,
+            login: None,
+            detail: format!(
+                "Antigravity is signed in ({} model{} available).",
+                models.len(),
+                if models.len() == 1 { "" } else { "s" }
+            ),
+        }),
+        Err(_)
+            if external_agent_auth_output_is_signed_out(
+                FlowPilotAgentBackendKind::Antigravity,
+                stdout,
+                detail,
+            ) =>
+        {
+            Ok(ExternalAgentAuthProbe {
+                authenticated: false,
+                login: None,
+                detail: detail.to_string(),
+            })
+        }
+        Err(error) => Err(format!(
+            "Antigravity listed no usable models with `agy models`: {error}"
+        )),
     }
 }

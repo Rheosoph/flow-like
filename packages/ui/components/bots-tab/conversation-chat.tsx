@@ -17,6 +17,7 @@ import type { IMessage } from "../interfaces/chat-default/chat-db";
 import { ChatSurface } from "../interfaces/chat-default/chat-surface";
 import type { ISendMessageFunction } from "../interfaces/chat-default/chatbox";
 import { ChatFeedbackEnabledContext } from "../interfaces/chat-default/message";
+import { MessageVoicesProvider } from "../interfaces/chat-default/message-read-aloud";
 import { Button } from "../ui/button";
 import { BotNoteChip } from "./bot-note-chip";
 import { ConversationActivityLine } from "./conversation-activity-line";
@@ -151,6 +152,10 @@ export function ConversationChat({
 	const chatRef = useRef<IChatRef>(null);
 	const { directory, actions, marks, readOnly } = thread;
 	const conversationId = thread.conversation.id;
+	const voicePin = useCallback(
+		(botId: string | undefined) => (botId ? directory(botId).ttsModel : null),
+		[directory],
+	);
 
 	const drafts = useConversationReplyDrafts(conversationId);
 	const { live, lastTime } = useMemo(() => {
@@ -644,28 +649,33 @@ export function ConversationChat({
 		<MentionReaderContext.Provider value={thread.me ?? null}>
 			<PlainUnresolvedMentionsContext.Provider value={true}>
 				<ChatFeedbackEnabledContext.Provider value={false}>
-					<ChatSurface
-						chatRef={chatRef}
-						loading={history.isLoading}
-						runWidgetAction={runWidgetAction}
-						sessionId={conversationId}
-						config={chatConfig}
-						messages={[...shownMessages, ...pendingMessages]}
-						onSendMessage={send}
-						onMessageReaction={readOnly ? undefined : react}
-						onMessageUpdate={readOnly ? undefined : update}
-						inlineContent={inline}
-						inlinePrompt={
-							<ConversationActivityLine
-								bots={activity?.bots ?? NO_BOTS}
-								typing={activity?.typing ?? NO_TYPING}
-								drafting={draftSenders}
-								directory={directory}
-							/>
-						}
-						onDraftChange={activity?.notifyTyping}
-						group={group}
-					/>
+					<MessageVoicesProvider
+						pinOf={voicePin}
+						localOnly={thread.conversation.encryption === "e2e"}
+					>
+						<ChatSurface
+							chatRef={chatRef}
+							loading={history.isLoading}
+							runWidgetAction={runWidgetAction}
+							sessionId={conversationId}
+							config={chatConfig}
+							messages={[...shownMessages, ...pendingMessages]}
+							onSendMessage={send}
+							onMessageReaction={readOnly ? undefined : react}
+							onMessageUpdate={readOnly ? undefined : update}
+							inlineContent={inline}
+							inlinePrompt={
+								<ConversationActivityLine
+									bots={activity?.bots ?? NO_BOTS}
+									typing={activity?.typing ?? NO_TYPING}
+									drafting={draftSenders}
+									directory={directory}
+								/>
+							}
+							onDraftChange={activity?.notifyTyping}
+							group={group}
+						/>
+					</MessageVoicesProvider>
 				</ChatFeedbackEnabledContext.Provider>
 			</PlainUnresolvedMentionsContext.Provider>
 		</MentionReaderContext.Provider>

@@ -25,6 +25,13 @@
 				"mimeType": "application/json",
 				"filename": "collection-cases.json",
 				"replace": true
+			},
+			{
+				"name": "DecisionWiring",
+				"file": "assets/decision-wiring.webp",
+				"kind": "IMAGE",
+				"mimeType": "image/webp",
+				"replace": true
 			}
 		],
 		"position": 2,
@@ -133,7 +140,7 @@
 									"options": [
 										{
 											"id": "answer-2",
-											"label": "The name Check label"
+											"label": "Only the final status because Catch can hide the original error"
 										},
 										{
 											"id": "answer-0",
@@ -141,7 +148,7 @@
 										},
 										{
 											"id": "answer-1",
-											"label": "Only a green overall status"
+											"label": "The presence of a Catch wire without running the failing case"
 										}
 									],
 									"correct": [
@@ -204,11 +211,11 @@
 									"options": [
 										{
 											"id": "answer-1",
-											"label": "Branch True execution output"
+											"label": "Branch True, because completing validation means success"
 										},
 										{
 											"id": "answer-2",
-											"label": "Only a data input on the logger"
+											"label": "For Each Done, because iteration always means validation passed"
 										},
 										{
 											"id": "answer-0",
@@ -220,6 +227,38 @@
 									]
 								},
 								"position": 1
+							},
+							{
+								"id": "course-control-flow.check.evidence",
+								"kind": "MULTIPLE_CHOICE",
+								"prompt": "Which two results should the practice Flows produce? Select both.",
+								"explanation": "The empty loop still completes. Try Catch selects Catch for the assertion failure. Done does not prove item success, and Branch selects only the matching path.",
+								"points": 10,
+								"position": 2,
+								"payload": {
+									"options": [
+										{
+											"id": "evidence-0",
+											"label": "An empty Labels array logs DONE with no item messages"
+										},
+										{
+											"id": "evidence-2",
+											"label": "For Each Done proves every item succeeded"
+										},
+										{
+											"id": "evidence-1",
+											"label": "A failing Assert reaches REJECTED without ACCEPTED"
+										},
+										{
+											"id": "evidence-3",
+											"label": "Branch activates both paths so they can decide independently"
+										}
+									],
+									"correct": [
+										"evidence-0",
+										"evidence-1"
+									]
+								}
 							}
 						],
 						"finalAssessment": true

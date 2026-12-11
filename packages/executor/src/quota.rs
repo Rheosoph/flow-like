@@ -17,6 +17,7 @@ pub struct ComputeContext {
     pub started_at: chrono::DateTime<chrono::Utc>,
     started: Instant,
     started_recorded: Arc<AtomicBool>,
+    finished_recorded: Arc<AtomicBool>,
 }
 
 impl ComputeContext {
@@ -34,6 +35,7 @@ impl ComputeContext {
             started_at: chrono::Utc::now(),
             started: Instant::now(),
             started_recorded: Arc::new(AtomicBool::new(false)),
+            finished_recorded: Arc::new(AtomicBool::new(false)),
         }
     }
 }
@@ -126,7 +128,42 @@ pub async fn record_compute(claims: &ExecutorClaims, token: &str, status: &str) 
     if status != "started" && !context.started_recorded.load(Ordering::Acquire) {
         record_compute_status(claims, token, &context, "started").await;
     }
-    record_compute_status(claims, token, &context, status).await;
+    if status == "started" || !context.finished_recorded.load(Ordering::Acquire) {
+        record_compute_status(claims, token, &context, status).await;
+    }
+}
+
+/// Compute evidence carried on a progress callback in place of its own
+/// request. Evidence the API does not confirm goes out on its own later.
+pub(crate) struct BundledCompute {
+    context: ComputeContext,
+    status: &'static str,
+}
+
+impl BundledCompute {
+    /// `None` when the run reports no compute evidence.
+    pub(crate) fn current(claims: &ExecutorClaims, status: &'static str) -> Option<Self> {
+        claims.runtime_limit_ms?;
+        let context = CURRENT_COMPUTE.try_with(Clone::clone).ok()?;
+        Some(Self { context, status })
+    }
+
+    pub(crate) fn report(&self) -> serde_json::Value {
+        compute_report(&self.context, self.status)
+    }
+
+    pub(crate) fn confirm(&self, recorded: Option<bool>) -> bool {
+        let recorded = recorded == Some(true);
+        if recorded {
+            let flag = if self.status == "started" {
+                &self.context.started_recorded
+            } else {
+                &self.context.finished_recorded
+            };
+            flag.store(true, Ordering::Release);
+        }
+        recorded
+    }
 }
 
 fn compute_report(context: &ComputeContext, status: &str) -> serde_json::Value {
@@ -170,10 +207,67 @@ pub struct RuntimeLease {
     attempt_id: String,
     started: Instant,
     cancellation_watch: Option<tokio::task::JoinHandle<()>>,
+    receipt_stored: AtomicBool,
+    finish_budget: Duration,
     pub limit: Duration,
 }
 
+/// Total time terminal settlement may retry. The manager grants a run 60 s of
+/// terminal grace and the terminal progress update has already used some of it.
+const FINISH_BUDGET: Duration = Duration::from_secs(45);
+const FINISH_BACKOFF_START: Duration = Duration::from_millis(250);
+const FINISH_BACKOFF_CAP: Duration = Duration::from_secs(5);
+const ATTEMPT_TIMEOUT: Duration = Duration::from_secs(10);
+
+#[derive(Clone, Copy)]
+enum Retry {
+    Fixed,
+    Budget(Duration),
+}
+
+impl Retry {
+    fn is_final(self, status: reqwest::StatusCode) -> bool {
+        status.is_client_error()
+            && match self {
+                Self::Fixed => true,
+                Self::Budget(_) => {
+                    status != reqwest::StatusCode::REQUEST_TIMEOUT
+                        && status != reqwest::StatusCode::TOO_MANY_REQUESTS
+                }
+            }
+    }
+
+    fn delay(self, attempt: u32, elapsed: Duration) -> Option<Duration> {
+        match self {
+            Self::Fixed => (attempt < 2).then(|| Duration::from_millis(100 << attempt)),
+            Self::Budget(budget) => {
+                let delay = (FINISH_BACKOFF_START * 2_u32.saturating_pow(attempt.min(16)))
+                    .min(FINISH_BACKOFF_CAP);
+                (elapsed + delay < budget).then_some(delay)
+            }
+        }
+    }
+
+    fn attempt_timeout(self, elapsed: Duration) -> Duration {
+        match self {
+            Self::Fixed => ATTEMPT_TIMEOUT,
+            Self::Budget(budget) => budget
+                .saturating_sub(elapsed)
+                .clamp(Duration::from_millis(1), ATTEMPT_TIMEOUT),
+        }
+    }
+}
+
 async fn callback(url: &str, token: &str, body: serde_json::Value) -> Result<bool, ExecutorError> {
+    callback_with(url, token, body, Retry::Fixed).await
+}
+
+async fn callback_with(
+    url: &str,
+    token: &str,
+    body: serde_json::Value,
+    retry: Retry,
+) -> Result<bool, ExecutorError> {
     static CLIENT: tokio::sync::OnceCell<reqwest::Client> = tokio::sync::OnceCell::const_new();
     let client = CLIENT
         .get_or_try_init(|| async {
@@ -185,11 +279,14 @@ async fn callback(url: &str, token: &str, body: serde_json::Value) -> Result<boo
         })
         .await?;
     let url = format!("{}/api/v1/execution/quota", url.trim_end_matches('/'));
-    let mut last = String::new();
-    for attempt in 0..3 {
+    let mut last: String;
+    let started = tokio::time::Instant::now();
+    let mut attempt = 0_u32;
+    loop {
         match client
             .post(&url)
             .bearer_auth(token)
+            .timeout(retry.attempt_timeout(started.elapsed()))
             .json(&body)
             .send()
             .await
@@ -200,7 +297,7 @@ async fn callback(url: &str, token: &str, body: serde_json::Value) -> Result<boo
                     Err(error) => last = error.to_string(),
                 }
             }
-            Ok(response) if response.status().is_client_error() => {
+            Ok(response) if retry.is_final(response.status()) => {
                 return Err(ExecutorError::Callback(format!(
                     "Quota callback rejected: {}",
                     response.status()
@@ -209,11 +306,12 @@ async fn callback(url: &str, token: &str, body: serde_json::Value) -> Result<boo
             Ok(response) => last = format!("Quota callback returned {}", response.status()),
             Err(error) => last = error.to_string(),
         }
-        if attempt < 2 {
-            flow_like_types::tokio::time::sleep(Duration::from_millis(100 << attempt)).await;
-        }
+        let Some(delay) = retry.delay(attempt, started.elapsed()) else {
+            return Err(ExecutorError::Callback(last));
+        };
+        tokio::time::sleep(delay).await;
+        attempt += 1;
     }
-    Err(ExecutorError::Callback(last))
 }
 
 pub async fn begin(
@@ -247,6 +345,8 @@ pub async fn begin(
         attempt_id,
         started: Instant::now(),
         cancellation_watch: None,
+        receipt_stored: AtomicBool::new(false),
+        finish_budget: FINISH_BUDGET,
         limit: Duration::from_millis(limit_ms),
     }))
 }
@@ -281,38 +381,28 @@ impl RuntimeLease {
             .min(u64::MAX as u128) as u64
     }
 
+    fn receipt(&self, duration_ms: u64, status: &str) -> serde_json::Value {
+        json!({"phase":"finish","attempt_id":self.attempt_id,"runtime_ms":duration_ms,"status":status})
+    }
+
+    /// Stores the runtime receipt, then hands back the settlement to carry on
+    /// the terminal update. Should the API not confirm it, [`Self::finish`]
+    /// with the same values posts it on its own.
+    pub async fn bundled_finish(
+        &self,
+        duration_ms: u64,
+        status: &str,
+    ) -> Result<serde_json::Value, ExecutorError> {
+        let receipt = self.receipt(duration_ms, status);
+        self.store_receipt(&receipt).await?;
+        Ok(receipt)
+    }
+
     pub async fn finish(&self, duration_ms: u64, status: &str) -> Result<(), ExecutorError> {
-        let receipt = json!({"phase":"finish","attempt_id":self.attempt_id,"runtime_ms":duration_ms,"status":status});
-        let mut stored = false;
-        if let Some(url) = &self.receipt_url {
-            static CLIENT: tokio::sync::OnceCell<reqwest::Client> =
-                tokio::sync::OnceCell::const_new();
-            let client = CLIENT
-                .get_or_try_init(|| async {
-                    reqwest::Client::builder()
-                        .timeout(Duration::from_secs(5))
-                        .build()
-                        .map_err(|e| ExecutorError::Callback(e.to_string()))
-                })
-                .await?;
-            for _ in 0..3 {
-                if client
-                    .put(url)
-                    .header(reqwest::header::IF_NONE_MATCH, "*")
-                    .json(&receipt)
-                    .send()
-                    .await
-                    .is_ok_and(|r| {
-                        r.status().is_success()
-                            || r.status() == reqwest::StatusCode::PRECONDITION_FAILED
-                    })
-                {
-                    stored = true;
-                    break;
-                }
-            }
-        }
-        match callback(&self.callback_url, &self.token, receipt).await {
+        let receipt = self.receipt(duration_ms, status);
+        let stored = self.store_receipt(&receipt).await?;
+        let retry = Retry::Budget(self.finish_budget);
+        match callback_with(&self.callback_url, &self.token, receipt, retry).await {
             Ok(_) => Ok(()),
             Err(error) if stored => {
                 tracing::warn!(%error,"Runtime receipt saved; scheduled reconciliation will finish accounting");
@@ -320,6 +410,42 @@ impl RuntimeLease {
             }
             Err(error) => Err(error),
         }
+    }
+
+    /// The receipt is written once; a second write of it is a cheap no-op.
+    async fn store_receipt(&self, receipt: &serde_json::Value) -> Result<bool, ExecutorError> {
+        if self.receipt_stored.load(Ordering::Acquire) {
+            return Ok(true);
+        }
+        let Some(url) = &self.receipt_url else {
+            return Ok(false);
+        };
+        static CLIENT: tokio::sync::OnceCell<reqwest::Client> = tokio::sync::OnceCell::const_new();
+        let client = CLIENT
+            .get_or_try_init(|| async {
+                reqwest::Client::builder()
+                    .timeout(Duration::from_secs(5))
+                    .build()
+                    .map_err(|e| ExecutorError::Callback(e.to_string()))
+            })
+            .await?;
+        for _ in 0..3 {
+            if client
+                .put(url)
+                .header(reqwest::header::IF_NONE_MATCH, "*")
+                .json(receipt)
+                .send()
+                .await
+                .is_ok_and(|r| {
+                    r.status().is_success()
+                        || r.status() == reqwest::StatusCode::PRECONDITION_FAILED
+                })
+            {
+                self.receipt_stored.store(true, Ordering::Release);
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 }
 
@@ -738,6 +864,8 @@ mod tests {
                 attempt_id: token.to_string(),
                 started: Instant::now(),
                 cancellation_watch: None,
+                receipt_stored: AtomicBool::new(false),
+                finish_budget: FINISH_BUDGET,
                 limit: Duration::from_secs(30),
             };
             lease.finish(10, "completed").await.unwrap();
@@ -757,6 +885,96 @@ mod tests {
             ["Bearer first-run", "Bearer second-run", "Bearer third-run"]
         );
         server.abort();
+    }
+
+    async fn lease_for(base: &str, budget: Duration) -> RuntimeLease {
+        RuntimeLease {
+            token: "test-token".into(),
+            callback_url: base.into(),
+            receipt_url: None,
+            attempt_id: "attempt".into(),
+            started: Instant::now(),
+            cancellation_watch: None,
+            receipt_stored: AtomicBool::new(false),
+            finish_budget: budget,
+            limit: Duration::from_secs(30),
+        }
+    }
+
+    #[tokio::test]
+    async fn finish_retries_transient_failures_until_settled() {
+        use axum::response::IntoResponse;
+        let (base, bodies, server) = callback_server(|_, attempt| {
+            if attempt <= 2 {
+                StatusCode::SERVICE_UNAVAILABLE.into_response()
+            } else {
+                Json(json!({"accepted":true})).into_response()
+            }
+        })
+        .await;
+        let lease = lease_for(&base, FINISH_BUDGET).await;
+        bounded(lease.finish(5, "completed")).await.unwrap();
+        assert_eq!(bodies.lock().await.len(), 3);
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn finish_retries_request_timeout_and_rate_limit() {
+        use axum::response::IntoResponse;
+        let (base, bodies, server) = callback_server(|_, attempt| match attempt {
+            1 => StatusCode::REQUEST_TIMEOUT.into_response(),
+            2 => StatusCode::TOO_MANY_REQUESTS.into_response(),
+            _ => Json(json!({"accepted":true})).into_response(),
+        })
+        .await;
+        let lease = lease_for(&base, FINISH_BUDGET).await;
+        bounded(lease.finish(5, "completed")).await.unwrap();
+        assert_eq!(bodies.lock().await.len(), 3);
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn finish_fails_at_once_on_a_permanent_rejection() {
+        use axum::response::IntoResponse;
+        let (base, bodies, server) =
+            callback_server(|_, _| StatusCode::FORBIDDEN.into_response()).await;
+        let lease = lease_for(&base, FINISH_BUDGET).await;
+        assert!(bounded(lease.finish(5, "completed")).await.is_err());
+        assert_eq!(bodies.lock().await.len(), 1);
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn finish_retry_budget_is_bounded() {
+        use axum::response::IntoResponse;
+        let (base, bodies, server) =
+            callback_server(|_, _| StatusCode::SERVICE_UNAVAILABLE.into_response()).await;
+        let lease = lease_for(&base, Duration::from_millis(900)).await;
+        let started = Instant::now();
+        assert!(bounded(lease.finish(5, "completed")).await.is_err());
+        assert!(started.elapsed() < Duration::from_secs(3));
+        let sent = bodies.lock().await.len();
+        assert!((2..=4).contains(&sent), "{sent} attempts");
+        server.abort();
+    }
+
+    #[test]
+    fn finish_backoff_grows_to_its_cap_and_stops_at_the_budget() {
+        let retry = Retry::Budget(FINISH_BUDGET);
+        let delays: Vec<_> = (0..8)
+            .map(|attempt| retry.delay(attempt, Duration::ZERO).unwrap())
+            .collect();
+        assert_eq!(delays[0], Duration::from_millis(250));
+        assert_eq!(delays[1], Duration::from_millis(500));
+        assert_eq!(delays[7], FINISH_BACKOFF_CAP);
+        assert!(retry.delay(7, FINISH_BUDGET).is_none());
+        assert!(retry
+            .delay(
+                7,
+                FINISH_BUDGET - FINISH_BACKOFF_CAP + Duration::from_millis(1)
+            )
+            .is_none());
+        assert!(Retry::Fixed.delay(2, Duration::ZERO).is_none());
     }
 
     #[tokio::test]
@@ -806,15 +1024,132 @@ mod tests {
             axum::serve(listener, router).await.unwrap();
         });
         let claims:ExecutorClaims=serde_json::from_value(json!({"sub":"payer","run_id":"run","app_id":"app","board_id":"board","callback_url":base,"runtime_limit_ms":30000,"quota_receipt_url":format!("{base}/receipt"),"typ":"executor","iss":"test","aud":"test","iat":0,"nbf":0,"exp":9999999999_i64,"jti":"id"})).unwrap();
-        let lease = begin(&claims, "test-token").await.unwrap().unwrap();
+        let mut lease = begin(&claims, "test-token").await.unwrap().unwrap();
+        lease.finish_budget = Duration::from_millis(600);
         lease
             .finish(37, "completed")
             .await
             .expect("durable receipt permits later reconciliation");
-        assert_eq!(failures.load(Ordering::SeqCst), 3);
+        assert!(failures.load(Ordering::SeqCst) >= 2);
         let stored = receipts.lock().await;
         assert_eq!(stored[0]["runtime_ms"], 37);
         assert_eq!(stored[0]["attempt_id"], lease.attempt_id);
         server.abort();
+    }
+
+    /// The terminal update carries the settlement once the receipt is stored;
+    /// should the API not confirm it, the fallback posts it without a second receipt.
+    #[tokio::test]
+    async fn a_bundled_settlement_stores_its_receipt_once() {
+        let receipts = Arc::new(tokio::sync::Mutex::new(Vec::<serde_json::Value>::new()));
+        let callbacks = Arc::new(tokio::sync::Mutex::new(Vec::<serde_json::Value>::new()));
+        let received = receipts.clone();
+        let posted = callbacks.clone();
+        let router = Router::new()
+            .route(
+                "/receipt",
+                put(move |Json(body): Json<serde_json::Value>| {
+                    let received = received.clone();
+                    async move {
+                        received.lock().await.push(body);
+                        StatusCode::OK
+                    }
+                }),
+            )
+            .route(
+                "/api/v1/execution/quota",
+                post(move |Json(body): Json<serde_json::Value>| {
+                    let posted = posted.clone();
+                    async move {
+                        posted.lock().await.push(body);
+                        Json(json!({"accepted":true}))
+                    }
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            axum::serve(listener, router).await.unwrap();
+        });
+        let lease = RuntimeLease {
+            token: "token".into(),
+            callback_url: base.clone(),
+            receipt_url: Some(format!("{base}/receipt")),
+            attempt_id: "attempt".into(),
+            started: Instant::now(),
+            cancellation_watch: None,
+            receipt_stored: AtomicBool::new(false),
+            finish_budget: FINISH_BUDGET,
+            limit: Duration::from_secs(30),
+        };
+        let bundled = bounded(lease.bundled_finish(12, "completed"))
+            .await
+            .unwrap();
+        assert_eq!(bundled["attempt_id"], "attempt");
+        assert_eq!(bundled["runtime_ms"], 12);
+        assert_eq!(bundled["status"], "completed");
+        assert!(
+            callbacks.lock().await.is_empty(),
+            "the bundle posts nothing itself"
+        );
+
+        bounded(lease.finish(12, "completed")).await.unwrap();
+        assert_eq!(
+            receipts.lock().await.as_slice(),
+            std::slice::from_ref(&bundled)
+        );
+        assert_eq!(callbacks.lock().await.as_slice(), [bundled]);
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn evidence_the_api_confirmed_on_a_progress_update_is_not_sent_again() {
+        use axum::response::IntoResponse;
+        let (base, bodies, server) =
+            callback_server(|_, _| Json(json!({"accepted":true})).into_response()).await;
+        bounded(CURRENT_COMPUTE.scope(compute_context(), async {
+            let claims = claims_for(&base);
+            let started = BundledCompute::current(&claims, "started").unwrap();
+            assert_eq!(started.report()["revision"], "started");
+            assert!(started.confirm(Some(true)));
+            let finished = BundledCompute::current(&claims, "completed").unwrap();
+            assert!(finished.report()["measuredDurationMs"].is_number());
+            assert!(finished.confirm(Some(true)));
+            record_compute(&claims, "token", "completed").await;
+        }))
+        .await;
+        assert!(bodies.lock().await.is_empty());
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn evidence_an_older_api_ignored_is_sent_on_its_own() {
+        use axum::response::IntoResponse;
+        let (base, bodies, server) =
+            callback_server(|_, _| Json(json!({"accepted":true})).into_response()).await;
+        bounded(CURRENT_COMPUTE.scope(compute_context(), async {
+            let claims = claims_for(&base);
+            let started = BundledCompute::current(&claims, "started").unwrap();
+            assert!(!started.confirm(None));
+            let finished = BundledCompute::current(&claims, "completed").unwrap();
+            assert!(!finished.confirm(Some(false)));
+            record_compute(&claims, "token", "completed").await;
+        }))
+        .await;
+        let bodies = bodies.lock().await;
+        assert_eq!(bodies.len(), 2);
+        assert_eq!(bodies[0]["compute"]["status"], "started");
+        assert_eq!(bodies[1]["compute"]["status"], "completed");
+        server.abort();
+    }
+
+    #[test]
+    fn a_run_without_a_runtime_allowance_bundles_no_evidence() {
+        let mut claims = claims_for("http://127.0.0.1:9");
+        claims.runtime_limit_ms = None;
+        let bundled = CURRENT_COMPUTE.sync_scope(compute_context(), || {
+            BundledCompute::current(&claims, "started")
+        });
+        assert!(bundled.is_none());
     }
 }

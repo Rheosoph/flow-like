@@ -12,6 +12,7 @@ fn mapping() -> ForecastTableMapping {
         past_covariates: vec![],
         known_covariates: vec![],
         frequency_ms: None,
+        resample: None,
     }
 }
 
@@ -54,7 +55,10 @@ fn groups_sort_chronologically_and_keep_null_target_masks() {
         Some(vec![vec![true, false]])
     );
     assert_eq!(prepared.request.series[1].targets, [vec![7.0, 9.0]]);
-    assert_eq!(prepared.clocks, [(20, 10), (20, 10)]);
+    assert_eq!(
+        prepared.clocks,
+        [(20, SeriesStep::Fixed(10)), (20, SeriesStep::Fixed(10))]
+    );
 }
 
 #[test]
@@ -190,7 +194,10 @@ fn rejects_duplicates_irregular_spacing_and_unobserved_targets() {
     );
     let single = vec![json!({"id":"a","time":10,"sales":1})];
     assert!(prepare_rows(single.clone(), &mapping()).is_err());
-    assert_eq!(prepare_rows(single, &strict).unwrap().clocks, [(10, 5)]);
+    assert_eq!(
+        prepare_rows(single, &strict).unwrap().clocks,
+        [(10, SeriesStep::Fixed(5))]
+    );
 }
 
 #[test]
@@ -206,7 +213,13 @@ fn arrow_timestamps_convert_without_silently_truncating_precision() {
         &TableBudget::default(),
     )
     .unwrap();
-    assert_eq!(prepared.clocks, [(20_000, 10_000), (20_000, 10_000)]);
+    assert_eq!(
+        prepared.clocks,
+        [
+            (20_000, SeriesStep::Fixed(10_000)),
+            (20_000, SeriesStep::Fixed(10_000))
+        ]
+    );
     let units = BTreeMap::from([("time".into(), TemporalUnit::Microseconds)]);
     assert!(
         prepare(
@@ -238,7 +251,7 @@ fn arrow_timestamps_convert_without_silently_truncating_precision() {
         )
         .unwrap()
         .clocks,
-        [(20, 10), (20, 10)]
+        [(20, SeriesStep::Fixed(10)), (20, SeriesStep::Fixed(10))]
     );
 }
 
@@ -813,7 +826,10 @@ fn forecast_timestamp_formats_normalize_before_grouping() {
             json!({"id":"a","time":values[0],"sales":"1"}),
         ];
         let prepared = prepare_rows(rows, &mapping).unwrap();
-        assert_eq!(prepared.clocks, [(expected + 1000, 1000)]);
+        assert_eq!(
+            prepared.clocks,
+            [(expected + 1000, SeriesStep::Fixed(1000))]
+        );
         assert_eq!(prepared.request.series[0].targets, [vec![1.0, 2.0]]);
     }
 }
@@ -844,20 +860,20 @@ fn timestamp_order_units_and_precision_are_explicit_when_ambiguous() {
     }
     mapping.timestamp_format = Some(ForecastTimestampFormat::DayFirst);
     let prepared = prepare_rows(input(json!("04/05/2026"), json!("05/05/2026")), &mapping).unwrap();
-    assert_eq!(prepared.clocks[0].1, 86_400_000);
+    assert_eq!(prepared.clocks[0].1, SeriesStep::Fixed(86_400_000));
     mapping.timestamp_format = Some(ForecastTimestampFormat::UnixSeconds);
     assert_eq!(
         prepare_rows(input(json!("10.125"), json!("11.125")), &mapping)
             .unwrap()
             .clocks,
-        [(11125, 1000)]
+        [(11125, SeriesStep::Fixed(1000))]
     );
     mapping.timestamp_format = None;
     assert_eq!(
         prepare_rows(input(json!(10), json!(20)), &mapping)
             .unwrap()
             .clocks,
-        [(20, 10)]
+        [(20, SeriesStep::Fixed(10))]
     );
     mapping.timestamp_format = Some(ForecastTimestampFormat::Auto);
     let units = BTreeMap::from([("time".into(), TemporalUnit::Milliseconds)]);
@@ -873,6 +889,439 @@ fn timestamp_order_units_and_precision_are_explicit_when_ambiguous() {
         )
         .unwrap()
         .clocks,
-        [(20, 10)]
+        [(20, SeriesStep::Fixed(10))]
     );
+}
+
+mod resample {
+    use super::*;
+    use chrono::{NaiveDate, TimeZone, Utc};
+
+    const DAY: i64 = 86_400_000;
+    const HOUR: i64 = 3_600_000;
+
+    fn at(year: i32, month: u32, day: u32) -> i64 {
+        at_time(year, month, day, 0)
+    }
+
+    fn at_time(year: i32, month: u32, day: u32, hour: u32) -> i64 {
+        Utc.from_utc_datetime(
+            &NaiveDate::from_ymd_opt(year, month, day)
+                .unwrap()
+                .and_hms_opt(hour, 0, 0)
+                .unwrap(),
+        )
+        .timestamp_millis()
+    }
+
+    fn combine(
+        every: u32,
+        unit: ForecastIntervalUnit,
+        aggregation: ForecastAggregation,
+    ) -> ForecastTableMapping {
+        ForecastTableMapping {
+            series_id: None,
+            resample: Some(ForecastResample {
+                every,
+                unit,
+                aggregation,
+                empty_intervals: ForecastEmptyIntervals::Missing,
+                origin_ms: None,
+            }),
+            ..mapping()
+        }
+    }
+
+    fn sales(points: &[(i64, Value)]) -> Vec<Value> {
+        points
+            .iter()
+            .map(|(time, sales)| json!({"time": time, "sales": sales}))
+            .collect()
+    }
+
+    fn targets(prepared: &PreparedForecast) -> Vec<f32> {
+        prepared.request.series[0].targets[0].clone()
+    }
+
+    fn mask(prepared: &PreparedForecast) -> Vec<bool> {
+        prepared.request.series[0].observed_mask.as_ref().unwrap()[0].clone()
+    }
+
+    fn seconds() -> Vec<Value> {
+        sales(&[
+            (100, json!(1)),
+            (200, Value::Null),
+            (300, json!(4)),
+            (1100, json!(10)),
+            (2500, json!(2)),
+        ])
+    }
+
+    #[test]
+    fn every_aggregation_combines_the_rows_of_an_interval() {
+        for (aggregation, expected) in [
+            (ForecastAggregation::Sum, [5.0, 10.0, 2.0]),
+            (ForecastAggregation::Mean, [2.5, 10.0, 2.0]),
+            (ForecastAggregation::Min, [1.0, 10.0, 2.0]),
+            (ForecastAggregation::Max, [4.0, 10.0, 2.0]),
+            (ForecastAggregation::First, [1.0, 10.0, 2.0]),
+            (ForecastAggregation::Last, [4.0, 10.0, 2.0]),
+            (ForecastAggregation::Count, [3.0, 1.0, 1.0]),
+        ] {
+            let mapping = combine(1, ForecastIntervalUnit::Second, aggregation);
+            let prepared = prepare_rows(seconds(), &mapping).unwrap();
+            assert_eq!(targets(&prepared), expected, "{aggregation:?}");
+            assert_eq!(
+                prepared.clocks,
+                [(2000, SeriesStep::Fixed(1000))],
+                "{aggregation:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn rows_may_share_timestamps_only_when_resampling() {
+        let rows = sales(&[(5, json!(1)), (5, json!(2)), (1005, json!(3))]);
+        let plain = ForecastTableMapping {
+            series_id: None,
+            ..mapping()
+        };
+        assert!(
+            prepare_rows(rows.clone(), &plain)
+                .unwrap_err()
+                .to_string()
+                .contains("duplicate timestamps")
+        );
+        let mapping = combine(1, ForecastIntervalUnit::Second, ForecastAggregation::Sum);
+        assert_eq!(targets(&prepare_rows(rows, &mapping).unwrap()), [3.0, 3.0]);
+    }
+
+    #[test]
+    fn empty_intervals_are_missing_zero_or_counted() {
+        let rows = sales(&[(0, json!(5)), (1500, Value::Null), (3000, json!(7))]);
+        let mut mapping = combine(1, ForecastIntervalUnit::Second, ForecastAggregation::Sum);
+        let missing = prepare_rows(rows.clone(), &mapping).unwrap();
+        assert_eq!(targets(&missing), [5.0, 0.0, 0.0, 7.0]);
+        assert_eq!(mask(&missing), [true, false, false, true]);
+
+        mapping.resample.as_mut().unwrap().empty_intervals = ForecastEmptyIntervals::Zero;
+        let zero = prepare_rows(rows.clone(), &mapping).unwrap();
+        assert_eq!(targets(&zero), [5.0, 0.0, 0.0, 7.0]);
+        assert_eq!(
+            mask(&zero),
+            [true, false, true, true],
+            "an interval whose rows are all null stays masked"
+        );
+
+        mapping.resample.as_mut().unwrap().aggregation = ForecastAggregation::Count;
+        mapping.resample.as_mut().unwrap().empty_intervals = ForecastEmptyIntervals::Missing;
+        let counted = prepare_rows(rows, &mapping).unwrap();
+        assert_eq!(targets(&counted), [1.0, 1.0, 0.0, 1.0]);
+        assert_eq!(mask(&counted), [true; 4]);
+    }
+
+    #[test]
+    fn past_covariates_average_and_carry_forward() {
+        let mut mapping = combine(1, ForecastIntervalUnit::Second, ForecastAggregation::Sum);
+        mapping.past_covariates = vec!["temp".into()];
+        let rows = vec![
+            json!({"time": 0, "sales": 1, "temp": 10}),
+            json!({"time": 500, "sales": 1, "temp": 20}),
+            json!({"time": 3000, "sales": 1, "temp": 40}),
+        ];
+        let prepared = prepare_rows(rows, &mapping).unwrap();
+        assert_eq!(
+            prepared.request.series[0].past_covariates,
+            [vec![15.0, 15.0, 15.0, 40.0]]
+        );
+    }
+
+    #[test]
+    fn weeks_start_on_monday_utc() {
+        let mapping = combine(1, ForecastIntervalUnit::Week, ForecastAggregation::Sum);
+        let wednesday = 6 * DAY;
+        let monday = 11 * DAY;
+        let sunday = 18 * DAY - 1;
+        let rows = sales(&[
+            (wednesday, json!(1)),
+            (monday, json!(2)),
+            (sunday, json!(3)),
+        ]);
+        let prepared = prepare_rows(rows, &mapping).unwrap();
+        assert_eq!(targets(&prepared), [1.0, 5.0]);
+        assert_eq!(prepared.clocks, [(monday, SeriesStep::Fixed(7 * DAY))]);
+    }
+
+    #[test]
+    fn origin_moves_the_interval_boundaries() {
+        let mut mapping = combine(1, ForecastIntervalUnit::Hour, ForecastAggregation::Sum);
+        mapping.resample.as_mut().unwrap().origin_ms = Some(HOUR / 2);
+        let rows = sales(&[
+            (2_000_000, json!(1)),
+            (5_000_000, json!(2)),
+            (5_500_000, json!(4)),
+        ]);
+        let prepared = prepare_rows(rows, &mapping).unwrap();
+        assert_eq!(targets(&prepared), [3.0, 4.0]);
+        assert_eq!(
+            prepared.clocks,
+            [(HOUR / 2 + HOUR, SeriesStep::Fixed(HOUR))]
+        );
+    }
+
+    #[test]
+    fn months_quarters_and_years_bucket_on_calendar_boundaries() {
+        let months = combine(1, ForecastIntervalUnit::Month, ForecastAggregation::Sum);
+        let rows = sales(&[
+            (at(2026, 1, 15), json!(1)),
+            (at(2026, 1, 20), json!(2)),
+            (at(2026, 3, 2), json!(4)),
+        ]);
+        let prepared = prepare_rows(rows, &months).unwrap();
+        assert_eq!(targets(&prepared), [3.0, 0.0, 4.0]);
+        assert_eq!(mask(&prepared), [true, false, true]);
+        assert_eq!(
+            prepared.clocks,
+            [(
+                at(2026, 3, 1),
+                SeriesStep::Months {
+                    every: 1,
+                    end_of_month: false
+                }
+            )]
+        );
+
+        let quarters = combine(1, ForecastIntervalUnit::Quarter, ForecastAggregation::Sum);
+        let rows = sales(&[
+            (at(2026, 2, 10), json!(1)),
+            (at(2026, 3, 31), json!(2)),
+            (at(2026, 5, 1), json!(3)),
+        ]);
+        let prepared = prepare_rows(rows, &quarters).unwrap();
+        assert_eq!(targets(&prepared), [3.0, 3.0]);
+        assert_eq!(prepared.clocks[0].0, at(2026, 4, 1));
+        assert_eq!(
+            prepared.clocks[0].1,
+            SeriesStep::Months {
+                every: 3,
+                end_of_month: false
+            }
+        );
+
+        let years = combine(1, ForecastIntervalUnit::Year, ForecastAggregation::Sum);
+        let rows = sales(&[(at(2024, 6, 1), json!(1)), (at(2025, 12, 31), json!(2))]);
+        let prepared = prepare_rows(rows, &years).unwrap();
+        assert_eq!(targets(&prepared), [1.0, 2.0]);
+        assert_eq!(prepared.clocks[0].0, at(2025, 1, 1));
+
+        let half_years = combine(2, ForecastIntervalUnit::Quarter, ForecastAggregation::Sum);
+        let rows = sales(&[(at(2026, 5, 1), json!(1)), (at(2026, 8, 1), json!(2))]);
+        let prepared = prepare_rows(rows, &half_years).unwrap();
+        assert_eq!(prepared.clocks[0].0, at(2026, 7, 1));
+        assert_eq!(targets(&prepared), [1.0, 2.0]);
+    }
+
+    #[test]
+    fn resample_conflicts_and_bad_values_are_rejected() {
+        let rows = || sales(&[(0, json!(1)), (1000, json!(2))]);
+        let mut mapping = combine(1, ForecastIntervalUnit::Second, ForecastAggregation::Sum);
+        mapping.frequency_ms = Some(1000);
+        assert_eq!(
+            prepare_rows(rows(), &mapping).unwrap_err().to_string(),
+            "Set either a resample interval or a fixed frequency, not both"
+        );
+
+        let mut mapping = combine(1, ForecastIntervalUnit::Second, ForecastAggregation::Sum);
+        mapping.known_covariates = vec!["price".into()];
+        assert!(
+            mapping.validate().unwrap_err().to_string().starts_with(
+                "Combining rows per interval does not support known future covariates"
+            )
+        );
+
+        let mapping = combine(0, ForecastIntervalUnit::Second, ForecastAggregation::Sum);
+        assert!(mapping.validate().is_err());
+
+        let mut mapping = combine(1, ForecastIntervalUnit::Month, ForecastAggregation::Sum);
+        mapping.resample.as_mut().unwrap().origin_ms = Some(1);
+        assert!(
+            mapping
+                .validate()
+                .unwrap_err()
+                .to_string()
+                .contains("origin_ms only applies to fixed")
+        );
+    }
+
+    #[test]
+    fn interval_explosion_fails_on_the_budget_before_allocating() {
+        let mapping = combine(
+            1,
+            ForecastIntervalUnit::Millisecond,
+            ForecastAggregation::Sum,
+        );
+        let rows = sales(&[(0, json!(1)), (365 * DAY, json!(2))]);
+        let error = prepare_rows(rows, &mapping).unwrap_err().to_string();
+        assert!(
+            error.contains("would span more than 100000 intervals"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn existing_mappings_without_resample_round_trip_unchanged() {
+        let json = json!({"timestamp": "time", "targets": ["sales"]});
+        let mapping: ForecastTableMapping =
+            flow_like_types::json::from_value(json.clone()).unwrap();
+        assert!(mapping.resample.is_none());
+        let value = flow_like_types::json::to_value(&mapping).unwrap();
+        assert!(value.get("resample").is_none());
+    }
+
+    fn monthly(points: &[(i32, u32, u32)]) -> Vec<Value> {
+        points
+            .iter()
+            .enumerate()
+            .map(|(index, (y, m, d))| json!({"time": at(*y, *m, *d), "sales": index}))
+            .collect()
+    }
+
+    fn no_series() -> ForecastTableMapping {
+        ForecastTableMapping {
+            series_id: None,
+            ..mapping()
+        }
+    }
+
+    #[test]
+    fn monthly_series_on_a_fixed_day_step_by_calendar_months() {
+        let rows = monthly(&[
+            (2025, 10, 15),
+            (2025, 11, 15),
+            (2025, 12, 15),
+            (2026, 1, 15),
+        ]);
+        let prepared = prepare_rows(rows, &no_series()).unwrap();
+        let (last, step) = prepared.clocks[0];
+        let months = SeriesStep::Months {
+            every: 1,
+            end_of_month: false,
+        };
+        assert_eq!((last, step), (at(2026, 1, 15), months));
+        assert_eq!(future_timestamp(last, step, 1).unwrap(), at(2026, 2, 15));
+        assert_eq!(future_timestamp(last, step, 2).unwrap(), at(2026, 3, 15));
+        assert_eq!(future_timestamp(last, step, 12).unwrap(), at(2027, 1, 15));
+    }
+
+    #[test]
+    fn month_end_series_keep_the_last_day_across_february_and_leap_years() {
+        let rows = monthly(&[(2026, 1, 31), (2026, 2, 28), (2026, 3, 31), (2026, 4, 30)]);
+        let prepared = prepare_rows(rows, &no_series()).unwrap();
+        let (last, step) = prepared.clocks[0];
+        assert_eq!(
+            step,
+            SeriesStep::Months {
+                every: 1,
+                end_of_month: true
+            }
+        );
+        assert_eq!(future_timestamp(last, step, 1).unwrap(), at(2026, 5, 31));
+        assert_eq!(future_timestamp(last, step, 2).unwrap(), at(2026, 6, 30));
+        assert_eq!(future_timestamp(last, step, 10).unwrap(), at(2027, 2, 28));
+
+        let rows = monthly(&[
+            (2023, 10, 31),
+            (2023, 11, 30),
+            (2023, 12, 31),
+            (2024, 1, 31),
+        ]);
+        let prepared = prepare_rows(rows, &no_series()).unwrap();
+        let (last, step) = prepared.clocks[0];
+        assert_eq!(future_timestamp(last, step, 1).unwrap(), at(2024, 2, 29));
+        assert_eq!(future_timestamp(last, step, 2).unwrap(), at(2024, 3, 31));
+    }
+
+    #[test]
+    fn quarterly_series_step_three_months_and_clamp_short_months() {
+        let rows = monthly(&[(2025, 3, 28), (2025, 6, 28), (2025, 9, 28), (2025, 12, 28)]);
+        let prepared = prepare_rows(rows, &no_series()).unwrap();
+        let (last, step) = prepared.clocks[0];
+        assert_eq!(future_timestamp(last, step, 1).unwrap(), at(2026, 3, 28));
+        assert_eq!(future_timestamp(last, step, 4).unwrap(), at(2026, 12, 28));
+        let clamped = SeriesStep::Months {
+            every: 1,
+            end_of_month: false,
+        };
+        assert_eq!(clamped.shift(at(2026, 1, 30), 1).unwrap(), at(2026, 2, 28));
+    }
+
+    #[test]
+    fn calendar_inference_rejects_mixed_days_times_and_month_gaps() {
+        for rows in [
+            monthly(&[(2026, 1, 1), (2026, 1, 3), (2026, 1, 10)]),
+            monthly(&[(2026, 1, 15), (2026, 2, 16), (2026, 3, 15)]),
+            monthly(&[(2026, 1, 15), (2026, 2, 15), (2026, 4, 15)]),
+            monthly(&[(2026, 1, 30), (2026, 2, 28), (2026, 3, 30)]),
+            vec![
+                json!({"time": at_time(2026, 1, 15, 10), "sales": 1}),
+                json!({"time": at_time(2026, 2, 15, 11), "sales": 1}),
+                json!({"time": at_time(2026, 3, 15, 10), "sales": 1}),
+            ],
+        ] {
+            assert!(
+                prepare_rows(rows, &no_series())
+                    .unwrap_err()
+                    .to_string()
+                    .contains("regular timestamp spacing")
+            );
+        }
+    }
+
+    #[test]
+    fn calendar_steps_keep_the_time_of_day() {
+        let step = SeriesStep::Months {
+            every: 1,
+            end_of_month: false,
+        };
+        assert_eq!(
+            step.shift(at_time(2026, 1, 15, 9), 1).unwrap(),
+            at_time(2026, 2, 15, 9)
+        );
+        assert_eq!(
+            step.shift(at_time(2026, 3, 15, 9), -2).unwrap(),
+            at_time(2026, 1, 15, 9)
+        );
+    }
+
+    #[test]
+    fn known_covariate_future_rows_must_follow_the_calendar() {
+        let mapping = ForecastTableMapping {
+            known_covariates: vec!["price".into()],
+            ..no_series()
+        };
+        let history = [(2026, 1, 15), (2026, 2, 15), (2026, 3, 15), (2026, 4, 15)]
+            .map(|(y, m, d)| json!({"time": at(y, m, d), "sales": 1, "price": 2}))
+            .to_vec();
+        let run = |future: [(i32, u32, u32); 2]| {
+            let future = future
+                .map(|(y, m, d)| json!({"time": at(y, m, d), "price": 3}))
+                .to_vec();
+            prepare(
+                history.clone(),
+                &BTreeMap::new(),
+                Some((future, &BTreeMap::new())),
+                &mapping,
+                2,
+                vec![],
+                &TableBudget::default(),
+            )
+        };
+        assert!(run([(2026, 5, 15), (2026, 6, 15)]).is_ok());
+        assert!(
+            run([(2026, 5, 16), (2026, 6, 16)])
+                .unwrap_err()
+                .to_string()
+                .contains("do not continue series")
+        );
+    }
 }

@@ -6,6 +6,7 @@ ai_act_assessment	risk_category	crate::sea_orm_active_enums::AiRiskCategory
 ai_act_assessment	status	crate::sea_orm_active_enums::AiActAssessmentStatus
 ai_act_model_observation	posture	crate::sea_orm_active_enums::AiGpaiPosture
 ai_act_model_observation	source	crate::sea_orm_active_enums::AiModelSource
+ai_act_model_registry	allowed_data	crate::json_types::StringList
 ai_act_model_registry	posture	crate::sea_orm_active_enums::AiGpaiPosture
 app	app_type	crate::sea_orm_active_enums::AppType
 app	bits	crate::json_types::StringList

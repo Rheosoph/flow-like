@@ -20,6 +20,7 @@
 pub mod compile;
 pub mod config;
 pub mod error;
+mod http;
 pub mod jwt;
 mod metadata;
 pub mod resolve;

@@ -28,7 +28,9 @@ export * from "./animated-icons/index";
 export * from "./bots";
 export * from "./chat-history/index";
 export * from "./guide/index";
+export * from "./profile-templates/index";
 export {
 	FlowPilotBubbleOrb,
 	type FlowPilotBubbleOrbProps,
 } from "./global-chat/flowpilot-bubble-orb";
+export { AccountDeletionBanner } from "./account/account-deletion-banner";

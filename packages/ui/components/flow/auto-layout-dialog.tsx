@@ -1,7 +1,7 @@
 "use client";
 
 import { useTranslation } from "@flow-like/locales";
-import { memo, useMemo } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import type React from "react";
 import type { LayoutStyle } from "../../lib/flow-auto-layout";
 import { cn } from "../../lib/utils";
@@ -12,8 +12,12 @@ import {
 	DialogHeader,
 	DialogTitle,
 } from "../ui/dialog";
+import { Tabs, TabsList, TabsTrigger } from "../ui/tabs";
 
 export type { LayoutStyle };
+
+/** `layer` lays out the open canvas, `board` the root and every layer and function in one step. */
+export type LayoutScope = "layer" | "board";
 
 interface LayoutOption {
 	id: Extract<LayoutStyle, "compact" | "routed">;
@@ -344,9 +348,11 @@ const PREVIEW_MAP: Record<LayoutOption["id"], () => React.JSX.Element> = {
 export interface AutoLayoutDialogProps {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
-	onSelect: (style: LayoutStyle) => void;
-	/** Number of currently selected nodes; >1 scopes the layout to them. */
+	onSelect: (style: LayoutStyle, scope: LayoutScope) => void;
+	/** Number of currently selected nodes; >1 scopes a layer layout to them. */
 	selectionCount?: number;
+	/** Offers the whole-board scope; without layers it is the same as this layer. */
+	hasLayers?: boolean;
 }
 
 export const AutoLayoutDialog = memo(function AutoLayoutDialog({
@@ -354,9 +360,15 @@ export const AutoLayoutDialog = memo(function AutoLayoutDialog({
 	onOpenChange,
 	onSelect,
 	selectionCount = 0,
+	hasLayers = false,
 }: AutoLayoutDialogProps) {
 	const { t } = useTranslation("flow");
-	const scoped = selectionCount > 1;
+	const [scope, setScope] = useState<LayoutScope>("layer");
+	useEffect(() => {
+		if (open) setScope("layer");
+	}, [open]);
+	const wholeBoard = hasLayers && scope === "board";
+	const scoped = !wholeBoard && selectionCount > 1;
 	const cards = useMemo(
 		() =>
 			LAYOUT_OPTIONS.map((opt) => {
@@ -372,7 +384,7 @@ export const AutoLayoutDialog = memo(function AutoLayoutDialog({
 							"cursor-pointer",
 						)}
 						onClick={() => {
-							onSelect(opt.id);
+							onSelect(opt.id, wholeBoard ? "board" : "layer");
 							onOpenChange(false);
 						}}
 					>
@@ -388,7 +400,7 @@ export const AutoLayoutDialog = memo(function AutoLayoutDialog({
 					</button>
 				);
 			}),
-		[onSelect, onOpenChange, t],
+		[onSelect, onOpenChange, t, wholeBoard],
 	);
 
 	return (
@@ -400,29 +412,57 @@ export const AutoLayoutDialog = memo(function AutoLayoutDialog({
 				<DialogHeader>
 					<DialogTitle>{t("autoLayout", "Auto Layout")}</DialogTitle>
 					<DialogDescription>
-						{scoped
+						{wholeBoard
 							? t(
-									"arrangesTheSelectioncountSelectedNodesLefttorightAlongTheirExecutionFlowTheRestOfTheBoardStaysWhereItIs",
-									"Arranges the {{selectionCount}} selected nodes left-to-right along their execution flow. The rest of the board stays where it is.",
-									{ selectionCount },
+									"arrangesTheMainCanvasAndEveryLayerAndFunctionOnThisBoardEachAlongItsOwnExecutionFlow",
+									"Arranges the main canvas and every layer and function on this board, each along its own execution flow. The selection is ignored.",
 								)
-							: t(
-									"arrangesEveryNodeInThisLayerLefttorightAlongItsExecutionFlowWithDataNodesBandedBeneathTheNodeThatConsumesThem",
-									"Arranges every node in this layer left-to-right along its execution flow, with data nodes banded beneath the node that consumes them.",
-								)}
+							: scoped
+								? t(
+										"arrangesTheSelectioncountSelectedNodesLefttorightAlongTheirExecutionFlowTheRestOfTheBoardStaysWhereItIs",
+										"Arranges the {{selectionCount}} selected nodes left-to-right along their execution flow. The rest of the board stays where it is.",
+										{ selectionCount },
+									)
+								: t(
+										"arrangesEveryNodeInThisLayerLefttorightAlongItsExecutionFlowWithDataNodesBandedBeneathTheNodeThatConsumesThem",
+										"Arranges every node in this layer left-to-right along its execution flow, with data nodes banded beneath the node that consumes them.",
+									)}
 					</DialogDescription>
 				</DialogHeader>
+				{hasLayers && (
+					<Tabs
+						value={scope}
+						onValueChange={(value) => setScope(value as LayoutScope)}
+					>
+						<TabsList
+							className="w-full"
+							aria-label={t("autoLayoutScope", "Layout scope")}
+						>
+							<TabsTrigger value="layer">
+								{t("autoLayoutScopeLayer", "This layer")}
+							</TabsTrigger>
+							<TabsTrigger value="board">
+								{t("autoLayoutScopeBoard", "All layers & functions")}
+							</TabsTrigger>
+						</TabsList>
+					</Tabs>
+				)}
 				<div className="grid grid-cols-2 gap-3 mt-1">{cards}</div>
 				<p className="text-xs text-muted-foreground">
-					{scoped
+					{wholeBoard
 						? t(
-								"pressEscapeAndClearTheSelectionToLayOutTheWholeLayer",
-								"Press Escape and clear the selection to lay out the whole layer.",
+								"everyCanvasIsArrangedInOneStep",
+								"Every canvas is arranged in one step.",
 							)
-						: t(
-								"selectTwoOrMoreNodesFirstToLayOutOnlyThatPartOfTheBoard",
-								"Select two or more nodes first to lay out only that part of the board.",
-							)}{" "}
+						: scoped
+							? t(
+									"pressEscapeAndClearTheSelectionToLayOutTheWholeLayer",
+									"Press Escape and clear the selection to lay out the whole layer.",
+								)
+							: t(
+									"selectTwoOrMoreNodesFirstToLayOutOnlyThatPartOfTheBoard",
+									"Select two or more nodes first to lay out only that part of the board.",
+								)}{" "}
 					{t("undoWithZ", "Undo with ⌘Z.")}
 				</p>
 			</DialogContent>

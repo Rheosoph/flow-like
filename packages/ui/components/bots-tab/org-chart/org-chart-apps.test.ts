@@ -88,16 +88,24 @@ const org: IOrgView = {
 };
 
 describe("appFamily", () => {
-	test("groups the six types into four families", () => {
+	test("groups app types into the families users can filter", () => {
 		expect(appFamily("Agent")).toBe("agents");
 		expect(appFamily("CustomInterface")).toBe("apps");
 		expect(appFamily("Form")).toBe("apps");
+		expect(appFamily("ApiService")).toBe("apps");
+		expect(appFamily("Learning")).toBe("apps");
 		expect(appFamily("DataFocus")).toBe("data");
 		expect(appFamily("Analytics")).toBe("data");
+		expect(appFamily("KnowledgeBase")).toBe("data");
 		expect(appFamily("DataPipeline")).toBe("automations");
+		expect(appFamily("Automation")).toBe("automations");
 		expect(appFamily(null)).toBe("other");
 		expect(matchesFilter(app("x", null), "all")).toBe(true);
 		expect(matchesFilter(app("x", null), "data")).toBe(false);
+		expect(matchesFilter(app("course", "Learning"), "apps")).toBe(true);
+		expect(matchesFilter(app("wiki", "KnowledgeBase"), "data")).toBe(true);
+		expect(matchesFilter(app("service", "ApiService"), "apps")).toBe(true);
+		expect(matchesFilter(app("job", "Automation"), "automations")).toBe(true);
 	});
 });
 

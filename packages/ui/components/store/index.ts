@@ -60,6 +60,10 @@ export {
 export { PackageUsersTab } from "./package-users-tab";
 export { PackageInviteDialog } from "./package-invite-dialog";
 export { PublishDialog, type PublishDialogProps } from "./publish-dialog";
+export {
+	PackageUploadDialog,
+	type PackageUploadDialogProps,
+} from "./package-upload-dialog";
 export { usePackageStoreData } from "./use-package-store-data";
 export { PackageAccessTab } from "./package-access-tab";
 export { PackagesHubLayout } from "./packages-hub-layout";

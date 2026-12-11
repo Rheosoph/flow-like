@@ -7,6 +7,7 @@
 //! Events expire after their retention period. Cursor-based consumers replay them independently.
 
 use crate::{
+    compute_attempts::AttemptReport,
     entity::{execution_usage_tracking, sea_orm_active_enums::ExecutionStatus},
     error::ApiError,
     execution::{
@@ -58,9 +59,27 @@ pub struct ProgressUpdateRequest {
     pub lease_token: Option<String>,
     /// Requested ownership duration for claim/renewal in milliseconds.
     pub lease_duration_ms: Option<i64>,
+    /// Evidence of the executor's own attempt: its start on a lease claim, its
+    /// end on the terminal update. Saves a separate quota callback.
+    #[schema(value_type = Option<Object>)]
+    pub compute: Option<AttemptReport>,
+    /// The run's last events, stored ahead of the status that ends it. Saves
+    /// a separate events callback.
+    pub events: Option<Vec<ExecutionEventInput>>,
+    /// Settles the run's runtime quota once its terminal status is stored.
+    /// Saves a separate quota callback.
+    pub quota_finish: Option<QuotaFinish>,
     /// Run summary sent with the terminal update; older executors omit it.
     #[serde(flatten)]
     pub summary: RunSummary,
+}
+
+/// The runtime the worker holding the run's quota measured.
+#[derive(Clone, Debug, Deserialize, ToSchema)]
+pub struct QuotaFinish {
+    pub attempt_id: String,
+    pub runtime_ms: u64,
+    pub status: String,
 }
 
 /// Request body for pushing streaming events from executors
@@ -98,7 +117,7 @@ pub enum ProgressStatus {
 }
 
 /// Response from progress update
-#[derive(Clone, Debug, Serialize, ToSchema)]
+#[derive(Clone, Debug, Default, Serialize, ToSchema)]
 pub struct ProgressUpdateResponse {
     pub accepted: bool,
     pub status: String,
@@ -106,6 +125,17 @@ pub struct ProgressUpdateResponse {
     pub lease_acquired: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lease_expires_at: Option<i64>,
+    /// This API takes the run's last events, its quota settlement and its
+    /// compute evidence on the terminal update. Set on an acquired lease claim
+    /// and on the answer to every update that is not a claim.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub terminal_bundle: Option<bool>,
+    /// Whether the request's `quota_finish` settled the runtime quota.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quota_settled: Option<bool>,
+    /// Whether the request's `compute` evidence was recorded.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compute_recorded: Option<bool>,
 }
 
 /// Response from pushing events
@@ -136,7 +166,7 @@ pub struct PushEventsResponse {
 pub async fn report_progress(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Json(body): Json<ProgressUpdateRequest>,
+    Json(mut body): Json<ProgressUpdateRequest>,
 ) -> Result<Json<ProgressUpdateResponse>, ApiError> {
     let token = extract_bearer_token(&headers)?;
 
@@ -163,16 +193,19 @@ pub async fn report_progress(
                 "lease_duration_ms must be between 30000 and 300000",
             ));
         }
-        let claim = store
-            .claim_run_lease(
+        // The attempt ran whether or not it wins the lease, so its evidence is
+        // recorded either way.
+        let (claim, compute_recorded) = tokio::join!(
+            store.claim_run_lease(
                 &claims.run_id,
                 &claims.app_id,
                 job_id,
                 lease_token,
                 lease_duration_ms,
-            )
-            .await
-            .map_err(map_lease_error)?;
+            ),
+            record_bundled_compute(&state, &claims, body.compute.take()),
+        );
+        let claim = claim.map_err(map_lease_error)?;
         return Ok(Json(match claim {
             RunLeaseClaim::Acquired { run, expires_at } => {
                 mirror_run_update_to_sql(&state, store.as_ref(), &run).await?;
@@ -182,6 +215,9 @@ pub async fn report_progress(
                     status: format!("{:?}", run.status),
                     lease_acquired: Some(true),
                     lease_expires_at: Some(expires_at),
+                    terminal_bundle: Some(true),
+                    compute_recorded,
+                    ..Default::default()
                 }
             }
             RunLeaseClaim::Busy { run, expires_at } => ProgressUpdateResponse {
@@ -189,6 +225,8 @@ pub async fn report_progress(
                 status: format!("{:?}", run.status),
                 lease_acquired: Some(false),
                 lease_expires_at: Some(expires_at),
+                compute_recorded,
+                ..Default::default()
             },
             RunLeaseClaim::Terminal { run } => {
                 mirror_run_update_to_sql(&state, store.as_ref(), &run).await?;
@@ -196,7 +234,8 @@ pub async fn report_progress(
                     accepted: false,
                     status: format!("{:?}", run.status),
                     lease_acquired: Some(false),
-                    lease_expires_at: None,
+                    compute_recorded,
+                    ..Default::default()
                 }
             }
         }));
@@ -224,15 +263,25 @@ pub async fn report_progress(
         ));
     }
 
-    // Don't accept updates for terminal states
+    // Don't accept updates for terminal states. A retry whose first attempt
+    // stored the status still settles what it carries; each part is idempotent.
     if run.status.is_terminal() {
         mirror_run_update_to_sql(&state, store.as_ref(), &run).await?;
-        persist_run_summary(&state, &claims.run_id, &claims.app_id, &body.summary).await;
+        let bundle = settle_terminal_bundle(
+            &state,
+            &claims,
+            body.quota_finish.take(),
+            body.compute.take(),
+        );
+        let (bundle, ()) = tokio::join!(
+            bundle,
+            persist_run_summary(&state, &claims.run_id, &claims.app_id, &body.summary),
+        );
         return Ok(Json(ProgressUpdateResponse {
             accepted: false,
             status: format!("{:?}", run.status),
             lease_acquired: lease_identity.map(|_| false),
-            lease_expires_at: None,
+            ..bundle
         }));
     }
 
@@ -279,16 +328,41 @@ pub async fn report_progress(
         tracing::info!(run_id = %claims.run_id, status = ?new_status, "Run status updated");
     }
 
-    let updated = if let Some((job_id, lease_token)) = lease_identity {
-        if !update
+    if lease_identity.is_some()
+        && !update
             .status
             .as_ref()
             .is_some_and(StateRunStatus::is_terminal)
-        {
-            return Err(ApiError::bad_request(
-                "lease-protected progress must claim running or persist a terminal status",
-            ));
+    {
+        return Err(ApiError::bad_request(
+            "lease-protected progress must claim running or persist a terminal status",
+        ));
+    }
+
+    // Stored before the status that ends the run, so a reader that stops at
+    // the terminal status has every event. The status update wakes readers.
+    if let Some(events) = body.events.as_mut() {
+        let stored = store_executor_events(
+            &state,
+            store.as_ref(),
+            &claims,
+            lease_identity,
+            events,
+            false,
+        )
+        .await;
+        // Under a lease the events bind like the status. Without one, a refused
+        // batch was always dropped while the status still landed; a transient
+        // failure fails the update so the executor retries both.
+        if let Err(error) = stored {
+            if lease_identity.is_some() || error.status().is_server_error() {
+                return Err(error);
+            }
+            tracing::error!(run_id = %claims.run_id, error = %error, dropped = events.len(), "Dropped refused events carried on a terminal update");
         }
+    }
+
+    let updated = if let Some((job_id, lease_token)) = lease_identity {
         store
             .update_run_with_lease(&claims.run_id, &claims.app_id, job_id, lease_token, update)
             .await
@@ -335,14 +409,70 @@ pub async fn report_progress(
             tracing::warn!(error=%e, "Failed to track execution usage");
         }
     };
-    tokio::join!(persist_summary, track_usage);
+    let bundle = settle_terminal_bundle(
+        &state,
+        &claims,
+        body.quota_finish.take(),
+        body.compute.take(),
+    );
+    let ((), (), bundle) = tokio::join!(persist_summary, track_usage, bundle);
 
     Ok(Json(ProgressUpdateResponse {
         accepted: true,
         status: format!("{:?}", updated.status),
         lease_acquired: lease_identity.map(|_| true),
-        lease_expires_at: None,
+        ..bundle
     }))
+}
+
+/// Records the compute evidence an executor carried on a progress update.
+/// `None` when it carried none; a failure leaves the executor to report it on
+/// its own callback.
+async fn record_bundled_compute(
+    state: &AppState,
+    claims: &ExecutionClaims,
+    report: Option<AttemptReport>,
+) -> Option<bool> {
+    let report = report?;
+    let recorded = super::quota::record_compute_attempt(state, claims, report).await;
+    if let Err(error) = &recorded {
+        tracing::warn!(run_id = %claims.run_id, error = %error, "Failed to record bundled compute evidence");
+    }
+    Some(recorded.is_ok())
+}
+
+/// Settles what an executor carried on its terminal update in place of
+/// separate quota callbacks. Each part is best-effort: one the response does
+/// not confirm, the executor sends on its own.
+async fn settle_terminal_bundle(
+    state: &AppState,
+    claims: &ExecutionClaims,
+    quota_finish: Option<QuotaFinish>,
+    compute: Option<AttemptReport>,
+) -> ProgressUpdateResponse {
+    let quota = async {
+        let finish = quota_finish?;
+        let settled = super::quota::finish_runtime(
+            state,
+            claims,
+            &finish.attempt_id,
+            finish.runtime_ms,
+            &finish.status,
+        )
+        .await;
+        if let Err(error) = &settled {
+            tracing::warn!(run_id = %claims.run_id, error = %error, "Failed to settle bundled runtime quota");
+        }
+        Some(settled.is_ok())
+    };
+    let (quota_settled, compute_recorded) =
+        tokio::join!(quota, record_bundled_compute(state, claims, compute));
+    ProgressUpdateResponse {
+        terminal_bundle: Some(true),
+        quota_settled,
+        compute_recorded,
+        ..Default::default()
+    }
 }
 
 /// The one account `can_read_run` lets replay this run: the run's user. Every
@@ -353,10 +483,21 @@ fn realtime_recipient(claims: &ExecutionClaims) -> Option<&str> {
     account_user_id(&claims.sub)
 }
 
+/// The account to wake for a run's update. Clients follow only runs they started
+/// themselves, through an invoke receipt; nobody started an unattended run (a
+/// schedule, webhook, bot service or inbound call), so a wakeup would only make
+/// every open client of its user poll for nothing.
+fn realtime_wake_recipient(claims: &ExecutionClaims) -> Option<&str> {
+    if claims.unattended {
+        return None;
+    }
+    realtime_recipient(claims)
+}
+
 async fn notify_realtime_run(state: &AppState, claims: &ExecutionClaims, terminal: bool) {
     // Only persisted executor callbacks enter this path. HTTP/SSE output keeps
     // its existing delivery path and does not publish a second copy.
-    let Some(user_id) = realtime_recipient(claims) else {
+    let Some(user_id) = realtime_wake_recipient(claims) else {
         return;
     };
     if terminal {
@@ -444,13 +585,35 @@ pub async fn push_events(
         .map_err(|e| ApiError::bad_request(format!("Invalid execution JWT: {}", e)))?;
 
     let store = get_state_store(&state).await?;
+    let lease_identity = queue_lease_identity(body.job_id.as_deref(), body.lease_token.as_deref())?;
+    let response = store_executor_events(
+        &state,
+        store.as_ref(),
+        &claims,
+        lease_identity,
+        &mut body.events,
+        true,
+    )
+    .await?;
+    Ok(Json(response))
+}
 
-    if body.events.len() > 1_000 {
+/// Stores one batch of executor events under the run's lease, when it has one.
+/// `notify` wakes the run's reader; a caller about to report a status that
+/// wakes it anyway passes false.
+async fn store_executor_events(
+    state: &AppState,
+    store: &dyn ExecutionStateStore,
+    claims: &ExecutionClaims,
+    lease_identity: Option<(&str, &str)>,
+    events: &mut [ExecutionEventInput],
+    notify: bool,
+) -> Result<PushEventsResponse, ApiError> {
+    if events.len() > 1_000 {
         return Err(ApiError::bad_request(
             "an execution event callback may contain at most 1000 events",
         ));
     }
-    let lease_identity = queue_lease_identity(body.job_id.as_deref(), body.lease_token.as_deref())?;
     if let Some((job_id, lease_token)) = lease_identity {
         store
             .validate_run_lease(&claims.run_id, &claims.app_id, job_id, lease_token)
@@ -473,14 +636,14 @@ pub async fn push_events(
     // Page-action signing key. Resolve the board identity from the signed
     // executor claims and replace every executable route before any payload
     // crosses the persistence boundary.
-    if let Some(context) = page_action_sealing_context(&state, &claims).await? {
-        seal_page_event_payloads(&context, &mut body.events);
+    if let Some(context) = page_action_sealing_context(state, claims).await? {
+        seal_page_event_payloads(&context, events);
     }
 
     let expires_at = chrono::Utc::now().timestamp_millis() + 24 * 60 * 60 * 1000; // 24 hours
-    let identity_mode = event_identity_mode(&body.events, lease_identity.is_some())?;
-    let (events, next_seq) = match identity_mode {
-        EventIdentityMode::Stable => stable_event_inputs(&claims.run_id, &body.events, expires_at)?,
+    let identity_mode = event_identity_mode(events, lease_identity.is_some())?;
+    let (inputs, next_seq) = match identity_mode {
+        EventIdentityMode::Stable => stable_event_inputs(&claims.run_id, events, expires_at)?,
         EventIdentityMode::Legacy => {
             // Old executors omitted identity. Keep their allocation contract,
             // while new executors avoid this cross-instance read/max/write race.
@@ -488,8 +651,7 @@ pub async fn push_events(
                 ApiError::internal_error(anyhow!("Failed to get max sequence: {}", e))
             })?;
             let mut next = max_seq.saturating_add(1);
-            let events = body
-                .events
+            let inputs = events
                 .iter()
                 .map(|event| {
                     let input = CreateEventInput {
@@ -504,24 +666,24 @@ pub async fn push_events(
                     input
                 })
                 .collect();
-            (events, next)
+            (inputs, next)
         }
     };
 
     let accepted = store
-        .push_events(events)
+        .push_events(inputs)
         .await
         .map_err(|e| ApiError::internal_error(anyhow!("Failed to push events: {}", e)))?;
 
-    if accepted > 0 {
-        notify_realtime_run(&state, &claims, false).await;
+    if accepted > 0 && notify {
+        notify_realtime_run(state, claims, false).await;
     }
-    crate::teams::runtime::output(&state, &claims, &body.events).await?;
+    crate::teams::runtime::output(state, claims, events).await?;
 
-    Ok(Json(PushEventsResponse {
+    Ok(PushEventsResponse {
         accepted,
         next_sequence: next_seq,
-    }))
+    })
 }
 
 // ============================================================================
@@ -1556,6 +1718,30 @@ mod realtime_delivery_tests {
         }
     }
 
+    /// A cron fire's updates must not make the owner's open clients poll: no client
+    /// follows a run it did not start.
+    #[test]
+    fn unattended_runs_wake_nobody_while_attended_runs_wake_their_user() {
+        for (dispatch, woken) in [
+            (serde_json::json!({}), Some("user-a")),
+            (
+                serde_json::json!({"technical_user_id": "api-key"}),
+                Some("user-a"),
+            ),
+            (serde_json::json!({"unattended": true}), None),
+            (
+                serde_json::json!({"sub": "sink:sink-1", "unattended": true}),
+                None,
+            ),
+        ] {
+            assert_eq!(
+                realtime_wake_recipient(&claims(dispatch.clone())),
+                woken,
+                "{dispatch}"
+            );
+        }
+    }
+
     fn event(sequence: i32) -> ExecutionEventRecord {
         ExecutionEventRecord {
             id: format!("event-{sequence}"),
@@ -1805,5 +1991,102 @@ mod usage_tracking_tests {
         let tracked = tracked.split_once(".await").expect("the call completes").0;
         assert!(tracked.contains("account_user_id(&claims.sub),"));
         assert!(!source.contains(concat!("execution_claim", "_user_id")));
+    }
+}
+
+#[cfg(test)]
+mod terminal_bundle_tests {
+    use super::*;
+
+    /// The body a current executor sends with a terminal status, its compute
+    /// evidence in the exact shape `executor::quota` reports it.
+    fn bundled_terminal_update() -> serde_json::Value {
+        serde_json::json!({
+            "progress": 100,
+            "status": "completed",
+            "job_id": "job-0000000000000001",
+            "lease_token": "lease-000000000000001",
+            "compute": {
+                "functionName": "executor-async", "requestId": "request-1", "memoryMb": 4096,
+                "architecture": "arm64", "region": "eu-west-1",
+                "startedAt": "2026-12-07T00:00:00Z", "measuredDurationMs": 812,
+                "status": "completed", "revision": "executor-finished", "operationId": null,
+                "payerId": null, "role": "executor", "costClass": "workflow_compute",
+                "billedDurationMs": null, "costMicroUsd": null, "evidence": "measured_estimate",
+                "rateVersion": "aws-lambda-reference-2026-09"
+            },
+            "events": [{
+                "id": execution_event_id("run-1", 3), "sequence": 3,
+                "event_type": "log", "payload": {"message": "Execution completed"}
+            }],
+            "quota_finish": {
+                "phase": "finish", "attempt_id": "attempt-1", "runtime_ms": 640,
+                "status": "completed"
+            },
+            "log_level": 1,
+            "logs": 0
+        })
+    }
+
+    #[test]
+    fn a_terminal_update_takes_its_bundle_beside_the_flat_summary() {
+        let body: ProgressUpdateRequest =
+            serde_json::from_value(bundled_terminal_update()).unwrap();
+        let compute = body.compute.expect("compute evidence");
+        assert_eq!(compute.status, "completed");
+        assert_eq!(compute.measured_duration_ms, Some(812));
+        let events = body.events.expect("events");
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].sequence, Some(3));
+        let finish = body.quota_finish.expect("quota settlement");
+        assert_eq!(finish.attempt_id, "attempt-1");
+        assert_eq!(finish.runtime_ms, 640);
+        assert_eq!(body.summary.log_level, Some(1));
+        assert_eq!(body.summary.logs, Some(0));
+    }
+
+    #[test]
+    fn an_older_executor_update_carries_no_bundle() {
+        let body: ProgressUpdateRequest = serde_json::from_value(serde_json::json!({
+            "status": "running",
+            "job_id": "job-0000000000000001",
+            "lease_token": "lease-000000000000001",
+            "lease_duration_ms": 300000
+        }))
+        .unwrap();
+        assert!(body.compute.is_none());
+        assert!(body.events.is_none());
+        assert!(body.quota_finish.is_none());
+    }
+
+    #[test]
+    fn answers_name_the_bundle_only_where_it_applies() {
+        let busy = ProgressUpdateResponse {
+            accepted: false,
+            status: "Running".into(),
+            lease_acquired: Some(false),
+            lease_expires_at: Some(1),
+            ..Default::default()
+        };
+        assert_eq!(
+            serde_json::to_value(&busy).unwrap(),
+            serde_json::json!({
+                "accepted": false, "status": "Running", "lease_acquired": false,
+                "lease_expires_at": 1
+            })
+        );
+        let acquired = ProgressUpdateResponse {
+            accepted: true,
+            status: "Running".into(),
+            lease_acquired: Some(true),
+            lease_expires_at: Some(1),
+            terminal_bundle: Some(true),
+            compute_recorded: Some(true),
+            ..Default::default()
+        };
+        let value = serde_json::to_value(&acquired).unwrap();
+        assert_eq!(value["terminal_bundle"], true);
+        assert_eq!(value["compute_recorded"], true);
+        assert!(value.get("quota_settled").is_none());
     }
 }

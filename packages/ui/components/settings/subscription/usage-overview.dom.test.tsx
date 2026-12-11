@@ -63,6 +63,7 @@ const globalDescriptors = [
 // Radix picks its layout effect when first imported, so the real modules load under a document.
 Object.assign(globalThis, { document: new Window().document });
 const actual = {
+	apiAccount: { ...(await import("../../../hooks/use-api-account-id")) },
 	invoke: { ...(await import("../../../hooks/use-invoke")) },
 	backendState: { ...(await import("../../../state/backend-state")) },
 	oidc: { ...(await import("react-oidc-context")) },
@@ -73,6 +74,10 @@ const actual = {
 	usageOperations: { ...(await import("./usage-operations")) },
 	button: { ...(await import("../../ui/button")) },
 };
+mock.module("../../../hooks/use-api-account-id", () => ({
+	...actual.apiAccount,
+	useApiAccountId: () => "payer-ui",
+}));
 mock.module("../../../hooks/use-invoke", () => ({
 	...actual.invoke,
 	useInvoke: () => ({
@@ -121,6 +126,7 @@ mock.module("../../ui/button", () => ({
 	),
 }));
 afterAll(() => {
+	mock.module("../../../hooks/use-api-account-id", () => actual.apiAccount);
 	mock.restore();
 	mock.module("../../../hooks/use-invoke", () => actual.invoke);
 	mock.module("../../../state/backend-state", () => actual.backendState);

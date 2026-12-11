@@ -25,6 +25,8 @@ export function createProfileTemplate(
 		settings: structuredClone(
 			source?.settings ?? { connection_mode: IConnectionMode.Simplebezier },
 		),
+		theme: source?.theme ? structuredClone(source.theme) : undefined,
+		template_bots: structuredClone(source?.template_bots ?? []),
 		tags: [...(source?.tags ?? [])],
 		interests: [...(source?.interests ?? [])],
 		custom_bits: undefined,

@@ -1,5 +1,8 @@
 use super::{
-    graph::{graph_error_message, graph_get_json, graph_get_paginated_values, graph_version_url},
+    graph::{
+        graph_error_message, graph_get_json, graph_get_paginated_values, graph_send_json,
+        graph_version_url,
+    },
     provider::{MICROSOFT_PROVIDER_ID, MicrosoftGraphProvider},
 };
 use crate::events::chat_event::{Attachment, ComplexAttachment};
@@ -106,8 +109,14 @@ fn parse_interaction(value: &Value) -> Option<CopilotInteraction> {
 fn parse_action_item(value: &Value) -> Option<ActionItem> {
     Some(ActionItem {
         id: value["id"].as_str().map(String::from),
-        description: value["description"].as_str()?.to_string(),
-        owner_name: value["owner"]["displayName"].as_str().map(String::from),
+        description: value["text"]
+            .as_str()
+            .or_else(|| value["description"].as_str())?
+            .to_string(),
+        owner_name: value["ownerDisplayName"]
+            .as_str()
+            .or_else(|| value["owner"]["displayName"].as_str())
+            .map(String::from),
         due_date: value["dueDateTime"].as_str().map(String::from),
     })
 }
@@ -115,9 +124,154 @@ fn parse_action_item(value: &Value) -> Option<ActionItem> {
 fn parse_meeting_note(value: &Value) -> Option<MeetingNote> {
     Some(MeetingNote {
         id: value["id"].as_str().map(String::from),
-        content: value["content"].as_str()?.to_string(),
+        content: value["text"]
+            .as_str()
+            .or_else(|| value["content"].as_str())?
+            .to_string(),
         created_date_time: value["createdDateTime"].as_str().map(String::from),
     })
+}
+
+fn add_copilot_user_pin(node: &mut Node) {
+    node.add_input_pin(
+        "user_id",
+        "User ID",
+        "User object ID; leave empty to resolve the signed-in user. Access still depends on the token's permissions.",
+        VariableType::String,
+    )
+    .set_default_value(Some(json!("")));
+}
+
+fn copilot_path_segment(value: &str) -> flow_like_types::Result<String> {
+    let value = value.trim();
+    if value.is_empty() || matches!(value, "." | "..") {
+        return Err(flow_like_types::anyhow!(
+            "A non-empty resource ID is required"
+        ));
+    }
+    Ok(urlencoding::encode(value).into_owned())
+}
+
+fn meeting_insights_path(
+    user_id: &str,
+    meeting_id: &str,
+    insight_id: Option<&str>,
+) -> flow_like_types::Result<String> {
+    let mut path = format!(
+        "/copilot/users/{}/onlineMeetings/{}/aiInsights",
+        copilot_path_segment(user_id)?,
+        copilot_path_segment(meeting_id)?,
+    );
+    if let Some(insight_id) = insight_id {
+        path.push('/');
+        path.push_str(&copilot_path_segment(insight_id)?);
+    }
+    Ok(path)
+}
+
+fn interaction_subscription_resource(user_id: &str) -> flow_like_types::Result<String> {
+    Ok(format!(
+        "copilot/users/{}/interactionHistory/getAllEnterpriseInteractions",
+        copilot_path_segment(user_id)?,
+    ))
+}
+
+const DEFAULT_COPILOT_SUBSCRIPTION_MINUTES: i64 = 60;
+const MAX_COPILOT_SUBSCRIPTION_MINUTES: i64 = 4320;
+
+fn validate_subscription_options(
+    notification_url: &str,
+    lifecycle_url: &str,
+    expiration_minutes: i64,
+    client_state: &str,
+) -> flow_like_types::Result<()> {
+    if !(1..=MAX_COPILOT_SUBSCRIPTION_MINUTES).contains(&expiration_minutes) {
+        return Err(flow_like_types::anyhow!(
+            "Copilot subscription expiration must be between 1 and 4320 minutes"
+        ));
+    }
+    if expiration_minutes > 60 && lifecycle_url.trim().is_empty() {
+        return Err(flow_like_types::anyhow!(
+            "A Lifecycle Notification URL is required for subscriptions longer than 60 minutes"
+        ));
+    }
+    for (name, value) in [
+        ("Notification URL", notification_url),
+        ("Lifecycle Notification URL", lifecycle_url),
+    ] {
+        if name == "Lifecycle Notification URL" && value.trim().is_empty() {
+            continue;
+        }
+        let valid = reqwest::Url::parse(value.trim()).is_ok_and(|url| {
+            url.scheme() == "https"
+                && url.host_str().is_some()
+                && url.username().is_empty()
+                && url.password().is_none()
+                && url.fragment().is_none()
+        });
+        if !valid {
+            return Err(flow_like_types::anyhow!(
+                "{name} must be an HTTPS URL without userinfo or a fragment"
+            ));
+        }
+    }
+    if client_state.chars().count() > 128 {
+        return Err(flow_like_types::anyhow!(
+            "Client State must not exceed 128 characters"
+        ));
+    }
+    Ok(())
+}
+
+fn copilot_subscription_body(
+    user_id: &str,
+    notification_url: &str,
+    lifecycle_url: &str,
+    expiration_minutes: i64,
+    client_state: &str,
+    now: chrono::DateTime<chrono::Utc>,
+) -> flow_like_types::Result<Value> {
+    validate_subscription_options(
+        notification_url,
+        lifecycle_url,
+        expiration_minutes,
+        client_state,
+    )?;
+    let expiration = now + chrono::Duration::minutes(expiration_minutes);
+    let mut body = json!({
+        "changeType": "created",
+        "notificationUrl": notification_url.trim(),
+        "resource": interaction_subscription_resource(user_id)?,
+        "expirationDateTime": expiration.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string(),
+    });
+    if !lifecycle_url.trim().is_empty() {
+        body["lifecycleNotificationUrl"] = json!(lifecycle_url.trim());
+    }
+    if !client_state.is_empty() {
+        body["clientState"] = json!(client_state);
+    }
+    Ok(body)
+}
+
+async fn copilot_user_id(
+    client: &GuardedHttpClient,
+    provider: &MicrosoftGraphProvider,
+    supplied: &str,
+) -> flow_like_types::Result<String> {
+    if !supplied.trim().is_empty() {
+        return Ok(supplied.trim().to_owned());
+    }
+    let profile = graph_get_json(
+        client,
+        provider,
+        graph_version_url(provider, "v1.0", "/me?$select=id"),
+    )
+    .await?;
+    profile["id"]
+        .as_str()
+        .filter(|id| !id.trim().is_empty())
+        .map(String::from)
+        .ok_or_else(|| flow_like_types::anyhow!("Microsoft Graph returned no signed-in user ID"))
 }
 
 fn parse_meeting_insight(value: &Value) -> Option<MeetingInsight> {
@@ -158,18 +312,18 @@ impl NodeLogic for GetCopilotInteractionsNode {
         let mut node = Node::new(
             "data_microsoft_copilot_get_interactions",
             "Get Copilot Interactions",
-            "Get Microsoft 365 Copilot interaction history (prompts and responses)",
+            "Export Copilot interactions using a Microsoft Graph (Token) provider with application permission AiEnterpriseInteraction.Read.All. Delegated OAuth is not supported by this endpoint.",
             "Data/Microsoft/Copilot",
         );
         node.set_flowscript_name("microsoft.copilot", "getInteractions");
-        node.set_version(1);
+        node.set_version(2);
         node.add_icon("/flow/icons/copilot.svg");
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
         node.add_input_pin(
             "provider",
             "Provider",
-            "Microsoft Graph provider",
+            "Microsoft Graph (Token) provider with application permission AiEnterpriseInteraction.Read.All",
             VariableType::Struct,
         )
         .set_schema::<MicrosoftGraphProvider>()
@@ -210,7 +364,7 @@ impl NodeLogic for GetCopilotInteractionsNode {
         node.add_output_pin("count", "Count", "", VariableType::Integer);
         node.add_output_pin("error_message", "Error", "", VariableType::String);
 
-        node.add_required_oauth_scopes(MICROSOFT_PROVIDER_ID, vec!["AiEnterpriseInteraction.Read"]);
+        // The export API accepts application permissions only; do not request delegated consent.
         node.set_long_running(true);
         node
     }
@@ -234,7 +388,7 @@ impl NodeLogic for GetCopilotInteractionsNode {
             api_version,
             &format!(
                 "/copilot/users/{}/interactionHistory/getAllEnterpriseInteractions",
-                user_id
+                copilot_path_segment(&user_id)?
             ),
         );
         let mut query_params = vec![("$top".to_string(), top.to_string())];
@@ -290,11 +444,11 @@ impl NodeLogic for ListMeetingInsightsNode {
         let mut node = Node::new(
             "data_microsoft_copilot_list_meeting_insights",
             "List Meeting Insights",
-            "Get AI-generated meeting notes and action items from Teams meetings",
+            "Get AI-generated meeting notes and action items from Teams meetings. Requires a Microsoft 365 Copilot license; User.Read resolves the signed-in user when User ID is empty.",
             "Data/Microsoft/Copilot",
         );
         node.set_flowscript_name("microsoft.copilot", "listMeetingInsights");
-        node.set_version(1);
+        node.set_version(2);
         node.add_icon("/flow/icons/copilot.svg");
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
@@ -306,6 +460,7 @@ impl NodeLogic for ListMeetingInsightsNode {
         )
         .set_schema::<MicrosoftGraphProvider>()
         .set_options(PinOptions::new().set_enforce_schema(true).build());
+        add_copilot_user_pin(&mut node);
         node.add_input_pin(
             "meeting_id",
             "Meeting ID",
@@ -323,7 +478,7 @@ impl NodeLogic for ListMeetingInsightsNode {
 
         node.add_required_oauth_scopes(
             MICROSOFT_PROVIDER_ID,
-            vec!["OnlineMeetings.Read", "OnlineMeetingAiInsight.Read.All"],
+            vec!["User.Read", "OnlineMeetingAiInsight.Read.All"],
         );
         node.set_long_running(true);
         node
@@ -333,17 +488,24 @@ impl NodeLogic for ListMeetingInsightsNode {
         context.deactivate_exec_pin("exec_out").await?;
         context.deactivate_exec_pin("error").await?;
 
-        let provider: MicrosoftGraphProvider = context.evaluate_pin("provider").await?;
-        let meeting_id: String = context.evaluate_pin("meeting_id").await?;
+        let result = async {
+            let provider: MicrosoftGraphProvider = context.evaluate_pin("provider").await?;
+            let meeting_id: String = context.evaluate_pin("meeting_id").await?;
 
-        let client = GuardedHttpClient::new(context.execution_environment())?;
-        let url = graph_version_url(
-            &provider,
-            "beta",
-            &format!("/me/onlineMeetings/{}/aiInsights", meeting_id),
-        );
+            let client = GuardedHttpClient::new(context.execution_environment())?;
+            let supplied_user: String = context.evaluate_pin("user_id").await.unwrap_or_default();
+            let user_id = copilot_user_id(&client, &provider, &supplied_user).await?;
+            let url = graph_version_url(
+                &provider,
+                "v1.0",
+                &meeting_insights_path(&user_id, &meeting_id, None)?,
+            );
 
-        match graph_get_paginated_values(&client, &provider, url).await {
+            graph_get_paginated_values(&client, &provider, url).await
+        }
+        .await;
+
+        match result {
             Ok(values) => {
                 let insights: Vec<MeetingInsight> =
                     values.iter().filter_map(parse_meeting_insight).collect();
@@ -384,11 +546,11 @@ impl NodeLogic for GetMeetingInsightNode {
         let mut node = Node::new(
             "data_microsoft_copilot_get_meeting_insight",
             "Get Meeting Insight",
-            "Get a specific AI insight from a Teams meeting",
+            "Get a specific AI insight from a Teams meeting. Requires a Microsoft 365 Copilot license; User.Read resolves the signed-in user when User ID is empty.",
             "Data/Microsoft/Copilot",
         );
         node.set_flowscript_name("microsoft.copilot", "getMeetingInsight");
-        node.set_version(1);
+        node.set_version(2);
         node.add_icon("/flow/icons/copilot.svg");
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
@@ -400,6 +562,7 @@ impl NodeLogic for GetMeetingInsightNode {
         )
         .set_schema::<MicrosoftGraphProvider>()
         .set_options(PinOptions::new().set_enforce_schema(true).build());
+        add_copilot_user_pin(&mut node);
         node.add_input_pin(
             "meeting_id",
             "Meeting ID",
@@ -427,7 +590,7 @@ impl NodeLogic for GetMeetingInsightNode {
 
         node.add_required_oauth_scopes(
             MICROSOFT_PROVIDER_ID,
-            vec!["OnlineMeetings.Read", "OnlineMeetingAiInsight.Read.All"],
+            vec!["User.Read", "OnlineMeetingAiInsight.Read.All"],
         );
         node.set_long_running(true);
         node
@@ -437,21 +600,25 @@ impl NodeLogic for GetMeetingInsightNode {
         context.deactivate_exec_pin("exec_out").await?;
         context.deactivate_exec_pin("error").await?;
 
-        let provider: MicrosoftGraphProvider = context.evaluate_pin("provider").await?;
-        let meeting_id: String = context.evaluate_pin("meeting_id").await?;
-        let insight_id: String = context.evaluate_pin("insight_id").await?;
+        let result = async {
+            let provider: MicrosoftGraphProvider = context.evaluate_pin("provider").await?;
+            let meeting_id: String = context.evaluate_pin("meeting_id").await?;
+            let insight_id: String = context.evaluate_pin("insight_id").await?;
 
-        let client = GuardedHttpClient::new(context.execution_environment())?;
-        let url = graph_version_url(
-            &provider,
-            "beta",
-            &format!(
-                "/me/onlineMeetings/{}/aiInsights/{}",
-                meeting_id, insight_id
-            ),
-        );
+            let client = GuardedHttpClient::new(context.execution_environment())?;
+            let supplied_user: String = context.evaluate_pin("user_id").await.unwrap_or_default();
+            let user_id = copilot_user_id(&client, &provider, &supplied_user).await?;
+            let url = graph_version_url(
+                &provider,
+                "v1.0",
+                &meeting_insights_path(&user_id, &meeting_id, Some(&insight_id))?,
+            );
 
-        match graph_get_json(&client, &provider, url).await {
+            graph_get_json(&client, &provider, url).await
+        }
+        .await;
+
+        match result {
             Ok(body) => {
                 if let Some(insight) = parse_meeting_insight(&body) {
                     context
@@ -2415,7 +2582,7 @@ impl NodeLogic for SubscribeCopilotNotificationsNode {
             "Data/Microsoft/Copilot",
         );
         node.set_flowscript_name("microsoft.copilot", "subscribeNotifications");
-        node.set_version(1);
+        node.set_version(2);
         node.add_icon("/flow/icons/copilot.svg");
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
@@ -2427,6 +2594,7 @@ impl NodeLogic for SubscribeCopilotNotificationsNode {
         )
         .set_schema::<MicrosoftGraphProvider>()
         .set_options(PinOptions::new().set_enforce_schema(true).build());
+        add_copilot_user_pin(&mut node);
         node.add_input_pin(
             "notification_url",
             "Notification URL",
@@ -2436,10 +2604,17 @@ impl NodeLogic for SubscribeCopilotNotificationsNode {
         node.add_input_pin(
             "expiration_minutes",
             "Expiration (Minutes)",
-            "Subscription expiration time",
+            "1-4320 minutes. More than 60 requires a lifecycle URL; Graph raises values below 45 to 45.",
             VariableType::Integer,
         )
-        .set_default_value(Some(json!(4230)));
+        .set_default_value(Some(json!(DEFAULT_COPILOT_SUBSCRIPTION_MINUTES)));
+        node.add_input_pin(
+            "lifecycle_notification_url",
+            "Lifecycle Notification URL",
+            "HTTPS endpoint for lifecycle notifications; required when expiration exceeds 60 minutes",
+            VariableType::String,
+        )
+        .set_default_value(Some(json!("")));
         node.add_input_pin(
             "client_state",
             "Client State",
@@ -2464,7 +2639,10 @@ impl NodeLogic for SubscribeCopilotNotificationsNode {
         );
         node.add_output_pin("error_message", "Error", "", VariableType::String);
 
-        node.add_required_oauth_scopes(MICROSOFT_PROVIDER_ID, vec!["AiEnterpriseInteraction.Read"]);
+        node.add_required_oauth_scopes(
+            MICROSOFT_PROVIDER_ID,
+            vec!["User.Read", "AiEnterpriseInteraction.Read"],
+        );
         node.set_long_running(true);
         node
     }
@@ -2473,44 +2651,52 @@ impl NodeLogic for SubscribeCopilotNotificationsNode {
         context.deactivate_exec_pin("exec_out").await?;
         context.deactivate_exec_pin("error").await?;
 
-        let provider: MicrosoftGraphProvider = context.evaluate_pin("provider").await?;
-        let notification_url: String = context.evaluate_pin("notification_url").await?;
-        let expiration_minutes: i64 = context
-            .evaluate_pin("expiration_minutes")
-            .await
-            .unwrap_or(4230);
-        let client_state: String = context
-            .evaluate_pin("client_state")
-            .await
-            .unwrap_or_default();
-
-        // Calculate expiration datetime
-        let expiration = chrono::Utc::now() + chrono::Duration::minutes(expiration_minutes);
-        let expiration_str = expiration.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
-
-        let mut request_body = json!({
-            "changeType": "created",
-            "notificationUrl": notification_url,
-            "resource": "/copilot/users/getAllEnterpriseInteractions",
-            "expirationDateTime": expiration_str
-        });
-
-        if !client_state.is_empty() {
-            request_body["clientState"] = json!(client_state);
+        let result = async {
+            let provider: MicrosoftGraphProvider = context.evaluate_pin("provider").await?;
+            let notification_url: String = context.evaluate_pin("notification_url").await?;
+            let lifecycle_url: String = context
+                .evaluate_pin("lifecycle_notification_url")
+                .await
+                .unwrap_or_default();
+            let expiration_minutes: i64 = context
+                .evaluate_pin("expiration_minutes")
+                .await
+                .unwrap_or(DEFAULT_COPILOT_SUBSCRIPTION_MINUTES);
+            let client_state: String = context
+                .evaluate_pin("client_state")
+                .await
+                .unwrap_or_default();
+            validate_subscription_options(
+                &notification_url,
+                &lifecycle_url,
+                expiration_minutes,
+                &client_state,
+            )?;
+            let client = GuardedHttpClient::new(context.execution_environment())?;
+            let supplied_user: String = context.evaluate_pin("user_id").await.unwrap_or_default();
+            let user_id = copilot_user_id(&client, &provider, &supplied_user).await?;
+            let body = copilot_subscription_body(
+                &user_id,
+                &notification_url,
+                &lifecycle_url,
+                expiration_minutes,
+                &client_state,
+                chrono::Utc::now(),
+            )?;
+            let (_, response) = graph_send_json(
+                &client,
+                &provider,
+                "POST",
+                graph_version_url(&provider, "v1.0", "/subscriptions"),
+                Some(&body),
+            )
+            .await?;
+            flow_like_types::Result::<Value>::Ok(response)
         }
+        .await;
 
-        let client = GuardedHttpClient::new(context.execution_environment())?;
-        let response = client
-            .post(&graph_version_url(&provider, "beta", "/subscriptions"))?
-            .header("Authorization", format!("Bearer {}", provider.access_token))
-            .header("Content-Type", "application/json")
-            .json(&request_body)
-            .send()
-            .await;
-
-        match response {
-            Ok(resp) if resp.status().is_success() => {
-                let body: Value = resp.json().await?;
+        match result {
+            Ok(body) => {
                 let subscription_id = body["id"].as_str().unwrap_or("").to_string();
                 let exp_dt = body["expirationDateTime"]
                     .as_str()
@@ -2523,11 +2709,6 @@ impl NodeLogic for SubscribeCopilotNotificationsNode {
                     .set_pin_value("expiration_date_time", json!(exp_dt))
                     .await?;
                 context.activate_exec_pin("exec_out").await?;
-            }
-            Ok(resp) => {
-                let error = graph_error_message(resp).await;
-                context.set_pin_value("error_message", json!(error)).await?;
-                context.activate_exec_pin("error").await?;
             }
             Err(e) => {
                 context
@@ -2561,7 +2742,7 @@ impl NodeLogic for GetUserCopilotSettingsNode {
         let mut node = Node::new(
             "data_microsoft_copilot_get_user_settings",
             "Get User Copilot Settings",
-            "Get the current user's Copilot settings and preferences",
+            "Unverified integration: /me/settings/copilot is not a documented Microsoft Graph endpoint, and no supported permission is established. This node is not qualified for use.",
             "Data/Microsoft/Copilot",
         );
         node.set_flowscript_name("microsoft.copilot", "getUserSettings");
@@ -2700,5 +2881,348 @@ impl NodeLogic for FilterCopilotInteractionsByTypeNode {
         context.activate_exec_pin("exec_out").await?;
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod permission_contract_tests {
+    use flow_like::{
+        flow::{
+            board::ExecutionStage,
+            execution::{ExecutionEnvironment, internal_pin::InternalPin},
+        },
+        profile::Profile,
+        state::{FlowLikeConfig, FlowLikeState},
+        utils::http::HTTPClient,
+    };
+    use flow_like_types::{
+        sync::RwLock,
+        tokio::{
+            self,
+            io::{AsyncReadExt, AsyncWriteExt},
+            net::TcpListener,
+        },
+    };
+    use std::{sync::Weak, time::Duration};
+
+    use super::*;
+
+    fn scopes(node: Node) -> Vec<String> {
+        let mut scopes = node.get_required_oauth_scopes(MICROSOFT_PROVIDER_ID);
+        scopes.sort();
+        scopes
+    }
+
+    #[test]
+    fn meeting_insights_use_copilot_user_resources_and_encode_ids() {
+        assert_eq!(
+            meeting_insights_path("user-id", "meeting/with?reserved=chars", None).unwrap(),
+            "/copilot/users/user-id/onlineMeetings/meeting%2Fwith%3Freserved%3Dchars/aiInsights"
+        );
+        assert_eq!(
+            meeting_insights_path("user-id", "meeting-id", Some("insight/id")).unwrap(),
+            "/copilot/users/user-id/onlineMeetings/meeting-id/aiInsights/insight%2Fid"
+        );
+        for invalid in ["", " ", ".", ".."] {
+            assert!(meeting_insights_path(invalid, "meeting", None).is_err());
+            assert!(meeting_insights_path("user", invalid, None).is_err());
+            assert!(meeting_insights_path("user", "meeting", Some(invalid)).is_err());
+        }
+    }
+
+    #[test]
+    fn notification_resource_is_scoped_to_one_users_interaction_history() {
+        assert_eq!(
+            interaction_subscription_resource("user-id").unwrap(),
+            "copilot/users/user-id/interactionHistory/getAllEnterpriseInteractions"
+        );
+        assert!(interaction_subscription_resource("").is_err());
+        assert_eq!(
+            scopes(SubscribeCopilotNotificationsNode::new().get_node()),
+            vec!["AiEnterpriseInteraction.Read", "User.Read"]
+        );
+    }
+
+    #[test]
+    fn export_does_not_request_a_delegated_permission_for_an_application_only_api() {
+        let node = GetCopilotInteractionsNode::new().get_node();
+        assert!(
+            node.description
+                .contains("AiEnterpriseInteraction.Read.All")
+        );
+        assert!(node.description.contains("application"));
+        assert!(scopes(node).is_empty());
+    }
+
+    #[test]
+    fn insights_request_the_artifact_permission_and_profile_lookup_only() {
+        for node in [
+            ListMeetingInsightsNode::new().get_node(),
+            GetMeetingInsightNode::new().get_node(),
+        ] {
+            assert_eq!(
+                scopes(node),
+                vec!["OnlineMeetingAiInsight.Read.All", "User.Read"]
+            );
+        }
+    }
+
+    #[test]
+    fn documented_insight_text_and_owner_fields_are_preserved() {
+        let insight = parse_meeting_insight(&json!({
+            "id": "insight", "callId": "call",
+            "actionItems": [{"title": "Review", "text": "Review the draft", "ownerDisplayName": "Test User"}],
+            "meetingNotes": [{"title": "Planning", "text": "Plan the next review"}]
+        })).unwrap();
+        assert_eq!(insight.action_items.len(), 1);
+        assert_eq!(insight.action_items[0].description, "Review the draft");
+        assert_eq!(
+            insight.action_items[0].owner_name.as_deref(),
+            Some("Test User")
+        );
+        assert_eq!(insight.meeting_notes.len(), 1);
+        assert_eq!(insight.meeting_notes[0].content, "Plan the next review");
+    }
+
+    #[test]
+    fn legacy_insight_field_names_remain_readable() {
+        let action = parse_action_item(
+            &json!({"description": "Legacy draft", "owner": {"displayName": "Legacy User"}}),
+        )
+        .unwrap();
+        assert_eq!(action.description, "Legacy draft");
+        assert_eq!(action.owner_name.as_deref(), Some("Legacy User"));
+        assert_eq!(
+            parse_meeting_note(&json!({"content": "Legacy note"}))
+                .unwrap()
+                .content,
+            "Legacy note"
+        );
+    }
+
+    #[test]
+    fn subscription_defaults_and_lifecycle_contract_produce_the_expected_body() {
+        let now = chrono::DateTime::parse_from_rfc3339("2026-12-06T12:00:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        let short = copilot_subscription_body(
+            "user-id",
+            "https://hooks.example/events",
+            "",
+            DEFAULT_COPILOT_SUBSCRIPTION_MINUTES,
+            "synthetic-state",
+            now,
+        )
+        .unwrap();
+        assert_eq!(short["expirationDateTime"], "2026-12-06T13:00:00.000Z");
+        assert_eq!(
+            short["resource"],
+            "copilot/users/user-id/interactionHistory/getAllEnterpriseInteractions"
+        );
+        assert_eq!(short["clientState"], "synthetic-state");
+        assert!(short.get("lifecycleNotificationUrl").is_none());
+        assert!(short.get("includeResourceData").is_none());
+        let long = copilot_subscription_body(
+            "user-id",
+            "https://hooks.example/events",
+            "https://hooks.example/lifecycle",
+            MAX_COPILOT_SUBSCRIPTION_MINUTES,
+            "",
+            now,
+        )
+        .unwrap();
+        assert_eq!(
+            long["lifecycleNotificationUrl"],
+            "https://hooks.example/lifecycle"
+        );
+        assert_eq!(long["expirationDateTime"], "2026-12-09T12:00:00.000Z");
+        assert!(long.get("clientState").is_none());
+    }
+
+    #[test]
+    fn subscription_rejects_missing_lifecycle_invalid_urls_and_unbounded_lifetimes() {
+        let valid = "https://hooks.example/events";
+        assert!(validate_subscription_options(valid, "", 60, "").is_ok());
+        assert!(validate_subscription_options(valid, "", 61, "").is_err());
+        for minutes in [-1, 0, MAX_COPILOT_SUBSCRIPTION_MINUTES + 1, i64::MAX] {
+            assert!(validate_subscription_options(valid, valid, minutes, "").is_err());
+        }
+        for invalid in [
+            "",
+            "http://hooks.example/events",
+            "https://user:pass@hooks.example/events",
+            "https://hooks.example/events#fragment",
+        ] {
+            assert!(validate_subscription_options(invalid, valid, 60, "").is_err());
+            if !invalid.is_empty() {
+                assert!(validate_subscription_options(valid, invalid, 120, "").is_err());
+            }
+        }
+        assert!(validate_subscription_options(valid, "", 60, &"x".repeat(129)).is_err());
+    }
+
+    async fn copilot_context(logic: Arc<dyn NodeLogic>, base_url: &str) -> ExecutionContext {
+        let definition = logic.get_node();
+        let pins = definition
+            .pins
+            .iter()
+            .map(|(id, pin)| (id.clone(), Arc::new(InternalPin::new(pin, false))))
+            .collect();
+        let node = Arc::new(InternalNode::new(
+            definition,
+            pins,
+            logic,
+            Default::default(),
+        ));
+        let mut state =
+            FlowLikeState::new(FlowLikeConfig::new(), HTTPClient::new_without_refetch());
+        state.execution_environment = ExecutionEnvironment::Local;
+        let mut context = ExecutionContext::new(
+            Arc::new(
+                [(node.node_id().to_string(), node.clone())]
+                    .into_iter()
+                    .collect(),
+            ),
+            &Weak::new(),
+            &Arc::new(state),
+            &node,
+            &Arc::new(Mutex::new(Default::default())),
+            &Arc::new(RwLock::new(Default::default())),
+            LogLevel::Info,
+            ExecutionStage::Dev,
+            Arc::new(Profile::default()),
+            None,
+            Arc::new(RwLock::new(Vec::new())),
+            None,
+            None,
+            Arc::new(Default::default()),
+            None,
+        )
+        .await;
+        context
+            .set_pin_value(
+                "provider",
+                json!(MicrosoftGraphProvider {
+                    provider_id: MICROSOFT_PROVIDER_ID.into(),
+                    access_token: "synthetic-token".into(),
+                    base_url: base_url.into(),
+                }),
+            )
+            .await
+            .unwrap();
+        for (name, value) in [
+            ("meeting_id", "meeting-id"),
+            ("insight_id", "insight-id"),
+            ("notification_url", "https://hooks.example/events"),
+        ] {
+            if context.get_pin_by_name(name).await.is_ok() {
+                context.set_pin_value(name, json!(value)).await.unwrap();
+            }
+        }
+        context
+    }
+
+    async fn profile_fixture(
+        status: &str,
+        body: Value,
+    ) -> (String, tokio::task::JoinHandle<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/v1.0", listener.local_addr().unwrap());
+        let body = body.to_string();
+        let response = format!(
+            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let request = tokio::spawn(async move {
+            tokio::time::timeout(Duration::from_secs(5), async move {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut bytes = Vec::new();
+                let mut buffer = [0; 2048];
+                while !bytes.windows(4).any(|part| part == b"\r\n\r\n") {
+                    let count = socket.read(&mut buffer).await.unwrap();
+                    assert!(count > 0);
+                    bytes.extend_from_slice(&buffer[..count]);
+                    assert!(bytes.len() <= 65536);
+                }
+                socket.write_all(response.as_bytes()).await.unwrap();
+                String::from_utf8(bytes).unwrap()
+            })
+            .await
+            .expect("profile fixture timed out")
+        });
+        (base, request)
+    }
+
+    async fn assert_error_branch(context: &ExecutionContext) {
+        for (name, expected) in [("exec_out", false), ("error", true)] {
+            assert_eq!(
+                context
+                    .get_pin_by_name(name)
+                    .await
+                    .unwrap()
+                    .get_raw_value()
+                    .await,
+                Some(json!(expected)),
+                "{name}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn profile_lookup_failures_reach_each_nodes_error_output() {
+        for (status, body, expected) in [
+            (
+                "401 Unauthorized",
+                json!({"error": {"code": "InvalidAuthenticationToken"}}),
+                "401",
+            ),
+            (
+                "403 Forbidden",
+                json!({"error": {"code": "AccessDenied"}}),
+                "403",
+            ),
+            ("200 OK", json!({}), "no signed-in user ID"),
+        ] {
+            let nodes: [Arc<dyn NodeLogic>; 3] = [
+                Arc::new(ListMeetingInsightsNode::new()),
+                Arc::new(GetMeetingInsightNode::new()),
+                Arc::new(SubscribeCopilotNotificationsNode::new()),
+            ];
+            for logic in nodes {
+                let (base, request) = profile_fixture(status, body.clone()).await;
+                let mut context = copilot_context(logic.clone(), &base).await;
+                logic.run(&mut context).await.unwrap();
+                assert_error_branch(&context).await;
+                let message: String = context.evaluate_pin("error_message").await.unwrap();
+                assert!(message.contains(expected), "{message}");
+                assert!(
+                    request
+                        .await
+                        .unwrap()
+                        .starts_with("GET /v1.0/me?$select=id ")
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn subscription_default_is_one_hour_and_invalid_lifetime_uses_error_output() {
+        let logic: Arc<dyn NodeLogic> = Arc::new(SubscribeCopilotNotificationsNode::new());
+        let mut context = copilot_context(logic.clone(), "http://127.0.0.1:9/v1.0").await;
+        assert_eq!(
+            context
+                .evaluate_pin::<i64>("expiration_minutes")
+                .await
+                .unwrap(),
+            60
+        );
+        context
+            .set_pin_value("expiration_minutes", json!(61))
+            .await
+            .unwrap();
+        logic.run(&mut context).await.unwrap();
+        assert_error_branch(&context).await;
+        let message: String = context.evaluate_pin("error_message").await.unwrap();
+        assert!(message.contains("Lifecycle Notification URL"));
     }
 }

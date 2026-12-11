@@ -33,6 +33,23 @@ describe("forecast timestamp interpretation", () => {
 		expect(parse(1, "Date32", "auto")).toBe(86400000);
 		expect(parse(10, "Date64", "auto")).toBe(10);
 	});
+	it("reads native nanosecond timestamps that JSON delivered above 2^53", () => {
+		const bucket = 1796684102400;
+		for (const ms of [bucket, bucket + 1, epoch, epoch + 999]) {
+			const nanos = Number(BigInt(ms) * 1000000n);
+			expect(Number.isSafeInteger(nanos)).toBe(false);
+			expect(parse(nanos, 'Timestamp(ns, "UTC")', "auto")).toBe(ms);
+			expect(
+				inspectForecastTimestamps([nanos], 'Timestamp(ns, "UTC")', "auto")
+					.error,
+			).toBeUndefined();
+		}
+		expect(parse(bucket * 1000, 'Timestamp(us, "UTC")', "auto")).toBe(bucket);
+		expect(
+			parse(Number(1796684102412345678n), 'Timestamp(ns, "UTC")', "auto"),
+		).toBeNull();
+		expect(parse(Number(BigInt(epoch) * 1000000n), "Int64", "auto")).toBeNull();
+	});
 	it("normalizes common date formats and UTC offsets deterministically", () => {
 		for (const text of [
 			"2026-10-19T12:30:00Z",

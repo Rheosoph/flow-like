@@ -265,6 +265,38 @@
 										"choice-1"
 									]
 								}
+							},
+							{
+								"id": "challenge-release-recovery-boundaries-v1",
+								"kind": "MULTIPLE_CHOICE",
+								"prompt": "You repoint an Event from candidate B to tested version A. Which two statements are supported?",
+								"explanation": "Repointing changes the selected Flow for future calls. Verify the actual invocation; prior effects and external dependency state need their own recovery plan.",
+								"points": 10,
+								"position": 3,
+								"payload": {
+									"options": [
+										{
+											"id": "future",
+											"label": "Future invocations select A after the saved configuration takes effect."
+										},
+										{
+											"id": "verify",
+											"label": "You still need to invoke the Event and inspect its executed version and result."
+										},
+										{
+											"id": "undo-data",
+											"label": "Writes already made by B are automatically undone."
+										},
+										{
+											"id": "freeze-dependencies",
+											"label": "The old snapshot restores every external dependency to its earlier state."
+										}
+									],
+									"correct": [
+										"future",
+										"verify"
+									]
+								}
 							}
 						],
 						"position": 0

@@ -11,3 +11,10 @@ Create a scratch flow with **Simple Event → Print Info**, Message `release A`.
 Latest follows the editable draft. A numbered snapshot gives callers a stable target until the Event is deliberately repointed. An app's descriptive version field is not a flow snapshot.
 
 Keep both observed runs and their executed versions. This is your rollback target and comparison input for the next step.
+
+| Invocation after editing the draft | Selected target | Expected message |
+| --- | --- | --- |
+| Studio run | Editable draft | `release B` |
+| Original Quick Action | Numbered snapshot A | `release A` |
+
+If the Quick Action prints B, reopen its version selection before creating another snapshot. Confirm it points to your recorded numbered A version. Capture the executed version from the run as well as the message: identical messages alone cannot distinguish two snapshots.

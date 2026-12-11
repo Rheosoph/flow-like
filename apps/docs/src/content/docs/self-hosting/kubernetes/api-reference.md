@@ -136,7 +136,7 @@ endpoints and matching NetworkPolicies.
 | 409 | Request conflicts with current state |
 | 429 | Usage or rate limit reached |
 | 500 | Internal server error |
-| 503 | Required service or feature is unavailable |
+| 503 | Required service or feature is unavailable; `EXECUTION_CAPACITY_EXHAUSTED` means every execution slot was busy and the run did not start |
 
 ## Related
 

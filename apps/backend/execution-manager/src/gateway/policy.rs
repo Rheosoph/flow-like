@@ -226,6 +226,10 @@ impl Policy {
         })
     }
 
+    pub fn targets_callback(&self, uri: &Uri) -> bool {
+        Origin::parse(uri).is_ok_and(|origin| origin == self.callback)
+    }
+
     pub fn authorize(
         &self,
         method: &Method,
@@ -263,20 +267,30 @@ impl Policy {
             let allowed = (method == Method::POST
                 && matches!(
                     path.as_str(),
-                    "/api/v1/execution/progress" | "/api/v1/execution/events"
+                    "/api/v1/execution/progress"
+                        | "/api/v1/execution/events"
+                        | "/api/v1/execution/quota"
+                        | "/api/v1/execution/tables/commit"
+                        // The API verifies the live run and its app authority
+                        // before a hosted model can reserve quota or run.
+                        | "/api/v1/chat/completions"
+                        | "/api/v1/responses"
+                        | "/api/v1/systemone"
+                        | "/api/v1/embeddings/embed"
                 ))
                 || (method == Method::GET
                     && app_route.is_some_and(|route| {
                         matches!(
                             route,
-                            "widgets" | "package-widgets" | "locked/status" | "user"
-                        )
+                            "widgets" | "package-widgets" | "locked/status" | "user" | "hub"
+                        ) || route.strip_prefix("bits/").is_some_and(component)
                     }))
                 || (method == Method::POST
                     && app_route.is_some_and(|route| {
                         matches!(
                             route,
-                            "teams/send"
+                            "bits"
+                                | "teams/send"
                                 | "teams/messages"
                                 | "teams/members"
                                 | "mail/send"
@@ -541,6 +555,104 @@ mod tests {
     }
 
     #[test]
+    fn quota_callback_requires_exact_post_origin_and_execution_capability() {
+        let mut policy = Policy::new(data()).unwrap();
+        let target: Uri = "http://callback:8080/api/v1/execution/quota"
+            .parse()
+            .unwrap();
+        let authorized = auth(&target.to_string(), true);
+        assert!(
+            policy
+                .authorize(&Method::POST, &target, &authorized)
+                .is_ok()
+        );
+
+        for method in [Method::GET, Method::PUT, Method::PATCH, Method::DELETE] {
+            assert!(policy.authorize(&method, &target, &authorized).is_err());
+        }
+        assert!(
+            policy
+                .authorize(&Method::POST, &target, &auth(&target.to_string(), false))
+                .is_err()
+        );
+        let mut wrong_token = authorized.clone();
+        wrong_token.insert("authorization", "Bearer another-run".parse().unwrap());
+        assert!(
+            policy
+                .authorize(&Method::POST, &target, &wrong_token)
+                .is_err()
+        );
+        for other in [
+            "http://callback:8080/api/v1/execution/quota/extra",
+            "http://callback:8080/api/v1/admin/quota",
+            "http://other-callback:8080/api/v1/execution/quota",
+        ] {
+            assert!(
+                policy
+                    .authorize(&Method::POST, &other.parse().unwrap(), &auth(other, true))
+                    .is_err(),
+                "{other}"
+            );
+        }
+        policy.data.deadline = now() - 1.0;
+        assert!(
+            policy
+                .authorize(&Method::POST, &target, &authorized)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn hosted_model_callbacks_require_exact_post_origin_and_run_capability() {
+        let mut policy = Policy::new(data()).unwrap();
+        for path in [
+            "chat/completions",
+            "responses",
+            "systemone",
+            "embeddings/embed",
+        ] {
+            let target = format!("http://callback:8080/api/v1/{path}");
+            let uri: Uri = target.parse().unwrap();
+            let headers = auth(&target, true);
+            assert!(
+                policy.authorize(&Method::POST, &uri, &headers).is_ok(),
+                "{path}"
+            );
+            for method in [Method::GET, Method::PUT, Method::PATCH, Method::DELETE] {
+                assert!(policy.authorize(&method, &uri, &headers).is_err());
+            }
+            assert!(
+                policy
+                    .authorize(&Method::POST, &uri, &auth(&target, false))
+                    .is_err()
+            );
+            let mut other_run = headers.clone();
+            other_run.insert("authorization", "Bearer another-run".parse().unwrap());
+            assert!(policy.authorize(&Method::POST, &uri, &other_run).is_err());
+            for other in [
+                format!("{target}/extra"),
+                format!("http://callback:8080/api/v1/admin/{path}"),
+                format!("http://other-callback:8080/api/v1/{path}"),
+                format!("http://callback:8081/api/v1/{path}"),
+            ] {
+                assert!(
+                    policy
+                        .authorize(&Method::POST, &other.parse().unwrap(), &auth(&other, true))
+                        .is_err(),
+                    "{other}"
+                );
+            }
+        }
+        policy.data.deadline = now() - 1.0;
+        let target = "http://callback:8080/api/v1/responses";
+        assert!(
+            policy
+                .authorize(&Method::POST, &target.parse().unwrap(), &auth(target, true))
+                .is_err()
+        );
+    }
+
+    #[test]
     fn callback_capability_is_bound_to_app_run_and_exact_method() {
         let policy = Policy::new(data()).unwrap();
         for (method, path, token, allowed) in [
@@ -552,6 +664,100 @@ mod tests {
             ),
             (Method::POST, "/api/v1/execution/progress", true, true),
             (Method::POST, "/api/v1/execution/progress", false, false),
+            (Method::POST, "/api/v1/execution/tables/commit", true, true),
+            (
+                Method::POST,
+                "/api/v1/execution/quota/supervised",
+                true,
+                false,
+            ),
+            (Method::GET, "/api/v1/execution/apps/app-1/hub", true, true),
+            (
+                Method::GET,
+                "/api/v1/execution/apps/app-1/hub",
+                false,
+                false,
+            ),
+            (Method::GET, "/api/v1/execution/apps/app-2/hub", true, false),
+            (
+                Method::POST,
+                "/api/v1/execution/apps/app-1/hub",
+                true,
+                false,
+            ),
+            (
+                Method::GET,
+                "/api/v1/execution/apps/app-1/bits/pc1o2x0s1xozvg0pputi41fn",
+                true,
+                true,
+            ),
+            (
+                Method::GET,
+                "/api/v1/execution/apps/app-1/bits/catalog-new-b6d3e45bf17945768aa1e15069ef5c9f",
+                true,
+                true,
+            ),
+            (
+                Method::GET,
+                "/api/v1/execution/apps/app-1/bits/pc1o2x0s1xozvg0pputi41fn",
+                false,
+                false,
+            ),
+            (
+                Method::GET,
+                "/api/v1/execution/apps/app-2/bits/pc1o2x0s1xozvg0pputi41fn",
+                true,
+                false,
+            ),
+            (
+                Method::GET,
+                "/api/v1/execution/apps/app-1/bits/pc1o2x0s1xozvg0pputi41fn/dependencies",
+                true,
+                false,
+            ),
+            (
+                Method::GET,
+                "/api/v1/execution/apps/app-1/bits/",
+                true,
+                false,
+            ),
+            (
+                Method::DELETE,
+                "/api/v1/execution/apps/app-1/bits/pc1o2x0s1xozvg0pputi41fn",
+                true,
+                false,
+            ),
+            (
+                Method::POST,
+                "/api/v1/execution/apps/app-1/bits",
+                true,
+                true,
+            ),
+            (
+                Method::POST,
+                "/api/v1/execution/apps/app-1/bits",
+                false,
+                false,
+            ),
+            (
+                Method::POST,
+                "/api/v1/execution/apps/app-2/bits",
+                true,
+                false,
+            ),
+            (
+                Method::GET,
+                "/api/v1/execution/apps/app-1/bits",
+                true,
+                false,
+            ),
+            (
+                Method::GET,
+                "/api/v1/bit/pc1o2x0s1xozvg0pputi41fn",
+                true,
+                false,
+            ),
+            (Method::GET, "/api/v1", true, false),
             (
                 Method::POST,
                 "/api/v1/execution/apps/app-1/teams/send",
@@ -946,8 +1152,9 @@ mod tests {
                 true,
                 false,
             ),
-            (Method::POST, "/api/v1/chat/completions", true, false),
-            (Method::POST, "/api/v1/systemone", true, false),
+            (Method::POST, "/api/v1/chat/completions", true, true),
+            (Method::POST, "/api/v1/responses", true, true),
+            (Method::POST, "/api/v1/systemone", true, true),
             (Method::POST, "/api/v1/execution/%2570rogress", true, false),
             (
                 Method::GET,

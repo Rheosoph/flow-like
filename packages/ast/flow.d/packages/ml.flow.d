@@ -519,7 +519,7 @@ declare namespace inspection {
      * @node ml_forecast @alias mlForecast
      * @param source — Historical rows with timestamps, targets and optional covariates
      * @param model — Loaded forecasting model
-     * @param mapping — Timestamp, series ID, target and covariate columns; no automatic resampling
+     * @param mapping — Timestamp, series ID, target and covariate columns, and an optional resample interval that combines rows per interval
      * @param horizon (optional) — Number of future steps at the historical interval
      * @param quantileLevels (optional) — Increasing quantiles between zero and one; empty selects the model's native levels
      * @param futureSource (optional) — Required for known covariates: exactly horizon future rows per series, with the same timestamp and ID columns

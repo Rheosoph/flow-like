@@ -48,6 +48,7 @@ ENV CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS}
 # Use BuildKit cache mounts for faster rebuilds
 RUN --mount=type=cache,target=/cargo-home,id=cargo-home-rust-beta-2026-09-27,sharing=shared \
     --mount=type=cache,target=/app/target,id=cargo-target-k8s-executor-rust-beta-2026-09-27,sharing=locked \
+    sh .github/scripts/refresh-cargo-source-mtimes.sh && \
     CARGO_HOME=/cargo-home cargo build --locked --release --package k8s-executor \
       --package flow-like-execution-manager --bin k8s-executor --bin execution-slot && \
     cp /app/target/release/k8s-executor /tmp/k8s-executor && \
@@ -101,10 +102,17 @@ COPY packages/browser/NOTICE* packages/browser/LICENSE-* /usr/share/licenses/flo
 
 WORKDIR /app
 
-COPY --from=builder /tmp/k8s-executor /app/executor
-COPY --from=builder /tmp/execution-slot /app/execution-slot
+COPY --from=builder --chown=executor:executor /tmp/k8s-executor /app/executor
+COPY --from=builder --chown=executor:executor /tmp/execution-slot /app/execution-slot
 
-RUN chown -R executor:executor /app
+# The code sandbox, ready (see apps/backend/aws/executor/Dockerfile): about 600 MB of packages,
+# Python library layer and the core's modules compiled for this architecture, so single-use pods
+# download nothing into their memory-backed /tmp and compile only libraries beyond the core.
+ENV FLOW_LIKE_WASIX_PREBUILT_DIR=/opt/flow-like/wasix
+RUN /app/executor prepare-sandbox "${FLOW_LIKE_WASIX_PREBUILT_DIR}" \
+    && chmod -R a+rX "${FLOW_LIKE_WASIX_PREBUILT_DIR}"
+
+RUN chown executor:executor /app
 
 USER executor
 

@@ -265,6 +265,39 @@
 										"choice-1"
 									]
 								}
+							},
+							{
+								"id": "challenge-rag-evidence-boundaries-v1",
+								"kind": "MULTIPLE_CHOICE",
+								"prompt": "A public caller receives a fluent refund answer. Which three checks are needed before accepting it?",
+								"explanation": "Acceptance depends on allowed evidence, support for the claim and the intended source version. Fluency cannot establish any of these.",
+								"points": 10,
+								"position": 3,
+								"payload": {
+									"options": [
+										{
+											"id": "access",
+											"label": "Restricted chunks were excluded before the model received evidence."
+										},
+										{
+											"id": "support",
+											"label": "The cited retrieved passage supports the refund period in the answer."
+										},
+										{
+											"id": "version",
+											"label": "The retrieved refund passage is the active source version."
+										},
+										{
+											"id": "fluency",
+											"label": "The answer reads naturally, so the retrieved chunk IDs need no inspection."
+										}
+									],
+									"correct": [
+										"access",
+										"support",
+										"version"
+									]
+								}
 							}
 						],
 						"position": 0

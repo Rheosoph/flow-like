@@ -130,6 +130,10 @@ impl AppType {
             AppType::DataPipeline => 4,
             AppType::Analytics => 5,
             AppType::Form => 6,
+            AppType::Automation => 7,
+            AppType::ApiService => 8,
+            AppType::KnowledgeBase => 9,
+            AppType::Learning => 10,
         }
     }
 
@@ -143,6 +147,10 @@ impl AppType {
             4 => Some(AppType::DataPipeline),
             5 => Some(AppType::Analytics),
             6 => Some(AppType::Form),
+            7 => Some(AppType::Automation),
+            8 => Some(AppType::ApiService),
+            9 => Some(AppType::KnowledgeBase),
+            10 => Some(AppType::Learning),
             _ => None,
         }
     }
@@ -172,6 +180,17 @@ impl AppCategory {
             AppCategory::Business => 18,
             AppCategory::Communication => 19,
             AppCategory::Anime => 20,
+            AppCategory::DocumentsKnowledge => 21,
+            AppCategory::DataAnalytics => 22,
+            AppCategory::DeveloperTools => 23,
+            AppCategory::Operations => 24,
+            AppCategory::SalesMarketing => 25,
+            AppCategory::CustomerSupport => 26,
+            AppCategory::HrPeople => 27,
+            AppCategory::SecurityCompliance => 28,
+            AppCategory::IndustrialIot => 29,
+            AppCategory::ScienceEngineering => 30,
+            AppCategory::LearningUniversity => 31,
         }
     }
 
@@ -198,6 +217,17 @@ impl AppCategory {
             18 => AppCategory::Business,
             19 => AppCategory::Communication,
             20 => AppCategory::Anime,
+            21 => AppCategory::DocumentsKnowledge,
+            22 => AppCategory::DataAnalytics,
+            23 => AppCategory::DeveloperTools,
+            24 => AppCategory::Operations,
+            25 => AppCategory::SalesMarketing,
+            26 => AppCategory::CustomerSupport,
+            27 => AppCategory::HrPeople,
+            28 => AppCategory::SecurityCompliance,
+            29 => AppCategory::IndustrialIot,
+            30 => AppCategory::ScienceEngineering,
+            31 => AppCategory::LearningUniversity,
             _ => AppCategory::Other, // Default
         }
     }
@@ -261,5 +291,90 @@ impl AppVisibility {
             4 => AppVisibility::Offline,
             _ => AppVisibility::Public, // Default
         }
+    }
+}
+
+#[cfg(test)]
+mod taxonomy_tests {
+    use super::{AppCategory, AppType};
+    use flow_like_types::proto;
+
+    #[test]
+    fn app_category_wire_values_round_trip_without_renumbering() {
+        let categories = [
+            AppCategory::Other,
+            AppCategory::Productivity,
+            AppCategory::Social,
+            AppCategory::Entertainment,
+            AppCategory::Education,
+            AppCategory::Health,
+            AppCategory::Finance,
+            AppCategory::Lifestyle,
+            AppCategory::Travel,
+            AppCategory::News,
+            AppCategory::Sports,
+            AppCategory::Shopping,
+            AppCategory::FoodAndDrink,
+            AppCategory::Music,
+            AppCategory::Photography,
+            AppCategory::Utilities,
+            AppCategory::Weather,
+            AppCategory::Games,
+            AppCategory::Business,
+            AppCategory::Communication,
+            AppCategory::Anime,
+            AppCategory::DocumentsKnowledge,
+            AppCategory::DataAnalytics,
+            AppCategory::DeveloperTools,
+            AppCategory::Operations,
+            AppCategory::SalesMarketing,
+            AppCategory::CustomerSupport,
+            AppCategory::HrPeople,
+            AppCategory::SecurityCompliance,
+            AppCategory::IndustrialIot,
+            AppCategory::ScienceEngineering,
+            AppCategory::LearningUniversity,
+        ];
+        for (wire, category) in categories.into_iter().enumerate() {
+            let wire = wire as i32;
+            assert_eq!(category.to_proto(), wire);
+            let proto: proto::AppCategory = category.clone().into();
+            assert_eq!(proto as i32, wire);
+            assert_eq!(AppCategory::from(proto) as i32, wire);
+            assert_eq!(AppCategory::from_proto(wire) as i32, wire);
+            assert_eq!(AppCategory::try_from(wire).unwrap() as i32, wire);
+            let json = flow_like_types::json::to_value(&category).unwrap();
+            let decoded: AppCategory = flow_like_types::json::from_value(json.clone()).unwrap();
+            assert_eq!(flow_like_types::json::to_value(decoded).unwrap(), json);
+        }
+        assert_eq!(AppCategory::from_proto(999) as i32, 0);
+        assert!(AppCategory::try_from(999).is_err());
+    }
+
+    #[test]
+    fn app_type_wire_values_keep_unspecified_separate() {
+        let types = [
+            AppType::Agent,
+            AppType::CustomInterface,
+            AppType::DataFocus,
+            AppType::DataPipeline,
+            AppType::Analytics,
+            AppType::Form,
+            AppType::Automation,
+            AppType::ApiService,
+            AppType::KnowledgeBase,
+            AppType::Learning,
+        ];
+        for (index, app_type) in types.into_iter().enumerate() {
+            let wire = index as i32 + 1;
+            assert_eq!(app_type.to_proto(), wire);
+            assert_eq!(AppType::from_proto(wire), Some(app_type.clone()));
+            assert!(proto::AppType::try_from(wire).is_ok());
+            let json = flow_like_types::json::to_value(&app_type).unwrap();
+            let decoded: AppType = flow_like_types::json::from_value(json).unwrap();
+            assert_eq!(decoded, app_type);
+        }
+        assert_eq!(AppType::from_proto(0), None);
+        assert_eq!(AppType::from_proto(999), None);
     }
 }

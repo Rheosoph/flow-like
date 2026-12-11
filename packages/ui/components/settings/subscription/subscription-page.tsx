@@ -4,6 +4,7 @@ import { ArrowUpRight, Building2, Crown } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useMemo, useRef, useState } from "react";
 import { useAuth } from "react-oidc-context";
+import { useApiAccountId } from "../../../hooks/use-api-account-id";
 import { useInvoke } from "../../../hooks/use-invoke";
 import { formatQuotaDate } from "../../../lib/quota";
 import { asArray, isRecord } from "../../../lib/response-shape";
@@ -49,6 +50,7 @@ function SubscriptionPageContent({
 }: Readonly<SubscriptionPageProps>) {
 	const backend = useBackend();
 	const auth = useAuth();
+	const apiAccountId = useApiAccountId();
 	const searchParams = useSearchParams();
 	const tab = searchParams?.get("tab") === "usage" ? "usage" : "plan";
 	const usageTab = useRef<HTMLButtonElement>(null);
@@ -64,7 +66,7 @@ function SubscriptionPageContent({
 		isPremiumEnabled &&
 			auth.isAuthenticated &&
 			pricing.conversion?.mode !== "enterprise",
-		[auth.user?.profile.sub],
+		[apiAccountId],
 	);
 
 	const changeTab = (value: string) => {

@@ -13,7 +13,11 @@ export default function Page() {
 	const auth = useAuth();
 	const mine = useCallback(
 		(navigation: ReactNode) => (
-			<RegistryMinePackages auth={auth} navigation={navigation} />
+			<RegistryMinePackages
+				auth={auth}
+				fetcher={fetcher}
+				navigation={navigation}
+			/>
 		),
 		[auth],
 	);

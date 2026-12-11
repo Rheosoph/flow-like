@@ -1445,6 +1445,7 @@ pub fn run() {
             functions::app::cross_app_query::query_describe_cross_app,
             functions::app::cross_app_query::query_cross_app_parameter_options,
             functions::app::forecasting::query_forecast,
+            functions::app::forecasting::query_forecast_inspect,
             functions::app::saved_forecasts::studio_forecast_list,
             functions::app::saved_forecasts::studio_forecast_get,
             functions::app::saved_forecasts::studio_forecast_create,

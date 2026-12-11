@@ -19,7 +19,8 @@ pub async fn run(mode: &str) -> Result<(), Box<dyn std::error::Error>> {
     }
     // Only trusted static state is prepared here. Once an envelope is assigned,
     // this process executes once and exits, including failed assignments.
-    flow_like_catalog::initialize();
+    // ONNX Runtime starts with the first model session: its thread pool would
+    // cost every run that never loads a model.
     flow_like_executor::prepare_runtime();
     let mut stdout = tokio::io::stdout();
     let (mode, payload) = if mode == "warm" {
@@ -116,7 +117,11 @@ async fn start_proxy() -> Result<(), Box<dyn std::error::Error>> {
     use tokio::net::{TcpListener, UnixStream};
     use tokio::sync::Semaphore;
     let path = std::env::var("SANDBOX_PROXY_SOCKET")?;
-    if path != "/gateway/proxy.sock" {
+    // Docker mounts the gateway volume; a Kubernetes slot binds each run's socket.
+    if !matches!(
+        path.as_str(),
+        "/gateway/proxy.sock" | "/run/flow-like/proxy.sock"
+    ) {
         return Err("Invalid sandbox proxy socket".into());
     }
     // Prove the configured runtime permits this mounted UDS before code loads.

@@ -41,6 +41,10 @@ const state = vi.hoisted(() => ({
 }));
 
 vi.mock("react-oidc-context", () => ({ useAuth: () => state.auth }));
+vi.mock("../../hooks/use-api-account-id", () => ({
+	useApiAccountId: () =>
+		state.auth.isAuthenticated ? state.auth.user.profile.sub : undefined,
+}));
 vi.mock("../../hooks/use-inbox", () => ({
 	useConversation: () => ({ data: state.conversation }),
 	useSendInboxEntry: () => ({ mutateAsync: state.send }),

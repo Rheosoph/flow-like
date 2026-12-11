@@ -35,7 +35,7 @@ pub mod people;
 pub mod permissions;
 pub mod places;
 pub mod presence;
-mod provision;
+pub(crate) mod provision;
 mod room_invite_mail;
 pub mod rooms;
 pub(crate) mod runtime;
@@ -48,7 +48,7 @@ pub mod tasks;
 pub mod tool_grants;
 pub mod turns;
 pub(crate) mod user_context;
-mod validation;
+pub(crate) mod validation;
 pub mod webhooks;
 pub mod workspace;
 

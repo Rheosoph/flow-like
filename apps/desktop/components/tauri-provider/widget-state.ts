@@ -15,8 +15,8 @@ import {
 import { isRecord } from "@flow-like/flow-like-ui/lib/response-shape";
 import { invoke } from "@tauri-apps/api/core";
 import { fetcher } from "../../lib/api";
-import { HUB_REFRESH_TIMEOUT_MS } from "../../lib/request-deadline";
 import { isMissingResourceError } from "../../lib/api-error";
+import { HUB_REFRESH_TIMEOUT_MS } from "../../lib/request-deadline";
 import { withWidgetName } from "../../lib/widget-metadata";
 import type { TauriBackend } from "../tauri-provider";
 

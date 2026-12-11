@@ -6,8 +6,7 @@ metadata:
   labels:
     {{- include "flow-like.labels" . | nindent 4 }}
   annotations:
-    {{- $annotations := mergeOverwrite (dict "nginx.ingress.kubernetes.io/proxy-read-timeout" "3660" "nginx.ingress.kubernetes.io/proxy-send-timeout" "3660" "nginx.ingress.kubernetes.io/proxy-buffering" "off" "nginx.ingress.kubernetes.io/proxy-buffer-size" "16k" "nginx.ingress.kubernetes.io/proxy-next-upstream" "off" "nginx.ingress.kubernetes.io/enable-access-log" "false") .Values.ingress.annotations }}
-    {{- toYaml $annotations | nindent 4 }}
+    {{- include "flow-like.ingressAnnotations" . | nindent 4 }}
 spec:
   {{- if .Values.ingress.className }}
   ingressClassName: {{ .Values.ingress.className }}
@@ -27,15 +26,6 @@ spec:
     - host: {{ .host | quote }}
       http:
         paths:
-          {{- if and $.Values.channels.nats.enabled (eq $.Values.channels.transport "nats") }}
-          - path: {{ $.Values.channels.nats.websocketPath }}
-            pathType: Exact
-            backend:
-              service:
-                name: {{ include "flow-like.fullname" $ }}-nats
-                port:
-                  number: 8080
-          {{- end }}
           {{- range .paths }}
           - path: {{ .path }}
             pathType: {{ .pathType }}

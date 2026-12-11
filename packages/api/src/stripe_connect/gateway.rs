@@ -185,13 +185,23 @@ impl HttpStripeGateway {
     }
 }
 
+pub(crate) fn secret_key_livemode(secret_key: &str) -> Option<bool> {
+    // Parse the fields separately so compiled prefix literals cannot join
+    // neighboring strings into apparent credentials during image scanning.
+    let (kind, remainder) = secret_key.split_once('_')?;
+    if !matches!(kind, "sk" | "rk") {
+        return None;
+    }
+    let (mode, _) = remainder.split_once('_')?;
+    match mode {
+        "live" => Some(true),
+        "test" => Some(false),
+        _ => None,
+    }
+}
+
 fn authorization(secret_key: &str, livemode: bool) -> Result<HeaderValue, StripeError> {
-    let prefixes = if livemode {
-        ["sk_live_", "rk_live_"]
-    } else {
-        ["sk_test_", "rk_test_"]
-    };
-    if !prefixes.iter().any(|prefix| secret_key.starts_with(prefix))
+    if secret_key_livemode(secret_key) != Some(livemode)
         || secret_key.len() <= 8
         || secret_key.len() > 512
         || !secret_key
@@ -381,6 +391,45 @@ mod tests {
             classify_response(RequestMethod::Get, 503, None, None),
             RetryDisposition::SameOperation
         );
+    }
+
+    #[test]
+    fn key_mode_recognizes_only_secret_and_restricted_delimited_prefixes() {
+        for kind in ["sk", "rk", "pk", "SK", "", "prefix_sk"] {
+            for mode in ["live", "test", "LIVE", "", "sandbox"] {
+                for payload in ["", "value", "nested_value", "\u{00e9}", "\n"] {
+                    let key = format!("{kind}_{mode}_{payload}");
+                    let expected = match (kind, mode) {
+                        ("sk" | "rk", "live") => Some(true),
+                        ("sk" | "rk", "test") => Some(false),
+                        _ => None,
+                    };
+                    assert_eq!(secret_key_livemode(&key), expected);
+                }
+            }
+        }
+        for key in ["", "sk", "rk", "sk_live", "rk_test", "sklive_value"] {
+            assert_eq!(secret_key_livemode(key), None);
+        }
+    }
+
+    #[test]
+    fn authorization_keeps_key_validation_after_mode_parsing() {
+        for kind in ["sk", "rk"] {
+            for (mode, livemode) in [("live", true), ("test", false)] {
+                let key = format!("{kind}_{mode}_value");
+                let header = authorization(&key, livemode).unwrap();
+                assert!(header.is_sensitive());
+                assert_eq!(header.to_str().unwrap(), format!("Bearer {key}"));
+                assert!(authorization(&key, !livemode).is_err());
+                for payload in ["", "a b", "a\nb", "\u{00e9}"] {
+                    assert!(authorization(&format!("{kind}_{mode}_{payload}"), livemode).is_err());
+                }
+                assert!(
+                    authorization(&format!("{kind}_{mode}_{}", "a".repeat(505)), livemode).is_err()
+                );
+            }
+        }
     }
 
     #[test]

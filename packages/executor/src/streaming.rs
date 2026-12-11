@@ -385,6 +385,7 @@ async fn execute_inner(
         load_wasm
     )?;
     let execution_environment = state.execution_environment;
+    crate::execute::attach_append_committer(&state, request, &claims).await;
 
     let mut wasm_nodes = Vec::new();
     let mut failed_wasm_package_ids = BTreeSet::new();

@@ -12,6 +12,7 @@ import type {
 	IUserLookup,
 } from "@flow-like/flow-like-ui/state/backend-state/types";
 import type {
+	IAccountDeletionStatus,
 	IBillingSession,
 	IPricingResponse,
 	IPushTargetStatus,
@@ -34,22 +35,34 @@ import type {
 } from "../../../components/home/types";
 
 export class EmptyUserState implements IUserState {
-	getAvailability(): Promise<import("../../../lib/availability").UserAvailability> {
+	getAvailability(): Promise<
+		import("../../../lib/availability").UserAvailability
+	> {
 		return Promise.reject(new Error("Sign in to manage account availability."));
 	}
-	updateAvailability(): Promise<import("../../../lib/availability").UserAvailability> {
+	updateAvailability(): Promise<
+		import("../../../lib/availability").UserAvailability
+	> {
 		return this.getAvailability();
 	}
-	clearAvailability(): Promise<import("../../../lib/availability").UserAvailability> {
+	clearAvailability(): Promise<
+		import("../../../lib/availability").UserAvailability
+	> {
 		return this.getAvailability();
 	}
-	linkCalendar(): Promise<import("../../../lib/availability").UserAvailability> {
+	linkCalendar(): Promise<
+		import("../../../lib/availability").UserAvailability
+	> {
 		return this.getAvailability();
 	}
-	unlinkCalendar(): Promise<import("../../../lib/availability").UserAvailability> {
+	unlinkCalendar(): Promise<
+		import("../../../lib/availability").UserAvailability
+	> {
 		return this.getAvailability();
 	}
-	refreshCalendars(): Promise<import("../../../lib/availability").UserAvailability> {
+	refreshCalendars(): Promise<
+		import("../../../lib/availability").UserAvailability
+	> {
 		return this.getAvailability();
 	}
 	getHomeDefaults(defaultId?: string): Promise<IHomeDefaults> {
@@ -169,6 +182,23 @@ export class EmptyUserState implements IUserState {
 	}
 
 	getBillingSession(): Promise<IBillingSession> {
+		throw new Error("Method not implemented.");
+	}
+
+	getAccountDeletion(): Promise<IAccountDeletionStatus> {
+		return Promise.resolve({
+			scheduled: false,
+			scheduled_for: null,
+			requested_at: null,
+			restorable: false,
+		});
+	}
+
+	requestAccountDeletion(): Promise<IAccountDeletionStatus> {
+		throw new Error("Method not implemented.");
+	}
+
+	restoreAccount(): Promise<IAccountDeletionStatus> {
 		throw new Error("Method not implemented.");
 	}
 

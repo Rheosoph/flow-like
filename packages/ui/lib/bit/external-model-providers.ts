@@ -1,4 +1,34 @@
-export type ExternalModelProvider = "claude-code" | "codex";
+export type ExternalModelProvider = "claude-code" | "codex" | "antigravity";
+
+const NATIVE_ONLY_PROVIDER_NAMES: ReadonlySet<string> = new Set([
+	"custom:claude-code",
+	"custom:antigravity",
+]);
+
+/** Providers that run a CLI signed in on this device and never on a server. */
+export function isNativeOnlyProviderName(providerName: unknown): boolean {
+	return (
+		typeof providerName === "string" &&
+		NATIVE_ONLY_PROVIDER_NAMES.has(providerName.trim().toLowerCase())
+	);
+}
+
+const EXTERNAL_PROVIDER_DISPLAY: Record<
+	ExternalModelProvider,
+	{ name: string; icon: string; textOnly: boolean }
+> = {
+	"claude-code": {
+		name: "Claude Code",
+		icon: "/provider/anthropic.webp",
+		textOnly: true,
+	},
+	codex: { name: "Codex", icon: "/provider/gpt.webp", textOnly: false },
+	antigravity: {
+		name: "Antigravity",
+		icon: "/provider/gemini.webp",
+		textOnly: true,
+	},
+};
 
 export interface ExternalReasoningEffortOption {
 	id: string;
@@ -143,6 +173,28 @@ export function externalModelProviders(
 					advanced: true,
 					description:
 						"Leave empty to find Claude Code automatically, or enter its absolute executable path.",
+				},
+			],
+		},
+		{
+			key: "antigravity",
+			providerName: "custom:antigravity",
+			label: "Antigravity",
+			description:
+				"Use a model through the Antigravity CLI (agy) signed in on this device",
+			primary: true,
+			nativeOnly: true,
+			discoveryProvider: "antigravity" as const,
+			textOnly: true,
+			fields: [
+				modelField,
+				{
+					key: "executable",
+					label: "agy executable",
+					placeholder: "Absolute path to the Antigravity CLI",
+					advanced: true,
+					description:
+						"Leave empty to find the Antigravity CLI automatically, or enter its absolute executable path.",
 				},
 			],
 		},
@@ -326,19 +378,16 @@ export function externalModelMetadata(
 	model: ExternalModelOption,
 ): ExternalModelMetadata {
 	const normalized = normalizeExternalModel(model);
-	const providerName = provider === "claude-code" ? "Claude Code" : "Codex";
-	const vision = provider === "claude-code" ? false : normalized.supportsVision;
+	const display = EXTERNAL_PROVIDER_DISPLAY[provider];
+	const vision = display.textOnly ? false : normalized.supportsVision;
 	const tags: string[] = [provider, "chat"];
 	if (normalized.supportedReasoningEfforts?.length) tags.push("reasoning");
 	if (vision === true) tags.push("vision");
 	return {
 		name: normalized.name,
 		description:
-			normalized.description ?? `${normalized.name} via ${providerName}.`,
-		icon:
-			provider === "claude-code"
-				? "/provider/anthropic.webp"
-				: "/provider/gpt.webp",
+			normalized.description ?? `${normalized.name} via ${display.name}.`,
+		icon: display.icon,
 		tags,
 		...(normalized.contextWindow !== undefined && {
 			contextLength: normalized.contextWindow,

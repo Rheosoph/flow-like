@@ -27,11 +27,15 @@ export function appFamily(type: OrgAppType | null | undefined): AppFamily {
 			return "agents";
 		case "CustomInterface":
 		case "Form":
+		case "ApiService":
+		case "Learning":
 			return "apps";
 		case "DataFocus":
 		case "Analytics":
+		case "KnowledgeBase":
 			return "data";
 		case "DataPipeline":
+		case "Automation":
 			return "automations";
 		default:
 			return "other";

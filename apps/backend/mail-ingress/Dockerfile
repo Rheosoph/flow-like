@@ -6,6 +6,7 @@ WORKDIR /app
 COPY . .
 RUN --mount=type=cache,target=/cargo-home,id=mail-ingress-cargo-home-rust-beta-2026-09-27,sharing=shared \
     --mount=type=cache,target=/app/target,id=mail-ingress-target-rust-beta-2026-09-27,sharing=locked \
+    sh .github/scripts/refresh-cargo-source-mtimes.sh && \
     CARGO_HOME=/cargo-home cargo build --locked --release --package flow-like-mail-ingress && \
     cp /app/target/release/flow-like-mail-ingress /tmp/flow-like-mail-ingress
 

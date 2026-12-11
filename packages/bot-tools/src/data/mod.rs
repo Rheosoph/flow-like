@@ -165,6 +165,7 @@ pub struct DataQueryArgs {
     pub sql: String,
     /// Named parameters, referenced as `$name`.
     #[serde(default)]
+    #[schemars(schema_with = "crate::spec::any_json_value_schema")]
     pub params: Option<Value>,
     /// Rows shown (default 50, at most 200).
     #[serde(default)]

@@ -20,8 +20,10 @@ import { cn } from "../../../../lib/utils";
 import { useBackend } from "../../../../state/backend-state";
 import type {
 	ExecuteSqlResult,
+	ForecastResample,
 	ForecastTimestampFormat,
 	SavedStudioForecast,
+	StudioForecastMappingPatch,
 	StudioForecastPayload,
 } from "../../../../state/backend-state/query-state";
 import { Button } from "../../../ui/button";
@@ -53,8 +55,18 @@ import {
 	timestampValue,
 	visibleCovariatePoints,
 } from "./forecast-data";
+import {
+	ForecastDataCheck,
+	ForecastFindings,
+	ForecastIntervalOverride,
+} from "./forecast-data-check";
 import { ForecastLibrary } from "./forecast-library";
 import { ForecastMetrics } from "./forecast-metrics";
+import {
+	applyMappingPatch,
+	blockingReason,
+	isBadRequestError,
+} from "./forecast-resample";
 import {
 	ForecastSetupReview,
 	type ForecastSetupStep,
@@ -73,6 +85,7 @@ import {
 	nativeTimestampUnit,
 	timestampFormatOptions,
 } from "./forecast-timestamps";
+import { useForecastInspection } from "./use-forecast-inspection";
 
 export interface ForecastWorkspaceProps {
 	appId: string;
@@ -144,8 +157,10 @@ function ForecastWorkspaceBody({
 	const [holdout, setHoldout] = useState("12");
 	const [backtestOffset, setBacktestOffset] = useState(0);
 	const [frequency, setFrequency] = useState("");
+	const [resample, setResample] = useState<ForecastResample | null>(null);
 	const [running, setRunning] = useState(false);
 	const [runError, setRunError] = useState<string | null>(null);
+	const [runBadRequest, setRunBadRequest] = useState(false);
 	const [run, setRun] = useState<ForecastRunSnapshot | null>(null);
 	const [savedOpening, setSavedOpening] = useState(false);
 	const [sourceRevision, setSourceRevision] = useState(0);
@@ -246,6 +261,7 @@ function ForecastWorkspaceBody({
 				.map((column) => column.name),
 			known_covariates: knownCovariates,
 			frequency_ms: frequency ? Number(frequency) : undefined,
+			resample: resample ?? undefined,
 		},
 		horizon: Number(horizon),
 		future_sql: knownCovariates.length > 0 ? selectedFutureSql : undefined,
@@ -267,6 +283,46 @@ function ForecastWorkspaceBody({
 			});
 	const stale =
 		run !== null && (run.fingerprint !== fingerprint || runError !== null);
+	const frequencyValid =
+		!frequency ||
+		(Number.isSafeInteger(Number(frequency)) && Number(frequency) > 0);
+	const horizonValid =
+		Number.isSafeInteger(Number(horizon)) &&
+		Number(horizon) >= 1 &&
+		Number(horizon) <= 65536;
+	const check = useForecastInspection({
+		enabled:
+			sourceReady &&
+			Boolean(timestamp) &&
+			targets.length > 0 &&
+			!timestampInspection.error &&
+			frequencyValid &&
+			(knownCovariates.length === 0 || Boolean(selectedFutureSql.trim())),
+		appId,
+		userScoped,
+		queryState: backend.queryState,
+		payload: {
+			sql: sourceSql,
+			params: requestExtras.params,
+			mapping: payload.mapping,
+			horizon: horizonValid ? Number(horizon) : undefined,
+			future_sql: knownCovariates.length > 0 ? selectedFutureSql : undefined,
+			future_params: requestExtras.future_params,
+			budget: requestExtras.budget,
+		},
+	});
+	const checkBlock =
+		check.status === "done" ? blockingReason(check.inspection) : null;
+	const applyFix = (patch: StudioForecastMappingPatch) => {
+		const next = applyMappingPatch({ resample, seriesId, frequency }, patch);
+		setRunError(null);
+		setResample(next.resample);
+		setFrequency(next.frequency);
+		if (next.seriesId !== seriesId) {
+			setSeriesId(next.seriesId);
+			setTargets((current) => withoutSeriesTarget(current, next.seriesId));
+		}
+	};
 	const catalog = useMemo(
 		() => ({
 			tables: tables.map((name) => ({
@@ -378,7 +434,7 @@ function ForecastWorkspaceBody({
 		(!Number.isSafeInteger(Number(frequency)) || Number(frequency) <= 0)
 	)
 		mappingError =
-			"The time interval must be a positive whole number of milliseconds.";
+			"The time interval override must be a whole number of at least 1.";
 	else if (
 		selectedCovariates.some(
 			(column) => !covariateSupport[covariateRole(column.name)],
@@ -407,7 +463,7 @@ function ForecastWorkspaceBody({
 		modelError = "Use a holdout between 1 and 65,536 steps.";
 	const disabledReason = savedOpening
 		? "Wait for the saved prediction to open."
-		: (sourceError ?? mappingError ?? modelError);
+		: (sourceError ?? mappingError ?? checkBlock ?? modelError);
 
 	const runForecast = async (selectedOffset?: number) => {
 		if (disabledReason || runInFlight.current) return;
@@ -442,7 +498,12 @@ function ForecastWorkspaceBody({
 			setView(selectedOffset !== undefined ? "evaluation" : "forecast");
 			setSetupOpen(false);
 		} catch (error) {
-			if (sequence === runSequence.current) setRunError(getErrorMessage(error));
+			if (sequence === runSequence.current) {
+				setRunError(getErrorMessage(error));
+				const badRequest = isBadRequestError(error);
+				setRunBadRequest(badRequest);
+				if (badRequest) check.recheck();
+			}
 		} finally {
 			if (sequence === runSequence.current) {
 				runInFlight.current = false;
@@ -662,6 +723,7 @@ function ForecastWorkspaceBody({
 		setFrequency(
 			request.mapping.frequency_ms ? String(request.mapping.frequency_ms) : "",
 		);
+		setResample(request.mapping.resample ?? null);
 		setEvaluate(Boolean(request.backtest_horizon));
 		setHoldout(String(request.backtest_horizon || 12));
 		setBacktestOffset(request.backtest_offset ?? 0);
@@ -703,6 +765,7 @@ function ForecastWorkspaceBody({
 		setCovariates({});
 		setHorizon("24");
 		setFrequency("");
+		setResample(null);
 		setEvaluate(false);
 		setHoldout("12");
 		setBacktestOffset(0);
@@ -892,9 +955,9 @@ function ForecastWorkspaceBody({
 								<p className="text-xs font-medium">
 									{timestampInspection.label} · UTC
 								</p>
-								{timestampInspection.samples.map((sample, index) => (
+								{timestampInspection.samples.map((sample) => (
 									<p
-										key={index}
+										key={sample.row}
 										className="break-all font-mono text-[11px] text-muted-foreground"
 									>
 										{sample.raw} →{" "}
@@ -951,12 +1014,12 @@ function ForecastWorkspaceBody({
 							<p className="text-xs leading-relaxed text-muted-foreground">
 								{seriesId
 									? "Each distinct ID gets an independent prediction. Holdout evaluation measures accuracy separately for each group. All groups are included in the run and saved together."
-									: "Rows are used as one series. For an overall total or average, aggregate the values by timestamp in your source SQL first."}
+									: "Rows are used as one series. The data check below shows whether they are spaced evenly enough to forecast."}
 							</p>
 							<p className="text-xs leading-relaxed text-muted-foreground">
 								Choose a Series ID such as machine_id to split a shared table.
-								Each group needs one row per timestamp. Aggregate or pivot
-								multiple sensor readings at the same time before forecasting.
+								Pick a column that repeats across rows, not one that is unique
+								per row.
 							</p>
 							<Button
 								type="button"
@@ -972,6 +1035,12 @@ function ForecastWorkspaceBody({
 								Edit source SQL
 							</Button>
 						</div>
+						<ForecastDataCheck
+							check={check}
+							resample={resample}
+							onFix={applyFix}
+							onResampleChange={setResample}
+						/>
 						<div className="space-y-2">
 							<Label className="text-xs">Metrics to forecast</Label>
 							<div className="flex flex-wrap gap-1.5">
@@ -1063,24 +1132,10 @@ function ForecastWorkspaceBody({
 							<summary className="cursor-pointer text-muted-foreground">
 								Time interval override
 							</summary>
-							<div className="mt-2 space-y-1.5">
-								<Label htmlFor="forecast-frequency" className="text-xs">
-									Milliseconds per step
-								</Label>
-								<Input
-									id="forecast-frequency"
-									value={frequency}
-									type="number"
-									min={1}
-									step={1}
-									placeholder="Infer from timestamps"
-									onChange={(event) => setFrequency(event.target.value)}
-									className="h-8"
-								/>
-								<p className="text-[10px] text-muted-foreground">
-									Timestamps must be regularly spaced within each series.
-								</p>
-							</div>
+							<ForecastIntervalOverride
+								value={frequency}
+								onChange={setFrequency}
+							/>
 						</details>
 					</>
 				)}
@@ -1427,6 +1482,16 @@ function ForecastWorkspaceBody({
 									<p className="mt-1 break-words text-xs leading-relaxed">
 										{runError}
 									</p>
+									{runBadRequest &&
+										check.status === "done" &&
+										check.inspection.findings.length > 0 && (
+											<div className="mt-3 rounded-md bg-background/60 p-3 text-foreground">
+												<ForecastFindings
+													inspection={check.inspection}
+													onFix={applyFix}
+												/>
+											</div>
+										)}
 								</div>
 							)}
 							<div className="flex flex-wrap items-center justify-between gap-3">

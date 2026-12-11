@@ -1,8 +1,22 @@
+/** Public branding overrides injected by the web container at startup. */
+export interface PublicWebBranding {
+	name?: string;
+	title?: string;
+	description?: string;
+	siteUrl?: string;
+	logoUrl?: string;
+	logoLightUrl?: string;
+	faviconUrl?: string;
+	ogImageUrl?: string;
+	themeColor?: string;
+}
+
 /** Public container settings shared by web and UI API consumers. Never secrets. */
 export interface PublicWebConfig {
 	apiUrl?: string;
 	redirectUrl?: string;
 	logoutUrl?: string;
+	branding?: PublicWebBranding;
 }
 
 interface ConfigSource {
@@ -50,6 +64,126 @@ function validatePublicUrl(value: unknown, name: string): string {
 	return value;
 }
 
+function validateBrandText(
+	value: unknown,
+	name: string,
+	maxLength: number,
+): string | undefined {
+	if (value === undefined || value === null) return undefined;
+	if (typeof value !== "string") {
+		throw new Error(`Invalid public web configuration: ${name}`);
+	}
+	const trimmed = value.trim();
+	if (!trimmed) return undefined;
+	// Code points, matching the container's Python check.
+	const characters = Array.from(trimmed);
+	if (
+		characters.length > maxLength ||
+		characters.some((character) => {
+			const code = character.charCodeAt(0);
+			return code < 32 || code === 127;
+		})
+	) {
+		throw new Error(`Invalid public web configuration: ${name}`);
+	}
+	return trimmed;
+}
+
+function validateBrandColor(value: unknown, name: string): string | undefined {
+	if (value === undefined || value === null) return undefined;
+	if (typeof value !== "string") {
+		throw new Error(`Invalid public web configuration: ${name}`);
+	}
+	const trimmed = value.trim();
+	if (!trimmed) return undefined;
+	if (!/^#[0-9a-fA-F]{6}$/.test(trimmed)) {
+		throw new Error(`Invalid public web configuration: ${name}`);
+	}
+	return trimmed;
+}
+
+function validateBrandAssetUrl(
+	value: unknown,
+	name: string,
+): string | undefined {
+	if (value === undefined || value === null) return undefined;
+	if (typeof value !== "string") {
+		throw new Error(`Invalid public web configuration: ${name}`);
+	}
+	const trimmed = value.trim();
+	if (!trimmed) return undefined;
+	if (trimmed.startsWith("/")) {
+		if (
+			trimmed.startsWith("//") ||
+			trimmed.length > 2048 ||
+			/[\s\\?#]/u.test(trimmed) ||
+			trimmed.split("/").includes("..") ||
+			Array.from(trimmed).some((character) => {
+				const code = character.charCodeAt(0);
+				return code < 32 || code === 127;
+			})
+		) {
+			throw new Error(`Invalid public web configuration: ${name}`);
+		}
+		return trimmed;
+	}
+	return validatePublicUrl(trimmed, name);
+}
+
+function resolveBrandingConfig(raw: unknown): PublicWebBranding | undefined {
+	if (raw === undefined || raw === null) return undefined;
+	if (typeof raw !== "object" || Array.isArray(raw)) {
+		throw new Error("Invalid public web configuration: branding");
+	}
+	const record = raw as Record<string, unknown>;
+	const branding: PublicWebBranding = {};
+	const name = validateBrandText(record.name, "branding.name", 120);
+	const title = validateBrandText(record.title, "branding.title", 200);
+	const description = validateBrandText(
+		record.description,
+		"branding.description",
+		500,
+	);
+	const siteUrl =
+		record.siteUrl !== undefined &&
+		record.siteUrl !== null &&
+		record.siteUrl !== ""
+			? validatePublicUrl(record.siteUrl, "branding.siteUrl").replace(
+					/\/+$/,
+					"",
+				)
+			: undefined;
+	const logoUrl = validateBrandAssetUrl(record.logoUrl, "branding.logoUrl");
+	const logoLightUrl = validateBrandAssetUrl(
+		record.logoLightUrl,
+		"branding.logoLightUrl",
+	);
+	const faviconUrl = validateBrandAssetUrl(
+		record.faviconUrl,
+		"branding.faviconUrl",
+	);
+	const ogImageUrl = validateBrandAssetUrl(
+		record.ogImageUrl,
+		"branding.ogImageUrl",
+	);
+	const themeColor = validateBrandColor(
+		record.themeColor,
+		"branding.themeColor",
+	);
+
+	if (name !== undefined) branding.name = name;
+	if (title !== undefined) branding.title = title;
+	if (description !== undefined) branding.description = description;
+	if (siteUrl !== undefined) branding.siteUrl = siteUrl;
+	if (logoUrl !== undefined) branding.logoUrl = logoUrl;
+	if (logoLightUrl !== undefined) branding.logoLightUrl = logoLightUrl;
+	if (faviconUrl !== undefined) branding.faviconUrl = faviconUrl;
+	if (ogImageUrl !== undefined) branding.ogImageUrl = ogImageUrl;
+	if (themeColor !== undefined) branding.themeColor = themeColor;
+
+	return Object.keys(branding).length > 0 ? branding : undefined;
+}
+
 /** Pure resolver, shared by browser accessors and tests. */
 export function resolvePublicWebConfig(source: ConfigSource): PublicWebConfig {
 	if (!source.runtimeEnabled) return source.buildConfig;
@@ -68,6 +202,8 @@ export function resolvePublicWebConfig(source: ConfigSource): PublicWebConfig {
 			"Public web runtime configuration is missing or unsupported",
 		);
 	}
+	const branding =
+		"branding" in config ? resolveBrandingConfig(config.branding) : undefined;
 	return {
 		apiUrl: validatePublicUrl(config.apiUrl, "apiUrl").replace(/\/+$/, ""),
 		redirectUrl:
@@ -78,6 +214,7 @@ export function resolvePublicWebConfig(source: ConfigSource): PublicWebConfig {
 			"logoutUrl" in config
 				? validatePublicUrl(config.logoutUrl, "logoutUrl")
 				: new URL("/", source.browserOrigin).href,
+		...(branding ? { branding } : {}),
 	};
 }
 
@@ -107,4 +244,24 @@ export function getPublicApiUrl(): string {
 		);
 	}
 	return "https://api.flow-like.com";
+}
+
+export function getPlatformBranding(): PublicWebBranding {
+	try {
+		return getPublicWebConfig().branding ?? {};
+	} catch {
+		return {};
+	}
+}
+
+export function getPlatformName(): string {
+	return getPlatformBranding().name ?? "Flow-Like";
+}
+
+export function getPlatformLogoUrl(variant: "dark" | "light" = "dark"): string {
+	const branding = getPlatformBranding();
+	if (variant === "light") {
+		return branding.logoLightUrl ?? branding.logoUrl ?? "/app-logo-light.webp";
+	}
+	return branding.logoUrl ?? "/app-logo.webp";
 }

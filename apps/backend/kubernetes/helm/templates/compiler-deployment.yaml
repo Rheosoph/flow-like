@@ -35,6 +35,7 @@ spec:
           image: {{ include "flow-like.image" (dict "image" .Values.compiler.image "global" .Values.global) | quote }}
           imagePullPolicy: {{ .Values.compiler.image.pullPolicy }}
           env:
+            {{- include "flow-like.trustEnv" . | nindent 12 }}
             - name: PORT
               value: "{{ .Values.compiler.service.port }}"
             - name: METRICS_PORT
@@ -76,6 +77,7 @@ spec:
           securityContext:
             {{- include "flow-like.containerSecurityContext" . | nindent 12 }}
           volumeMounts:
+            {{- include "flow-like.trustMount" . | nindent 12 }}
             - name: tmp
               mountPath: /tmp
           ports:
@@ -100,6 +102,7 @@ spec:
             {{- toYaml . | nindent 12 }}
           {{- end }}
       volumes:
+        {{- include "flow-like.trustVolume" . | nindent 8 }}
         - name: tmp
           emptyDir:
             sizeLimit: 256Mi

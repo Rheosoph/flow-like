@@ -237,15 +237,25 @@ impl<H: HttpClientExt + Clone + 'static> HttpClientExt for AuthorizedHttpClient<
         async move {
             client.admit(&request)?;
             client.configure_body(&mut request)?;
-            retry::send(&request, || {
+            let meter = crate::cost_meter::current();
+            let response = retry::send(&request, || {
                 let mut attempt = request.clone();
                 let client = &client;
                 async move {
                     client.authorize(&mut attempt).await?;
-                    client.inner.send(attempt).await
+                    client.inner.send::<Bytes, Bytes>(attempt).await
                 }
             })
-            .await
+            .await?;
+            let (parts, body) = response.into_parts();
+            let body: LazyBody<U> = Box::pin(async move {
+                let body = body.await?;
+                if let Some(meter) = &meter {
+                    crate::cost_meter::record_body(meter, &body);
+                }
+                Ok(U::from(body))
+            });
+            Ok(Response::from_parts(parts, body))
         }
     }
 
@@ -276,7 +286,8 @@ impl<H: HttpClientExt + Clone + 'static> HttpClientExt for AuthorizedHttpClient<
         async move {
             client.admit(&request)?;
             client.configure_body(&mut request)?;
-            retry::send(&request, || {
+            let meter = crate::cost_meter::current();
+            let response = retry::send(&request, || {
                 let mut attempt = request.clone();
                 let client = &client;
                 async move {
@@ -284,7 +295,11 @@ impl<H: HttpClientExt + Clone + 'static> HttpClientExt for AuthorizedHttpClient<
                     client.inner.send_streaming(attempt).await
                 }
             })
-            .await
+            .await?;
+            Ok(match meter {
+                Some(meter) => response.map(|body| crate::cost_meter::record_stream(meter, body)),
+                None => response,
+            })
         }
     }
 }

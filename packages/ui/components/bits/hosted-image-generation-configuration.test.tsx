@@ -124,6 +124,37 @@ test("changing image providers resets model and price while tier edits preserve 
 		expect(container.querySelector('[role="alert"]')?.textContent).toContain(
 			"price",
 		);
+		await input("Access tier", "PRO");
+		await select("Provider", "hosted:azure");
+		expect(parameters.provider).toEqual({
+			provider_name: "hosted:azure",
+			model_id: "",
+			params: { tier: "PRO", flavor: "openai" },
+		});
+		await input("Deployment name", "FLUX.2-pro");
+		await select("API flavor", "bfl");
+		expect(container.querySelector('[role="alert"]')?.textContent).toContain(
+			"route",
+		);
+		await input("Route", "flux-2-pro");
+		await input("USD for the first megapixel", "0.03");
+		await input("USD per additional megapixel", "0.015");
+		expect(parameters.provider).toEqual({
+			provider_name: "hosted:azure",
+			model_id: "FLUX.2-pro",
+			params: { tier: "PRO", flavor: "bfl", route: "flux-2-pro" },
+		});
+		expect(parameters.pricing).toEqual({
+			request_micro_usd: 30_000,
+			additional_megapixel_micro_usd: 15_000,
+		});
+		expect(container.querySelector('[role="alert"]')).toBeNull();
+		await select("API flavor", "mai");
+		expect(parameters.pricing).toEqual({});
+		await input("USD per 1M input tokens", "5");
+		await input("USD per 1M output tokens", "38");
+		await input("Maximum pixels", "2359296");
+		expect(validateHostedImageParameters(parameters)).toBeNull();
 		expect(parameters.unrelated).toEqual({ retained: true });
 	} finally {
 		await act(async () => root.unmount());

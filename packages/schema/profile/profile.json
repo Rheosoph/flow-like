@@ -95,6 +95,12 @@
 			},
 			"default": []
 		},
+		"template_bots": {
+			"type": "array",
+			"items": {
+				"$ref": "#/$defs/TemplateBot"
+			}
+		},
 		"settings": {
 			"$ref": "#/$defs/Settings",
 			"default": {
@@ -270,12 +276,12 @@
 				"SystemOne",
 				"Tts",
 				"Stt",
+				"Forecasting",
 				"Embedding",
 				"ImageEmbedding",
 				"File",
 				"Media",
 				"ImageGeneration",
-				"Forecasting",
 				"VideoGeneration",
 				"Template",
 				"Tokenizer",
@@ -415,6 +421,88 @@
 				}
 			},
 			"required": ["slug", "name", "creator_name", "creator_slug"]
+		},
+		"TemplateBot": {
+			"type": "object",
+			"properties": {
+				"id": {
+					"type": "string",
+					"default": "c33b1xeqve72jv2w8g5m3kwk"
+				},
+				"name": {
+					"type": "string"
+				},
+				"description": {
+					"type": ["string", "null"],
+					"default": null
+				},
+				"instructions": {
+					"type": ["string", "null"],
+					"default": null
+				},
+				"appearance": {
+					"default": {
+						"kind": "pip"
+					}
+				},
+				"preset_id": {
+					"type": ["string", "null"],
+					"default": null
+				},
+				"model": {
+					"default": null
+				},
+				"embedding_model": {
+					"type": ["string", "null"],
+					"default": null
+				},
+				"stt_model": {
+					"type": ["string", "null"],
+					"default": null
+				},
+				"tts_model": {
+					"type": ["string", "null"],
+					"default": null
+				},
+				"image_model": {
+					"type": ["string", "null"],
+					"default": null
+				},
+				"vision_model": {
+					"type": ["string", "null"],
+					"default": null
+				},
+				"subtask_model": {
+					"type": ["string", "null"],
+					"default": null
+				},
+				"classification": {
+					"default": null
+				},
+				"capabilities": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					},
+					"default": []
+				},
+				"location": {
+					"type": ["string", "null"],
+					"default": null
+				},
+				"app_ids": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					},
+					"default": []
+				},
+				"others_can_invite": {
+					"type": "boolean",
+					"default": false
+				}
+			},
+			"required": ["name"]
 		},
 		"Settings": {
 			"type": "object",

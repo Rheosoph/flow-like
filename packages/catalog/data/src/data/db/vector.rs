@@ -5,7 +5,7 @@ use flow_like::flow::{
 };
 #[cfg(feature = "execute")]
 use flow_like_storage::databases::vector::{
-    buffered::BufferedVectorStore, lancedb::LanceDBVectorStore,
+    append_commit::AppendScope, buffered::BufferedVectorStore, lancedb::LanceDBVectorStore,
 };
 use flow_like_types::async_trait;
 #[cfg(feature = "execute")]
@@ -248,6 +248,14 @@ impl NodeLogic for CreateLocalDatabaseNode {
             {
                 lance_store.set_write_options(opts.clone());
             }
+            if let Some(committer) = callbacks.append_committer.clone() {
+                let scope = if user_scoped {
+                    AppendScope::User
+                } else {
+                    AppendScope::App
+                };
+                lance_store = lance_store.with_append_committer(committer, scope);
+            }
             if let Some(decorator) = decorator {
                 lance_store = decorator(database_path.clone(), lance_store).await?;
             }
@@ -391,6 +399,33 @@ mod tests {
             warnings(&context),
             vec!["Table 'stale' in apps/app/storage/db is stale".to_string()]
         );
+    }
+
+    #[tokio::test]
+    async fn a_view_of_a_write_through_database_writes_through() -> flow_like_types::Result<()> {
+        let mut context = test_context().await;
+        let directory = tempfile::tempdir()?;
+        let store = LanceDBVectorStore::new(directory.path().to_path_buf(), "items".into()).await?;
+        let source = NodeDBConnection {
+            cache_key: "db_items".into(),
+        };
+        let cached: Arc<dyn Cacheable> = Arc::new(CachedDB {
+            db: Arc::new(RwLock::new(BufferedVectorStore::new(store.clone(), 0))),
+        });
+        context
+            .cache
+            .write()
+            .await
+            .insert(source.cache_key.clone(), cached);
+
+        let view = references::cache_view(&mut context, source, store).await?;
+        let cache = context.cache.read().await;
+        let view = cache
+            .get(&view.cache_key)
+            .and_then(|entry| entry.as_any().downcast_ref::<CachedDB>())
+            .expect("the view is cached as a database");
+        assert_eq!(view.db.read().await.batch_size(), 1);
+        Ok(())
     }
 
     #[tokio::test]

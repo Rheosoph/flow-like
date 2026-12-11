@@ -3,7 +3,7 @@ export const nlDataDeletion = {
 	"dataDeletion.title": "Gegevensverwijdering en uw privacy",
 	"dataDeletion.description":
 		"Ontdek welke gegevens Flow-Like opslaat, hoe u de app anoniem kunt gebruiken en hoe u verwijdering van uw gegevens kunt aanvragen.",
-	"dataDeletion.lastUpdated": "12 februari 2026",
+	"dataDeletion.lastUpdated": "10 december 2026",
 	"dataDeletion.intro":
 		"Bij Flow-Like hechten we waarde aan transparantie en respect voor uw privacy. Op deze pagina leggen we uit welke gegevens we verzamelen, hoe u onze applicaties zonder account kunt gebruiken en hoe u verwijdering van uw persoonlijke gegevens kunt aanvragen.",
 
@@ -33,7 +33,7 @@ export const nlDataDeletion = {
 	// Pad 2: Met account
 	"dataDeletion.withAccount.title": "Met account",
 	"dataDeletion.withAccount.subtitle": "Flow-Like-cloudfuncties gebruiken",
-	"dataDeletion.withAccount.badge": "Verwijderingsverzoek vereist",
+	"dataDeletion.withAccount.badge": "Verwijderen in de app",
 	"dataDeletion.withAccount.description":
 		"Als u een account hebt aangemaakt of cloudservices gebruikt, slaan we bepaalde gegevens op die op verzoek verwijderd kunnen worden.",
 
@@ -59,28 +59,28 @@ export const nlDataDeletion = {
 		"We volgen uw surfgedrag buiten onze diensten niet",
 
 	// Verwijderingsstappen
-	"dataDeletion.withAccount.howToDelete": "Hoe u verwijdering kunt aanvragen",
-	"dataDeletion.withAccount.step1": "Stuur een e-mail naar",
-	"dataDeletion.withAccount.step1Email": "privacy@flow-like.com",
-	"dataDeletion.withAccount.step1Detail":
-		"vanaf het e-mailadres dat aan uw account is gekoppeld",
-	"dataDeletion.withAccount.step2": "Gebruik als onderwerp:",
-	"dataDeletion.withAccount.step2Subject": "Verzoek tot gegevensverwijdering",
+	"dataDeletion.withAccount.howToDelete": "Hoe u uw account verwijdert",
+	"dataDeletion.withAccount.step1":
+		"Open Instellingen → Account → Account verwijderen in een Flow-Like-app of op",
+	"dataDeletion.withAccount.step2":
+		"Controleer wat wordt verwijderd en typ DELETE om te bevestigen",
 	"dataDeletion.withAccount.step3":
-		"Bevestig in de e-mail dat u wilt dat al uw persoonlijke gegevens worden verwijderd",
+		"Uw account gaat een herstelperiode van 30 dagen in. Log binnen die 30 dagen in om het te herstellen.",
 	"dataDeletion.withAccount.processingTime":
-		"We verwerken uw verzoek binnen 30 dagen en sturen u een bevestiging zodra uw gegevens zijn verwijderd.",
+		"Hebt u geen toegang tot uw account, stuur dan een verwijderingsverzoek vanaf het e-mailadres van uw account naar",
 
 	// Na verwijdering
 	"dataDeletion.withAccount.afterDeletion": "Na verwijdering",
 	"dataDeletion.withAccount.after1":
-		"Uw account en alle bijbehorende gegevens worden permanent verwijderd",
+		"Na de herstelperiode van 30 dagen worden uw account, profiel en inloggegevens permanent verwijderd",
 	"dataDeletion.withAccount.after2":
-		"Cloud-gesynchroniseerde workflows en instellingen worden verwijderd",
+		"Cloud-gesynchroniseerde workflows, apps waarvan u de enige eigenaar bent, bot-werkruimten, bestanden en pushtokens worden verwijderd",
 	"dataDeletion.withAccount.after3":
 		"Lokale gegevens op uw apparaten worden niet beïnvloed",
 	"dataDeletion.withAccount.after4":
-		"Deze actie is onomkeerbaar — gegevens kunnen niet worden hersteld",
+		"Na de herstelperiode van 30 dagen kan de verwijdering niet ongedaan worden gemaakt",
+	"dataDeletion.withAccount.after5":
+		"Wettelijk verplichte facturatie- en belastinggegevens (tot 10 jaar), reeds verzonden berichten aan andere ontvangers, auditlogboeken van gedeelde apps en uitgegeven certificaten blijven bewaard",
 
 	// Rechten
 	"dataDeletion.rights.title": "Uw rechten",

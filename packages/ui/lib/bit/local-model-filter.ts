@@ -2,6 +2,7 @@ import { asArray } from "../response-shape";
 import type { IBit } from "../schema";
 import { IBitTypes } from "../schema";
 import { supportsCustomRequestParams } from "./custom-request-params";
+import { isNativeOnlyProviderName } from "./external-model-providers";
 
 const LLM_BIT_TYPES: ReadonlySet<string> = new Set([
 	IBitTypes.Llm,
@@ -76,7 +77,7 @@ export function isHostableLlmModel(
 	bit: IBit,
 	capabilities: LocalModelHostCapabilities,
 ): boolean {
-	if (normalizedProviderName(bit) === "custom:claude-code") {
+	if (isNativeOnlyProviderName(normalizedProviderName(bit))) {
 		return capabilities.canUseNativeAgentProviders === true;
 	}
 	// Only a host with a device connector reaches a device's models; runs

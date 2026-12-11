@@ -245,12 +245,26 @@ async fn resolve_connection_with_access(
     scope: &ScopeParams,
     access: ConnectionAccess,
 ) -> Result<Connection, ApiError> {
-    if scope.is_user_scoped() {
-        let sub = user.sub()?;
+    let sub = if scope.is_user_scoped() {
+        Some(user.sub()?)
+    } else {
+        None
+    };
+    connect_app_database(state, sub.as_deref(), app_id, access).await
+}
+
+/// Opens the app database, or the user's database when `user_sub` is set.
+pub async fn connect_app_database(
+    state: &AppState,
+    user_sub: Option<&str>,
+    app_id: &str,
+    access: ConnectionAccess,
+) -> Result<Connection, ApiError> {
+    if let Some(sub) = user_sub {
         let credentials = state
-            .scoped_credentials(&sub, app_id, access.credentials_access())
+            .scoped_credentials(sub, app_id, access.credentials_access())
             .await?;
-        let builder = credentials.to_db_scoped(&sub, app_id).await?;
+        let builder = credentials.to_db_scoped(sub, app_id).await?;
         Ok(builder.execute().await?)
     } else {
         let credentials = state.master_credentials().await?;
@@ -271,6 +285,10 @@ pub fn routes() -> Router<AppState> {
         .route("/queries/describe", post(query_parameters::describe_query))
         .route("/queries/options", post(query_parameters::query_options))
         .route("/queries/forecast", post(forecasting::forecast_query))
+        .route(
+            "/queries/forecast/inspect",
+            post(forecasting::inspect_forecast_query),
+        )
         .route("/forecasts", saved_forecasts::collection_routes())
         .route(
             "/forecasts/{forecast_id}",
