@@ -2024,6 +2024,7 @@
 		"email": "",
 		"event": "",
 		"host": "",
+		"hostCommand": "",
 		"other": "",
 		"ownerBrowser": "",
 		"page": "",

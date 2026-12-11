@@ -43,6 +43,7 @@ bot-host = [
     "dep:flow-like",
     "dep:flow-like-bot-host",
     "dep:flow-like-bot-tools",
+    "flow-like-bot-tools/wasix",
     "dep:flow-like-bot-tools-host",
     "dep:flow-like-local-bots",
     "dep:flow-like-model-provider",

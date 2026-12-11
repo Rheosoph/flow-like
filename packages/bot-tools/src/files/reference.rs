@@ -189,11 +189,42 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
         .collect()
 }
 
+/// The registered `model/*` types where `mime_guess` has a wrong (`.stl` is a certificate trust
+/// list there, `.obj` a TGIF drawing) or no entry; they match the UI's 3D viewers.
+const MODEL_MIME_TYPES: &[(&str, &str)] = &[
+    ("stl", "model/stl"),
+    ("obj", "model/obj"),
+    ("3mf", "model/3mf"),
+];
+
 pub fn guess_mime(path: &str) -> String {
-    mime_guess::from_path(path)
-        .first_raw()
+    let extension = std::path::Path::new(path)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or_default();
+    MODEL_MIME_TYPES
+        .iter()
+        .find(|(known, _)| known.eq_ignore_ascii_case(extension))
+        .map(|(_, mime)| *mime)
+        .or_else(|| mime_guess::from_path(path).first_raw())
         .unwrap_or("application/octet-stream")
         .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::guess_mime;
+
+    #[test]
+    fn three_d_models_get_their_registered_model_types() {
+        assert_eq!(guess_mime("out/tetra.stl"), "model/stl");
+        assert_eq!(guess_mime("PART.STL"), "model/stl");
+        assert_eq!(guess_mime("mesh.obj"), "model/obj");
+        assert_eq!(guess_mime("print.3mf"), "model/3mf");
+        assert_eq!(guess_mime("scene.glb"), "model/gltf-binary");
+        assert_eq!(guess_mime("chart.png"), "image/png");
+        assert_eq!(guess_mime("README"), "application/octet-stream");
+    }
 }
 
 pub fn handle_for(app_id: &str, path: &str, bytes: &[u8], mime: &str) -> WorkspaceHandle {

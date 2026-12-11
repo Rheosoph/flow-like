@@ -365,7 +365,7 @@ pub(crate) async fn execute(
         )
         .await,
     ))
-    .with_shell(shell_backend(app, &runtime.context.bot_id).await)
+    .with_host_shell(host_shell(app, &runtime.context.bot_id).await)
     .with_notifier(crate::bot_host::notifier_for_turn(
         app,
         &runtime.context.bot_id,
@@ -688,7 +688,7 @@ pub(crate) struct DesktopToolEnv {
     sessions: Arc<MemorySessions>,
     cancellation: CancellationToken,
     allow_expensive_documents: bool,
-    shell: Option<Arc<dyn ShellBackend>>,
+    host_shell: Option<Arc<dyn ShellBackend>>,
     machine: LocalMachine,
     scheduler: Option<Arc<dyn flow_like_bot_tools::Scheduler>>,
     skills: Option<Arc<dyn flow_like_bot_tools::SkillHost>>,
@@ -724,7 +724,9 @@ fn shell_dir(project_dir: &std::path::Path, bot_id: &str) -> std::path::PathBuf 
         .join(name)
 }
 
-async fn shell_backend(app: &AppHandle, bot_id: &str) -> Option<Arc<dyn ShellBackend>> {
+/// This computer's own programs, for `shell_run` with `outside_sandbox`; `shell_run` otherwise
+/// runs in the WASIX sandbox, the tools' default shell.
+async fn host_shell(app: &AppHandle, bot_id: &str) -> Option<Arc<dyn ShellBackend>> {
     if !SHELL_AVAILABLE {
         return None;
     }
@@ -749,7 +751,7 @@ impl DesktopToolEnv {
             sessions,
             cancellation,
             allow_expensive_documents,
-            shell: None,
+            host_shell: None,
             machine: LocalMachine::default(),
             scheduler: None,
             skills: None,
@@ -879,8 +881,8 @@ impl DesktopToolEnv {
         self
     }
 
-    pub(crate) fn with_shell(mut self, shell: Option<Arc<dyn ShellBackend>>) -> Self {
-        self.shell = shell;
+    pub(crate) fn with_host_shell(mut self, shell: Option<Arc<dyn ShellBackend>>) -> Self {
+        self.host_shell = shell;
         self
     }
 
@@ -1109,8 +1111,8 @@ impl ToolEnv for DesktopToolEnv {
         self.skills.clone()
     }
 
-    fn shell(&self) -> Option<Arc<dyn ShellBackend>> {
-        self.shell.clone()
+    fn host_shell(&self) -> Option<Arc<dyn ShellBackend>> {
+        self.host_shell.clone()
     }
 
     fn notifier(&self) -> Option<Arc<dyn flow_like_bot_tools::OwnerNotifier>> {

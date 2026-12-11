@@ -4,7 +4,7 @@ import type { IMetadata } from "../../lib/schema/bit/bit-pack";
 import type { LibraryItem } from "./library-types";
 import {
 	appPairs,
-	recentlyUpdatedItems,
+	lastTouchedMs,
 	recentlyUsedItems,
 	sortAppPairsByRecency,
 	sortItems,
@@ -209,22 +209,19 @@ describe("recentlyUsedItems", () => {
 	});
 });
 
-describe("recentlyUpdatedItems", () => {
+describe("lastTouchedMs", () => {
 	const day = 24 * 60 * 60;
-	const now = 100 * day * 1000;
-
-	test("keeps apps touched within the window, newest first", () => {
-		const items = [
-			item("old", "Old", 50 * day),
-			item("new", "New", 99 * day),
-			item("mid", "Mid", 90 * day),
-			item("never", "Never"),
-		];
-		expect(ids(recentlyUpdatedItems(items, now))).toEqual(["new", "mid"]);
-	});
 
 	test("reads the later of the app and metadata timestamps", () => {
-		const items = [item("a", "A", 10 * day, 0, 98 * day)];
-		expect(ids(recentlyUpdatedItems(items, now))).toEqual(["a"]);
+		expect(lastTouchedMs(item("a", "A", 10 * day, 0, 98 * day))).toBe(
+			98 * day * 1000,
+		);
+		expect(lastTouchedMs(item("b", "B", 99 * day, 0, 98 * day))).toBe(
+			99 * day * 1000,
+		);
+	});
+
+	test("is zero when neither timestamp is set", () => {
+		expect(lastTouchedMs(item("never", "Never"))).toBe(0);
 	});
 });

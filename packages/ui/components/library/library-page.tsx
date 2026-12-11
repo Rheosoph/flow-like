@@ -1,62 +1,60 @@
 "use client";
 
 import { useTranslation } from "@flow-like/locales";
-import { useQueryClient } from "@tanstack/react-query";
-import {
-	ArrowDownAZ,
-	Clock,
-	Eye,
-	EyeOff,
-	FilesIcon,
-	LayoutGridIcon,
-	Plus,
-	Search,
-	Sparkles,
-	X,
-} from "lucide-react";
+import { FilesIcon, LayoutGridIcon, Sparkles } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+	type ReactNode,
+	useCallback,
+	useEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import { toast } from "sonner";
-import { useInvoke } from "../../hooks/use-invoke";
 import { useIsMobile } from "../../hooks/use-mobile";
 import { useRecentAppScope, useRecentApps } from "../../hooks/use-recent-apps";
 import { useSearch } from "../../hooks/use-search-index";
 import { useAppCategoryLabel } from "../../lib/app-category";
 import { emitGuideEvent } from "../../lib/guide/guide-events";
 import { recordRecentApp } from "../../lib/recent-apps";
-import { asArray, isRecord } from "../../lib/response-shape";
-import type { IProfileApp } from "../../lib/schema/profile/profile";
-import { nowSystemTime } from "../../lib/time/now";
-import { useBackend } from "../../state/backend-state";
+import { cn } from "../../lib/utils";
 import { useRequestBotDen } from "../../state/bot-den";
 import { CreateFlowDialog } from "../create-flow-dialog";
-import { Button } from "../ui/button";
 import { EmptyState } from "../ui/empty-state";
-import { Input } from "../ui/input";
 import { useMobileHeader } from "../ui/mobile-header";
-import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
-import { JumpBackInShelf, RecentlyUpdatedRail } from "./library-recent";
+import { LibraryAppCard } from "./library-card";
+import { GridCell, MobileSuiteSheet, type RenderMember } from "./library-grid";
 import {
-	FavoritesSection,
+	ALL_FILTER,
+	FAVORITES_FILTER,
+	GRID_GAP,
+	GRID_MIN,
+	type LibraryCell,
+	type LibrarySection,
+	buildCells,
+	gridColumns,
+	insertDrawer,
+} from "./library-layout";
+import { QuickSettings, type QuickTarget } from "./library-quick-settings";
+import {
 	JoinInline,
 	JoinInlineExpanded,
 	LibrarySkeleton,
-	PinnedHero,
-	SearchResults,
-	Section,
 } from "./library-sub-components";
-import { SuiteShelf } from "./library-suite-shelf";
+import { suiteName } from "./library-suite";
+import { FilterBar, type FilterChip, LibraryToolbar } from "./library-toolbar";
 import type { LibraryItem, SortMode } from "./library-types";
 import {
-	CATEGORY_COLORS,
 	RECENT_SHELVES_MIN_APPS,
-	appPairs,
-	recentlyUpdatedItems,
+	compareItems,
 	recentlyUsedItems,
-	sortItems,
-	sortItemsByRank,
-	toLibraryItem,
 } from "./library-types";
+import {
+	type LibraryModel,
+	useCreateProject,
+	useLibraryModel,
+} from "./use-library-model";
 
 export interface LibraryPageProps {
 	onAppClick?: (appId: string) => void;
@@ -68,628 +66,540 @@ export interface LibraryPageProps {
 	}) => React.ReactNode;
 }
 
+const SORT_KEY = "library.sortMode";
+const GROUPED_KEY = "library.grouped";
+const PICK_UP_LIMIT = 4;
+const PICK_UP_LIMIT_MOBILE = 3;
+
+const parseSort = (raw: string | null): SortMode =>
+	raw === "alpha" ? "alpha" : "recent";
+const sortToString = (value: SortMode) => value;
+const parseGrouped = (raw: string | null) => raw !== "false";
+const groupedToString = (value: boolean) => String(value);
+
+function useStoredState<T>(
+	key: string,
+	parse: (raw: string | null) => T,
+	serialize: (value: T) => string,
+) {
+	const [value, setValue] = useState<T>(() =>
+		parse(
+			typeof window === "undefined" ? null : window.localStorage.getItem(key),
+		),
+	);
+	useEffect(() => {
+		window.localStorage.setItem(key, serialize(value));
+	}, [key, serialize, value]);
+	return [value, setValue] as const;
+}
+
+/** Width of an element, kept current with a ResizeObserver. */
+function useElementWidth() {
+	const [width, setWidth] = useState(0);
+	const observer = useRef<ResizeObserver | null>(null);
+	const ref = useCallback((node: HTMLElement | null) => {
+		observer.current?.disconnect();
+		observer.current = null;
+		if (!node) return;
+		setWidth(node.getBoundingClientRect().width);
+		observer.current = new ResizeObserver(([entry]) =>
+			setWidth(entry.contentRect.width),
+		);
+		observer.current.observe(node);
+	}, []);
+	useEffect(() => () => observer.current?.disconnect(), []);
+	return [ref, width] as const;
+}
+
+const SEARCH_OPTIONS = {
+	fields: [
+		"name",
+		"description",
+		"long_description",
+		"tags",
+		"use_case",
+		"app.primary_category",
+		"id",
+	],
+	boost: { name: 4, tags: 2, use_case: 1.5, description: 1 },
+};
+
+/** The grid's cells: search results, or the filtered sections, plus the open suite's drawer. */
+function useLibraryCells({
+	model,
+	query,
+	filter,
+	grouped,
+	sortMode,
+	openSuiteId,
+	columns,
+}: Readonly<{
+	model: LibraryModel;
+	query: string;
+	filter: string;
+	grouped: boolean;
+	sortMode: SortMode;
+	openSuiteId: string | null;
+	columns: number | null;
+}>): LibraryCell[] {
+	const searchResults = useSearch(model.itemsForDisplay, query, SEARCH_OPTIONS);
+	const needle = query.trim().toLocaleLowerCase();
+
+	return useMemo(() => {
+		const base: LibraryCell[] = needle
+			? [
+					...model.suiteGroups
+						.filter((suite) =>
+							suiteName(suite, "").toLocaleLowerCase().includes(needle),
+						)
+						.map(
+							(suite): LibraryCell => ({
+								kind: "suite",
+								key: `suite:${suite.group.id}`,
+								suite,
+							}),
+						),
+					...searchResults.map(
+						(item): LibraryCell => ({
+							kind: "app",
+							key: `app:${item.id}`,
+							item,
+						}),
+					),
+				]
+			: buildCells({
+					sections: model.sections,
+					filter,
+					grouped,
+					favorites: model.favoriteItems,
+					compare: (a, b) => compareItems(a, b, sortMode),
+				});
+		return columns === null ? base : insertDrawer(base, openSuiteId, columns);
+	}, [
+		needle,
+		searchResults,
+		model.suiteGroups,
+		model.sections,
+		model.favoriteItems,
+		filter,
+		grouped,
+		sortMode,
+		openSuiteId,
+		columns,
+	]);
+}
+
+/** A filter that no longer matches anything (its last app moved away) falls back to All. */
+function resolveFilter(filter: string, model: LibraryModel): string {
+	if (filter === FAVORITES_FILTER) {
+		return model.favoriteItems.length > 0 ? filter : ALL_FILTER;
+	}
+	return model.sections.some((section) => section.id === filter)
+		? filter
+		: ALL_FILTER;
+}
+
 export function LibraryPage({
-	onAppClick: onAppClickProp,
+	onAppClick,
 	extraToolbarActions,
 	extraMobileActions,
 	isAuthenticated = true,
 	renderExtras,
-}: LibraryPageProps) {
+}: Readonly<LibraryPageProps>) {
 	const { t } = useTranslation("common");
 	const categoryLabel = useAppCategoryLabel();
-	const backend = useBackend();
-	const queryClient = useQueryClient();
-	const currentProfile = useInvoke(
-		backend.userState.getSettingsProfile,
-		backend.userState,
-		[],
-	);
-	const apps = useInvoke(backend.appState.getApps, backend.appState, []);
-	const myGroups = useInvoke(
-		backend.appState.getMyGroups,
-		backend.appState,
-		[],
-	);
 	const router = useRouter();
-	const [searchQuery, setSearchQuery] = useState("");
-	const [visibilityMode, setVisibilityMode] = useState(false);
-	const [createFlowOpen, setCreateFlowOpen] = useState(false);
-	const [sortMode, setSortMode] = useState<SortMode>(() => {
-		if (typeof window === "undefined") return "recent";
-		const stored = window.localStorage.getItem("library.sortMode");
-		return stored === "alpha" || stored === "recent" ? stored : "recent";
-	});
-	useEffect(() => {
-		if (typeof window === "undefined") return;
-		window.localStorage.setItem("library.sortMode", sortMode);
-	}, [sortMode]);
 	const isMobile = useIsMobile();
 	const mainRef = useRef<HTMLElement>(null);
 	useRequestBotDen(true, mainRef);
+
 	const recentScope = useRecentAppScope();
 	const recentScopeKey = JSON.stringify(recentScope);
 	const recentUses = useRecentApps(recentScope);
 
-	// Navigating away used to invalidate the entire query cache. The library is
-	// still mounted while the router transitions, so it immediately refetched
-	// its own app list and reshuffled the grid under the pointer. The target
-	// route refetches what it needs on mount anyway.
+	const [query, setQuery] = useState("");
+	const [visibilityMode, setVisibilityMode] = useState(false);
+	const [createFlowOpen, setCreateFlowOpen] = useState(false);
+	const [filter, setFilter] = useState<string>(ALL_FILTER);
+	const [openSuiteId, setOpenSuiteId] = useState<string | null>(null);
+	const [quickTarget, setQuickTarget] = useState<QuickTarget | null>(null);
+	const [sortMode, setSortMode] = useStoredState(
+		SORT_KEY,
+		parseSort,
+		sortToString,
+	);
+	const [grouped, setGrouped] = useStoredState(
+		GROUPED_KEY,
+		parseGrouped,
+		groupedToString,
+	);
+	const [gridRef, gridWidth] = useElementWidth();
+
+	const model = useLibraryModel({ visibilityMode, sortMode });
+	const createProject = useCreateProject(model);
+	const isSearching = query.trim().length > 0;
+	const activeFilter = resolveFilter(filter, model);
+	const cells = useLibraryCells({
+		model,
+		query,
+		filter: activeFilter,
+		grouped,
+		sortMode,
+		openSuiteId,
+		columns: isMobile ? null : gridColumns(gridWidth),
+	});
+
 	// Opens are recorded here as well as on the app page: an app without an
 	// active event never reaches the page's recorder.
-	const handleAppClick = useCallback(
+	const openApp = useCallback(
 		(appId: string) => {
 			recordRecentApp(JSON.parse(recentScopeKey), appId);
-			if (onAppClickProp) {
-				onAppClickProp(appId);
+			if (onAppClick) {
+				onAppClick(appId);
 				return;
 			}
 			router.push(`/use?id=${appId}`);
 		},
-		[onAppClickProp, recentScopeKey, router],
+		[onAppClick, recentScopeKey, router],
 	);
 
-	const appHref = useCallback((appId: string) => `/use?id=${appId}`, []);
-
-	const appSettingsHref = useCallback(
-		(appId: string) => `/library/config?id=${appId}`,
-		[],
+	const openedAt = useMemo(
+		() => new Map(recentUses.map((use) => [use.appId, use.lastOpenedAt])),
+		[recentUses],
 	);
 
-	const profileAppMap = useMemo(() => {
-		const map = new Map<
-			string,
-			{
-				favorite: boolean;
-				pinned: boolean;
-				favorite_order?: number | null;
-				pinned_order?: number | null;
-			}
-		>();
-		for (const a of asArray(currentProfile.data?.hub_profile?.apps)) {
-			map.set(a.app_id, {
-				favorite: a.favorite,
-				pinned: a.pinned,
-				favorite_order: a.favorite_order,
-				pinned_order: a.pinned_order,
-			});
-		}
-		return map;
-	}, [currentProfile.data]);
-
-	const activeAppIds = useMemo(
+	const showPickUp =
+		!visibilityMode &&
+		!isSearching &&
+		activeFilter === ALL_FILTER &&
+		model.allItems.length >= RECENT_SHELVES_MIN_APPS;
+	const pickUpItems = useMemo(
 		() =>
-			new Set(
-				asArray(currentProfile.data?.hub_profile?.apps).map((a) => a.app_id),
-			),
-		[currentProfile.data],
-	);
-
-	const allAvailableItems = useMemo(() => {
-		const map = new Map<string, LibraryItem>();
-		for (const [app, meta] of appPairs(apps.data)) {
-			if (meta) map.set(app.id, toLibraryItem(app, meta));
-		}
-		return Array.from(map.values());
-	}, [apps.data]);
-
-	const allItems = useMemo(
-		() =>
-			currentProfile.data
-				? allAvailableItems.filter((item) => activeAppIds.has(item.id))
+			showPickUp
+				? recentlyUsedItems(
+						model.allItems,
+						recentUses,
+						new Set(model.pinnedItems.map((item) => item.id)),
+						isMobile ? PICK_UP_LIMIT_MOBILE : PICK_UP_LIMIT,
+					)
 				: [],
-		[allAvailableItems, activeAppIds, currentProfile.data],
+		[showPickUp, model.allItems, model.pinnedItems, recentUses, isMobile],
 	);
 
-	const itemsForDisplay = useMemo(
-		() => (visibilityMode ? allAvailableItems : allItems),
-		[visibilityMode, allAvailableItems, allItems],
-	);
+	const pickFilter = useCallback((id: string) => {
+		setFilter(id);
+		setOpenSuiteId(null);
+	}, []);
 
-	const handleToggleVisibility = useCallback(
-		async (appId: string) => {
-			if (!currentProfile.data) return;
-			const isCurrentlyActive = activeAppIds.has(appId);
-			await backend.userState.updateProfileApp(
-				currentProfile.data,
-				{ app_id: appId, favorite: false, pinned: false },
-				isCurrentlyActive ? "Remove" : "Upsert",
-			);
-			await currentProfile.refetch();
-		},
-		[currentProfile, activeAppIds, backend.userState],
-	);
+	useEffect(() => {
+		if (!openSuiteId || isMobile) return;
+		const onKey = (event: KeyboardEvent) => {
+			if (event.key === "Escape" && !quickTarget) setOpenSuiteId(null);
+		};
+		window.addEventListener("keydown", onKey);
+		return () => window.removeEventListener("keydown", onKey);
+	}, [openSuiteId, isMobile, quickTarget]);
 
-	const handleFavoriteReorder = useCallback(
-		async (orderedIds: string[]) => {
-			if (!currentProfile.data) return;
-			for (let i = 0; i < orderedIds.length; i++) {
-				const appId = orderedIds[i];
-				const existing = profileAppMap.get(appId);
-				await backend.userState.updateProfileApp(
-					currentProfile.data,
-					{
-						app_id: appId,
-						favorite: true,
-						pinned: existing?.pinned ?? false,
-						favorite_order: i,
-						pinned_order: existing?.pinned_order ?? null,
-					} as IProfileApp,
-					"Upsert",
-				);
-			}
-			await currentProfile.refetch();
-		},
-		[currentProfile, profileAppMap, backend.userState],
-	);
-
-	const pinnedItems = useMemo(
-		() =>
-			sortItemsByRank(
-				allItems.filter((item) => profileAppMap.get(item.id)?.pinned),
-				(id) => profileAppMap.get(id)?.pinned_order,
-				sortMode,
-			),
-		[allItems, profileAppMap, sortMode],
-	);
-
-	const favoriteItems = useMemo(
-		() =>
-			sortItemsByRank(
-				allItems.filter((item) => profileAppMap.get(item.id)?.favorite),
-				(id) => profileAppMap.get(id)?.favorite_order,
-				sortMode,
-			),
-		[allItems, profileAppMap, sortMode],
-	);
-
-	const showRecentShelves =
-		!visibilityMode && allItems.length >= RECENT_SHELVES_MIN_APPS;
-
-	const jumpBackInItems = useMemo(() => {
-		if (!showRecentShelves) return [];
-		const shelved = new Set(
-			[...pinnedItems, ...favoriteItems].map((item) => item.id),
-		);
-		return recentlyUsedItems(allItems, recentUses, shelved);
-	}, [showRecentShelves, allItems, recentUses, pinnedItems, favoriteItems]);
-
-	const updatedItems = useMemo(
-		() =>
-			showRecentShelves && !isMobile
-				? recentlyUpdatedItems(allItems, Date.now())
-				: [],
-		[showRecentShelves, isMobile, allItems],
-	);
-
-	// Suites own their member apps in the grid below: an app that belongs to a
-	// suite is shown inside that suite's element, never twice.
-	const suiteGroups = useMemo(() => {
-		const byId = new Map(itemsForDisplay.map((item) => [item.id, item]));
-		return asArray(myGroups.data)
-			.filter((group) => isRecord(group) && typeof group.id === "string")
-			.map((group) => ({
-				group,
-				items: sortItems(
-					asArray(group.members)
-						.map((member) => byId.get(member?.app_id))
-						.filter((item): item is LibraryItem => item !== undefined),
-					sortMode,
-				),
-			}))
-			.filter((suite) => suite.items.length > 0)
-			.sort((a, b) =>
-				(a.group.use_case || a.group.name || "").localeCompare(
-					b.group.use_case || b.group.name || "",
-				),
-			);
-	}, [myGroups.data, itemsForDisplay, sortMode]);
-
-	const suiteAppIds = useMemo(() => {
-		const claimed = new Set<string>();
-		for (const suite of suiteGroups) {
-			for (const item of suite.items) claimed.add(item.id);
-		}
-		return claimed;
-	}, [suiteGroups]);
-
-	const ungroupedItems = useMemo(
-		() => itemsForDisplay.filter((item) => !suiteAppIds.has(item.id)),
-		[itemsForDisplay, suiteAppIds],
-	);
-
-	const categorizedItems = useMemo(() => {
-		const groups = new Map<string, LibraryItem[]>();
-		for (const item of ungroupedItems) {
-			const label = categoryLabel(item.app.primary_category);
-			const existing = groups.get(label) ?? [];
-			existing.push(item);
-			groups.set(label, existing);
-		}
-		return Array.from(groups.entries())
-			.map(([label, sectionItems]) => ({
-				label,
-				items: sortItems(sectionItems, sortMode),
-			}))
-			.sort((a, b) => a.label.localeCompare(b.label));
-	}, [ungroupedItems, sortMode, categoryLabel]);
-
-	const searchResults = useSearch(itemsForDisplay, searchQuery, {
-		fields: [
-			"name",
-			"description",
-			"long_description",
-			"tags",
-			"use_case",
-			"app.primary_category",
-			"id",
+	const { profileAppMap, activeAppIds, toggleInLibrary } = model;
+	const renderApp = useCallback(
+		(
+			item: LibraryItem,
+			options: {
+				variant?: "grid" | "row";
+				subtitle?: string;
+				accent?: string;
+			} = {},
+		) => (
+			<LibraryAppCard
+				item={item}
+				variant={options.variant}
+				compact={isMobile && options.variant !== "row"}
+				subtitle={options.subtitle}
+				accent={options.accent}
+				href={`/use?id=${item.id}`}
+				openedAt={openedAt.get(item.id)}
+				favorite={!visibilityMode && !!profileAppMap.get(item.id)?.favorite}
+				pinned={!visibilityMode && !!profileAppMap.get(item.id)?.pinned}
+				toggleMode={visibilityMode}
+				hidden={!activeAppIds.has(item.id)}
+				onActivate={() =>
+					visibilityMode ? void toggleInLibrary(item.id) : openApp(item.id)
+				}
+				onQuick={() => setQuickTarget({ kind: "app", item })}
+			/>
+		),
+		[
+			isMobile,
+			openedAt,
+			visibilityMode,
+			profileAppMap,
+			activeAppIds,
+			toggleInLibrary,
+			openApp,
 		],
-		boost: { name: 4, tags: 2, use_case: 1.5, description: 1 },
-	});
+	);
+
+	const renderMember = useCallback<RenderMember>(
+		(suite, variant) => (item, primary) =>
+			renderApp(item, {
+				variant,
+				subtitle: primary
+					? t("libraryMainApp", "Main app")
+					: suiteName(suite, t("untitledSuite", "Untitled suite")),
+				accent: "var(--primary)",
+			}),
+		[renderApp, t],
+	);
+
+	const sectionLabel = useCallback(
+		(section: LibrarySection) => {
+			if (section.kind === "pinned") return t("pinned", "Pinned");
+			if (section.kind === "suites") return t("suites", "Suites");
+			return categoryLabel(section.category);
+		},
+		[t, categoryLabel],
+	);
 
 	const menuActions = useMemo(
 		() => [...(extraMobileActions ?? []), <JoinInline key="join-inline" />],
 		[extraMobileActions],
 	);
+	useMobileHeader({ right: menuActions, title: t("myApps", "My Apps") });
 
-	useMobileHeader({
-		right: menuActions,
-		title: t("myApps", "My Apps"),
-	});
-
-	const isLoading = apps.isLoading || currentProfile.isLoading;
-	const refetchApps = useCallback(async () => {
-		await apps.refetch();
-	}, [apps]);
-	const handleOpenCreateFlow = useCallback(() => {
+	const openCreate = useCallback(() => {
 		setCreateFlowOpen(true);
 		emitGuideEvent("library:create-opened");
 	}, []);
-	const handleCreateProject = useCallback(
-		async (projectName: string, isOnline: boolean) => {
-			if (!currentProfile.data) {
-				throw new Error("Profile is not ready yet");
-			}
 
-			const meta = {
-				name: projectName,
-				description: `Coding project: ${projectName}`,
-				tags: ["coding", "development"],
-				use_case: "Development",
-				created_at: nowSystemTime(),
-				updated_at: nowSystemTime(),
-				preview_media: [],
-			};
-
-			const app = await backend.appState.createApp(meta, [], isOnline);
-
-			if (currentProfile.data) {
-				await backend.userState.updateProfileApp(
-					currentProfile.data,
-					{
-						app_id: app.id,
-						favorite: false,
-						pinned: false,
-					},
-					"Upsert",
-				);
-			}
-
-			emitGuideEvent("library:app-created");
-			const boards = await backend.boardState.getBoardSummaries(app.id);
-			const firstBoard = boards?.[0];
-
-			queryClient.invalidateQueries();
-			await Promise.all([apps.refetch(), currentProfile.refetch()]);
-
-			if (firstBoard) {
-				router.push(`/flow?id=${firstBoard.id}&app=${app.id}`);
-			} else {
-				router.push(`/library/config?id=${app.id}`);
-			}
-		},
-		[
-			apps,
-			backend.appState,
-			backend.boardState,
-			backend.userState,
-			currentProfile,
-			queryClient,
-			router,
-		],
-	);
 	const createFlowDialog = (
 		<CreateFlowDialog
 			open={createFlowOpen}
 			onOpenChange={setCreateFlowOpen}
-			onCreateProject={handleCreateProject}
+			onCreateProject={createProject}
 			isAuthenticated={isAuthenticated}
 			defaultOnline={isAuthenticated}
 			toast={toast}
 		/>
 	);
+	const extras = renderExtras?.({ refetchApps: model.refetchApps });
 
-	if (isLoading) {
+	if (model.isLoading) {
 		return (
-			<main className="flex flex-col w-full flex-1 min-h-0">
-				<LibrarySkeleton />
+			<main className="flex w-full min-h-0 flex-1 flex-col">
+				<LibrarySkeleton compact={isMobile} />
 			</main>
 		);
 	}
 
-	if (allItems.length === 0 && allAvailableItems.length === 0) {
+	if (model.allItems.length === 0 && model.allAvailableItems.length === 0) {
 		return (
-			<main className="flex flex-col w-full flex-1 min-h-0 items-center justify-center px-4">
-				<div className="w-full max-w-md space-y-10">
-					<div className="text-center space-y-3">
-						<h1 className="text-2xl font-semibold tracking-tight">
-							{t("yourLibrary", "Your Library")}
-						</h1>
-						<p className="text-sm text-muted-foreground/70">
-							{t(
-								"appsYouCreateOrJoinWillAppearHere",
-								"Apps you create or join will appear here",
-							)}
-						</p>
-					</div>
-
-					<EmptyState
-						action={[
-							{
-								label: "Create Your First App",
-								onClick: handleOpenCreateFlow,
-								guide: "library-new-app",
-							},
-						]}
-						icons={[Sparkles, LayoutGridIcon, FilesIcon]}
-						className="w-full border border-dashed border-border/30 rounded-2xl bg-muted/5"
-						title={t("noAppsYet", "No apps yet")}
-						description={t(
-							"createYourFirstAppOrJoinOneWithAnInviteLink",
-							"Create your first app or join one with an invite link.",
-						)}
-					/>
-
-					<div className="relative">
-						<div className="absolute inset-0 flex items-center">
-							<span className="w-full border-t border-border/20" />
-						</div>
-						<div className="relative flex justify-center text-xs">
-							<span className="bg-background px-3 text-muted-foreground/50">
-								{t("orJoinAProject", "or join a project")}
-							</span>
-						</div>
-					</div>
-
-					<JoinInlineExpanded />
-				</div>
-
-				{renderExtras?.({ refetchApps })}
+			<LibraryEmpty onCreate={openCreate}>
+				{extras}
 				{createFlowDialog}
-			</main>
+			</LibraryEmpty>
 		);
 	}
 
-	const isSearching = searchQuery.length > 0;
-	const hasTopShelves =
-		!visibilityMode &&
-		(pinnedItems.length > 0 ||
-			favoriteItems.length > 0 ||
-			jumpBackInItems.length > 0);
-	const toggleSort = () =>
-		setSortMode((s) => (s === "recent" ? "alpha" : "recent"));
+	const chips: FilterChip[] = [
+		{
+			id: ALL_FILTER,
+			label: t("all", "All"),
+			count: model.itemsForDisplay.length,
+		},
+		...(model.favoriteItems.length > 0
+			? [
+					{
+						id: FAVORITES_FILTER,
+						label: t("favorites", "Favorites"),
+						count: model.favoriteItems.length,
+					},
+				]
+			: []),
+		...model.sections.map((section) => ({
+			id: section.id,
+			label: sectionLabel(section),
+			count: section.apps.length + section.suites.length,
+		})),
+	];
 
 	return (
-		<main ref={mainRef} className="flex flex-col w-full flex-1 min-h-0">
+		<main ref={mainRef} className="flex w-full min-h-0 flex-1 flex-col">
+			<LibraryToolbar
+				query={query}
+				onQueryChange={setQuery}
+				visibilityMode={visibilityMode}
+				onVisibilityModeChange={setVisibilityMode}
+				onCreate={openCreate}
+				extraActions={extraToolbarActions}
+				compact={isMobile}
+			/>
+
+			{extras}
+
 			<div
-				className={`pt-5 pb-3 space-y-3 ${isMobile ? "px-4" : "px-4 sm:px-8 pb-4"}`}
+				className={cn(
+					"min-h-0 flex-1 overflow-auto pb-12",
+					isMobile ? "px-4" : "px-8",
+				)}
 			>
-				<div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-					<div className="relative w-full sm:flex-1 sm:max-w-lg">
-						<Search className="absolute left-4 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground/40 pointer-events-none" />
-						<Input
-							placeholder={t("search", "Search…")}
-							value={searchQuery}
-							onChange={(e) => setSearchQuery(e.target.value)}
-							className="pl-11 h-11 sm:h-10 rounded-full bg-muted/30 border-transparent focus:border-border/40 focus:bg-muted/50 transition-all text-sm"
+				{pickUpItems.length > 0 && (
+					<section className="mt-3">
+						<h2 className="mb-3 text-xs font-semibold uppercase tracking-[0.08em] text-muted-foreground">
+							{t("libraryPickUp", "Pick up where you left off")}
+						</h2>
+						<div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,300px),1fr))] gap-3">
+							{pickUpItems.map((item) => (
+								<div key={item.id} className="min-w-0">
+									{renderApp(item, { variant: "row" })}
+								</div>
+							))}
+						</div>
+					</section>
+				)}
+
+				{isSearching ? (
+					<p className="mt-6 text-xs font-semibold uppercase tracking-[0.08em] text-muted-foreground">
+						{t("libraryResultCount", "{{count}} results", {
+							count: cells.length,
+						})}
+					</p>
+				) : (
+					<FilterBar
+						chips={chips}
+						active={activeFilter}
+						onPick={pickFilter}
+						grouped={grouped}
+						onGroupedChange={setGrouped}
+						sortMode={sortMode}
+						onSortToggle={() =>
+							setSortMode((mode) => (mode === "recent" ? "alpha" : "recent"))
+						}
+						showGroupToggle={activeFilter === ALL_FILTER}
+						compact={isMobile}
+						spaced={pickUpItems.length > 0}
+					/>
+				)}
+
+				<div
+					ref={gridRef}
+					className={cn("mt-[18px] grid", isMobile && "grid-cols-2 gap-3")}
+					style={
+						isMobile
+							? undefined
+							: {
+									gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${GRID_MIN}px), 1fr))`,
+									gap: GRID_GAP,
+								}
+					}
+				>
+					{cells.map((cell) => (
+						<GridCell
+							key={cell.key}
+							cell={cell}
+							compact={isMobile}
+							gridWidth={gridWidth}
+							openSuiteId={openSuiteId}
+							sectionLabel={sectionLabel}
+							onFilter={pickFilter}
+							onToggleSuite={(id) =>
+								setOpenSuiteId((current) => (current === id ? null : id))
+							}
+							onCloseSuite={() => setOpenSuiteId(null)}
+							onQuick={setQuickTarget}
+							renderApp={renderApp}
+							renderMember={renderMember}
 						/>
-						{searchQuery && (
-							<button
-								type="button"
-								onClick={() => setSearchQuery("")}
-								className="absolute right-4 top-1/2 -translate-y-1/2 text-muted-foreground/40 hover:text-foreground transition-colors"
-							>
-								<X className="h-4 w-4" />
-							</button>
-						)}
-					</div>
-
-					<div className="flex items-center gap-1">
-						<Tooltip>
-							<TooltipTrigger asChild>
-								<Button
-									variant="ghost"
-									size="icon"
-									className={`h-11 w-11 sm:h-8 sm:w-8 rounded-full ${
-										sortMode === "alpha"
-											? "text-foreground/80 bg-muted/40"
-											: "text-muted-foreground/60 hover:text-foreground/80 hover:bg-muted/30"
-									}`}
-									onClick={toggleSort}
-								>
-									{sortMode === "alpha" ? (
-										<ArrowDownAZ className="h-4 w-4" />
-									) : (
-										<Clock className="h-4 w-4" />
-									)}
-								</Button>
-							</TooltipTrigger>
-							<TooltipContent>
-								{sortMode === "alpha"
-									? t("sortedAzClickForRecent", "Sorted A–Z · click for recent")
-									: t(
-											"sortedByRecentClickForAz",
-											"Sorted by recent · click for A–Z",
-										)}
-							</TooltipContent>
-						</Tooltip>
-
-						{!isMobile && (
-							<>
-								<JoinInline />
-								{extraToolbarActions}
-							</>
-						)}
-
-						<Tooltip>
-							<TooltipTrigger asChild>
-								<Button
-									variant="ghost"
-									size="icon"
-									className="h-11 w-11 sm:h-8 sm:w-8 rounded-full text-muted-foreground/60 hover:text-foreground/80 hover:bg-muted/30"
-									onClick={handleOpenCreateFlow}
-									data-guide="library-new-app"
-								>
-									<Plus className="h-4 w-4" />
-								</Button>
-							</TooltipTrigger>
-							<TooltipContent>{t("createFlow", "Create Flow")}</TooltipContent>
-						</Tooltip>
-
-						<Tooltip>
-							<TooltipTrigger asChild>
-								<Button
-									variant={visibilityMode ? "secondary" : "ghost"}
-									size="icon"
-									className={`h-11 w-11 sm:h-8 sm:w-8 rounded-full ${
-										visibilityMode
-											? "text-primary bg-primary/10"
-											: "text-muted-foreground/60 hover:text-foreground/80 hover:bg-muted/30"
-									}`}
-									onClick={() => setVisibilityMode((v) => !v)}
-								>
-									{visibilityMode ? (
-										<EyeOff className="h-4 w-4" />
-									) : (
-										<Eye className="h-4 w-4" />
-									)}
-								</Button>
-							</TooltipTrigger>
-							<TooltipContent>
-								{visibilityMode
-									? t("exitVisibilityMode", "Exit visibility mode")
-									: t("showHideApps", "Show / hide apps")}
-							</TooltipContent>
-						</Tooltip>
-					</div>
+					))}
 				</div>
 
-				{visibilityMode && (
-					<p className="text-xs text-muted-foreground/40">
-						{t(
-							"clickAnyAppToToggleItInYourLibraryFadedAppsAreHidden",
-							"Click any app to toggle it in your library. Faded apps are hidden.",
-						)}
+				{cells.length === 0 && (
+					<p className="mt-16 text-center text-sm text-muted-foreground">
+						{isSearching
+							? t("libraryNoMatches", "No apps match “{{query}}”", {
+									query: query.trim(),
+								})
+							: t("libraryNothingHere", "Nothing here yet.")}
 					</p>
 				)}
 			</div>
 
-			{renderExtras?.({ refetchApps })}
+			{isMobile && (
+				<MobileSuiteSheet
+					suite={
+						model.suiteGroups.find((suite) => suite.group.id === openSuiteId) ??
+						null
+					}
+					onClose={() => setOpenSuiteId(null)}
+					renderMember={renderMember}
+				/>
+			)}
 
-			<div
-				className={`flex-1 overflow-auto pb-8 ${isMobile ? "px-4" : "px-4 sm:px-8"}`}
-			>
-				{isSearching ? (
-					<SearchResults
-						items={searchResults}
-						query={searchQuery}
-						onAppClick={handleAppClick}
-						settingsHref={appSettingsHref}
-						visibilityMode={visibilityMode}
-						activeAppIds={activeAppIds}
-						onToggleVisibility={handleToggleVisibility}
-						appHref={appHref}
-						isMobile={isMobile}
-					/>
-				) : (
-					<div className="flex items-start gap-8">
-						<div
-							className={`min-w-0 flex-1 ${isMobile ? "space-y-5" : "space-y-10"}`}
-						>
-							{pinnedItems.length > 0 && !visibilityMode && (
-								<PinnedHero
-									items={pinnedItems}
-									onAppClick={handleAppClick}
-									settingsHref={appSettingsHref}
-									appHref={appHref}
-									isMobile={isMobile}
-								/>
-							)}
-
-							{favoriteItems.length > 0 && !visibilityMode && (
-								<FavoritesSection
-									items={favoriteItems}
-									onAppClick={handleAppClick}
-									settingsHref={appSettingsHref}
-									onReorder={handleFavoriteReorder}
-									appHref={appHref}
-									isMobile={isMobile}
-								/>
-							)}
-
-							<JumpBackInShelf
-								items={jumpBackInItems}
-								onAppClick={handleAppClick}
-								settingsHref={appSettingsHref}
-								appHref={appHref}
-								isMobile={isMobile}
-							/>
-
-							{hasTopShelves && <div className="border-t border-border/10" />}
-
-							{suiteGroups.length > 0 && (
-								<SuiteShelf
-									suites={suiteGroups}
-									onAppClick={handleAppClick}
-									settingsHref={appSettingsHref}
-									appHref={appHref}
-									visibilityMode={visibilityMode}
-									activeAppIds={activeAppIds}
-									onToggleVisibility={handleToggleVisibility}
-									isMobile={isMobile}
-								/>
-							)}
-
-							{categorizedItems.map(({ label, items }) => (
-								<Section
-									key={label}
-									title={label}
-									items={items}
-									onAppClick={handleAppClick}
-									settingsHref={appSettingsHref}
-									visibilityMode={visibilityMode}
-									activeAppIds={activeAppIds}
-									onToggleVisibility={handleToggleVisibility}
-									appHref={appHref}
-									categoryColor={isMobile ? undefined : CATEGORY_COLORS[label]}
-									isMobile={isMobile}
-									showSeeAll={isMobile}
-								/>
-							))}
-						</div>
-
-						{updatedItems.length > 0 && (
-							<aside className="sticky top-0 hidden w-72 shrink-0 xl:block">
-								<RecentlyUpdatedRail
-									items={updatedItems}
-									onAppClick={handleAppClick}
-									appHref={appHref}
-								/>
-							</aside>
-						)}
-					</div>
-				)}
-			</div>
+			<QuickSettings
+				target={quickTarget}
+				mobile={isMobile}
+				prefsOf={model.prefsOf}
+				onPrefsChange={model.setPrefs}
+				onOpenChange={(open) => {
+					if (!open) setQuickTarget(null);
+				}}
+				onSaved={model.refetchAll}
+			/>
 			{createFlowDialog}
+		</main>
+	);
+}
+
+function LibraryEmpty({
+	onCreate,
+	children,
+}: Readonly<{ onCreate: () => void; children: ReactNode }>) {
+	const { t } = useTranslation("common");
+	return (
+		<main className="flex w-full min-h-0 flex-1 flex-col items-center justify-center px-4">
+			<div className="w-full max-w-md space-y-10">
+				<div className="space-y-3 text-center">
+					<h1 className="text-2xl font-semibold tracking-tight">
+						{t("yourLibrary", "Your Library")}
+					</h1>
+					<p className="text-sm text-muted-foreground/70">
+						{t(
+							"appsYouCreateOrJoinWillAppearHere",
+							"Apps you create or join will appear here",
+						)}
+					</p>
+				</div>
+
+				<EmptyState
+					action={[
+						{
+							label: "Create Your First App",
+							onClick: onCreate,
+							guide: "library-new-app",
+						},
+					]}
+					icons={[Sparkles, LayoutGridIcon, FilesIcon]}
+					className="w-full rounded-2xl border border-dashed border-border/30 bg-muted/5"
+					title={t("noAppsYet", "No apps yet")}
+					description={t(
+						"createYourFirstAppOrJoinOneWithAnInviteLink",
+						"Create your first app or join one with an invite link.",
+					)}
+				/>
+
+				<div className="relative">
+					<div className="absolute inset-0 flex items-center">
+						<span className="w-full border-t border-border/20" />
+					</div>
+					<div className="relative flex justify-center text-xs">
+						<span className="bg-background px-3 text-muted-foreground/50">
+							{t("orJoinAProject", "or join a project")}
+						</span>
+					</div>
+				</div>
+
+				<JoinInlineExpanded />
+			</div>
+			{children}
 		</main>
 	);
 }

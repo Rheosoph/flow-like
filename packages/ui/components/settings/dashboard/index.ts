@@ -13,8 +13,11 @@ export {
 	ProjectDashboard,
 	type ProjectDashboardProps,
 } from "./project-dashboard";
-export { ProjectIdentityRow } from "./project-identity-row";
-export { SettingsInspector, type InspectorSlots } from "./settings-inspector";
+export {
+	GuardedAction,
+	GuardedLinkButton,
+	ProjectIdentityRow,
+} from "./project-identity-row";
 export {
 	SurfacesTable,
 	useProjectSurfaces,
@@ -25,7 +28,6 @@ export {
 	type DashboardMode,
 	type DashboardModePreference,
 } from "./use-dashboard-mode";
-export { useProjectDraft, type ProjectDraft } from "./use-project-draft";
 export {
 	useProjectRuns,
 	type ProjectRun,
@@ -38,5 +40,4 @@ export {
 	useProjectSignals,
 	type AiActStatus,
 	type AttentionSignal,
-	type InspectorPanel,
 } from "./use-project-signals";

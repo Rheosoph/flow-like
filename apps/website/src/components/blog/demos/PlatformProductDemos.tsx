@@ -1728,7 +1728,7 @@ function SuiteGlyph() {
 export function SuiteLibraryDemo() {
 	const [expanded, setExpanded] = useState(true);
 	return (
-		<ProductDemoFrame source="packages/ui/components/library/library-suite-shelf.tsx">
+		<ProductDemoFrame source="packages/ui/components/library/library-suite.tsx">
 			<section>
 				<div className="mb-3 flex items-center gap-2">
 					<Layers className="size-3.5 text-muted-foreground/50" />

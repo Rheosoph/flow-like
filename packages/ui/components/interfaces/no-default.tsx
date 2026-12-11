@@ -3,13 +3,57 @@
 import { useTranslation } from "@flow-like/locales";
 import { AlertTriangle, HelpCircle, Settings } from "lucide-react";
 import Link from "next/link";
+import { useEffect, useRef } from "react";
+import { toast } from "sonner";
+import { useAppPermissions } from "../../hooks/use-app-permissions";
+import { useClientRouter } from "../../lib/client-navigation";
+import { RolePermissions } from "../../lib/permission/role-permission";
 import { Alert, AlertDescription, Button, Card, CardContent } from "../ui";
+
+/**
+ * Someone who can configure the app has nothing to do on this screen but click
+ * through to event settings, so they are sent there directly. Everyone else
+ * (and every embedded tile) keeps the explanation.
+ */
+function useSettingsRedirect(enabled: boolean, appId: string, href: string) {
+	const { t } = useTranslation("interfaces");
+	const router = useClientRouter();
+	const permissions = useAppPermissions(enabled ? appId : null);
+	const redirected = useRef<string | null>(null);
+	const active = enabled && !!appId;
+	const allowed =
+		active &&
+		!permissions.isLoading &&
+		permissions.can(RolePermissions.WriteEvents);
+
+	useEffect(() => {
+		if (!allowed || redirected.current === appId) return;
+		redirected.current = appId;
+		toast.info(
+			t(
+				"noInterfaceYetOpenedEventSettings",
+				"This app has no interface yet, so its event settings opened instead.",
+			),
+		);
+		router.replace(href);
+	}, [allowed, appId, href, router, t]);
+
+	return allowed || (active && permissions.isLoading);
+}
 
 export function NoDefaultInterface({
 	appId,
 	eventId,
-}: Readonly<{ appId: string; eventId?: string }>) {
+	redirectToSettings = false,
+}: Readonly<{
+	appId: string;
+	eventId?: string;
+	redirectToSettings?: boolean;
+}>) {
 	const { t } = useTranslation("interfaces");
+	const settingsHref = `/library/config/events?id=${appId}${eventId ? `&eventId=${eventId}` : ""}`;
+	const leaving = useSettingsRedirect(redirectToSettings, appId, settingsHref);
+	if (leaving) return null;
 	return (
 		<div className="flex flex-col h-full bg-muted/20 grow">
 			<div className="flex-1 flex items-center justify-center p-8">
@@ -51,10 +95,7 @@ export function NoDefaultInterface({
 							</Alert>
 
 							{/* Action Button */}
-							<Link
-								href={`/library/config/events?id=${appId}${eventId ? `&eventId=${eventId}` : ""}`}
-								className="w-full"
-							>
+							<Link href={settingsHref} className="w-full">
 								<Button variant="outline" className="w-full">
 									<Settings className="w-4 h-4 mr-2" />
 									{t("configureEventSettings", "Configure Event Settings")}

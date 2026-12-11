@@ -11,15 +11,15 @@ or request the App; roles control what members can do inside it.
 
 ## Change visibility
 
-1. Open the App's **Dashboard**.
-2. Open **Access & sharing** in its settings.
-3. Choose the visibility appropriate for the App and save the change.
+1. Open the App's configuration and choose **Settings** under **General**.
+2. In **Access**, pick the visibility you want and confirm it.
 
-![App visibility controls in the Dashboard's Access and sharing settings](../../../assets/AppVisibilitySettings.webp)
+![App visibility levels in the Access section of the App's Settings](../../../assets/AppVisibilitySettings.webp)
 
 An online App starts **Private**, accessible to its owner. **Prototype**
 enables sharing with other Flow-Like users and unlocks the Team area.
-**Public Request** and **Public** support the App Store publication path.
+**Public Request** and **Public** support the App Store publication path: they
+send the App for review, which you can follow under **Publishing**.
 Changing visibility does not give every member permission to edit Flows or data.
 
 ## Invite people

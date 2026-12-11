@@ -10,11 +10,7 @@ import Link from "next/link";
 import { cn } from "../../../lib/utils";
 import { Card } from "../../ui/card";
 import { StateDot } from "./dashboard-primitives";
-import type {
-	AttentionSignal,
-	InspectorPanel,
-	SignalTone,
-} from "./use-project-signals";
+import type { AttentionSignal, SignalTone } from "./use-project-signals";
 
 const TONE_DOT: Record<SignalTone, "critical" | "warn" | "idle"> = {
 	critical: "critical",
@@ -22,21 +18,19 @@ const TONE_DOT: Record<SignalTone, "critical" | "warn" | "idle"> = {
 	info: "idle",
 };
 
-function SignalChip({
-	signal,
-	onOpenPanel,
-}: Readonly<{
-	signal: AttentionSignal;
-	onOpenPanel: (panel: InspectorPanel) => void;
-}>) {
-	const body = (
-		<>
+function SignalChip({ signal }: Readonly<{ signal: AttentionSignal }>) {
+	return (
+		<Link
+			href={signal.href}
+			className="flex max-w-full items-center gap-2 rounded-full border bg-card px-3 py-1 text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
+			title={signal.actionLabel}
+		>
 			<StateDot tone={TONE_DOT[signal.tone]} />
 			<span className="truncate">
 				{signal.label}
 				{signal.subject && (
 					<>
-						{` — `}
+						{" — "}
 						<span className="font-medium text-foreground">
 							{signal.subject}
 						</span>
@@ -44,29 +38,7 @@ function SignalChip({
 				)}
 			</span>
 			<ArrowRightIcon className="h-3 w-3 shrink-0 text-muted-foreground" />
-		</>
-	);
-
-	const className =
-		"flex max-w-full items-center gap-2 rounded-full border bg-card px-3 py-1 text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground";
-
-	if (signal.href) {
-		return (
-			<Link href={signal.href} className={className} title={signal.actionLabel}>
-				{body}
-			</Link>
-		);
-	}
-
-	return (
-		<button
-			type="button"
-			className={className}
-			onClick={() => signal.panel && onOpenPanel(signal.panel)}
-			title={signal.actionLabel}
-		>
-			{body}
-		</button>
+		</Link>
 	);
 }
 
@@ -76,11 +48,9 @@ function SignalChip({
  */
 export function AttentionQueue({
 	signals,
-	onOpenPanel,
 	className,
 }: Readonly<{
 	signals: AttentionSignal[];
-	onOpenPanel: (panel: InspectorPanel) => void;
 	className?: string;
 }>) {
 	const { t } = useTranslation("settings");
@@ -113,11 +83,7 @@ export function AttentionQueue({
 			</span>
 			<div className="flex min-w-0 flex-wrap items-center gap-2">
 				{signals.map((signal) => (
-					<SignalChip
-						key={signal.id}
-						signal={signal}
-						onOpenPanel={onOpenPanel}
-					/>
+					<SignalChip key={signal.id} signal={signal} />
 				))}
 			</div>
 		</Card>

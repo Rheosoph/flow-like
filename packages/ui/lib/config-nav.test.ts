@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { IAppVisibility } from "../types";
 import {
+	CONFIG_ROUTES,
 	type INavigationItem,
 	buildNavigationItems,
+	configHref,
 	isConfigRouteActive,
 	resolveNavigationItems,
 } from "./config-nav";
@@ -119,6 +121,66 @@ describe("resolveNavigationItems", () => {
 		expect(
 			find(resolve({ can: readDatabaseOnly }), "/library/config/explore").lock,
 		).toBeUndefined();
+	});
+});
+
+describe("project setup pages", () => {
+	const general = (items: ReturnType<typeof resolve>) =>
+		items.filter((item) => item.group === "General").map((item) => item.href);
+
+	it("orders the General group from dashboard to settings", () => {
+		expect(general(resolve({ developerMode: false }))).toEqual([
+			CONFIG_ROUTES.dashboard,
+			"/library/config/setup",
+			CONFIG_ROUTES.listing,
+			"/library/config/appearance",
+			CONFIG_ROUTES.publishing,
+			CONFIG_ROUTES.settings,
+		]);
+	});
+
+	it("drops the old store page route", () => {
+		expect(
+			resolve().find((item) => item.href === "/library/config/showcase"),
+		).toBeUndefined();
+	});
+
+	it("shows Publishing without developer mode and hides it for an offline project", () => {
+		expect(
+			find(resolve({ developerMode: false }), CONFIG_ROUTES.publishing),
+		).toBeDefined();
+		expect(
+			resolve({ visibility: IAppVisibility.Offline }).find(
+				(item) => item.href === CONFIG_ROUTES.publishing,
+			),
+		).toBeUndefined();
+	});
+
+	it("keeps Listing and Settings on an offline project", () => {
+		const items = resolve({ visibility: IAppVisibility.Offline });
+		expect(find(items, CONFIG_ROUTES.listing)).toBeDefined();
+		expect(find(items, CONFIG_ROUTES.settings)).toBeDefined();
+	});
+
+	it("locks Listing without WriteMeta but never locks Settings", () => {
+		// Every member needs Settings to leave the project.
+		const items = resolve({ can: DENY_ALL });
+		expect(find(items, CONFIG_ROUTES.listing).lock).toMatchObject({
+			kind: "permission",
+			missing: [RolePermissions.WriteMeta],
+		});
+		expect(find(items, CONFIG_ROUTES.settings).lock).toBeUndefined();
+	});
+});
+
+describe("configHref", () => {
+	it("adds the app id and an optional section anchor", () => {
+		expect(configHref(CONFIG_ROUTES.settings, "app-1")).toBe(
+			"/library/config/settings?id=app-1",
+		);
+		expect(configHref(CONFIG_ROUTES.settings, "app-1", "access")).toBe(
+			"/library/config/settings?id=app-1#access",
+		);
 	});
 });
 

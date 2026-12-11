@@ -75,7 +75,6 @@ import { useQuery } from "@tanstack/react-query";
 import { useLiveQuery } from "dexie-react-hooks";
 import {
 	ChevronLeftIcon,
-	DownloadIcon,
 	LayoutGridIcon,
 	Loader2Icon,
 	Maximize2Icon,
@@ -99,7 +98,6 @@ import {
 } from "react";
 import { appsDB } from "../../../lib/apps-db";
 import { isIosTauriRuntime } from "../../../lib/platform";
-import ExportAppDialog from "../components/ExportAppDialog";
 
 export default function Id({
 	children,
@@ -150,7 +148,6 @@ export default function Id({
 	useEffect(() => {
 		if (!wizardOpen) setWizardMaximized(true);
 	}, [wizardOpen]);
-	const [exportOpen, setExportOpen] = useState(false);
 	const [mobileNavOpen, setMobileNavOpen] = useState(false);
 	const [mobileNavFilter, setMobileNavFilter] = useState("");
 	const [lockedItem, setLockedItem] = useState<INavigationItemState | null>(
@@ -374,12 +371,11 @@ export default function Id({
 
 	const usableEvents = useMemo(() => {
 		const set = new Set<string>();
-		Object.values(EVENT_CONFIG).forEach((config) => {
-			const usable = Object.keys(config.useInterfaces);
-			for (const eventType of usable) {
+		for (const config of Object.values(EVENT_CONFIG)) {
+			for (const eventType of Object.keys(config.useInterfaces)) {
 				if (config.eventTypes.includes(eventType)) set.add(eventType);
 			}
-		});
+		}
 		return set;
 	}, []);
 
@@ -466,6 +462,7 @@ export default function Id({
 		id,
 		update,
 		activeItem,
+		t,
 	]);
 
 	const { execute: executeEvent, isRunning: isQuickActionRunning } =
@@ -694,24 +691,6 @@ export default function Id({
 										);
 									});
 								})()}
-
-								{(online?.visibility ?? IAppVisibility.Private) ===
-									IAppVisibility.Offline && (
-									<Button
-										variant="ghost"
-										className="flex items-center gap-3 px-3 min-h-11 justify-start text-foreground mt-1"
-										onClick={() => {
-											setMobileNavOpen(false);
-											setMobileNavFilter("");
-											setExportOpen(true);
-										}}
-									>
-										<DownloadIcon className="w-4 h-4 shrink-0" />
-										<span className="truncate">
-											{t("exportApp", "Export App")}
-										</span>
-									</Button>
-								)}
 							</nav>
 						</div>
 					</SheetContent>
@@ -746,12 +725,6 @@ export default function Id({
 						roleName={permissions.roleName}
 					/>
 				)}
-
-				<ExportAppDialog
-					appId={id}
-					open={exportOpen}
-					onOpenChange={setExportOpen}
-				/>
 
 				<div
 					className={`grid w-full items-stretch gap-6 flex-1 overflow-hidden min-h-0 transition-all duration-300 ${isMaximized ? "grid-cols-1" : "md:grid-cols-[240px_1fr] lg:grid-cols-[260px_1fr]"}`}
@@ -803,34 +776,6 @@ export default function Id({
 												);
 											});
 										})()}
-										{(online?.visibility ?? IAppVisibility.Private) ===
-											IAppVisibility.Offline && (
-											<Tooltip key="export" delayDuration={300}>
-												<TooltipTrigger asChild>
-													<Button
-														variant="link"
-														className="flex items-center gap-3 px-3 py-2 rounded-lg text-sm transition-all justify-start hover:bg-muted text-muted-foreground hover:text-foreground"
-														onClick={() => setExportOpen(true)}
-													>
-														<DownloadIcon className="w-4 h-4 shrink-0" />
-														<span className="truncate">
-															{t("exportApp", "Export App")}
-														</span>
-													</Button>
-												</TooltipTrigger>
-												<TooltipContent side="right" className="max-w-xs">
-													<p className="font-bold">
-														{t("exportApplication", "Export Application")}
-													</p>
-													<p className="text-xs mt-1">
-														{t(
-															"exportTheApplicationToAFileForBackupOrSharing",
-															"Export the application to a file for backup or sharing.",
-														)}
-													</p>
-												</TooltipContent>
-											</Tooltip>
-										)}
 									</nav>
 
 									<Separator className="my-4 mx-3" />

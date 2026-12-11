@@ -18,6 +18,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import type { IApp, IBoardListing } from "../../../lib";
 import { IAppVisibility, RolePermissions } from "../../../lib";
+import { CONFIG_ROUTES, configHref } from "../../../lib/config-nav";
 import { formatDuration, formatRelativeTime } from "../../../lib/date";
 import { cn } from "../../../lib/utils";
 import { Badge } from "../../ui/badge";
@@ -25,14 +26,13 @@ import { Button } from "../../ui/button";
 import { Card } from "../../ui/card";
 import { PermissionNotice, SectionLockCallout } from "../permission";
 import { Meter, SectionCard, StateDot } from "./dashboard-primitives";
-import { GuardedAction } from "./project-identity-row";
+import { GuardedAction, GuardedLinkButton } from "./project-identity-row";
 import type { ProjectSurface } from "./surfaces-table";
 import type { ProjectRunHealth } from "./use-project-runs";
 import {
 	type AiActStatus,
 	type AttentionSignal,
 	type DashboardPermissions,
-	type InspectorPanel,
 	type ListingChecklistItem,
 	isOnlineVisibility,
 } from "./use-project-signals";
@@ -101,16 +101,8 @@ function StageRow({
 	);
 }
 
-function RailSignalRow({
-	signal,
-	onOpenPanel,
-}: Readonly<{
-	signal: AttentionSignal;
-	onOpenPanel: (panel: InspectorPanel) => void;
-}>) {
+function RailSignalRow({ signal }: Readonly<{ signal: AttentionSignal }>) {
 	const { t } = useTranslation("settings");
-	const className =
-		"flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors hover:bg-muted/60";
 	const tone =
 		signal.tone === "critical"
 			? "critical"
@@ -118,8 +110,11 @@ function RailSignalRow({
 				? "warn"
 				: "idle";
 	const LockGlyph = signal.lock === "visibility" ? KeyRoundIcon : LockIcon;
-	const body = (
-		<>
+	return (
+		<Link
+			href={signal.href}
+			className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors hover:bg-muted/60"
+		>
 			{signal.lock ? (
 				<LockGlyph
 					className={cn(
@@ -138,25 +133,7 @@ function RailSignalRow({
 					{t("stageStage", "Stage {{stage}}", { stage: signal.stage })}
 				</span>
 			)}
-		</>
-	);
-
-	if (signal.href) {
-		return (
-			<Link href={signal.href} className={className}>
-				{body}
-			</Link>
-		);
-	}
-
-	return (
-		<button
-			type="button"
-			className={className}
-			onClick={() => signal.panel && onOpenPanel(signal.panel)}
-		>
-			{body}
-		</button>
+		</Link>
 	);
 }
 
@@ -181,7 +158,6 @@ export function LaunchPath({
 	listingDone,
 	signals,
 	permissions,
-	onOpenPanel,
 }: Readonly<{
 	appId: string;
 	app: IApp;
@@ -193,7 +169,6 @@ export function LaunchPath({
 	listingDone: number;
 	signals: AttentionSignal[];
 	permissions: DashboardPermissions;
-	onOpenPanel: (panel: InspectorPanel) => void;
 }>) {
 	const { t } = useTranslation("settings");
 	const boardsWithContent = boards.filter((board) => board.nodeCount > 0);
@@ -203,6 +178,7 @@ export function LaunchPath({
 	const hasRun = runs.hasEverRun;
 	const listed = isOnlineVisibility(app.visibility);
 	const canInvite = listed;
+	const offline = app.visibility === IAppVisibility.Offline;
 	const canEditListing = permissions.canWriteMeta || permissions.canWriteApp;
 	const ownerOnly = t(
 		"onlyAnOwnerCanChangeThis",
@@ -350,7 +326,10 @@ export function LaunchPath({
 					) : (
 						<Card className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center">
 							<p className="max-w-prose text-xs text-muted-foreground">
-								{`A flow is the logic your app runs. Start from a blank canvas, a template, or describe what you want and let FlowPilot draft it.`}
+								{t(
+									"aFlowIsTheLogicYourAppRuns",
+									"A flow is the logic your app runs. Start from a blank canvas, a template, or describe what you want and let FlowPilot draft it.",
+								)}
 							</p>
 							<div className="flex shrink-0 flex-wrap gap-2 sm:ml-auto">
 								<GuardedAction
@@ -582,7 +561,7 @@ export function LaunchPath({
 														})}
 														{health.failed > 0 && (
 															<span className="text-destructive">
-																{` · `}
+																{" · "}
 																{t("failedFailed", "{{failed}} failed", {
 																	failed: health.failed,
 																})}
@@ -726,18 +705,14 @@ export function LaunchPath({
 						<SectionLockCallout
 							kind="visibility"
 							action={
-								<GuardedAction
+								<GuardedLinkButton
 									allowed={permissions.canWriteApp}
 									reason={ownerOnly}
+									href={configHref(CONFIG_ROUTES.settings, appId, "access")}
+									variant="default"
 								>
-									<Button
-										size="sm"
-										disabled={!permissions.canWriteApp}
-										onClick={() => onOpenPanel("access")}
-									>
-										{t("changeVisibility", "Change visibility")}
-									</Button>
-								</GuardedAction>
+									{t("changeVisibility", "Change visibility")}
+								</GuardedLinkButton>
 							}
 						>
 							{app.visibility === IAppVisibility.Offline
@@ -794,23 +769,17 @@ export function LaunchPath({
 								</span>
 							))}
 						</div>
-						<GuardedAction
+						<GuardedLinkButton
 							allowed={canEditListing}
 							reason={t(
 								"yourRoleCannotEditThisProjectsListing",
 								"Your role cannot edit this project's listing.",
 							)}
+							href={configHref(CONFIG_ROUTES.listing, appId)}
 						>
-							<Button
-								variant="outline"
-								size="sm"
-								disabled={!canEditListing}
-								onClick={() => onOpenPanel("listing")}
-							>
-								{t("editListing", "Edit listing")}
-								<ArrowRightIcon className="ml-1.5 h-3 w-3" />
-							</Button>
-						</GuardedAction>
+							{t("editListing", "Edit listing")}
+							<ArrowRightIcon className="ml-1.5 h-3 w-3" />
+						</GuardedLinkButton>
 					</Card>
 				</StageRow>
 
@@ -863,21 +832,22 @@ export function LaunchPath({
 								)}
 							</span>
 						)}
-						<GuardedAction
-							allowed={permissions.canWriteApp}
-							reason={ownerOnly}
-							className="ml-auto inline-flex"
+						<GuardedLinkButton
+							allowed={permissions.canWriteApp && !offline}
+							reason={
+								offline
+									? t(
+											"bringTheProjectOnlineToStartThePublicationProcess",
+											"Bring the project online to start the publication process.",
+										)
+									: ownerOnly
+							}
+							href={configHref(CONFIG_ROUTES.publishing, appId)}
+							className="ml-auto"
+							wrapperClassName="ml-auto inline-flex"
 						>
-							<Button
-								variant="outline"
-								size="sm"
-								className="ml-auto"
-								disabled={!permissions.canWriteApp}
-								onClick={() => onOpenPanel("compliance")}
-							>
-								{t("openPublication", "Open publication")}
-							</Button>
-						</GuardedAction>
+							{t("openPublishing", "Open publishing")}
+						</GuardedLinkButton>
 					</Card>
 				</StageRow>
 			</div>
@@ -896,11 +866,7 @@ export function LaunchPath({
 					) : (
 						<div className="space-y-0.5">
 							{signals.map((signal) => (
-								<RailSignalRow
-									key={signal.id}
-									signal={signal}
-									onOpenPanel={onOpenPanel}
-								/>
+								<RailSignalRow key={signal.id} signal={signal} />
 							))}
 						</div>
 					)}
@@ -974,12 +940,14 @@ export function LaunchPath({
 				)}
 
 				<Button
+					asChild
 					variant="outline"
 					size="sm"
 					className="w-full text-destructive"
-					onClick={() => onOpenPanel("advanced")}
 				>
-					{t("advancedDangerZone", "Advanced & danger zone")}
+					<Link href={configHref(CONFIG_ROUTES.settings, appId, "danger")}>
+						{t("settingsDangerZone", "Settings & danger zone")}
+					</Link>
 				</Button>
 			</div>
 		</div>

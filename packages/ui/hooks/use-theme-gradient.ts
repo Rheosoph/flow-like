@@ -13,6 +13,8 @@ export interface ThemeGradient {
 	to: string;
 	angle: number;
 	opacity: number;
+	/** Hue of `from`, for ink and glows that should sit in the same family. */
+	hue: number;
 }
 
 const SERVER_SNAPSHOT: ThemeSnapshot = {
@@ -142,5 +144,6 @@ export function hashToGradient(
 		to: `oklch(${l2} ${c2} ${hue2})`,
 		angle,
 		opacity: isDark ? 0.5 : 0.6,
+		hue: hue1,
 	};
 }

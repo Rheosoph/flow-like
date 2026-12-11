@@ -1573,7 +1573,11 @@ export function UsePageContent({
 					/>,
 				);
 			return contentView(
-				<NoDefaultInterface appId={appId} eventId={eventId ?? undefined} />,
+				<NoDefaultInterface
+					appId={appId}
+					eventId={eventId ?? undefined}
+					redirectToSettings={!embedded}
+				/>,
 			);
 		}
 
@@ -1629,7 +1633,11 @@ export function UsePageContent({
 					/>,
 				);
 			return contentView(
-				<NoDefaultInterface appId={appId} eventId={eventId ?? undefined} />,
+				<NoDefaultInterface
+					appId={appId}
+					eventId={eventId ?? undefined}
+					redirectToSettings={!embedded}
+				/>,
 			);
 		}
 
@@ -1654,7 +1662,11 @@ export function UsePageContent({
 		}
 
 		return contentView(
-			<NoDefaultInterface appId={appId} eventId={eventId ?? undefined} />,
+			<NoDefaultInterface
+				appId={appId}
+				eventId={eventId ?? undefined}
+				redirectToSettings={!embedded}
+			/>,
 		);
 	}, [
 		appId,

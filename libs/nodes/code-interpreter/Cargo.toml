@@ -42,7 +42,7 @@ flow-like-catalog-macros.workspace = true
 tracing.workspace = true
 serde = { workspace = true, features = ["derive", "rc"] }
 serde_json.workspace = true
-tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "process", "io-util", "io-std", "sync", "time"] }
 async-trait.workspace = true
 dirs-next.workspace = true
 once_cell = "1.21.3"

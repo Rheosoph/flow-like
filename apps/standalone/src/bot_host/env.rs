@@ -313,7 +313,7 @@ impl ConversationFiles {
 pub struct DeviceToolEnv {
     inner: HostEnv,
     machine: MachineBackends,
-    shell: Option<Arc<dyn ShellBackend>>,
+    host_shell: Option<Arc<dyn ShellBackend>>,
     conversation_files: Option<ConversationFiles>,
 }
 
@@ -322,13 +322,15 @@ impl DeviceToolEnv {
         Self {
             inner,
             machine,
-            shell: None,
+            host_shell: None,
             conversation_files: None,
         }
     }
 
-    pub fn with_shell(mut self, shell: Arc<dyn ShellBackend>) -> Self {
-        self.shell = Some(shell);
+    /// This device's own programs, for `shell_run` with `outside_sandbox`; `shell_run` otherwise
+    /// runs in the WASIX sandbox, the tools' default shell.
+    pub fn with_host_shell(mut self, shell: Arc<dyn ShellBackend>) -> Self {
+        self.host_shell = Some(shell);
         self
     }
 
@@ -409,8 +411,8 @@ impl ToolEnv for DeviceToolEnv {
         self.machine.computer.clone()
     }
 
-    fn shell(&self) -> Option<Arc<dyn ShellBackend>> {
-        self.shell.clone()
+    fn host_shell(&self) -> Option<Arc<dyn ShellBackend>> {
+        self.host_shell.clone()
     }
 
     async fn read_file(

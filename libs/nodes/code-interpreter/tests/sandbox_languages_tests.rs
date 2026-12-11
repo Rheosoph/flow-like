@@ -1,8 +1,9 @@
 //! JavaScript, the scientific Python build and the bundle integrity checks.
 //!
-//! The real-interpreter tests need `SANDBOX_TEST_DOWNLOAD=1` (QuickJS, ~1.5 MB) and print
-//! SKIPPED otherwise. The scientific tests also need `SANDBOX_TEST_SCIENTIFIC=1` because the
-//! first run downloads ~98 MB and compiles ~100 MB of WebAssembly.
+//! The real-interpreter tests need `SANDBOX_TEST_DOWNLOAD=1` and print SKIPPED otherwise.
+//! `SANDBOX_TEST_QUICKJS=1` runs only the JavaScript ones (QuickJS, ~1.5 MB; CI sets it). The
+//! scientific tests also need `SANDBOX_TEST_SCIENTIFIC=1` because the first run downloads
+//! ~98 MB and compiles ~100 MB of WebAssembly.
 
 #![cfg(feature = "execute")]
 
@@ -13,9 +14,9 @@ use anyhow::{Result, anyhow};
 use async_trait::async_trait;
 use flow_like_catalog_code_interpreter::sandbox::artifact::{extract_members, sha256_hex};
 use flow_like_catalog_code_interpreter::sandbox::{
-    ArtifactSource, ArtifactStore, BundleMember, HttpArtifactSource, Language, QUICKJS_ARTIFACT,
-    RuntimeArtifact, RuntimeBundle, SCIENTIFIC_PYTHON_BUNDLE, SandboxConfig, SandboxFile,
-    SandboxLimits, SandboxRequest, SandboxRuntime, SandboxStatus, canonical_package,
+    ArtifactSource, ArtifactStore, BundleDataDir, BundleMember, HttpArtifactSource, Language,
+    QUICKJS_ARTIFACT, RuntimeArtifact, RuntimeBundle, SCIENTIFIC_PYTHON_BUNDLE, SandboxConfig,
+    SandboxFile, SandboxLimits, SandboxRequest, SandboxRuntime, SandboxStatus, canonical_package,
 };
 use serde_json::json;
 
@@ -64,6 +65,16 @@ mod pins {
             assert_eq!(member.sha256.len(), 64, "{}", member.path_in_archive);
         }
         assert!(bundle.archive.urls[1].starts_with("https://files.pythonhosted.org/"));
+        for data_dir in bundle.data_dirs {
+            assert!(
+                bundle
+                    .members
+                    .iter()
+                    .any(|m| m.file_name == data_dir.member),
+                "{} is not a member",
+                data_dir.member
+            );
+        }
     }
 
     #[test]
@@ -100,8 +111,22 @@ mod bundle_integrity {
     }
 
     fn fixture() -> Fixture {
+        fixture_with(b"pretend stdlib".to_vec(), &[])
+    }
+
+    const DATA_DIR: &[BundleDataDir] = &[BundleDataDir {
+        member: "lib/stdlib.zip",
+        path_in_member: "pkg/data.zip",
+        dir_name: "data",
+    }];
+
+    fn fixture_with_data(inner: &[(&str, &[u8])]) -> Fixture {
+        let stdlib = zip_with(&[("pkg/data.zip", &zip_with(inner))]);
+        fixture_with(stdlib, DATA_DIR)
+    }
+
+    fn fixture_with(stdlib: Vec<u8>, data_dirs: &'static [BundleDataDir]) -> Fixture {
         let engine = b"pretend interpreter".to_vec();
-        let stdlib = b"pretend stdlib".to_vec();
         let archive = zip_with(&[("pkg/engine.bin", &engine), ("pkg/stdlib.zip", &stdlib)]);
         let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
         let members: &'static [BundleMember] = Box::leak(Box::new([
@@ -130,8 +155,51 @@ mod bundle_integrity {
                 urls: &["https://example.invalid/fixture.zip"],
             },
             members,
+            data_dirs,
         };
         Fixture { bundle, archive }
+    }
+
+    #[tokio::test]
+    async fn a_data_dir_inside_a_member_is_unpacked_and_restored_offline() {
+        let f = fixture_with_data(&[
+            ("matplotlibrc", b"backend: Agg\n"),
+            ("fonts/ttf/a.ttf", b"font"),
+        ]);
+        let dir = tempfile::tempdir().unwrap();
+        let store = ArtifactStore::new(dir.path(), Arc::new(Fixed(f.archive.clone())));
+        let root = store.ensure_bundle(&f.bundle).await.unwrap();
+        assert_eq!(
+            std::fs::read(root.join("data/matplotlibrc")).unwrap(),
+            b"backend: Agg\n"
+        );
+        assert_eq!(
+            std::fs::read(root.join("data/fonts/ttf/a.ttf")).unwrap(),
+            b"font"
+        );
+
+        std::fs::remove_dir_all(root.join("data")).unwrap();
+        let offline = ArtifactStore::new(dir.path(), Arc::new(Offline));
+        assert_eq!(offline.ensure_bundle(&f.bundle).await.unwrap(), root);
+        assert!(root.join("data/matplotlibrc").is_file());
+        let leftovers: Vec<_> = std::fs::read_dir(&root)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .filter(|name| name.ends_with(".part"))
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
+    }
+
+    #[tokio::test]
+    async fn a_data_dir_entry_outside_its_folder_is_refused() {
+        let f = fixture_with_data(&[("matplotlibrc", b"ok"), ("../escaped", b"evil")]);
+        let dir = tempfile::tempdir().unwrap();
+        let store = ArtifactStore::new(dir.path(), Arc::new(Fixed(f.archive.clone())));
+        let err = store.ensure_bundle(&f.bundle).await.unwrap_err();
+        assert!(format!("{err:#}").contains("outside its folder"), "{err:#}");
+        let root = store.bundle_dir(&f.bundle);
+        assert!(!root.join("data").exists());
+        assert!(!root.join("escaped").exists());
     }
 
     #[tokio::test]
@@ -255,16 +323,27 @@ mod request_validation {
     }
 
     #[tokio::test]
-    async fn unknown_python_packages_are_rejected_with_the_available_list() {
+    async fn package_entries_that_are_not_requirements_are_rejected() {
+        for bad in ["", "-r requirements.txt", "../evil.whl", "numpy\nos"] {
+            let mut request = SandboxRequest::new(Language::Python, "print(1)");
+            request.packages = vec!["numpy".into(), bad.into()];
+            let response = offline_runtime().run(request).await;
+            assert_eq!(response.status, SandboxStatus::Error, "{bad:?}");
+            let error = response.error.unwrap();
+            assert!(
+                error.contains("not a package requirement"),
+                "{bad:?}: {error}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn too_many_packages_are_rejected() {
         let mut request = SandboxRequest::new(Language::Python, "print(1)");
-        request.packages = vec!["numpy".into(), "requests".into()];
+        request.packages = (0..40).map(|i| format!("pkg{i}")).collect();
         let response = offline_runtime().run(request).await;
         assert_eq!(response.status, SandboxStatus::Error);
-        let error = response.error.unwrap();
-        assert!(
-            error.contains("'requests'") && error.contains("numpy"),
-            "{error}"
-        );
+        assert!(response.error.unwrap().contains("at most 32"));
     }
 
     #[tokio::test]
@@ -295,8 +374,12 @@ mod request_validation {
 
 fn real_runtime(scientific_only: bool) -> Option<Arc<SandboxRuntime>> {
     static RUNTIME: OnceLock<Option<Arc<SandboxRuntime>>> = OnceLock::new();
-    let enabled = std::env::var("SANDBOX_TEST_DOWNLOAD").as_deref() == Ok("1")
-        && (!scientific_only || std::env::var("SANDBOX_TEST_SCIENTIFIC").as_deref() == Ok("1"));
+    let flag = |name: &str| std::env::var(name).as_deref() == Ok("1");
+    let enabled = if scientific_only {
+        flag("SANDBOX_TEST_DOWNLOAD") && flag("SANDBOX_TEST_SCIENTIFIC")
+    } else {
+        flag("SANDBOX_TEST_DOWNLOAD") || flag("SANDBOX_TEST_QUICKJS")
+    };
     if !enabled {
         return None;
     }
@@ -315,7 +398,9 @@ macro_rules! runtime_or_skip {
         match real_runtime($scientific) {
             Some(runtime) => runtime,
             None => {
-                eprintln!("SKIPPED: set SANDBOX_TEST_DOWNLOAD=1 (and SANDBOX_TEST_SCIENTIFIC=1)");
+                eprintln!(
+                    "SKIPPED: set SANDBOX_TEST_QUICKJS=1 or SANDBOX_TEST_DOWNLOAD=1 (and SANDBOX_TEST_SCIENTIFIC=1)"
+                );
                 return;
             }
         }
@@ -328,6 +413,20 @@ fn js(code: &str) -> SandboxRequest {
 
 mod javascript {
     use super::*;
+
+    #[tokio::test]
+    async fn console_log_reaches_the_caller() {
+        let runtime = runtime_or_skip!(false);
+        let response = runtime.run(js("console.log(1 + 1)")).await;
+        assert_eq!(
+            response.status,
+            SandboxStatus::Ok,
+            "{:?} {}",
+            response.error,
+            response.stderr
+        );
+        assert_eq!(response.stdout, "2\n");
+    }
 
     #[tokio::test]
     async fn hello_world_with_inputs_and_outputs() {
@@ -381,7 +480,6 @@ mod javascript {
     async fn files_go_in_and_new_or_changed_files_come_out() {
         let runtime = runtime_or_skip!(false);
         let mut request = js(r#"
-import * as std from "std";
 const rows = std.loadFile("/flow/in/data.csv").trim().split("\n");
 const out = std.open("result.txt", "w");
 out.puts(String(rows.length));
@@ -423,17 +521,16 @@ out.close();
             js("const a = []; for (let i = 0; i < 1e9; i++) a.push(new Array(1e6).fill(i));");
         request.limits = SandboxLimits {
             memory_bytes: 64 * 1024 * 1024,
+            wall_time: std::time::Duration::from_secs(10),
             ..SandboxLimits::default()
         };
         let response = runtime.run(request).await;
-        assert!(
-            matches!(
-                response.status,
-                SandboxStatus::OutOfMemory | SandboxStatus::Error
-            ),
-            "{:?} {:?}",
+        assert_eq!(
             response.status,
-            response.error
+            SandboxStatus::OutOfMemory,
+            "{:?} {}",
+            response.error,
+            response.stderr
         );
     }
 
@@ -456,7 +553,6 @@ out.close();
         let runtime = runtime_or_skip!(false);
         let response = runtime
             .run(js(r#"
-import * as std from "std";
 const f = std.open("/etc/passwd", "r");
 outputs.etc = f !== null;
 "#))
@@ -473,7 +569,6 @@ outputs.etc = f !== null;
         let runtime = runtime_or_skip!(false);
         let response = runtime
             .run(js(r#"
-import * as std from "std";
 const png = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const f = std.open("plot.png", "wb");
 const buf = new Uint8Array(png).buffer;
@@ -572,6 +667,43 @@ plt.savefig("fig.png")
             .find(|f| f.path == "out/fig.png")
             .unwrap();
         assert_eq!(&png.bytes[..4], &[0x89, 0x50, 0x4e, 0x47]);
+    }
+
+    #[tokio::test]
+    async fn pillow_writes_png_but_has_no_jpeg_encoder() {
+        let runtime = runtime_or_skip!(true);
+        let response = runtime
+            .run(python_with(
+                &["pillow"],
+                r#"
+import io
+from PIL import Image, features
+image = Image.new("RGB", (8, 8), (200, 30, 30))
+written = []
+for format in ["PNG", "JPEG", "WEBP", "GIF", "BMP", "TIFF"]:
+    try:
+        image.save(io.BytesIO(), format)
+        written.append(format)
+    except (OSError, KeyError):
+        pass
+print(",".join(written))
+print("jpg", features.check("jpg"))
+"#,
+            ))
+            .await;
+        assert_eq!(
+            response.status,
+            SandboxStatus::Ok,
+            "{:?} {}",
+            response.error,
+            response.stderr
+        );
+        let mut lines = response.stdout.lines();
+        let written = lines.next().unwrap_or_default();
+        eprintln!("formats Pillow writes: {written}");
+        assert!(written.split(',').any(|f| f == "PNG"), "{written}");
+        assert!(!written.split(',').any(|f| f == "JPEG"), "{written}");
+        assert_eq!(lines.next(), Some("jpg False"));
     }
 
     #[tokio::test]

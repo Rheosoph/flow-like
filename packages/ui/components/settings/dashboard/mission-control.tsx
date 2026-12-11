@@ -23,6 +23,7 @@ import Link from "next/link";
 import type { IApp, IBoardListing } from "../../../lib";
 import { IAppVisibility, RolePermissions } from "../../../lib";
 import { appDenProps } from "../../../lib/bot-den/app-targets";
+import { CONFIG_ROUTES, configHref } from "../../../lib/config-nav";
 import { formatDuration, formatRelativeTime } from "../../../lib/date";
 import { cn } from "../../../lib/utils";
 import { useBackend } from "../../../state/backend-state";
@@ -39,13 +40,12 @@ import {
 	StateDot,
 	VisibilityBadge,
 } from "./dashboard-primitives";
-import { GuardedAction } from "./project-identity-row";
+import { GuardedLinkButton } from "./project-identity-row";
 import { type ProjectSurface, SurfacesTable } from "./surfaces-table";
 import type { ProjectRunHealth } from "./use-project-runs";
 import {
 	type AiActStatus,
 	type DashboardPermissions,
-	type InspectorPanel,
 	type ListingChecklistItem,
 	isOnlineVisibility,
 } from "./use-project-signals";
@@ -137,7 +137,6 @@ export function MissionControl({
 	listing,
 	listingDone,
 	permissions,
-	onOpenPanel,
 }: Readonly<{
 	appId: string;
 	app: IApp;
@@ -148,7 +147,6 @@ export function MissionControl({
 	listing: ListingChecklistItem[];
 	listingDone: number;
 	permissions: DashboardPermissions;
-	onOpenPanel: (panel: InspectorPanel) => void;
 }>) {
 	const { t } = useTranslation("settings");
 	const spend = useProjectSpend(
@@ -456,21 +454,16 @@ export function MissionControl({
 						title={t("access", "Access")}
 						icon={ShieldIcon}
 						action={
-							<GuardedAction
+							<GuardedLinkButton
 								allowed={permissions.canWriteApp}
 								reason={ownerOnly}
+								href={configHref(CONFIG_ROUTES.settings, appId, "access")}
+								variant="ghost"
+								className="gap-1 text-xs"
 							>
-								<Button
-									variant="ghost"
-									size="sm"
-									className="gap-1 text-xs"
-									disabled={!permissions.canWriteApp}
-									onClick={() => onOpenPanel("access")}
-								>
-									{t("edit", "Edit")}
-									<ArrowRightIcon className="h-3 w-3" />
-								</Button>
-							</GuardedAction>
+								{t("settings", "Settings")}
+								<ArrowRightIcon className="h-3 w-3" />
+							</GuardedLinkButton>
 						}
 					>
 						<div className="space-y-2.5 text-xs">
@@ -529,16 +522,20 @@ export function MissionControl({
 							{app.visibility === IAppVisibility.Private &&
 								permissions.canWriteApp && (
 									<Button
+										asChild
 										variant="outline"
 										size="sm"
 										className="w-full"
-										onClick={() => onOpenPanel("access")}
 									>
-										<KeyRoundIcon className="size-3.5" />
-										{t(
-											"switchToPrototypeToUnlockTeamFeatures",
-											"Switch to Prototype to unlock team features",
-										)}
+										<Link
+											href={configHref(CONFIG_ROUTES.settings, appId, "access")}
+										>
+											<KeyRoundIcon className="size-3.5" />
+											{t(
+												"switchToPrototypeToUnlockTeamFeatures",
+												"Switch to Prototype to unlock team features",
+											)}
+										</Link>
 									</Button>
 								)}
 						</div>
@@ -554,7 +551,10 @@ export function MissionControl({
 						}
 					>
 						<div className="space-y-3 text-xs">
-							<div>
+							<Link
+								href={configHref(CONFIG_ROUTES.listing, appId)}
+								className="block"
+							>
 								<div className="mb-1 flex items-center gap-2">
 									<span className="text-muted-foreground">
 										{t("storeReadiness", "Store readiness")}
@@ -562,13 +562,12 @@ export function MissionControl({
 									<span className="ml-auto tabular-nums text-muted-foreground">{`${listingDone} / ${listing.length}`}</span>
 								</div>
 								<Meter value={listingDone} total={listing.length} />
-							</div>
+							</Link>
 
 							{aiAct.available && (
-								<button
-									type="button"
+								<Link
+									href={configHref(CONFIG_ROUTES.publishing, appId)}
 									className="flex w-full items-center gap-2"
-									onClick={() => onOpenPanel("compliance")}
 								>
 									<ShieldIcon className="h-3.5 w-3.5 text-muted-foreground" />
 									<span className="text-muted-foreground">
@@ -587,7 +586,7 @@ export function MissionControl({
 											</Badge>
 										)}
 									</span>
-								</button>
+								</Link>
 							)}
 
 							{listed ? (

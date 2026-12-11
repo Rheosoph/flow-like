@@ -63,6 +63,7 @@ use flow_like_types::Bytes;
 use flow_like_wasm::{AotCache, WasmConfig, WasmEngine, isolated_wasi_ctx_builder};
 
 use super::network::GuestNetwork;
+use super::packages::{self, DirMailbox, PackageFetcher, PackageTarget, ServeGuard};
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -799,11 +800,17 @@ impl PyodideRuntime {
                 "package_allowlist": req.package_allowlist,
                 "network_enabled": req.network_enabled,
                 "allowed_hosts": req.allowed_hosts,
+                "micropip": packages::guest_config(PackageTarget::Wasi, "/flow", "/flow/.site"),
             }))
             .context("serialise config")?,
         )
         .await
         .context("write config.json")?;
+        packages::stage(&exec_path).await?;
+        let _packages = ServeGuard::spawn(
+            Arc::new(DirMailbox::new(&exec_path)),
+            PackageFetcher::shared(),
+        );
 
         // ── Workspace setup ───────────────────────────────────────────────
         let ws_server_handle = if let Some(ws) = &req.workspace {

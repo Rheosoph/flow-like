@@ -7,6 +7,7 @@ import { useFeatures } from "../../../hooks/use-features";
 import { useInvoke } from "../../../hooks/use-invoke";
 import type { IApp, IEvent, IMetadata } from "../../../lib";
 import { IAppVisibility } from "../../../lib";
+import { CONFIG_ROUTES, configHref } from "../../../lib/config-nav";
 import { RolePermissions } from "../../../lib/permission/role-permission";
 import { useBackend } from "../../../state/backend-state";
 import type { ProjectRunHealth } from "./use-project-runs";
@@ -22,9 +23,8 @@ export interface AttentionSignal {
 	subject?: string;
 	/** Label for the action that resolves it. */
 	actionLabel: string;
-	/** Where the fix lives — a route, or an inspector panel. */
-	href?: string;
-	panel?: InspectorPanel;
+	/** The config route where the fix lives. */
+	href: string;
 	/** Which Launch Path stage this belongs to, when it maps to one. */
 	stage?: number;
 	/**
@@ -35,14 +35,6 @@ export interface AttentionSignal {
 	 */
 	lock?: "visibility" | "permission";
 }
-
-export type InspectorPanel =
-	| "identity"
-	| "access"
-	| "listing"
-	| "compliance"
-	| "release"
-	| "advanced";
 
 /**
  * What this account may do on the project, resolved once at the top of the
@@ -342,7 +334,7 @@ export function useProjectSignals({
 				tone: "warning",
 				label: "EU AI Act assessment not submitted",
 				actionLabel: "Answer",
-				panel: "compliance",
+				href: configHref(CONFIG_ROUTES.publishing, appId),
 				stage: 6,
 			});
 		}
@@ -353,7 +345,7 @@ export function useProjectSignals({
 				tone: "critical",
 				label: "A prohibited use is selected — publication is blocked",
 				actionLabel: "Review",
-				panel: "compliance",
+				href: configHref(CONFIG_ROUTES.publishing, appId),
 				stage: 6,
 			});
 		}
@@ -364,7 +356,7 @@ export function useProjectSignals({
 				tone: "info",
 				label: "Team and Roles need Prototype",
 				actionLabel: "Change visibility",
-				panel: "access",
+				href: configHref(CONFIG_ROUTES.settings, appId, "access"),
 				stage: 4,
 				lock: "visibility",
 			});
@@ -379,9 +371,9 @@ export function useProjectSignals({
 			signals.push({
 				id: "listing-incomplete",
 				tone: "info",
-				label: `Store listing ${listingDone} of ${listingTotal} complete`,
+				label: `Listing ${listingDone} of ${listingTotal} complete`,
 				actionLabel: "Finish",
-				panel: "listing",
+				href: configHref(CONFIG_ROUTES.listing, appId),
 				stage: 5,
 			});
 		}

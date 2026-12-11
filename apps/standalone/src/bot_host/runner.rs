@@ -505,7 +505,7 @@ impl DeviceRunner {
             }
             Arc::new(
                 DeviceToolEnv::new(env, machine.clone())
-                    .with_shell(Arc::new(LocalShell::new(shell_dir.clone())))
+                    .with_host_shell(Arc::new(LocalShell::new(shell_dir.clone())))
                     .with_conversation_files(ConversationFiles::new(
                         files_hub.clone(),
                         &files_conversation,
