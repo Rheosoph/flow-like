@@ -7,9 +7,7 @@ import type { ISystemTime } from "../../lib/schema/flow/event";
 export type LibraryItem = IMetadata & { id: string; app: IApp };
 export type SortMode = "recent" | "alpha";
 
-export const COLLAPSED_ROWS = 1;
 export const CARD_MIN_W_DESKTOP = 224;
-export const CARD_MIN_W_MOBILE = 200;
 
 export { CATEGORY_COLORS } from "../../lib/category-meta";
 
@@ -106,18 +104,13 @@ export function lastTouchedMs(item: LibraryItem): number {
 }
 
 /**
- * Below this many apps the whole library fits in a glance, so a "jump back in"
- * row or an updates rail only repeats cards that sit a few rows further down.
+ * Below this many apps the whole library fits in a glance, so a "pick up where
+ * you left off" row only repeats cards that sit a few rows further down.
  */
 export const RECENT_SHELVES_MIN_APPS = 8;
 export const JUMP_BACK_IN_LIMIT = 6;
-export const RECENTLY_UPDATED_LIMIT = 6;
-export const RECENTLY_UPDATED_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 
-/**
- * The apps this user opened last, most recent first. Pinned and favorite apps
- * are left out: they already sit at the top of the page.
- */
+/** The apps this user opened last, most recent first, minus `excluded`. */
 export function recentlyUsedItems(
 	items: readonly LibraryItem[],
 	uses: readonly { appId: string }[],
@@ -132,22 +125,6 @@ export function recentlyUsedItems(
 		if (item && !excluded.has(item.id)) result.push(item);
 	}
 	return result;
-}
-
-/** Apps touched within the window, newest first. */
-export function recentlyUpdatedItems(
-	items: readonly LibraryItem[],
-	now: number,
-	limit = RECENTLY_UPDATED_LIMIT,
-	windowMs = RECENTLY_UPDATED_WINDOW_MS,
-): LibraryItem[] {
-	return sortItems(
-		items.filter((item) => {
-			const touched = lastTouchedMs(item);
-			return touched > 0 && now - touched <= windowMs;
-		}),
-		"recent",
-	).slice(0, limit);
 }
 
 /**

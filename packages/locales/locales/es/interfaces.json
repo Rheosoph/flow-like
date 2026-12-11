@@ -292,6 +292,7 @@
 	"noDescription": "Sin descripción",
 	"noDestinations": "Sin destinos",
 	"noExampleMessages": "Sin mensajes de ejemplo",
+	"noInterfaceYetOpenedEventSettings": "",
 	"noMcpSetupRegisteredYet": "Aún no hay ninguna configuración de MCP registrada.",
 	"noPromptArguments": "Sin argumentos de prompt.",
 	"noResponseBody": "Sin cuerpo de respuesta",

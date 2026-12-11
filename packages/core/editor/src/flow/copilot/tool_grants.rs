@@ -14,7 +14,7 @@
 //! | `knowledge_drop` | `table:<index>` |
 //! | `interact_app_page` | `target:<app_id>:event:<id>` or `target:<app_id>:page:<id>` |
 //! | `code_run` with `network_hosts` | one `host:<h>` per host |
-//! | `shell_run` | `command:<program basename>`; `shell: true` is `command:sh` |
+//! | `shell_run` | `command:<program basename>`; `shell: true` is `command:sh`; with `outside_sandbox` `host_command:<program>` |
 //! | `email_send` | one `email:<domain>` per recipient domain |
 //! | `message_person` | `person:<id>` |
 //! | `data_sources` attach | `connection:<kind>:<host>:<port>:<database>` |
@@ -27,7 +27,8 @@
 //! The document cost check is the grant `(documents, documents.expensive)`.
 //!
 //! Once a round begins with web content in the model's context, standing grants do not cover a
-//! call whose scopes name a web destination ([`web_scoped`]): it asks again. A plain read of a
+//! call whose scopes name a web destination or a program outside the sandbox ([`web_scoped`]): it
+//! asks again. A plain read of a
 //! public site ([`site_reads_only`]) is exempt and runs on any grant that covers it, auto approval
 //! included: a GET after web content asking on every new host made auto approval useless, while
 //! `shell_run` and `code_run` reach the same hosts under auto approval anyway. A headless attempt
@@ -73,7 +74,9 @@ const CONFIGURATION_TOOLS: [&str; 4] = [
     tools::crew::DELETE_BOT,
 ];
 
-const WEB_SCOPE_PREFIXES: [&str; 3] = ["web:", "browser:", "owner_browser:"];
+/// Scopes whose standing grants a round with web content sets aside: web destinations, and
+/// programs run outside the sandbox, which web content must not steer unasked.
+const WEB_SCOPE_PREFIXES: [&str; 4] = ["web:", "browser:", "owner_browser:", "host_command:"];
 
 /// The `asks_again` reason a live chat's approval prompt carries when [`grant_set_aside`] holds:
 /// auto mode does not waive it, and only a plain site read may be remembered.
@@ -238,7 +241,8 @@ fn token_scope(prefix: &str, hash: &str) -> String {
     format!("{prefix}{hash}")
 }
 
-/// Whether a call's grant scopes name a web destination (`web:`, `browser:`, `owner_browser:`).
+/// Whether a call's grant scopes name a web destination (`web:`, `browser:`, `owner_browser:`)
+/// or a program outside the sandbox (`host_command:`).
 pub fn web_scoped(tool: &str, args: &Value) -> bool {
     grant_scopes(tool, args, None).is_some_and(|scopes| {
         scopes.iter().any(|scope| {
@@ -251,7 +255,7 @@ pub fn web_scoped(tool: &str, args: &Value) -> bool {
 
 /// Whether standing grants are set aside for this call: its round began with web content in the
 /// model's context and it reaches a web destination other than a plain site read
-/// ([`site_reads_only`]).
+/// ([`site_reads_only`]) or runs a program outside the sandbox.
 pub fn grant_set_aside(tool: &str, args: &Value) -> bool {
     super::run_recovery::round_has_web_content()
         && web_scoped(tool, args)
@@ -2671,6 +2675,40 @@ mod tests {
                 HeadlessAnswer::Park(_)
             ));
         }
+    }
+
+    #[tokio::test]
+    async fn a_program_outside_the_sandbox_needs_its_own_grant_and_web_content_sets_it_aside() {
+        let store = Memory::default();
+        let inside = json!({"command": "git", "args": ["status"]});
+        let outside = json!({"command": "git", "args": ["status"], "outside_sandbox": true});
+        assert_eq!(
+            grant_scopes("shell_run", &outside, None),
+            Some(vec!["host_command:git".into()])
+        );
+        store.put("shell_run", "command:git").await.unwrap();
+        assert_eq!(
+            check_call(&store, "shell_run", &outside, None)
+                .await
+                .unwrap(),
+            GrantCheck::Missing
+        );
+
+        store.put("shell_run", "host_command:git").await.unwrap();
+        let check = |args: &Value| {
+            let args = args.clone();
+            let store = &store;
+            async move { check_call(store, "shell_run", &args, None).await.unwrap() }
+        };
+        assert_eq!(check(&outside).await, GrantCheck::Granted);
+        assert_eq!(
+            scope_call(call_scope("c1", true), check(&outside)).await,
+            GrantCheck::SetAside
+        );
+        assert_eq!(
+            scope_call(call_scope("c1", true), check(&inside)).await,
+            GrantCheck::Granted
+        );
     }
 
     #[tokio::test]

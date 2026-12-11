@@ -79,6 +79,13 @@ export function useGrantLabel(scopes: readonly string[] = []) {
 			if (scope === "computer:session") {
 				return t("grants.computer", "Use the computer's screen and mouse");
 			}
+			if (scope.startsWith("host_command:")) {
+				return t(
+					"grants.hostCommand",
+					"Run `{{program}}` directly on this computer, outside the sandbox",
+					{ program: after(scope, "host_command:") },
+				);
+			}
 			if (scope.startsWith("command:")) {
 				return t("grants.command", "Run `{{program}}` on the command line", {
 					program: after(scope, "command:"),

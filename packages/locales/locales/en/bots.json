@@ -547,7 +547,7 @@
 			"label": "Run code"
 		},
 		"command_line": {
-			"description": "Run commands in a terminal: a sandbox with bash and Python on the server, or the shell of its desktop or device",
+			"description": "Run commands in a sandbox with bash and Python; on its desktop or device, also that computer's own programs, each one approved by you",
 			"label": "Command line"
 		},
 		"computer_use": {
@@ -1964,6 +1964,7 @@
 		"email": "Send email to {{domain}}",
 		"event": "Run event {{id}} of app {{app}}",
 		"host": "Run code that reaches {{host}}",
+		"hostCommand": "Run `{{program}}` directly on this computer, outside the sandbox",
 		"other": "{{tool}}: {{scope}}",
 		"ownerBrowser": "Open sites on {{site}} in your own browser",
 		"page": "Use page {{id}} of app {{app}}",

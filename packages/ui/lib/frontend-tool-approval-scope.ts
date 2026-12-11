@@ -264,8 +264,9 @@ export function resolveFrontendToolApprovalScope({
 		};
 	}
 	if (toolName === "shell_run") {
+		const prefix = args.outside_sandbox === true ? "host_command" : "command";
 		return {
-			sessionKey: `shell_run:command:${scopePart(shellProgramName(args))}`,
+			sessionKey: `shell_run:${prefix}:${scopePart(shellProgramName(args))}`,
 			rememberable: true,
 		};
 	}

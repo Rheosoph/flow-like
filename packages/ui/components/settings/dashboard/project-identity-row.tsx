@@ -1,9 +1,10 @@
 "use client";
 
 import { useTranslation } from "@flow-like/locales";
-import { PencilIcon, SettingsIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import Link from "next/link";
+import type { ComponentProps, ReactNode } from "react";
 import type { IApp, IMetadata } from "../../../lib";
+import { CONFIG_ROUTES, configHref } from "../../../lib/config-nav";
 import { cn, sanitizeImageUrl } from "../../../lib/utils";
 import { AppTypeLabel, AppTypeMark } from "../../ui/app-type-mark";
 import { Badge } from "../../ui/badge";
@@ -11,10 +12,7 @@ import { Button } from "../../ui/button";
 import { Card } from "../../ui/card";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../../ui/tooltip";
 import { VisibilityBadge } from "./dashboard-primitives";
-import type {
-	DashboardPermissions,
-	InspectorPanel,
-} from "./use-project-signals";
+import type { DashboardPermissions } from "./use-project-signals";
 
 /**
  * A control that stays visible when the role cannot use it, with the reason
@@ -49,62 +47,102 @@ export function GuardedAction({
 	);
 }
 
+type ButtonProps = ComponentProps<typeof Button>;
+
 /**
- * The compact identity strip shared by both dashboards. Replaces the 128px
- * decorative banner plus separate identity block: the same information in one
- * row, with the media and metadata editing behind the inspector instead of a
- * modal.
+ * A route link that stays visible when the role cannot follow it, carrying the
+ * same reason a {@link GuardedAction} would.
+ */
+export function GuardedLinkButton({
+	allowed,
+	reason,
+	href,
+	variant = "outline",
+	size = "sm",
+	className,
+	wrapperClassName,
+	children,
+}: Readonly<{
+	allowed: boolean;
+	reason: string;
+	href: string;
+	variant?: ButtonProps["variant"];
+	size?: ButtonProps["size"];
+	className?: string;
+	wrapperClassName?: string;
+	children: ReactNode;
+}>) {
+	if (allowed) {
+		return (
+			<Button asChild variant={variant} size={size} className={className}>
+				<Link href={href}>{children}</Link>
+			</Button>
+		);
+	}
+	return (
+		<GuardedAction allowed={false} reason={reason} className={wrapperClassName}>
+			<Button variant={variant} size={size} className={className} disabled>
+				{children}
+			</Button>
+		</GuardedAction>
+	);
+}
+
+/**
+ * The compact identity strip shared by both dashboards. The icon and name lead
+ * to Listing, where everything about how the project presents itself lives.
  */
 export function ProjectIdentityRow({
+	appId,
 	app,
 	metadata,
 	permissions,
-	onOpenPanel,
 	statusSlot,
 	actions,
 }: Readonly<{
+	appId: string;
 	app: IApp;
 	metadata: IMetadata;
 	permissions: DashboardPermissions;
-	onOpenPanel: (panel: InspectorPanel) => void;
 	statusSlot?: ReactNode;
 	actions?: ReactNode;
 }>) {
 	const { t } = useTranslation("settings");
-	// The identity panel spans both guards: name, summary and artwork are
-	// `WriteMeta`, the app type is an app-row field and needs `Owner`.
-	const canOpenIdentity = permissions.canWriteMeta || permissions.canWriteApp;
-	const identityReason = t(
-		"yourRoleCannotEditThisProjectsIdentity",
-		"Your role cannot edit this project's identity.",
-	);
-	const accessReason = t(
-		"onlyAnOwnerCanChangeSharingSettings",
-		"Only an owner can change sharing settings.",
+	const listingHref = configHref(CONFIG_ROUTES.listing, appId);
+	const mark = (
+		<AppTypeMark
+			type={app.app_type}
+			size={40}
+			src={sanitizeImageUrl(metadata.icon ?? undefined, "/app-logo.webp")}
+			fallback={(metadata.name ?? "").substring(0, 2).toUpperCase()}
+		/>
 	);
 
 	return (
 		<Card className="flex min-w-0 flex-col items-stretch gap-3 px-3 py-3 sm:flex-row sm:items-center sm:px-4">
-			<div className="flex min-w-0 items-center gap-3">
-				<button
-					type="button"
-					className="shrink-0 rounded-lg border-0 bg-transparent p-0"
-					onClick={() => onOpenPanel("identity")}
-					aria-label={t("editIdentityAndMedia", "Edit identity and media")}
-					disabled={!canOpenIdentity}
-				>
-					<AppTypeMark
-						type={app.app_type}
-						size={40}
-						src={sanitizeImageUrl(metadata.icon ?? undefined, "/app-logo.webp")}
-						fallback={(metadata.name ?? "").substring(0, 2).toUpperCase()}
-					/>
-				</button>
+			<div className="flex min-w-0 flex-1 items-center gap-3">
+				{permissions.canWriteMeta ? (
+					<Link
+						href={listingHref}
+						className="shrink-0 rounded-lg"
+						aria-label={t("editListing", "Edit listing")}
+					>
+						{mark}
+					</Link>
+				) : (
+					<span className="shrink-0">{mark}</span>
+				)}
 
 				<div className="min-w-0 flex-1">
 					<div className="flex flex-wrap items-center gap-2">
 						<h1 className="truncate text-base font-semibold tracking-tight">
-							{metadata.name}
+							{permissions.canWriteMeta ? (
+								<Link href={listingHref} className="hover:underline">
+									{metadata.name}
+								</Link>
+							) : (
+								metadata.name
+							)}
 						</h1>
 						<VisibilityBadge visibility={app.visibility} />
 						{app.version && (
@@ -127,41 +165,11 @@ export function ProjectIdentityRow({
 				</div>
 			</div>
 
-			<div className="flex min-w-0 flex-wrap items-center gap-2 sm:ml-auto sm:shrink-0 sm:flex-nowrap">
-				{actions}
-				<GuardedAction
-					allowed={canOpenIdentity}
-					reason={identityReason}
-					className="flex-1 sm:flex-none"
-				>
-					<Button
-						variant="outline"
-						size="sm"
-						onClick={() => onOpenPanel("identity")}
-						disabled={!canOpenIdentity}
-						className="flex-1 sm:flex-none"
-					>
-						<PencilIcon className="mr-1.5 h-3 w-3" />
-						{t("identity", "Identity")}
-					</Button>
-				</GuardedAction>
-				<GuardedAction
-					allowed={permissions.canWriteApp}
-					reason={accessReason}
-					className="flex-1 sm:flex-none"
-				>
-					<Button
-						variant="outline"
-						size="sm"
-						onClick={() => onOpenPanel("access")}
-						disabled={!permissions.canWriteApp}
-						className="flex-1 sm:flex-none"
-					>
-						<SettingsIcon className="mr-1.5 h-3 w-3" />
-						{t("settings", "Settings")}
-					</Button>
-				</GuardedAction>
-			</div>
+			{actions && (
+				<div className="flex min-w-0 flex-wrap items-center gap-2 sm:ml-auto sm:shrink-0 sm:flex-nowrap">
+					{actions}
+				</div>
+			)}
 		</Card>
 	);
 }

@@ -291,6 +291,7 @@
 	"noDescription": "설명 없음",
 	"noDestinations": "대상이 없어요",
 	"noExampleMessages": "예시 메시지가 없어요",
+	"noInterfaceYetOpenedEventSettings": "",
 	"noMcpSetupRegisteredYet": "아직 등록된 MCP 설정이 없어요.",
 	"noPromptArguments": "프롬프트 인수가 없어요.",
 	"noResponseBody": "응답 본문이 없어요",

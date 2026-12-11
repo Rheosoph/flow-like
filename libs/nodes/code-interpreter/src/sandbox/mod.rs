@@ -21,6 +21,8 @@ mod files;
 pub mod wasix;
 #[cfg(feature = "wasix")]
 mod wasix_layer;
+#[cfg(feature = "wasix")]
+pub mod wasix_worker;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -33,14 +35,15 @@ use serde_json::Value;
 use tokio::sync::{OnceCell, Semaphore};
 
 use crate::pyodide::network::GuestNetwork;
+use crate::pyodide::packages::{self, DirMailbox, PackageFetcher, PackageTarget, ServeGuard};
 use crate::pyodide::runtime::{
     BOOTSTRAP_SCRIPT, BootstrapResult, GuestLimits, GuestOutcome, GuestRun, GuestSpec,
     PyodideRuntime, RuntimeConfig,
 };
 
 pub use artifact::{
-    ArtifactSource, ArtifactStore, BundleMember, HttpArtifactSource, PYTHON_ARTIFACT,
-    QUICKJS_ARTIFACT, RuntimeArtifact, RuntimeBundle, SCIENTIFIC_PYTHON_BUNDLE,
+    ArtifactSource, ArtifactStore, BundleDataDir, BundleMember, HttpArtifactSource,
+    PYTHON_ARTIFACT, QUICKJS_ARTIFACT, RuntimeArtifact, RuntimeBundle, SCIENTIFIC_PYTHON_BUNDLE,
 };
 pub use files::validate_relative_path;
 
@@ -71,6 +74,8 @@ pub const SCIENTIFIC_PACKAGES: &[&str] = &[
 
 /// The guest needs about this much linear memory just to start the scientific build.
 const SCIENTIFIC_MIN_MEMORY_BYTES: usize = 1024 * 1024 * 1024;
+const MAX_REQUIREMENTS: usize = 32;
+const MAX_REQUIREMENT_LEN: usize = 200;
 
 pub fn canonical_package(name: &str) -> Option<&'static str> {
     let key = name.trim().to_ascii_lowercase().replace('_', "-");
@@ -82,6 +87,26 @@ pub fn canonical_package(name: &str) -> Option<&'static str> {
         other => other,
     };
     SCIENTIFIC_PACKAGES.iter().copied().find(|p| *p == key)
+}
+
+/// The requested packages micropip installs: those the runtime doesn't bundle.
+pub(super) fn packages_to_install(requested: &[String]) -> Vec<String> {
+    requested
+        .iter()
+        .filter(|name| canonical_package(name).is_none())
+        .map(|name| name.trim().to_string())
+        .collect()
+}
+
+/// A requirement (`requests`, `requests>=2.31`, `pkg[extra]`) or a staged `.whl` path; the
+/// guest's micropip parses it fully.
+fn plausible_requirement(text: &str) -> bool {
+    let text = text.trim();
+    !text.is_empty()
+        && text.len() <= MAX_REQUIREMENT_LEN
+        && !text.chars().any(char::is_control)
+        && (text.starts_with(|c: char| c.is_ascii_alphanumeric())
+            || (text.starts_with("/flow/") && text.ends_with(".whl")))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -319,12 +344,14 @@ pub struct SandboxRuntime {
     scientific: OnceCell<Arc<Prepared>>,
     javascript: OnceCell<Arc<Prepared>>,
     permits: Arc<Semaphore>,
+    fetcher: Arc<PackageFetcher>,
 }
 
 impl SandboxRuntime {
     pub fn new(config: SandboxConfig) -> Self {
         let store = ArtifactStore::new(config.data_dir.join("artifacts"), config.source.clone());
         let permits = Arc::new(Semaphore::new(config.max_concurrent_runs.max(1)));
+        let fetcher = Arc::new(PackageFetcher::new(Some(config.data_dir.join("pypi"))));
         Self {
             config,
             store,
@@ -332,6 +359,7 @@ impl SandboxRuntime {
             scientific: OnceCell::new(),
             javascript: OnceCell::new(),
             permits,
+            fetcher,
         }
     }
 
@@ -348,7 +376,7 @@ impl SandboxRuntime {
                 language: Language::Python,
                 id: Language::Python.id(),
                 display_name: "Python 3.12",
-                description: "CPython for WASI with the standard library. Pass packages (numpy, pandas, scipy, scikit-learn, matplotlib, ...) to run on the optional scientific build (CPython 3.15, large first download).",
+                description: "CPython for WASI with the standard library. Pass packages (numpy, pandas, scipy, scikit-learn, matplotlib, ...) to run on the optional scientific build (CPython 3.15, large first download); other names are installed from PyPI (pure-Python wheels) before the code runs, and `await micropip.install(...)` works inside the code. Its Pillow writes PNG, GIF, BMP and TIFF, not JPEG or WebP.",
                 file_extension: Language::Python.file_extension(),
                 installed: self.store.is_installed(&self.config.python_artifact),
                 download_bytes: self.config.python_artifact.size,
@@ -362,7 +390,7 @@ impl SandboxRuntime {
                 language: Language::JavaScript,
                 id: Language::JavaScript.id(),
                 display_name: "JavaScript (QuickJS)",
-                description: "ES2023 on QuickJS-NG for WASI: no Node or browser APIs, no npm. Top-level await works; console.log is captured.",
+                description: "ES2023 on QuickJS-NG for WASI: no Node or browser APIs, no npm, no import. QuickJS's std and os modules are globals (std.loadFile, std.open). Top-level await works; console.log is captured.",
                 file_extension: Language::JavaScript.file_extension(),
                 installed: self.store.is_installed(&self.config.quickjs_artifact),
                 download_bytes: self.config.quickjs_artifact.size,
@@ -406,7 +434,7 @@ impl SandboxRuntime {
                 ),
                 Interpreter::JavaScript => (
                     self.store.ensure(&self.config.quickjs_artifact).await?,
-                    GuestSpec::command(&["qjs", "--std", "/flow/bootstrap.js"]),
+                    GuestSpec::command(&["qjs", "--std", "--script", "/flow/bootstrap.js"]),
                     files::Scripts {
                         bootstrap_name: "bootstrap.js",
                         bootstrap: JS_BOOTSTRAP_SCRIPT,
@@ -425,7 +453,13 @@ impl SandboxRuntime {
                         ("TMPDIR".to_string(), "/tmp".to_string()),
                         ("PYTHONTZPATH".to_string(), String::new()),
                     ];
-                    spec.read_only_mounts = vec![(dir.join("lib"), "/usr/local/lib".to_string())];
+                    spec.read_only_mounts = vec![
+                        (dir.join("lib"), "/usr/local/lib".to_string()),
+                        (
+                            dir.join("mpl-data"),
+                            artifact::SCIENTIFIC_MPL_DATA_GUEST.to_string(),
+                        ),
+                    ];
                     (
                         dir.join("python.wasm"),
                         spec,
@@ -483,7 +517,7 @@ impl SandboxRuntime {
                 started,
             );
         };
-        match execute(&prepared, request).await {
+        match execute(&prepared, &self.fetcher, request).await {
             Ok(mut response) => {
                 response.duration_ms = started.elapsed().as_millis() as u64;
                 response
@@ -501,14 +535,15 @@ fn resolve_interpreter(request: &SandboxRequest) -> std::result::Result<Interpre
         Language::JavaScript => Ok(Interpreter::JavaScript),
         Language::Python if request.packages.is_empty() => Ok(Interpreter::Python),
         Language::Python => {
-            if let Some(unknown) = request
-                .packages
-                .iter()
-                .find(|p| canonical_package(p).is_none())
-            {
+            if request.packages.len() > MAX_REQUIREMENTS {
                 return Err(format!(
-                    "Package '{unknown}' is not available; available: {}",
-                    SCIENTIFIC_PACKAGES.join(", ")
+                    "{} packages requested; at most {MAX_REQUIREMENTS} per run",
+                    request.packages.len()
+                ));
+            }
+            if let Some(bad) = request.packages.iter().find(|p| !plausible_requirement(p)) {
+                return Err(format!(
+                    "'{bad}' is not a package requirement such as 'requests' or 'requests>=2.31'"
                 ));
             }
             Ok(Interpreter::Scientific)
@@ -516,7 +551,11 @@ fn resolve_interpreter(request: &SandboxRequest) -> std::result::Result<Interpre
     }
 }
 
-async fn execute(prepared: &Prepared, request: SandboxRequest) -> Result<SandboxResponse> {
+async fn execute(
+    prepared: &Prepared,
+    fetcher: &Arc<PackageFetcher>,
+    request: SandboxRequest,
+) -> Result<SandboxResponse> {
     let runtime = &prepared.runtime;
     let limits = &request.limits;
     let staged = files::validate_inputs(&request.files, limits.max_input_bytes)?;
@@ -528,7 +567,21 @@ async fn execute(prepared: &Prepared, request: SandboxRequest) -> Result<Sandbox
         .tempdir()
         .context("create sandbox directory")?;
     let root = exec_dir.path();
-    files::stage(root, &request, &network, &prepared.scripts).await?;
+    let micropip = (request.language == Language::Python).then(|| files::Micropip {
+        install: packages_to_install(&request.packages),
+        config: packages::guest_config(PackageTarget::Wasi, "/flow", "/flow/.site"),
+    });
+    files::stage(
+        root,
+        &request,
+        &network,
+        &prepared.scripts,
+        micropip.as_ref(),
+    )
+    .await?;
+    let _packages = micropip
+        .is_some()
+        .then(|| ServeGuard::spawn(Arc::new(DirMailbox::new(root)), fetcher.clone()));
 
     let module = runtime.compiled_module().await?;
     let run = runtime
@@ -547,6 +600,10 @@ async fn execute(prepared: &Prepared, request: SandboxRequest) -> Result<Sandbox
     Ok(respond(root, &staged, &request, run).await)
 }
 
+fn mentions_out_of_memory(text: &str) -> bool {
+    text.contains("MemoryError") || text.contains("out of memory")
+}
+
 /// The response to a finished guest run: what the bootstrap recorded (else the process's own
 /// output), every file under `out/` and the staged inputs the program changed.
 async fn respond(
@@ -558,6 +615,7 @@ async fn respond(
     let limits = &request.limits;
     let bootstrap = read_bootstrap(root).await;
     let collected = files::collect(root, staged, limits).await;
+    let bootstrapped = bootstrap.is_some();
 
     let (mut outputs, mut stdout, mut stderr, mut error, dropped) = match bootstrap {
         Some(b) => (
@@ -593,6 +651,15 @@ async fn respond(
             error.get_or_insert_with(|| "Execution exhausted its fuel budget".to_string());
             SandboxStatus::FuelExhausted
         }
+        GuestOutcome::Failed(_) | GuestOutcome::Exited
+            if !bootstrapped && mentions_out_of_memory(&stderr) =>
+        {
+            error = Some(format!(
+                "The program ran out of memory (limit {} MiB)",
+                limits.memory_bytes / (1024 * 1024)
+            ));
+            SandboxStatus::OutOfMemory
+        }
         GuestOutcome::Failed(msg) => {
             error.get_or_insert(msg);
             SandboxStatus::Error
@@ -606,9 +673,7 @@ async fn respond(
                 ));
                 SandboxStatus::Error
             }
-            Some(e) if e.contains("MemoryError") || e.contains("out of memory") => {
-                SandboxStatus::OutOfMemory
-            }
+            Some(e) if mentions_out_of_memory(e) => SandboxStatus::OutOfMemory,
             Some(_) => SandboxStatus::Error,
         },
     };

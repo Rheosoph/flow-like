@@ -124,9 +124,11 @@ impl NodeLogic for PythonInterpreterNode {
         node.add_input_pin(
             "packages",
             "Packages",
-            "micropip package names to install before execution \
-             (e.g. [\"numpy\", \"requests\"]).\n\
-             Requires the Python runtime to include micropip.",
+            "Packages to install from PyPI before execution \
+             (e.g. [\"requests\", \"tabulate>=0.9\"]), with their dependencies.\n\
+             Pure-Python wheels only: this WASI Python cannot load compiled extensions.\n\
+             Inside the code, `await micropip.install(\"name\")` works too. \
+             Installing needs no network settings: the host downloads from PyPI.",
             VariableType::String,
         )
         .set_value_type(ValueType::Array)
@@ -160,7 +162,7 @@ impl NodeLogic for PythonInterpreterNode {
             "network_allowlist",
             "Network Allowlist",
             "Hostname allowlist applied as a best-effort Python socket patch \
-             when network is enabled (e.g. [\"pypi.org\", \"files.pythonhosted.org\"]).\n\
+             when network is enabled (e.g. [\"api.example.com\"]).\n\
              Empty list = all hosts permitted.\n\
              ⚠️  This is a Python-level guard only; true enforcement \
              requires a network proxy.",

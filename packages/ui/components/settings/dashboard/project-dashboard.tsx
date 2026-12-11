@@ -2,15 +2,11 @@
 
 import { useTranslation } from "@flow-like/locales";
 import { GaugeIcon, RouteIcon } from "lucide-react";
-import type { ReactNode } from "react";
-import { useCallback, useMemo, useState } from "react";
-import { useInvalidateInvoke, useInvoke } from "../../../hooks";
-import { removeAppFromProfile } from "../../../lib/add-app-to-profile";
-import { detectAppType } from "../../../lib/app-type";
+import { useMemo } from "react";
+import { useInvoke } from "../../../hooks";
 import { asArray, isRecord } from "../../../lib/response-shape";
 import { boardListing } from "../../../lib/schema/flow/board-summary";
 import { useBackend } from "../../../state/backend-state";
-import { IAppVisibility } from "../../../types";
 import { Button } from "../../ui/button";
 import { Skeleton } from "../../ui/skeleton";
 import {
@@ -19,18 +15,14 @@ import {
 	TooltipProvider,
 	TooltipTrigger,
 } from "../../ui/tooltip";
-import { AppUsageBudget } from "../app-usage-budget";
 import { AttentionQueue } from "./attention-queue";
 import { LaunchPath } from "./launch-path";
 import { MissionControl } from "./mission-control";
 import { ProjectIdentityRow } from "./project-identity-row";
-import { type InspectorSlots, SettingsInspector } from "./settings-inspector";
 import { useProjectSurfaces } from "./surfaces-table";
 import { type DashboardMode, useDashboardMode } from "./use-dashboard-mode";
-import { useProjectDraft } from "./use-project-draft";
 import { useProjectRuns } from "./use-project-runs";
 import {
-	type InspectorPanel,
 	useAiActStatus,
 	useDashboardPermissions,
 	useListingChecklist,
@@ -45,19 +37,6 @@ export interface ProjectDashboardProps {
 	 * this at `true` still cannot hand a member controls the server refuses.
 	 */
 	canEdit?: boolean;
-	/**
-	 * Fired once the app has left the user's library — deleted outright, or
-	 * quit by a member who does not own it — so the host can navigate away.
-	 */
-	onDeleted: () => void | Promise<void>;
-	/**
-	 * Host-provided sections. Desktop and web differ only in how forking and
-	 * publication are wired, so those arrive as slots rather than being
-	 * reimplemented per deployment.
-	 */
-	slots?: InspectorSlots;
-	/** Extra actions for the identity row, e.g. a host-specific fork button. */
-	identityActions?: ReactNode;
 }
 
 function ModeToggle({
@@ -143,18 +122,15 @@ function DashboardLoadError({ onRetry }: Readonly<{ onRetry: () => void }>) {
  * A project that has never run successfully is shown the Launch Path, because
  * its open question is "what do I do next". Once it has run, the same page
  * becomes Mission Control, whose question is "is it healthy". The identity row,
- * attention queue, surfaces and settings inspector are shared by both, so this
- * is a single build rather than two dashboards.
+ * attention queue and surfaces are shared by both, so this is a single build
+ * rather than two dashboards. Editing lives on the Listing, Publishing and
+ * Settings tabs; the dashboard only links there.
  */
 export function ProjectDashboard({
 	appId,
 	canEdit = true,
-	onDeleted,
-	slots,
-	identityActions,
 }: Readonly<ProjectDashboardProps>) {
 	const backend = useBackend();
-	const invalidate = useInvalidateInvoke();
 	const permissions = useDashboardPermissions(appId, canEdit);
 	const enabled = appId.length > 0;
 	// Nothing app-scoped is asked for until the role is known: firing a read the
@@ -208,18 +184,9 @@ export function ProjectDashboard({
 		[appId],
 		enabledWithRole && permissions.canListEvents,
 	);
-	const tables = useInvoke(
-		backend.dbState.listTables,
-		backend.dbState,
-		[appId],
-		enabledWithRole && permissions.canWriteApp,
-	);
 	const eventList = useMemo(() => asArray(events.data), [events.data]);
 	const pageList = useMemo(() => asArray(pages.data), [pages.data]);
 	const routeList = useMemo(() => asArray(routes.data), [routes.data]);
-
-	const [inspectorOpen, setInspectorOpen] = useState(false);
-	const [panel, setPanel] = useState<InspectorPanel>("identity");
 
 	const runs = useProjectRuns(
 		appId,
@@ -238,16 +205,6 @@ export function ProjectDashboard({
 		runs.byEvent,
 	);
 	const listing = useListingChecklist(app.data, metadata.data);
-	const suggestedType = useMemo(
-		() =>
-			detectAppType(
-				boards.data,
-				eventList,
-				pageList.length,
-				asArray(tables.data).length,
-			),
-		[boards.data, eventList, pageList, tables.data],
-	);
 	const boardNames = useMemo(() => {
 		const map = new Map<string, string>();
 		for (const board of boards.data ?? []) map.set(board.id, board.name);
@@ -275,44 +232,6 @@ export function ProjectDashboard({
 		runs.denied || runs.hasEverSucceeded,
 		runs.denied || runs.ready,
 	);
-
-	const refreshApp = useCallback(async () => {
-		await app.refetch();
-		await metadata.refetch();
-		await invalidate(backend.appState.getApps, []);
-	}, [app, metadata, invalidate, backend.appState]);
-
-	const draft = useProjectDraft(
-		appId,
-		app.data,
-		metadata.data,
-		refreshApp,
-		permissions,
-	);
-
-	const openPanel = useCallback((next: InspectorPanel) => {
-		setPanel(next);
-		setInspectorOpen(true);
-	}, []);
-
-	const handleDelete = useCallback(async () => {
-		await backend.appState.deleteApp(appId);
-		await invalidate(backend.appState.getApps, []);
-		await onDeleted();
-	}, [appId, backend.appState, invalidate, onDeleted]);
-
-	const handleLeave = useCallback(async () => {
-		await backend.appState.leaveApp(appId);
-		// The profile is what the library actually lists, and every per-app query
-		// now answers 403 — clear both before the host navigates away, or the user
-		// lands back on a listing that still holds the project.
-		await removeAppFromProfile(backend, appId);
-		await invalidate(backend.appState.getApps, []);
-		await invalidate(backend.userState.getSettingsProfile, []);
-		await invalidate(backend.appState.getApp, [appId]);
-		await invalidate(backend.appState.getAppMeta, [appId]);
-		await onDeleted();
-	}, [appId, backend, invalidate, onDeleted]);
 
 	if (
 		!isRecord(app.data) ||
@@ -343,19 +262,14 @@ export function ProjectDashboard({
 		<TooltipProvider>
 			<div className="mx-auto flex min-w-0 w-full max-w-6xl flex-col gap-4 px-1 pb-6">
 				<ProjectIdentityRow
+					appId={appId}
 					app={app.data}
 					metadata={metadata.data}
 					permissions={permissions}
-					onOpenPanel={openPanel}
-					actions={
-						<>
-							{identityActions}
-							<ModeToggle mode={mode} onSelect={setPreference} />
-						</>
-					}
+					actions={<ModeToggle mode={mode} onSelect={setPreference} />}
 				/>
 
-				<AttentionQueue signals={signals} onOpenPanel={openPanel} />
+				<AttentionQueue signals={signals} />
 
 				{mode === "control" ? (
 					<MissionControl
@@ -368,7 +282,6 @@ export function ProjectDashboard({
 						listing={listing.items}
 						listingDone={listing.done}
 						permissions={permissions}
-						onOpenPanel={openPanel}
 					/>
 				) : (
 					<LaunchPath
@@ -382,32 +295,8 @@ export function ProjectDashboard({
 						listingDone={listing.done}
 						signals={signals}
 						permissions={permissions}
-						onOpenPanel={openPanel}
 					/>
 				)}
-
-				{permissions.known &&
-					permissions.canReadCompliance &&
-					app.data.visibility !== IAppVisibility.Offline && (
-						<AppUsageBudget appId={appId} canEdit={permissions.canWriteApp} />
-					)}
-
-				<SettingsInspector
-					appId={appId}
-					app={app.data}
-					metadata={metadata.data}
-					permissions={permissions}
-					draft={draft}
-					open={inspectorOpen}
-					panel={panel}
-					onOpenChange={setInspectorOpen}
-					onPanelChange={setPanel}
-					onDeleted={handleDelete}
-					onLeft={handleLeave}
-					onMediaChanged={refreshApp}
-					suggestedType={suggestedType}
-					slots={slots}
-				/>
 			</div>
 		</TooltipProvider>
 	);

@@ -291,6 +291,7 @@
 	"noDescription": "Keine Beschreibung",
 	"noDestinations": "Keine Ziele",
 	"noExampleMessages": "Keine Beispielnachrichten",
+	"noInterfaceYetOpenedEventSettings": "",
 	"noMcpSetupRegisteredYet": "Noch keine MCP-Einrichtung registriert.",
 	"noPromptArguments": "Keine Prompt-Argumente.",
 	"noResponseBody": "Kein Antworttext",

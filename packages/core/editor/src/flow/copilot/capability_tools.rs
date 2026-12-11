@@ -176,7 +176,11 @@ fn shell_ask_message(args: &Value) -> String {
         Some(true) => " through a shell",
         _ => "",
     };
-    format!("The bot wants to run the command `{line}`{how} on this device.")
+    let place = match args.get("outside_sandbox").and_then(Value::as_bool) {
+        Some(true) => "directly on this device, outside the sandbox",
+        _ => "in the sandbox",
+    };
+    format!("The bot wants to run the command `{line}`{how} {place}.")
 }
 
 macro_rules! registered_tools {

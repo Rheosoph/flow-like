@@ -547,7 +547,7 @@
 			"label": "Code ausführen"
 		},
 		"command_line": {
-			"description": "Führt Befehle in einem Terminal aus: auf dem Server in einer Sandbox mit bash und Python, auf seinem Desktop-Computer oder Gerät in dessen eigener Shell",
+			"description": "",
 			"label": "Befehlszeile"
 		},
 		"computer_use": {
@@ -1964,6 +1964,7 @@
 		"email": "E-Mail an {{domain}} senden",
 		"event": "Event {{id}} der App {{app}} ausführen",
 		"host": "Code ausführen, der auf {{host}} zugreift",
+		"hostCommand": "",
 		"other": "{{tool}}: {{scope}}",
 		"ownerBrowser": "Seiten auf {{site}} in deinem eigenen Browser öffnen",
 		"page": "Seite {{id}} der App {{app}} verwenden",

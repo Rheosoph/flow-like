@@ -49,6 +49,15 @@ pub struct BundleMember {
     pub size: u64,
 }
 
+/// A zip stored inside a member, unpacked into `<bundle dir>/<dir_name>`. It has no pin of its
+/// own: it is read from the member's file once the member has passed its pin.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BundleDataDir {
+    pub member: &'static str,
+    pub path_in_member: &'static str,
+    pub dir_name: &'static str,
+}
+
 /// An archive pinned by sha256 whose listed members are extracted, each pinned again, into
 /// `<root>/<id>/<version>/<file_name>`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,7 +66,12 @@ pub struct RuntimeBundle {
     pub version: &'static str,
     pub archive: RuntimeArtifact,
     pub members: &'static [BundleMember],
+    pub data_dirs: &'static [BundleDataDir],
 }
+
+/// Where matplotlib looks for `mpl-data` inside the scientific build: next to its package,
+/// within the stdlib zip, so the unpacked folder is mounted at this path.
+pub const SCIENTIFIC_MPL_DATA_GUEST: &str = "/usr/local/lib/python315.zip/matplotlib/mpl-data";
 
 pub const SCIENTIFIC_PYTHON_BUNDLE: RuntimeBundle = RuntimeBundle {
     id: "python-scientific",
@@ -87,6 +101,11 @@ pub const SCIENTIFIC_PYTHON_BUNDLE: RuntimeBundle = RuntimeBundle {
             size: 53_915_154,
         },
     ],
+    data_dirs: &[BundleDataDir {
+        member: "lib/python315.zip",
+        path_in_member: "matplotlib/mpl-data.zip",
+        dir_name: "mpl-data",
+    }],
 };
 
 #[async_trait]
@@ -245,22 +264,33 @@ impl ArtifactStore {
         })
     }
 
-    /// Returns the directory holding every member, downloading and extracting the archive when
-    /// a member is missing or fails its hash.
+    /// Returns the directory holding every member and data dir, downloading and extracting the
+    /// archive when a member is missing or fails its hash.
     pub async fn ensure_bundle(&self, bundle: &RuntimeBundle) -> Result<PathBuf> {
         let _guard = self.lock.lock().await;
         let dir = self.bundle_dir(bundle);
-        if bundle_is_intact(&dir, bundle).await {
-            return Ok(dir);
+        if !bundle_is_intact(&dir, bundle).await {
+            let archive = self.download(&bundle.archive).await?;
+            let members = bundle.members;
+            let extracted = tokio::task::spawn_blocking(move || extract_members(&archive, members))
+                .await
+                .context("extract task")??;
+            for (member, bytes) in bundle.members.iter().zip(extracted) {
+                write_atomic(&dir.join(member.file_name), &bytes).await?;
+            }
         }
-
-        let archive = self.download(&bundle.archive).await?;
-        let members = bundle.members;
-        let extracted = tokio::task::spawn_blocking(move || extract_members(&archive, members))
-            .await
-            .context("extract task")??;
-        for (member, bytes) in bundle.members.iter().zip(extracted) {
-            write_atomic(&dir.join(member.file_name), &bytes).await?;
+        for data_dir in bundle.data_dirs {
+            let target = dir.join(data_dir.dir_name);
+            if tokio::fs::metadata(&target)
+                .await
+                .is_ok_and(|meta| meta.is_dir())
+            {
+                continue;
+            }
+            let member = dir.join(data_dir.member);
+            tokio::task::spawn_blocking(move || unpack_data_dir(&member, data_dir, &target))
+                .await
+                .context("unpack task")??;
         }
         Ok(dir)
     }
@@ -328,6 +358,82 @@ pub fn extract_members(archive: &[u8], members: &[BundleMember]) -> Result<Vec<V
             Ok(bytes)
         })
         .collect()
+}
+
+/// Unpacks into a staging folder renamed into place, so a present `target` is always complete.
+fn unpack_data_dir(member: &Path, data_dir: &BundleDataDir, target: &Path) -> Result<()> {
+    use std::io::Read;
+
+    let file = std::fs::File::open(member).with_context(|| format!("open {}", member.display()))?;
+    let mut outer = zip::ZipArchive::new(std::io::BufReader::new(file))
+        .with_context(|| format!("open {} as a zip", member.display()))?;
+    let mut inner_bytes = Vec::new();
+    outer
+        .by_name(data_dir.path_in_member)
+        .with_context(|| format!("{} is not in {}", data_dir.path_in_member, member.display()))?
+        .read_to_end(&mut inner_bytes)
+        .with_context(|| format!("read {}", data_dir.path_in_member))?;
+    let mut inner = zip::ZipArchive::new(std::io::Cursor::new(inner_bytes))
+        .with_context(|| format!("open {} as a zip", data_dir.path_in_member))?;
+
+    let staging =
+        target.with_file_name(format!("{}.{}.part", data_dir.dir_name, std::process::id()));
+    if staging.exists() {
+        std::fs::remove_dir_all(&staging)
+            .with_context(|| format!("remove {}", staging.display()))?;
+    }
+    let unpacked = unpack_entries(&mut inner, data_dir.path_in_member, &staging);
+    if let Err(e) = unpacked {
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err(e);
+    }
+    match std::fs::rename(&staging, target) {
+        Ok(()) => Ok(()),
+        Err(_) if target.is_dir() => {
+            let _ = std::fs::remove_dir_all(&staging);
+            Ok(())
+        }
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&staging);
+            Err(e).with_context(|| format!("install {}", target.display()))
+        }
+    }
+}
+
+fn unpack_entries<R: std::io::Read + std::io::Seek>(
+    archive: &mut zip::ZipArchive<R>,
+    archive_name: &str,
+    dest: &Path,
+) -> Result<()> {
+    std::fs::create_dir_all(dest).with_context(|| format!("create {}", dest.display()))?;
+    for index in 0..archive.len() {
+        let mut entry = archive
+            .by_index(index)
+            .with_context(|| format!("read entry {index} of {archive_name}"))?;
+        let Some(relative) = entry.enclosed_name() else {
+            bail!(
+                "{archive_name} holds {:?}, a path outside its folder",
+                entry.name().unwrap_or_default()
+            );
+        };
+        if entry.is_symlink() {
+            bail!("{archive_name} holds the link {}", relative.display());
+        }
+        let path = dest.join(&relative);
+        if entry.is_dir() {
+            std::fs::create_dir_all(&path).with_context(|| format!("create {}", path.display()))?;
+            continue;
+        }
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .with_context(|| format!("create {}", parent.display()))?;
+        }
+        let mut out =
+            std::fs::File::create(&path).with_context(|| format!("create {}", path.display()))?;
+        std::io::copy(&mut entry, &mut out)
+            .with_context(|| format!("unpack {} from {archive_name}", relative.display()))?;
+    }
+    Ok(())
 }
 
 async fn read_if_present(path: &Path) -> Option<Vec<u8>> {

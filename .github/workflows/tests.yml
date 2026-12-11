@@ -79,6 +79,8 @@ jobs:
         # bare Cargo commands focused on the shared editing surface.
         run: bash .github/scripts/run-with-resource-log.sh cargo test --locked --workspace --profile ci
         env:
+          # Runs the JavaScript sandbox tests on the pinned QuickJS (~1.5 MB download).
+          SANDBOX_TEST_QUICKJS: "1"
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           AZURE_OPENAI_API_KEY: ${{ secrets.AZURE_OPENAI_API_KEY }}
           AZURE_OPENAI_ENDPOINT: ${{ secrets.AZURE_OPENAI_ENDPOINT }}

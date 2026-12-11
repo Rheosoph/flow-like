@@ -302,6 +302,19 @@ describe("shell_run approval scope", () => {
 			"shell_run:command:sh",
 		);
 	});
+
+	test("a program outside the sandbox is approved apart from its sandboxed runs", () => {
+		expect(
+			scope({ command: "/usr/bin/git", outside_sandbox: true }).sessionKey,
+		).toBe("shell_run:host_command:git");
+		expect(
+			scope({ command: "open -a Notes", shell: true, outside_sandbox: true })
+				.sessionKey,
+		).toBe("shell_run:host_command:sh");
+		expect(scope({ command: "git" }).sessionKey).not.toBe(
+			scope({ command: "git", outside_sandbox: true }).sessionKey,
+		);
+	});
 });
 
 describe("StandingApprovals with persisted grants", () => {

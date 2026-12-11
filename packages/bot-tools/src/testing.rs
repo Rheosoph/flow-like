@@ -48,6 +48,7 @@ pub struct FakeEnv {
     pub sandbox: Mutex<Option<Arc<FakeSandbox>>>,
     pub real_sandbox: Mutex<Option<Arc<dyn SandboxBackend>>>,
     pub shell: Mutex<Option<Arc<dyn crate::shell::ShellBackend>>>,
+    pub host_shell: Mutex<Option<Arc<dyn crate::shell::ShellBackend>>>,
     pub mail: Mutex<Option<Arc<dyn crate::email::MailBackend>>>,
     pub connectors: Mutex<Option<Arc<dyn crate::services::ConnectorSource>>>,
     pub sessions: Arc<MemorySessions>,
@@ -110,6 +111,7 @@ impl FakeEnv {
             sandbox: Mutex::new(Some(Arc::new(FakeSandbox::default()))),
             real_sandbox: Mutex::new(None),
             shell: Mutex::new(None),
+            host_shell: Mutex::new(None),
             mail: Mutex::new(None),
             connectors: Mutex::new(None),
             sessions: Arc::new(MemorySessions::default()),
@@ -324,6 +326,10 @@ impl ToolEnv for FakeEnv {
 
     fn shell(&self) -> Option<Arc<dyn crate::shell::ShellBackend>> {
         self.shell.lock().expect("shell").clone()
+    }
+
+    fn host_shell(&self) -> Option<Arc<dyn crate::shell::ShellBackend>> {
+        self.host_shell.lock().expect("host shell").clone()
     }
 
     fn data_backend(&self) -> Option<Arc<dyn DataBackend>> {

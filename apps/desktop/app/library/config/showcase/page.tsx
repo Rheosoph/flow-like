@@ -1,6 +1,21 @@
 "use client";
-import { ShowcaseSettingsPage } from "@flow-like/flow-like-ui/components/settings/showcase/showcase-settings-page";
 
+import { useRouter, useSearchParams } from "next/navigation";
+import { useEffect } from "react";
+
+/**
+ * The Store page became the last section of Listing. A static export has no
+ * server redirects, so this forwards on the client and keeps `?id=`.
+ */
 export default function Page() {
-	return <ShowcaseSettingsPage />;
+	const router = useRouter();
+	const searchParams = useSearchParams();
+
+	useEffect(() => {
+		router.replace(
+			`/library/config/listing?${searchParams.toString()}#store-page`,
+		);
+	}, [router, searchParams]);
+
+	return null;
 }
