@@ -1261,6 +1261,17 @@ pub fn package_categories_for(app: &AppCategory) -> &'static [WasmPackageCategor
         AppCategory::Health => &[P::Healthcare],
         AppCategory::Shopping => &[P::Ecommerce],
         AppCategory::Games => &[P::GamingSimulation],
+        AppCategory::DocumentsKnowledge => &[P::DocumentProcessing],
+        AppCategory::DataAnalytics => &[P::DataTransformation, P::AnalyticsReporting, P::AiMl],
+        AppCategory::DeveloperTools => &[P::Devops, P::IntegrationConnectors],
+        AppCategory::Operations => &[P::WorkflowAutomation, P::Logistics],
+        AppCategory::SalesMarketing => &[P::AnalyticsReporting, P::Ecommerce],
+        AppCategory::CustomerSupport => &[P::Communication, P::IntegrationConnectors],
+        AppCategory::HrPeople => &[P::HrPeople],
+        AppCategory::SecurityCompliance => &[P::SecurityIdentity, P::ComplianceRegulatory],
+        AppCategory::IndustrialIot => &[P::IotIndustrial, P::RoboticsPhysicalAi, P::Manufacturing],
+        AppCategory::ScienceEngineering => &[P::ScientificEngineering, P::Geospatial],
+        AppCategory::LearningUniversity => &[P::Education],
         AppCategory::News
         | AppCategory::Photography
         | AppCategory::Music
@@ -1280,34 +1291,33 @@ pub fn package_categories_for(app: &AppCategory) -> &'static [WasmPackageCategor
 pub fn app_categories_for(package: &WasmPackageCategory) -> &'static [&'static str] {
     use WasmPackageCategory as P;
     match package {
-        P::AnalyticsReporting | P::IntegrationConnectors => &["Business"],
+        P::AnalyticsReporting => &["Business", "DataAnalytics", "SalesMarketing"],
+        P::IntegrationConnectors => &["Business", "DeveloperTools", "CustomerSupport"],
         P::FinanceBilling | P::Insurance => &["Finance"],
-        P::WorkflowAutomation | P::DocumentProcessing => &["Productivity"],
-        P::Education => &["Education"],
-        P::Communication => &["Communication"],
-        P::DataTransformation | P::Devops => &["Utilities"],
+        P::WorkflowAutomation => &["Productivity", "Operations"],
+        P::DocumentProcessing => &["Productivity", "DocumentsKnowledge"],
+        P::Education => &["Education", "LearningUniversity"],
+        P::Communication => &["Communication", "CustomerSupport"],
+        P::DataTransformation => &["Utilities", "DataAnalytics"],
+        P::Devops => &["Utilities", "DeveloperTools"],
         P::Healthcare => &["Health"],
-        P::Ecommerce => &["Shopping"],
+        P::Ecommerce => &["Shopping", "SalesMarketing"],
         P::GamingSimulation => &["Games"],
         P::MediaContent => &["News", "Photography", "Music", "Entertainment"],
-        P::ComplianceRegulatory
-        | P::HrPeople
-        | P::AiMl
-        | P::SecurityIdentity
-        | P::IotIndustrial
-        | P::RoboticsPhysicalAi
-        | P::Veterinary
+        P::ComplianceRegulatory | P::SecurityIdentity => &["SecurityCompliance"],
+        P::HrPeople => &["HrPeople"],
+        P::AiMl => &["DataAnalytics"],
+        P::IotIndustrial | P::RoboticsPhysicalAi | P::Manufacturing => &["IndustrialIot"],
+        P::Logistics => &["Operations"],
+        P::ScientificEngineering | P::Geospatial => &["ScienceEngineering"],
+        P::Veterinary
         | P::Legal
-        | P::Manufacturing
         | P::Agriculture
         | P::RealEstate
-        | P::Logistics
         | P::Energy
         | P::ConstructionTrades
         | P::GovernmentDefense
         | P::Telecom
-        | P::ScientificEngineering
-        | P::Geospatial
         | P::Other => &[],
     }
 }
@@ -2413,7 +2423,7 @@ mod tests {
             ["ANALYTICS_REPORTING", "INTEGRATION_CONNECTORS"]
         );
         let app_categories: Vec<AppCategory> = DbCategory::iter().map(AppCategory::from).collect();
-        assert_eq!(app_categories.len(), 21);
+        assert_eq!(app_categories.len(), 32);
         for app in &app_categories {
             let name = app_category_name(app);
             assert!(parse_app_category(&name).is_some(), "{name}");
@@ -2430,6 +2440,42 @@ mod tests {
                 assert!(parse_app_category(name).is_some(), "{name}");
             }
         }
+    }
+
+    #[test]
+    fn collection_rules_accept_the_extended_app_taxonomy() {
+        for (category, app_type) in [
+            ("DocumentsKnowledge", "KnowledgeBase"),
+            ("DataAnalytics", "Analytics"),
+            ("DeveloperTools", "ApiService"),
+            ("Operations", "Automation"),
+            ("SalesMarketing", "CustomInterface"),
+            ("CustomerSupport", "Agent"),
+            ("HrPeople", "Form"),
+            ("SecurityCompliance", "Automation"),
+            ("IndustrialIot", "DataPipeline"),
+            ("ScienceEngineering", "DataFocus"),
+            ("LearningUniversity", "Learning"),
+        ] {
+            assert!(CategoryFilter::parse(&format!("app:{category}")).is_some());
+            let mut content = collection_content(CollectionSource::Rule);
+            if let PlacementContent::Collection {
+                rule: Some(rule), ..
+            } = &mut content
+            {
+                rule.item_kind = ItemKind::App;
+                rule.app_category = Some(category.to_string());
+                rule.app_type = Some(app_type.to_string());
+            }
+            assert!(
+                validate(input(content, vec![])).is_ok(),
+                "{category}/{app_type}"
+            );
+        }
+        assert_eq!(
+            app_categories_for(&WasmPackageCategory::Education),
+            &["Education", "LearningUniversity"]
+        );
     }
 
     #[test]

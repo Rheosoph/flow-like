@@ -125,6 +125,18 @@ export function ratingTier(kind: RatingKind, score: number): RatingTier {
 
 const INTELLIGENCE_TYPES = new Set<IBitTypes>([IBitTypes.Llm, IBitTypes.Vlm]);
 
+function benchmarkSources(value: unknown): string[] {
+	if (typeof value !== "string") return [];
+	try {
+		const url = new URL(value);
+		return url.protocol === "https:" && !url.username && !url.password
+			? [value]
+			: [];
+	} catch {
+		return [];
+	}
+}
+
 /**
  * Chat models use the current intelligence index or an explicit estimate on that
  * version's scale. Other types use their category quality estimate.
@@ -137,13 +149,23 @@ export function bitRating(bit: IBit): ModelRating | null {
 			| undefined;
 		const measured = currentIntelligenceIndex(evaluations);
 		if (measured !== null) {
+			const checkedAt = evaluations?.benchmark_verified_at;
 			return {
 				kind: "intelligence",
 				version: intelligenceIndexVersion(evaluations) ?? undefined,
 				score: measured,
 				estimated: false,
 				tier: ratingTier("intelligence", measured),
-				sources: [],
+				sources: benchmarkSources(evaluations?.benchmark_source_url),
+				updatedAt:
+					typeof checkedAt === "string" &&
+					Number.isFinite(Date.parse(checkedAt))
+						? checkedAt
+						: undefined,
+				reasoning:
+					typeof evaluations?.benchmark_notes === "string"
+						? evaluations.benchmark_notes
+						: undefined,
 			};
 		}
 		const estimate = currentIntelligenceEstimate(evaluations);

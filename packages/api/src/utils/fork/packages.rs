@@ -451,6 +451,7 @@ mod tests {
             homepage: None,
             repository: None,
             verified: false,
+            listed: Some(true),
             download_count: 0,
             wasm_path: String::new(),
             wasm_hash: String::new(),
@@ -496,6 +497,14 @@ mod tests {
         let free = package(WasmPackageVisibility::Public, 0, WasmPackageStatus::Active);
         assert!(block(&free, None, false).is_none());
         assert!(block(&free, Some(0), false).is_none());
+    }
+
+    #[test]
+    fn unlisted_free_public_packages_are_still_carried_on_fork() {
+        let mut unlisted = package(WasmPackageVisibility::Public, 0, WasmPackageStatus::Active);
+        unlisted.listed = Some(false);
+        assert!(block(&unlisted, None, false).is_none());
+        assert!(block(&unlisted, Some(0), false).is_none());
     }
 
     #[test]

@@ -22,6 +22,11 @@ import {
 } from "../../../components/ui/tooltip";
 import type { IVariable } from "../../../lib/schema/flow/variable";
 import {
+	fromSelectOption,
+	toSelectOption,
+	toSelectValue,
+} from "../../../lib/select-option-value";
+import {
 	convertJsonToUint8Array,
 	parseUint8ArrayToJson,
 } from "../../../lib/uint8";
@@ -558,16 +563,16 @@ export function StructVariable({
 					<Label className="text-xs">{label}</Label>
 					<Select
 						disabled={disabled}
-						value={String(value ?? "")}
-						onValueChange={(v) => updateField(v)}
+						value={toSelectValue(value, resolvedProp.enum)}
+						onValueChange={(v) => updateField(fromSelectOption(v))}
 					>
 						<SelectTrigger className="h-8">
 							<SelectValue placeholder={`Select ${fieldName}`} />
 						</SelectTrigger>
 						<SelectContent>
 							{resolvedProp.enum.map((option) => (
-								<SelectItem key={option} value={option}>
-									{option}
+								<SelectItem key={option} value={toSelectOption(option)}>
+									{option === "" ? t("none", "None") : option}
 								</SelectItem>
 							))}
 						</SelectContent>
@@ -756,7 +761,7 @@ export function StructVariable({
 								}}
 							>
 								<BracesIcon className="w-3 h-3" />
-								<span className="text-xs">{`JSON`}</span>
+								<span className="text-xs">{"JSON"}</span>
 							</Button>
 						</TooltipTrigger>
 						<TooltipContent>{t("editRawJson", "Edit raw JSON")}</TooltipContent>

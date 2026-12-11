@@ -4,7 +4,6 @@ import {
 	Activity,
 	ArrowUpRight,
 	BellRing,
-	BookOpen,
 	Bug,
 	Cpu,
 	GitBranch,
@@ -17,7 +16,7 @@ import {
 	MessageSquareHeart,
 	Package,
 	Search,
-	ShieldAlert,
+	ShieldCheck,
 	SlidersHorizontal,
 	UserCog,
 	Users,
@@ -29,6 +28,7 @@ import { useState } from "react";
 import { GlobalPermission } from "../../../lib/permission/global-permission";
 import { Button } from "../../ui/button";
 import { Input } from "../../ui/input";
+import { govHref } from "./governance/links";
 
 export interface AdminSection {
 	title: string;
@@ -66,28 +66,16 @@ export const ADMIN_SECTIONS: AdminSection[] = [
 	{
 		title: "Governance",
 		description:
-			"Review app and suite publication requests and manage submissions.",
-		icon: BookOpen,
-		href: "/admin/governance",
+			"Projects, models, reviews and EU AI Act compliance in one place.",
+		icon: ShieldCheck,
+		href: govHref.overview(),
 		permission: GlobalPermission.ReadPublishing,
 		links: [
-			{ label: "Overview", href: "/admin/governance" },
-			{ label: "Review Queue", href: "/admin/governance" },
-			{ label: "Suites", href: "/admin/governance/suites" },
-			{ label: "Scores", href: "/admin/governance/scores" },
-		],
-	},
-	{
-		title: "EU AI Act",
-		description:
-			"Conformity inventory, attached-model governance, and the GPAI model registry.",
-		icon: ShieldAlert,
-		href: "/admin/ai-act",
-		permission: GlobalPermission.ReadPublishing,
-		feature: "ai_act",
-		links: [
-			{ label: "Inventory", href: "/admin/ai-act" },
-			{ label: "Model Registry", href: "/admin/ai-act?tab=registry" },
+			{ label: "Overview", href: govHref.overview() },
+			{ label: "Projects", href: govHref.projects() },
+			{ label: "Models", href: govHref.models() },
+			{ label: "Reviews", href: govHref.reviews() },
+			{ label: "Compliance", href: govHref.aiAct() },
 		],
 	},
 	{
@@ -256,7 +244,6 @@ const GROUPS = [
 			"Bits & Models",
 			"Packages",
 			"Governance",
-			"EU AI Act",
 			"University",
 			"Home Layouts",
 			"Explore",
@@ -339,12 +326,12 @@ export function AdminDashboardNavigation({
 			</div>
 			{matching.length === 0 ? (
 				<div className="rounded-xl border border-dashed p-8 text-center text-sm text-muted-foreground">
-					{t(
-						query ? "dashboardNoMatchingTools" : "dashboardNoTools",
-						query
-							? "No tools match your search."
-							: "No admin tools are available for your role.",
-					)}
+					{query
+						? t("dashboardNoMatchingTools", "No tools match your search.")
+						: t(
+								"dashboardNoTools",
+								"No admin tools are available for your role.",
+							)}
 				</div>
 			) : (
 				<div className="grid gap-6 lg:grid-cols-3">

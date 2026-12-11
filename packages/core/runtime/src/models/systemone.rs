@@ -16,6 +16,7 @@ pub fn supports_provider(provider_name: &str) -> bool {
         provider_name.trim().to_ascii_lowercase().as_str(),
         "local"
             | "hosted:openrouter"
+            | "hosted:azure"
             | "hosted:typesafe"
             | "hosted:cloudflare"
             | "hosted:systemone_compatible"
@@ -340,7 +341,7 @@ mod tests {
 
     #[tokio::test]
     async fn hosted_decisions_use_the_trusted_proxy_bit_id_and_run_credential() {
-        for provider in ["hosted:openrouter", "hosted:typesafe"] {
+        for provider in ["hosted:openrouter", "hosted:typesafe", "hosted:azure"] {
             assert_hosted_decision_request(provider).await;
         }
     }

@@ -60,14 +60,17 @@ even when individual Pods are lightly loaded.
 
 ## Schema application
 
-`database.migration.enabled=true` creates a release-specific migration Job.
+`database.migration.enabled=true` creates a migration Job.
 It waits for the database, selects the PostgreSQL or CockroachDB schema, runs
 pre-push SQL and applies the Prisma schema. API init containers wait for the
-release's Job to finish before starting.
+Job to finish before starting.
 
 The Job is an ordinary release resource, not a pre-install or post-install hook.
-Its completed result remains available for replacement API Pods until the next
-upgrade.
+Its name ends in a hash of its spec, so only an upgrade that changes the Job,
+such as a new migration image, runs it again and restarts the API and audit
+worker. Other upgrades keep the completed Job and leave both running. A failed
+Job keeps its name: delete it with `kubectl delete job`, then upgrade again to
+rerun it. The object store's init Job follows the same rule.
 
 The migration command currently uses `prisma db push --accept-data-loss`.
 Review schema changes and back up important data before upgrading. If an external

@@ -311,8 +311,8 @@ export function NotificationsPageScreen() {
 			toast.success(
 				t(
 					"markedCountNotificationvalAsRead",
-					"Marked {{count}} notification{{val}} as read",
-					{ count, val: count !== 1 ? "s" : "" },
+					"Marked {{count}} notifications as read",
+					{ count, defaultValue_one: "Marked {{count}} notification as read" },
 				),
 			);
 		} catch (error) {

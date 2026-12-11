@@ -509,7 +509,6 @@ pub enum LogLevel {
     Fatal = 4,
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -589,9 +588,8 @@ mod tests {
 
     #[test]
     fn test_pin_definition_with_default() {
-        let pin =
-            PinDefinition::input("count", "Count", "Number of items", VariableType::Integer)
-                .with_default(serde_json::json!(10));
+        let pin = PinDefinition::input("count", "Count", "Number of items", VariableType::Integer)
+            .with_default(serde_json::json!(10));
 
         assert_eq!(pin.default_value, Some(serde_json::json!(10)));
     }
@@ -840,14 +838,22 @@ mod tests {
         assert_eq!(payload_pin.enforce_schema, Some(true));
 
         let schema_str = payload_pin.schema.as_ref().expect("schema must be set");
-        let schema: serde_json::Value = serde_json::from_str(schema_str)
-            .expect("schema must be valid JSON");
-        let props = schema.get("properties").expect("schema must have properties");
+        let schema: serde_json::Value =
+            serde_json::from_str(schema_str).expect("schema must be valid JSON");
+        let props = schema
+            .get("properties")
+            .expect("schema must have properties");
         assert!(props.get("to").is_some(), "schema missing 'to' field");
-        assert!(props.get("subject").is_some(), "schema missing 'subject' field");
+        assert!(
+            props.get("subject").is_some(),
+            "schema missing 'subject' field"
+        );
         assert!(props.get("body").is_some(), "schema missing 'body' field");
         assert!(props.get("cc").is_some(), "schema missing 'cc' field");
-        assert!(props.get("priority").is_some(), "schema missing 'priority' field");
+        assert!(
+            props.get("priority").is_some(),
+            "schema missing 'priority' field"
+        );
     }
 
     #[test]
@@ -867,15 +873,18 @@ mod tests {
         ];
 
         for (var_type, expected_str) in &types {
-            let pin = PinDefinition::input(
-                "pin", "Pin", "Test pin", var_type.clone(),
-            );
+            let pin = PinDefinition::input("pin", "Pin", "Test pin", var_type.clone());
             let json = serde_json::to_string(&pin).unwrap();
             let rt: RuntimePinDefinition = serde_json::from_str(&json).unwrap();
-            assert_eq!(&rt.data_type, expected_str,
-                "VariableType::{expected_str} did not serialize correctly");
-            assert_eq!(runtime_map_data_type(&rt.data_type), *expected_str,
-                "runtime map_wasm_data_type failed for {expected_str}");
+            assert_eq!(
+                &rt.data_type, expected_str,
+                "VariableType::{expected_str} did not serialize correctly"
+            );
+            assert_eq!(
+                runtime_map_data_type(&rt.data_type),
+                *expected_str,
+                "runtime map_wasm_data_type failed for {expected_str}"
+            );
         }
     }
 
@@ -887,8 +896,8 @@ mod tests {
             (ValueType::HashMap, "HashMap"),
             (ValueType::HashSet, "HashSet"),
         ] {
-            let pin = PinDefinition::input("p", "P", "test", VariableType::String)
-                .with_value_type(vt);
+            let pin =
+                PinDefinition::input("p", "P", "test", VariableType::String).with_value_type(vt);
             let json = serde_json::to_string(&pin).unwrap();
             let rt: RuntimePinDefinition = serde_json::from_str(&json).unwrap();
             assert_eq!(rt.value_type.as_deref(), Some(expected));
@@ -921,7 +930,10 @@ mod tests {
         assert_eq!(secret.sensitive, Some(true));
 
         let choice = &rt.pins[2];
-        assert_eq!(choice.valid_values, Some(vec!["fast".to_string(), "slow".to_string()]));
+        assert_eq!(
+            choice.valid_values,
+            Some(vec!["fast".to_string(), "slow".to_string()])
+        );
 
         let items = &rt.pins[3];
         assert_eq!(items.value_type.as_deref(), Some("Array"));
@@ -936,8 +948,10 @@ mod tests {
         let schema_str = node.pins[0].schema.as_ref().unwrap();
         let schema: serde_json::Value = serde_json::from_str(schema_str).unwrap();
 
-        assert!(schema.get("$schema").is_some() || schema.get("type").is_some(),
-            "schema should be a valid JSON Schema document");
+        assert!(
+            schema.get("$schema").is_some() || schema.get("type").is_some(),
+            "schema should be a valid JSON Schema document"
+        );
         let props = schema.get("properties").expect("must have properties");
         assert!(props.get("threshold").is_some());
         assert!(props.get("label").is_some());

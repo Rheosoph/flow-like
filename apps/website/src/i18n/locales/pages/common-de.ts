@@ -44,6 +44,7 @@ export const deCommon = {
 	"footer.copyright": "© 2026 Flow-Like - Mit ❤️ in München erstellt",
 	"footer.eula": "EULA",
 	"footer.privacy": "Datenschutz",
+	"footer.trustCenter": "Trust Center",
 	"footer.legal": "Impressum",
 	"footer.dataDeletion": "Datenlöschung",
 

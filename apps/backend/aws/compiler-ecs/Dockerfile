@@ -10,6 +10,7 @@ COPY . .
 RUN --mount=type=cache,id=flow-like-rust-beta-2026-09-27-bookworm-arm64-registry,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,id=flow-like-rust-beta-2026-09-27-bookworm-arm64-git,target=/usr/local/cargo/git,sharing=locked \
     --mount=type=cache,id=flow-like-rust-beta-2026-09-27-bookworm-arm64-target,target=/app/target,sharing=locked \
+    sh .github/scripts/refresh-cargo-source-mtimes.sh && \
     if [ -n "${CARGO_BUILD_JOBS:-}" ]; then export CARGO_BUILD_JOBS; fi && \
     cargo build --locked --release --manifest-path=apps/backend/aws/compiler-ecs/Cargo.toml
 

@@ -195,6 +195,10 @@ API Gateway envelope sent to `LAMBDA_EXECUTOR_FUNCTION`.
 The worker requires a durable execution lease and acknowledgement of terminal
 API status. A persisted workflow failure completes delivery; transport,
 authentication and unacknowledged callback failures return a Lambda error.
+A run the worker refuses before it starts, for example because its compiled
+board cannot be fetched, is recorded as failed under the lease at once. The
+invocation still returns a Lambda error, and a retry finds the run terminal
+and ends without executing it.
 Duplicate deliveries still require idempotent external effects, especially
 after a process is killed before it can record completion. Existing callbacks
 continue to carry run events to live observers; queue time delays their start.

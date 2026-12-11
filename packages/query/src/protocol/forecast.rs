@@ -20,6 +20,15 @@ pub enum ForecastOperation {
         shape: QueryShape,
         model: ForecastModelSpec,
     },
+    /// Reads the rows a forecast would read and checks whether they form a forecastable series,
+    /// without a model. Answers one JSON `StudioForecastInspection`; data problems are findings.
+    Inspect {
+        /// The engine's `StudioForecastInspectRequest`: SQL, params, column mapping, horizon and
+        /// budget.
+        request: Value,
+        /// `workbench`: the surface and saved views the SQL reads.
+        shape: QueryShape,
+    },
 }
 
 /// A Forecasting Bit's checkpoint as the API authorized it: the family that loads it and where
@@ -137,6 +146,26 @@ mod tests {
         assert_eq!(request["horizon"], 4);
         assert!(matches!(shape, QueryShape::Workbench { views, .. } if views.len() == 1));
         assert_eq!(model, spec());
+
+        let inspect = Operation::Forecast {
+            forecast: ForecastOperation::Inspect {
+                request: json!({ "sql": "SELECT 1", "mapping": { "timestamp": "t" } }),
+                shape: QueryShape::Workbench {
+                    surface: SurfaceSpec::Native,
+                    views: Vec::new(),
+                },
+            },
+        };
+        let wire = serde_json::to_value(&inspect).unwrap();
+        assert_eq!(wire["forecast"]["kind"], "inspect");
+        assert!(wire["forecast"].get("model").is_none());
+        let Operation::Forecast {
+            forecast: ForecastOperation::Inspect { request, .. },
+        } = serde_json::from_value(wire).unwrap()
+        else {
+            panic!("the inspection changed kind");
+        };
+        assert_eq!(request["mapping"]["timestamp"], "t");
     }
 
     #[test]

@@ -271,7 +271,7 @@ Before install, the store shows each widget's network summary on its card and th
 
 ### Previews run without network access
 
-Widget previews, such as the live widget cards in the store, have `csp`, runtime inputs, `media`, `microphone`, `uploads` and `storage` stripped on the server before a grant is issued. A preview never reaches the network, uploads files or keeps data, even if the viewer approved the same widget in an app. Local `data:` and `blob:` bytes still work. Test network features in a real mount: a page, or the **Test** tab of the package workspace on desktop (**Packages › Mine**, then open the package).
+Widget previews, such as the live widget cards in the store, have `csp`, runtime inputs, `media`, `microphone`, `uploads`, `storage` and `threads` stripped on the server before a grant is issued. A preview never reaches the network, uploads files or keeps data, even if the viewer approved the same widget in an app. Local `data:` and `blob:` bytes still work. Test network features in a real mount: a page, or the **Test** tab of the package workspace on desktop (**Packages › Mine**, then open the package).
 
 ### How the policy is enforced
 

@@ -1,7 +1,10 @@
 mod backend;
 mod local;
 mod sync;
+#[cfg(feature = "wasix")]
+mod wasix;
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use flow_like_types::create_id;
@@ -18,6 +21,21 @@ use crate::spec::{Approval, ToolSpec, schema_of};
 pub use backend::{ShellBackend, ShellRequest, ShellResponse};
 pub use local::{LocalShell, bubblewrap_args, scrubbed_env};
 pub use sync::{Skipped, confine_cwd, mirrored};
+#[cfg(feature = "wasix")]
+pub use wasix::WasixShell;
+
+/// The shell a host without one of its own offers: the WASIX sandbox (feature `wasix`).
+pub(crate) fn default_backend(limits: &crate::env::Limits) -> Option<Arc<dyn ShellBackend>> {
+    #[cfg(feature = "wasix")]
+    return WasixShell::new(limits)
+        .ok()
+        .map(|shell| Arc::new(shell) as Arc<dyn ShellBackend>);
+    #[cfg(not(feature = "wasix"))]
+    {
+        let _ = limits;
+        None
+    }
+}
 
 #[cfg(test)]
 mod tests;
@@ -58,7 +76,7 @@ pub struct ShellRunArgs {
 pub fn specs() -> Vec<ToolSpec> {
     vec![ToolSpec {
         name: SHELL_RUN,
-        description: "Run a program on this device in the bot's working directory, a copy of its workspace files. Files the program creates or changes there are saved back to the workspace and returned as handles. Output is capped (start and end are kept); the exit code, duration and whether it timed out are returned. The owner approves each new program.",
+        description: "Run a program in the bot's working directory, a copy of its workspace files: on a desktop or device with that machine's programs, on a server in a sandbox with bash, coreutils (ls, sort, grep, …) and python 3.13, without network. Files the program creates or changes there are saved back to the workspace and returned as handles. Output is capped (start and end are kept); the exit code, duration and whether it timed out are returned. The owner approves each new program.",
         capability: Some("command_line"),
         module: "shell",
         approval: Approval::Ask,

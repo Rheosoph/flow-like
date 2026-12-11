@@ -23,7 +23,7 @@ describe("buildChatMessageError", () => {
 				error: {
 					code: "BAD_REQUEST",
 					message:
-						"No profile found for the owner. A synced profile with a language model is required",
+						"No profile found for the owner. The bot's owner must finish onboarding in the app to create a profile with a language model",
 				},
 			}),
 		);
@@ -37,6 +37,26 @@ describe("buildChatMessageError", () => {
 		});
 		expect(error.code).toBe("BAD_REQUEST");
 		expect(error.status).toBe(400);
+	});
+
+	test("sends a user without any profile to onboarding", () => {
+		const error = buildChatMessageError(
+			"bits",
+			apiFailure(400, {
+				error: {
+					code: "BAD_REQUEST",
+					message:
+						"No profile found for this user. Finish onboarding in the app to create a profile with model Bits, then use FlowPilot in the browser.",
+				},
+			}),
+		);
+
+		expect(error.kind).toBe("config");
+		expect(error.action).toEqual({
+			kind: "navigate",
+			label: "Set up a profile",
+			href: "/onboarding",
+		});
 	});
 
 	test("routes a plan rejection into the upgrade dialog", () => {

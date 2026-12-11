@@ -3,7 +3,7 @@ export const svDataDeletion = {
 	"dataDeletion.title": "Radering av data och din integritet",
 	"dataDeletion.description":
 		"Läs om vilka data Flow-Like lagrar, hur du använder appen anonymt och hur du begär radering av dina uppgifter.",
-	"dataDeletion.lastUpdated": "12 februari 2026",
+	"dataDeletion.lastUpdated": "10 december 2026",
 	"dataDeletion.intro":
 		"På Flow-Like värdesätter vi transparens och respekt för din integritet. Den här sidan förklarar vilka uppgifter vi samlar in, hur du kan använda våra applikationer utan konto och hur du begär radering av dina personuppgifter.",
 
@@ -33,7 +33,7 @@ export const svDataDeletion = {
 	// Väg 2: Med konto
 	"dataDeletion.withAccount.title": "Med konto",
 	"dataDeletion.withAccount.subtitle": "Använda Flow-Likes molnfunktioner",
-	"dataDeletion.withAccount.badge": "Raderingsbegäran krävs",
+	"dataDeletion.withAccount.badge": "Radera i appen",
 	"dataDeletion.withAccount.description":
 		"Om du har skapat ett konto eller använder molntjänster lagrar vi viss data som kan raderas på begäran.",
 
@@ -59,27 +59,27 @@ export const svDataDeletion = {
 		"Vi spårar inte surfaktivitet utanför våra tjänster",
 
 	// Raderingssteg
-	"dataDeletion.withAccount.howToDelete": "Så begär du radering",
-	"dataDeletion.withAccount.step1": "Skicka ett e-postmeddelande till",
-	"dataDeletion.withAccount.step1Email": "privacy@flow-like.com",
-	"dataDeletion.withAccount.step1Detail":
-		"från den e-postadress som är kopplad till ditt konto",
-	"dataDeletion.withAccount.step2": "Använd ämnesraden:",
-	"dataDeletion.withAccount.step2Subject": "Begäran om dataradering",
+	"dataDeletion.withAccount.howToDelete": "Så raderar du ditt konto",
+	"dataDeletion.withAccount.step1":
+		"Öppna Inställningar → Konto → Radera konto i valfri Flow-Like-app eller på",
+	"dataDeletion.withAccount.step2":
+		"Granska vad som tas bort och skriv DELETE för att bekräfta",
 	"dataDeletion.withAccount.step3":
-		"Bekräfta i e-postmeddelandet att du vill att alla personuppgifter tas bort",
+		"Ditt konto går in i en 30 dagars återställningsperiod. Logga in inom de 30 dagarna för att återställa det.",
 	"dataDeletion.withAccount.processingTime":
-		"Vi behandlar din begäran inom 30 dagar och skickar en bekräftelse när dina uppgifter har raderats.",
+		"Om du inte kommer åt ditt konto kan du skicka en begäran från kontots e-postadress till",
 
 	// Efter radering
 	"dataDeletion.withAccount.afterDeletion": "Efter radering",
 	"dataDeletion.withAccount.after1":
-		"Ditt konto och alla tillhörande uppgifter tas bort permanent",
+		"Efter den 30 dagar långa återställningsperioden tas ditt konto, din profil och din inloggning bort permanent",
 	"dataDeletion.withAccount.after2":
-		"Molnsynkroniserade arbetsflöden och inställningar raderas",
+		"Molnsynkroniserade arbetsflöden, appar där du är ensam medlem, bot-arbetsytor, filer och pushtokens raderas",
 	"dataDeletion.withAccount.after3": "Lokal data på dina enheter påverkas inte",
 	"dataDeletion.withAccount.after4":
-		"Åtgärden är oåterkallelig — data kan inte återställas",
+		"Efter den 30 dagar långa återställningsperioden kan raderingen inte ångras",
+	"dataDeletion.withAccount.after5":
+		"Bokförings- och skatteuppgifter som krävs enligt lag (upp till 10 år), meddelanden som redan skickats till andra mottagare, granskningsloggar för delade appar och utfärdade certifikat behålls",
 
 	// Rättigheter
 	"dataDeletion.rights.title": "Dina rättigheter",

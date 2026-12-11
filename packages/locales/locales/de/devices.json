@@ -78,9 +78,9 @@
 			"signingFailed": "",
 			"tooMany": "",
 			"unknown": "",
+			"unknownPermissions": "",
 			"unverified": "",
-			"wrongPassword": "",
-			"unknownPermissions": ""
+			"wrongPassword": ""
 		},
 		"facts": {
 			"code": "",
@@ -3176,19 +3176,19 @@
 			"instances": "",
 			"instancesHint_one": "",
 			"instancesHint_other": "",
+			"localModels": "",
+			"localModelsHint": "",
 			"localOnly": "",
+			"modelHostedFallback": "",
+			"modelLocalApproved": "",
 			"models": "",
+			"modelsHint": "",
 			"modelsLoading": "",
 			"modelsNone": "",
 			"modelsUnknown": "",
 			"ownerConsentRead": "",
 			"ownerConsentWrite": "",
-			"thisApp": "",
-			"modelsHint": "",
-			"modelHostedFallback": "",
-			"modelLocalApproved": "",
-			"localModels": "",
-			"localModelsHint": ""
+			"thisApp": ""
 		},
 		"form": {
 			"approve": "",
@@ -3453,6 +3453,7 @@
 	},
 	"common": {
 		"breadcrumb": "",
+		"cancel": "",
 		"chip": {
 			"withCount_one": "",
 			"withCount_other": ""
@@ -3491,14 +3492,14 @@
 			"liveRelayed": "",
 			"liveRelayedTitle": "",
 			"lockedTitle": "",
+			"models": "",
+			"modelsTitle": "",
 			"noneTitle": "",
 			"reconnecting": "",
 			"stale": "",
 			"staleTitle": "",
 			"unlockedTitle": "",
-			"unlocking": "",
-			"models": "",
-			"modelsTitle": ""
+			"unlocking": ""
 		},
 		"list": {
 			"remove": ""
@@ -3674,6 +3675,9 @@
 			"none": "",
 			"noneText": "",
 			"noneTitle": "",
+			"onDemandEnable": "",
+			"onDemandHint": "",
+			"onDemandTitle": "",
 			"onEach": "",
 			"ownHost": "",
 			"ownHostHint": "",
@@ -3694,6 +3698,7 @@
 			"sharedKeep": "",
 			"sharedKeepAddress": "",
 			"sharedNoDevices": "",
+			"sharedNone": "",
 			"sharedOwn": "",
 			"sharedPerDevice": "",
 			"sharedSame": "",
@@ -3704,21 +3709,17 @@
 			"title": "",
 			"token": "",
 			"tokenKeep": "",
+			"tokenNone": "",
 			"tokenOptGenerate": "",
 			"tokenOptKeep": "",
+			"tokenOptNone": "",
 			"tokenOptOwn": "",
 			"tokenOptPerDevice": "",
 			"tokenOptSame": "",
 			"tokenOwn": "",
 			"tokenPerDevice": "",
 			"tokenSame": "",
-			"who": "",
-			"onDemandTitle": "",
-			"onDemandEnable": "",
-			"onDemandHint": "",
-			"tokenNone": "",
-			"tokenOptNone": "",
-			"sharedNone": ""
+			"who": ""
 		},
 		"exception": {
 			"botOpen": "",
@@ -4056,6 +4057,18 @@
 			"writesInvalid": "",
 			"writesOffline": ""
 		},
+		"models": {
+			"approval": "",
+			"cancel": "",
+			"edit": "",
+			"finish": "",
+			"save": "",
+			"saved": "",
+			"scope": "",
+			"searchLabel": "",
+			"title": "",
+			"working": ""
+		},
 		"needApp": "",
 		"needAppText": "",
 		"prepare": {
@@ -4109,12 +4122,12 @@
 			"perEventHintOffline": "",
 			"renamed": "",
 			"whyBot": "",
+			"whyHostedOnDemand": "",
 			"whyOnDemand": "",
 			"whyRunsAlone": "",
 			"whyScheduled": "",
 			"whySplit": "",
-			"whyWrites": "",
-			"whyHostedOnDemand": ""
+			"whyWrites": ""
 		},
 		"settings": {
 			"blocked": "",
@@ -4257,6 +4270,7 @@
 			"noSettings": "",
 			"nothing": "",
 			"nothingToSend": "",
+			"noToken": "",
 			"offline": "",
 			"online": "",
 			"orderAll": "",
@@ -4283,8 +4297,7 @@
 			"title": "",
 			"values_one": "",
 			"values_other": "",
-			"writesOn": "",
-			"noToken": ""
+			"writesOn": ""
 		},
 		"thisApp": "",
 		"title": {
@@ -4465,18 +4478,6 @@
 			"updateNewest": "",
 			"updateNewestLabel": "",
 			"updateOption": ""
-		},
-		"models": {
-			"approval": "",
-			"cancel": "",
-			"edit": "",
-			"finish": "",
-			"save": "",
-			"saved": "",
-			"scope": "",
-			"searchLabel": "",
-			"title": "",
-			"working": ""
 		}
 	},
 	"deployShip": {
@@ -4580,6 +4581,7 @@
 			"endpointAnswers": "",
 			"endpointElsewhere": "",
 			"endpointElsewhereLocal": "",
+			"endpointNoToken": "",
 			"endpointShared": "",
 			"endpointToken": "",
 			"flowCreated": "",
@@ -4589,10 +4591,12 @@
 			"nobody": "",
 			"nobodyYet": "",
 			"noSafe": "",
+			"noToken": "",
 			"once": "",
 			"onceAfter": "",
 			"onDemand": "",
 			"onDemandPage": "",
+			"onDemandPageNoToken": "",
 			"quick": "",
 			"quickWho": "",
 			"safe": "",
@@ -4621,10 +4625,7 @@
 			"whenAll": "",
 			"whenEach": "",
 			"whenFirst": "",
-			"whenOne": "",
-			"endpointNoToken": "",
-			"onDemandPageNoToken": "",
-			"noToken": ""
+			"whenOne": ""
 		},
 		"copy": {
 			"abort": "",
@@ -4696,9 +4697,11 @@
 			"approval": "",
 			"appVersion": "",
 			"asAgent": "",
+			"authentication": "",
 			"buffering": "",
 			"certificate": "",
 			"cloudAccess": "",
+			"currentToken": "",
 			"definitions": "",
 			"event": "",
 			"eventPins": "",
@@ -4706,6 +4709,7 @@
 			"isolation": "",
 			"limit": "",
 			"newToken": "",
+			"noToken": "",
 			"packages": "",
 			"pins": "",
 			"port": "",
@@ -4714,11 +4718,8 @@
 			"setting": "",
 			"spending": "",
 			"token": "",
-			"writeBuffering": "",
-			"currentToken": "",
-			"authentication": "",
-			"noToken": "",
-			"tokenRequired": ""
+			"tokenRequired": "",
+			"writeBuffering": ""
 		},
 		"exception": {
 			"agent": "",
@@ -4854,13 +4855,13 @@
 			"state": {
 				"checking": "",
 				"downloading": "",
+				"downloadingHere": "",
 				"failed": "",
 				"present": "",
 				"relaying": "",
 				"sending": "",
 				"verifying": "",
-				"waiting": "",
-				"downloadingHere": ""
+				"waiting": ""
 			},
 			"stop": "",
 			"title": ""
@@ -4912,6 +4913,7 @@
 			"differences_other": "",
 			"modelsOnly": "",
 			"newService": "",
+			"noToken": "",
 			"plain": "",
 			"quickBecause": "",
 			"read": "",
@@ -4920,8 +4922,7 @@
 			"staysStopped": "",
 			"title": "",
 			"updateNewest": "",
-			"updateSettings": "",
-			"noToken": ""
+			"updateSettings": ""
 		},
 		"result": {
 			"deployedAll_one": "",
@@ -5188,8 +5189,10 @@
 			"releaseReading": "",
 			"releaseUnread": "",
 			"rows": {
+				"downtime": "",
 				"install": "",
-				"installNoCurrent": ""
+				"installNoCurrent": "",
+				"restart": ""
 			},
 			"update": "",
 			"updateCheck": "",
@@ -5335,11 +5338,11 @@
 			"byYou": "",
 			"copyCommand": "",
 			"follow": "",
-			"needsLinux": "",
-			"needsLinuxOn": "",
 			"reboot": "",
 			"rebootCheck": "",
 			"rebootLabel": "",
+			"rebootNeedsLinux": "",
+			"rebootNeedsLinuxOn": "",
 			"rebootTitle": "",
 			"rows": {
 				"stays_one": "",
@@ -5626,6 +5629,7 @@
 			"addressesNone": "",
 			"addressesUnsupported": "",
 			"agent": "",
+			"agentIncludesRuntime": "",
 			"capacity": "",
 			"copyDeviceId": "",
 			"cpus": "",
@@ -5677,8 +5681,9 @@
 			"releaseNone": "",
 			"releaseRanOut": "",
 			"remoteUpdate": "",
-			"remoteUpdateLinux": "",
+			"remoteUpdateMac": "",
 			"remoteUpdateNo": "",
+			"remoteUpdateSupported": "",
 			"renameOwner": "",
 			"running": "",
 			"setupName": "",
@@ -5756,7 +5761,6 @@
 			"models": "",
 			"modelsRevoked": "",
 			"overview": "",
-			"revoked": "",
 			"services": "",
 			"settings": "",
 			"settingsShort": "",
@@ -6608,6 +6612,9 @@
 			"restartExplain": "",
 			"scale": "",
 			"scaleExplain": "",
+			"serviceConnect": "",
+			"serviceConnectExplain": "",
+			"serviceConnectNote": "",
 			"start": "",
 			"startExplain": "",
 			"status": "",
@@ -6617,10 +6624,7 @@
 			"stopNote": "",
 			"updateAgent": "",
 			"updateAgentExplain": "",
-			"updateAgentNote": "",
-			"serviceConnect": "",
-			"serviceConnectExplain": "",
-			"serviceConnectNote": ""
+			"updateAgentNote": ""
 		},
 		"certMode": {
 			"acme": "",
@@ -9281,12 +9285,12 @@
 				"undo": "",
 				"what": "",
 				"whatLoaded": "",
-				"who": "",
-				"whoLoaded": "",
 				"whatOff": "",
 				"whatOnDemand": "",
 				"whatSame": "",
 				"whatStops": "",
+				"who": "",
+				"whoLoaded": "",
 				"whoSame": ""
 			},
 			"ensure": {
@@ -9319,6 +9323,7 @@
 				"who": ""
 			},
 			"loadButton": "",
+			"onDemandButton": "",
 			"remove": {
 				"check": "",
 				"label": "",
@@ -9336,6 +9341,24 @@
 				"who": ""
 			},
 			"removeRuntimeButton": "",
+			"residency": {
+				"alwaysOn": {
+					"label": "",
+					"what": "",
+					"who": ""
+				},
+				"onDemand": {
+					"label": "",
+					"what": "",
+					"who": ""
+				},
+				"pinnedOff": {
+					"label": "",
+					"what": "",
+					"who": ""
+				},
+				"undo": ""
+			},
 			"settingsButton": "",
 			"sub": "",
 			"tray": {
@@ -9358,33 +9381,16 @@
 				"whoOnDemand": ""
 			},
 			"unloadButton": "",
+			"updateRuntime": {
+				"label": "",
+				"retiredBuild": "",
+				"what": "",
+				"who": ""
+			},
+			"updateRuntimeButton": "",
 			"when": {
 				"background": "",
 				"now": ""
-			},
-			"onDemandButton": "",
-			"residency": {
-				"alwaysOn": {
-					"label": "",
-					"what": "",
-					"who": ""
-				},
-				"onDemand": {
-					"label": "",
-					"what": "",
-					"who": ""
-				},
-				"pinnedOff": {
-					"label": "",
-					"what": "",
-					"who": ""
-				},
-				"undo": ""
-			},
-			"updateRuntime": {
-				"label": "",
-				"undo": "",
-				"what": ""
 			}
 		},
 		"downloads": {
@@ -9424,11 +9430,11 @@
 			"block": {
 				"disk": "",
 				"engineUnavailable": "",
+				"invalidFileSize": "",
 				"noFingerprint": "",
 				"projectorMissing": "",
 				"splitIncomplete": "",
-				"tooManyFiles": "",
-				"invalidFileSize": ""
+				"tooManyFiles": ""
 			},
 			"detail": {
 				"cpu": "",
@@ -9472,6 +9478,10 @@
 				"metal": "",
 				"vulkan": ""
 			},
+			"checkedUpdates": "",
+			"checkUnconfigured": "",
+			"checkUnsupported": "",
+			"checkUpdates": "",
 			"cpu": "",
 			"cpuCores_one": "",
 			"cpuCores_other": "",
@@ -9588,9 +9598,11 @@
 			"seconds": ""
 		},
 		"playground": {
+			"brokeOff": "",
 			"chat": {
 				"clear": "",
 				"empty": "",
+				"loading": "",
 				"message": "",
 				"placeholder": "",
 				"send": "",
@@ -9598,8 +9610,7 @@
 				"stopped": "",
 				"thinking": "",
 				"waiting": "",
-				"you": "",
-				"loading": ""
+				"you": ""
 			},
 			"embed": {
 				"placeholder": "",
@@ -9633,10 +9644,9 @@
 				"other": "",
 				"unavailable": ""
 			},
+			"stalled": "",
 			"title": "",
-			"unsupported": "",
-			"brokeOff": "",
-			"stalled": ""
+			"unsupported": ""
 		},
 		"recommendations": {
 			"anyModel": "",
@@ -9686,16 +9696,17 @@
 			"requestsQueuedPlain": "",
 			"requestsQueuedWait": "",
 			"runtimeOutdated": "",
+			"runtimeOutdatedPack": "",
+			"runtimeOutdatedPackPlain": "",
 			"runtimeOutdatedPlain": "",
 			"slowTtft": "",
 			"slowTtftPlain": "",
-			"theGpu": "",
-			"runtimeOutdatedPack": "",
-			"runtimeOutdatedPackPlain": ""
+			"theGpu": ""
 		},
 		"send": {
 			"button": "",
 			"bytes": "",
+			"downloadingHere": "",
 			"failed": "",
 			"left": "",
 			"progress": "",
@@ -9704,11 +9715,10 @@
 			"sent": "",
 			"stop": "",
 			"stopped": "",
+			"tray": "",
 			"unknownDesktop": "",
 			"unknownWeb": "",
 			"unsupported": "",
-			"downloadingHere": "",
-			"tray": "",
 			"verifying": ""
 		},
 		"settings": {
@@ -9816,8 +9826,8 @@
 			"olderAgentText": "",
 			"reading": "",
 			"retry": "",
-			"unlock": "",
-			"snapshotTitle": ""
+			"snapshotTitle": "",
+			"unlock": ""
 		},
 		"stats": {
 			"allModels": "",
@@ -9873,11 +9883,11 @@
 				"out": "",
 				"title": ""
 			},
+			"tooLarge": "",
 			"ttft": {
 				"title": ""
 			},
-			"upTo": "",
-			"tooLarge": ""
+			"upTo": ""
 		},
 		"table": {
 			"actions": "",
@@ -9900,6 +9910,7 @@
 				"chat": "",
 				"embedding": "",
 				"label": "",
+				"systemone": "",
 				"vision": ""
 			},
 			"label": "",
@@ -9923,8 +9934,8 @@
 				"loaded": "",
 				"loading": "",
 				"stopped": "",
-				"unloading": "",
-				"unknown": ""
+				"unknown": "",
+				"unloading": ""
 			},
 			"title": "",
 			"usedBy": {
@@ -9966,20 +9977,24 @@
 				"blockHubUnsupported": "",
 				"blockUnknown": "",
 				"blockUnsupported": "",
-				"presetsNeedDevice": "",
 				"hubUnsupported": "",
+				"presetsNeedDevice": "",
 				"saveUnsupported": ""
 			},
 			"badge": "",
+			"badgeLocked": "",
+			"badgeLockedTitle": "",
 			"badgeTitle": "",
+			"badgeUnlocked": "",
+			"badgeUnlockedTitle": "",
 			"button": "",
 			"cancel": "",
 			"conseq": {
 				"undo": "",
+				"undoWeb": "",
 				"what": "",
 				"when": "",
-				"who": "",
-				"undoWeb": ""
+				"who": ""
 			},
 			"context": "",
 			"contextFixed": "",
@@ -10006,6 +10021,7 @@
 			},
 			"submit": "",
 			"subtitle": "",
+			"subtitleWeb": "",
 			"title": "",
 			"tokens": "",
 			"unlock": {
@@ -10014,12 +10030,7 @@
 				"keepHintWeb": ""
 			},
 			"vector": "",
-			"vectorHint": "",
-			"badgeLocked": "",
-			"badgeLockedTitle": "",
-			"badgeUnlocked": "",
-			"badgeUnlockedTitle": "",
-			"subtitleWeb": ""
+			"vectorHint": ""
 		}
 	},
 	"newEvent": {
@@ -10181,6 +10192,51 @@
 			"unlockSeveral": "",
 			"written": "",
 			"writtenUnit": ""
+		},
+		"executions": {
+			"allLevels": "",
+			"allNodes": "",
+			"back": "",
+			"debug": "",
+			"download": "",
+			"duration": "",
+			"empty": "",
+			"entries": "",
+			"error": "",
+			"errorsAbove": "",
+			"eventValue": "",
+			"failed": "",
+			"fatal": "",
+			"filter": "",
+			"flowVersion": "",
+			"highestLevel": "",
+			"hint": "",
+			"info": "",
+			"infoAbove": "",
+			"inspect": "",
+			"invalidNode": "",
+			"level": "",
+			"limit": "",
+			"list": "",
+			"more": "",
+			"moreLogs": "",
+			"noAccess": "",
+			"node": "",
+			"nodeValue": "",
+			"noLogs": "",
+			"operationValue": "",
+			"reading": "",
+			"readingLogs": "",
+			"refresh": "",
+			"refreshLogs": "",
+			"retry": "",
+			"runValue": "",
+			"title": "",
+			"truncated": "",
+			"unsupported": "",
+			"unsupportedText": "",
+			"warning": "",
+			"warningsAbove": ""
 		},
 		"history": {
 			"bothKinds": "",
@@ -10696,51 +10752,6 @@
 			"through": "",
 			"turnedAway": "",
 			"unavailable": ""
-		},
-		"executions": {
-			"allLevels": "",
-			"allNodes": "",
-			"back": "",
-			"debug": "",
-			"download": "",
-			"duration": "",
-			"empty": "",
-			"entries": "",
-			"error": "",
-			"errorsAbove": "",
-			"eventValue": "",
-			"failed": "",
-			"fatal": "",
-			"filter": "",
-			"flowVersion": "",
-			"hint": "",
-			"info": "",
-			"infoAbove": "",
-			"highestLevel": "",
-			"inspect": "",
-			"invalidNode": "",
-			"limit": "",
-			"level": "",
-			"list": "",
-			"more": "",
-			"moreLogs": "",
-			"noAccess": "",
-			"noLogs": "",
-			"node": "",
-			"nodeValue": "",
-			"operationValue": "",
-			"reading": "",
-			"readingLogs": "",
-			"refresh": "",
-			"refreshLogs": "",
-			"retry": "",
-			"runValue": "",
-			"title": "",
-			"truncated": "",
-			"unsupported": "",
-			"unsupportedText": "",
-			"warning": "",
-			"warningsAbove": ""
 		}
 	},
 	"overlay": {
@@ -11805,6 +11816,7 @@
 		},
 		"diff": {
 			"appVersion": "",
+			"authentication": "",
 			"cloudAccess": "",
 			"definitions": "",
 			"eventPins": "",
@@ -11821,7 +11833,6 @@
 			"storedSecret": "",
 			"tokenNew": "",
 			"tokenOld": "",
-			"authentication": "",
 			"tokenRequired": ""
 		},
 		"edit": {
@@ -11878,12 +11889,12 @@
 			"title": "",
 			"tokenHint": "",
 			"tokenNew": "",
+			"tokenNone": "",
+			"tokenNoneHint": "",
 			"tokenSent": "",
 			"tokenSet": "",
 			"tokenWaiting": "",
-			"urlUnknown": "",
-			"tokenNone": "",
-			"tokenNoneHint": ""
+			"urlUnknown": ""
 		},
 		"error": {
 			"incompatible": "",
@@ -12053,6 +12064,22 @@
 			"title": ""
 		},
 		"running": "",
+		"runtime": {
+			"disconnected": "",
+			"empty": "",
+			"interface": "",
+			"intro": "",
+			"loading": "",
+			"locked": "",
+			"open": "",
+			"opening": "",
+			"reopen": "",
+			"routeUnavailable": "",
+			"sessionHint": "",
+			"title": "",
+			"token": "",
+			"tokenHint": ""
+		},
 		"secret": {
 			"actionLabel": "",
 			"empty": "",
@@ -12165,6 +12192,47 @@
 			"when": "",
 			"who": ""
 		},
+		"tunnels": {
+			"add": "",
+			"body": "",
+			"copied": "",
+			"copy": "",
+			"desktopHint": "",
+			"deviceHost": "",
+			"devicePort": "",
+			"empty": "",
+			"headers": "",
+			"headersHint": "",
+			"healthChecks": "",
+			"intro": "",
+			"listenerId": "",
+			"listenerNumber": "",
+			"listeners": "",
+			"listenersHint": "",
+			"method": "",
+			"path": "",
+			"port": "",
+			"portHint": "",
+			"protocol": "",
+			"refresh": "",
+			"remove": "",
+			"response": "",
+			"save": "",
+			"saveChecks": "",
+			"saved": "",
+			"saveRestart": "",
+			"send": "",
+			"startForward": "",
+			"stopForward": "",
+			"stopRequest": "",
+			"target": "",
+			"tcpHint": "",
+			"title": "",
+			"tlsName": "",
+			"tlsPin": "",
+			"tlsPinHint": "",
+			"truncated": ""
+		},
 		"type": {
 			"bool": "",
 			"json": "",
@@ -12207,63 +12275,6 @@
 		},
 		"variable": {
 			"unnamed": ""
-		},
-		"tunnels": {
-			"title": "",
-			"intro": "",
-			"target": "",
-			"method": "",
-			"path": "",
-			"headers": "",
-			"headersHint": "",
-			"body": "",
-			"send": "",
-			"stopRequest": "",
-			"response": "",
-			"truncated": "",
-			"tcpHint": "",
-			"port": "",
-			"portHint": "",
-			"copied": "",
-			"copy": "",
-			"stopForward": "",
-			"startForward": "",
-			"desktopHint": "",
-			"empty": "",
-			"refresh": "",
-			"saved": "",
-			"listeners": "",
-			"listenersHint": "",
-			"listenerNumber": "",
-			"listenerId": "",
-			"protocol": "",
-			"deviceHost": "",
-			"devicePort": "",
-			"tlsName": "",
-			"tlsPin": "",
-			"tlsPinHint": "",
-			"remove": "",
-			"add": "",
-			"healthChecks": "",
-			"saveChecks": "",
-			"saveRestart": "",
-			"save": ""
-		},
-		"runtime": {
-			"title": "",
-			"sessionHint": "",
-			"open": "",
-			"intro": "",
-			"interface": "",
-			"loading": "",
-			"opening": "",
-			"routeUnavailable": "",
-			"empty": "",
-			"locked": "",
-			"disconnected": "",
-			"tokenHint": "",
-			"token": "",
-			"reopen": ""
 		}
 	},
 	"serviceEndpoint": {
@@ -12275,6 +12286,7 @@
 			"copyCurl": "",
 			"noAddress": "",
 			"noRoute": "",
+			"noToken": "",
 			"title": "",
 			"token": "",
 			"tokenPlaceholder": "",
@@ -12283,8 +12295,7 @@
 				"failed": "",
 				"live": "",
 				"role": ""
-			},
-			"noToken": ""
+			}
 		},
 		"runFromDevices": ""
 	},

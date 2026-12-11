@@ -48,6 +48,7 @@ ENV CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS}
 # Use BuildKit cache mounts for faster rebuilds
 RUN --mount=type=cache,target=/cargo-home,id=cargo-home-rust-beta-2026-09-27,sharing=shared \
     --mount=type=cache,target=/app/target,id=cargo-target-runtime-rust-beta-2026-09-27,sharing=locked \
+    sh .github/scripts/refresh-cargo-source-mtimes.sh && \
     CARGO_HOME=/cargo-home cargo build --locked --profile server --package docker-compose-runtime && \
     cp /app/target/server/docker-compose-runtime /tmp/docker-compose-runtime && \
     strip --strip-all /tmp/docker-compose-runtime
@@ -87,6 +88,13 @@ COPY packages/browser/NOTICE* packages/browser/LICENSE-* /usr/share/licenses/flo
 WORKDIR /app
 
 COPY --from=builder /tmp/docker-compose-runtime /app/runtime
+
+# The code sandbox, ready (see apps/backend/aws/executor/Dockerfile): about 600 MB of packages,
+# Python library layer and the core's modules compiled for this architecture, so runners download
+# nothing into their small /tmp and compile only libraries beyond the core.
+ENV FLOW_LIKE_WASIX_PREBUILT_DIR=/opt/flow-like/wasix
+RUN /app/runtime prepare-sandbox "${FLOW_LIKE_WASIX_PREBUILT_DIR}" \
+    && chmod -R a+rX "${FLOW_LIKE_WASIX_PREBUILT_DIR}"
 
 RUN useradd -r -u 1000 flowlike && \
     chown -R flowlike:flowlike /app

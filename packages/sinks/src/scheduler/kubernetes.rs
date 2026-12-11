@@ -302,6 +302,14 @@ impl KubernetesConfig {
     }
 }
 
+#[cfg(feature = "kubernetes")]
+fn last_schedule_time(
+    cronjob: &k8s_openapi::api::batch::v1::CronJob,
+) -> Option<chrono::DateTime<chrono::Utc>> {
+    let time = cronjob.status.as_ref()?.last_schedule_time.as_ref()?;
+    chrono::DateTime::from_timestamp_millis(time.0.as_millisecond())
+}
+
 #[cfg(not(feature = "kubernetes"))]
 impl KubernetesScheduler {
     /// Create a new scheduler (stub without kube-rs)
@@ -477,17 +485,11 @@ impl SchedulerBackend for KubernetesScheduler {
                 let cron_expr = spec.map(|s| s.schedule.clone()).unwrap_or_default();
                 let enabled = spec.map(|s| !s.suspend.unwrap_or(false)).unwrap_or(true);
 
-                let last_triggered = cj
-                    .status
-                    .as_ref()
-                    .and_then(|s| s.last_schedule_time.as_ref())
-                    .map(|t| t.0);
-
                 Ok(Some(ScheduleInfo {
                     event_id: event_id.to_string(),
                     cron_expression: cron_expr,
                     active: enabled,
-                    last_triggered,
+                    last_triggered: last_schedule_time(&cj),
                     next_trigger: None,
                 }))
             }
@@ -531,17 +533,11 @@ impl SchedulerBackend for KubernetesScheduler {
                 let cron_expr = spec.schedule.clone();
                 let enabled = !spec.suspend.unwrap_or(false);
 
-                let last_triggered = cj
-                    .status
-                    .as_ref()
-                    .and_then(|s| s.last_schedule_time.as_ref())
-                    .map(|t| t.0);
-
                 Some(ScheduleInfo {
                     event_id,
                     cron_expression: cron_expr,
                     active: enabled,
-                    last_triggered,
+                    last_triggered: last_schedule_time(&cj),
                     next_trigger: None,
                 })
             })
@@ -705,5 +701,25 @@ mod tests {
     #[test]
     fn cronjobs_without_pull_secrets_leave_the_pod_spec_field_unset() {
         assert!(cronjob_pod_spec(Vec::new()).image_pull_secrets.is_none());
+    }
+
+    #[cfg(feature = "kubernetes")]
+    #[test]
+    fn last_schedule_time_reads_the_cronjob_status() {
+        use k8s_openapi::api::batch::v1::{CronJob, CronJobStatus};
+        use k8s_openapi::apimachinery::pkg::apis::meta::v1::Time;
+
+        let cronjob = CronJob {
+            status: Some(CronJobStatus {
+                last_schedule_time: Some(Time("2026-12-04T09:15:00Z".parse().expect("timestamp"))),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert_eq!(
+            last_schedule_time(&cronjob).map(|t| t.to_rfc3339()),
+            Some("2026-12-04T09:15:00+00:00".to_string())
+        );
+        assert!(last_schedule_time(&CronJob::default()).is_none());
     }
 }

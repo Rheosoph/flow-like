@@ -1,6 +1,10 @@
 "use client";
 import { Check, Loader2, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import {
+	latestChallengeAttempt,
+	savedAttemptResult,
+} from "../../lib/learn/challenge-progress";
 import type {
 	AttemptResult,
 	BoardRiddlePayload,
@@ -33,6 +37,15 @@ export function ChallengeRunner({
 	const [submitting, setSubmitting] = useState(false);
 	const [result, setResult] = useState<AttemptResult | null>(null);
 	const [runId, setRunId] = useState("");
+	const storedResult = useMemo(
+		() =>
+			savedAttemptResult(
+				latestChallengeAttempt(attempts),
+				challenge.explanation,
+			),
+		[attempts, challenge.explanation],
+	);
+	const displayedResult = result ?? storedResult;
 
 	if (
 		challenge.kind === "SINGLE_CHOICE" ||
@@ -43,7 +56,7 @@ export function ChallengeRunner({
 				challenge={challenge}
 				disabled={disabled || submitting}
 				submitting={submitting}
-				result={result}
+				result={displayedResult}
 				attempts={attempts}
 				onSubmit={async (selected) => {
 					setSubmitting(true);
@@ -118,7 +131,7 @@ export function ChallengeRunner({
 							aria-label="Completed run ID"
 						/>
 					) : null}
-					<ResultBanner result={result} />
+					<ResultBanner result={displayedResult} />
 				</CardContent>
 			</Card>
 		);
@@ -146,7 +159,7 @@ function ChoiceChallenge({
 	const isMulti = challenge.kind === "MULTIPLE_CHOICE";
 	const [selected, setSelected] = useState<string[]>([]);
 	const latestStoredSelected = useMemo(
-		() => readSelectedSubmission(attempts[0]?.submission),
+		() => readSelectedSubmission(latestChallengeAttempt(attempts)?.submission),
 		[attempts],
 	);
 
@@ -179,6 +192,7 @@ function ChoiceChallenge({
 							<button
 								key={opt.id}
 								type="button"
+								aria-pressed={isSelected}
 								disabled={disabled}
 								onClick={() => toggle(opt.id)}
 								className={`text-left rounded-lg border p-3 transition-colors hover:bg-accent ${
@@ -258,7 +272,7 @@ function ResultBanner({ result }: { readonly result: AttemptResult | null }) {
 	if (!result) return null;
 	if (result.is_correct) {
 		return (
-			<div className="rounded-md border border-green-500/30 bg-green-500/10 p-3 text-sm text-green-700 dark:text-green-400 flex items-center gap-2">
+			<output className="rounded-md border border-green-500/30 bg-green-500/10 p-3 text-sm text-green-700 dark:text-green-400 flex items-center gap-2">
 				<Check className="h-4 w-4" />
 				<span>
 					{result.points_awarded > 0
@@ -266,13 +280,13 @@ function ResultBanner({ result }: { readonly result: AttemptResult | null }) {
 						: "Correct. Already scored."}{" "}
 					{result.explanation ? <em>{result.explanation}</em> : null}
 				</span>
-			</div>
+			</output>
 		);
 	}
 	return (
-		<div className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive flex items-center gap-2">
+		<output className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive flex items-center gap-2">
 			<X className="h-4 w-4" />
 			<span>Not quite. {result.explanation ?? "Try again."}</span>
-		</div>
+		</output>
 	);
 }

@@ -142,6 +142,7 @@ pub(super) fn backend_label(kind: FlowPilotAgentBackendKind) -> &'static str {
         FlowPilotAgentBackendKind::GithubCopilot => "github_copilot",
         FlowPilotAgentBackendKind::Codex => "codex",
         FlowPilotAgentBackendKind::ClaudeCode => "claude_code",
+        FlowPilotAgentBackendKind::Antigravity => "antigravity",
     }
 }
 

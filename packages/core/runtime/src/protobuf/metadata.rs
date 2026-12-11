@@ -88,6 +88,17 @@ impl TryFrom<i32> for AppCategory {
             18 => Ok(AppCategory::Business),
             19 => Ok(AppCategory::Communication),
             20 => Ok(AppCategory::Anime),
+            21 => Ok(AppCategory::DocumentsKnowledge),
+            22 => Ok(AppCategory::DataAnalytics),
+            23 => Ok(AppCategory::DeveloperTools),
+            24 => Ok(AppCategory::Operations),
+            25 => Ok(AppCategory::SalesMarketing),
+            26 => Ok(AppCategory::CustomerSupport),
+            27 => Ok(AppCategory::HrPeople),
+            28 => Ok(AppCategory::SecurityCompliance),
+            29 => Ok(AppCategory::IndustrialIot),
+            30 => Ok(AppCategory::ScienceEngineering),
+            31 => Ok(AppCategory::LearningUniversity),
             _ => Err(()),
         }
     }

@@ -106,7 +106,7 @@ interface NodePaletteDrop {
 const pinDisplayName = (pin: Pick<IPin, "friendly_name" | "name">) =>
 	pin.friendly_name || pin.name;
 
-type Translate = ReturnType<typeof useTranslation>["t"];
+type Translate = ReturnType<typeof useTranslation<"flow">>["t"];
 
 function countLabel(t: Translate, count: number, compatible: boolean) {
 	return compatible

@@ -33,6 +33,12 @@
 				"mimeType": "application/zip",
 				"filename": "interfaces-and-pages-practice-files.zip",
 				"replace": true
+			},
+			{
+				"name": "PageBuilderReference",
+				"file": "assets/PageBuilder.webp",
+				"kind": "IMAGE",
+				"replace": true
 			}
 		],
 		"appLinks": [],
@@ -394,6 +400,38 @@
 									],
 									"correct": [
 										"choice-1"
+									]
+								}
+							},
+							{
+								"id": "challenge-interface-binding-evidence-v1",
+								"kind": "MULTIPLE_CHOICE",
+								"prompt": "Refresh produces a run, but the queue status stays unchanged. Which two identifiers should you compare first?",
+								"explanation": "The run establishes that an action invoked. The update still needs to address the rendered surface and the data path read by its Text component.",
+								"points": 10,
+								"position": 3,
+								"payload": {
+									"options": [
+										{
+											"id": "surface",
+											"label": "The rendered Page ID and Data Update’s Surface ID."
+										},
+										{
+											"id": "path",
+											"label": "The Text binding path and Data Update’s Path."
+										},
+										{
+											"id": "title",
+											"label": "The course title and the App’s display name."
+										},
+										{
+											"id": "theme",
+											"label": "The active theme and the Widget library’s sort order."
+										}
+									],
+									"correct": [
+										"surface",
+										"path"
 									]
 								}
 							}

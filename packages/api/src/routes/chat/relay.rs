@@ -9,8 +9,9 @@ use crate::entity::llm_usage_tracking;
 use crate::{
     entity::bit,
     error::ApiError,
-    execution::subject::account_user_id,
-    middleware::jwt::{AppUser, ExecutorUse},
+    execution::{live_run::live_run, state::ExecutionRunRecord, subject::account_user_id},
+    middleware::jwt::{AppUser, ExecutorUse, ExecutorUser},
+    permission::role_permission::{RolePermissions, has_role_permission},
     state::AppState,
     usage_accounting::{
         HostedRateSnapshot, UsageInvocationSettlement, UsageInvocationStart,
@@ -189,6 +190,7 @@ pub(super) fn supports_surface(provider: &HostedProvider, surface: ModelApiSurfa
         matches!(
             provider,
             HostedProvider::OpenRouter
+                | HostedProvider::Azure
                 | HostedProvider::TypeSafe
                 | HostedProvider::SystemOneCompatible
                 | HostedProvider::Cloudflare
@@ -337,6 +339,9 @@ impl HostedProvider {
         if *self == Self::Cloudflare {
             return format!("https://api.cloudflare.com/client/v4/accounts/{endpoint}/ai/run");
         }
+        if *self == Self::Azure {
+            return azure_endpoint_url(endpoint, surface);
+        }
         let endpoint = endpoint.trim_end_matches('/');
         let endpoint = endpoint
             .strip_suffix("/chat/completions")
@@ -351,8 +356,19 @@ impl HostedProvider {
 
         match self {
             Self::Cloudflare => unreachable!("Cloudflare URL was resolved above"),
-            Self::Azure if endpoint.ends_with("/openai") => format!("{endpoint}/v1/{path}"),
-            Self::Azure => format!("{endpoint}/openai/v1/{path}"),
+            Self::Azure => unreachable!("Azure URL was resolved above"),
+            Self::Bedrock if endpoint.ends_with("/openai") => {
+                format!("{endpoint}/v1/{path}")
+            }
+            Self::Bedrock
+                if endpoint.starts_with("https://bedrock-runtime.")
+                    && super::bedrock_auth::validate_target(&format!(
+                        "{endpoint}/openai/v1/{path}"
+                    ))
+                    .is_ok() =>
+            {
+                format!("{endpoint}/openai/v1/{path}")
+            }
             Self::Vertex if endpoint.ends_with("/openapi") => format!("{endpoint}/{path}"),
             Self::OpenRouter
             | Self::OpenAI
@@ -378,6 +394,34 @@ impl HostedProvider {
             Self::SystemOneCompatible => "systemone_compatible",
             Self::Cloudflare => "cloudflare",
         }
+    }
+}
+
+fn azure_endpoint_url(endpoint: &str, surface: ModelApiSurface) -> String {
+    let endpoint = endpoint.trim_end_matches('/');
+    let endpoint = endpoint
+        .strip_suffix("/chat/completions")
+        .or_else(|| endpoint.strip_suffix("/responses"))
+        .or_else(|| endpoint.strip_suffix("/systemone"))
+        .unwrap_or(endpoint);
+    if surface != ModelApiSurface::SystemOne
+        && endpoint.ends_with("/v1")
+        && !endpoint.ends_with("/providers/microsoft/v1")
+    {
+        return format!("{endpoint}/{}", surface_path(surface));
+    }
+    // Chat and native decisions share a resource and credential, but their API
+    // prefixes differ. Allow either configured surface to select the other.
+    let root = endpoint
+        .strip_suffix("/providers/microsoft/v1")
+        .or_else(|| endpoint.strip_suffix("/openai/v1"))
+        .or_else(|| endpoint.strip_suffix("/providers/microsoft"))
+        .or_else(|| endpoint.strip_suffix("/openai"))
+        .or_else(|| endpoint.strip_suffix("/v1"))
+        .unwrap_or(endpoint);
+    match surface {
+        ModelApiSurface::SystemOne => format!("{root}/providers/microsoft/v1/systemone"),
+        _ => format!("{root}/openai/v1/{}", surface_path(surface)),
     }
 }
 
@@ -417,12 +461,93 @@ fn header_string(headers: &HeaderMap, name: &str) -> Option<String> {
         .map(ToOwned::to_owned)
 }
 
+async fn authorize_hosted_workflow(
+    executor: &ExecutorUser,
+    run: Result<ExecutionRunRecord, ApiError>,
+    current_permissions: impl std::future::Future<Output = Result<RolePermissions, ApiError>>,
+) -> Result<(), ApiError> {
+    let run = run?;
+    if crate::execution::live_run::has_ended(&run)
+        || run.id != executor.run_id
+        || run.app_id != executor.app_id
+        || run.technical_user_id != executor.technical_user_id
+        || if run.regression_run_id.is_some() {
+            // Replay JWTs omit the source event's authority deliberately.
+            executor.event_id.is_some()
+        } else {
+            run.event_id != executor.event_id
+        }
+        || account_user_id(&executor.sub)
+            .is_some_and(|subject| run.user_id.as_deref() != Some(subject))
+    {
+        return Err(ApiError::forbidden(
+            "Hosted model authority does not match a live run",
+        ));
+    }
+    let required = if run.event_id.is_some() || run.regression_run_id.is_some() {
+        RolePermissions::ExecuteEvents
+    } else {
+        RolePermissions::ExecuteBoards
+    };
+    if !has_role_permission(&current_permissions.await?, required) {
+        return Err(ApiError::forbidden(
+            "This run no longer has permission to execute in its app",
+        ));
+    }
+    Ok(())
+}
+
+async fn authorize_hosted_executor(
+    state: &AppState,
+    user: &AppUser,
+    executor: &ExecutorUser,
+) -> Result<(), ApiError> {
+    let chained = executor
+        .app_chain
+        .as_ref()
+        .is_some_and(|chain| !chain.is_empty());
+    if let Some(bot) = executor.bot.as_ref().filter(|_| !chained) {
+        // A bot tool job names its BotTurn, which need not have an ExecutionRun.
+        // A bot's workflow still uses the workflow's record and current role.
+        let run = crate::routes::execution::progress::get_state_store(state)
+            .await?
+            .get_run(&executor.run_id)
+            .await
+            .map_err(|_| ApiError::internal("Unable to verify the executor's run"))?;
+        if run.is_none() {
+            crate::bot_caller::ensure_token_live(&state.db, bot).await?;
+            if !executor.app_id.is_empty() {
+                let permission = user
+                    .execution_app_permission(&executor.app_id, state, ExecutorUse::Read)
+                    .await?;
+                if !permission.has_permission(RolePermissions::ExecuteBoards)
+                    && !permission.has_permission(RolePermissions::ExecuteEvents)
+                {
+                    return Err(ApiError::forbidden(
+                        "This bot no longer has permission to execute in its app",
+                    ));
+                }
+            }
+            return Ok(());
+        }
+    }
+    // A replay's inference remains allowed under its acknowledged side effects.
+    // Recheck its live run and present authority just as for a primary run.
+    authorize_hosted_workflow(executor, live_run(state, &executor.run_id).await, async {
+        user.execution_app_permission(&executor.app_id, state, ExecutorUse::Read)
+            .await
+            .map(|permission| permission.permissions)
+    })
+    .await
+}
+
 pub(crate) async fn resolve_usage_context(
     state: &AppState,
     user: &AppUser,
     headers: &HeaderMap,
 ) -> Result<UsageRequestContext, ApiError> {
     if let AppUser::Executor(executor) = user {
+        authorize_hosted_executor(state, user, executor).await?;
         let mut user_id = executor.sub.clone();
         let (bot_id, conversation_id) = match &executor.bot {
             Some(bot) => {
@@ -433,8 +558,6 @@ pub(crate) async fn resolve_usage_context(
                     .as_ref()
                     .is_some_and(|chain| !chain.is_empty());
                 if chained {
-                    user.execution_app_permission(&executor.app_id, state, ExecutorUse::Read)
-                        .await?;
                     user_id = owner;
                 } else if owner != executor.sub {
                     return Err(ApiError::forbidden(
@@ -652,6 +775,7 @@ struct StreamingAccum {
     cost_micro: Option<i64>,
     provider_request_id: Option<String>,
     raw_usage: Option<JsonValue>,
+    model: Option<String>,
     completed: bool,
 }
 
@@ -662,6 +786,8 @@ pub(super) struct ProviderUsageSnapshot {
     pub(super) cost_micro: Option<i64>,
     pub(super) provider_request_id: Option<String>,
     pub(super) raw_usage: Option<JsonValue>,
+    /// The model that answered, which a router names in every response.
+    pub(super) model: Option<String>,
 }
 
 /// Locate the object carrying `usage`.
@@ -705,6 +831,11 @@ pub(super) fn extract_usage_and_cost_from_json(v: &JsonValue) -> Option<Provider
         .or_else(|| container.get("request_id"))
         .and_then(|id| id.as_str())
         .map(ToOwned::to_owned);
+    let model = container
+        .get("model")
+        .and_then(JsonValue::as_str)
+        .filter(|model| !model.trim().is_empty())
+        .map(ToOwned::to_owned);
     if in_tok.is_some()
         || out_tok.is_some()
         || cost_micro.is_some()
@@ -716,6 +847,7 @@ pub(super) fn extract_usage_and_cost_from_json(v: &JsonValue) -> Option<Provider
             cost_micro,
             provider_request_id,
             raw_usage: (!usage.is_null()).then(|| usage.clone()),
+            model,
         })
     } else {
         None
@@ -756,6 +888,7 @@ fn update_accum_from_snapshot(
         .provider_request_id
         .or(a.provider_request_id.take());
     a.raw_usage = snapshot.raw_usage.or(a.raw_usage.take());
+    a.model = snapshot.model.or(a.model.take());
 }
 
 fn process_sse_line(accum: &std::sync::Arc<std::sync::Mutex<StreamingAccum>>, line: &str) {
@@ -819,26 +952,166 @@ async fn persist_stream_provider_id(
     }
 }
 
-async fn resolved_provider_cost(
+/// The tariff this invocation was reserved under, as recorded when it started.
+async fn invocation_rate(
     state: &AppState,
     invocation_id: Option<&str>,
+) -> Option<HostedRateSnapshot> {
+    let row = crate::entity::usage_invocation::Entity::find_by_id(invocation_id?)
+        .one(&state.db)
+        .await
+        .ok()??;
+    serde_json::from_value(row.raw_usage?.get("accounting")?.clone()).ok()
+}
+
+fn resolved_provider_cost(
+    rate: Option<&HostedRateSnapshot>,
     input: Option<i64>,
     output: Option<i64>,
     reported_cost: Option<i64>,
+    answering_model: Option<&str>,
 ) -> Option<i64> {
     if let Some(cost) = reported_cost.filter(|cost| *cost >= 0) {
         return Some(cost);
     }
-    let (Some(input), Some(output), Some(id)) = (input, output, invocation_id) else {
+    let (Some(input), Some(output), Some(rate)) = (input, output, rate) else {
         return None;
     };
-    let row = crate::entity::usage_invocation::Entity::find_by_id(id)
-        .one(&state.db)
-        .await
-        .ok()??;
-    let rate: HostedRateSnapshot =
-        serde_json::from_value(row.raw_usage?.get("accounting")?.clone()).ok()?;
-    rate.known_provider_cost(input, output)
+    if !rate.routed_models.is_empty()
+        && answering_model.is_none_or(|model| rate.routed_tariff(model).is_none())
+    {
+        tracing::warn!(
+            answering_model,
+            "Router reply came from a model without a tariff; charging its dearest routed model"
+        );
+    }
+    rate.known_provider_cost(answering_model, input, output)
+}
+
+fn usage_tokens(usage: &JsonValue, names: [&str; 2]) -> Option<i64> {
+    names
+        .into_iter()
+        .find_map(|name| usage.get(name).and_then(JsonValue::as_i64))
+}
+
+/// Adds the charged cost, in USD, to a reply's `usage` when the provider states none, so the
+/// caller's usage receipt shows it. OpenRouter states its own price; Azure and others do not.
+fn state_charged_cost(reply: &mut JsonValue, cost_micro: i64) -> bool {
+    let Some(usage) = reply.get_mut("usage").and_then(JsonValue::as_object_mut) else {
+        return false;
+    };
+    if ["cost", "cost_micro_dollars", "cost_micros"]
+        .iter()
+        .any(|key| usage.get(*key).is_some_and(|value| !value.is_null()))
+    {
+        return false;
+    }
+    usage.insert(
+        "cost".into(),
+        serde_json::json!(cost_micro as f64 / 1_000_000.0),
+    );
+    true
+}
+
+/// The final usage frame of a chat completion stream, priced at the invocation's tariff.
+/// Earlier frames, frames that already state a price and non-JSON lines return `None`.
+fn priced_usage_frame(line: &[u8], rate: &HostedRateSnapshot) -> Option<Vec<u8>> {
+    let text = std::str::from_utf8(line).ok()?;
+    let body = text.trim_end_matches(['\r', '\n']);
+    let data = body.strip_prefix("data:")?.trim_start();
+    if data == "[DONE]" {
+        return None;
+    }
+    let mut frame: JsonValue = serde_json::from_str(data).ok()?;
+    let finished = frame
+        .get("choices")
+        .and_then(JsonValue::as_array)
+        .is_none_or(|choices| {
+            choices.is_empty()
+                || choices
+                    .iter()
+                    .any(|choice| choice.get("finish_reason").is_some_and(|r| !r.is_null()))
+        });
+    let usage = frame.get("usage").filter(|usage| usage.is_object())?;
+    let input = usage_tokens(usage, ["prompt_tokens", "input_tokens"])?;
+    let output = usage_tokens(usage, ["completion_tokens", "output_tokens"])?;
+    if !finished {
+        return None;
+    }
+    let model = frame.get("model").and_then(JsonValue::as_str);
+    let cost = rate.known_provider_cost(model, input, output)?;
+    if !state_charged_cost(&mut frame, cost) {
+        return None;
+    }
+    let ending = &text[body.len()..];
+    Some(format!("data: {}{ending}", serde_json::to_string(&frame).ok()?).into_bytes())
+}
+
+fn with_stated_cost(body: Bytes, cost_micro: i64) -> Bytes {
+    let Ok(mut reply) = serde_json::from_slice::<JsonValue>(&body) else {
+        return body;
+    };
+    if !state_charged_cost(&mut reply, cost_micro) {
+        return body;
+    }
+    serde_json::to_vec(&reply).map(Bytes::from).unwrap_or(body)
+}
+
+/// Forwards a reply stream with the charged cost stated in its final usage frame. Without a
+/// tariff the bytes pass unchanged; with one, whole lines are forwarded until that frame.
+struct CostStatement {
+    rate: Option<HostedRateSnapshot>,
+    pending: Vec<u8>,
+    stated: bool,
+}
+
+impl CostStatement {
+    fn new(rate: Option<HostedRateSnapshot>) -> Self {
+        Self {
+            rate: rate.filter(|rate| rate.provider_pricing_available),
+            pending: Vec::new(),
+            stated: false,
+        }
+    }
+
+    fn forward(&mut self, chunk: Bytes) -> Option<Bytes> {
+        let Some(rate) = self.rate.as_ref().filter(|_| !self.stated) else {
+            return Some(self.release(chunk));
+        };
+        self.pending.extend_from_slice(&chunk);
+        let Some(end) = self.pending.iter().rposition(|byte| *byte == b'\n') else {
+            return None;
+        };
+        let rest = self.pending.split_off(end + 1);
+        let complete = std::mem::replace(&mut self.pending, rest);
+        let mut out = Vec::with_capacity(complete.len() + 32);
+        for line in complete.split_inclusive(|byte| *byte == b'\n') {
+            match (!self.stated)
+                .then(|| priced_usage_frame(line, rate))
+                .flatten()
+            {
+                Some(priced) => {
+                    out.extend_from_slice(&priced);
+                    self.stated = true;
+                }
+                None => out.extend_from_slice(line),
+            }
+        }
+        Some(Bytes::from(out))
+    }
+
+    fn release(&mut self, chunk: Bytes) -> Bytes {
+        if self.pending.is_empty() {
+            return chunk;
+        }
+        let mut out = std::mem::take(&mut self.pending);
+        out.extend_from_slice(&chunk);
+        Bytes::from(out)
+    }
+
+    fn finish(&mut self) -> Option<Bytes> {
+        (!self.pending.is_empty()).then(|| Bytes::from(std::mem::take(&mut self.pending)))
+    }
 }
 
 async fn finalize_llm_usage(
@@ -849,10 +1122,11 @@ async fn finalize_llm_usage(
     provider: &str,
     endpoint: &str,
     invocation_id: Option<&str>,
+    rate: Option<&HostedRateSnapshot>,
     accum: &std::sync::Arc<std::sync::Mutex<StreamingAccum>>,
     latency_ms: f64,
 ) {
-    let (in_tok, out_tok, cost_micro, provider_request_id, raw_usage) = {
+    let (in_tok, out_tok, cost_micro, provider_request_id, raw_usage, answering_model) = {
         let a = accum.lock().unwrap();
         (
             a.in_tok,
@@ -860,12 +1134,19 @@ async fn finalize_llm_usage(
             a.cost_micro,
             a.provider_request_id.clone(),
             a.raw_usage.clone(),
+            a.model.clone(),
         )
     };
 
     let completed = accum.lock().unwrap().completed;
     let cost_micro = if completed {
-        resolved_provider_cost(state, invocation_id, in_tok, out_tok, cost_micro).await
+        resolved_provider_cost(
+            rate,
+            in_tok,
+            out_tok,
+            cost_micro,
+            answering_model.as_deref(),
+        )
     } else {
         None
     };
@@ -1041,6 +1322,8 @@ pub(super) async fn handle_streaming(
     }
 
     let accum = std::sync::Arc::new(std::sync::Mutex::new(StreamingAccum::default()));
+    let rate = invocation_rate(&state, invocation_id.as_deref()).await;
+    let mut statement = CostStatement::new(rate.clone());
 
     if llm_stream_background_drain_enabled() {
         let (tx, mut rx) =
@@ -1065,7 +1348,10 @@ pub(super) async fn handle_streaming(
                             &mut saved_provider_id,
                         )
                         .await;
-                        if !client_disconnected && tx.send(Ok(chunk_bytes)).await.is_err() {
+                        if let Some(forwarded) = statement.forward(chunk_bytes)
+                            && !client_disconnected
+                            && tx.send(Ok(forwarded)).await.is_err()
+                        {
                             client_disconnected = true;
                         }
                     }
@@ -1074,6 +1360,9 @@ pub(super) async fn handle_streaming(
                         // answer indistinguishable from a completed one — emit
                         // an in-band error frame the client can classify.
                         tracing::error!(error=%error, "Error reading upstream stream");
+                        if let Some(held) = statement.finish() {
+                            let _ = tx.send(Ok(held)).await;
+                        }
                         let frame = format!(
                             "data: {}\n\n",
                             flow_like_types::json::json!({
@@ -1088,6 +1377,11 @@ pub(super) async fn handle_streaming(
                     }
                 }
             }
+            if let Some(held) = statement.finish()
+                && !client_disconnected
+            {
+                let _ = tx.send(Ok(held)).await;
+            }
             parse_sse_bytes(&accum_task, &mut sse_buf, &[], true);
 
             let latency_ms = started_at.elapsed().as_secs_f64() * 1000.0;
@@ -1099,6 +1393,7 @@ pub(super) async fn handle_streaming(
                 &provider,
                 &endpoint,
                 invocation_id_task.as_deref(),
+                rate.as_ref(),
                 &accum_task,
                 latency_ms,
             )
@@ -1125,13 +1420,18 @@ pub(super) async fn handle_streaming(
                 Ok(chunk_bytes) => {
                     parse_sse_bytes(&accum_stream, &mut sse_buf, &chunk_bytes, false);
                     persist_stream_provider_id(&state, invocation_id.as_deref(), &accum_stream, &mut saved_provider_id).await;
-                    yield Ok(chunk_bytes);
+                    if let Some(forwarded) = statement.forward(chunk_bytes) {
+                        yield Ok(forwarded);
+                    }
                 }
                 Err(error) => {
                     // Ending the body silently here would make a truncated
                     // answer indistinguishable from a completed one — emit an
                     // in-band error frame the client can classify.
                     tracing::error!(error=%error, "Error reading upstream stream");
+                    if let Some(held) = statement.finish() {
+                        yield Ok(held);
+                    }
                     let frame = format!(
                         "data: {}\n\n",
                         flow_like_types::json::json!({
@@ -1146,6 +1446,9 @@ pub(super) async fn handle_streaming(
                 }
             }
         }
+        if let Some(held) = statement.finish() {
+            yield Ok(held);
+        }
         parse_sse_bytes(&accum_stream, &mut sse_buf, &[], true);
 
         let latency_ms = started_at.elapsed().as_secs_f64() * 1000.0;
@@ -1157,6 +1460,7 @@ pub(super) async fn handle_streaming(
             &provider,
             &endpoint,
             invocation_id.as_deref(),
+            rate.as_ref(),
             &accum_stream,
             latency_ms,
         )
@@ -1256,17 +1560,24 @@ pub(super) async fn handle_non_streaming(
     }
     tracing::info!(model = %upstream_model_id, bytes = body_bytes.len(), latency_ms = latency_ms, "LLM invoke success (non-stream)");
     let usage = extract_usage_from_body(&body_bytes);
-    let cost = if let Some(usage) = &usage {
+    let rate = match &usage {
+        Some(_) => invocation_rate(state, invocation_id).await,
+        None => None,
+    };
+    let cost = usage.as_ref().and_then(|usage| {
         resolved_provider_cost(
-            state,
-            invocation_id,
+            rate.as_ref(),
             usage.in_tok,
             usage.out_tok,
             usage.cost_micro,
+            usage.model.as_deref(),
         )
-        .await
-    } else {
-        None
+    });
+    let body_bytes = match (&usage, cost) {
+        (Some(usage), Some(cost)) if usage.cost_micro.is_none() => {
+            with_stated_cost(body_bytes, cost)
+        }
+        _ => body_bytes,
     };
     if let (Some(usage), Some(cost)) = (usage, cost) {
         if let Err(e) = track_llm_usage(
@@ -1682,6 +1993,148 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn hosted_executor_fixture() -> (ExecutorUser, ExecutionRunRecord) {
+        use crate::execution::state::{RunMode, RunStatus, RunVariant};
+        let executor = ExecutorUser {
+            sub: "user-1".into(),
+            app_id: "app-1".into(),
+            run_id: "run-1".into(),
+            technical_user_id: None,
+            app_chain: None,
+            correlation: None,
+            shadow: false,
+            hosted_frontend: false,
+            event_id: None,
+            custom_bits_owner: None,
+            unattended: false,
+            bot: None,
+        };
+        let run = ExecutionRunRecord {
+            id: executor.run_id.clone(),
+            board_id: "board-1".into(),
+            version: None,
+            event_id: None,
+            status: RunStatus::Running,
+            mode: RunMode::Http,
+            run_variant: RunVariant::Primary,
+            variant_name: None,
+            shadow_of_run_id: None,
+            regression_run_id: None,
+            input_payload_len: 0,
+            output_payload_len: 0,
+            error_message: None,
+            progress: 0,
+            current_step: None,
+            started_at: None,
+            completed_at: None,
+            expires_at: Some(chrono::Utc::now().timestamp_millis() + 60_000),
+            user_id: Some(executor.sub.clone()),
+            technical_user_id: None,
+            app_id: executor.app_id.clone(),
+            created_at: 0,
+            updated_at: 0,
+        };
+        (executor, run)
+    }
+
+    #[tokio::test]
+    async fn hosted_executor_rejects_missing_ended_and_mismatched_runs_before_authority() {
+        let (executor, run) = hosted_executor_fixture();
+        let mut cases = vec![Err(ApiError::forbidden("Run no longer exists"))];
+        for change in 0..8 {
+            let mut changed = run.clone();
+            match change {
+                0 => changed.status = crate::execution::state::RunStatus::Completed,
+                1 => changed.expires_at = Some(0),
+                2 => changed.id = "another-run".into(),
+                3 => changed.app_id = "another-app".into(),
+                4 => changed.user_id = Some("another-user".into()),
+                5 => changed.user_id = None,
+                6 => changed.technical_user_id = Some("another-key".into()),
+                _ => changed.event_id = Some("another-event".into()),
+            }
+            cases.push(Ok(changed));
+        }
+        for run in cases {
+            let permission_read = std::cell::Cell::new(false);
+            let result = authorize_hosted_workflow(&executor, run, async {
+                permission_read.set(true);
+                Ok(RolePermissions::Owner)
+            })
+            .await;
+            assert_eq!(result.unwrap_err().status(), StatusCode::FORBIDDEN);
+            assert!(!permission_read.get());
+        }
+    }
+
+    #[tokio::test]
+    async fn hosted_executor_rechecks_revoked_authority_and_execution_role() {
+        let (executor, run) = hosted_executor_fixture();
+        for permission in [
+            Err(ApiError::forbidden("Role was revoked")),
+            Ok(RolePermissions::empty()),
+            Ok(RolePermissions::ReadBoards),
+            Ok(RolePermissions::ExecuteEvents),
+        ] {
+            let permission_read = std::cell::Cell::new(false);
+            let result = authorize_hosted_workflow(&executor, Ok(run.clone()), async {
+                permission_read.set(true);
+                permission
+            })
+            .await;
+            assert!(permission_read.get());
+            assert_eq!(result.unwrap_err().status(), StatusCode::FORBIDDEN);
+        }
+        for permissions in [
+            RolePermissions::ExecuteBoards,
+            RolePermissions::Admin,
+            RolePermissions::Owner,
+        ] {
+            authorize_hosted_workflow(&executor, Ok(run.clone()), async { Ok(permissions) })
+                .await
+                .unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn hosted_executor_preserves_event_visitors_and_acknowledged_replay_inference() {
+        let (mut executor, mut run) = hosted_executor_fixture();
+        executor.hosted_frontend = true;
+        executor.sub = "frontend:event-1:visitor-1".into();
+        executor.event_id = Some("event-1".into());
+        run.event_id = executor.event_id.clone();
+        run.user_id = None;
+        authorize_hosted_workflow(&executor, Ok(run.clone()), async {
+            Ok(RolePermissions::ExecuteEvents)
+        })
+        .await
+        .unwrap();
+        assert!(
+            authorize_hosted_workflow(&executor, Ok(run.clone()), async {
+                Ok(RolePermissions::ExecuteBoards)
+            })
+            .await
+            .is_err()
+        );
+
+        let (mut executor, mut run) = hosted_executor_fixture();
+        executor.shadow = true;
+        run.regression_run_id = Some("suite-run-1".into());
+        run.event_id = Some("source-event-1".into());
+        authorize_hosted_workflow(&executor, Ok(run.clone()), async {
+            Ok(RolePermissions::ExecuteEvents)
+        })
+        .await
+        .unwrap();
+        assert!(
+            authorize_hosted_workflow(&executor, Ok(run), async {
+                Err(ApiError::forbidden("Replay authority revoked"))
+            })
+            .await
+            .is_err()
+        );
+    }
 
     #[tokio::test]
     async fn upstream_rejections_preserve_status_body_and_retry_after() {
@@ -2254,6 +2707,81 @@ mod tests {
     }
 
     #[test]
+    fn azure_resource_and_api_endpoints_select_the_requested_surface() {
+        for root in [
+            "https://example.openai.azure.com",
+            "https://example.services.ai.azure.com",
+        ] {
+            for suffix in [
+                "",
+                "/",
+                "/openai",
+                "/openai/v1",
+                "/openai/v1/chat/completions/",
+                "/openai/v1/responses",
+                "/providers/microsoft/v1",
+                "/providers/microsoft/v1/systemone/",
+            ] {
+                for (surface, path) in [
+                    (
+                        ModelApiSurface::ChatCompletions,
+                        "/openai/v1/chat/completions",
+                    ),
+                    (ModelApiSurface::Responses, "/openai/v1/responses"),
+                    (
+                        ModelApiSurface::SystemOne,
+                        "/providers/microsoft/v1/systemone",
+                    ),
+                ] {
+                    assert!(supports_surface(&HostedProvider::Azure, surface));
+                    assert_eq!(
+                        HostedProvider::Azure.endpoint_url(&format!("{root}{suffix}"), surface),
+                        format!("{root}{path}")
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn bedrock_runtime_roots_and_explicit_api_paths_reach_both_surfaces() {
+        for root in [
+            "https://bedrock-runtime.eu-central-1.amazonaws.com",
+            "https://bedrock-runtime.cn-north-1.amazonaws.com.cn",
+        ] {
+            for suffix in [
+                "",
+                "/",
+                "/openai",
+                "/openai/v1",
+                "/openai/v1/chat/completions/",
+                "/openai/v1/responses",
+            ] {
+                for surface in [ModelApiSurface::ChatCompletions, ModelApiSurface::Responses] {
+                    let url =
+                        HostedProvider::Bedrock.endpoint_url(&format!("{root}{suffix}"), surface);
+                    assert_eq!(url, format!("{root}/openai/v1/{}", surface_path(surface)));
+                    assert!(super::super::bedrock_auth::validate_target(&url).is_ok());
+                }
+            }
+        }
+        for surface in [ModelApiSurface::ChatCompletions, ModelApiSurface::Responses] {
+            assert_eq!(
+                HostedProvider::Bedrock
+                    .endpoint_url("https://bedrock-mantle.eu-central-1.api.aws", surface),
+                format!(
+                    "https://bedrock-mantle.eu-central-1.api.aws/v1/{}",
+                    surface_path(surface)
+                )
+            );
+            assert_eq!(
+                HostedProvider::Bedrock.endpoint_url("https://gateway.example", surface),
+                format!("https://gateway.example/v1/{}", surface_path(surface))
+            );
+        }
+    }
+
+    #[test]
     fn test_hosted_provider_from_name() {
         assert_eq!(
             HostedProvider::from_provider_name("Hosted"),
@@ -2335,6 +2863,152 @@ mod tests {
         assert_eq!(usage.in_tok, Some(3));
         assert_eq!(usage.out_tok, Some(5));
         assert_eq!(usage.provider_request_id.as_deref(), Some("resp_stream"));
+    }
+
+    #[test]
+    fn a_routed_stream_remembers_the_model_that_answered() {
+        let accum = std::sync::Arc::new(std::sync::Mutex::new(StreamingAccum::default()));
+        let mut buffer = Vec::new();
+        let stream = concat!(
+            "data: {\"id\":\"c1\",\"model\":\"\",\"choices\":[],\"prompt_filter_results\":[]}\n\n",
+            "data: {\"id\":\"c1\",\"model\":\"gpt-5-mini-2025-08-07\",\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n",
+            "data: {\"id\":\"c1\",\"model\":\"gpt-5-mini-2025-08-07\",\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":2}}\n\n",
+            "data: [DONE]\n\n",
+        );
+        parse_sse_bytes(&accum, &mut buffer, stream.as_bytes(), true);
+        let accum = accum.lock().unwrap();
+        assert_eq!(accum.model.as_deref(), Some("gpt-5-mini-2025-08-07"));
+        assert_eq!((accum.in_tok, accum.out_tok), (Some(10), Some(2)));
+        assert!(accum.completed);
+
+        let responses = serde_json::json!({
+            "type": "response.completed",
+            "response": {"id": "r", "model": "gpt-6.1-terra-2026-10-26", "usage": {"input_tokens": 1, "output_tokens": 1}}
+        });
+        assert_eq!(
+            extract_usage_and_cost_from_json(&responses)
+                .unwrap()
+                .model
+                .as_deref(),
+            Some("gpt-6.1-terra-2026-10-26")
+        );
+    }
+
+    const PRICED_STREAM: &str = concat!(
+        "data: {\"id\":\"c1\",\"model\":\"m\",\"choices\":[{\"delta\":{\"content\":\"hi\"}}],\"usage\":null}\n\n",
+        "data: {\"id\":\"c1\",\"model\":\"m\",\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+        "data: {\"id\":\"c1\",\"model\":\"m\",\"choices\":[],\"usage\":{\"prompt_tokens\":1000,\"completion_tokens\":500}}\r\n\r\n",
+        "data: [DONE]\n\n",
+    );
+
+    fn stated_costs(body: &str) -> Vec<f64> {
+        body.lines()
+            .filter_map(|line| line.strip_prefix("data: "))
+            .filter_map(|data| serde_json::from_str::<JsonValue>(data).ok())
+            .filter_map(|frame| frame.pointer("/usage/cost").and_then(JsonValue::as_f64))
+            .collect()
+    }
+
+    fn forward_in_pieces(statement: &mut CostStatement, body: &str, size: usize) -> String {
+        let mut out = Vec::new();
+        for piece in body.as_bytes().chunks(size) {
+            if let Some(bytes) = statement.forward(Bytes::copy_from_slice(piece)) {
+                out.extend_from_slice(&bytes);
+            }
+        }
+        if let Some(bytes) = statement.finish() {
+            out.extend_from_slice(&bytes);
+        }
+        String::from_utf8(out).unwrap()
+    }
+
+    #[test]
+    fn an_unpriced_stream_states_the_charged_cost_once_in_its_final_usage_frame() {
+        let rate = test_rate();
+        let charged = rate.known_provider_cost(Some("m"), 1000, 500).unwrap();
+        for size in [1, 7, 64, PRICED_STREAM.len()] {
+            let forwarded = forward_in_pieces(
+                &mut CostStatement::new(Some(rate.clone())),
+                PRICED_STREAM,
+                size,
+            );
+            assert_eq!(
+                stated_costs(&forwarded),
+                vec![charged as f64 / 1_000_000.0],
+                "{size}"
+            );
+            assert!(forwarded.contains("}\r\n\r\ndata: [DONE]\n\n"), "{size}");
+            assert_eq!(
+                forwarded.lines().count(),
+                PRICED_STREAM.lines().count(),
+                "{size}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_stream_without_a_tariff_or_with_a_stated_price_passes_unchanged() {
+        assert_eq!(
+            forward_in_pieces(&mut CostStatement::new(None), PRICED_STREAM, 5),
+            PRICED_STREAM
+        );
+        let mut unpriced = test_rate();
+        unpriced.provider_pricing_available = false;
+        assert_eq!(
+            forward_in_pieces(&mut CostStatement::new(Some(unpriced)), PRICED_STREAM, 5),
+            PRICED_STREAM
+        );
+        let stated = PRICED_STREAM.replace(
+            "\"completion_tokens\":500}",
+            "\"completion_tokens\":500,\"cost\":0.5}",
+        );
+        let forwarded = forward_in_pieces(&mut CostStatement::new(Some(test_rate())), &stated, 9);
+        assert_eq!(forwarded, stated);
+    }
+
+    #[test]
+    fn a_routed_reply_states_the_answering_models_charge() {
+        let mut rate = test_rate();
+        rate.routed_models.insert(
+            "gpt-5-mini".into(),
+            crate::usage_accounting::TokenTariff {
+                input_micro_usd_per_million_tokens: 2_000_000,
+                output_micro_usd_per_million_tokens: 8_000_000,
+                request_micro_usd: 0,
+            },
+        );
+        rate.routed_models.insert(
+            "gpt-5".into(),
+            crate::usage_accounting::TokenTariff {
+                input_micro_usd_per_million_tokens: 5_000_000,
+                output_micro_usd_per_million_tokens: 40_000_000,
+                request_micro_usd: 0,
+            },
+        );
+        let frame = b"data: {\"model\":\"gpt-5-mini-2025-08-07\",\"choices\":[],\"usage\":{\"prompt_tokens\":1000,\"completion_tokens\":500}}\n";
+        let priced = String::from_utf8(priced_usage_frame(frame, &rate).unwrap()).unwrap();
+        let charged = rate
+            .known_provider_cost(Some("gpt-5-mini-2025-08-07"), 1000, 500)
+            .unwrap();
+        assert_ne!(
+            charged,
+            rate.known_provider_cost(Some("other"), 1000, 500).unwrap()
+        );
+        assert_eq!(stated_costs(&priced), vec![charged as f64 / 1_000_000.0]);
+        assert!(priced.ends_with("}\n"));
+    }
+
+    #[test]
+    fn a_non_streamed_reply_states_its_charge_unless_the_provider_did() {
+        let body = Bytes::from_static(
+            br#"{"id":"c","choices":[],"usage":{"prompt_tokens":3,"completion_tokens":4}}"#,
+        );
+        let priced: JsonValue = serde_json::from_slice(&with_stated_cost(body, 1234)).unwrap();
+        assert_eq!(priced["usage"]["cost"], serde_json::json!(0.001234));
+        let stated = Bytes::from_static(br#"{"usage":{"prompt_tokens":3,"cost":0.5}}"#);
+        assert_eq!(with_stated_cost(stated.clone(), 1234), stated);
+        let no_usage = Bytes::from_static(br#"{"id":"c"}"#);
+        assert_eq!(with_stated_cost(no_usage.clone(), 1234), no_usage);
     }
 
     #[test]

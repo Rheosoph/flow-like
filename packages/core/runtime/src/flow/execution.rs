@@ -778,6 +778,13 @@ impl PreparedFlush {
     }
 
     async fn try_write(&self) -> flow_like_types::Result<FlushResult> {
+        // A run that logged nothing gets no table; readers take a missing table as no logs.
+        if self.arrow_batch.num_rows() == 0 {
+            return Ok(FlushResult {
+                created_table: false,
+                meta: self.meta.clone(),
+            });
+        }
         let created_table = match self.log_table.get() {
             Some(table) => {
                 if let Err(error) = self.try_add(&table).await {
@@ -4175,6 +4182,37 @@ mod tests {
                 prepared.write().await.unwrap();
                 assert_eq!(cached_table(&run).await.count_rows(None).await.unwrap(), 1);
             }
+        }
+
+        #[tokio::test]
+        async fn a_run_that_logged_nothing_leaves_no_table_and_reads_as_empty() {
+            let (state, run) = run_with_log_db(Arc::new(AtomicUsize::new(0))).await;
+            let prepared = run.run.lock().await.prepare_flush(true).unwrap().unwrap();
+            assert_eq!(prepared.arrow_batch.num_rows(), 0);
+
+            let result = prepared.write().await.unwrap();
+
+            assert!(!result.created_table);
+            let meta = result.meta.expect("the final flush still reports the run");
+            assert_eq!(meta.logs, Some(0));
+            assert!(run.run.lock().await.log_table.get().is_none());
+            assert!(
+                state
+                    .query_run(&meta, "", None, None)
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+
+            let lost = LogMeta {
+                logs: Some(3),
+                ..meta
+            };
+            let error = state.query_run(&lost, "", None, None).await.unwrap_err();
+            assert!(error.chain().any(|cause| matches!(
+                cause.downcast_ref::<flow_like_storage::lancedb::Error>(),
+                Some(flow_like_storage::lancedb::Error::TableNotFound { .. })
+            )));
         }
 
         #[tokio::test]

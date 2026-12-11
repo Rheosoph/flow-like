@@ -151,10 +151,7 @@ pub mod flow_like {
             ) -> Option<String> {
                 None
             }
-            pub fn llm_prompt_stream(
-                _bit_json: &str,
-                _request_json: &str,
-            ) -> Option<String> {
+            pub fn llm_prompt_stream(_bit_json: &str, _request_json: &str) -> Option<String> {
                 None
             }
         }
@@ -198,11 +195,7 @@ pub mod flow_like {
         }
 
         pub mod db {
-            pub fn query(
-                _op: u32,
-                _connection_json: &str,
-                _payload_json: &str,
-            ) -> Option<String> {
+            pub fn query(_op: u32, _connection_json: &str, _payload_json: &str) -> Option<String> {
                 None
             }
         }

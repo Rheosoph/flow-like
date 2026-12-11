@@ -23,10 +23,12 @@ const GLOBAL_REGION: &str = "Global";
 const CHINA_REGION: &str = "China";
 const GLOBAL_ENDPOINT: &str = "https://api.minimax.io/v1";
 const CHINA_ENDPOINT: &str = "https://api.minimaxi.com/v1";
+const CHINA_IMAGE_ENDPOINT: &str = "https://api.minimax.cn/v1";
 const DEFAULT_MODEL_ID: &str = "MiniMax-M3.1-Flash";
 const IMAGE_MODELS: [&str; 2] = ["MiniMax-H3-Image", "MiniMax-H3-Image-Highspeed"];
-const SUPPORTED_MODEL_IDS: [&str; 4] = [
+const SUPPORTED_MODEL_IDS: [&str; 5] = [
     DEFAULT_MODEL_ID,
+    "MiniMax-M4",
     "MiniMax-M3",
     IMAGE_MODELS[0],
     IMAGE_MODELS[1],
@@ -34,7 +36,7 @@ const SUPPORTED_MODEL_IDS: [&str; 4] = [
 
 fn endpoint_for_region(region: &str, model: &str) -> &'static str {
     match region {
-        CHINA_REGION if IMAGE_MODELS.contains(&model) => "https://api.minimax.cn/v1",
+        CHINA_REGION if IMAGE_MODELS.contains(&model) => CHINA_IMAGE_ENDPOINT,
         CHINA_REGION => CHINA_ENDPOINT,
         _ => GLOBAL_ENDPOINT,
     }
@@ -48,7 +50,7 @@ fn context_length_for_model(model_id: &str) -> u32 {
 }
 
 fn is_multimodal_model(model_id: &str) -> bool {
-    model_id == "MiniMax-M3"
+    matches!(model_id, "MiniMax-M4" | "MiniMax-M3")
 }
 
 fn build_bit(
@@ -260,8 +262,14 @@ mod tests {
 
         assert_eq!(node.version, Some(5));
         assert_eq!(
-            &SUPPORTED_MODEL_IDS[2..],
-            ["MiniMax-H3-Image", "MiniMax-H3-Image-Highspeed"]
+            SUPPORTED_MODEL_IDS,
+            [
+                "MiniMax-M3.1-Flash",
+                "MiniMax-M4",
+                "MiniMax-M3",
+                "MiniMax-H3-Image",
+                "MiniMax-H3-Image-Highspeed",
+            ]
         );
         assert_eq!(
             model.default_value,
@@ -298,7 +306,7 @@ mod tests {
             assert_eq!(image.provider.model_id.as_deref(), Some(model));
             assert_eq!(
                 image.provider.params.unwrap()["endpoint"],
-                "https://api.minimax.cn/v1"
+                CHINA_IMAGE_ENDPOINT
             );
         }
         let bit = build_bit("test", CHINA_REGION, "", DEFAULT_MODEL_ID).unwrap();
@@ -323,16 +331,18 @@ mod tests {
         for model in IMAGE_MODELS {
             assert_eq!(
                 endpoint_for_region(GLOBAL_REGION, model),
-                "https://api.minimax.io/v1"
+                GLOBAL_ENDPOINT
             );
             assert_eq!(
                 endpoint_for_region(CHINA_REGION, model),
-                "https://api.minimax.cn/v1"
+                CHINA_IMAGE_ENDPOINT
             );
         }
         assert_eq!(context_length_for_model(DEFAULT_MODEL_ID), 1_000_000);
         assert_eq!(context_length_for_model("MiniMax-M2.7"), 204_800);
         assert!(!is_multimodal_model(DEFAULT_MODEL_ID));
+        assert!(is_multimodal_model("MiniMax-M4"));
+        assert_eq!(context_length_for_model("MiniMax-M4"), 1_000_000);
         assert!(is_multimodal_model("MiniMax-M3"));
         assert_eq!(context_length_for_model("MiniMax-M3"), 1_000_000);
         assert!(!is_multimodal_model("MiniMax-M2.7"));

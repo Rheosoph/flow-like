@@ -26,8 +26,12 @@ of its required lessons. Output includes required and optional time, lesson
 and question counts, and approximate whitespace-based word counts. It makes
 no API requests.
 
-`apps/desktop/lib/university/curriculum.json` defines six learning paths by
-learner goal. Each path lists ordered `courses` and optional `electives` as
+`apps/desktop/lib/university/curriculum.json` defines a shared Start here
+sequence and three goal routes: Automate work, Build AI workflows, and Build
+and ship apps. Goal routes assume the shared foundation or equivalent skills;
+they do not repeat its courses. FlowScript, Custom Nodes, and other specialist
+courses remain available directly in the course library. Each path lists
+ordered `courses` and optional `electives` as
 plan paths relative to the catalog. The checker resolves those references
 against the discovered plans and reports each path's time. Use
 `--catalog path/to/curriculum.json` to validate another catalog with the same
@@ -58,6 +62,18 @@ Manual checks must be described as manual. Use `BOARD_RIDDLE` or
 a fixture download alone does not create an automatically scored exercise.
 Preserve IDs when the meaning remains the same, so progress and references
 remain connected to the intended lesson or challenge.
+
+Use a diagram or a verified screenshot at a point where learners need to
+compare their work. Name the pins and expected output in nearby text, so the
+lesson remains usable without the image. Label diagrams as diagrams and
+explain when a screenshot illustrates a different example. Register each
+image in the plan's `assets` and reference it from the lesson with `@Name`.
+
+Shared practice Apps open through a lesson action. Enrollment alone does not
+clone them. Keep online practice optional when a course's core exercises work
+offline, and state what its automatic check proves. A board riddle verifies
+the saved graph; it does not prove that the learner ran it or checked its
+output. Use a separate practice copy with synthetic data.
 
 ## Set up access
 
@@ -201,6 +217,12 @@ An existing step absent from the catalog leaves that path as a draft. The
 result names the unexpected course IDs so an author can remove those steps
 deliberately before retrying. No path steps, courses, or lessons are silently
 deleted. Other paths are processed independently.
+
+When consolidating paths, remove only the obsolete path-course associations
+after reviewing the old and new ordered lists. This keeps the courses and
+their learner records. Unpublish superseded paths rather than deleting them,
+then verify the published path list separately from the administrator's list
+of drafts. Editing `curriculum.json` alone does not retire a remote path.
 
 If a publication response is lost or fails verification, the command attempts
 to restore that path to a draft. A `failed` result reports when it cannot

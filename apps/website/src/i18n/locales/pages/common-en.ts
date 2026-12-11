@@ -44,6 +44,7 @@ export const enCommon = {
 	"footer.copyright": "© 2026 Flow-Like - Made with ❤️ in Munich",
 	"footer.eula": "EULA",
 	"footer.privacy": "Privacy Policy",
+	"footer.trustCenter": "Trust Center",
 	"footer.legal": "Legal Notice",
 	"footer.dataDeletion": "Data Deletion",
 

@@ -262,6 +262,7 @@ export interface RegistryEntry {
 	updatedAt: string;
 	source: PackageSource;
 	verified: boolean;
+	listed?: boolean;
 	price: number;
 	visibility: string;
 	currentUserPermission?: number;
@@ -278,9 +279,22 @@ export interface RegistryEntry {
 
 export interface CachedPackage {
 	entry: RegistryEntry;
-	wasmData: number[];
 	cachedAt: string;
 	expiresAt?: string;
+}
+
+export type PackageTransferPart =
+	| "nodeBinary"
+	| "widgetBundle"
+	| "precompiledNodes";
+
+/** How far the download of one package file is; `done` is its last report, arrived or not. */
+export interface PackageTransferProgress {
+	readonly packageId: string;
+	readonly part: PackageTransferPart;
+	readonly received: number;
+	readonly total: number | null;
+	readonly done: boolean;
 }
 
 export interface PackageSummary {
@@ -292,6 +306,7 @@ export interface PackageSummary {
 	status: PackageStatus;
 	keywords: string[];
 	verified: boolean;
+	listed?: boolean;
 	price: number;
 	visibility: string;
 	primaryCategory?: WasmPackageCategory;
@@ -403,6 +418,7 @@ export interface PackageDetails {
 	status: PackageAdminStatus;
 	visibility: PackageVisibility;
 	verified: boolean;
+	listed?: boolean;
 	downloadCount: number;
 	wasmSize: number;
 	nodes: PackageNodeEntry[];
@@ -609,6 +625,7 @@ export interface UpsertPackageMetaRequest {
 
 export interface PushMediaResponse {
 	signed_url: string;
+	upload_id?: string;
 }
 
 // App package management

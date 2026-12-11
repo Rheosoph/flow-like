@@ -34,6 +34,40 @@ function bit(type: IBitTypes, evaluations: Record<string, unknown>): IBit {
 }
 
 describe("model rating", () => {
+	test("retains measured benchmark provenance without accepting unsafe source links", () => {
+		const evaluations = {
+			...currentVersion,
+			artificial_analysis_intelligence_index: 51,
+			benchmark_source_url: "https://artificialanalysis.ai/models/example",
+			benchmark_verified_at: "2026-12-06",
+			benchmark_notes:
+				"Published Max-effort benchmark; deployment defaults were not measured.",
+		};
+		expect(bitRating(bit(IBitTypes.Llm, evaluations))).toMatchObject({
+			score: 51,
+			estimated: false,
+			sources: [evaluations.benchmark_source_url],
+			updatedAt: evaluations.benchmark_verified_at,
+			reasoning: evaluations.benchmark_notes,
+		});
+		for (const source of [
+			"javascript:alert(1)",
+			"http://example.test",
+			"https://user:password@example.test",
+			"invalid",
+		]) {
+			expect(
+				bitRating(
+					bit(IBitTypes.Llm, {
+						...evaluations,
+						benchmark_source_url: source,
+						benchmark_verified_at: "invalid",
+					}),
+				),
+			).toMatchObject({ score: 51, sources: [], updatedAt: undefined });
+		}
+	});
+
 	test("tiers each scale by its own floors", () => {
 		expect(
 			[30, 29.9, 18, 10, 9.9].map((s) => ratingTier("intelligence", s)),

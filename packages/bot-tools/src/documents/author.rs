@@ -112,11 +112,37 @@ pub struct SlideArgs {
     pub chart: Option<SlideChart>,
 }
 
+fn sheet_rows_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({
+        "type": "array",
+        "items": {
+            "type": "array",
+            "items": {
+                "type": ["string", "number", "boolean", "null"]
+            }
+        }
+    })
+}
+
+fn fill_tables_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({
+        "type": "object",
+        "additionalProperties": {
+            "type": "array",
+            "items": {
+                "type": ["object", "array"],
+                "items": { "type": "string" }
+            }
+        }
+    })
+}
+
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SheetArgs {
     pub name: String,
     /// Rows of cells. A string starting with `=` is a formula (e.g. "=SUM(B2:B9)"); numbers and
     /// booleans keep their type; null leaves a cell empty.
+    #[schemars(schema_with = "sheet_rows_schema")]
     pub rows: Vec<Vec<Value>>,
     /// Bold, shaded first row.
     #[serde(default)]
@@ -181,6 +207,7 @@ pub struct DocumentFillArgs {
     /// objects whose keys fill the row's other {{column}} placeholders. PowerPoint: a placeholder
     /// inside a table and the whole table as lists of cell texts, header row first.
     #[serde(default)]
+    #[schemars(schema_with = "fill_tables_schema")]
     pub tables: BTreeMap<String, Vec<Value>>,
     /// Name of the new file; defaults to the template's name plus "-filled".
     #[serde(default)]

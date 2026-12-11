@@ -1,6 +1,8 @@
 "use client";
 
-import { Boxes, Layers3, UserRound } from "lucide-react";
+import { useTranslation } from "@flow-like/locales";
+import { Bot, Boxes, Layers3, UserRound } from "lucide-react";
+import { describeProfileTheme } from "../../lib/profile-themes";
 import type { IProfile } from "../../lib/schema/profile/profile";
 import { Avatar, AvatarFallback, AvatarImage } from "../ui/avatar";
 import { Badge } from "../ui/badge";
@@ -9,6 +11,7 @@ export function ProfileTemplatePreview({
 	profile,
 	compact = false,
 }: { profile: IProfile; compact?: boolean }) {
+	const { t } = useTranslation("common");
 	return (
 		<div
 			className={`overflow-hidden rounded-2xl border bg-card ${compact ? "flex-1" : ""}`}
@@ -65,17 +68,45 @@ export function ProfileTemplatePreview({
 						))}
 					</div>
 				)}
-				<div className="flex flex-wrap gap-4 border-t pt-3 text-xs text-muted-foreground">
-					<span className="flex items-center gap-1.5">
-						<Boxes className="h-3.5 w-3.5" />
-						{profile.bits?.length ?? 0}{" "}
-						{profile.bits?.length === 1 ? "bit" : "bits"}
-					</span>
-					<span className="flex items-center gap-1.5">
-						<Layers3 className="h-3.5 w-3.5" />
-						{profile.apps?.length ?? 0}{" "}
-						{profile.apps?.length === 1 ? "app" : "apps"}
-					</span>
+				<div className="flex flex-wrap items-center justify-between gap-3 border-t pt-3 text-xs text-muted-foreground">
+					<div className="flex flex-wrap gap-4">
+						<span className="flex items-center gap-1.5">
+							<Boxes className="h-3.5 w-3.5" />
+							{t("profileTemplates.bitCount", "{{count}} bits", {
+								count: profile.bits?.length ?? 0,
+								defaultValue_one: "{{count}} bit",
+							})}
+						</span>
+						<span className="flex items-center gap-1.5">
+							<Layers3 className="h-3.5 w-3.5" />
+							{t("profileTemplates.appCount", "{{count}} apps", {
+								count: profile.apps?.length ?? 0,
+								defaultValue_one: "{{count}} app",
+							})}
+						</span>
+						<span className="flex items-center gap-1.5">
+							<Bot className="h-3.5 w-3.5" />
+							{t("profileTemplates.botCount", "{{count}} bots", {
+								count: profile.template_bots?.length ?? 0,
+								defaultValue_one: "{{count}} bot",
+							})}
+						</span>
+					</div>
+					{(() => {
+						const themeInfo = describeProfileTheme(profile.theme);
+						return (
+							<span className="flex items-center gap-1.5 font-medium text-foreground/80">
+								{themeInfo.primary ? (
+									<span
+										aria-hidden
+										className="size-2.5 rounded-full border border-border"
+										style={{ backgroundColor: themeInfo.primary }}
+									/>
+								) : null}
+								{themeInfo.label}
+							</span>
+						);
+					})()}
 				</div>
 			</div>
 		</div>

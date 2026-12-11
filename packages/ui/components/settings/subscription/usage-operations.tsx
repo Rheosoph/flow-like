@@ -1,7 +1,7 @@
 "use client";
 import { ChevronDown } from "lucide-react";
 import { useState } from "react";
-import { useAuth } from "react-oidc-context";
+import { useApiAccountId } from "../../../hooks/use-api-account-id";
 import { useInvoke } from "../../../hooks/use-invoke";
 import { formatQuota } from "../../../lib/quota";
 import { asArray } from "../../../lib/response-shape";
@@ -16,15 +16,15 @@ import {
 
 export function UsageOperations() {
 	const backend = useBackend();
-	const auth = useAuth();
+	const apiAccountId = useApiAccountId();
 	const [open, setOpen] = useState(false);
 	const [cursors, setCursors] = useState<(string | undefined)[]>([undefined]);
 	const query = useInvoke(
 		backend.userState.getQuotaOperations,
 		backend.userState,
 		[cursors[cursors.length - 1]],
-		open && !!auth.user?.profile.sub,
-		[auth.user?.profile.sub],
+		open && !!apiAccountId,
+		[apiAccountId],
 	);
 	const items = asArray(query.data?.items);
 	const names = useUsageNames(open ? items : []);

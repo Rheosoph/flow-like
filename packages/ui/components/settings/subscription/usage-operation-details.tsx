@@ -3,7 +3,7 @@
 import { useTranslation } from "@flow-like/locales";
 import { ArrowUpRight } from "lucide-react";
 import { useState } from "react";
-import { useAuth } from "react-oidc-context";
+import { useApiAccountId } from "../../../hooks/use-api-account-id";
 import { useInvoke } from "../../../hooks/use-invoke";
 import { isRecord } from "../../../lib/response-shape";
 import { useBackend } from "../../../state/backend-state";
@@ -54,14 +54,14 @@ export function UsageOperationDetails({
 }) {
 	const { t } = useTranslation("chat");
 	const backend = useBackend();
-	const auth = useAuth();
+	const apiAccountId = useApiAccountId();
 	const [open, setOpen] = useState(false);
 	const query = useInvoke(
 		backend.userState.getQuotaOperationDetail,
 		backend.userState,
 		[id],
-		open && !!auth.user?.profile.sub,
-		[auth.user?.profile.sub],
+		open && !!apiAccountId,
+		[apiAccountId],
 	);
 	const detail = isRecord(query.data) ? query.data : undefined;
 	const byteMetered = detail?.meteringBasis === "input_bytes";

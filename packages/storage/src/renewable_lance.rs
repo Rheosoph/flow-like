@@ -81,6 +81,7 @@ impl LanceStorageBinding {
                     | "azure_storage_account_name"
                     | "azure_storage_endpoint"
                     | "allow_http"
+                    | "http1_only"
                     | "timeout"
                     | "connect_timeout"
             )

@@ -5,6 +5,17 @@ import { escapeHtmlAttr, insertAtHeadStart } from "./html";
 export const LOCAL_CSP_SOURCES = ["data:", "blob:"] as const;
 
 /**
+ * `Document-Isolation-Policy` hosts send with a widget document that declares
+ * and is granted `threads`: the widget frame becomes cross-origin isolated on
+ * its own while the host page stays as it is. Mirrors
+ * `WIDGET_DOCUMENT_ISOLATION_POLICY` in `packages/wasm/schema/src/widget_frame.rs`.
+ */
+export const WIDGET_DOCUMENT_ISOLATION_POLICY = "isolate-and-credentialless";
+
+/** Response header that carries {@link WIDGET_DOCUMENT_ISOLATION_POLICY}. */
+export const DOCUMENT_ISOLATION_POLICY_HEADER = "Document-Isolation-Policy";
+
+/**
  * Build the pack-time widget-document CSP: `default-src 'none'` baseline,
  * inline script/style allowed (self-contained documents), chunk loads
  * restricted to the bundle asset origins, local `data:`/`blob:` bytes for

@@ -2,6 +2,7 @@
 import importlib.util
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -72,8 +73,14 @@ class ChartTest(unittest.TestCase):
             result[item["name"]] = item
         return result
 
-    def job_env(self, suffix, docs=None):
-        return {item["name"]: item for item in self.resource("Job", suffix, docs)["spec"]["template"]["spec"]["containers"][0]["env"]}
+    def job(self, prefix, docs=None):
+        return next(x for x in docs or self.docs if x["kind"] == "Job" and re.fullmatch(f"flow-like-{prefix}(-[0-9a-f]{{10}})?", x["metadata"]["name"]))
+
+    def job_name(self, prefix, docs=None):
+        return self.job(prefix, docs)["metadata"]["name"]
+
+    def job_env(self, prefix, docs=None):
+        return {item["name"]: item for item in self.job(prefix, docs)["spec"]["template"]["spec"]["containers"][0]["env"]}
 
     def assert_worker_config_is_compiled_in(self, docs=None):
         env = self.env("audit-worker", docs)
@@ -90,6 +97,95 @@ class ChartTest(unittest.TestCase):
         self.assertEqual(api["REDIS_EXECUTION_QUEUE"]["value"], "exec:jobs:v3")
         self.assertEqual(queue["REDIS_EXECUTION_QUEUE"]["value"], api["REDIS_EXECUTION_QUEUE"]["value"])
         self.assertFalse(any(x["metadata"]["name"] == "flow-like-executor-pool" for x in self.docs))
+
+    def embedding_args(self):
+        return ["--set", "embeddings.enabled=true,embeddings.existingSecret=embedding-auth",
+                "--set", "embeddings.gateway.image.repository=example.invalid/any-embedding-gateway,embeddings.worker.image.repository=example.invalid/embeddinggemma-2",
+                "--set", "embeddings.gateway.image.digest=sha256:" + "c" * 64 + ",embeddings.worker.image.digest=sha256:" + "d" * 64]
+
+    def test_internal_embeddings_are_opt_in_and_credentials_stay_on_api_and_gateway(self):
+        self.assertNotIn("INTERNAL_EMBEDDING_SECRET", self.env("api"))
+        self.assertFalse(any("embedding" in d["metadata"]["name"] for d in self.docs))
+        docs = self.render(*self.embedding_args())
+        api, gateway, worker = [self.env(c, docs) for c in ["api", "embedding-gateway", "embedding-worker"]]
+        self.assertEqual(api["INTERNAL_EMBEDDING_ENDPOINT"]["value"], "http://flow-like-embedding-gateway:8080")
+        ref = {"name": "embedding-auth", "key": "INTERNAL_EMBEDDING_SECRET"}
+        self.assertEqual(api["INTERNAL_EMBEDDING_SECRET"]["valueFrom"]["secretKeyRef"], ref)
+        self.assertEqual(gateway["API_KEY"]["valueFrom"]["secretKeyRef"], ref)
+        self.assertEqual(gateway["WORKER_URL_EMBEDDINGGEMMA_2"]["value"], "http://flow-like-embedding-worker:8080")
+        self.assertFalse(any("KEY" in k or "SECRET" in k for k in worker))
+        for doc in docs:
+            if doc["kind"] in ("Deployment", "StatefulSet", "Job") and doc["metadata"]["name"] not in ("flow-like-api", "flow-like-embedding-gateway"):
+                self.assertNotIn("embedding-auth", json.dumps(doc))
+
+    def test_embedding_worker_is_offline_bounded_and_uses_verified_model_image(self):
+        docs = self.render(*self.embedding_args())
+        worker = self.resource("Deployment", "embedding-worker", docs)
+        pod = worker["spec"]["template"]["spec"]
+        container = pod["containers"][0]
+        env = self.env("embedding-worker", docs)
+        self.assertEqual(worker["spec"]["strategy"]["type"], "Recreate")
+        self.assertFalse(pod["automountServiceAccountToken"])
+        self.assertNotIn("initContainers", pod)
+        self.assertEqual(container["image"], "example.invalid/embeddinggemma-2@sha256:" + "d" * 64)
+        self.assertEqual(env["MODEL_NAME"]["value"], "google/embeddinggemma-2")
+        self.assertEqual(env["MODEL_TYPE"]["value"], "multimodal")
+        self.assertEqual(env["MODEL_DTYPE"]["value"], "float32")
+        self.assertEqual(env["HF_HUB_OFFLINE"]["value"], "1")
+        self.assertEqual(env["TRANSFORMERS_OFFLINE"]["value"], "1")
+        self.assertEqual(env["WORKER_ENCODE_PARALLELISM"]["value"], "1")
+        self.assertEqual(pod["volumes"], [{"name": "tmp", "emptyDir": {"sizeLimit": "1Gi"}}])
+        self.assertTrue(container["securityContext"]["readOnlyRootFilesystem"])
+        self.assertEqual(container["startupProbe"]["httpGet"]["path"], "/health")
+        config = yaml.safe_load(self.resource("ConfigMap", "embedding-models", docs)["data"]["config.yaml"])
+        self.assertEqual(config["models"][0]["model_revision"], "914f7f89142e33e77833254d9c9b90c3cef7303b")
+        self.assertEqual(config["models"][0]["dimensions"], 768)
+        for role in ["gateway", "worker"]:
+            self.assertEqual(self.resource("Service", "embedding-" + role, docs)["spec"]["type"], "ClusterIP")
+
+    def test_embedding_network_policy_limits_service_hops_and_excludes_monitoring_bypass(self):
+        docs = self.render(*self.embedding_args())
+        for role, allowed in [("gateway", "api"), ("worker", "embedding-gateway")]:
+            policy = self.resource("NetworkPolicy", "embedding-" + role, docs)["spec"]
+            self.assertEqual(policy["ingress"][0]["from"][0]["podSelector"]["matchLabels"]["app.kubernetes.io/component"], allowed)
+            self.assertEqual(policy["ingress"][0]["ports"], [{"protocol": "TCP", "port": 8080}])
+        self.assertEqual(self.resource("NetworkPolicy", "embedding-worker", docs)["spec"]["egress"], [])
+        gateway = self.resource("NetworkPolicy", "embedding-gateway", docs)["spec"]
+        self.assertEqual(gateway["egress"][0]["to"][0]["podSelector"]["matchLabels"]["app.kubernetes.io/component"], "embedding-worker")
+        api = self.resource("NetworkPolicy", "api-embeddings", docs)["spec"]
+        self.assertEqual(api["podSelector"]["matchLabels"]["app.kubernetes.io/component"], "api")
+        monitor = self.resource("NetworkPolicy", "monitoring", docs)["spec"]["podSelector"]["matchExpressions"][0]["values"]
+        self.assertIn("embedding-worker", monitor)
+        self.assertIn("embedding-gateway", monitor)
+
+    def test_embeddings_reject_unpinned_or_ambiguous_runtime_configuration(self):
+        for setting, message in [
+            ("embeddings.existingSecret=", "embeddings.existingSecret"),
+            ("embeddings.worker.image.digest=", "must pin a verified image"),
+            ("embeddings.gateway.image.digest=latest", "must pin a verified image"),
+            ("embeddings.model.revision=main", "40-character model commit"),
+            ("embeddings.worker.dtype=float16", "cannot use float16"),
+            ("embeddings.worker.encodeParallelism=0", "positive whole number"),
+            ("embeddings.worker.batchSize=1.5", "positive whole number"),
+            ("api.env[0].name=INTERNAL_EMBEDDING_SECRET,api.env[0].value=wrong", "remove duplicate api.env"),
+        ]:
+            with self.subTest(setting=setting):
+                self.assertIn(message, self.render(*self.embedding_args(), "--set", setting, valid=False))
+        message = self.render(*self.embedding_args(), "--set", "execution.isolationMode=trusted_shared,execution.asyncBackend=http,networkPolicy.enabled=false,audit.worker=false", valid=False)
+        self.assertIn("embeddings.enabled requires networkPolicy.enabled", message)
+
+    def test_rustfs_console_is_opt_in_and_loopback_only(self):
+        container = self.resource("StatefulSet", "rustfs")["spec"]["template"]["spec"]["containers"][0]
+        env = {item["name"]: item.get("value") for item in container["env"]}
+        self.assertEqual(env["RUSTFS_CONSOLE_ENABLE"], "false")
+        self.assertNotIn("RUSTFS_CONSOLE_ADDRESS", env)
+        docs = self.render("--set", "rustfs.console.enabled=true")
+        container = self.resource("StatefulSet", "rustfs", docs)["spec"]["template"]["spec"]["containers"][0]
+        env = {item["name"]: item.get("value") for item in container["env"]}
+        self.assertEqual(env["RUSTFS_CONSOLE_ENABLE"], "true")
+        self.assertEqual(env["RUSTFS_CONSOLE_ADDRESS"], "127.0.0.1:9001")
+        service = self.resource("Service", "rustfs", docs)
+        self.assertEqual([port["port"] for port in service["spec"]["ports"]], [9000])
 
     def test_nats_broker_uses_public_trust_and_only_api_receives_signer(self):
         api = self.env("api")
@@ -111,17 +207,65 @@ class ChartTest(unittest.TestCase):
         self.assertIn("execution-egress", sources)
         self.assertNotIn("execution-sandbox", sources)
 
+    def test_api_admits_the_execution_manager_but_not_sandboxes(self):
+        policy = self.resource("NetworkPolicy", "api-access")
+        sources = policy["spec"]["ingress"][0]["from"][0]["podSelector"]["matchExpressions"][0]["values"]
+        self.assertIn("execution-manager", sources)
+        self.assertIn("execution-egress", sources)
+        self.assertNotIn("execution-sandbox", sources)
+
     def test_nats_ingress_and_external_broker_configuration(self):
         docs = self.render("--set", "ingress.enabled=true")
         ingress = next(item for item in docs if item["kind"] == "Ingress" and item["metadata"]["name"] == "flow-like")
-        routes = ingress["spec"]["rules"][0]["http"]["paths"]
-        nats = next(route for route in routes if route["path"] == "/nats")
+        self.assertNotIn("/nats", [route["path"] for route in ingress["spec"]["rules"][0]["http"]["paths"]])
+        broker_ingress = self.resource("Ingress", "nats", docs)
+        nats = broker_ingress["spec"]["rules"][0]["http"]["paths"][0]
+        self.assertEqual(nats["path"], "/nats")
+        self.assertEqual(nats["pathType"], "Exact")
         self.assertEqual(nats["backend"]["service"], {"name": "flow-like-nats", "port": {"number": 8080}})
+        priority = "traefik.ingress.kubernetes.io/router.priority"
+        self.assertEqual(broker_ingress["metadata"]["annotations"][priority], "1000")
+        self.assertNotIn(priority, ingress["metadata"]["annotations"])
         self.assertIn("one replica", self.render("--set", "channels.nats.replicaCount=2", valid=False))
-        docs = self.render("--set", "channels.nats.enabled=false,channels.nats.url=nats://nats.example.test:4222")
+        docs = self.render("--set", "ingress.enabled=true,channels.nats.enabled=false,channels.nats.url=nats://nats.example.test:4222")
         self.assertFalse(any(item["kind"] == "Deployment" and item["metadata"]["name"] == "flow-like-nats" for item in docs))
+        self.assertFalse(any(item["kind"] == "Ingress" and item["metadata"]["name"] == "flow-like-nats" for item in docs))
         self.assertEqual(self.env("api", docs)["CHANNEL_NATS_URL"]["value"], "nats://nats.example.test:4222")
         self.assertIn("trusted_shared", self.render("--set", "channels.nats.enabled=false,channels.nats.url=tls://nats.example.test:4222", valid=False))
+
+    def test_nats_ingress_preserves_hosts_tls_and_annotation_overrides(self):
+        priority = "traefik.ingress.kubernetes.io/router.priority"
+        settings = {
+            "ingress": {
+                "enabled": True,
+                "className": "custom-controller",
+                "annotations": {"example.test/shared": "yes", priority: "50"},
+                "natsAnnotations": {"example.test/broker": "yes", priority: "2000"},
+                "hosts": [
+                    {"host": "api.example.test", "paths": [{"path": "/", "pathType": "Prefix", "service": "api"}]},
+                    {"host": "app.example.test", "paths": [{"path": "/", "pathType": "Prefix", "service": "web"}]},
+                ],
+                "tls": [{"hosts": ["api.example.test", "app.example.test"], "secretName": "existing-tls"}],
+            },
+            "channels": {"nats": {"websocketPath": "/broker-ws"}},
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "ingress.json"
+            path.write_text(json.dumps(settings))
+            docs = self.render("-f", str(path))
+        broker = self.resource("Ingress", "nats", docs)
+        main = next(item for item in docs if item["kind"] == "Ingress" and item["metadata"]["name"] == "flow-like")
+        self.assertEqual(broker["spec"]["ingressClassName"], "custom-controller")
+        self.assertEqual(broker["spec"]["tls"], main["spec"]["tls"])
+        self.assertEqual([rule["host"] for rule in broker["spec"]["rules"]], ["api.example.test", "app.example.test"])
+        for rule in broker["spec"]["rules"]:
+            self.assertEqual(rule["http"]["paths"], [{"path": "/broker-ws", "pathType": "Exact", "backend": {"service": {"name": "flow-like-nats", "port": {"number": 8080}}}}])
+        self.assertEqual(broker["metadata"]["annotations"]["example.test/shared"], "yes")
+        self.assertEqual(broker["metadata"]["annotations"][priority], "2000")
+        self.assertEqual(main["metadata"]["annotations"][priority], "50")
+        self.assertNotIn("example.test/broker", main["metadata"]["annotations"])
+        for args in [(), ("--set", "ingress.enabled=true,channels.transport=http")]:
+            self.assertFalse(any(item["kind"] == "Ingress" and item["metadata"]["name"] == "flow-like-nats" for item in self.render(*args)))
 
     def test_aws_bucket_keys_default_on_and_preserve_explicit_opt_out(self):
         args = ("--set", "storage.provider=aws,rustfs.enabled=false,execution.isolationMode=trusted_shared,execution.asyncBackend=http", "--set-string", "storage.aws.existingSecret=")
@@ -133,6 +277,7 @@ class ChartTest(unittest.TestCase):
     def test_hosted_media_provider_secrets_only_reach_api(self):
         providers = {"openrouter": ["OPENROUTER_API_KEY"],
                      **{name: [f"HOSTED_{name.upper()}_API_KEY"] for name in ("openai", "groq", "mistral", "together", "xai", "gemini")},
+                     "azure": ["HOSTED_AZURE_API_KEY", "HOSTED_AZURE_ENDPOINT"],
                      "cloudflare": ["HOSTED_CLOUDFLARE_API_TOKEN", "HOSTED_CLOUDFLARE_ACCOUNT_ID"]}
         settings = ",".join(f"llm.{name}.enabled=true,llm.{name}.existingSecret=media-{name}" for name in providers)
         docs = self.render("--set", settings)
@@ -241,6 +386,43 @@ class ChartTest(unittest.TestCase):
         components = policy["spec"]["ingress"][0]["from"][0]["podSelector"]["matchExpressions"][0]["values"]
         self.assertIn("execution-manager", components)
 
+    def test_slot_admission_reads_node_use_with_a_read_only_cluster_role(self):
+        manager = self.env("execution-manager")
+        self.assertEqual(manager["SANDBOX_CPU_TARGET"]["value"], "0.85")
+        self.assertEqual(manager["SANDBOX_LANCE_IO_THREADS"]["value"], "16")
+        self.assertEqual(manager["NODE_PRESSURE_CPU"]["value"], "0.85")
+        self.assertEqual(json.loads(manager["SANDBOX_AFFINITY"]["value"]), {})
+        role = self.resource("ClusterRole", "flow-like-execution-nodes")
+        self.assertEqual({group for rule in role["rules"] for group in rule["apiGroups"]}, {"", "metrics.k8s.io"})
+        self.assertTrue(all(rule["resources"] == ["nodes"] and rule["verbs"] == ["get", "list"] for rule in role["rules"]))
+        binding = self.resource("ClusterRoleBinding", "flow-like-execution-nodes")
+        self.assertEqual(binding["subjects"], [{"kind": "ServiceAccount", "name": "flow-like-execution-manager", "namespace": "flow-like"}])
+        preference = {"nodeAffinity": {"preferredDuringSchedulingIgnoredDuringExecution": [{"weight": 30, "preference": {"matchExpressions": [{"key": "flow-like.io/dedicated", "operator": "DoesNotExist"}]}}]}}
+        values = Path(self.tmp.name) / "affinity.json"
+        values.write_text(json.dumps({"executionManager": {"nodePressureCpu": 0, "sandbox": {"affinity": preference}}}))
+        docs = self.render("-f", str(values))
+        self.assertEqual(json.loads(self.env("execution-manager", docs)["SANDBOX_AFFINITY"]["value"]), preference)
+        self.assertFalse(any(doc["metadata"]["name"] == "flow-like-flow-like-execution-nodes" for doc in docs))
+
+    def test_apis_find_each_other_to_route_table_commits(self):
+        peers = self.resource("Service", "api-peers")["spec"]
+        self.assertEqual(peers["clusterIP"], "None")
+        self.assertFalse(peers["publishNotReadyAddresses"])
+        self.assertEqual(peers["selector"], self.resource("Deployment", "api")["spec"]["selector"]["matchLabels"])
+        env = self.env("api")
+        self.assertEqual(env["POD_IP"]["valueFrom"]["fieldRef"]["fieldPath"], "status.podIP")
+        self.assertEqual(env["FLOW_LIKE_TABLE_COMMIT_PEERS"]["value"], "flow-like-api-peers.flow-like.svc:8080")
+        sources = self.resource("NetworkPolicy", "api-access")["spec"]["ingress"][0]["from"][0]["podSelector"]["matchExpressions"][0]["values"]
+        self.assertIn("api", sources)
+
+    def test_replicated_api_spreads_softly_and_keeps_one_pod_through_disruptions(self):
+        self.assertFalse(any(doc["kind"] == "PodDisruptionBudget" and doc["metadata"]["name"] == "flow-like-api" for doc in self.docs))
+        self.assertNotIn("topologySpreadConstraints", self.resource("Deployment", "api")["spec"]["template"]["spec"])
+        docs = self.render("--set", "api.replicaCount=2")
+        self.assertEqual(self.resource("PodDisruptionBudget", "api", docs)["spec"]["maxUnavailable"], 1)
+        spread = self.resource("Deployment", "api", docs)["spec"]["template"]["spec"]["topologySpreadConstraints"]
+        self.assertEqual(spread[0]["whenUnsatisfiable"], "ScheduleAnyway")
+
     def test_native_manager_worker_configuration(self):
         docs = self.render("--set", "executionManager.workerThreads=3")
         self.assertEqual(self.env("execution-manager", docs)["EXECUTION_MANAGER_WORKER_THREADS"]["value"], "3")
@@ -271,12 +453,47 @@ class ChartTest(unittest.TestCase):
         self.assertEqual(container["securityContext"]["runAsUser"], 1000)
         self.assertIn("/tmp", [mount["mountPath"] for mount in container["volumeMounts"]])
 
+    def test_ingress_backends_keep_serving_until_the_ingress_drops_them(self):
+        for component in ("api", "web"):
+            container = self.resource("Deployment", component)["spec"]["template"]["spec"]["containers"][0]
+            self.assertEqual(container["lifecycle"]["preStop"]["exec"]["command"], ["sleep", "5"], component)
+        api = self.resource("Deployment", "api")["spec"]["template"]["spec"]
+        self.assertGreater(api["terminationGracePeriodSeconds"], 5)
+        disabled = self.render("--set", "api.preStopSleepSeconds=0,web.preStopSleepSeconds=0")
+        for component in ("api", "web"):
+            self.assertNotIn("lifecycle", self.resource("Deployment", component, disabled)["spec"]["template"]["spec"]["containers"][0])
+        self.assertIn("preStopSleepSeconds", self.render("--set", "api.preStopSleepSeconds=120", valid=False))
+
     def test_web_runtime_config_supports_explicit_domain_overrides(self):
         docs = self.render("--set-string", "web.runtimeConfig.apiUrl=https://other-api.example.test,web.runtimeConfig.redirectUrl=https://web.example.test/callback,web.runtimeConfig.logoutUrl=https://web.example.test/")
         env = self.env("web", docs)
         self.assertEqual(env["FLOW_LIKE_WEB_API_URL"]["value"], "https://other-api.example.test")
         self.assertEqual(env["FLOW_LIKE_WEB_REDIRECT_URL"]["value"], "https://web.example.test/callback")
         self.assertEqual(env["FLOW_LIKE_WEB_LOGOUT_URL"]["value"], "https://web.example.test/")
+
+    def test_web_branding_renders_env_vars_and_configmap_only_when_configured(self):
+        default_pod = self.resource("Deployment", "web")["spec"]["template"]["spec"]
+        self.assertNotIn("web-branding-assets", [v["name"] for v in default_pod["volumes"]])
+        docs = self.render(
+            "--set-string",
+            "web.branding.name=Acme Hub,web.branding.title=Acme Portal,web.branding.description=Workflow Hub,web.branding.siteUrl=https://portal.acme.test,web.branding.logoUrl=/app-logo.webp,web.branding.logoLightUrl=/app-logo-light.webp,web.branding.faviconUrl=/favicon.svg,web.branding.ogImageUrl=https://cdn.acme.test/og.png,web.branding.themeColor=#123456,web.branding.assetsConfigMapName=acme-branding-assets",
+        )
+        env = self.env("web", docs)
+        self.assertEqual(env["FLOW_LIKE_WEB_BRAND_NAME"]["value"], "Acme Hub")
+        self.assertEqual(env["FLOW_LIKE_WEB_BRAND_TITLE"]["value"], "Acme Portal")
+        self.assertEqual(env["FLOW_LIKE_WEB_BRAND_DESCRIPTION"]["value"], "Workflow Hub")
+        self.assertEqual(env["FLOW_LIKE_WEB_BRAND_SITE_URL"]["value"], "https://portal.acme.test")
+        self.assertEqual(env["FLOW_LIKE_WEB_BRAND_LOGO_URL"]["value"], "/app-logo.webp")
+        self.assertEqual(env["FLOW_LIKE_WEB_BRAND_LOGO_LIGHT_URL"]["value"], "/app-logo-light.webp")
+        self.assertEqual(env["FLOW_LIKE_WEB_BRAND_FAVICON_URL"]["value"], "/favicon.svg")
+        self.assertEqual(env["FLOW_LIKE_WEB_BRAND_OG_IMAGE_URL"]["value"], "https://cdn.acme.test/og.png")
+        self.assertEqual(env["FLOW_LIKE_WEB_BRAND_THEME_COLOR"]["value"], "#123456")
+        pod = self.resource("Deployment", "web", docs)["spec"]["template"]["spec"]
+        volumes = {v["name"]: v for v in pod["volumes"]}
+        self.assertEqual(volumes["web-branding-assets"]["configMap"]["name"], "acme-branding-assets")
+        mounts = {m["name"]: m for m in pod["containers"][0]["volumeMounts"]}
+        self.assertEqual(mounts["web-branding-assets"]["mountPath"], "/etc/flow-like/branding")
+        self.assertTrue(mounts["web-branding-assets"]["readOnly"])
 
     def test_hosted_frontend_destination_is_configurable_and_chart_managed(self):
         self.assertEqual(self.env("api")["FRONTEND_BASE_URL"]["value"], "http://localhost:3001")
@@ -350,7 +567,21 @@ class ChartTest(unittest.TestCase):
         self.assertEqual(len(pod["initContainers"]), 2)
         rules = self.resource("Role", "api")["rules"]
         self.assertEqual(rules[0]["verbs"], ["get"])
-        self.assertEqual(set(rules[0]["resourceNames"]), {"flow-like-db-migrate-1", "flow-like-object-init-1"})
+        self.assertEqual(set(rules[0]["resourceNames"]), {self.job_name("db-migrate"), self.job_name("object-init")})
+
+    def test_job_names_change_only_with_their_specs(self):
+        migrate, init = self.job_name("db-migrate"), self.job_name("object-init")
+        self.assertRegex(migrate, r"^flow-like-db-migrate-[0-9a-f]{10}$")
+        self.assertRegex(init, r"^flow-like-object-init-[0-9a-f]{10}$")
+        docs = self.render("--set", "api.image.tag=next")
+        self.assertEqual((self.job_name("db-migrate", docs), self.job_name("object-init", docs)), (migrate, init))
+        docs = self.render("--set", "database.migration.image.tag=next")
+        self.assertNotEqual(self.job_name("db-migrate", docs), migrate)
+        self.assertEqual(self.job_name("object-init", docs), init)
+        self.assertEqual(self.resource("Deployment", "api", docs)["spec"]["template"]["spec"]["initContainers"][0]["env"][0]["value"], self.job_name("db-migrate", docs))
+        docs = self.render("--set", "rustfs.bootstrap.resources.limits.memory=300Mi")
+        self.assertEqual(self.job_name("db-migrate", docs), migrate)
+        self.assertNotEqual(self.job_name("object-init", docs), init)
 
     def test_worker_waits_for_the_migration_job_with_its_own_read_only_role(self):
         api = self.resource("Deployment", "api")["spec"]["template"]["spec"]
@@ -361,12 +592,12 @@ class ChartTest(unittest.TestCase):
         init = worker["initContainers"][0]
         self.assertEqual(init["image"], api["initContainers"][0]["image"])
         self.assertEqual(init["command"], ["bun", "/usr/local/bin/wait-for-migration.ts"])
-        self.assertEqual({x["name"]: x.get("value") for x in init["env"]}["MIGRATION_JOB_NAME"], "flow-like-db-migrate-1")
+        self.assertEqual({x["name"]: x.get("value") for x in init["env"]}["MIGRATION_JOB_NAME"], self.job_name("db-migrate"))
         self.assertEqual(init["volumeMounts"], [{"name": "migration-api-access", "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount", "readOnly": True}])
         volume = next(v for v in worker["volumes"] if v["name"] == "migration-api-access")
         self.assertEqual(volume["projected"]["sources"][0]["serviceAccountToken"]["expirationSeconds"], 3600)
         role = self.resource("Role", "audit-worker")
-        self.assertEqual(role["rules"], [{"apiGroups": ["batch"], "resources": ["jobs"], "resourceNames": ["flow-like-db-migrate-1"], "verbs": ["get"]}])
+        self.assertEqual(role["rules"], [{"apiGroups": ["batch"], "resources": ["jobs"], "resourceNames": [self.job_name("db-migrate")], "verbs": ["get"]}])
         binding = self.resource("RoleBinding", "audit-worker")
         self.assertEqual(binding["roleRef"]["name"], "flow-like-audit-worker")
         self.assertEqual(binding["subjects"], [{"kind": "ServiceAccount", "name": "flow-like-audit-worker", "namespace": "flow-like"}])
@@ -391,6 +622,20 @@ class ChartTest(unittest.TestCase):
             self.assertFalse(pod["automountServiceAccountToken"])
         rustfs = self.resource("StatefulSet", "rustfs")
         self.assertEqual(rustfs["spec"]["replicas"], 1)
+
+    def test_object_gateway_temp_files_use_its_writable_volume(self):
+        import re
+        pod = self.resource("Deployment", "object-gateway")["spec"]["template"]["spec"]
+        container = pod["containers"][0]
+        self.assertTrue(container["securityContext"]["readOnlyRootFilesystem"])
+        writable = {volume["name"] for volume in pod["volumes"] if "emptyDir" in volume}
+        mounts = [mount["mountPath"] for mount in container["volumeMounts"]
+                  if mount["name"] in writable and not mount.get("readOnly", False)]
+        config = self.resource("ConfigMap", "object-gateway")["data"]["nginx.conf"]
+        paths = dict(re.findall(r"^\s*(\w+_temp_path)\s+([^;]+);", config, re.MULTILINE))
+        self.assertEqual(set(paths), {"client_body_temp_path", "proxy_temp_path", "fastcgi_temp_path", "uwsgi_temp_path", "scgi_temp_path"})
+        for path in paths.values():
+            self.assertTrue(any(path.startswith(mount.rstrip("/") + "/") for mount in mounts), path)
 
     def test_sandbox_never_receives_static_network_grants(self):
         def selects(selector, component):
@@ -423,6 +668,34 @@ class ChartTest(unittest.TestCase):
         self.assertTrue({"8080", "9001"} <= ports)
         docs = self.render("--set", "execution.isolationMode=trusted_shared,execution.asyncBackend=http")
         self.assertFalse(any(x["kind"] == "CiliumNetworkPolicy" for x in docs))
+
+    def test_tool_executor_is_opt_in_gvisor_and_reachable_only_from_the_api(self):
+        self.assertNotIn("EXECUTOR_TOOL_URL", self.env("api"))
+        self.assertFalse(any("tool-executor" in d["metadata"]["name"] for d in self.docs))
+        docs = self.render("--set", "toolExecutor.enabled=true")
+        self.assertEqual(self.env("api", docs)["EXECUTOR_TOOL_URL"]["value"], "http://flow-like-tool-executor:8080")
+        pod = self.resource("Deployment", "tool-executor", docs)["spec"]["template"]["spec"]
+        self.assertEqual(pod["runtimeClassName"], "runsc")
+        self.assertFalse(pod["automountServiceAccountToken"])
+        self.assertEqual(pod["containers"][0]["image"], "example.invalid/executor@sha256:" + "b" * 64)
+        self.assertTrue(pod["containers"][0]["securityContext"]["readOnlyRootFilesystem"])
+        env = self.env("tool-executor", docs)
+        self.assertFalse(any(("KEY" in k or "SECRET" in k or "TOKEN" in k) and k != "BACKEND_KID" for k in env))
+        access = self.resource("NetworkPolicy", "tool-executor-access", docs)["spec"]["ingress"]
+        self.assertEqual(len(access), 1)
+        self.assertEqual(access[0]["from"][0]["podSelector"]["matchExpressions"][0]["values"], ["api"])
+        for target in ["api", "object-gateway"]:
+            sources = self.resource("NetworkPolicy", f"{target}-access", docs)["spec"]["ingress"][0]["from"][0]["podSelector"]["matchExpressions"][0]["values"]
+            self.assertIn("tool-executor", sources)
+        redis = self.resource("NetworkPolicy", "redis-access", docs)["spec"]["ingress"][0]["from"][0]["podSelector"]["matchExpressions"][0]["values"]
+        self.assertNotIn("tool-executor", redis)
+        internal = [rule["to"][0]["podSelector"]["matchLabels"].get("app.kubernetes.io/component", "api")
+                    for rule in self.resource("NetworkPolicy", "tool-executor-egress", docs)["spec"]["egress"] if "podSelector" in rule["to"][0]]
+        self.assertEqual(sorted(internal), ["api", "object-gateway"])
+        deny = self.resource("CiliumNetworkPolicy", "tool-executor-host-deny", docs)["spec"]["egressDeny"]
+        self.assertEqual(set(deny[0]["toEntities"]), {"host", "remote-node", "kube-apiserver"})
+        shared = self.render("--set", "toolExecutor.enabled=true,execution.isolationMode=trusted_shared,execution.asyncBackend=http")
+        self.assertFalse(any("tool-executor" in d["metadata"]["name"] for d in shared))
 
     def test_unsafe_configurations_fail(self):
         for overrides in ["networkPolicy.enabled=false", "execution.asyncBackend=kubernetes_job", "redis.auth.enabled=false", "signaling.enabled=true,signaling.replicaCount=2", "compiler.enabled=true,compiler.maxConcurrentJobs=0", "storage.provider=azure", "execution.isolationMode=trusted_shared"]:
@@ -483,7 +756,7 @@ class ChartTest(unittest.TestCase):
         self.assertNotIn("AUDIT_BUCKET", self.env("api", docs))
 
     def test_locked_storage_stays_off_without_a_bucket(self):
-        for env in [self.env("api"), self.env("execution-manager"), self.job_env("object-init-1"), self.job_env("object-store-conformance")]:
+        for env in [self.env("api"), self.env("execution-manager"), self.job_env("object-init"), self.job_env("object-store-conformance")]:
             self.assertFalse(any(name.startswith("LOCKED_") for name in env))
         self.assertIn("location ~ ^/(flow-like-meta|flow-like-content|flow-like-logs)(/|$) {", self.resource("ConfigMap", "object-gateway")["data"]["nginx.conf"])
         docs = self.render("--set", "audit.worker=false", "--set-string", "audit.bucket=")
@@ -497,7 +770,7 @@ class ChartTest(unittest.TestCase):
         self.assertEqual({name: item["value"] for name, item in self.env("api", docs).items() if name.startswith("LOCKED_")}, {
             "LOCKED_BUCKET": "flow-like-locked", "LOCKED_BUCKET_ENFORCEMENT": "object", "LOCKED_BUCKET_LOCK_MODE": "COMPLIANCE",
             "LOCKED_BUCKET_RETENTION_DAYS": "3650", "LOCKED_BUCKET_MIN_RETENTION_DAYS": "1", "LOCKED_BUCKET_MAX_FILE_BYTES": "5368709120"})
-        self.assertEqual({name: item["value"] for name, item in self.job_env("object-init-1", docs).items() if name.startswith("LOCKED_")}, {
+        self.assertEqual({name: item["value"] for name, item in self.job_env("object-init", docs).items() if name.startswith("LOCKED_")}, {
             "LOCKED_BUCKET": "flow-like-locked", "LOCKED_BUCKET_ENFORCEMENT": "object", "LOCKED_BUCKET_LOCK_MODE": "COMPLIANCE", "LOCKED_BUCKET_RETENTION_DAYS": "3650"})
         self.assertEqual(self.env("execution-manager", docs)["LOCKED_BUCKET"]["value"], "flow-like-locked")
         self.assertEqual(self.job_env("object-store-conformance", docs)["LOCKED_BUCKET"]["value"], "flow-like-locked")
@@ -505,9 +778,9 @@ class ChartTest(unittest.TestCase):
         self.assertIn({"secretRef": {"name": "flow-like-rustfs-root"}}, conformance["envFrom"])
         nginx = self.resource("ConfigMap", "object-gateway", docs)["data"]["nginx.conf"]
         self.assertIn("location ~ ^/(flow-like-meta|flow-like-content|flow-like-logs|flow-like-locked)(/|$) {", nginx)
-        self.assertEqual(holders(docs), {"flow-like-api", "flow-like-execution-manager", "flow-like-object-init-1", "flow-like-object-store-conformance"})
+        self.assertEqual(holders(docs), {"flow-like-api", "flow-like-execution-manager", self.job_name("object-init", docs), "flow-like-object-store-conformance"})
         docs = self.render("--set", "lockedStorage.bucket=flow-like-locked,execution.isolationMode=trusted_shared,execution.asyncBackend=http")
-        self.assertEqual(holders(docs), {"flow-like-api", "flow-like-object-init-1", "flow-like-object-store-conformance"})
+        self.assertEqual(holders(docs), {"flow-like-api", self.job_name("object-init", docs), "flow-like-object-store-conformance"})
 
     def test_locked_storage_rejects_unsafe_settings(self):
         locked = "lockedStorage.bucket=flow-like-locked,"
@@ -528,7 +801,7 @@ class ChartTest(unittest.TestCase):
             with self.subTest(overrides=overrides):
                 self.assertIn(problem, self.render("--set", overrides, valid=False))
         docs = self.render("--set", locked + "lockedStorage.enforcement=bucket,lockedStorage.lockMode=GOVERNANCE,lockedStorage.retentionDays=30,lockedStorage.minRetentionDays=30")
-        init = self.job_env("object-init-1", docs)
+        init = self.job_env("object-init", docs)
         self.assertEqual((init["LOCKED_BUCKET_ENFORCEMENT"]["value"], init["LOCKED_BUCKET_LOCK_MODE"]["value"], init["LOCKED_BUCKET_RETENTION_DAYS"]["value"]), ("bucket", "GOVERNANCE", "30"))
 
     def test_tls_database_separates_migration_api_and_worker_credentials(self):

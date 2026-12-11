@@ -869,8 +869,19 @@ fn cloud_quota_request(
             cloud_starts: 1,
             ..Default::default()
         },
-        deadline: Utc::now() + chrono::Duration::hours(24),
+        deadline: Utc::now() + cloud_start_window(mode),
     })
+}
+
+/// How long a cloud run may take to claim its reservation. A realtime run is
+/// handed to its executor while the dispatch waits, so a reservation still
+/// unclaimed after minutes was never delivered; a queued run may wait a day.
+fn cloud_start_window(mode: &str) -> chrono::Duration {
+    if mode == "realtime" {
+        chrono::Duration::minutes(10)
+    } else {
+        chrono::Duration::hours(24)
+    }
 }
 
 pub fn enforcing() -> bool {
@@ -1069,35 +1080,155 @@ pub async fn finish_cloud(
             "Execution quota belongs to another worker",
         ));
     }
-    let payer_id: String = row.try_get("", "payerId")?;
-    if row.try_get::<String>("", "executionMode")? == "realtime" {
-        crate::execution::update_run_on_completion_with_runtime(
-            &crate::audit::ExecutionAuditContext::from(state),
-            run_id,
-            crate::execution::completed_run_status(Some(status)),
-            if status == "completed" { 0 } else { 4 },
-            Some(runtime_ms),
-            &crate::execution::run_summary::RunSummary::default(),
-            None,
-        )
-        .await?;
-    }
-    settle_for_payer(
-        &state.db,
-        state.db_dialect,
+    let terminal = Terminal {
         run_id,
-        payer_id,
+        owner_id: attempt_id,
+        payer_id: row.try_get("", "payerId")?,
+        runtime_ms,
+        status,
+        measured_by: "worker",
+    };
+    if row.try_get::<String>("", "executionMode")? == "realtime" {
+        complete_realtime_run(state, &terminal).await?;
+    }
+    settle_terminal(&state.db, state.db_dialect, terminal).await
+}
+
+/// Settles a claimed run from the runtime its execution manager measured, for
+/// when the worker's own settlement did not arrive. All terminal settlements
+/// share one revision, so whichever lands first stands. An unclaimed
+/// reservation is left alone: a queued run may still be redelivered.
+pub async fn finish_supervised(
+    state: &AppState,
+    run_id: &str,
+    runtime_ms: u64,
+    status: &str,
+) -> Result<bool, ApiError> {
+    let row = state
+        .db
+        .query_one_raw(sql(
+            "SELECT status,kind,\"ownerId\",\"executionMode\",\"payerId\" FROM \"QuotaOperation\" WHERE id=$1",
+            vec![run_id.into()],
+        ))
+        .await?
+        .ok_or(ApiError::NOT_FOUND)?;
+    if row.try_get::<String>("", "kind")? != "workflow" {
+        return Err(ApiError::forbidden(
+            "Only workflow runs have a supervised runtime",
+        ));
+    }
+    let owner: Option<String> = row.try_get("", "ownerId")?;
+    let (Some(owner), "running" | "unknown") =
+        (owner, row.try_get::<String>("", "status")?.as_str())
+    else {
+        return Ok(false);
+    };
+    let terminal = Terminal {
+        run_id,
+        owner_id: &owner,
+        payer_id: row.try_get("", "payerId")?,
+        runtime_ms,
+        status,
+        measured_by: "manager",
+    };
+    if row.try_get::<String>("", "executionMode")? == "realtime" {
+        complete_realtime_run(state, &terminal).await?;
+    }
+    settle_terminal(&state.db, state.db_dialect, terminal).await?;
+    Ok(true)
+}
+
+struct Terminal<'a> {
+    run_id: &'a str,
+    owner_id: &'a str,
+    payer_id: String,
+    runtime_ms: u64,
+    status: &'a str,
+    measured_by: &'static str,
+}
+
+/// A realtime run has no queue lease that completes it, so its settlement does.
+/// A run that already ended keeps its status.
+async fn complete_realtime_run(state: &AppState, terminal: &Terminal<'_>) -> Result<(), ApiError> {
+    crate::execution::update_run_on_completion_with_runtime(
+        &crate::audit::ExecutionAuditContext::from(state),
+        terminal.run_id,
+        crate::execution::completed_run_status(Some(terminal.status)),
+        if terminal.status == "completed" { 0 } else { 4 },
+        Some(terminal.runtime_ms),
+        &crate::execution::run_summary::RunSummary::default(),
+        None,
+    )
+    .await?;
+    Ok(())
+}
+
+async fn settle_terminal(
+    db: &DatabaseConnection,
+    dialect: DbDialect,
+    terminal: Terminal<'_>,
+) -> Result<(), ApiError> {
+    settle_for_payer(
+        db,
+        dialect,
+        terminal.run_id,
+        terminal.payer_id,
         "workflow-terminal",
         QuotaAmounts {
-            runtime_ms: i64::try_from(runtime_ms).unwrap_or(i64::MAX),
+            runtime_ms: i64::try_from(terminal.runtime_ms).unwrap_or(i64::MAX),
             cloud_starts: 1,
             ..Default::default()
         },
         true,
-        json!({"status":status,"measuredRuntimeMs":runtime_ms,"workerOwnerId":attempt_id}),
+        json!({"status":terminal.status,"measuredRuntimeMs":terminal.runtime_ms,"workerOwnerId":terminal.owner_id,"measuredBy":terminal.measured_by}),
         Overrun::Capped,
     )
     .await
+}
+
+/// Time a claimed run's receipt gets after its deadline before the run's own
+/// record settles it.
+const RUN_RECORD_GRACE_MS: i64 = 15 * 60 * 1000;
+
+/// Settles claimed runs that went `unknown` without a receipt from the start
+/// and end their run record holds. Runs whose record never ended keep their
+/// full ceiling: nothing shows how long they ran.
+pub async fn settle_from_run_records(
+    db: &DatabaseConnection,
+    dialect: DbDialect,
+    limit: u64,
+) -> Result<u64, ApiError> {
+    let cutoff = Utc::now()
+        .timestamp_millis()
+        .saturating_sub(RUN_RECORD_GRACE_MS);
+    let rows = db.query_all_raw(sql(r#"SELECT q.id,q."ownerId",q."payerId",r.status::text AS "runStatus",r."startedAt",r."completedAt" FROM "QuotaOperation" q JOIN "ExecutionRun" r ON r.id=q.id WHERE q.status='unknown' AND q.kind='workflow' AND q."ownerId" IS NOT NULL AND q.deadline<$1 AND r."completedAt" IS NOT NULL ORDER BY q.deadline LIMIT $2"#,
+        vec![cutoff.into(), (limit.clamp(1, 500) as i64).into()])).await?;
+    let mut settled = 0;
+    for row in rows {
+        let id: String = row.try_get("", "id")?;
+        let owner: String = row.try_get("", "ownerId")?;
+        let status = row.try_get::<String>("", "runStatus")?.to_ascii_lowercase();
+        let completed: DateTime<chrono::FixedOffset> = row.try_get("", "completedAt")?;
+        let started: Option<DateTime<chrono::FixedOffset>> = row.try_get("", "startedAt")?;
+        let runtime_ms = started
+            .map(|started| (completed - started).num_milliseconds().max(0) as u64)
+            .unwrap_or_default();
+        let terminal = Terminal {
+            run_id: &id,
+            owner_id: &owner,
+            payer_id: row.try_get("", "payerId")?,
+            runtime_ms,
+            status: &status,
+            measured_by: "run_record",
+        };
+        match settle_terminal(db, dialect, terminal).await {
+            Ok(()) => settled += 1,
+            Err(error) => {
+                tracing::warn!(operation_id=%id,?error,"Cannot settle a run from its record; retry scheduled")
+            }
+        }
+    }
+    Ok(settled)
 }
 
 /// A stop request does not imply that the worker has stopped or that its cost is zero.
@@ -1560,6 +1691,62 @@ pub async fn flag_stale(db: &DatabaseConnection, limit: u64) -> Result<u64, ApiE
         values.push(row.try_get::<String>("", "id")?.into());
     }
     Ok(db.execute_raw(sql(&format!("UPDATE \"QuotaOperation\" SET status='unknown',\"updatedAt\"=$1 WHERE id IN ({}) AND status IN ('reserved','running') AND deadline<$1", crate::rolling_usage::placeholders(2, rows.len())), values)).await?.rows_affected())
+}
+
+const RECOVERY_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
+const RECOVERY_DISABLED_ENV: &str = "QUOTA_RECOVERY_DISABLED";
+
+/// Returns capacity held by work that can no longer report: flags expired
+/// operations, releases those no worker claimed, and replays retained worker
+/// receipts. Account periods and app, bot and group budgets stay held until
+/// this runs.
+pub async fn recover_stale(state: &AppState) -> Result<(), ApiError> {
+    flag_stale(&state.db, 100)
+        .instrument(tracing::info_span!(target: "flow_like::observability", "quota.flag_stale"))
+        .await?;
+    recover_unstarted_releases(&state.db, state.db_dialect, 100)
+        .instrument(tracing::info_span!(
+            target: "flow_like::observability",
+            "quota.unstarted_releases"
+        ))
+        .await?;
+    reconcile_runtime_receipts(state)
+        .instrument(tracing::info_span!(
+            target: "flow_like::observability",
+            "quota.runtime_receipts"
+        ))
+        .await?;
+    settle_from_run_records(&state.db, state.db_dialect, 100)
+        .instrument(tracing::info_span!(
+            target: "flow_like::observability",
+            "quota.run_records"
+        ))
+        .await?;
+    Ok(())
+}
+
+/// Runs [`recover_stale`] in a long-running API process. Serverless and
+/// scheduled deployments run it through `POST /maintenance/run` instead.
+pub fn spawn_recovery(state: AppState) -> Option<flow_like_types::tokio::task::JoinHandle<()>> {
+    use flow_like_types::tokio;
+    if std::env::var(RECOVERY_DISABLED_ENV)
+        .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
+        .unwrap_or(false)
+    {
+        tracing::info!("Quota recovery disabled via {RECOVERY_DISABLED_ENV}");
+        return None;
+    }
+    Some(tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(RECOVERY_INTERVAL);
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        ticker.tick().await;
+        loop {
+            ticker.tick().await;
+            if let Err(error) = recover_stale(&state).await {
+                tracing::error!(%error, "Quota recovery pass failed; retrying next interval");
+            }
+        }
+    }))
 }
 
 #[cfg(test)]

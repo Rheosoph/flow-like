@@ -15,9 +15,11 @@ import {
 	RefreshCw,
 	ShieldCheck,
 	Sparkles,
+	Upload,
 	Users,
 } from "lucide-react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { type ReactNode, useCallback, useMemo, useState } from "react";
 import { useSearch } from "../../hooks/use-search-index";
 import { isOwner } from "../../lib/permission/wasm-package-permission";
@@ -29,6 +31,7 @@ import {
 	useBackend,
 	useBackendReady,
 } from "../../state/backend-state";
+import type { GenericFetcher } from "../pages/store/store-package-detail";
 import { Button } from "../ui/button";
 import {
 	DropdownMenu,
@@ -55,6 +58,7 @@ import {
 import { resolveLibrarySignedIn } from "./package-library/library-model";
 import type { LibraryAuth } from "./package-library/use-library-packages";
 import { packageStoreHref } from "./package-navigation";
+import { PackageUploadDialog } from "./package-upload-dialog";
 import {
 	type WorkspaceTab,
 	packageWorkspaceHref,
@@ -86,6 +90,7 @@ import {
 
 export interface RegistryMinePackagesProps {
 	auth: LibraryAuth;
+	fetcher?: GenericFetcher;
 	navigation?: ReactNode;
 }
 
@@ -511,7 +516,7 @@ function Toolbar({
 	);
 }
 
-function EmptyMine() {
+function EmptyMine({ onUpload }: Readonly<{ onUpload?: () => void }>) {
 	const { t } = useTranslation();
 	return (
 		<div className="flex flex-col items-center gap-4" data-registry-mine-empty>
@@ -521,14 +526,27 @@ function EmptyMine() {
 					"noPackagesInTheRegistryYet",
 					"You have no packages in the registry yet",
 				)}
-				description={t(
-					"localPackagesAreManagedInTheDesktopApp",
-					"Local packages are built and managed in the Flow-Like desktop app. Publish one from there and it shows up here.",
-				)}
+				description={
+					onUpload
+						? t(
+								"uploadOrBuildLocalPackagesDescription",
+								"Upload a compiled package from your browser, or build and publish local checkouts in the desktop app.",
+							)
+						: t(
+								"localPackagesAreManagedInTheDesktopApp",
+								"Local packages are built and managed in the Flow-Like desktop app. Publish one from there and it shows up here.",
+							)
+				}
 				className="rounded-2xl border border-dashed border-border/30 bg-muted/5"
 			/>
 			<div className="flex flex-wrap items-center justify-center gap-2">
-				<Button asChild>
+				{onUpload && (
+					<Button onClick={onUpload}>
+						<Upload />
+						{t("uploadPackage", "Upload package")}
+					</Button>
+				)}
+				<Button asChild variant={onUpload ? "outline" : "default"}>
 					<a href={DESKTOP_DOWNLOAD_URL} target="_blank" rel="noreferrer">
 						<Download />
 						{t("getTheDesktopApp", "Get the desktop app")}
@@ -548,13 +566,16 @@ function EmptyMine() {
 /** Web Mine: registry packages the caller owns or maintains. Local checkouts live in the desktop Mine. */
 export function RegistryMinePackages({
 	auth,
+	fetcher,
 	navigation,
 }: RegistryMinePackagesProps) {
 	const { t } = useTranslation();
+	const router = useRouter();
 	const mine = useRegistryMine(auth);
 	const [query, setQuery] = useState("");
 	const [filter, setFilter] = useState<RegistryMineFilter>("all");
 	const [sort, setSort] = useState<RegistryMineSort>("attention");
+	const [uploadOpen, setUploadOpen] = useState(false);
 
 	const counts = useMemo(
 		() => registryMineCounts(mine.packages),
@@ -568,6 +589,28 @@ export function RegistryMinePackages({
 
 	const { status } = mine;
 	const hasList = status === "ready" && mine.packages.length > 0;
+	const canUpload = mine.signedIn === true && Boolean(fetcher);
+
+	const handlePublished = useCallback(
+		({
+			packageId,
+			isNewPackage,
+		}: {
+			packageId: string;
+			version: string;
+			isNewPackage: boolean;
+		}) => {
+			mine.refresh();
+			router.push(
+				packageWorkspaceHref({
+					id: packageId,
+					tab: isNewPackage ? "listing" : "releases",
+					published: isNewPackage,
+				}),
+			);
+		},
+		[mine, router],
+	);
 
 	return (
 		<PackagesHubLayout
@@ -577,16 +620,26 @@ export function RegistryMinePackages({
 			)}
 			actions={
 				mine.signedIn === true ? (
-					<Button
-						variant="outline"
-						disabled={mine.isRefreshing}
-						onClick={mine.refresh}
-					>
-						<RefreshCw className={cn(mine.isRefreshing && "animate-spin")} />
-						<span className="sr-only sm:not-sr-only">
-							{t("refresh", "Refresh")}
-						</span>
-					</Button>
+					<div className="flex items-center gap-2">
+						{canUpload && (
+							<Button onClick={() => setUploadOpen(true)}>
+								<Upload />
+								<span className="sr-only sm:not-sr-only">
+									{t("uploadPackage", "Upload package")}
+								</span>
+							</Button>
+						)}
+						<Button
+							variant="outline"
+							disabled={mine.isRefreshing}
+							onClick={mine.refresh}
+						>
+							<RefreshCw className={cn(mine.isRefreshing && "animate-spin")} />
+							<span className="sr-only sm:not-sr-only">
+								{t("refresh", "Refresh")}
+							</span>
+						</Button>
+					</div>
 				) : null
 			}
 			navigation={navigation}
@@ -656,7 +709,9 @@ export function RegistryMinePackages({
 						)}
 					/>
 				) : status === "ready" && mine.packages.length === 0 ? (
-					<EmptyMine />
+					<EmptyMine
+						onUpload={canUpload ? () => setUploadOpen(true) : undefined}
+					/>
 				) : !hasList ? null : results.length === 0 ? (
 					<HubNoMatches
 						text={t(
@@ -676,6 +731,15 @@ export function RegistryMinePackages({
 					</div>
 				)}
 			</section>
+			{fetcher && (
+				<PackageUploadDialog
+					open={uploadOpen}
+					onOpenChange={setUploadOpen}
+					fetcher={fetcher}
+					auth={auth}
+					onPublished={handlePublished}
+				/>
+			)}
 		</PackagesHubLayout>
 	);
 }

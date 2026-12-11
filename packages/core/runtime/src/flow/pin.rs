@@ -4,9 +4,17 @@ use flow_like_types::{Value, json::to_value, sync::Mutex};
 use highway::{HighwayHash, HighwayHasher};
 use schemars::{JsonSchema, schema_for};
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeSet, sync::Arc};
+use std::{
+    collections::{BTreeSet, HashMap},
+    sync::{Arc, LazyLock, PoisonError, RwLock},
+};
 
 mod schema_coverage;
+
+/// Generated schema strings by type name. The catalog sets a few hundred types on
+/// thousands of pins, and every executor builds the whole catalog at start.
+static SCHEMA_STRINGS: LazyLock<RwLock<HashMap<&'static str, Option<String>>>> =
+    LazyLock::new(Default::default);
 
 pub use schema_coverage::schema_covers;
 
@@ -361,8 +369,22 @@ impl Pin {
     /// The schema string `set_schema::<T>()` stores. Pins built from other metadata use it to
     /// carry exactly a native type's schema, because schema-enforcing pins compare the strings.
     pub fn schema_string_for<T: JsonSchema>() -> Option<String> {
-        let schema = schema_for!(T);
-        to_value(&schema).ok().and_then(|v| to_string(&v).ok())
+        let key = std::any::type_name::<T>();
+        if let Some(schema) = SCHEMA_STRINGS
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(key)
+        {
+            return schema.clone();
+        }
+        let schema = to_value(schema_for!(T))
+            .ok()
+            .and_then(|v| to_string(&v).ok());
+        SCHEMA_STRINGS
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(key, schema.clone());
+        schema
     }
 
     pub fn set_schema<T: Serialize + JsonSchema>(&mut self) -> &mut Self {

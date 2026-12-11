@@ -135,6 +135,8 @@ pub struct CompilationDispatchConfig {
     pub backend: Option<CompilationBackend>,
     /// HTTP compiler URL (for Http backend)
     pub compiler_url: Option<String>,
+    /// Covers synchronous compilation and callback delivery, not just admission.
+    pub http_timeout: Duration,
     /// AWS Lambda function name/ARN (for LambdaInvoke backend)
     pub lambda_function_name: Option<String>,
     /// SQS queue URL (for Sqs backend)
@@ -175,6 +177,9 @@ impl CompilationDispatchConfig {
         Self {
             backend: CompilationBackend::from_env(),
             compiler_url: std::env::var("COMPILER_URL").ok(),
+            http_timeout: compiler_http_timeout(
+                std::env::var("COMPILER_HTTP_TIMEOUT_SECS").ok().as_deref(),
+            ),
             lambda_function_name: std::env::var("LAMBDA_COMPILER_FUNCTION").ok(),
             sqs_queue_url: std::env::var("SQS_COMPILATION_QUEUE_URL").ok(),
             queue_account_name: std::env::var("AZURE_QUEUE_STORAGE_ACCOUNT_NAME").ok(),
@@ -237,6 +242,279 @@ pub enum CompilationDispatchError {
     Serialization(String),
     #[error("JWT error: {0}")]
     Jwt(String),
+}
+
+const MAX_COMPILER_HTTP_RESPONSE_BYTES: usize = 64 * 1024;
+
+fn compiler_http_timeout(value: Option<&str>) -> Duration {
+    Duration::from_secs(
+        value
+            .and_then(|value| value.trim().parse::<u64>().ok())
+            .filter(|seconds| (10..=3600).contains(seconds))
+            // The bundled worker allows 600s compilation plus callback retries.
+            .unwrap_or(660),
+    )
+}
+
+async fn validate_compiler_http_response(
+    mut response: reqwest::Response,
+    job_id: &str,
+) -> Result<(), CompilationDispatchError> {
+    let invalid = |message: &str| CompilationDispatchError::Network(message.to_string());
+    if !response.status().is_success() {
+        // Worker errors may contain signed object URLs or bearer material.
+        return Err(invalid(&format!(
+            "Compiler returned HTTP {}",
+            response.status().as_u16()
+        )));
+    }
+    if response
+        .content_length()
+        .is_some_and(|size| size > MAX_COMPILER_HTTP_RESPONSE_BYTES as u64)
+    {
+        return Err(invalid("Compiler response exceeds the size limit"));
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| invalid("Could not read the compiler response"))?
+    {
+        if body.len().saturating_add(chunk.len()) > MAX_COMPILER_HTTP_RESPONSE_BYTES {
+            return Err(invalid("Compiler response exceeds the size limit"));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    // Asynchronous adapters may acknowledge admission without a result body.
+    if body.iter().all(u8::is_ascii_whitespace) {
+        return Ok(());
+    }
+    let result: serde_json::Value = serde_json::from_slice(&body)
+        .map_err(|_| invalid("Compiler returned an invalid response"))?;
+    let result = result
+        .as_object()
+        .ok_or_else(|| invalid("Compiler returned an invalid response"))?;
+    if let Some(returned_id) = result.get("job_id")
+        && returned_id.as_str() != Some(job_id)
+    {
+        return Err(invalid("Compiler response job ID does not match"));
+    }
+    if let Some(status) = result.get("status") {
+        let status = status
+            .as_str()
+            .ok_or_else(|| invalid("Compiler returned an invalid status"))?;
+        if ["failed", "error", "rejected", "cancelled"]
+            .iter()
+            .any(|failed| status.eq_ignore_ascii_case(failed))
+        {
+            return Err(invalid("Compiler reported a failed compilation"));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod http_tests {
+    use super::*;
+    use axum::{
+        Json, Router,
+        body::Body,
+        http::{StatusCode, header::LOCATION},
+        routing::{get, post},
+    };
+
+    async fn dispatcher_with_router(
+        router: Router,
+    ) -> (CompilationDispatcher, tokio::task::JoinHandle<()>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let mut config = CompilationDispatchConfig::from_env();
+        config.backend = Some(CompilationBackend::Http);
+        config.compiler_url = Some(format!("http://{address}"));
+        let store = Arc::new(FlowLikeStore::Memory(Arc::new(
+            flow_like_storage::object_store::memory::InMemory::new(),
+        )));
+        let dispatcher = CompilationDispatcher::new(config, store.clone(), store).await;
+        (dispatcher, server)
+    }
+
+    async fn dispatcher_with_response(
+        status: StatusCode,
+        body: String,
+        delay: Duration,
+    ) -> (CompilationDispatcher, tokio::task::JoinHandle<()>) {
+        let router = Router::new()
+            .route(
+                "/compile",
+                post(move || {
+                    let body = body.clone();
+                    async move {
+                        tokio::time::sleep(delay).await;
+                        (status, [(LOCATION, "/after-redirect")], body)
+                    }
+                }),
+            )
+            .route(
+                "/after-redirect",
+                get(|| async { Json(serde_json::json!({"status": "queued"})) }),
+            );
+        dispatcher_with_router(router).await
+    }
+
+    async fn dispatcher_with_reply(
+        reply: serde_json::Value,
+    ) -> (CompilationDispatcher, tokio::task::JoinHandle<()>) {
+        dispatcher_with_response(StatusCode::OK, reply.to_string(), Duration::ZERO).await
+    }
+
+    fn job() -> CompilationJob {
+        CompilationJob {
+            job_id: "fixture-job".into(),
+            package_id: "fixture-package".into(),
+            version: "0.0.1".into(),
+            wasm_download_url: "https://storage.invalid/node.wasm?signature=fixture-secret".into(),
+            wasm_download_provider: CompilationStorageProvider::AwsS3,
+            wasm_hash: "fixture-hash".into(),
+            targets: Vec::new(),
+            compiler_jwt: "fixture-token".into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn compiler_http_failure_is_not_an_acknowledgment() {
+        let (dispatcher, server) = dispatcher_with_reply(serde_json::json!({
+            "job_id": "fixture-job", "status": "failed", "compiled_platforms": [],
+            "error": "Download failed: https://storage.invalid/node.wasm?signature=fixture-secret"
+        }))
+        .await;
+        let result = dispatcher.dispatch_http(&job()).await;
+        server.abort();
+        let error = result
+            .expect_err("HTTP 200 with a failed job must fail dispatch")
+            .to_string();
+        assert!(!error.contains("fixture-secret"));
+        assert!(!error.contains("storage.invalid"));
+    }
+
+    #[tokio::test]
+    async fn compiler_http_preserves_completed_and_async_acknowledgments() {
+        for (status, body) in [
+            (
+                StatusCode::OK,
+                r#"{"job_id":"fixture-job","status":"compiled"}"#,
+            ),
+            (
+                StatusCode::ACCEPTED,
+                r#"{"job_id":"fixture-job","status":"queued"}"#,
+            ),
+            (StatusCode::ACCEPTED, r#"{"status":"accepted"}"#),
+            (StatusCode::ACCEPTED, ""),
+            (StatusCode::NO_CONTENT, ""),
+        ] {
+            let (dispatcher, server) =
+                dispatcher_with_response(status, body.into(), Duration::ZERO).await;
+            let result = dispatcher.dispatch_http(&job()).await;
+            server.abort();
+            let reply = result.unwrap();
+            assert_eq!(reply.job_id, "fixture-job");
+            assert_eq!(reply.status, "dispatched");
+        }
+    }
+
+    #[tokio::test]
+    async fn compiler_http_rejects_mismatched_and_malformed_results() {
+        for body in [
+            r#"{"job_id":"another-job","status":"compiled"}"#,
+            r#"{"job_id":12,"status":"compiled"}"#,
+            r#"{"status":true}"#,
+            r#"["unexpected"]"#,
+            "not-json",
+        ] {
+            let (dispatcher, server) =
+                dispatcher_with_response(StatusCode::OK, body.into(), Duration::ZERO).await;
+            let result = dispatcher.dispatch_http(&job()).await;
+            server.abort();
+            assert!(result.is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn compiler_http_does_not_follow_redirects_or_expose_error_bodies() {
+        for status in [
+            StatusCode::FOUND,
+            StatusCode::FORBIDDEN,
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ] {
+            let (dispatcher, server) = dispatcher_with_response(
+                status,
+                "https://storage.invalid/node.wasm?signature=fixture-secret fixture-token".into(),
+                Duration::ZERO,
+            )
+            .await;
+            let result = dispatcher.dispatch_http(&job()).await;
+            server.abort();
+            let error = result.unwrap_err().to_string();
+            assert!(error.contains(&status.as_u16().to_string()));
+            assert!(!error.contains("fixture-secret"));
+            assert!(!error.contains("fixture-token"));
+            assert!(!error.contains("storage.invalid"));
+        }
+    }
+
+    #[tokio::test]
+    async fn compiler_http_bounds_declared_and_streamed_response_sizes() {
+        let (dispatcher, server) = dispatcher_with_response(
+            StatusCode::OK,
+            "x".repeat(MAX_COMPILER_HTTP_RESPONSE_BYTES + 1),
+            Duration::ZERO,
+        )
+        .await;
+        let result = dispatcher.dispatch_http(&job()).await;
+        server.abort();
+        assert!(result.unwrap_err().to_string().contains("size limit"));
+
+        let router = Router::new().route(
+            "/compile",
+            post(|| async {
+                Body::from_stream(futures::stream::iter([
+                    Ok::<_, std::io::Error>(vec![b'x'; MAX_COMPILER_HTTP_RESPONSE_BYTES / 2]),
+                    Ok(vec![b'x'; MAX_COMPILER_HTTP_RESPONSE_BYTES / 2 + 1]),
+                ]))
+            }),
+        );
+        let (dispatcher, server) = dispatcher_with_router(router).await;
+        let result = dispatcher.dispatch_http(&job()).await;
+        server.abort();
+        assert!(result.unwrap_err().to_string().contains("size limit"));
+    }
+
+    #[tokio::test]
+    async fn compiler_http_enforces_the_configured_request_timeout() {
+        let (mut dispatcher, server) = dispatcher_with_response(
+            StatusCode::OK,
+            r#"{"status":"compiled"}"#.into(),
+            Duration::from_millis(250),
+        )
+        .await;
+        Arc::make_mut(&mut dispatcher.config).http_timeout = Duration::from_millis(20);
+        let result = dispatcher.dispatch_http(&job()).await;
+        server.abort();
+        assert!(result.unwrap_err().to_string().contains("timed out"));
+    }
+
+    #[test]
+    fn compiler_http_timeout_covers_the_default_worker_and_is_bounded() {
+        assert_eq!(compiler_http_timeout(None), Duration::from_secs(660));
+        for value in ["0", "9", "3601", "-1", "invalid", "18446744073709551616"] {
+            assert_eq!(compiler_http_timeout(Some(value)), Duration::from_secs(660));
+        }
+        assert_eq!(compiler_http_timeout(Some("10")), Duration::from_secs(10));
+        assert_eq!(
+            compiler_http_timeout(Some("3600")),
+            Duration::from_secs(3600)
+        );
+    }
 }
 
 /// Unified compilation dispatcher (mirrors execution `Dispatcher`)
@@ -355,23 +633,33 @@ impl CompilationDispatcher {
 
         let url = format!("{}/compile", compiler_url.trim_end_matches('/'));
 
-        let client = reqwest::Client::new();
+        let client = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(10))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|_| {
+                CompilationDispatchError::Configuration(
+                    "Could not build compiler HTTP client".into(),
+                )
+            })?;
         let response = client
             .post(&url)
             .header("Content-Type", "application/json")
-            .timeout(std::time::Duration::from_secs(10))
+            .timeout(self.config.http_timeout)
             .json(job)
             .send()
             .await
-            .map_err(|e| CompilationDispatchError::Network(e.to_string()))?;
-
-        if !response.status().is_success() {
-            let status = response.status();
-            let body = response.text().await.unwrap_or_default();
-            return Err(CompilationDispatchError::Network(format!(
-                "Compiler returned {status}: {body}"
-            )));
-        }
+            .map_err(|error| {
+                CompilationDispatchError::Network(
+                    if error.is_timeout() {
+                        "Compiler HTTP request timed out"
+                    } else {
+                        "Compiler HTTP request failed"
+                    }
+                    .into(),
+                )
+            })?;
+        validate_compiler_http_response(response, &job.job_id).await?;
 
         Ok(CompilationDispatchResponse {
             job_id: job.job_id.clone(),

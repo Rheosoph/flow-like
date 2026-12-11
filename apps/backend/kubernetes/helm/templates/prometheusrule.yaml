@@ -1,0 +1,15 @@
+{{- if .Values.monitoring.prometheusRule.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "flow-like.fullname" . }}
+  labels:
+    {{- include "flow-like.labels" . | nindent 4 }}
+spec:
+  groups:{{ include "flow-like.recordingRuleGroups" . }}{{ include "flow-like.alertingRuleGroups" . }}
+    {{- with .Values.monitoring.prometheusRule.rules }}
+      - name: flow-like-custom
+        rules:
+          {{- toYaml . | nindent 10 }}
+    {{- end }}
+{{- end }}

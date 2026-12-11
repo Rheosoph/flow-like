@@ -17,15 +17,15 @@
 	"author": "",
 	"license": "ISC",
 	"dependencies": {
-		"@azure/identity": "4.13.1",
-		"@redis/client": "6.2.1",
-		"@redis/entraid": "6.2.1",
+		"@azure/identity": "4.14.1",
+		"@redis/client": "6.4.0",
+		"@redis/entraid": "6.4.0",
 		"jose": "6.1.0"
 	},
 	"private": true,
 	"devDependencies": {
 		"@types/bun": "latest",
 		"typescript": "^5.9.3",
-		"ws": "^8.18.3"
+		"ws": "^8.23.0"
 	}
 }

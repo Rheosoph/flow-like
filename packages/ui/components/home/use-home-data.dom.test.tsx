@@ -29,6 +29,9 @@ vi.mock("../../state/backend-state", () => ({
 	useBackend: () => fixture.backend,
 }));
 vi.mock("react-oidc-context", () => ({ useAuth: () => fixture.auth }));
+vi.mock("../../hooks/use-api-account-id", () => ({
+	useApiAccountId: () => fixture.auth.user?.profile.sub,
+}));
 
 let root: Root;
 let container: HTMLDivElement;

@@ -9,8 +9,6 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-const DEFAULT_BATCH_SIZE: usize = 1000;
-
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct BufferedWriteOrigin {
     pub node_id: Arc<str>,
@@ -105,19 +103,19 @@ impl<T: VectorStore + 'static> Cacheable for BufferedVectorStore<T> {
 }
 
 impl<T: VectorStore> BufferedVectorStore<T> {
+    /// Flushes once `batch_size` rows are queued; 0 writes every call through, like 1.
     pub fn new(inner: T, batch_size: usize) -> Self {
-        let batch_size = if batch_size == 0 {
-            DEFAULT_BATCH_SIZE
-        } else {
-            batch_size
-        };
         Self {
             inner,
             buffer: Vec::new(),
             buffered_count: 0,
-            batch_size,
+            batch_size: batch_size.max(1),
             pending_failures: Vec::new(),
         }
+    }
+
+    pub fn batch_size(&self) -> usize {
+        self.batch_size
     }
 
     pub fn inner(&self) -> &T {
@@ -764,6 +762,19 @@ mod tests {
         let error = db.flush().await.expect_err("storage is down");
         let report = error.downcast_ref::<BufferedWriteError>().unwrap();
         assert_eq!(report.failures.len(), 128);
+        assert_eq!(db.inner().attempts, 2);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_zero_batch_size_writes_every_call_through() -> Result<()> {
+        let mut db = BufferedVectorStore::new(ScriptedStore::default(), 0);
+        db.insert(rows(1, |_| false)).await?;
+        assert!(!db.is_dirty());
+        assert_eq!(db.inner().written.len(), 1);
+
+        db.upsert(rows(3, |_| false), "id".into()).await?;
+        assert!(!db.is_dirty());
         assert_eq!(db.inner().attempts, 2);
         Ok(())
     }

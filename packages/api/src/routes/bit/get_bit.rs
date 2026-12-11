@@ -43,15 +43,26 @@ pub async fn get_bit(
     }
 
     let language = query.language.as_deref().unwrap_or("en");
+    load_bit(&state, &bit_id, language)
+        .await?
+        .map(Json)
+        .ok_or(ApiError::NOT_FOUND)
+}
 
+/// Bit `bit_id` of this hub as `GET /bit/{bit_id}` answers it, `None` when there is none.
+pub(crate) async fn load_bit(
+    state: &AppState,
+    bit_id: &str,
+    language: &str,
+) -> Result<Option<Bit>, ApiError> {
     let cache_key = format!("get_bit:{}:{}", bit_id, language);
 
     if let Some(cached) = state.get_cache(&cache_key) {
-        return Ok(Json(cached));
+        return Ok(Some(cached));
     }
 
     let rows: Vec<(bit::Model, Option<llm_model::Model>, Option<meta::Model>)> =
-        bit::Entity::find_by_id(&bit_id)
+        bit::Entity::find_by_id(bit_id)
             .find_also_related(llm_model::Entity)
             .find_also_related(meta::Entity)
             .filter(
@@ -64,7 +75,7 @@ pub async fn get_bit(
 
     let mut rows = rows.into_iter();
     let Some((bit_model, model, first_meta)) = rows.next() else {
-        return Err(ApiError::NOT_FOUND);
+        return Ok(None);
     };
 
     let mut bit: Bit = bit_model.into();
@@ -89,7 +100,7 @@ pub async fn get_bit(
 
     state.set_cache(cache_key, &bit);
 
-    Ok(Json(bit))
+    Ok(Some(bit))
 }
 
 #[tracing::instrument(name = "sign_bit", skip(bit, store))]

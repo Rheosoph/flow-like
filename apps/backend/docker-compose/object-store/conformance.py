@@ -29,10 +29,66 @@ def denied(call, description, statuses=(403,)):
             return
         raise AssertionError(f"{description}: expected authorization denial, got HTTP {error.response['ResponseMetadata']['HTTPStatusCode']}") from None
     except urllib.error.HTTPError as error:
-        if error.code == 403:
+        error.close()
+        if error.code in statuses:
             return
-        raise AssertionError(f"{description}: expected HTTP 403, got {error.code}") from None
+        raise AssertionError(f"{description}: expected authorization denial, got HTTP {error.code}") from None
     raise AssertionError(f"{description}: request unexpectedly succeeded")
+
+
+def post_form(form, content, token):
+    """Use the browser's multipart layout, including the STS compatibility header."""
+    boundary = "flow-like-conformance-" + uuid.uuid4().hex
+    body = []
+    for name, value in form["fields"].items():
+        body.append((f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n').encode())
+    body.extend([
+        (f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="probe.bin"\r\n'
+         'Content-Type: application/octet-stream\r\n\r\n').encode(),
+        content, f'\r\n--{boundary}--\r\n'.encode(),
+    ])
+    request = urllib.request.Request(form["url"], data=b"".join(body), method="POST", headers={
+        "Content-Type": "multipart/form-data; boundary=" + boundary,
+        "x-amz-security-token": token,
+    })
+
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args, **kwargs):
+            return None
+
+    # A signed form and its session token must remain on the configured origin.
+    with urllib.request.build_opener(NoRedirect).open(request, timeout=30) as response:
+        assert response.status == 204, "browser POST: expected HTTP 204"
+
+
+def check_browser_post(scoped, bucket, allowed, token):
+    """The caller's finally block removes every key under this temporary prefix."""
+    content = b"browser-upload"
+    for case in ("valid", "key", "oversize", "undersize", "token", "missing-form-token"):
+        key = allowed + "browser-post-" + case
+        form = scoped.generate_presigned_post(bucket, key, ExpiresIn=60,
+            Fields={"success_action_status": "204"},
+            Conditions=[{"success_action_status": "204"}, ["content-length-range", len(content), len(content)]])
+        assert form["fields"].get("x-amz-security-token") == token, "browser POST: missing signed session token"
+        body, header_token = content, token
+        if case == "key":
+            form["fields"]["key"] = allowed + "browser-post-tampered"
+        elif case == "oversize":
+            body += b"x"
+        elif case == "undersize":
+            body = body[:-1]
+        elif case == "token":
+            header_token = "invalid-conformance-token"
+        elif case == "missing-form-token":
+            del form["fields"]["x-amz-security-token"]
+        if case == "valid":
+            post_form(form, body, header_token)
+            assert scoped.get_object(Bucket=bucket, Key=key)["Body"].read() == content, "browser POST: uploaded bytes differ"
+        else:
+            # RustFS rc.5 wraps a forged STS token in InternalError. Policy
+            # violations must still produce a client error, not a server error.
+            statuses = (400, 403, 500) if case == "token" else (400, 403)
+            denied(lambda: post_form(form, body, header_token), "browser POST " + case, statuses)
 
 
 def check_audit_retention(endpoint, region, bucket, root):
@@ -168,13 +224,14 @@ def main():
         url = scoped.generate_presigned_url("put_object", Params={"Bucket": bucket, "Key": keys[4]}, ExpiresIn=60)
         with urllib.request.urlopen(urllib.request.Request(url, data=b"presigned", method="PUT"), timeout=30):
             pass
+        check_browser_post(scoped, bucket, allowed, token)
         audit_bucket = setting("AUDIT_BUCKET")
         if audit_bucket:
             check_audit_retention(endpoint, region, audit_bucket, (secret("RUSTFS_ROOT_USER"), secret("RUSTFS_ROOT_PASSWORD")))
         if locked_bucket:
             check_locked_bucket(endpoint, public_endpoint, region, locked_bucket, (api_key, api_secret),
                                 (issuer_key, issuer_secret), (secret("RUSTFS_ROOT_USER"), secret("RUSTFS_ROOT_PASSWORD")))
-        print("Single-node STS prefix, copy-source, token, admin, presigned URL, audit and locked retention checks passed.")
+        print("Single-node STS prefix, copy-source, token, admin, presigned URL, browser POST, audit and locked retention checks passed.")
     finally:
         # Also clean unexpected writes if a denial regression was found.
         for cleanup_bucket in (bucket, setting("META_BUCKET"), setting("LOG_BUCKET")):

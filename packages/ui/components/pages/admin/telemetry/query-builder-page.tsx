@@ -285,7 +285,9 @@ export function AdminTelemetryQueryBuilderPage() {
 								{t("queryBuilder", "Query builder")}
 							</h1>
 							<p className="text-muted-foreground">
-								{`Compose ad-hoc breakdowns over anonymous telemetry — pick a dataset, a metric and filters from the allowed fields.`}
+								{
+									"Compose ad-hoc breakdowns over anonymous telemetry — pick a dataset, a metric and filters from the allowed fields."
+								}
 							</p>
 						</div>
 						<div className="flex flex-wrap items-center gap-2">

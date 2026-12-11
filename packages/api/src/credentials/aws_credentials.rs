@@ -247,7 +247,7 @@ impl AwsRuntimeCredentials {
         }
         let meta_express = sts.provider == S3StsProvider::Aws && meta_bucket_express_zone();
         let kms_actions = kms_session_actions(&mode, meta_express);
-        let policy = self.session_policy(sub, app_id, &mode)?;
+        let policy = self.session_policy(sub, app_id, &mode, sts.provider, meta_express)?;
 
         // A bucket encrypted with a customer-managed key answers every S3 call
         // with AccessDenied unless the session may also use the key.
@@ -349,7 +349,12 @@ impl AwsRuntimeCredentials {
         sub: &str,
         app_id: &str,
         mode: &CredentialsAccess,
+        provider: S3StsProvider,
+        meta_express: bool,
     ) -> Result<flow_like_types::Value> {
+        // S3-compatible providers use standard S3 policies even if an AWS
+        // directory-bucket setting was left in their environment.
+        let meta_express = provider == S3StsProvider::Aws && meta_express;
         let apps_prefix = format!("apps/{}", app_id);
         let db_prefix = format!("{}/storage/db", apps_prefix);
         let user_prefix = format!("users/{}/apps/{}", sub, app_id);
@@ -362,8 +367,8 @@ impl AwsRuntimeCredentials {
             crate::credentials::temporary_prefixes(sub, app_id);
 
         Ok(match mode {
-            CredentialsAccess::EditApp => edit_app_policy(self, &apps_prefix),
-            CredentialsAccess::ReadApp => read_app_policy(self, &apps_prefix),
+            CredentialsAccess::EditApp => app_policy(self, &apps_prefix, meta_express, true),
+            CredentialsAccess::ReadApp => app_policy(self, &apps_prefix, meta_express, false),
             CredentialsAccess::ReadAppContent => read_app_content_policy(self, &apps_prefix),
             CredentialsAccess::EditAppContent => edit_app_content_policy(self, &apps_prefix),
             CredentialsAccess::ReadAppFiles => app_files_policy(self, &apps_prefix, false),
@@ -424,7 +429,7 @@ impl AwsRuntimeCredentials {
 /// panics on anything else instead of guessing.
 #[cfg(all(test, feature = "aws"))]
 pub(crate) mod session_scope {
-    use super::{AwsRuntimeCredentials, CredentialsAccess};
+    use super::{AwsRuntimeCredentials, CredentialsAccess, S3StsProvider};
 
     pub(crate) const META_BUCKET: &str = "meta-secret";
     pub(crate) const CONTENT_BUCKET: &str = "content-data";
@@ -435,7 +440,7 @@ pub(crate) mod session_scope {
         pub(crate) fn of(sub: &str, app_id: &str, mode: &CredentialsAccess) -> Self {
             Self(
                 AwsRuntimeCredentials::new(META_BUCKET, CONTENT_BUCKET, "logs", "us-east-1")
-                    .session_policy(sub, app_id, mode)
+                    .session_policy(sub, app_id, mode, S3StsProvider::Aws, false)
                     .expect("the mode has a session policy"),
             )
         }
@@ -1637,55 +1642,54 @@ fn invoke_none_policy(
     policy
 }
 
-fn edit_app_policy(
+fn app_policy(
     credentials: &AwsRuntimeCredentials,
     apps_prefix: &str,
+    meta_express: bool,
+    write: bool,
 ) -> flow_like_types::Value {
-    let policy = json!({
-        "Version": "2012-10-17",
-        "Statement": [
-          {
+    let mut buckets = vec![format!("arn:aws:s3:::{}", credentials.content_bucket)];
+    if !meta_express {
+        buckets.push(format!("arn:aws:s3:::{}", credentials.meta_bucket));
+    }
+    let objects = buckets
+        .iter()
+        .map(|bucket| format!("{bucket}/{apps_prefix}/*"))
+        .collect::<Vec<_>>();
+    let actions = if write {
+        vec!["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
+    } else {
+        vec!["s3:GetObject"]
+    };
+    let mut statements = vec![
+        json!({
             "Effect": "Allow",
-            "Action": [
-                "s3:ListBucket"
-            ],
-            "Resource": [
-                format!("arn:aws:s3:::{}", credentials.meta_bucket),
-                format!("arn:aws:s3:::{}", credentials.content_bucket)
-            ],
-            "Condition": {
-                "StringLike": {
-                    "s3:prefix": [
-                        format!("{}/*", apps_prefix),
-                    ]
-                }
-            }
-          },
-          {
+            "Action": ["s3:ListBucket"],
+            "Resource": buckets,
+            "Condition": {"StringLike": {"s3:prefix": [format!("{apps_prefix}/*")]}},
+        }),
+        json!({
             "Effect": "Allow",
-            "Action": [
-                "s3:GetObject",
-                "s3:PutObject",
-                "s3:DeleteObject"
-            ],
-            "Resource": [
-                format!("arn:aws:s3:::{}/{}/*", credentials.content_bucket, apps_prefix),
-                format!("arn:aws:s3express:::{}/{}/*", credentials.meta_bucket, apps_prefix),
-            ],
-          },
-          {
+            "Action": actions,
+            "Resource": objects,
+        }),
+    ];
+    if meta_express {
+        // Directory buckets authorize zonal requests through CreateSession,
+        // not object ARNs. Keep the existing role-policy resource boundary.
+        let mut session = json!({
             "Effect": "Allow",
-            "Action": [
-                "s3express:CreateSession",
-            ],
-            "Resource": [
-                "*"
-            ]
-          }
-        ],
-    });
-
-    policy
+            "Action": ["s3express:CreateSession"],
+            "Resource": ["*"],
+        });
+        if !write {
+            session["Condition"] = json!({
+                "StringEquals": {"s3express:SessionMode": "ReadOnly"},
+            });
+        }
+        statements.push(session);
+    }
+    json!({"Version": "2012-10-17", "Statement": statements})
 }
 
 /// Read and write scope within the content bucket. Metadata stays behind the
@@ -1778,64 +1782,6 @@ fn read_app_content_policy(
             "Resource": [
                 format!("arn:aws:s3:::{}/{}/*", credentials.content_bucket, apps_prefix),
             ],
-          }
-        ],
-    });
-
-    policy
-}
-
-fn read_app_policy(
-    credentials: &AwsRuntimeCredentials,
-    apps_prefix: &str,
-) -> flow_like_types::Value {
-    let policy = json!({
-        "Version": "2012-10-17",
-        "Statement": [
-          {
-            "Effect": "Allow",
-            "Action": [
-                "s3:ListBucket"
-            ],
-            "Resource": [
-                format!("arn:aws:s3:::{}", credentials.meta_bucket),
-                format!("arn:aws:s3:::{}", credentials.content_bucket)
-            ],
-            "Condition": {
-                "StringLike": {
-                    "s3:prefix": [
-                        format!("{}/*", apps_prefix),
-                    ]
-                }
-            }
-          },
-          {
-            "Effect": "Allow",
-            "Action": [
-                "s3:GetObject"
-            ],
-            "Resource": [
-                format!("arn:aws:s3:::{}/{}/*", credentials.content_bucket, apps_prefix),
-                format!("arn:aws:s3express:::{}/{}/*", credentials.meta_bucket, apps_prefix),
-            ],
-          },
-          {
-            "Effect": "Allow",
-            "Action": [
-                "s3express:CreateSession",
-            ],
-            "Resource": [
-                "*"
-            ],
-            // On a directory bucket the session token — not per-object IAM —
-            // authorizes every zonal request, and object_store asks for the
-            // maximum privilege. Pin the session to ReadOnly so this mode
-            // cannot write to the meta bucket.
-            "Condition": {
-                "StringEquals": {
-                    "s3express:SessionMode": "ReadOnly"
-                }
-            }
           }
         ],
     });
@@ -2562,7 +2508,7 @@ mod tests {
     }
 
     /// On a directory (S3 Express) bucket, per-object IAM statements are not
-    /// evaluated — the CreateSession mode is the only thing that separates
+    /// evaluated. The CreateSession mode is the only thing that separates
     /// read from write. Read-only modes must therefore pin the session mode.
     #[test]
     fn test_aws_read_only_meta_modes_pin_readonly_express_session() {
@@ -2579,7 +2525,7 @@ mod tests {
         };
 
         assert_eq!(
-            create_session_mode(read_app_policy(&creds, apps_prefix)).as_deref(),
+            create_session_mode(app_policy(&creds, apps_prefix, true, false)).as_deref(),
             Some("\"ReadOnly\""),
             "ReadApp must only obtain ReadOnly express sessions"
         );
@@ -2596,10 +2542,128 @@ mod tests {
             "ServerExecute must not be able to open any express session"
         );
         assert_eq!(
-            create_session_mode(edit_app_policy(&creds, apps_prefix)).as_deref(),
+            create_session_mode(app_policy(&creds, apps_prefix, true, true)).as_deref(),
             Some("null"),
             "EditApp legitimately writes the meta bucket"
         );
+
+        for mode in [CredentialsAccess::ReadApp, CredentialsAccess::EditApp] {
+            let policy = creds
+                .session_policy("user-1", "app-1", &mode, S3StsProvider::Aws, true)
+                .unwrap();
+            let statements = policy["Statement"].as_array().unwrap();
+            assert_eq!(statements.len(), 3);
+            assert_eq!(statements[2]["Resource"], json!(["*"]));
+            assert_eq!(
+                statements[0]["Resource"],
+                json!(["arn:aws:s3:::content-data"])
+            );
+            assert_eq!(
+                statements[1]["Resource"],
+                json!(["arn:aws:s3:::content-data/apps/app-1/*"])
+            );
+            assert!(!policy.to_string().contains("arn:aws:s3express:"));
+        }
+    }
+
+    #[test]
+    fn rustfs_supported_modes_use_only_standard_s3_policies() {
+        let creds = test_aws_runtime_credentials();
+        // DeviceExecute is rejected for RustFS before policy construction.
+        for mode in [
+            CredentialsAccess::EditApp,
+            CredentialsAccess::ReadApp,
+            CredentialsAccess::ReadAppContent,
+            CredentialsAccess::EditAppContent,
+            CredentialsAccess::ReadAppFiles,
+            CredentialsAccess::EditAppFiles,
+            CredentialsAccess::ReadAppDb,
+            CredentialsAccess::EditAppDb,
+            CredentialsAccess::EditUser,
+            CredentialsAccess::ReadUser,
+            CredentialsAccess::InvokeNone,
+            CredentialsAccess::InvokeRead,
+            CredentialsAccess::InvokeWrite,
+            CredentialsAccess::ServerExecute,
+            CredentialsAccess::ShadowExecute,
+            CredentialsAccess::ReadLogs,
+        ] {
+            let standard = creds
+                .session_policy("user-1", "app-1", &mode, S3StsProvider::Aws, false)
+                .unwrap();
+            for configured_express in [false, true] {
+                let policy = creds
+                    .session_policy(
+                        "user-1",
+                        "app-1",
+                        &mode,
+                        S3StsProvider::Rustfs,
+                        configured_express,
+                    )
+                    .unwrap();
+                assert_eq!(policy, standard, "{mode:?}");
+                assert!(!policy.to_string().contains("s3express"), "{mode:?}");
+                for statement in policy["Statement"].as_array().unwrap() {
+                    for action in statement["Action"].as_array().unwrap() {
+                        assert!(action.as_str().unwrap().starts_with("s3:"), "{mode:?}");
+                    }
+                    for resource in statement["Resource"].as_array().unwrap() {
+                        assert!(
+                            resource.as_str().unwrap().starts_with("arn:aws:s3:::"),
+                            "{mode:?}: {resource}"
+                        );
+                    }
+                }
+                assert!(to_string(&policy).unwrap().len() <= STS_POLICY_MAX_CHARS);
+            }
+        }
+    }
+
+    #[test]
+    fn rustfs_app_policies_keep_metadata_content_and_app_boundaries() {
+        use super::session_scope::{CONTENT_BUCKET, META_BUCKET, SessionScope};
+
+        let creds = test_aws_runtime_credentials();
+        let mut fixture = json!({});
+        for (mode, write, name) in [
+            (CredentialsAccess::ReadApp, false, "ReadApp"),
+            (CredentialsAccess::EditApp, true, "EditApp"),
+        ] {
+            let scope = SessionScope::of("user-1", "app-1", &mode);
+            let policy = creds
+                .session_policy("user-1", "app-1", &mode, S3StsProvider::Rustfs, true)
+                .unwrap();
+            assert_eq!(&policy, scope.policy());
+            assert_eq!(policy["Statement"].as_array().unwrap().len(), 2);
+            for bucket in [META_BUCKET, CONTENT_BUCKET] {
+                assert!(scope.allows("s3:GetObject", bucket, "apps/app-1/file"));
+                assert_eq!(
+                    scope.allows("s3:PutObject", bucket, "apps/app-1/file"),
+                    write
+                );
+                assert_eq!(
+                    scope.allows("s3:DeleteObject", bucket, "apps/app-1/file"),
+                    write
+                );
+                assert!(scope.lists(bucket, "apps/app-1/"));
+                for outside in ["", "apps/", "apps/app-1", "apps/app-10/", "apps/app-2/"] {
+                    assert!(!scope.lists(bucket, outside), "{name}: {bucket}/{outside}");
+                    for action in ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"] {
+                        assert!(!scope.allows(action, bucket, outside));
+                    }
+                }
+            }
+            for bucket in ["logs", "other-bucket"] {
+                assert!(!scope.lists(bucket, "apps/app-1/"));
+                for action in ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"] {
+                    assert!(!scope.allows(action, bucket, "apps/app-1/file"));
+                }
+            }
+            fixture[name] = policy;
+        }
+        // The live STS probe can consume these generated policies and substitute
+        // only its fixture bucket names and app ID.
+        println!("RUSTFS_APP_POLICY_FIXTURE={fixture}");
     }
 
     /// `KmsKeys::configured()` is a process-wide `OnceLock` over the

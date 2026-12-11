@@ -16,11 +16,11 @@ import type {
 	CalendarLinkRequest,
 	UserAvailability,
 } from "@flow-like/flow-like-ui/lib/availability";
+import { normalizePersonalAccessTokens } from "@flow-like/flow-like-ui/lib/personal-access-token";
 import {
 	type MediaUploadResponse,
 	updateAccountWithAvatar,
 } from "@flow-like/flow-like-ui/lib/profile-media-upload";
-import { normalizePersonalAccessTokens } from "@flow-like/flow-like-ui/lib/personal-access-token";
 import { IAppVisibility } from "@flow-like/flow-like-ui/lib/schema/app/app";
 import { stableStringify } from "@flow-like/flow-like-ui/lib/stable-stringify";
 import type {
@@ -31,7 +31,10 @@ import type {
 	NotificationType,
 } from "@flow-like/flow-like-ui/state/backend-state/types";
 import {
+	type IAccountDeletionStatus,
 	type IBillingSession,
+	type IInstantiateProfileTemplateRequest,
+	type IInstantiateProfileTemplateResponse,
 	type IPricingResponse,
 	type IPushTargetStatus,
 	type IRegisterPushTargetRequest,
@@ -56,12 +59,14 @@ import { type IShortcut, appsDB } from "../apps-db";
 import { getPublicApiUrl } from "../public-config";
 import {
 	type WebBackendRef,
+	apiAccountScope,
 	apiDelete,
 	apiGet,
 	apiPatch,
 	apiPost,
 	apiPut,
 	getApiBaseUrl,
+	rememberApiAccountId,
 } from "./api-utils";
 
 // The hub serializes the sea-orm model directly: JSON key `type` with values
@@ -155,6 +160,36 @@ function normalizeProfileShortcut(shortcut: IProfileShortcut): IShortcut {
 		appId: shortcut.appId ?? undefined,
 		icon: shortcut.icon ?? undefined,
 	};
+}
+
+export const PROFILE_SETUP_REQUIRED_CODE = "PROFILE_SETUP_REQUIRED";
+
+export class ProfileSetupRequiredError extends Error {
+	readonly code = PROFILE_SETUP_REQUIRED_CODE;
+
+	constructor(message = "Select a starter profile to finish setup.") {
+		super(message);
+		this.name = "ProfileSetupRequiredError";
+	}
+}
+
+export function isProfileSetupRequiredError(error: unknown): boolean {
+	return (
+		error instanceof ProfileSetupRequiredError ||
+		(typeof error === "object" &&
+			error !== null &&
+			"code" in error &&
+			(error as { code?: unknown }).code === PROFILE_SETUP_REQUIRED_CODE)
+	);
+}
+
+interface RawInstantiateProfileTemplateResponse {
+	profile: ApiProfile;
+	joined_app_ids?: string[];
+	already_member_app_ids?: string[];
+	skipped_app_ids?: string[];
+	created_bots?: IInstantiateProfileTemplateResponse["created_bots"];
+	skipped_bots?: IInstantiateProfileTemplateResponse["skipped_bots"];
 }
 
 export class WebUserState implements IUserState {
@@ -265,11 +300,9 @@ export class WebUserState implements IUserState {
 	 */
 	private async lookupCurrentUser(): Promise<IUserLookup> {
 		const claims = this.backend.auth?.user?.profile;
-		const sub = claims?.sub;
-
-		if (sub && !isLocalUserSub(sub) && this.hasRemoteAccessToken()) {
+		if (this.hasRemoteAccessToken()) {
 			try {
-				return await this.lookupUser(sub);
+				return await this.lookupUser((await this.getInfo()).id);
 			} catch (error) {
 				console.warn(
 					"[WebUserState.lookupUser] falling back to auth claims for the local sub:",
@@ -278,7 +311,9 @@ export class WebUserState implements IUserState {
 			}
 		}
 
-		return userLookupFromClaims(claims);
+		return userLookupFromClaims(
+			claims ? { ...claims, sub: "local" } : undefined,
+		);
 	}
 
 	async lookupUser(userId: string): Promise<IUserLookup> {
@@ -558,20 +593,40 @@ export class WebUserState implements IUserState {
 			return this.prepareProfile(firstApiProfile);
 		}
 
-		// No profiles exist - create a default one using upsert endpoint
+		// No profiles exist - defer to starter template onboarding when templates exist.
+		try {
+			const templates = await this.getProfileTemplates();
+			if (templates.length > 0) {
+				throw new ProfileSetupRequiredError();
+			}
+		} catch (error) {
+			if (isProfileSetupRequiredError(error)) {
+				throw error;
+			}
+		}
+
+		// Fall back to creating a default profile when no hub templates are available.
+		return this.createEmptyProfile();
+	}
+
+	async createEmptyProfile(
+		name = "Default Profile",
+		description = "Your default profile",
+	): Promise<IProfile> {
 		const hubUrl = getPublicApiUrl();
 		const newProfileId = createId();
 
 		const newProfileResponse = await apiPost<UpsertProfileResponse>(
 			`profile/${newProfileId}`,
 			{
-				name: "Default Profile",
-				description: "Your default profile",
+				name: name.trim() || "Default Profile",
+				description: description.trim() || null,
 				hub: hubUrl,
 				hubs: [hubUrl],
 			},
 			this.backend.auth,
 		);
+		this.pendingReads.delete("profile");
 		const newApiProfile = newProfileResponse.profile;
 
 		if (typeof window !== "undefined" && newApiProfile.id) {
@@ -743,7 +798,10 @@ export class WebUserState implements IUserState {
 	}
 
 	async getInfo(): Promise<IUserInfo> {
-		return this.readShared<IUserInfo>("user/info");
+		const scope = apiAccountScope(this.backend);
+		const info = await this.readShared<IUserInfo>("user/info");
+		rememberApiAccountId(this.backend, scope, info.id);
+		return info;
 	}
 	getAvailability(): Promise<UserAvailability> {
 		return apiGet("user/availability", this.backend.auth);
@@ -764,7 +822,11 @@ export class WebUserState implements IUserState {
 		);
 	}
 	refreshCalendars(): Promise<UserAvailability> {
-		return apiPost("user/availability/calendars/refresh", {}, this.backend.auth);
+		return apiPost(
+			"user/availability/calendars/refresh",
+			{},
+			this.backend.auth,
+		);
 	}
 
 	async createPAT(
@@ -846,6 +908,25 @@ export class WebUserState implements IUserState {
 		return apiGet<IBillingSession>("user/billing", this.backend.auth);
 	}
 
+	async getAccountDeletion(): Promise<IAccountDeletionStatus> {
+		return apiGet<IAccountDeletionStatus>("user/deletion", this.backend.auth);
+	}
+
+	async requestAccountDeletion(): Promise<IAccountDeletionStatus> {
+		return apiPost<IAccountDeletionStatus>(
+			"user/deletion",
+			{ confirmation: "DELETE" },
+			this.backend.auth,
+		);
+	}
+
+	async restoreAccount(): Promise<IAccountDeletionStatus> {
+		return apiDelete<IAccountDeletionStatus>(
+			"user/deletion",
+			this.backend.auth,
+		);
+	}
+
 	async getUserWidgets(language?: string): Promise<IUserWidgetInfo[]> {
 		const params = language ? `?language=${language}` : "";
 		try {
@@ -883,6 +964,47 @@ export class WebUserState implements IUserState {
 		} catch {
 			return [];
 		}
+	}
+
+	async getProfileTemplates(): Promise<IProfile[]> {
+		const templates = await apiGet<IProfile[]>(
+			"info/profiles",
+			this.backend.auth,
+		);
+		return Array.isArray(templates) ? templates : [];
+	}
+
+	async instantiateProfileTemplate(
+		request: IInstantiateProfileTemplateRequest,
+	): Promise<IInstantiateProfileTemplateResponse> {
+		const payload: IInstantiateProfileTemplateRequest = {
+			template_id: request.template_id,
+			...(request.profile_id ? { profile_id: request.profile_id } : {}),
+			...(request.name !== undefined ? { name: request.name } : {}),
+			...(request.description !== undefined
+				? { description: request.description }
+				: {}),
+			...(request.hub !== undefined ? { hub: request.hub } : {}),
+		};
+		const response = await apiPost<RawInstantiateProfileTemplateResponse>(
+			"profile/from-template",
+			payload,
+			this.backend.auth,
+		);
+		this.pendingReads.delete("profile");
+		const prepared = await this.prepareProfile(response.profile);
+		if (typeof window !== "undefined" && prepared.id) {
+			localStorage.setItem("flow-like-profile-id", prepared.id);
+		}
+		return {
+			profile: prepared,
+			joined_app_ids: response.joined_app_ids ?? [],
+			already_member_app_ids: response.already_member_app_ids ?? [],
+			skipped_app_ids: response.skipped_app_ids ?? [],
+			created_bots: response.created_bots ?? [],
+			skipped_bots: response.skipped_bots ?? [],
+			mode: "hub",
+		};
 	}
 
 	async getUserTemplates(language?: string): Promise<IUserTemplateInfo[]> {

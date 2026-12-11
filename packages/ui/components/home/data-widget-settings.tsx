@@ -2,7 +2,7 @@
 
 import { Loader2, Plus, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { useAuth } from "react-oidc-context";
+import { useApiAccountId } from "../../hooks/use-api-account-id";
 import { getApiOrigin } from "../../lib/api-url";
 import { NATIVE_CHART_TYPES } from "../../lib/native-widget";
 import { useBackend } from "../../state/backend-state";
@@ -63,7 +63,7 @@ export function HomeDataWidgetSettings({
 	native?: boolean;
 }) {
 	const backend = useBackend();
-	const auth = useAuth();
+	const apiAccountId = useApiAccountId();
 	const config = normalizeHomeDataConfig(widget.config);
 	const scalar =
 		native && ["stat", "progress", "gauge"].includes(config.visualization);
@@ -82,7 +82,7 @@ export function HomeDataWidgetSettings({
 	const sourceIdentity = JSON.stringify([
 		getApiOrigin(backend.profile),
 		backend.profile?.id,
-		auth?.user?.profile?.sub,
+		apiAccountId,
 	]);
 	const overlay = ontologies.find((item) => item.id === config.ontologyId);
 	const savedQuery = queries.find((item) => item.id === config.queryId);
@@ -197,7 +197,7 @@ export function HomeDataWidgetSettings({
 								sqlSource,
 								resolveHomeQueryParams(
 									{ queryParams: stableParams },
-									auth?.user?.profile?.sub,
+									apiAccountId,
 								),
 							),
 						);
@@ -241,7 +241,7 @@ export function HomeDataWidgetSettings({
 								savedQuery,
 								resolveHomeQueryParams(
 									{ queryParams: stableParams },
-									auth?.user?.profile?.sub,
+									apiAccountId,
 								),
 							),
 							personal,
@@ -272,7 +272,7 @@ export function HomeDataWidgetSettings({
 		sqlSource,
 		stableParams,
 		personal,
-		auth?.user?.profile?.sub,
+		apiAccountId,
 		backend.dbState,
 		backend.queryState,
 		sourceIdentity,

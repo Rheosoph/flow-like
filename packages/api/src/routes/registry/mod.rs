@@ -8,6 +8,7 @@ pub mod hash_check;
 mod index;
 pub mod invitations;
 pub mod join_queue;
+pub mod listing;
 pub mod metadata;
 pub mod prerun_check;
 pub mod pricing;
@@ -169,6 +170,10 @@ pub fn routes() -> Router<AppState> {
             put(metadata::push_package_media),
         )
         .route(
+            "/package/{package_id}/meta/media/{upload_id}/complete",
+            post(metadata::complete_package_media),
+        )
+        .route(
             "/package/{package_id}/meta/media/{media_id}",
             delete(metadata::remove_package_media),
         )
@@ -207,6 +212,10 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/package/{package_id}/purchase", post(purchase::purchase))
         .route("/package/{package_id}/price", patch(pricing::update_price))
+        .route(
+            "/package/{package_id}/listing",
+            patch(listing::update_listing),
+        )
         .route(
             "/package/{package_id}/marketplace/checkout",
             post(crate::payments::marketplace::checkout_package),

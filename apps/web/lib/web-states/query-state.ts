@@ -11,6 +11,8 @@ import type {
 	SqlParameterOptions,
 	SqlParameterOptionsRequest,
 	SqlQueryDescription,
+	StudioForecastInspectPayload,
+	StudioForecastInspection,
 	StudioForecastPayload,
 	StudioForecastResult,
 	StudioForecastSummary,
@@ -92,6 +94,18 @@ export class WebQueryState implements IQueryState {
 	): Promise<StudioForecastResult> {
 		return apiPost<StudioForecastResult>(
 			`apps/${appId}/db/queries/forecast${scopeQuery(userScoped)}`,
+			payload,
+			this.backend.auth,
+		);
+	}
+
+	async inspectForecast(
+		appId: string,
+		payload: StudioForecastInspectPayload,
+		userScoped?: boolean,
+	): Promise<StudioForecastInspection> {
+		return apiPost<StudioForecastInspection>(
+			`apps/${appId}/db/queries/forecast/inspect${scopeQuery(userScoped)}`,
 			payload,
 			this.backend.auth,
 		);

@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "context": "flow-lab",
+  "server": "https://10.50.0.75:6443",
+  "hosts": {
+    "grafana": "grafana.flow-like.home.arpa",
+    "headlamp": "k8s.flow-like.home.arpa",
+    "longhorn": "longhorn.flow-like.home.arpa",
+    "hubble": "hubble.flow-like.home.arpa"
+  },
+  "storage": {
+    "metrics": {
+      "storageClass": "longhorn-r1",
+      "size": "20Gi"
+    },
+    "logs": {
+      "storageClass": "longhorn-r1",
+      "size": "20Gi"
+    },
+    "state": {
+      "storageClass": "longhorn-r3",
+      "size": "1Gi"
+    }
+  },
+  "retention": {
+    "metrics": "15d",
+    "logs": "7d"
+  },
+  "database": {
+    "namespace": "flow-like",
+    "cluster": "flow-like-db"
+  },
+  "proxmox": {
+    "host": "pve.lab.home.arpa",
+    "address": "10.50.0.1"
+  }
+}

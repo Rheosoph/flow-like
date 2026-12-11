@@ -82,47 +82,46 @@ export interface ShowcaseGraph {
 
 export const nodeKey = (kind: ShowcaseNodeKind, id: string) => `${kind}:${id}`;
 
-const ORDER: Record<string, ShowcaseSectionKey[]> = {
-	[IAppType.DataFocus]: [
-		"data",
-		"map",
-		"triggers",
-		"pages",
-		"widgets",
-		"templates",
-		"hood",
-		"activity",
-	],
-	[IAppType.Agent]: [
-		"triggers",
-		"map",
-		"hood",
-		"pages",
-		"widgets",
-		"data",
-		"templates",
-		"activity",
-	],
-	[IAppType.Form]: [
-		"pages",
-		"triggers",
-		"map",
-		"data",
-		"widgets",
-		"templates",
-		"hood",
-		"activity",
-	],
-	[IAppType.CustomInterface]: [
-		"pages",
-		"triggers",
-		"map",
-		"data",
-		"widgets",
-		"templates",
-		"hood",
-		"activity",
-	],
+const DATA_ORDER: ShowcaseSectionKey[] = [
+	"data",
+	"map",
+	"triggers",
+	"pages",
+	"widgets",
+	"templates",
+	"hood",
+	"activity",
+];
+const TRIGGER_ORDER: ShowcaseSectionKey[] = [
+	"triggers",
+	"map",
+	"hood",
+	"pages",
+	"widgets",
+	"data",
+	"templates",
+	"activity",
+];
+const PAGE_ORDER: ShowcaseSectionKey[] = [
+	"pages",
+	"triggers",
+	"map",
+	"data",
+	"widgets",
+	"templates",
+	"hood",
+	"activity",
+];
+
+const ORDER: Partial<Record<IAppType, ShowcaseSectionKey[]>> = {
+	[IAppType.DataFocus]: DATA_ORDER,
+	[IAppType.KnowledgeBase]: DATA_ORDER,
+	[IAppType.Agent]: TRIGGER_ORDER,
+	[IAppType.Automation]: TRIGGER_ORDER,
+	[IAppType.ApiService]: TRIGGER_ORDER,
+	[IAppType.Form]: PAGE_ORDER,
+	[IAppType.CustomInterface]: PAGE_ORDER,
+	[IAppType.Learning]: PAGE_ORDER,
 };
 
 const DEFAULT_ORDER: ShowcaseSectionKey[] = [

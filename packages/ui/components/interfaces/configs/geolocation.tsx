@@ -13,11 +13,13 @@ import {
 } from "../../../lib/geolocation-event";
 import { geometryMarker } from "../../../lib/geometry";
 import type { GeofencePermissionStatus } from "../../../lib/location";
+import { isTauri } from "../../../lib/platform";
 import { useBackend } from "../../../state/backend-state";
 import { GeometryEditor } from "../../flow/variables/geometry-editor";
 import { Button } from "../../ui/button";
 import { Input } from "../../ui/input";
 import { Label } from "../../ui/label";
+import { LocationDisclosureDialog } from "../../ui/location-disclosure-dialog";
 import type { IConfigInterfaceProps } from "../interfaces";
 
 export function GeolocationConfig({
@@ -32,6 +34,9 @@ export function GeolocationConfig({
 	const backend = useBackend();
 	const auth = useAuth();
 	const [requesting, setRequesting] = useState(false);
+	const [pendingMode, setPendingMode] = useState<
+		"foreground" | "background" | null
+	>(null);
 	const [error, setError] = useState<string>();
 	const [pollUntil, setPollUntil] = useState(0);
 	const radiusId = useId();
@@ -66,6 +71,7 @@ export function GeolocationConfig({
 	// biome-ignore lint/correctness/useExhaustiveDependencies: `scope` is the trigger; a new hub, account, app or Event drops the previous request state.
 	useEffect(() => {
 		setError(undefined);
+		setPendingMode(null);
 		setRequesting(false);
 		setPollUntil(0);
 	}, [scope]);
@@ -102,6 +108,17 @@ export function GeolocationConfig({
 		} finally {
 			if (mounted.current && currentScope.current === scope)
 				setRequesting(false);
+		}
+	};
+	const handlePermissionClick = (mode: "foreground" | "background") => {
+		const nativeDisclosure =
+			isTauri() &&
+			typeof navigator !== "undefined" &&
+			/Android/i.test(navigator.userAgent);
+		if (nativeDisclosure) {
+			void requestPermission(mode);
+		} else {
+			setPendingMode(mode);
 		}
 	};
 	const update = (values: Record<string, unknown>) =>
@@ -285,7 +302,7 @@ export function GeolocationConfig({
 									status.authorization === "restricted" ||
 									["when_in_use", "always"].includes(status.authorization)
 								}
-								onClick={() => void requestPermission("foreground")}
+								onClick={() => handlePermissionClick("foreground")}
 							>
 								Allow while using app
 							</Button>
@@ -299,7 +316,7 @@ export function GeolocationConfig({
 									(status.backgroundDelivery === "app_running" &&
 										status.authorization === "when_in_use")
 								}
-								onClick={() => void requestPermission("background")}
+								onClick={() => handlePermissionClick("background")}
 							>
 								Allow background geofencing
 							</Button>
@@ -327,6 +344,16 @@ export function GeolocationConfig({
 				is the monitored center. Use Get Current Location separately for a
 				current device fix while the app is open.
 			</p>
+			<LocationDisclosureDialog
+				open={pendingMode !== null}
+				mode={pendingMode ?? "foreground"}
+				onCancel={() => setPendingMode(null)}
+				onConfirm={() => {
+					const mode = pendingMode;
+					setPendingMode(null);
+					if (mode) void requestPermission(mode);
+				}}
+			/>
 		</div>
 	);
 }

@@ -26,6 +26,12 @@ browser CORS, and temporary-content cleanup. It checks existing policy/user drif
 instead of silently replacing access rules. API Pods wait for the release's
 initialization Job before starting.
 
+Browser uploads use signed multipart POST forms. With temporary credentials,
+the client sends `x-amz-security-token` in both the signed form and a request
+header because some S3-compatible stores authenticate before reading the form.
+Allow POST and that header in external storage CORS rules; bundled bootstrap
+already allows them. Keep the form's exact key and byte limit intact.
+
 RustFS is pinned to `1.0.0-rc.5` by digest. This chart runs one persistent RustFS
 Pod, with a default 100 GiB PVC. It does not provide storage host failover.
 Multiple API or object-gateway replicas do not change that storage topology.
@@ -82,6 +88,35 @@ their names with `storage.s3.metaBucket`, `contentBucket` and `logBucket`.
 Defaults are `flow-like-meta`, `flow-like-content` and `flow-like-logs`.
 The optional write-once bucket in `lockedStorage.bucket` is described in
 [Locked storage](/self-hosting/locked-storage/#kubernetes).
+
+Locked storage is included in the chart and disabled until a bucket name is set:
+
+```yaml
+lockedStorage:
+  bucket: flow-like-locked
+  enforcement: object
+  lockMode: COMPLIANCE
+  retentionDays: 3650
+  minRetentionDays: 1
+```
+
+Use a new dedicated bucket and choose the retention policy before enabling it.
+The bundled RustFS initialization job creates it with Object Lock and grants the
+API identity its scoped permissions. The issuer and executor identities receive
+no bucket credentials; signed requests pass through the object gateways. Run the
+locked-storage conformance checks before accepting retained records. Enabling the
+chart setting does not prove that the selected storage version enforces the lock.
+
+For off-cluster recovery, the Nix application backup helper captures a PostgreSQL
+dump together with the RustFS and Redis data volumes: nightly while the platform
+runs, or with writers paused for a fully consistent copy. Its optional
+[external S3 or Azure repository](/self-hosting/kubernetes/nixos/#use-an-external-s3-or-azure-backup-repository)
+receives client-side encrypted backups while the recovery password stays local.
+This volume backup includes RustFS bucket/version metadata. The isolated restore
+check verifies archived files and database counts; separately verify Object Lock
+behavior before promoting a restored store. External live object stores require
+their own version-aware backup procedure and are outside this volume helper's
+scope.
 
 The Secret named by `storage.s3.existingSecret` contains:
 
@@ -174,13 +209,24 @@ including customer-managed AWS KMS keys.
 ```bash
 kubectl get pods,jobs,pvc -n flow-like
 kubectl logs -n flow-like -l app.kubernetes.io/component=object-store-init
-helm test flow-like -n flow-like --logs
+helm test flow-like -n flow-like --timeout 10m
 ```
 
 Run the Helm test against a disposable or backed-up store. It exercises scoped
 STS, sibling-prefix and copy-source denial, missing session tokens, administration
-routes and presigned URLs, then removes its unique temporary prefixes. It does
-not test expiry, failover or application throughput.
+routes and presigned URLs. Browser multipart POST checks verify the matching
+session-token header and reject changed keys, missing tokens and files outside
+the signed byte limit. The test removes its unique temporary prefixes. It does
+not test expiry, failover or application throughput. Use an initializer image
+built from the updated conformance helper to include the browser checks.
+
+Successful test Jobs and their Pods are deleted automatically. Omit `--logs`:
+Helm can report a log-fetch error after a successful test because its Pod is
+already gone. If the test fails, inspect the retained Job before retrying:
+
+```bash
+kubectl logs -n flow-like job/flow-like-object-store-conformance
+```
 
 The shared [storage verification contract](/self-hosting/docker-compose/storage/#verify-prefix-authorization)
 lists the complete probes and additional expiry, long-run and IAM-restore

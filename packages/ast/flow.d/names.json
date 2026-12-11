@@ -1205,6 +1205,15 @@
     "class": null,
     "category": "AI/Generative/Provider"
   },
+  "ai_generative_build_antigravity": {
+    "qualified": "ai::provider::antigravity",
+    "namespace": "ai.provider",
+    "alias": "antigravity",
+    "flat": "aiGenerativeBuildAntigravity",
+    "receiver": null,
+    "class": null,
+    "category": "AI/Generative/Provider"
+  },
   "ai_generative_build_atlascloud": {
     "qualified": "ai::provider::atlascloud",
     "namespace": "ai.provider",
@@ -7369,6 +7378,51 @@
     "receiver": null,
     "class": null,
     "category": "Data/Microsoft/Outlook"
+  },
+  "data_microsoft_outlook_shared_get_message": {
+    "qualified": "microsoft::outlook::shared::getMessage",
+    "namespace": "microsoft.outlook.shared",
+    "alias": "getMessage",
+    "flat": "dataMicrosoftOutlookSharedGetMessage",
+    "receiver": null,
+    "class": null,
+    "category": "Data/Microsoft/Outlook/Shared Mailboxes"
+  },
+  "data_microsoft_outlook_shared_get_message_attachments": {
+    "qualified": "microsoft::outlook::shared::getMessageAttachments",
+    "namespace": "microsoft.outlook.shared",
+    "alias": "getMessageAttachments",
+    "flat": "dataMicrosoftOutlookSharedGetMessageAttachments",
+    "receiver": null,
+    "class": null,
+    "category": "Data/Microsoft/Outlook/Shared Mailboxes"
+  },
+  "data_microsoft_outlook_shared_list_mail_folders": {
+    "qualified": "microsoft::outlook::shared::listMailFolders",
+    "namespace": "microsoft.outlook.shared",
+    "alias": "listMailFolders",
+    "flat": "dataMicrosoftOutlookSharedListMailFolders",
+    "receiver": null,
+    "class": null,
+    "category": "Data/Microsoft/Outlook/Shared Mailboxes"
+  },
+  "data_microsoft_outlook_shared_list_messages": {
+    "qualified": "microsoft::outlook::shared::listMessages",
+    "namespace": "microsoft.outlook.shared",
+    "alias": "listMessages",
+    "flat": "dataMicrosoftOutlookSharedListMessages",
+    "receiver": null,
+    "class": null,
+    "category": "Data/Microsoft/Outlook/Shared Mailboxes"
+  },
+  "data_microsoft_outlook_shared_send_message": {
+    "qualified": "microsoft::outlook::shared::sendMessage",
+    "namespace": "microsoft.outlook.shared",
+    "alias": "sendMessage",
+    "flat": "dataMicrosoftOutlookSharedSendMessage",
+    "receiver": null,
+    "class": null,
+    "category": "Data/Microsoft/Outlook/Shared Mailboxes"
   },
   "data_microsoft_outlook_update_calendar_event": {
     "qualified": "microsoft::outlook::updateCalendarEvent",

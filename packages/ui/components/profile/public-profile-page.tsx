@@ -14,6 +14,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useMemo } from "react";
 import { useAuth } from "react-oidc-context";
+import { useApiAccountId } from "../../hooks/use-api-account-id";
 import { useInfiniteInvoke, useInvoke } from "../../hooks/use-invoke";
 import { asArray } from "../../lib/response-shape";
 import type { IApp } from "../../lib/schema/app/app";
@@ -396,7 +397,8 @@ export function PublicProfileContent({
 export function PublicProfilePage() {
 	const params = useSearchParams();
 	const auth = useAuth();
-	const sub = params.get("sub")?.trim() || auth.user?.profile.sub || "";
+	const apiAccountId = useApiAccountId();
+	const sub = params.get("sub")?.trim() || apiAccountId || "";
 	const backend = useBackend();
 	const user = useInvoke(
 		backend.userState.lookupUser,
@@ -442,9 +444,7 @@ export function PublicProfilePage() {
 		<PublicProfileContent
 			user={user.data}
 			apps={combinedApps}
-			isOwnProfile={
-				auth.isAuthenticated && user.data.id === auth.user?.profile.sub
-			}
+			isOwnProfile={auth.isAuthenticated && user.data.id === apiAccountId}
 			hasNextPage={apps.hasNextPage}
 			fetchNextPage={() => void apps.fetchNextPage()}
 			isFetchingNextPage={apps.isFetchingNextPage}

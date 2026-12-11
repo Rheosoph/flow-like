@@ -14,6 +14,7 @@ export const MICRO_WIDGET_CAPABILITIES = [
 	"media",
 	"workers",
 	"wasm",
+	"threads",
 ] as const;
 
 export type MicroWidgetCapability = (typeof MICRO_WIDGET_CAPABILITIES)[number];
@@ -48,6 +49,7 @@ export interface WidgetPolicy {
 	links?: boolean;
 	uploads?: boolean;
 	storage?: boolean;
+	threads?: boolean;
 	csp?: WidgetCsp;
 }
 

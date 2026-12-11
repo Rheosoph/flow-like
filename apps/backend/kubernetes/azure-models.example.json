@@ -1,0 +1,358 @@
+[
+  {
+    "deployment": "gpt-6.2-sol",
+    "name": "GPT-6.2 Sol (Azure EU)",
+    "type": "Llm",
+    "api_surface": "Responses",
+    "context_length": 1050000,
+    "icon": "https://cdn.flow-like.com/media/bit-icons/openai-12a7b212b9d4173f.webp",
+    "tier": "FREE",
+    "pricing": {
+      "input_micro_usd_per_million_tokens": 2400000,
+      "output_micro_usd_per_million_tokens": 12000000,
+      "request_micro_usd": 0
+    },
+    "pricing_reference": {
+      "version": 1,
+      "source": "azure",
+      "requested_model_id": "gpt-6.2-sol",
+      "status": "listed",
+      "checked_at": "2026-12-07",
+      "source_urls": [
+        "https://techcommunity.microsoft.com/blog/azure-ai-foundry-blog/gpt-6-2-astra-and-gpt-6-2-sol-now-generally-available-in-microsoft-foundry/4574122"
+      ],
+      "basis": "Azure EU Data Zone Standard list prices, USD per million tokens, uncached short-context requests.",
+      "routing_verified": true,
+      "configuration": {
+        "label": "Sweden Central / EU Data Zone Standard",
+        "region": "swedencentral",
+        "sku": "DataZoneStandard",
+        "deployment_version": "2026-11-17"
+      },
+      "caveats": [
+        "Verified on 7 December 2026. Recheck deployment type, region and rates before importing for another installation.",
+        "Flow-Like meters these base token rates. Cached tokens, cache writes, long context, tax and negotiated Azure discounts can change the invoice."
+      ],
+      "display": {
+        "kind": "tokens",
+        "input": 2.4,
+        "output": 12,
+        "request": 0
+      },
+      "cached_input_usd_per_million_tokens": 0.12
+    },
+    "model_evaluation": {
+      "slug": "flow-like-azure-gpt-6-2-sol-20261207",
+      "name": "GPT-6.2 Sol",
+      "creator_name": "OpenAI",
+      "creator_slug": "openai",
+      "evaluations": {
+        "benchmark_status": "measured",
+        "benchmark_verified_at": "2026-12-07",
+        "artificial_analysis_intelligence_index_version": "5.0.2",
+        "artificial_analysis_intelligence_index": 57,
+        "benchmark_model_name": "GPT-6.2 Sol (Max)",
+        "benchmark_source_url": "https://artificialanalysis.ai/models/gpt-6-2-sol",
+        "benchmark_notes": "Published Artificial Analysis benchmark with Max reasoning effort. This does not measure the Azure deployment, its default effort, latency or this Flow-Like installation."
+      }
+    }
+  },
+  {
+    "deployment": "gpt-6.1-terra",
+    "name": "GPT-6.1 Terra (Azure EU)",
+    "type": "Llm",
+    "api_surface": "Responses",
+    "context_length": 1050000,
+    "icon": "https://cdn.flow-like.com/media/bit-icons/openai-12a7b212b9d4173f.webp",
+    "tier": "FREE",
+    "pricing": {
+      "input_micro_usd_per_million_tokens": 1200000,
+      "output_micro_usd_per_million_tokens": 6000000,
+      "request_micro_usd": 0
+    },
+    "pricing_reference": {
+      "version": 1,
+      "source": "azure",
+      "requested_model_id": "gpt-6.1-terra",
+      "status": "listed",
+      "checked_at": "2026-12-07",
+      "source_urls": [
+        "https://techcommunity.microsoft.com/blog/azure-ai-foundry-blog/gpt-6-1-terra-now-generally-available-in-microsoft-foundry-build-agents-that-see/4567769"
+      ],
+      "basis": "Azure EU Data Zone Standard list prices, USD per million tokens, uncached short-context requests.",
+      "routing_verified": true,
+      "configuration": {
+        "label": "Sweden Central / EU Data Zone Standard",
+        "region": "swedencentral",
+        "sku": "DataZoneStandard",
+        "deployment_version": "2026-10-26"
+      },
+      "caveats": [
+        "Verified on 7 December 2026. Recheck deployment type, region and rates before importing for another installation.",
+        "Flow-Like meters these base token rates. Cached tokens, cache writes, long context, tax and negotiated Azure discounts can change the invoice."
+      ],
+      "display": {
+        "kind": "tokens",
+        "input": 1.2,
+        "output": 6,
+        "request": 0
+      },
+      "cached_input_usd_per_million_tokens": 0.06
+    },
+    "model_evaluation": {
+      "slug": "flow-like-azure-gpt-6-1-terra-20261207",
+      "name": "GPT-6.1 Terra",
+      "creator_name": "OpenAI",
+      "creator_slug": "openai",
+      "evaluations": {
+        "benchmark_status": "measured",
+        "benchmark_verified_at": "2026-12-07",
+        "artificial_analysis_intelligence_index_version": "5.0.2",
+        "artificial_analysis_intelligence_index": 51,
+        "benchmark_model_name": "GPT-6.1 Terra (Max)",
+        "benchmark_source_url": "https://artificialanalysis.ai/models/gpt-6-1-terra",
+        "benchmark_notes": "Published Artificial Analysis benchmark with Max reasoning effort. This does not measure the Azure deployment, its default effort, latency or this Flow-Like installation."
+      }
+    }
+  },
+  {
+    "deployment": "Decision-1.1",
+    "name": "Microsoft Decision 1.1 (Azure EU)",
+    "type": "SystemOne",
+    "api_surface": "SystemOne",
+    "context_length": 32768,
+    "icon": "https://cdn.flow-like.com/media/microsoft.webp",
+    "tier": "FREE",
+    "pricing": {
+      "input_micro_usd_per_million_tokens": 50000,
+      "output_micro_usd_per_million_tokens": 0,
+      "request_micro_usd": 0
+    },
+    "pricing_reference": {
+      "version": 1,
+      "source": "azure",
+      "requested_model_id": "Decision-1.1",
+      "status": "listed",
+      "checked_at": "2026-12-07",
+      "source_urls": [
+        "https://techcommunity.microsoft.com/blog/azure-ai-foundry-blog/introducing-microsoft-decision-1-1-build-faster-more-efficient-ai-applications-w/4573877"
+      ],
+      "basis": "Azure EU Data Zone Standard list prices, USD per million tokens, uncached short-context requests.",
+      "routing_verified": true,
+      "configuration": {
+        "label": "Sweden Central / EU Data Zone Standard",
+        "region": "swedencentral",
+        "sku": "DataZoneStandard",
+        "deployment_version": "1"
+      },
+      "caveats": [
+        "Verified on 7 December 2026. Recheck deployment type, region and rates before importing for another installation.",
+        "Flow-Like meters these base token rates. Cached tokens, cache writes, long context, tax and negotiated Azure discounts can change the invoice."
+      ],
+      "display": {
+        "kind": "tokens",
+        "input": 0.05,
+        "output": 0,
+        "request": 0
+      }
+    },
+    "model_evaluation": {
+      "slug": "flow-like-azure-decision-1-1-20261207",
+      "name": "Microsoft Decision 1.1",
+      "creator_name": "Microsoft",
+      "creator_slug": "microsoft",
+      "evaluations": {
+        "benchmark_status": "estimated",
+        "benchmark_verified_at": "2026-12-07",
+        "quality_estimate": {
+          "category": "SystemOne",
+          "score": 77,
+          "low": 56,
+          "high": 91,
+          "confidence": "low",
+          "criteria": "Correct choices and useful probability estimates for routing, classification and rubric decisions. Editorial 0\u2013100 scale within decision models; this is not an accuracy percentage.",
+          "reasoning": "Provisional catalog estimate retaining the existing Microsoft Decision family rating of 77 without adding points for the publisher-reported 1.1 improvements. No common independent calibration benchmark was verified for this deployment. The 56\u201391 range expresses editorial uncertainty, not a statistical interval. Validate thresholds on labeled company examples.",
+          "sources": [
+            "https://techcommunity.microsoft.com/blog/azure-ai-foundry-blog/introducing-microsoft-decision-1-1-build-faster-more-efficient-ai-applications-w/4573877",
+            "https://learn.microsoft.com/en-us/azure/foundry/foundry-models/how-to/use-foundry-models-microsoft-decision"
+          ],
+          "updated_at": "2026-12-07"
+        }
+      }
+    }
+  },
+  {
+    "deployment": "mistral-large-4-latest",
+    "name": "Mistral Large 4 (Azure EU)",
+    "type": "Llm",
+    "api_surface": "ChatCompletions",
+    "context_length": 128000,
+    "icon": "https://cdn.flow-like.com/media/bit-icons/mistralai-610851956e4447dd.webp",
+    "tier": "FREE",
+    "pricing": {
+      "input_micro_usd_per_million_tokens": 840000,
+      "output_micro_usd_per_million_tokens": 2520000,
+      "request_micro_usd": 0
+    },
+    "pricing_reference": {
+      "version": 1,
+      "source": "azure",
+      "requested_model_id": "mistral-large-4-latest",
+      "status": "listed",
+      "checked_at": "2026-12-07",
+      "source_urls": [
+        "https://techcommunity.microsoft.com/blog/azure-ai-foundry-blog/mistral-large-4-in-microsoft-foundry-build-sovereign-ai-within-a-consistent-plat/4568546"
+      ],
+      "basis": "Azure EU Data Zone Standard list prices, USD per million tokens, uncached short-context requests.",
+      "routing_verified": true,
+      "configuration": {
+        "label": "Sweden Central / EU Data Zone Standard",
+        "region": "swedencentral",
+        "sku": "DataZoneStandard",
+        "deployment_version": "1"
+      },
+      "caveats": [
+        "Verified on 7 December 2026. Recheck deployment type, region and rates before importing for another installation.",
+        "Flow-Like meters these base token rates. Cached tokens, cache writes, long context, tax and negotiated Azure discounts can change the invoice."
+      ],
+      "display": {
+        "kind": "tokens",
+        "input": 0.84,
+        "output": 2.52,
+        "request": 0
+      },
+      "cached_input_usd_per_million_tokens": 0.084
+    },
+    "model_evaluation": {
+      "slug": "flow-like-azure-mistral-large-4-latest-20261207",
+      "name": "Mistral Large 4",
+      "creator_name": "Mistral AI",
+      "creator_slug": "mistral-ai",
+      "evaluations": {
+        "benchmark_status": "measured",
+        "benchmark_verified_at": "2026-12-07",
+        "artificial_analysis_intelligence_index_version": "5.0.2",
+        "artificial_analysis_intelligence_index": 26,
+        "benchmark_model_name": "Mistral Large 4 (High)",
+        "benchmark_source_url": "https://artificialanalysis.ai/models/mistral-large-4",
+        "benchmark_notes": "Published Artificial Analysis benchmark with High reasoning effort. This does not measure the Azure deployment, its default effort, latency or this Flow-Like installation."
+      }
+    }
+  },
+  {
+    "deployment": "DeepSeek-V4-Flash",
+    "name": "DeepSeek V4 Flash (April) (Azure EU)",
+    "type": "Llm",
+    "api_surface": "ChatCompletions",
+    "context_length": 1000000,
+    "icon": "https://cdn.flow-like.com/media/deepseek.webp",
+    "tier": "FREE",
+    "pricing": {
+      "input_micro_usd_per_million_tokens": 210000,
+      "output_micro_usd_per_million_tokens": 560000,
+      "request_micro_usd": 0
+    },
+    "pricing_reference": {
+      "version": 1,
+      "source": "azure",
+      "requested_model_id": "DeepSeek-V4-Flash",
+      "status": "listed",
+      "checked_at": "2026-12-07",
+      "source_urls": [
+        "https://azure.microsoft.com/en-us/pricing/details/ai-foundry-models/deepseek/",
+        "https://prices.azure.com/api/retail/prices?api-version=2023-01-01-preview&currencyCode=USD&$filter=productName%20eq%20%27Azure%20Deepseek%20Models%27%20and%20armRegionName%20eq%20%27swedencentral%27%20and%20priceType%20eq%20%27Consumption%27"
+      ],
+      "basis": "Azure EU Data Zone Standard list prices, USD per million tokens, uncached short-context requests.",
+      "routing_verified": true,
+      "configuration": {
+        "label": "Sweden Central / EU Data Zone Standard",
+        "region": "swedencentral",
+        "sku": "DataZoneStandard",
+        "deployment_version": "2026-04-23"
+      },
+      "caveats": [
+        "Verified on 7 December 2026. Recheck deployment type, region and rates before importing for another installation.",
+        "Flow-Like meters these base token rates. Cached tokens, cache writes, long context, tax and negotiated Azure discounts can change the invoice."
+      ],
+      "display": {
+        "kind": "tokens",
+        "input": 0.21,
+        "output": 0.56,
+        "request": 0
+      },
+      "cached_input_usd_per_million_tokens": 0.031,
+      "retail_meters": [
+        {
+          "meter_id": "b160ed1a-1c50-52ea-82e5-899845c264c8",
+          "name": "V4 Flash Inp DZ Tokens",
+          "usd_per_1000_tokens": 0.00021
+        },
+        {
+          "meter_id": "c1e21d93-b797-5b79-aa47-d650c788c8a4",
+          "name": "V4 Flash Outp DZ Tokens",
+          "usd_per_1000_tokens": 0.00056
+        },
+        {
+          "meter_id": "f29708f3-37f0-5035-a9b4-60534a96c876",
+          "name": "V4 Flash cached DZ Tokens",
+          "usd_per_1000_tokens": 3.1e-05
+        }
+      ]
+    },
+    "model_evaluation": {
+      "slug": "flow-like-azure-deepseek-v4-flash-20261207",
+      "name": "DeepSeek V4 Flash (April)",
+      "creator_name": "DeepSeek",
+      "creator_slug": "deepseek",
+      "evaluations": {
+        "benchmark_status": "unavailable",
+        "benchmark_verified_at": "2026-12-07",
+        "benchmark_source_url": "https://artificialanalysis.ai/models/deepseek-v4-flash-0420",
+        "benchmark_notes": "Azure version 2026-04-23 is the April model. Its current AA Intelligence Index is unavailable. July 0731 and V4.1 scores describe different models and are not substituted."
+      }
+    }
+  },
+  {
+    "deployment": "model-router",
+    "name": "Azure Model Router (Azure EU)",
+    "type": "Llm",
+    "api_surface": "ChatCompletions",
+    "context_length": 200000,
+    "icon": "https://cdn.flow-like.com/media/microsoft.webp",
+    "tier": "FREE",
+    "pricing_reference": {
+      "version": 1,
+      "source": "azure",
+      "requested_model_id": "model-router",
+      "status": "unlisted",
+      "checked_at": "2026-12-07",
+      "source_urls": [
+        "https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-router-faq"
+      ],
+      "basis": "Variable Azure price: routing fee per million input tokens plus the selected model usage. No verified fixed tariff.",
+      "routing_verified": true,
+      "configuration": {
+        "label": "Sweden Central / EU Data Zone Standard",
+        "region": "swedencentral",
+        "sku": "DataZoneStandard",
+        "deployment_version": "2025-11-18"
+      },
+      "caveats": [
+        "The routing-fee amount has not been verified. This is not a free model.",
+        "The response model identifies the model that answered. A single fixed Bit tariff cannot reproduce the Azure invoice. Check Azure Cost Management."
+      ]
+    },
+    "model_evaluation": {
+      "slug": "flow-like-azure-model-router-20261207",
+      "name": "Azure Model Router",
+      "creator_name": "Microsoft",
+      "creator_slug": "microsoft",
+      "evaluations": {
+        "benchmark_status": "unavailable",
+        "benchmark_verified_at": "2026-12-07",
+        "benchmark_source_url": "https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-router-faq",
+        "benchmark_notes": "Quality depends on the selected model, routing mode and eligible pool. There is no single verified intelligence score for this router deployment."
+      }
+    }
+  }
+]

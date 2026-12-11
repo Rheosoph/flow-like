@@ -456,6 +456,10 @@ pub enum DispatchError {
     /// so the run never started and its admission can be released.
     #[error("Rejected before the run started: {0}")]
     Rejected(String),
+    /// The execution manager had no free capacity within its admission wait
+    /// and did not start the run.
+    #[error("No execution capacity: {0}")]
+    Busy(String),
     /// The execution platform reported that the worker died (memory or time
     /// limit, crash). No `completed` event will follow, so the run is over.
     #[error("Executor failed: {0}")]
@@ -482,6 +486,7 @@ pub enum DispatchError {
 
 /// Error code of a run the server refuses because the flow runs only on the user's own device.
 pub const LOCAL_EXECUTION_REQUIRED: &str = "LOCAL_EXECUTION_REQUIRED";
+pub const EXECUTION_CAPACITY_EXHAUSTED: &str = "EXECUTION_CAPACITY_EXHAUSTED";
 
 fn event_name_of(request: &DispatchRequest) -> Option<String> {
     let event: serde_json::Value = serde_json::from_str(request.event_json.as_deref()?).ok()?;
@@ -502,6 +507,14 @@ impl From<DispatchError> for crate::error::ApiError {
                     axum::http::StatusCode::UNPROCESSABLE_ENTITY,
                     LOCAL_EXECUTION_REQUIRED,
                     message,
+                )
+            }
+            DispatchError::Busy(message) => {
+                tracing::warn!("Execution capacity exhausted at dispatch: {message}");
+                Self::coded(
+                    axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                    EXECUTION_CAPACITY_EXHAUSTED,
+                    "All execution capacity is in use. The run did not start; try again in a few seconds.",
                 )
             }
             error => Self::internal(error.to_string()),
@@ -722,6 +735,34 @@ impl PreparedStreamingRun {
     }
 }
 
+/// The execution manager's explicit refusal: no capacity, and the run never started.
+fn not_admitted(response: &reqwest::Response) -> bool {
+    matches!(response.status().as_u16(), 429 | 503)
+        && response
+            .headers()
+            .get("x-execution-admitted")
+            .is_some_and(|value| value == "false")
+}
+
+/// A manager that is shutting down refuses connections, or answers a
+/// non-admitted 503, until the Service stops routing to it: a few seconds.
+const UNDELIVERED_RETRY_DELAYS: [std::time::Duration; 4] = [
+    std::time::Duration::from_millis(250),
+    std::time::Duration::from_millis(500),
+    std::time::Duration::from_secs(1),
+    std::time::Duration::from_secs(2),
+];
+
+/// No executor received the run, so sending it again cannot start it twice.
+fn undelivered(result: &Result<reqwest::Response, reqwest::Error>) -> bool {
+    match result {
+        Ok(response) => {
+            response.status() == reqwest::StatusCode::SERVICE_UNAVAILABLE && not_admitted(response)
+        }
+        Err(error) => error.is_connect(),
+    }
+}
+
 fn executor_http_client() -> reqwest::Client {
     reqwest::Client::builder()
         .connect_timeout(std::time::Duration::from_secs(10))
@@ -908,7 +949,7 @@ impl Dispatcher {
             DispatchError::Configuration(_)
             | DispatchError::Serialization(_)
             | DispatchError::Artifact(_) => "Dispatch configuration rejected work before delivery",
-            DispatchError::Rejected(_) => {
+            DispatchError::Rejected(_) | DispatchError::Busy(_) => {
                 "The execution platform refused the run before it started"
             }
             _ => return,
@@ -1285,18 +1326,18 @@ impl Dispatcher {
 
         let body = build_executor_payload(job_id, request)?;
 
-        let response =
-            attach_executor_iam_auth(self.http_client.post(format!("{}/execute", url)), url)
-                .await?
-                .json(&body)
-                .send()
-                .await
-                .map_err(|e| DispatchError::Network(e.to_string()))?;
+        let response = self.send_to_executor(url, "/execute", &body).await?;
 
         if !response.status().is_success() {
             let status = response.status();
+            let busy = not_admitted(&response);
             let text = response.text().await.unwrap_or_default();
-            return Err(DispatchError::Network(format!("HTTP {}: {}", status, text)));
+            let message = format!("HTTP {}: {}", status, text);
+            return Err(if busy {
+                DispatchError::Busy(message)
+            } else {
+                DispatchError::Network(message)
+            });
         }
 
         Ok(DispatchResponse {
@@ -1339,6 +1380,31 @@ impl Dispatcher {
         result.map_err(RunDispatchError::after_admission)
     }
 
+    /// Posts one dispatch, again on a fresh connection while no executor received it.
+    async fn send_to_executor(
+        &self,
+        url: &str,
+        path: &str,
+        body: &serde_json::Value,
+    ) -> Result<reqwest::Response, DispatchError> {
+        let mut delays = UNDELIVERED_RETRY_DELAYS.iter();
+        loop {
+            let result =
+                attach_executor_iam_auth(self.http_client.post(format!("{url}{path}")), url)
+                    .await?
+                    .json(body)
+                    .send()
+                    .await;
+            match delays.next() {
+                Some(delay) if undelivered(&result) => {
+                    tracing::warn!(path, "No executor received the dispatch; sending it again");
+                    flow_like_types::tokio::time::sleep(*delay).await;
+                }
+                _ => return result.map_err(|error| DispatchError::Network(error.to_string())),
+            }
+        }
+    }
+
     async fn send_http_sse(
         &self,
         url: &str,
@@ -1349,21 +1415,18 @@ impl Dispatcher {
 
         tracing::debug!(job_id = %job_id, "Dispatch payload built");
 
-        let response =
-            attach_executor_iam_auth(self.http_client.post(format!("{}/execute/sse", url)), url)
-                .await?
-                .json(&body)
-                .send()
-                .await
-                .map_err(|e| DispatchError::Network(e.to_string()))?;
+        let response = self.send_to_executor(url, "/execute/sse", &body).await?;
 
         let status = response.status();
         tracing::info!(job_id = %job_id, status = %status, "Executor responded");
 
         if !status.is_success() {
+            let busy = not_admitted(&response);
             let text = response.text().await.unwrap_or_default();
             let message = format!("HTTP {}: {}", status, text);
-            return Err(if status.is_client_error() {
+            return Err(if busy {
+                DispatchError::Busy(message)
+            } else if status.is_client_error() {
                 DispatchError::Rejected(message)
             } else {
                 DispatchError::Network(message)
@@ -4589,6 +4652,65 @@ mod tests {
         let peers = peers.lock().await;
         assert_eq!(peers.len(), 3);
         assert!(peers.iter().all(|peer| peer == &peers[0]));
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn http_dispatch_resends_only_what_no_executor_received() {
+        use axum::{
+            Router,
+            extract::State,
+            http::{HeaderMap, StatusCode},
+            routing::post,
+        };
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        async fn respond(State(calls): State<Arc<AtomicUsize>>) -> (StatusCode, HeaderMap) {
+            let mut refused = HeaderMap::new();
+            refused.insert("x-execution-admitted", "false".parse().unwrap());
+            match calls.fetch_add(1, Ordering::SeqCst) {
+                0 => (StatusCode::SERVICE_UNAVAILABLE, refused),
+                1 => (StatusCode::NO_CONTENT, HeaderMap::new()),
+                2 => (StatusCode::SERVICE_UNAVAILABLE, HeaderMap::new()),
+                _ => (StatusCode::TOO_MANY_REQUESTS, refused),
+            }
+        }
+        let calls = Arc::new(AtomicUsize::new(0));
+        let app = Router::new()
+            .route("/execute", post(respond))
+            .with_state(calls.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let dispatcher = Dispatcher::from_config(DispatchConfig {
+            executor_url: Some(url),
+            ..DispatchConfig::default()
+        });
+        let mut request = dispatch_request(DispatchTrigger::User);
+        request.jwt = executor_jwt(&request);
+
+        dispatcher
+            .dispatch_http("job-draining", &request)
+            .await
+            .unwrap();
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            2,
+            "A draining manager's refusal is resent"
+        );
+        assert!(matches!(
+            dispatcher.dispatch_http("job-unknown", &request).await,
+            Err(DispatchError::Network(_))
+        ));
+        assert!(matches!(
+            dispatcher.dispatch_http("job-busy", &request).await,
+            Err(DispatchError::Busy(_))
+        ));
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            4,
+            "Neither an unexplained 503 nor exhausted capacity is resent"
+        );
         server.abort();
     }
 

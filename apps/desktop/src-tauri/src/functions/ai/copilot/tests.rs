@@ -22,7 +22,10 @@ use super::board_jobs::{
     prune_board_edit_jobs,
 };
 use super::chat::{home_profile_scope_error, resolve_copilot_app_id, specialist_host_context};
-use super::cli_auth::{claude_auth_probe_from_success, external_agent_auth_output_is_signed_out};
+use super::cli_auth::{
+    antigravity_auth_probe_from_success, claude_auth_probe_from_success,
+    external_agent_auth_output_is_signed_out,
+};
 use super::cli_resolution::{
     CliResolution, CliResolutionSource, augmented_path, claude_ide_extension_binaries,
     codex_binary_name, codex_ide_extension_candidate_dirs, codex_target, extra_bin_dirs,

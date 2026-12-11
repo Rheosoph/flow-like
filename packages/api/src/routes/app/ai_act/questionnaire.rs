@@ -268,7 +268,7 @@ fn answer_str<'a>(answers: &'a Value, key: &str) -> Option<&'a str> {
     answers.get(key).and_then(Value::as_str)
 }
 
-fn answer_yes(answers: &Value, key: &str) -> Option<bool> {
+pub(crate) fn answer_yes(answers: &Value, key: &str) -> Option<bool> {
     match answers.get(key) {
         Some(Value::Bool(value)) => Some(*value),
         Some(Value::String(value)) if value == "yes" => Some(true),

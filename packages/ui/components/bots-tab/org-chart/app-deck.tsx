@@ -21,6 +21,7 @@ import {
 	teamDeck,
 } from "./org-chart-apps";
 import { useOrgChart } from "./org-chart-context";
+import { wireTone } from "./org-chart-ports";
 
 const WIRE = "border-dashed border-muted-foreground/40";
 const LIT_WIRE = "border-solid border-primary";
@@ -149,7 +150,7 @@ function TrunkLine({
 			aria-hidden
 			className={cn(
 				"absolute left-1/2 w-px -translate-x-1/2",
-				lit ? "bg-primary" : "bg-border",
+				wireTone(lit),
 				className,
 			)}
 		/>

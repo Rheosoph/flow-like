@@ -85,6 +85,8 @@ const visibilityLabel: Record<PackageVisibility, string> = {
 	public_request_access: "Request Access",
 };
 
+const SKELETON_ROWS = ["a", "b", "c", "d", "e"] as const;
+
 function formatDownloadCount(count: number | null | undefined) {
 	return (count ?? 0).toLocaleString();
 }
@@ -125,6 +127,7 @@ function StatsCard({
 }
 
 function PackageRow({ pkg }: { pkg: PackageDetails }) {
+	const { t } = useTranslation("common");
 	return (
 		<TableRow>
 			<TableCell className="font-medium">
@@ -145,9 +148,14 @@ function PackageRow({ pkg }: { pkg: PackageDetails }) {
 				</Badge>
 			</TableCell>
 			<TableCell>
-				<Badge variant={visibilityVariant[pkg.visibility]} className="gap-1">
-					{visibilityLabel[pkg.visibility]}
-				</Badge>
+				<div className="flex flex-wrap items-center gap-1">
+					<Badge variant={visibilityVariant[pkg.visibility]} className="gap-1">
+						{visibilityLabel[pkg.visibility]}
+					</Badge>
+					{pkg.listed === false && (
+						<Badge variant="outline">{t("unlisted", "Unlisted")}</Badge>
+					)}
+				</div>
 			</TableCell>
 			<TableCell>
 				{pkg.verified && <Shield className="h-4 w-4 text-blue-500" />}
@@ -362,8 +370,8 @@ function AdminPackageListContent() {
 
 							{packages.isLoading ? (
 								<div className="space-y-2">
-									{[...Array(5)].map((_, i) => (
-										<Skeleton key={i} className="h-12 w-full" />
+									{SKELETON_ROWS.map((row) => (
+										<Skeleton key={row} className="h-12 w-full" />
 									))}
 								</div>
 							) : (

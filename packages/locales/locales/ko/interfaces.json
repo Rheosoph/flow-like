@@ -4,14 +4,12 @@
 	"2SetTheUrlTo": "2. URL을 다음과 같이 설정:",
 	"3AddQueryParametersDynamicallyUsingShortcutVariables": "3. 단축어 변수를 사용해 쿼리 매개변수 동적으로 추가",
 	"accentColor": "강조 색상",
-	"active": "활성",
 	"add": "추가",
 	"adjustTheExpressionToSeeUpcomingRuns": "표현식을 조정하면 다가오는 실행 일정을 확인할 수 있어요.",
 	"aHelpfulBotForMyServer": "우리 서버를 위한 유용한 봇",
 	"aHelpfulBotPoweredByFlowlike": "Flow-Like 기반의 유용한 봇",
 	"aiDisclosure": "AI 고지",
 	"alias": "별칭",
-	"allDone": "모두 완료했어요!",
 	"allowAccessWithoutAuthenticationUseWithCaution": "인증 없이 접근 허용(주의해서 사용하세요)",
 	"allowFileUpload": "파일 업로드 허용",
 	"allowVoiceInput": "음성 입력 허용",
@@ -28,7 +26,6 @@
 	"arguments": "인수",
 	"arrayLength": "배열 ({{length}})",
 	"attachImagesOfEmbeddedWidgetsToTheModelapossContextSoVisioncapableModelsCanReactToTheRenderedUi": "삽입된 위젯의 이미지를 모델 컨텍스트에 첨부해, 비전 지원 모델이 렌더링된 UI에 반응할 수 있도록 해요",
-	"attachments": "첨부 파일",
 	"audioOnly": "오디오만",
 	"authAuthtext": "인증: {{authText}}",
 	"authentication": "인증",
@@ -77,7 +74,6 @@
 	"cloudflareTunnel": "Cloudflare 터널",
 	"codeExamples": "코드 예제",
 	"commandPrefix": "명령어 접두사",
-	"completedcountLengthCompleted": "{{completedCount}} / {{length}} 완료",
 	"configureEventSettings": "이벤트 설정 구성",
 	"configureIntents": "인텐트 구성",
 	"configureYourTelegramBotWebhookUsingThisCommand": "다음 명령어로 텔레그램 봇 웹훅을 설정하세요:",
@@ -93,13 +89,10 @@
 	"countConfigured_zero": "없음",
 	"countConfigured_one": "{{count}}개 구성됨",
 	"countConfigured_other": "{{count}}개 구성됨",
-	"countFilesSelected_one": "{{count}}개 파일 선택됨",
-	"countFilesSelected_other": "{{count}}개 파일 선택됨",
 	"createLauncherIconsForQuickActions": "빠른 실행을 위한 런처 아이콘 만들기",
 	"cronExpression": "Cron 표현식",
 	"cronJob": "Cron 작업",
 	"cssIsSanitizedAndScopedToThisChatUse": "CSS는 정제되어 이 채팅에만 적용돼요. 다음을 사용하세요",
-	"currentlyShowingTheBuiltinExamples": "현재 기본 제공 예제를 표시하고 있어요",
 	"currentMcpSetup": "현재 MCP 설정",
 	"currentMode": "현재 모드",
 	"currentSetup": "현재 설정",
@@ -136,9 +129,7 @@
 	"enableVoiceModeWithAutoSilenceDetection": "자동 무음 감지 기능이 있는 음성 모드를 사용해요",
 	"endpoint": "엔드포인트",
 	"endpointUrl": "엔드포인트 URL",
-	"enterJsonValue": "JSON 값을 입력하세요",
 	"enterTokenOrGenerateOne": "토큰을 입력하거나 생성하세요",
-	"enterVal": "{{val}} 입력",
 	"enterYourTelegramBotToken": "텔레그램 봇 토큰을 입력하세요",
 	"eventId": "이벤트 ID",
 	"eventTypesWithoutInterfaceSupportHandleDataAutomaticallyWithoutRequiringUserInteraction": "인터페이스를 지원하지 않는 이벤트 유형은 사용자 조작 없이 자동으로 데이터를 처리해요.",
@@ -249,6 +240,19 @@
 	"localPolling": "로컬(폴링)",
 	"localSetupGatewayMode": "로컬 설정(게이트웨이 모드)",
 	"localSetupPollingMode": "로컬 설정(폴링 모드)",
+	"locationDisclosure": {
+		"backgroundBullet1": "",
+		"backgroundBullet2": "",
+		"backgroundBullet3": "",
+		"backgroundLead": "",
+		"backgroundTitle": "",
+		"foregroundBullet1": "",
+		"foregroundBullet2": "",
+		"foregroundBullet3": "",
+		"foregroundLead": "",
+		"foregroundTitle": "",
+		"privacyPolicy": ""
+	},
 	"logBatchSize": "로그 배치 크기",
 	"logFlushIntervalMs": "로그 플러시 간격(ms)",
 	"manualSetupIfAutomaticFails": "수동 설정(자동 설정 실패 시)",
@@ -324,16 +328,13 @@
 	"pickADate": "날짜 선택",
 	"placeholderImage": "플레이스홀더 이미지",
 	"platformSpeechtotextSendText": "플랫폼 음성 인식(텍스트 전송)",
-	"prefixForBotCommandsDefault": "봇 명령어 접두사(기본값: /)",
 	"prefixForBotCommandsEgHelp": "봇 명령어 접두사(예: !help)",
 	"prefixForBotCommandsEgStart": "",
 	"preparingInterface": "",
 	"presetsFollowTheAppModeAndCopyTheirFullSourceIntoTheEditorBelow": "프리셋은 앱 모드를 따르며, 전체 소스를 아래 편집기에 복사해요.",
 	"primaryEmailAddressForSendingAndReceiving": "송수신에 사용할 기본 이메일 주소",
 	"privileged": "권한 필요",
-	"processing": "처리 중",
 	"processingData": "",
-	"progress": "진행률",
 	"prompts": "프롬프트",
 	"proTips": "💡 유용한 팁",
 	"publicAlias": "공개 별칭",
@@ -367,14 +368,11 @@
 	"remove": "제거",
 	"removeAlias": "별칭 제거",
 	"requestBodyJson": "요청 본문(JSON)",
+	"requiredBearerTokenForApiRequests": "API 요청에 필요한 Bearer 토큰",
 	"requireVisionModel": "",
 	"requireVisionModelDescription": "",
-	"required": "",
-	"requiredBearerTokenForApiRequests": "API 요청에 필요한 Bearer 토큰",
-	"reset": "초기화",
 	"resources": "리소스",
 	"resourcesPrompts": "리소스 / 프롬프트",
-	"respondOnlyToMentions": "멘션에만 응답",
 	"respondToDirectMessages": "다이렉트 메시지에 응답",
 	"respondToMentions": "멘션에 응답",
 	"respondToPrivateMessages": "비공개 메시지에 응답",
@@ -382,7 +380,6 @@
 	"responseSettings": "응답 설정",
 	"restApiServer": "REST API 서버",
 	"restartPolicy": "재시작 정책",
-	"result": "결과",
 	"retry": "",
 	"routeConflicts": "경로 충돌",
 	"routes": "경로",
@@ -424,9 +421,7 @@
 	"shownAsACircleSoASquareImageWorksBestStorageImagesAreSecurelyResolvedWheneverTheChatOpens": "원형으로 표시되므로 정사각형 이미지가 가장 잘 어울립니다. 저장소 이미지는 채팅이 열릴 때마다 안전하게 확인됩니다.",
 	"shownAutomaticallyAfterYouEditAPreset": "프리셋을 수정하면 자동으로 표시됩니다.",
 	"size": "크기",
-	"sizeBytes": "{{size}}바이트",
 	"small": "작게",
-	"somethingWentWrong": "문제가 발생했습니다",
 	"spinsUpARemoteRestApiServerEndpointsMethodsAuthenticationAndRequestSchemasAreDeclaredInsideTheWorkflowBoardTheServerIsMountedAt": "원격 REST API 서버를 실행합니다. 엔드포인트, 메서드, 인증 및 요청 스키마는 워크플로 보드 안에서 선언합니다. 서버는 다음 위치에 마운트됩니다",
 	"stepValOfLength": "{{length}}단계 중 {{val}}단계",
 	"streamableHttp": "스트리밍 HTTP",
@@ -580,7 +575,6 @@
 	"teamsTenantIdHelpBot": "",
 	"teamsThisServerDoesNotSupportTeamsBots": "",
 	"teamsUpdateAppAfterChanges": "읽기 권한을 변경한 뒤 또는 Flow-Like에서 Teams 앱을 업데이트한 뒤에는 앱을 다시 다운로드해 Teams에서 업데이트하세요.",
-	"teamsUpdateAppAfterPermissionChange": "",
 	"teamsUsingTheBotInAnotherTenant": "",
 	"teamsWhatTheBotCanRead": "",
 	"teamsWhatTheBotCanReadHint": "",
@@ -597,9 +591,7 @@
 	"theme": "테마",
 	"theOrbHoldsThisPoseItDoesNotFollowWhatTheAssistantIsActuallyDoing": "오브는 이 자세를 유지하며, 어시스턴트가 실제로 수행하는 작업을 따라가지 않습니다.",
 	"theRouteSegmentThatIdentifiesThisTrigger": "이 트리거를 식별하는 경로 세그먼트",
-	"theseAreGenericAddingYourOwnReplacesThemEntirely": "이는 기본 제공 항목입니다. 직접 추가하면 전체가 대체됩니다.",
 	"theTunnelStaysActiveAsLongAsTheCommandRuns": "• 명령이 실행되는 동안 터널이 계속 활성 상태로 유지됩니다",
-	"thinking": "생각 중",
 	"thinkingLevelHigh": "",
 	"thinkingLevelLow": "",
 	"thinkingLevelMid": "",
@@ -610,7 +602,6 @@
 	"thisCssNoLongerMatchesAPreset": "이 CSS는 더 이상 프리셋과 일치하지 않습니다.",
 	"thisEventIsConfiguredToRunRemotelyButNoHubDomainIsAvailableSignInToAHubThatSupportsHttpSinksOrSwitchTheEventToRunLocally": "이 이벤트는 원격으로 실행되도록 구성되었지만 사용 가능한 허브 도메인이 없습니다. HTTP 싱크를 지원하는 허브에 로그인하거나 이벤트를 로컬 실행으로 전환하세요.",
 	"thisEventTypeDoesNotSupportACustomInterface": "이 이벤트 유형은 사용자 지정 인터페이스를 지원하지 않습니다",
-	"thisFieldIsRequired": "",
 	"thisGeneratesARandom": "다음을 무작위로 생성합니다",
 	"thisInterfaceExistsButItsContentCouldNotBeFetchedOnThisDevice": "이 인터페이스는 존재하지만 이 기기에서 콘텐츠를 가져올 수 없었습니다.",
 	"thisInterfaceHasNotBeenDownloadedToThisDeviceYetItOpensAutomaticallyOnceYouAreBackOnline": "이 인터페이스는 아직 이 기기에 다운로드되지 않았습니다. 온라인 상태로 돌아오면 자동으로 열립니다.",
@@ -642,8 +633,6 @@
 	"useCases": "💡 사용 사례",
 	"useMyTimezone": "내 시간대 사용",
 	"useTheGenerated": "생성된 값 사용",
-	"valKb": "{{val}}KB",
-	"valMb": "{{val}}MB",
 	"value": "값",
 	"version": "버전",
 	"visualStyle": "비주얼 스타일",
@@ -668,6 +657,7 @@
 		"dock": {
 			"addIt": "",
 			"addThem": "",
+			"afterRun_one": "",
 			"afterRun_other": "",
 			"afterRunChange": "",
 			"afterRunChangeLabel": "",
@@ -678,17 +668,22 @@
 			"backObject": "",
 			"blocked": "",
 			"capButton": "",
+			"capSentence_one": "",
 			"capSentence_other": "",
+			"changes_one": "",
 			"changes_other": "",
 			"cleared": "",
 			"clearedBoth": "",
+			"clearedFiles_one": "",
 			"clearedFiles_other": "",
 			"clearedPart": "",
+			"clearedRuns_one": "",
 			"clearedRuns_other": "",
 			"clearQueue": "",
 			"failed": "",
 			"failedAtStep": "",
 			"failedAtStepTitle": "",
+			"failures_one": "",
 			"failures_other": "",
 			"fieldReset": "",
 			"fileRefusedLink": "",
@@ -699,16 +694,22 @@
 			"holdTitle": "",
 			"inputsIn": "",
 			"inputsInEnter": "",
+			"inputsInMisfit_one": "",
 			"inputsInMisfit_other": "",
+			"inputsInPick_one": "",
 			"inputsInPick_other": "",
+			"leftOutMany_one": "",
 			"leftOutMany_other": "",
 			"leftOutOne": "",
+			"missing_one": "",
 			"missing_other": "",
 			"missingNext": "",
 			"missingPrev": "",
+			"more_one": "",
 			"more_other": "",
 			"nextFile": "",
 			"nextFilesCapped": "",
+			"nextFilesRemoved_one": "",
 			"nextFilesRemoved_other": "",
 			"no": "",
 			"noSave": "",
@@ -726,12 +727,15 @@
 			"paneRunning": "",
 			"panes": "",
 			"paneUnseen": "",
+			"perRunNow_one": "",
 			"perRunNow_other": "",
 			"presetApplied": "",
+			"presetAppliedMisfit_one": "",
 			"presetAppliedMisfit_other": "",
 			"presetDeleted": "",
 			"presetSaved": "",
 			"presetUpdated": "",
+			"problems_one": "",
 			"problems_other": "",
 			"problemsNext": "",
 			"problemsPrev": "",
@@ -760,29 +764,14 @@
 			"startPairs": "",
 			"startPlain": "",
 			"startQueued": "",
+			"startSending_one": "",
 			"startSending_other": "",
 			"startStarted": "",
 			"stop": "",
 			"stopRun": "",
 			"stopTitle": "",
 			"undo": "",
-			"yes": "",
-			"afterRun_one": "",
-			"capSentence_one": "",
-			"changes_one": "",
-			"clearedFiles_one": "",
-			"clearedRuns_one": "",
-			"failures_one": "",
-			"inputsInMisfit_one": "",
-			"inputsInPick_one": "",
-			"leftOutMany_one": "",
-			"missing_one": "",
-			"more_one": "",
-			"nextFilesRemoved_one": "",
-			"perRunNow_one": "",
-			"presetAppliedMisfit_one": "",
-			"problems_one": "",
-			"startSending_one": ""
+			"yes": ""
 		},
 		"field": {
 			"changed": "",
@@ -795,6 +784,7 @@
 			},
 			"clear": "",
 			"clearAria": "",
+			"count_one": "",
 			"count_other": "",
 			"date": {
 				"calendarAria": "",
@@ -803,9 +793,9 @@
 				"placeholder": "",
 				"previousMonth": "",
 				"readsAs": "",
+				"readsAsPast_one": "",
 				"readsAsPast_other": "",
-				"shortcutHint": "",
-				"readsAsPast_one": ""
+				"shortcutHint": ""
 			},
 			"file": {
 				"addIt": "",
@@ -906,25 +896,26 @@
 			"show": "",
 			"showAria": "",
 			"unsupported": "",
-			"withheldPlaceholder": "",
-			"count_one": ""
+			"withheldPlaceholder": ""
 		},
 		"preset": {
 			"button": {
 				"aria": {
 					"active": "",
+					"edited_one": "",
 					"edited_other": "",
-					"none": "",
-					"edited_one": ""
+					"none": ""
 				},
 				"label": "",
 				"title": ""
 			},
 			"menu": {
+				"changes_one": "",
 				"changes_other": "",
 				"delete": "",
 				"empty": "",
 				"find": "",
+				"more_one": "",
 				"more_other": "",
 				"noMatch": "",
 				"onOpen": "",
@@ -932,14 +923,13 @@
 				"saveFirst": "",
 				"saveNew": "",
 				"title": "",
-				"update": "",
-				"changes_one": "",
-				"more_one": ""
+				"update": ""
 			},
 			"save": {
 				"cancel": "",
 				"clash": "",
 				"count": "",
+				"defaults_one": "",
 				"defaults_other": "",
 				"files": "",
 				"hint": "",
@@ -956,8 +946,7 @@
 				"submit": "",
 				"submitUpdate": "",
 				"title": "",
-				"titleUpdate": "",
-				"defaults_one": ""
+				"titleUpdate": ""
 			},
 			"sheet": {
 				"close": ""
@@ -968,8 +957,8 @@
 				"change": "",
 				"changeAria": "",
 				"none": "",
-				"summary_other": "",
-				"summary_one": ""
+				"summary_one": "",
+				"summary_other": ""
 			},
 			"filter": {
 				"all": "",
@@ -1016,24 +1005,24 @@
 		"shell": {
 			"home": "",
 			"leave": {
+				"files_one": "",
 				"files_other": "",
 				"leave": "",
 				"one": "",
+				"runs_one": "",
 				"runs_other": "",
 				"stay": "",
 				"title": "",
-				"two": "",
-				"files_one": "",
-				"runs_one": ""
+				"two": ""
 			},
 			"live": {
+				"capReached_one": "",
 				"capReached_other": "",
 				"done": "",
 				"failed": "",
 				"failedAt": "",
 				"lost": "",
-				"stopped": "",
-				"capReached_one": ""
+				"stopped": ""
 			},
 			"navigate": "",
 			"regionInputs": "",
@@ -1072,15 +1061,15 @@
 		},
 		"short": {
 			"empty": "",
+			"entries_one": "",
 			"entries_other": "",
+			"files_one": "",
 			"files_other": "",
 			"none": "",
 			"off": "",
 			"on": "",
 			"today": "",
-			"yesterday": "",
-			"entries_one": "",
-			"files_one": ""
+			"yesterday": ""
 		},
 		"stage": {
 			"action": {
@@ -1101,6 +1090,9 @@
 			"bar": {
 				"doneIn": "",
 				"failedAfter": "",
+				"inLine_ordinal_one": "",
+				"inLine_ordinal_two": "",
+				"inLine_ordinal_few": "",
 				"inLine_ordinal_other": "",
 				"pinned": "",
 				"reason": {
@@ -1110,14 +1102,11 @@
 					"promptCancelled": "",
 					"removedFromQueue": ""
 				},
+				"sendingSoon_one": "",
 				"sendingSoon_other": "",
 				"step": "",
 				"stoppedAt": "",
-				"waitingForPlace": "",
-				"inLine_ordinal_one": "",
-				"inLine_ordinal_two": "",
-				"inLine_ordinal_few": "",
-				"sendingSoon_one": ""
+				"waitingForPlace": ""
 			},
 			"chips": {
 				"changedTo": "",
@@ -1126,6 +1115,7 @@
 			},
 			"compare": {
 				"beside": "",
+				"differ_one": "",
 				"differ_other": "",
 				"hint": "",
 				"input": "",
@@ -1137,8 +1127,7 @@
 				"secondRun": "",
 				"unpin": "",
 				"widen": "",
-				"widenBeside": "",
-				"differ_one": ""
+				"widenBeside": ""
 			},
 			"empty": {
 				"hint": "",
@@ -1175,10 +1164,10 @@
 				"unpin": ""
 			},
 			"more": {
-				"failed_other": "",
-				"label_other": "",
 				"failed_one": "",
-				"label_one": ""
+				"failed_other": "",
+				"label_one": "",
+				"label_other": ""
 			},
 			"note": {
 				"failure": {
@@ -1243,10 +1232,10 @@
 				"steps": ""
 			},
 			"steps": {
+				"finished_one": "",
 				"finished_other": "",
 				"hide": "",
-				"show": "",
-				"finished_one": ""
+				"show": ""
 			},
 			"strip": {
 				"label": ""
@@ -1281,6 +1270,5 @@
 		}
 	},
 	"yourAppName": "앱 이름",
-	"yourDiscordBotToken": "Discord 봇 토큰",
-	"yourTaskCompletedSuccessfully": "작업이 성공적으로 완료되었습니다"
+	"yourDiscordBotToken": "Discord 봇 토큰"
 }

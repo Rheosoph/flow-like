@@ -44,6 +44,7 @@ import {
 	type PingEmoji,
 } from "../../lib/realtime/presence-signals";
 import { cn } from "../../lib/utils";
+import { UserAvailabilityBadge } from "../account/availability-badge";
 import { Avatar, AvatarFallback, AvatarImage } from "../ui/avatar";
 import { Badge } from "../ui/badge";
 import {
@@ -60,7 +61,6 @@ import {
 	sortCollaborators,
 } from "./flow-presence-bar-model";
 import { BoardStatusItem } from "./shell/board-status-bar";
-import { UserAvailabilityBadge } from "../account/availability-badge";
 
 /** Faces shown in the status bar before the count takes over. */
 const FACEPILE_LIMIT = 4;
@@ -352,7 +352,12 @@ const PresenceFace = memo(function PresenceFace({
 	identity,
 	typing,
 	away,
-}: Readonly<{ subject: string; identity: PresenceIdentity; typing: boolean; away: boolean }>) {
+}: Readonly<{
+	subject: string;
+	identity: PresenceIdentity;
+	typing: boolean;
+	away: boolean;
+}>) {
 	return (
 		<span
 			className={cn("relative inline-flex", away && "opacity-50")}
@@ -873,7 +878,7 @@ const CollaboratorRow = memo(function CollaboratorRow({
 	);
 });
 
-type Translate = ReturnType<typeof useTranslation>["t"];
+type Translate = ReturnType<typeof useTranslation<"flow">>["t"];
 
 /** Literal keys per verb so the extractor and the typed `t` both see them. */
 function editVerbLabel(t: Translate, verb: EditVerb, count: number): string {
@@ -962,7 +967,7 @@ function LastRunLabel({ run }: Readonly<{ run: PresenceLastRun }>) {
 }
 
 function agoLabel(
-	t: ReturnType<typeof useTranslation>["t"],
+	t: ReturnType<typeof useTranslation<"flow">>["t"],
 	minutes: number,
 ): string {
 	return minutes === 0

@@ -50,6 +50,20 @@ pub(super) async fn query(
     params: &Value,
     budget: &TableBudget,
 ) -> Result<SqlQueryResult> {
+    let result = read(connection, surface, views, reader, sql, params, budget).await?;
+    checked_rows(result, budget)
+}
+
+/// The statement's rows up to the budget's row cap, marked truncated past it.
+async fn read(
+    connection: &Connection,
+    surface: &WorkbenchSurface,
+    views: &[WorkbenchView],
+    reader: &ColumnReader,
+    sql: &str,
+    params: &Value,
+    budget: &TableBudget,
+) -> Result<SqlQueryResult> {
     let views = views
         .iter()
         .map(|view| WorkbenchView {
@@ -57,7 +71,7 @@ pub(super) async fn query(
             sql: view.sql.clone(),
         })
         .collect();
-    let result = tokio::time::timeout(
+    tokio::time::timeout(
         Duration::from_secs(60),
         execute_readonly_sql(
             connection,
@@ -70,8 +84,7 @@ pub(super) async fn query(
         ),
     )
     .await
-    .map_err(|_| anyhow!("Forecast SQL preparation or execution exceeded 60 seconds"))??;
-    checked_rows(result, budget)
+    .map_err(|_| anyhow!("Forecast SQL preparation or execution exceeded 60 seconds"))?
 }
 
 /// Forecast input rows that are complete, nonempty and within the byte budget; anything else is
@@ -361,4 +374,67 @@ pub(super) async fn run(
         prepared.forecast(staged.directory.path(), model)
     })
     .await?
+}
+
+/// Checks the rows of the request's SQL and future SQL against its mapping. Problems the user
+/// fixes in the source SQL or the mapping are findings; only other failures are errors.
+pub fn inspect_rows(
+    request: &StudioForecastInspectRequest,
+    budget: TableBudget,
+    history: SqlQueryResult,
+    future: Option<SqlQueryResult>,
+) -> Result<StudioForecastInspection> {
+    let rows = history.rows.len();
+    let source = |result: SqlQueryResult, future: bool| {
+        let result = checked_rows(result, &budget)?;
+        let units = temporal_units(&result, &request.mapping, future).map_err(input_error)?;
+        Ok::<_, flow_like_types::Error>((result.rows, units))
+    };
+    let sources = source(history, false).and_then(|history| {
+        let future = future.map(|result| source(result, true)).transpose()?;
+        Ok((history, future))
+    });
+    match sources {
+        Ok((history, future)) => inspect_forecast(request, budget, history, future),
+        Err(error) => match input_error_message(&error) {
+            Some(message) => Ok(StudioForecastInspection::failed(rows, message)),
+            None => Err(error),
+        },
+    }
+}
+
+pub(super) async fn inspect(
+    connection: &Connection,
+    surface: WorkbenchSurface,
+    views: Vec<WorkbenchView>,
+    reader: &ColumnReader,
+    request: StudioForecastInspectRequest,
+) -> Result<StudioForecastInspection> {
+    let budget = inspect_budget(&request)?;
+    let history = read(
+        connection,
+        &surface,
+        &views,
+        reader,
+        &request.sql,
+        &request.params,
+        &budget,
+    )
+    .await?;
+    let future = match &request.future_sql {
+        Some(sql) => Some(
+            read(
+                connection,
+                &surface,
+                &views,
+                reader,
+                sql,
+                &request.future_params,
+                &budget,
+            )
+            .await?,
+        ),
+        None => None,
+    };
+    tokio::task::spawn_blocking(move || inspect_rows(&request, budget, history, future)).await?
 }

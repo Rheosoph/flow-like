@@ -5,6 +5,7 @@
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 use axum::{http::StatusCode, routing::get};
+use flow_like_executor::code_sandbox::prepare_sandbox_if_asked;
 use flow_like_executor::{ExecutorConfig, ExecutorState, executor_router};
 use std::{sync::Arc, time::Duration};
 use tokio::sync::{Semaphore, watch};
@@ -16,6 +17,9 @@ mod once;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if let Some(prepared) = prepare_sandbox_if_asked().await {
+        return Ok(prepared?);
+    }
     let arguments: Vec<String> = std::env::args().collect();
     if arguments.get(1).map(String::as_str) == Some("--once") {
         tracing_subscriber::fmt()
@@ -53,6 +57,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let state = ExecutorState::with_admission(executor_config, capacity.clone());
     let readiness = capacity.clone();
     let app = executor_router(state)
+        .layer(axum::middleware::from_fn(metrics::track_executions))
+        .layer(axum::middleware::from_fn(flow_like_telemetry::http::track))
         .route("/metrics", get(metrics::handler))
         .route(
             "/ready",

@@ -7,6 +7,9 @@
 {{- if and (eq .Values.execution.isolationMode "per_run") (not .Values.networkPolicy.enabled) }}
 {{- fail "per_run requires networkPolicy.enabled and a CNI that enforces NetworkPolicy" }}
 {{- end }}
+{{- if and .Values.monitoring.enabled .Values.monitoring.grafana.enabled (not .Values.monitoring.prometheus.enabled) }}
+{{- fail "monitoring.grafana.enabled needs monitoring.prometheus.enabled: the bundled Grafana reads only the bundled Prometheus" }}
+{{- end }}
 {{- if and .Values.redis.enabled (not .Values.redis.auth.enabled) }}
 {{- fail "bundled Redis requires authentication" }}
 {{- end }}

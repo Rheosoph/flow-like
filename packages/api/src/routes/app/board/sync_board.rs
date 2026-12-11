@@ -1,8 +1,8 @@
 //! Incremental board fetch. See `flow_like::flow::board::sync` for the protocol.
 //!
 //! The expensive work — hydrating the board and splitting it into tokenised parts — happens once
-//! per storage revision and is cached on the ETag; a client whose manifest matches costs one
-//! `If-None-Match` GET plus a map compare, and receives an empty diff.
+//! per storage revision and is cached per board on its newest revision (ETag); a client whose
+//! manifest matches costs one `If-None-Match` GET plus a map compare, and receives an empty diff.
 //!
 //! Every board writer seeds this cache with the revision it just persisted
 //! ([`seed_board_revision`]), so the read that follows every edit — from the writer's own merged
@@ -52,11 +52,15 @@ pub(crate) fn parse_version(version: Option<&str>) -> Result<Option<(u32, u32, u
 
 /// The tokenised parts of one cached board revision — **the only place a snapshot is built**.
 ///
-/// Keyed on the storage ETag plus the app's WASM catalog fingerprint: the WASM catalog is folded
-/// into node metadata before tokenising, so a package change must produce a different snapshot
-/// even though the board bytes did not move. The board is cloned, WASM-hydrated and
-/// **secret-filtered** before anything is tokenised, so no caller can obtain an unfiltered
-/// snapshot. The previous head snapshot of the board (if this instance has one) seeds token reuse,
+/// Cached per board (and version), holding the revision it was built from: the storage ETag plus
+/// the app's WASM catalog fingerprint. The WASM catalog is folded into node metadata before
+/// tokenising, so a package change must produce a different snapshot even though the board bytes
+/// did not move. A newer revision replaces the board's entry instead of adding one: a snapshot is a
+/// full copy of every node, and a 45-part FlowScript apply of a 15k-node board kept one per part,
+/// so API instances ran out of memory (`Runtime.OutOfMemory` at 1280 MB, 9 Dec 2026).
+///
+/// The board is cloned, WASM-hydrated and **secret-filtered** before anything is tokenised, so no
+/// caller can obtain an unfiltered snapshot. The previous head snapshot of the board (if this instance has one) seeds token reuse,
 /// and the result becomes the new head and feeds the segment base index.
 #[tracing::instrument(
     name = "board_sync_snapshot",
@@ -72,11 +76,11 @@ pub(crate) async fn snapshot_for_cached(
     version: Option<(u32, u32, u32)>,
 ) -> Result<Arc<BoardSyncSnapshot>, ApiError> {
     let wasm = app_wasm_nodes_cached(state, app_id).await?;
-    let key = format!(
-        "{app_id}\u{1f}{board_id}\u{1f}{:?}\u{1f}{}\u{1f}{}",
-        version, cached.e_tag, wasm.fingerprint
-    );
-    if let Some(snapshot) = state.board_sync_cache.get(&key) {
+    let key = sync_cache_key(app_id, board_id, version);
+    let revision = sync_cache_revision(&cached.e_tag, &wasm.fingerprint);
+    if let Some((cached_revision, snapshot)) = state.board_sync_cache.get(&key)
+        && cached_revision == revision
+    {
         return Ok(snapshot);
     }
 
@@ -112,9 +116,21 @@ pub(crate) async fn snapshot_for_cached(
     // Only a validated revision may be shared: an object without an ETag would pin an
     // unverifiable snapshot to every later request.
     if !cached.e_tag.is_empty() {
-        state.board_sync_cache.insert(key, snapshot.clone());
+        state
+            .board_sync_cache
+            .insert(key, (revision, snapshot.clone()));
     }
     Ok(snapshot)
+}
+
+/// The board's slot in `board_sync_cache`: one per board and version, never per revision.
+fn sync_cache_key(app_id: &str, board_id: &str, version: Option<(u32, u32, u32)>) -> String {
+    format!("{app_id}\u{1f}{board_id}\u{1f}{version:?}")
+}
+
+/// What a cached snapshot must have been built from to answer for `e_tag` under a WASM catalog.
+fn sync_cache_revision(e_tag: &str, wasm_fingerprint: &str) -> String {
+    format!("{e_tag}\u{1f}{wasm_fingerprint}")
 }
 
 /// [`snapshot_for_cached`] for the board storage currently holds, validated by one
@@ -240,4 +256,39 @@ pub async fn sync_board(
     let snapshot = board_sync_snapshot(&state, &app_id, &board_id, version).await?;
     let resolver = segment_base_resolver(&state, &app_id, &board_id);
     Ok(Json(snapshot.diff(&request, &resolver)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{sync_cache_key, sync_cache_revision};
+
+    #[test]
+    fn a_board_keeps_one_slot_across_its_revisions() {
+        // Two saves of one board share the slot, so the second replaces the first snapshot.
+        assert_eq!(
+            sync_cache_key("app", "board", None),
+            sync_cache_key("app", "board", None)
+        );
+        assert_ne!(
+            sync_cache_revision("\"etag-1\"", "wasm"),
+            sync_cache_revision("\"etag-2\"", "wasm")
+        );
+    }
+
+    #[test]
+    fn boards_versions_and_catalogs_stay_apart() {
+        assert_ne!(
+            sync_cache_key("app", "board-a", None),
+            sync_cache_key("app", "board-b", None)
+        );
+        assert_ne!(
+            sync_cache_key("app", "board", None),
+            sync_cache_key("app", "board", Some((1, 0, 0)))
+        );
+        // A package change must not serve the snapshot of the old catalog.
+        assert_ne!(
+            sync_cache_revision("\"etag\"", "catalog-1"),
+            sync_cache_revision("\"etag\"", "catalog-2")
+        );
+    }
 }

@@ -1,9 +1,10 @@
-import type { IBoardListing, IEvent } from "@flow-like/flow-like-ui";
-import { IAppType } from "@flow-like/flow-like-ui";
 import {
 	appTypeMeta,
 	detectAppType,
 } from "@flow-like/flow-like-ui/lib/app-type";
+import { IAppType } from "@flow-like/flow-like-ui/lib/schema/app/app";
+import type { IBoardListing } from "@flow-like/flow-like-ui/lib/schema/flow/board-summary";
+import type { IEvent } from "@flow-like/flow-like-ui/lib/schema/flow/event";
 import { describe, expect, it } from "vitest";
 
 function board(nodeCount: number): IBoardListing {
@@ -21,48 +22,80 @@ describe("detectAppType", () => {
 		expect(detectAppType([board(0)], [], 0)).toBeNull();
 	});
 
-	it("calls a chat or mail trigger an Agent", () => {
-		expect(detectAppType([board(3)], [event("simple_chat")], 0)).toBe(
-			IAppType.Agent,
-		);
-		expect(detectAppType([board(3)], [event("email")], 0)).toBe(IAppType.Agent);
-		expect(detectAppType([board(3)], [event("telegram")], 0)).toBe(
-			IAppType.Agent,
-		);
-	});
+	it.each(["simple_chat", "discord", "telegram"])(
+		"does not infer agent autonomy from a %s trigger",
+		(type) => {
+			expect(detectAppType([board(3)], [event(type)], 0)).toBeNull();
+		},
+	);
 
-	it("prefers Form over Agent when a form trigger exists", () => {
-		expect(
-			detectAppType(
-				[board(3)],
-				[event("simple_chat"), event("generic_form")],
-				0,
-			),
-		).toBe(IAppType.Form);
+	it("recognizes a form with its own pages", () => {
+		expect(detectAppType([board(3)], [event("generic_form")], 2)).toBe(
+			IAppType.Form,
+		);
 	});
 
 	it("calls pages without a conversational trigger a Custom Interface", () => {
 		expect(detectAppType([board(3)], [], 2)).toBe(IAppType.CustomInterface);
 	});
 
-	it("calls scheduled or API-only work a Data Pipeline", () => {
-		expect(detectAppType([board(3)], [event("cron")], 0)).toBe(
-			IAppType.DataPipeline,
+	it.each(["cron", "geolocation", "daemon", "email"])(
+		"suggests Automation for %s without assuming data processing",
+		(type) => {
+			expect(detectAppType([board(3)], [event(type)], 0)).toBe(
+				IAppType.Automation,
+			);
+		},
+	);
+
+	it.each(["api", "rest", "mcp", "http"])(
+		"suggests API & Service for a %s endpoint",
+		(type) => {
+			expect(detectAppType([board(3)], [event(type)], 0)).toBe(
+				IAppType.ApiService,
+			);
+		},
+	);
+
+	it("allows multiple triggers that support the same purpose", () => {
+		expect(detectAppType([board(3)], [event("rest"), event("mcp")], 0)).toBe(
+			IAppType.ApiService,
 		);
-		expect(detectAppType([board(3)], [event("rest")], 0)).toBe(
-			IAppType.DataPipeline,
+		expect(detectAppType([board(3)], [event("cron"), event("email")], 0)).toBe(
+			IAppType.Automation,
 		);
 	});
 
+	it.each([
+		[["cron", "rest"], 0],
+		[["cron", "generic_form"], 0],
+		[["simple_chat", "generic_form"], 1],
+		[["simple_chat", "cron"], 0],
+		[["cron"], 2],
+	] as const)(
+		"leaves mixed app purposes to the owner (%j, %i pages)",
+		(types, pages) => {
+			expect(
+				detectAppType(
+					[board(3)],
+					types.map((type) => event(type)),
+					pages,
+				),
+			).toBeNull();
+		},
+	);
+
 	it("ignores paused triggers when classifying", () => {
-		// Only a paused chat trigger — not enough to call it an Agent, but the
-		// pages still make it an interface.
+		// A paused chat trigger does not obscure the app's active interface.
 		expect(detectAppType([board(3)], [event("simple_chat", false)], 1)).toBe(
 			IAppType.CustomInterface,
 		);
+		expect(
+			detectAppType([board(3)], [event("cron", false), event("http")], 0),
+		).toBe(IAppType.ApiService);
 	});
 
-	it("falls back to Data Focus when only tables exist", () => {
+	it("falls back to Data App when only tables exist", () => {
 		expect(detectAppType([], [], 0, 4)).toBe(IAppType.DataFocus);
 	});
 

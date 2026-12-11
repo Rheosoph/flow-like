@@ -1121,7 +1121,7 @@ mod tests {
             serde_json::from_value(serde_json::json!({
                 "payload":{"model":bit.id,"prompt":"a tree"},
                 "provider":bit.parameters["provider"],
-                "rate":crate::bit_pricing::hosted_image_rate(&bit).unwrap(),
+                "rate":crate::bit_pricing::hosted_image_rate(&bit, None).unwrap(),
             }))
             .unwrap();
         let job = HostedAiJob::new(

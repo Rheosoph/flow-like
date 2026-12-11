@@ -797,7 +797,8 @@ impl NodeLogic for FindMeetingTimesNode {
         node.add_output_pin("count", "Count", "", VariableType::Integer);
         node.add_output_pin("error_message", "Error Message", "", VariableType::String);
 
-        node.add_required_oauth_scopes(MICROSOFT_PROVIDER_ID, vec!["Calendars.Read"]);
+        // Graph findMeetingTimes requires delegated access to shared calendar availability.
+        node.add_required_oauth_scopes(MICROSOFT_PROVIDER_ID, vec!["Calendars.Read.Shared"]);
         node.set_long_running(true);
         node
     }
@@ -1195,5 +1196,35 @@ impl NodeLogic for UpdateEventNode {
         }
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn meeting_suggestions_request_the_graph_shared_calendar_scope() {
+        let node = FindMeetingTimesNode::new().get_node();
+        assert_eq!(
+            node.get_required_oauth_scopes(MICROSOFT_PROVIDER_ID),
+            vec!["Calendars.Read.Shared"],
+        );
+    }
+
+    #[test]
+    fn ordinary_calendar_reads_keep_their_own_permission() {
+        for node in [
+            ListCalendarsNode::new().get_node(),
+            ListEventsNode::new().get_node(),
+            GetScheduleNode::new().get_node(),
+        ] {
+            assert_eq!(
+                node.get_required_oauth_scopes(MICROSOFT_PROVIDER_ID),
+                vec!["Calendars.Read"],
+                "{} must not inherit the meeting-suggestions scope",
+                node.name,
+            );
+        }
     }
 }

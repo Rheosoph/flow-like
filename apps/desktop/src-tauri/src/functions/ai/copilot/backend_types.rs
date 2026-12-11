@@ -13,6 +13,9 @@ pub enum FlowPilotAgentBackendKind {
     GithubCopilot,
     Codex,
     ClaudeCode,
+    /// The Antigravity CLI runs model Bits only: FlowPilot discovers its status and models but
+    /// never runs it as an agent.
+    Antigravity,
 }
 
 impl FlowPilotAgentBackendKind {
@@ -21,8 +24,14 @@ impl FlowPilotAgentBackendKind {
             "copilot" | "github" | "github-copilot" | "github_copilot" => Some(Self::GithubCopilot),
             "codex" | "openai-codex" | "openai_codex" => Some(Self::Codex),
             "claude" | "claude-code" | "claude_code" => Some(Self::ClaudeCode),
+            "antigravity" | "agy" => Some(Self::Antigravity),
             _ => None,
         }
+    }
+
+    /// Whether FlowPilot can run its chats on this backend.
+    pub(super) fn runs_flowpilot(self) -> bool {
+        self != Self::Antigravity
     }
 
     pub(super) fn from_model_prefix(value: &str) -> Option<(Self, &str)> {
@@ -46,6 +55,7 @@ impl FlowPilotAgentBackendKind {
             Self::GithubCopilot => "GitHub Copilot",
             Self::Codex => "Codex",
             Self::ClaudeCode => "Claude Code",
+            Self::Antigravity => "Antigravity",
         }
     }
 
@@ -54,6 +64,7 @@ impl FlowPilotAgentBackendKind {
             Self::GithubCopilot => "copilot",
             Self::Codex => "codex",
             Self::ClaudeCode => "claude",
+            Self::Antigravity => "agy",
         }
     }
 
@@ -62,6 +73,7 @@ impl FlowPilotAgentBackendKind {
             Self::GithubCopilot => "COPILOT_CLI_PATH",
             Self::Codex => "CODEX_CLI_PATH",
             Self::ClaudeCode => "CLAUDE_CODE_CLI_PATH",
+            Self::Antigravity => "ANTIGRAVITY_CLI_PATH",
         }
     }
 
@@ -69,7 +81,7 @@ impl FlowPilotAgentBackendKind {
     pub(super) fn web_research(self) -> WebResearchCapability {
         match self {
             Self::Codex | Self::ClaudeCode => WebResearchCapability::Native,
-            Self::GithubCopilot => WebResearchCapability::Delegated,
+            Self::GithubCopilot | Self::Antigravity => WebResearchCapability::Delegated,
         }
     }
 }

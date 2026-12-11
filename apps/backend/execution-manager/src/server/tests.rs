@@ -81,6 +81,7 @@ fn setup() -> (Arc<MockBackend>, ServerState) {
         warm_pool_size: 1,
         warm_create_concurrency: 1,
         warm_idle_seconds: 300,
+        admission_wait: 0,
         installation: "test".into(),
     });
     let backend = Arc::new(MockBackend {
@@ -97,6 +98,75 @@ fn setup() -> (Arc<MockBackend>, ServerState) {
 fn payload() -> Value {
     json!({"job_id":"job","run_id":"run","app_id":"app","board_id":"board","node_id":"node","user_id":"user", "credentials":{},"executor_jwt":"signed-token","callback_url":"http://callback:8080",
         "artifact":{"url":"http://store:9000/meta/artifact","path":"artifact","registry_fingerprint":"hash"}})
+}
+
+#[test]
+fn signed_dispatch_floats_survive_manager_forwarding() {
+    use flow_like_types_contracts::dispatch::dispatch_payload_hash;
+
+    let (_, state) = setup();
+    let probe = 51.248178375505404_f64;
+    let mut body = payload();
+    body["payload"] = json!({"probe": probe});
+    let original: Dispatch = serde_json::from_value(body).unwrap();
+    let original_hash = dispatch_payload_hash(&original).unwrap();
+    let raw = serde_json::to_vec(&original).unwrap();
+    assert!(
+        std::str::from_utf8(&raw)
+            .unwrap()
+            .contains("51.248178375505404")
+    );
+
+    let validated = validate_payload(&raw, &state.config).unwrap();
+    let forwarded = serde_json::to_vec(&validated).unwrap();
+    let received: Dispatch = serde_json::from_slice(&forwarded).unwrap();
+    for (stage, dispatch) in [("manager", validated), ("forwarded", received)] {
+        assert_eq!(
+            (
+                dispatch_payload_hash(&dispatch).unwrap(),
+                dispatch.payload.as_ref().unwrap()["probe"]
+                    .as_f64()
+                    .unwrap()
+                    .to_bits(),
+            ),
+            (original_hash.clone(), probe.to_bits()),
+            "{stage} changed a signed numeric input",
+        );
+    }
+}
+
+#[test]
+fn diagnostics_log_only_run_identity_stage_and_fixed_error_category() {
+    let logs = tempfile::NamedTempFile::new().unwrap();
+    let writer = logs.reopen().unwrap();
+    let subscriber = tracing_subscriber::fmt()
+        .without_time()
+        .with_ansi(false)
+        .with_writer(move || writer.try_clone().unwrap())
+        .finish();
+    tracing::subscriber::with_default(subscriber, || {
+        log_execution_failure(
+            "diagnostic-run",
+            &Error::internal("https://user:credential-sentinel@host/?jwt=jwt-sentinel"),
+        );
+        log_execution_failure(
+            "unsafe\nrun-id-sentinel",
+            &Error::invalid("dispatch-secret-sentinel"),
+        );
+    });
+    let output = std::fs::read_to_string(logs.path()).unwrap();
+    assert!(output.contains("diagnostic-run"));
+    assert!(output.contains("execute"));
+    assert!(output.contains("internal"));
+    assert!(output.contains("invalid"));
+    for excluded in [
+        "credential-sentinel",
+        "jwt-sentinel",
+        "run-id-sentinel",
+        "dispatch-secret-sentinel",
+    ] {
+        assert!(!output.contains(excluded));
+    }
 }
 
 #[test]
@@ -272,6 +342,34 @@ async fn server_shutdown_waits_for_admitted_work_and_native_health_route_works()
     stop.cancel();
     until(|| backend.stopped.load(Ordering::SeqCst)).await;
     assert!(!supervisor.is_finished());
+    // A draining replica still answers, so callers neither hang nor see a reset.
+    let late = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(2))
+        .build()
+        .unwrap();
+    let health = late
+        .get(format!("http://{address}/health"))
+        .send()
+        .await
+        .unwrap();
+    assert!(health.status().is_success());
+    let ready = late
+        .get(format!("http://{address}/ready"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(ready.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let refused = late
+        .post(format!("http://{address}/execute/stream"))
+        .header("x-execution-manager-token", "a".repeat(32))
+        .json(&payload())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(refused.headers()["x-execution-admitted"], "false");
+    assert_eq!(refused.headers()["connection"], "close");
     backend.finish.add_permits(1);
     tokio::time::timeout(Duration::from_secs(2), supervisor)
         .await

@@ -2,19 +2,11 @@
 
 import { ChevronDown, Info, Loader2, RefreshCw } from "lucide-react";
 import type { ReactNode } from "react";
-import { useAuth } from "react-oidc-context";
-import { getApiOrigin } from "../../../lib/api-url";
-import { useBackend } from "../../../state/backend-state";
+import { useRecentAppScope } from "../../../hooks/use-recent-apps";
 import { Button } from "../../ui/button";
 
 export function useHomeScope() {
-	const backend = useBackend();
-	const auth = useAuth();
-	return [
-		getApiOrigin(backend.profile),
-		backend.profile?.id ?? "",
-		(auth.isAuthenticated ? auth.user?.profile.sub : undefined) ?? "local",
-	];
+	return useRecentAppScope();
 }
 
 export function HomeEmpty({

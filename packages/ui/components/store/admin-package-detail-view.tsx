@@ -7,6 +7,8 @@ import {
 	Clock,
 	Download,
 	ExternalLink,
+	Eye,
+	EyeOff,
 	MessageSquare,
 	Package,
 	Shield,
@@ -161,7 +163,11 @@ export interface AdminPackageDetailViewProps {
 	isLoading: boolean;
 	onBack: () => void;
 	onSubmitReview: (review: ReviewRequest) => void;
-	onUpdatePackage: (data: { status?: string; verified?: boolean }) => void;
+	onUpdatePackage: (data: {
+		status?: string;
+		verified?: boolean;
+		listed?: boolean;
+	}) => void;
 	isSubmittingReview?: boolean;
 	isUpdatingPackage?: boolean;
 }
@@ -252,6 +258,12 @@ export function AdminPackageDetailView({
 						<Badge variant={statusBadgeVariant[pkg.status]}>
 							{packageStatusLabel[pkg.status]}
 						</Badge>
+						{pkg.listed === false && (
+							<Badge variant="outline" className="gap-1">
+								<EyeOff className="h-3 w-3" />
+								{t("unlisted", "Unlisted")}
+							</Badge>
+						)}
 						<span className="text-sm text-muted-foreground">{`v${pkg.version}`}</span>
 						<span className="text-sm text-muted-foreground flex items-center gap-1">
 							<Download className="h-3 w-3" />
@@ -515,6 +527,32 @@ export function AdminPackageDetailView({
 									{pkg.verified
 										? t("removeVerified", "Remove Verified")
 										: t("markAsVerified", "Mark as Verified")}
+								</Button>
+							</div>
+
+							<Separator />
+
+							<div className="space-y-2">
+								<Label>{t("exploreListing", "Explore Listing")}</Label>
+								<Button
+									variant="outline"
+									className="w-full"
+									disabled={isUpdatingPackage}
+									onClick={() =>
+										onUpdatePackage({ listed: !(pkg.listed ?? true) })
+									}
+								>
+									{pkg.listed === false ? (
+										<>
+											<Eye className="h-4 w-4 mr-2" />
+											{t("showInExplore", "Show in Explore")}
+										</>
+									) : (
+										<>
+											<EyeOff className="h-4 w-4 mr-2" />
+											{t("hideFromExplore", "Hide from Explore")}
+										</>
+									)}
 								</Button>
 							</div>
 						</CardContent>

@@ -4,6 +4,7 @@ import { useTranslation } from "@flow-like/locales";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useAuth } from "react-oidc-context";
+import { useApiAccountId } from "../../hooks/use-api-account-id";
 import { useHub } from "../../hooks/use-hub";
 import {
 	meetingInviteFromHash,
@@ -21,6 +22,7 @@ export function ConnectedMeetingPage() {
 	const { t } = useTranslation("bots");
 	const client = useBackend().meetingClient;
 	const auth = useAuth();
+	const apiAccountId = useApiAccountId();
 	const signedIn = useSignedIn();
 	const meetingId = useSearchParams().get("id") ?? "";
 	const [invitation, setInvitation] = useState<{
@@ -68,8 +70,7 @@ export function ConnectedMeetingPage() {
 			</output>
 		);
 	}
-	const me =
-		signedIn && auth.isAuthenticated ? auth.user?.profile.sub : undefined;
+	const me = signedIn && auth.isAuthenticated ? apiAccountId : undefined;
 	const displayName = publicNameFromClaims(auth.user?.profile);
 	return (
 		<div className="min-h-0 flex-1 overflow-auto">

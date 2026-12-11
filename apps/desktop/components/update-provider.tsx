@@ -9,7 +9,11 @@ import {
 	normalizeError,
 } from "@flow-like/flow-like-ui/lib/telemetry/errors";
 import { startTelemetrySpan } from "@flow-like/flow-like-ui/lib/telemetry/tracing";
-import { i18n as i18next, useTranslation } from "@flow-like/locales";
+import {
+	SOURCE_LANGUAGE,
+	i18n as i18next,
+	useTranslation,
+} from "@flow-like/locales";
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import { type UnlistenFn, listen } from "@tauri-apps/api/event";
@@ -202,17 +206,60 @@ function reportUpdaterError(
 	});
 }
 
+// The unit follows the rounded value, so 1023.96 KB reads "1.0 MB" rather than "1024.0 KB".
 function formatBytes(bytes: number): string {
 	if (bytes < 1024) return `${bytes} B`;
-	if (bytes < 1024 ** 2)
-		return i18next.t("valKb", "{{val}} KB", { val: (bytes / 1024).toFixed(1) });
-	return i18next.t("valMb", "{{val}} MB", {
-		val: (bytes / 1024 ** 2).toFixed(1),
+	const kb = Number((bytes / 1024).toFixed(1));
+	if (kb < 1024)
+		return i18next.t("valKb", "{{val}} KB", { val: formatOneDecimal(kb) });
+	const mb = Number((bytes / 1024 ** 2).toFixed(1));
+	if (mb < 1024)
+		return i18next.t("valMb", "{{val}} MB", { val: formatOneDecimal(mb) });
+	return i18next.t("valGb", "{{val}} GB", {
+		val: formatOneDecimal(bytes / 1024 ** 3),
 	});
+}
+
+function formatOneDecimal(value: number): string {
+	return new Intl.NumberFormat(
+		i18next.resolvedLanguage ?? i18next.language ?? SOURCE_LANGUAGE,
+		{ minimumFractionDigits: 1, maximumFractionDigits: 1, useGrouping: false },
+	).format(value);
+}
+
+function describeDownloadProgress(
+	percent: number,
+	downloaded: number,
+	total: number,
+): string {
+	return i18next.t(
+		"percentDownloadedOfTotal",
+		"{{percent}}% · {{downloaded}} of {{total}}",
+		{ percent, downloaded: formatBytes(downloaded), total: formatBytes(total) },
+	);
+}
+
+// The messages of `Error::InsufficientDiskSpace` and `Error::ReadOnlyInstallLocation` in
+// packages/vendor/tauri-plugin-updater.
+const INSUFFICIENT_DISK_SPACE =
+	/not enough free disk space to install the update: (\d+) bytes needed, (\d+) bytes available/;
+const READ_ONLY_INSTALL_LOCATION =
+	/the app runs from a read-only location and cannot update itself there/;
+
+interface DiskSpaceShortfall {
+	readonly needed: number;
+	readonly available: number;
+}
+
+function diskSpaceShortfall(detail: string): DiskSpaceShortfall | undefined {
+	const match = INSUFFICIENT_DISK_SPACE.exec(detail);
+	if (!match) return undefined;
+	return { needed: Number(match[1]), available: Number(match[2]) };
 }
 
 export function UpdateProvider() {
 	const { t } = useTranslation("common");
+	// biome-ignore lint/correctness/useExhaustiveDependencies: The effect owns the app's single updater session. `t` translates in the active language on every call, so a language change must not restart the session.
 	useEffect(() => {
 		// The updater plugin is registered only for desktop Tauri builds. This
 		// provider is also rendered by the browser and mobile applications.
@@ -324,6 +371,25 @@ export function UpdateProvider() {
 			}
 		};
 
+		const describeError = (detail: string): string => {
+			const shortfall = diskSpaceShortfall(detail);
+			if (shortfall)
+				return t(
+					"notEnoughDiskSpaceToInstallTheUpdate",
+					"There isn't enough free disk space to install the update: it needs {{needed}}, and {{available}} is free. Free up some space and try again.",
+					{
+						needed: formatBytes(shortfall.needed),
+						available: formatBytes(shortfall.available),
+					},
+				);
+			if (READ_ONLY_INSTALL_LOCATION.test(detail))
+				return t(
+					"flowLikeCantUpdateItselfFromAReadOnlyLocation",
+					"Flow Like can't update itself while it runs from a disk image or another read-only location. Move it to your Applications folder, open it from there, and try again.",
+				);
+			return detail;
+		};
+
 		const showError = (
 			title: string,
 			stage: UpdaterErrorStage,
@@ -332,12 +398,12 @@ export function UpdateProvider() {
 			context: UpdaterErrorContext = {},
 			toastId = UPDATE_TOAST_ID,
 		) => {
-			const description = normalizeError(error).value;
+			const detail = normalizeError(error).value;
 			reportUpdaterError(stage, error, context);
-			console.error(`${title}: ${description}`);
+			console.error(`${title}: ${detail}`);
 			toast.error(title, {
 				id: toastId,
-				description,
+				description: describeError(detail),
 				duration: Number.POSITIVE_INFINITY,
 				closeButton: true,
 				action: {
@@ -398,9 +464,7 @@ export function UpdateProvider() {
 						{
 							id: UPDATE_TOAST_ID,
 							description: contentLength
-								? t("00MbOfVal", "0% · 0 MB of {{val}}", {
-										val: formatBytes(contentLength),
-									})
+								? describeDownloadProgress(0, 0, contentLength)
 								: t("startingDownload", "Starting download…"),
 							duration: Number.POSITIVE_INFINITY,
 						},
@@ -459,7 +523,7 @@ export function UpdateProvider() {
 						? t("valDownloaded", "{{val}} downloaded", {
 								val: formatBytes(downloaded),
 							})
-						: `${percent}% · ${formatBytes(downloaded)} of ${formatBytes(contentLength)}`;
+						: describeDownloadProgress(percent, downloaded, contentLength);
 				toast.loading(
 					t(
 						"downloadingFlowLikeVersion",
@@ -646,7 +710,10 @@ export function UpdateProvider() {
 					),
 					{
 						id: UPDATE_TOAST_ID,
-						description: `Install it later from the tray menu.`,
+						description: t(
+							"installItLaterFromTheTrayMenu",
+							"Install it later from the tray menu.",
+						),
 						action: {
 							label: t("install", "Install"),
 							onClick: () => {
@@ -853,7 +920,7 @@ export function UpdateProvider() {
 						),
 						{
 							id: UPDATE_TOAST_ID,
-							description: normalized.value,
+							description: describeError(normalized.value),
 							duration: Number.POSITIVE_INFINITY,
 							closeButton: true,
 							action: { label: t("retry", "Retry"), onClick: retry },

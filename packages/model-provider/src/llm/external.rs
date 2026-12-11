@@ -8,12 +8,15 @@ use serde::{Deserialize, Serialize};
 
 use crate::provider::ModelProvider;
 
-use super::{ModelLogic, claude_code::ClaudeCodeModel, subscription};
+use super::{
+    ModelLogic, antigravity::AntigravityModel, claude_code::ClaudeCodeModel, subscription,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum ExternalProvider {
     ClaudeCode,
+    Antigravity,
     Codex,
     GithubCopilot,
     MicrosoftCopilot,
@@ -23,6 +26,7 @@ impl ExternalProvider {
     pub fn from_provider_name(name: &str) -> Option<Self> {
         match name.trim().to_ascii_lowercase().as_str() {
             "custom:claude-code" => Some(Self::ClaudeCode),
+            "custom:antigravity" => Some(Self::Antigravity),
             "custom:codex" => Some(Self::Codex),
             "custom:github-copilot" => Some(Self::GithubCopilot),
             "custom:microsoft-copilot" => Some(Self::MicrosoftCopilot),
@@ -33,6 +37,7 @@ impl ExternalProvider {
     pub fn provider_name(self) -> &'static str {
         match self {
             Self::ClaudeCode => "custom:claude-code",
+            Self::Antigravity => "custom:antigravity",
             Self::Codex => "custom:codex",
             Self::GithubCopilot => "custom:github-copilot",
             Self::MicrosoftCopilot => "custom:microsoft-copilot",
@@ -42,10 +47,16 @@ impl ExternalProvider {
     pub fn label(self) -> &'static str {
         match self {
             Self::ClaudeCode => "Claude Code",
+            Self::Antigravity => "Antigravity",
             Self::Codex => "Codex (ChatGPT)",
             Self::GithubCopilot => "GitHub Copilot",
             Self::MicrosoftCopilot => "Microsoft 365 Copilot",
         }
+    }
+
+    /// Runs a CLI installed on the executing desktop, signed in there.
+    pub fn is_local_cli(self) -> bool {
+        matches!(self, Self::ClaudeCode | Self::Antigravity)
     }
 
     pub fn supports_tools(self) -> bool {
@@ -59,7 +70,7 @@ impl ExternalProvider {
     /// Codex can use the executing user's CLI credentials. Other HTTP
     /// providers require credentials carried by the user's private Bit.
     pub fn requires_local_credentials(self, provider: &ModelProvider) -> bool {
-        self == Self::ClaudeCode
+        self.is_local_cli()
             || (self == Self::Codex
                 && !provider.params.as_ref().is_some_and(|params| {
                     params
@@ -80,6 +91,7 @@ pub async fn check_available(provider: &ModelProvider, allow_local: bool) -> Res
     tokio::time::timeout(Duration::from_secs(8), async {
         match kind {
             ExternalProvider::ClaudeCode => super::claude_code::check_available(provider).await,
+            ExternalProvider::Antigravity => super::antigravity::check_available(provider).await,
             _ => subscription::check_available(provider).await,
         }
     })
@@ -97,6 +109,10 @@ pub async fn build(provider: &ModelProvider, allow_local: bool) -> Result<Arc<dy
         ExternalProvider::ClaudeCode => {
             check_available(provider, allow_local).await?;
             Ok(Arc::new(ClaudeCodeModel::from_provider(provider).await?))
+        }
+        ExternalProvider::Antigravity => {
+            check_available(provider, allow_local).await?;
+            Ok(Arc::new(AntigravityModel::from_provider(provider).await?))
         }
         _ => subscription::build(provider).await,
     }
@@ -143,16 +159,24 @@ mod tests {
             serde_json::json!("token"),
         )]));
         assert!(!ExternalProvider::Codex.requires_local_credentials(&codex));
-        assert!(
-            ExternalProvider::ClaudeCode
-                .requires_local_credentials(&provider(ExternalProvider::ClaudeCode))
-        );
+        for kind in [ExternalProvider::ClaudeCode, ExternalProvider::Antigravity] {
+            assert!(kind.requires_local_credentials(&provider(kind)));
+            assert_eq!(
+                ExternalProvider::from_provider_name(kind.provider_name()),
+                Some(kind)
+            );
+        }
         assert!(!ExternalProvider::MicrosoftCopilot.supports_tools());
+        assert!(!ExternalProvider::Antigravity.supports_vision());
     }
 
     #[tokio::test]
     async fn remote_hosts_never_probe_local_credentials_or_executables() {
-        for kind in [ExternalProvider::ClaudeCode, ExternalProvider::Codex] {
+        for kind in [
+            ExternalProvider::ClaudeCode,
+            ExternalProvider::Antigravity,
+            ExternalProvider::Codex,
+        ] {
             let error = check_available(&provider(kind), false).await.unwrap_err();
             assert!(error.to_string().contains("desktop runtime"));
         }

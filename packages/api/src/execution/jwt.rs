@@ -68,6 +68,11 @@ pub struct ExecutionClaims {
     /// or a placeholder. App connection tokens the run mints pass no person on.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unattended: bool,
+    /// The issuing API takes the run's last events, its quota settlement and
+    /// its compute evidence on the terminal progress update. Executors bundle
+    /// them only when this is set; older tokens send each on its own.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub terminal_bundle: bool,
     /// Optional technical user/API key that initiated the execution.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub technical_user_id: Option<String>,
@@ -205,6 +210,7 @@ fn sign_inner(
         hosted_frontend: false,
         custom_bits_owner: None,
         unattended,
+        terminal_bundle: params.token_type == TokenType::Executor,
         technical_user_id: params.technical_user_id,
         bot_id: None,
         conv_id: None,
@@ -500,6 +506,27 @@ mod tests {
         let mut user_params = executor_params();
         user_params.token_type = TokenType::User;
         assert!(sign_unattended(user_params).is_err());
+    }
+
+    /// Every executor token this API signs offers the terminal bundle, through every later
+    /// binding; a user token carries no executor capability.
+    #[test]
+    fn executor_tokens_offer_the_terminal_bundle_through_every_binding() {
+        crate::backend_jwt::init_for_tests();
+        for token in [
+            sign(executor_params()).unwrap(),
+            sign_unattended(executor_params()).unwrap(),
+        ] {
+            assert_eq!(signed_payload(&token)["terminal_bundle"], true);
+            let token = bind_runtime_limit(&token, 30_000, None).unwrap();
+            let token = bind_dispatch(&token, "d".repeat(64)).unwrap();
+            assert!(verify(&token).unwrap().terminal_bundle);
+        }
+
+        let mut user_params = executor_params();
+        user_params.token_type = TokenType::User;
+        let token = sign(user_params).unwrap();
+        assert!(signed_payload(&token).get("terminal_bundle").is_none());
     }
 
     /// A hosted visit and an attended stream are runs a person started, so an unattended

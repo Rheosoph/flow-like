@@ -807,6 +807,7 @@ mod decision_tests {
     async fn unusable_optional_decisions_are_omitted_without_releasing_customer_models() {
         let bits: Vec<_> = [
             ("hosted", BitTypes::SystemOne, "hosted:typesafe", 4096),
+            ("azure", BitTypes::SystemOne, "hosted:azure", 4096),
             ("local", BitTypes::SystemOne, "Local", 4096),
             ("custom", BitTypes::SystemOne, "custom:systemone", 4096),
             ("device", BitTypes::SystemOne, "device", 4096),
@@ -836,12 +837,11 @@ mod decision_tests {
                 "{id}"
             );
         }
-        let usable = decision_bit(&profile, "hosted", http).await.unwrap();
-        assert_eq!(usable["id"], "hosted");
-        assert_eq!(
-            usable["parameters"]["provider"]["provider_name"],
-            "hosted:typesafe"
-        );
+        for (id, provider) in [("hosted", "hosted:typesafe"), ("azure", "hosted:azure")] {
+            let usable = decision_bit(&profile, id, http.clone()).await.unwrap();
+            assert_eq!(usable["id"], id);
+            assert_eq!(usable["parameters"]["provider"]["provider_name"], provider);
+        }
     }
 }
 
@@ -957,6 +957,7 @@ mod device_model_tests {
         }
         for provider in [
             "custom:claude-code",
+            "custom:antigravity",
             "custom:codex",
             "custom:github-copilot",
             "custom:microsoft-copilot",

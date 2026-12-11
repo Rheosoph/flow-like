@@ -2,7 +2,7 @@ import { type OAuthService, createOAuthService } from "@flow-like/flow-like-ui";
 import { oauthTokenStore } from "./oauth-db";
 import { getPublicApiUrl } from "./public-config";
 import { tauriOAuthRuntime } from "./tauri-oauth-runtime";
-import { webOAuthPlatform } from "./web-oauth-runtime";
+import { webOAuthPlatform, webOAuthRedirectUri } from "./web-oauth-runtime";
 
 export type { IOAuthProvider } from "@flow-like/flow-like-ui";
 
@@ -50,6 +50,7 @@ export function getOAuthService(apiBaseUrl?: string): OAuthService {
 		getApiBaseUrl: async () =>
 			normalizedApiBaseUrl ?? getDefaultOAuthApiBaseUrl(),
 		platform,
+		redirectUri: webOAuthRedirectUri(),
 	});
 
 	return cachedService;
@@ -65,6 +66,7 @@ export const oauthService: OAuthService = new Proxy({} as OAuthService, {
 				tokenStore: oauthTokenStore,
 				getApiBaseUrl: async () => getDefaultOAuthApiBaseUrl(),
 				platform: webOAuthPlatform(),
+				redirectUri: webOAuthRedirectUri(),
 			});
 		}
 		return Reflect.get(_oauthService, prop);

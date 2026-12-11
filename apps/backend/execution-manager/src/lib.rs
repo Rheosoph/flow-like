@@ -11,6 +11,7 @@ pub mod docker;
 pub mod gateway;
 pub mod kubernetes;
 pub mod server;
+pub mod settlement;
 pub use config::CommonConfig;
 pub use flow_like_types_contracts::dispatch::DispatchPayload as Dispatch;
 
@@ -36,14 +37,54 @@ pub enum Error {
     Cancelled,
     #[error("Execution interrupted: {0}")]
     Internal(String),
+    /// The sandbox ended the run on purpose or lost it; the text is written
+    /// for the user and names the run that exhausted shared memory.
+    #[error("{0}")]
+    Stopped(String),
 }
 
 impl Error {
+    pub(crate) fn diagnostic_category(&self) -> &'static str {
+        match self {
+            Self::Invalid(_) => "invalid",
+            Self::NoCapacity => "no_capacity",
+            Self::Unavailable => "unavailable",
+            Self::Cancelled => "cancelled",
+            Self::Internal(_) => "internal",
+            Self::Stopped(_) => "stopped",
+        }
+    }
+
     pub fn internal(error: impl std::fmt::Display) -> Self {
         Self::Internal(error.to_string())
     }
     pub fn invalid(error: impl std::fmt::Display) -> Self {
         Self::Invalid(error.to_string())
+    }
+}
+
+/// A free permit, or the first one released before `deadline`.
+pub(crate) async fn acquire_until(
+    capacity: &Arc<tokio::sync::Semaphore>,
+    deadline: tokio::time::Instant,
+) -> Option<tokio::sync::OwnedSemaphorePermit> {
+    match capacity.clone().try_acquire_owned() {
+        Ok(permit) => Some(permit),
+        Err(tokio::sync::TryAcquireError::NoPermits) if tokio::time::Instant::now() < deadline => {
+            tokio::time::timeout_at(deadline, capacity.clone().acquire_owned())
+                .await
+                .ok()?
+                .ok()
+        }
+        Err(_) => None,
+    }
+}
+
+pub(crate) fn diagnostic_run_id(run_id: &str) -> &str {
+    if config::safe_id(run_id) {
+        run_id
+    } else {
+        "invalid"
     }
 }
 

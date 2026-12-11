@@ -6148,6 +6148,75 @@
       "alias": "anthropic"
     },
     {
+      "node_type": "ai_generative_build_antigravity",
+      "display": "aiGenerativeBuildAntigravity",
+      "friendly": "Antigravity Model",
+      "category": "AI/Generative/Provider",
+      "inputs": [
+        {
+          "name": "model_id",
+          "ty": {
+            "base": "string",
+            "container": "Normal"
+          },
+          "optional": true,
+          "doc": "Model identifier offered by this provider"
+        },
+        {
+          "name": "context_length",
+          "ty": {
+            "base": "int",
+            "container": "Normal"
+          },
+          "optional": true,
+          "doc": "Context window in tokens for the selected model"
+        },
+        {
+          "name": "executable",
+          "ty": {
+            "base": "string",
+            "container": "Normal"
+          },
+          "optional": true,
+          "doc": "Optional absolute path to the installed Antigravity CLI (agy) on this desktop"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "model",
+          "ty": {
+            "base": "Struct",
+            "container": "Normal"
+          },
+          "optional": false,
+          "doc": "Model Bit compatible with Invoke Model and Agent from Model",
+          "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"Bit\",\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\",\"default\":\"\"},\"type\":{\"$ref\":\"#/$defs/BitTypes\",\"default\":\"Other\"},\"meta\":{\"type\":\"object\",\"additionalProperties\":{\"$ref\":\"#/$defs/Metadata\"},\"default\":{}},\"authors\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"default\":[]},\"repository\":{\"type\":[\"string\",\"null\"],\"default\":null},\"download_link\":{\"type\":[\"string\",\"null\"],\"default\":null},\"file_name\":{\"type\":[\"string\",\"null\"],\"default\":null},\"hash\":{\"type\":\"string\",\"default\":\"\"},\"size\":{\"type\":[\"integer\",\"null\"],\"format\":\"uint64\",\"minimum\":0,\"default\":null},\"hub\":{\"type\":\"string\",\"default\":\"\"},\"parameters\":{\"default\":null},\"version\":{\"type\":[\"string\",\"null\"],\"default\":null},\"license\":{\"type\":[\"string\",\"null\"],\"default\":null},\"dependencies\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"default\":[]},\"dependency_tree_hash\":{\"type\":\"string\",\"default\":\"\"},\"created\":{\"type\":\"string\",\"default\":\"\"},\"updated\":{\"type\":\"string\",\"default\":\"\"},\"model_slug\":{\"type\":[\"string\",\"null\"],\"default\":null},\"model_evaluation\":{\"anyOf\":[{\"$ref\":\"#/$defs/LlmModelEvaluation\"},{\"type\":\"null\"}],\"default\":null}},\"$defs\":{\"BitTypes\":{\"type\":\"string\",\"enum\":[\"Llm\",\"Vlm\",\"SystemOne\",\"Tts\",\"Stt\",\"Forecasting\",\"Embedding\",\"ImageEmbedding\",\"File\",\"Media\",\"ImageGeneration\",\"VideoGeneration\",\"Template\",\"Tokenizer\",\"TokenizerConfig\",\"SpecialTokensMap\",\"Config\",\"Course\",\"PreprocessorConfig\",\"Projection\",\"Project\",\"Board\",\"Other\",\"ObjectDetection\"]},\"Metadata\":{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"},\"description\":{\"type\":\"string\"},\"long_description\":{\"type\":[\"string\",\"null\"]},\"release_notes\":{\"type\":[\"string\",\"null\"]},\"tags\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"use_case\":{\"type\":[\"string\",\"null\"]},\"icon\":{\"type\":[\"string\",\"null\"]},\"thumbnail\":{\"type\":[\"string\",\"null\"]},\"preview_media\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"age_rating\":{\"type\":[\"integer\",\"null\"],\"format\":\"int32\"},\"website\":{\"type\":[\"string\",\"null\"]},\"support_url\":{\"type\":[\"string\",\"null\"]},\"docs_url\":{\"type\":[\"string\",\"null\"]},\"organization_specific_values\":{\"type\":[\"array\",\"null\"],\"items\":{\"type\":\"integer\",\"format\":\"uint8\",\"minimum\":0,\"maximum\":255}},\"created_at\":{\"$ref\":\"#/$defs/SystemTime\"},\"updated_at\":{\"$ref\":\"#/$defs/SystemTime\"}},\"required\":[\"name\",\"description\",\"tags\",\"preview_media\",\"created_at\",\"updated_at\"]},\"SystemTime\":{\"type\":\"object\",\"properties\":{\"secs_since_epoch\":{\"type\":\"integer\",\"format\":\"uint64\",\"minimum\":0},\"nanos_since_epoch\":{\"type\":\"integer\",\"format\":\"uint32\",\"minimum\":0}},\"required\":[\"secs_since_epoch\",\"nanos_since_epoch\"]},\"LlmModelEvaluation\":{\"type\":\"object\",\"properties\":{\"slug\":{\"type\":\"string\"},\"name\":{\"type\":\"string\"},\"release_date\":{\"type\":[\"string\",\"null\"]},\"creator_name\":{\"type\":\"string\"},\"creator_slug\":{\"type\":\"string\"},\"evaluations\":true,\"pricing\":true,\"median_output_tokens_per_second\":{\"type\":[\"number\",\"null\"],\"format\":\"double\"},\"median_time_to_first_token_seconds\":{\"type\":[\"number\",\"null\"],\"format\":\"double\"},\"median_time_to_first_answer_token\":{\"type\":[\"number\",\"null\"],\"format\":\"double\"}},\"required\":[\"slug\",\"name\",\"creator_name\",\"creator_slug\"]}}}"
+        },
+        {
+          "name": "available",
+          "ty": {
+            "base": "bool",
+            "container": "Normal"
+          },
+          "optional": false,
+          "doc": "The execution host can currently access this provider"
+        },
+        {
+          "name": "unavailable_reason",
+          "ty": {
+            "base": "string",
+            "container": "Normal"
+          },
+          "optional": false,
+          "doc": "Readiness error, empty when available"
+        }
+      ],
+      "impure": true,
+      "doc": "Builds a model Bit for the existing model and agent nodes and checks provider availability",
+      "namespace": "ai.provider",
+      "alias": "antigravity"
+    },
+    {
       "node_type": "ai_generative_build_atlascloud",
       "display": "aiGenerativeBuildAtlascloud",
       "friendly": "Atlas Cloud Model",
@@ -47582,7 +47651,7 @@
             "container": "Normal"
           },
           "optional": false,
-          "doc": "Microsoft Graph provider",
+          "doc": "Microsoft Graph (Token) provider with application permission AiEnterpriseInteraction.Read.All",
           "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"MicrosoftGraphProvider\",\"description\":\"Microsoft Graph provider - works with OAuth or access tokens\",\"type\":\"object\",\"properties\":{\"provider_id\":{\"type\":\"string\"},\"access_token\":{\"type\":\"string\"},\"base_url\":{\"type\":\"string\"}},\"required\":[\"provider_id\",\"access_token\",\"base_url\"]}"
         },
         {
@@ -47650,7 +47719,7 @@
         }
       ],
       "impure": true,
-      "doc": "Get Microsoft 365 Copilot interaction history (prompts and responses)",
+      "doc": "Export Copilot interactions using a Microsoft Graph (Token) provider with application permission AiEnterpriseInteraction.Read.All. Delegated OAuth is not supported by this endpoint.",
       "namespace": "microsoft.copilot",
       "alias": "getInteractions"
     },
@@ -47669,6 +47738,15 @@
           "optional": false,
           "doc": "Microsoft Graph provider",
           "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"MicrosoftGraphProvider\",\"description\":\"Microsoft Graph provider - works with OAuth or access tokens\",\"type\":\"object\",\"properties\":{\"provider_id\":{\"type\":\"string\"},\"access_token\":{\"type\":\"string\"},\"base_url\":{\"type\":\"string\"}},\"required\":[\"provider_id\",\"access_token\",\"base_url\"]}"
+        },
+        {
+          "name": "user_id",
+          "ty": {
+            "base": "string",
+            "container": "Normal"
+          },
+          "optional": true,
+          "doc": "User object ID; leave empty to resolve the signed-in user. Access still depends on the token's permissions."
         },
         {
           "name": "meeting_id",
@@ -47727,7 +47805,7 @@
         }
       ],
       "impure": true,
-      "doc": "Get a specific AI insight from a Teams meeting",
+      "doc": "Get a specific AI insight from a Teams meeting. Requires a Microsoft 365 Copilot license; User.Read resolves the signed-in user when User ID is empty.",
       "namespace": "microsoft.copilot",
       "alias": "getMeetingInsight"
     },
@@ -47769,7 +47847,7 @@
         }
       ],
       "impure": true,
-      "doc": "Get the current user's Copilot settings and preferences",
+      "doc": "Unverified integration: /me/settings/copilot is not a documented Microsoft Graph endpoint, and no supported permission is established. This node is not qualified for use.",
       "namespace": "microsoft.copilot",
       "alias": "getUserSettings"
     },
@@ -47788,6 +47866,15 @@
           "optional": false,
           "doc": "Microsoft Graph provider",
           "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"MicrosoftGraphProvider\",\"description\":\"Microsoft Graph provider - works with OAuth or access tokens\",\"type\":\"object\",\"properties\":{\"provider_id\":{\"type\":\"string\"},\"access_token\":{\"type\":\"string\"},\"base_url\":{\"type\":\"string\"}},\"required\":[\"provider_id\",\"access_token\",\"base_url\"]}"
+        },
+        {
+          "name": "user_id",
+          "ty": {
+            "base": "string",
+            "container": "Normal"
+          },
+          "optional": true,
+          "doc": "User object ID; leave empty to resolve the signed-in user. Access still depends on the token's permissions."
         },
         {
           "name": "meeting_id",
@@ -47827,7 +47914,7 @@
         }
       ],
       "impure": true,
-      "doc": "Get AI-generated meeting notes and action items from Teams meetings",
+      "doc": "Get AI-generated meeting notes and action items from Teams meetings. Requires a Microsoft 365 Copilot license; User.Read resolves the signed-in user when User ID is empty.",
       "namespace": "microsoft.copilot",
       "alias": "listMeetingInsights"
     },
@@ -48321,7 +48408,7 @@
             "container": "Normal"
           },
           "optional": true,
-          "doc": "Dataverse URL of one environment (https://<org>.crm.dynamics.com); leave empty for all accessible environments"
+          "doc": "Dataverse application or Web API origin (https://<org>[.api].crm[N].dynamics.com); leave empty for all accessible environments"
         },
         {
           "name": "published_only",
@@ -48463,7 +48550,7 @@
         }
       ],
       "impure": false,
-      "doc": "Use a delegated Power Platform access token (audience https://api.powerplatform.com, scope CopilotStudio.Copilots.Invoke), for example from your own identity broker. App-only tokens are not supported by Copilot Studio.",
+      "doc": "Use a delegated Power Platform access token (audience https://api.powerplatform.com, scope CopilotStudio.Copilots.Invoke), for example from your own identity broker. App-only access requires a separately configured agent that supports S2S authentication.",
       "namespace": "microsoft.copilotStudio",
       "alias": "providerToken"
     },
@@ -48779,6 +48866,15 @@
           "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"MicrosoftGraphProvider\",\"description\":\"Microsoft Graph provider - works with OAuth or access tokens\",\"type\":\"object\",\"properties\":{\"provider_id\":{\"type\":\"string\"},\"access_token\":{\"type\":\"string\"},\"base_url\":{\"type\":\"string\"}},\"required\":[\"provider_id\",\"access_token\",\"base_url\"]}"
         },
         {
+          "name": "user_id",
+          "ty": {
+            "base": "string",
+            "container": "Normal"
+          },
+          "optional": true,
+          "doc": "User object ID; leave empty to resolve the signed-in user. Access still depends on the token's permissions."
+        },
+        {
           "name": "notification_url",
           "ty": {
             "base": "string",
@@ -48794,7 +48890,16 @@
             "container": "Normal"
           },
           "optional": true,
-          "doc": "Subscription expiration time"
+          "doc": "1-4320 minutes. More than 60 requires a lifecycle URL; Graph raises values below 45 to 45."
+        },
+        {
+          "name": "lifecycle_notification_url",
+          "ty": {
+            "base": "string",
+            "container": "Normal"
+          },
+          "optional": true,
+          "doc": "HTTPS endpoint for lifecycle notifications; required when expiration exceeds 60 minutes"
         },
         {
           "name": "client_state",
@@ -51180,7 +51285,7 @@
             "container": "Normal"
           },
           "optional": true,
-          "doc": "Mail folder ID (empty for inbox)"
+          "doc": "Mail folder ID or well-known name. Empty lists all messages; use inbox for Inbox."
         },
         {
           "name": "filter",
@@ -51407,6 +51512,407 @@
       "impure": true,
       "doc": "Send an email through Outlook",
       "namespace": "microsoft.outlook",
+      "alias": "sendMessage"
+    },
+    {
+      "node_type": "data_microsoft_outlook_shared_get_message",
+      "display": "dataMicrosoftOutlookSharedGetMessage",
+      "friendly": "Get Shared Message",
+      "category": "Data/Microsoft/Outlook/Shared Mailboxes",
+      "inputs": [
+        {
+          "name": "provider",
+          "ty": {
+            "base": "Struct",
+            "container": "Normal"
+          },
+          "optional": false,
+          "doc": "Microsoft Graph provider",
+          "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"MicrosoftGraphProvider\",\"description\":\"Microsoft Graph provider - works with OAuth or access tokens\",\"type\":\"object\",\"properties\":{\"provider_id\":{\"type\":\"string\"},\"access_token\":{\"type\":\"string\"},\"base_url\":{\"type\":\"string\"}},\"required\":[\"provider_id\",\"access_token\",\"base_url\"]}"
+        },
+        {
+          "name": "message_id",
+          "ty": {
+            "base": "string",
+            "container": "Normal"
+          },
+          "optional": false,
+          "doc": "The message ID"
+        },
+        {
+          "name": "mailbox",
+          "ty": {
+            "base": "string",
+            "container": "Normal"
+          },
+          "optional": false,
+          "doc": "User principal name of the shared mailbox. It may differ from its primary email address."
+        }
+      ],
+      "outputs": [
+        {
+          "name": "message",
+          "ty": {
+            "base": "Struct",
+            "container": "Normal"
+          },
+          "optional": false,
+          "doc": "The email message",
+          "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"OutlookMessage\",\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"subject\":{\"type\":[\"string\",\"null\"]},\"body_preview\":{\"type\":[\"string\",\"null\"]},\"body_content\":{\"type\":[\"string\",\"null\"]},\"body_content_type\":{\"type\":[\"string\",\"null\"]},\"from\":{\"anyOf\":[{\"$ref\":\"#/$defs/OutlookEmailAddress\"},{\"type\":\"null\"}]},\"to_recipients\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/OutlookEmailAddress\"}},\"cc_recipients\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/OutlookEmailAddress\"}},\"received_date_time\":{\"type\":[\"string\",\"null\"]},\"sent_date_time\":{\"type\":[\"string\",\"null\"]},\"has_attachments\":{\"type\":\"boolean\"},\"is_read\":{\"type\":\"boolean\"},\"is_draft\":{\"type\":\"boolean\"},\"importance\":{\"type\":[\"string\",\"null\"]},\"web_link\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"id\",\"to_recipients\",\"cc_recipients\",\"has_attachments\",\"is_read\",\"is_draft\"],\"$defs\":{\"OutlookEmailAddress\":{\"type\":\"object\",\"properties\":{\"name\":{\"type\":[\"string\",\"null\"]},\"address\":{\"type\":\"string\"}},\"required\":[\"address\"]}}}"
+        },
+        {
+          "name": "error_message",
+          "ty": {
+            "base": "string",
+            "container": "Normal"
+          },
+          "optional": false
+        }
+      ],
+      "impure": true,
+      "doc": "Get Shared Message in a mailbox delegated to the signed-in user. Exchange mailbox permissions are also required.",
+      "namespace": "microsoft.outlook.shared",
+      "alias": "getMessage"
+    },
+    {
+      "node_type": "data_microsoft_outlook_shared_get_message_attachments",
+      "display": "dataMicrosoftOutlookSharedGetMessageAttachments",
+      "friendly": "Get Shared Message Attachments",
+      "category": "Data/Microsoft/Outlook/Shared Mailboxes",
+      "inputs": [
+        {
+          "name": "provider",
+          "ty": {
+            "base": "Struct",
+            "container": "Normal"
+          },
+          "optional": false,
+          "doc": "Microsoft Graph provider",
+          "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"MicrosoftGraphProvider\",\"description\":\"Microsoft Graph provider - works with OAuth or access tokens\",\"type\":\"object\",\"properties\":{\"provider_id\":{\"type\":\"string\"},\"access_token\":{\"type\":\"string\"},\"base_url\":{\"type\":\"string\"}},\"required\":[\"provider_id\",\"access_token\",\"base_url\"]}"
+        },
+        {
+          "name": "message",
+          "ty": {
+            "base": "Struct",
+            "container": "Normal"
+          },
+          "optional": false,
+          "doc": "Outlook message from List Messages or Get Message",
+          "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"OutlookMessage\",\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"subject\":{\"type\":[\"string\",\"null\"]},\"body_preview\":{\"type\":[\"string\",\"null\"]},\"body_content\":{\"type\":[\"string\",\"null\"]},\"body_content_type\":{\"type\":[\"string\",\"null\"]},\"from\":{\"anyOf\":[{\"$ref\":\"#/$defs/OutlookEmailAddress\"},{\"type\":\"null\"}]},\"to_recipients\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/OutlookEmailAddress\"}},\"cc_recipients\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/OutlookEmailAddress\"}},\"received_date_time\":{\"type\":[\"string\",\"null\"]},\"sent_date_time\":{\"type\":[\"string\",\"null\"]},\"has_attachments\":{\"type\":\"boolean\"},\"is_read\":{\"type\":\"boolean\"},\"is_draft\":{\"type\":\"boolean\"},\"importance\":{\"type\":[\"string\",\"null\"]},\"web_link\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"id\",\"to_recipients\",\"cc_recipients\",\"has_attachments\",\"is_read\",\"is_draft\"],\"$defs\":{\"OutlookEmailAddress\":{\"type\":\"object\",\"properties\":{\"name\":{\"type\":[\"string\",\"null\"]},\"address\":{\"type\":\"string\"}},\"required\":[\"address\"]}}}"
+        },
+        {
+          "name": "mailbox",
+          "ty": {
+            "base": "string",
+            "container": "Normal"
+          },
+          "optional": false,
+          "doc": "User principal name of the shared mailbox. It may differ from its primary email address."
+        }
+      ],
+      "outputs": [
+        {
+          "name": "attachments",
+          "ty": {
+            "base": "Struct",
+            "container": "Array"
+          },
+          "optional": false,
+          "doc": "List of message attachments",
+          "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"OutlookAttachment\",\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"filename\":{\"type\":[\"string\",\"null\"]},\"content_type\":{\"type\":[\"string\",\"null\"]},\"size\":{\"type\":\"integer\",\"format\":\"int64\"},\"is_inline\":{\"type\":\"boolean\"},\"content_id\":{\"type\":[\"string\",\"null\"]},\"content_location\":{\"type\":[\"string\",\"null\"]},\"attachment_type\":{\"type\":[\"string\",\"null\"]},\"data\":{\"type\":\"array\",\"items\":{\"type\":\"integer\",\"format\":\"uint8\",\"minimum\":0,\"maximum\":255}}},\"required\":[\"id\",\"size\",\"is_inline\",\"data\"]}"
+        },
+        {
+          "name": "count",
+          "ty": {
+            "base": "int",
+            "container": "Normal"
+          },
+          "optional": false,
+          "doc": "Number of attachments"
+        },
+        {
+          "name": "error_message",
+          "ty": {
+            "base": "string",
+            "container": "Normal"
+          },
+          "optional": false
+        }
+      ],
+      "impure": true,
+      "doc": "Get Shared Message Attachments in a mailbox delegated to the signed-in user. Exchange mailbox permissions are also required.",
+      "namespace": "microsoft.outlook.shared",
+      "alias": "getMessageAttachments"
+    },
+    {
+      "node_type": "data_microsoft_outlook_shared_list_mail_folders",
+      "display": "dataMicrosoftOutlookSharedListMailFolders",
+      "friendly": "List Shared Mail Folders",
+      "category": "Data/Microsoft/Outlook/Shared Mailboxes",
+      "inputs": [
+        {
+          "name": "provider",
+          "ty": {
+            "base": "Struct",
+            "container": "Normal"
+          },
+          "optional": false,
+          "doc": "Microsoft Graph provider",
+          "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"MicrosoftGraphProvider\",\"description\":\"Microsoft Graph provider - works with OAuth or access tokens\",\"type\":\"object\",\"properties\":{\"provider_id\":{\"type\":\"string\"},\"access_token\":{\"type\":\"string\"},\"base_url\":{\"type\":\"string\"}},\"required\":[\"provider_id\",\"access_token\",\"base_url\"]}"
+        },
+        {
+          "name": "mailbox",
+          "ty": {
+            "base": "string",
+            "container": "Normal"
+          },
+          "optional": false,
+          "doc": "User principal name of the shared mailbox. It may differ from its primary email address."
+        }
+      ],
+      "outputs": [
+        {
+          "name": "folders",
+          "ty": {
+            "base": "Struct",
+            "container": "Array"
+          },
+          "optional": false,
+          "doc": "List of mail folders",
+          "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"OutlookMailFolder\",\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"display_name\":{\"type\":\"string\"},\"parent_folder_id\":{\"type\":[\"string\",\"null\"]},\"child_folder_count\":{\"type\":\"integer\",\"format\":\"int64\"},\"unread_item_count\":{\"type\":\"integer\",\"format\":\"int64\"},\"total_item_count\":{\"type\":\"integer\",\"format\":\"int64\"}},\"required\":[\"id\",\"display_name\",\"child_folder_count\",\"unread_item_count\",\"total_item_count\"]}"
+        },
+        {
+          "name": "count",
+          "ty": {
+            "base": "int",
+            "container": "Normal"
+          },
+          "optional": false,
+          "doc": "Number of folders"
+        },
+        {
+          "name": "error_message",
+          "ty": {
+            "base": "string",
+            "container": "Normal"
+          },
+          "optional": false
+        }
+      ],
+      "impure": true,
+      "doc": "List Shared Mail Folders in a mailbox delegated to the signed-in user. Exchange mailbox permissions are also required.",
+      "namespace": "microsoft.outlook.shared",
+      "alias": "listMailFolders"
+    },
+    {
+      "node_type": "data_microsoft_outlook_shared_list_messages",
+      "display": "dataMicrosoftOutlookSharedListMessages",
+      "friendly": "List Shared Messages",
+      "category": "Data/Microsoft/Outlook/Shared Mailboxes",
+      "inputs": [
+        {
+          "name": "provider",
+          "ty": {
+            "base": "Struct",
+            "container": "Normal"
+          },
+          "optional": false,
+          "doc": "Microsoft Graph provider",
+          "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"MicrosoftGraphProvider\",\"description\":\"Microsoft Graph provider - works with OAuth or access tokens\",\"type\":\"object\",\"properties\":{\"provider_id\":{\"type\":\"string\"},\"access_token\":{\"type\":\"string\"},\"base_url\":{\"type\":\"string\"}},\"required\":[\"provider_id\",\"access_token\",\"base_url\"]}"
+        },
+        {
+          "name": "folder_id",
+          "ty": {
+            "base": "string",
+            "container": "Normal"
+          },
+          "optional": true,
+          "doc": "Mail folder ID or well-known name. Empty lists all messages; use inbox for Inbox."
+        },
+        {
+          "name": "filter",
+          "ty": {
+            "base": "string",
+            "container": "Normal"
+          },
+          "optional": true,
+          "doc": "OData filter (e.g., 'isRead eq false')"
+        },
+        {
+          "name": "top",
+          "ty": {
+            "base": "int",
+            "container": "Normal"
+          },
+          "optional": true,
+          "doc": "Maximum messages to return"
+        },
+        {
+          "name": "mailbox",
+          "ty": {
+            "base": "string",
+            "container": "Normal"
+          },
+          "optional": false,
+          "doc": "User principal name of the shared mailbox. It may differ from its primary email address."
+        }
+      ],
+      "outputs": [
+        {
+          "name": "messages",
+          "ty": {
+            "base": "Struct",
+            "container": "Array"
+          },
+          "optional": false,
+          "doc": "List of email messages",
+          "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"OutlookMessage\",\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"subject\":{\"type\":[\"string\",\"null\"]},\"body_preview\":{\"type\":[\"string\",\"null\"]},\"body_content\":{\"type\":[\"string\",\"null\"]},\"body_content_type\":{\"type\":[\"string\",\"null\"]},\"from\":{\"anyOf\":[{\"$ref\":\"#/$defs/OutlookEmailAddress\"},{\"type\":\"null\"}]},\"to_recipients\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/OutlookEmailAddress\"}},\"cc_recipients\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/OutlookEmailAddress\"}},\"received_date_time\":{\"type\":[\"string\",\"null\"]},\"sent_date_time\":{\"type\":[\"string\",\"null\"]},\"has_attachments\":{\"type\":\"boolean\"},\"is_read\":{\"type\":\"boolean\"},\"is_draft\":{\"type\":\"boolean\"},\"importance\":{\"type\":[\"string\",\"null\"]},\"web_link\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"id\",\"to_recipients\",\"cc_recipients\",\"has_attachments\",\"is_read\",\"is_draft\"],\"$defs\":{\"OutlookEmailAddress\":{\"type\":\"object\",\"properties\":{\"name\":{\"type\":[\"string\",\"null\"]},\"address\":{\"type\":\"string\"}},\"required\":[\"address\"]}}}"
+        },
+        {
+          "name": "count",
+          "ty": {
+            "base": "int",
+            "container": "Normal"
+          },
+          "optional": false,
+          "doc": "Number of messages"
+        },
+        {
+          "name": "error_message",
+          "ty": {
+            "base": "string",
+            "container": "Normal"
+          },
+          "optional": false
+        }
+      ],
+      "impure": true,
+      "doc": "List Shared Messages in a mailbox delegated to the signed-in user. Exchange mailbox permissions are also required.",
+      "namespace": "microsoft.outlook.shared",
+      "alias": "listMessages"
+    },
+    {
+      "node_type": "data_microsoft_outlook_shared_send_message",
+      "display": "dataMicrosoftOutlookSharedSendMessage",
+      "friendly": "Send Shared Message",
+      "category": "Data/Microsoft/Outlook/Shared Mailboxes",
+      "inputs": [
+        {
+          "name": "provider",
+          "ty": {
+            "base": "Struct",
+            "container": "Normal"
+          },
+          "optional": false,
+          "doc": "Microsoft Graph provider",
+          "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"MicrosoftGraphProvider\",\"description\":\"Microsoft Graph provider - works with OAuth or access tokens\",\"type\":\"object\",\"properties\":{\"provider_id\":{\"type\":\"string\"},\"access_token\":{\"type\":\"string\"},\"base_url\":{\"type\":\"string\"}},\"required\":[\"provider_id\",\"access_token\",\"base_url\"]}"
+        },
+        {
+          "name": "to",
+          "ty": {
+            "base": "string",
+            "container": "Normal"
+          },
+          "optional": false,
+          "doc": "Recipient email addresses (comma-separated)"
+        },
+        {
+          "name": "cc",
+          "ty": {
+            "base": "string",
+            "container": "Normal"
+          },
+          "optional": true,
+          "doc": "CC recipients (comma-separated)"
+        },
+        {
+          "name": "subject",
+          "ty": {
+            "base": "string",
+            "container": "Normal"
+          },
+          "optional": false,
+          "doc": "Email subject"
+        },
+        {
+          "name": "body",
+          "ty": {
+            "base": "string",
+            "container": "Normal"
+          },
+          "optional": false,
+          "doc": "Email body content"
+        },
+        {
+          "name": "is_html",
+          "ty": {
+            "base": "bool",
+            "container": "Normal"
+          },
+          "optional": true,
+          "doc": "Whether the body is HTML content"
+        },
+        {
+          "name": "attachments",
+          "ty": {
+            "base": "Struct",
+            "container": "Array"
+          },
+          "optional": false,
+          "doc": "Outlook attachments to include, such as those from Get Message Attachments",
+          "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"OutlookAttachment\",\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"filename\":{\"type\":[\"string\",\"null\"]},\"content_type\":{\"type\":[\"string\",\"null\"]},\"size\":{\"type\":\"integer\",\"format\":\"int64\"},\"is_inline\":{\"type\":\"boolean\"},\"content_id\":{\"type\":[\"string\",\"null\"]},\"content_location\":{\"type\":[\"string\",\"null\"]},\"attachment_type\":{\"type\":[\"string\",\"null\"]},\"data\":{\"type\":\"array\",\"items\":{\"type\":\"integer\",\"format\":\"uint8\",\"minimum\":0,\"maximum\":255}}},\"required\":[\"id\",\"size\",\"is_inline\",\"data\"]}"
+        },
+        {
+          "name": "save_to_sent_items",
+          "ty": {
+            "base": "bool",
+            "container": "Normal"
+          },
+          "optional": true,
+          "doc": "Save the message to Sent Items folder"
+        },
+        {
+          "name": "files",
+          "ty": {
+            "base": "Struct",
+            "container": "Array"
+          },
+          "optional": true,
+          "doc": "Files to attach, together at most 3 MiB",
+          "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"FlowPath\",\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"store_ref\":{\"type\":\"string\"},\"cache_store_ref\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"path\",\"store_ref\"]}"
+        },
+        {
+          "name": "mailbox",
+          "ty": {
+            "base": "string",
+            "container": "Normal"
+          },
+          "optional": false,
+          "doc": "User principal name of the shared mailbox. It may differ from its primary email address."
+        },
+        {
+          "name": "from_address",
+          "ty": {
+            "base": "string",
+            "container": "Normal"
+          },
+          "optional": false,
+          "doc": "Primary SMTP email address of the shared mailbox. This can differ from its UPN."
+        }
+      ],
+      "outputs": [
+        {
+          "name": "error_message",
+          "ty": {
+            "base": "string",
+            "container": "Normal"
+          },
+          "optional": false
+        }
+      ],
+      "impure": true,
+      "doc": "Send from a shared mailbox using its Sent Items folder. Requires Mail.Send.Shared, Exchange Full Access, and Send As or Send on Behalf permission.",
+      "namespace": "microsoft.outlook.shared",
       "alias": "sendMessage"
     },
     {
@@ -96187,8 +96693,8 @@
             "container": "Normal"
           },
           "optional": false,
-          "doc": "Timestamp, series ID, target and covariate columns; no automatic resampling",
-          "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"ForecastTableMapping\",\"type\":\"object\",\"properties\":{\"timestamp\":{\"description\":\"Native timestamp/date, date text, or Unix epoch column. Precision must be whole milliseconds.\",\"type\":\"string\"},\"timestamp_format\":{\"description\":\"Auto detects text formats and epoch units. Omission retains integer-as-milliseconds compatibility.\",\"anyOf\":[{\"$ref\":\"#/$defs/ForecastTimestampFormat\"},{\"type\":\"null\"}]},\"series_id\":{\"description\":\"String or integer column identifying independent series. Omit for a single series.\",\"type\":[\"string\",\"null\"],\"default\":null},\"targets\":{\"description\":\"Numeric target columns modeled jointly within each series. Nulls are missing observations.\",\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"past_covariates\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"default\":[]},\"known_covariates\":{\"description\":\"Numeric columns present in both source and future_source.\",\"type\":\"array\",\"items\":{\"type\":\"string\"},\"default\":[]},\"frequency_ms\":{\"description\":\"Positive spacing in milliseconds. Omit to infer it from each series' history.\",\"type\":[\"integer\",\"null\"],\"format\":\"int64\",\"default\":null}},\"required\":[\"timestamp\",\"targets\"],\"$defs\":{\"ForecastTimestampFormat\":{\"type\":\"string\",\"enum\":[\"auto\",\"unix_seconds\",\"unix_milliseconds\",\"unix_microseconds\",\"unix_nanoseconds\",\"day_first\",\"month_first\"]}}}"
+          "doc": "Timestamp, series ID, target and covariate columns, and an optional resample interval that combines rows per interval",
+          "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"ForecastTableMapping\",\"type\":\"object\",\"properties\":{\"timestamp\":{\"description\":\"Native timestamp/date, date text, or Unix epoch column. Precision must be whole milliseconds.\",\"type\":\"string\"},\"timestamp_format\":{\"description\":\"Auto detects text formats and epoch units. Omission retains integer-as-milliseconds compatibility.\",\"anyOf\":[{\"$ref\":\"#/$defs/ForecastTimestampFormat\"},{\"type\":\"null\"}]},\"series_id\":{\"description\":\"String or integer column identifying independent series. Omit for a single series.\",\"type\":[\"string\",\"null\"],\"default\":null},\"targets\":{\"description\":\"Numeric target columns modeled jointly within each series. Nulls are missing observations.\",\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"past_covariates\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"default\":[]},\"known_covariates\":{\"description\":\"Numeric columns present in both source and future_source.\",\"type\":\"array\",\"items\":{\"type\":\"string\"},\"default\":[]},\"frequency_ms\":{\"description\":\"Positive spacing in milliseconds. Omit to infer it from each series' history.\",\"type\":[\"integer\",\"null\"],\"format\":\"int64\",\"default\":null},\"resample\":{\"description\":\"Combine rows into fixed intervals before forecasting. Omit to use rows as they are.\",\"anyOf\":[{\"$ref\":\"#/$defs/ForecastResample\"},{\"type\":\"null\"}]}},\"required\":[\"timestamp\",\"targets\"],\"$defs\":{\"ForecastTimestampFormat\":{\"type\":\"string\",\"enum\":[\"auto\",\"unix_seconds\",\"unix_milliseconds\",\"unix_microseconds\",\"unix_nanoseconds\",\"day_first\",\"month_first\"]},\"ForecastResample\":{\"type\":\"object\",\"properties\":{\"every\":{\"description\":\"Interval length in `unit`s, at least 1.\",\"type\":\"integer\",\"format\":\"uint32\",\"minimum\":0},\"unit\":{\"$ref\":\"#/$defs/ForecastIntervalUnit\"},\"aggregation\":{\"description\":\"How the rows inside one interval become a single value.\",\"$ref\":\"#/$defs/ForecastAggregation\"},\"empty_intervals\":{\"description\":\"What an interval without rows holds. Count is always 0.\",\"$ref\":\"#/$defs/ForecastEmptyIntervals\",\"default\":\"missing\"},\"origin_ms\":{\"description\":\"Fixed units only: interval boundaries fall on origin_ms + k times the interval. Omit for UTC\\nalignment (days at midnight UTC, weeks on Monday 00:00 UTC).\",\"type\":[\"integer\",\"null\"],\"format\":\"int64\"}},\"required\":[\"every\",\"unit\",\"aggregation\"]},\"ForecastIntervalUnit\":{\"type\":\"string\",\"enum\":[\"millisecond\",\"second\",\"minute\",\"hour\",\"day\",\"week\",\"month\",\"quarter\",\"year\"]},\"ForecastAggregation\":{\"oneOf\":[{\"type\":\"string\",\"enum\":[\"sum\",\"mean\",\"min\",\"max\"]},{\"description\":\"Earliest row in the interval.\",\"type\":\"string\",\"const\":\"first\"},{\"description\":\"Latest row in the interval.\",\"type\":\"string\",\"const\":\"last\"},{\"description\":\"Number of rows, nulls included.\",\"type\":\"string\",\"const\":\"count\"}]},\"ForecastEmptyIntervals\":{\"oneOf\":[{\"description\":\"Empty intervals are missing observations.\",\"type\":\"string\",\"const\":\"missing\"},{\"description\":\"Empty intervals count as 0.\",\"type\":\"string\",\"const\":\"zero\"}]}}}"
         },
         {
           "name": "horizon",

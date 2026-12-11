@@ -17,7 +17,7 @@ fn capabilities_for(model: &str) -> ImageCapabilities {
 
 #[test]
 fn openrouter_wire_locks_model_count_and_streaming() {
-    let body = wire_body(Provider::OpenRouter, "google/test-image", &request()).unwrap();
+    let body = wire_body(&Provider::OpenRouter, "google/test-image", &request()).unwrap();
     assert_eq!(body["model"], "google/test-image");
     assert_eq!(body["n"], 1);
     assert_eq!(body["stream"], false);
@@ -25,7 +25,7 @@ fn openrouter_wire_locks_model_count_and_streaming() {
     assert!(body.get("input_references").is_none());
     let mut negative = request();
     negative.negative_prompt = Some("clouds".into());
-    assert!(wire_body(Provider::OpenRouter, "google/test-image", &negative).is_err());
+    assert!(wire_body(&Provider::OpenRouter, "google/test-image", &negative).is_err());
     for field in [
         "n",
         "stream",
@@ -48,37 +48,37 @@ fn cloudflare_uses_fixed_steps_and_native_dimensions() {
     let mut payload = request();
     payload.seed = Some(12);
     assert_eq!(
-        wire_body(Provider::Cloudflare, FLUX, &payload).unwrap(),
+        wire_body(&Provider::Cloudflare, FLUX, &payload).unwrap(),
         json!({"prompt":"a mountain","seed":12,"steps":4})
     );
     payload.size = Some("1024x1024".into());
     payload.aspect_ratio = Some("1:1".into());
     assert_eq!(
-        wire_body(Provider::Cloudflare, FLUX, &payload).unwrap(),
+        wire_body(&Provider::Cloudflare, FLUX, &payload).unwrap(),
         json!({"prompt":"a mountain","seed":12,"steps":4})
     );
     payload.size = None;
     payload.aspect_ratio = Some("16:9".into());
-    assert!(wire_body(Provider::Cloudflare, FLUX, &payload).is_err());
-    let body = wire_body(Provider::Cloudflare, SDXL, &payload).unwrap();
+    assert!(wire_body(&Provider::Cloudflare, FLUX, &payload).is_err());
+    let body = wire_body(&Provider::Cloudflare, SDXL, &payload).unwrap();
     assert_eq!(body["width"], 1024);
     assert_eq!(body["height"], 576);
     assert_eq!(body["num_steps"], 20);
     payload.negative_prompt = Some("clouds".into());
     payload.size = Some("768x1024".into());
     payload.aspect_ratio = None;
-    let body = wire_body(Provider::Cloudflare, SDXL, &payload).unwrap();
+    let body = wire_body(&Provider::Cloudflare, SDXL, &payload).unwrap();
     assert_eq!(body["negative_prompt"], "clouds");
     assert_eq!(body["width"], 768);
     payload.quality = Some("high".into());
-    assert!(wire_body(Provider::Cloudflare, SDXL, &payload).is_err());
+    assert!(wire_body(&Provider::Cloudflare, SDXL, &payload).is_err());
     let mut format = request();
     format.output_format = Some("png".into());
-    assert!(wire_body(Provider::Cloudflare, FLUX, &format).is_err());
-    assert!(wire_body(Provider::Cloudflare, SDXL, &format).is_ok());
+    assert!(wire_body(&Provider::Cloudflare, FLUX, &format).is_err());
+    assert!(wire_body(&Provider::Cloudflare, SDXL, &format).is_ok());
     assert!(
         wire_body(
-            Provider::Cloudflare,
+            &Provider::Cloudflare,
             "@cf/black-forest-labs/flux-2-dev",
             &request()
         )
@@ -106,20 +106,20 @@ fn cloudflare_account_and_model_cannot_escape_the_endpoint() {
 #[test]
 fn binary_and_base64_responses_report_the_actual_image_format() {
     let png = b"\x89PNG\r\n\x1a\nfixture";
-    let image = parse_response(Provider::Cloudflare, "image/png", png).unwrap();
+    let image = parse_response(&Provider::Cloudflare, "image/png", png).unwrap();
     assert_eq!(image.image.mime_type, "image/png");
     let jpeg = b"\xff\xd8\xfffixture";
     let bytes =
         serde_json::to_vec(&json!({"success":true,"result":{"image":STANDARD.encode(jpeg)}}))
             .unwrap();
-    let image = parse_response(Provider::Cloudflare, "application/json", &bytes).unwrap();
+    let image = parse_response(&Provider::Cloudflare, "application/json", &bytes).unwrap();
     assert_eq!(image.image.mime_type, "image/jpeg");
     let bytes = serde_json::to_vec(
         &json!({"data":[{"b64_json":STANDARD.encode(png),"media_type":"image/jpeg"}],
         "usage":{"cost":0.01}}),
     )
     .unwrap();
-    let image = parse_response(Provider::OpenRouter, "application/json", &bytes).unwrap();
+    let image = parse_response(&Provider::OpenRouter, "application/json", &bytes).unwrap();
     assert_eq!(image.image.mime_type, "image/png");
     assert_eq!(image.usage.unwrap()["cost"], 0.01);
 }
@@ -135,7 +135,7 @@ fn responses_require_one_inline_raster_image_and_never_fetch_urls() {
         json!({"error":{"message":"secret provider error"}}),
     ] {
         let error = parse_response(
-            Provider::OpenRouter,
+            &Provider::OpenRouter,
             "application/json",
             &serde_json::to_vec(&value).unwrap(),
         )
@@ -146,18 +146,28 @@ fn responses_require_one_inline_raster_image_and_never_fetch_urls() {
     assert!(image_data(&vec![0; MAX_IMAGE_BYTES + 1]).is_err());
 }
 
+pub(super) fn rate(input: i64, output: i64, request: i64) -> HostedRateSnapshot {
+    serde_json::from_value(json!({
+        "version": "test-rate",
+        "input_micro_usd_per_million_tokens": input,
+        "output_micro_usd_per_million_tokens": output,
+        "request_micro_usd": request,
+        "context_tokens": 1,
+    }))
+    .unwrap()
+}
+
 #[test]
 fn settlement_uses_reported_cost_without_adding_the_reserved_maximum() {
+    let charged = |provider: &Provider, usage: Option<&Value>| {
+        charge(provider, usage, &rate(0, 0, 5_000), &request()).cost
+    };
     assert_eq!(
-        settlement_cost(
-            Provider::OpenRouter,
-            Some(&json!({"cost":0.0123451})),
-            100_000
-        ),
+        charged(&Provider::OpenRouter, Some(&json!({"cost":0.0123451}))),
         Some(12_346)
     );
     assert_eq!(
-        settlement_cost(Provider::OpenRouter, Some(&json!({"cost":0})), 100_000),
+        charged(&Provider::OpenRouter, Some(&json!({"cost":0}))),
         Some(0)
     );
     for usage in [
@@ -168,15 +178,9 @@ fn settlement_uses_reported_cost_without_adding_the_reserved_maximum() {
         Some(json!({"cost":"0.01"})),
         Some(json!({"cost":1e100})),
     ] {
-        assert_eq!(
-            settlement_cost(Provider::OpenRouter, usage.as_ref(), 100_000),
-            None
-        );
+        assert_eq!(charged(&Provider::OpenRouter, usage.as_ref()), None);
     }
-    assert_eq!(
-        settlement_cost(Provider::Cloudflare, None, 5_000),
-        Some(5_000)
-    );
+    assert_eq!(charged(&Provider::Cloudflare, None), Some(5_000));
 }
 
 #[test]
@@ -240,7 +244,7 @@ async fn openrouter_transport_sends_one_bounded_request_and_normalizes_the_respo
             key: "server-owned-key".into(),
             capabilities: Some(capabilities_for("google/image")),
         },
-        Provider::OpenRouter,
+        &Provider::OpenRouter,
         "google/image",
         &request(),
         2000,
@@ -272,7 +276,7 @@ async fn invalid_request_headers_do_not_mark_a_provider_request_started() {
             key: "invalid\nkey".into(),
             capabilities: Some(capabilities_for("google/image")),
         },
-        Provider::OpenRouter,
+        &Provider::OpenRouter,
         "google/image",
         &request(),
         100,
@@ -313,7 +317,7 @@ async fn image_credentials_are_never_forwarded_on_redirect() {
             key: "server-owned-key".into(),
             capabilities: Some(capabilities_for("google/image")),
         },
-        Provider::OpenRouter,
+        &Provider::OpenRouter,
         "google/image",
         &request(),
         2000,
@@ -336,7 +340,7 @@ fn advertised_capabilities_adapt_pixel_sizes_before_generation() {
     input.size = Some("1536x1024".into());
     let body = prepared_body(
         &connection,
-        Provider::OpenRouter,
+        &Provider::OpenRouter,
         "qwen/qwen-image-3",
         &input,
     )
@@ -359,7 +363,7 @@ async fn unsupported_options_fail_before_a_generation_is_dispatched() {
             key: "private".into(),
             capabilities: Some(capabilities_for("qwen/qwen-image-3")),
         },
-        Provider::OpenRouter,
+        &Provider::OpenRouter,
         "qwen/qwen-image-3",
         &input,
         100,
@@ -412,7 +416,7 @@ async fn provider_failures_keep_safe_status_and_category_without_retrying() {
                 key: "private".into(),
                 capabilities: Some(capabilities_for("qwen/qwen-image-3")),
             },
-            Provider::OpenRouter,
+            &Provider::OpenRouter,
             "qwen/qwen-image-3",
             &request(),
             2000,
@@ -449,7 +453,7 @@ async fn a_provider_timeout_has_a_distinct_error_and_no_request_details() {
             key: "private-key".into(),
             capabilities: Some(capabilities_for("qwen/qwen-image-3")),
         },
-        Provider::OpenRouter,
+        &Provider::OpenRouter,
         "qwen/qwen-image-3",
         &request(),
         50,

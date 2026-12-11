@@ -12,6 +12,7 @@ import {
 	supportsCustomRequestParams,
 	withCustomRequestParams,
 } from "../../lib/bit/custom-request-params";
+import { isNativeOnlyProviderName } from "../../lib/bit/external-model-providers";
 import { isHostedAudio } from "../../lib/bit/hosted-audio";
 import { isHostedImageGeneration } from "../../lib/bit/hosted-image-generation";
 import { HOSTING_REGION_KEY } from "../../lib/bit/hosting-region";
@@ -66,6 +67,7 @@ const HINTS: Record<string, string> = {
 const ProviderScope = createContext<"custom" | "admin">("admin");
 const CUSTOM_PROVIDERS = [
 	"claude-code",
+	"antigravity",
 	"codex",
 	"github-copilot",
 	"microsoft-copilot",
@@ -93,6 +95,7 @@ const CUSTOM_PROVIDERS = [
 ];
 const PROVIDER_LABELS: Record<string, string> = {
 	"claude-code": "Claude Code",
+	antigravity: "Antigravity",
 	codex: "Codex (ChatGPT)",
 	"github-copilot": "GitHub Copilot",
 	"microsoft-copilot": "Microsoft 365 Copilot",
@@ -143,9 +146,9 @@ function ParameterValue({
 			...(scope === "custom"
 				? CUSTOM_PROVIDERS.filter(
 						(provider) =>
-							provider !== "claude-code" ||
+							!isNativeOnlyProviderName(`custom:${provider}`) ||
 							canUseNativeProviders ||
-							current === "custom:claude-code",
+							current === `custom:${provider}`,
 					).map((provider) => ({
 						value: `custom:${provider}`,
 						label: PROVIDER_LABELS[provider],

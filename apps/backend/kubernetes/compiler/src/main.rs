@@ -18,7 +18,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let port = std::env::var("PORT").unwrap_or_else(|_| "8080".to_string());
     let metrics_port = std::env::var("METRICS_PORT").unwrap_or_else(|_| "9090".to_string());
 
-    let app = compiler_router(state).route("/metrics", get(metrics::handler));
+    let app = compiler_router(state)
+        .layer(axum::middleware::from_fn(flow_like_telemetry::http::track))
+        .route("/metrics", get(metrics::handler));
     let metrics_app = axum::Router::new().route("/metrics", get(metrics::handler));
 
     let addr = format!("0.0.0.0:{port}");

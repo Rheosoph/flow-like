@@ -220,7 +220,7 @@ fn create_schema() -> Value {
     crew_properties(
         &mut properties,
         "Apps from list_apps the bot may use with the owner's role there. Needs the selected_apps capability.",
-        "Where the bot runs: server (default when signed in; works while the owner is offline), desktop (this computer, needed for computer_use, browser_use, command_line and encryption unless a device runs it) or device (one of the owner's devices from list_bot_devices, with device_id). Signed out, bots always run on this desktop.",
+        "Where the bot runs: server (default when signed in; works while the owner is offline), desktop (this computer, needed for computer_use, browser_use and encryption unless a device runs it) or device (one of the owner's devices from list_bot_devices, with device_id). Signed out, bots always run on this desktop.",
     );
     properties.insert(
         "name".into(),
@@ -243,7 +243,7 @@ fn update_schema() -> Value {
     }})
 }
 
-const CREATE_DESCRIPTION: &str = "Create a new bot for the owner. A bot is a persona that chats in its own conversation and in rooms, acts with the owner's rights and holds only the capabilities you switch on. Give it a short name, a one-line description and instructions (its system prompt: role, tone, what to do and what to avoid). Switch on only the capabilities the purpose needs: internet (web research), web_requests (direct API and URL calls), memory, scheduling (one-time and recurring tasks), push_notifications, email, selected_apps (with app_ids) or profile_apps (every app of the current profile), storage, data_studio, documents, barcodes (QR codes and barcodes in images), knowledge, code_execution, image_generation, skills, connectors, channels, delegation, user_context, webhook; computer_use, browser_use, command_line and encryption need location desktop or device. To run it on one of the owner's devices, call list_bot_devices and use location device with that device_id. Set classification when the bot handles confidential or personal data. Use bot_models for exact model ids; omit models to use the owner's defaults. Building apps, workflows and pages stays your work: build the app first, then give the bot that app. Every call asks the owner, including in auto mode.";
+const CREATE_DESCRIPTION: &str = "Create a new bot for the owner. A bot is a persona that chats in its own conversation and in rooms, acts with the owner's rights and holds only the capabilities you switch on. Give it a short name, a one-line description and instructions (its system prompt: role, tone, what to do and what to avoid). Switch on only the capabilities the purpose needs: internet (web research), web_requests (direct API and URL calls), memory, scheduling (one-time and recurring tasks), push_notifications, email, selected_apps (with app_ids) or profile_apps (every app of the current profile), storage, data_studio, documents, barcodes (QR codes and barcodes in images), knowledge, code_execution, image_generation, skills, connectors, channels, delegation, user_context, webhook, command_line (on the server a sandbox with bash, coreutils and Python; on a desktop or device that machine's own shell); computer_use, browser_use and encryption need location desktop or device. To run it on one of the owner's devices, call list_bot_devices and use location device with that device_id. Set classification when the bot handles confidential or personal data. Use bot_models for exact model ids; omit models to use the owner's defaults. Building apps, workflows and pages stays your work: build the app first, then give the bot that app. Every call asks the owner, including in auto mode.";
 
 const UPDATE_DESCRIPTION: &str = "Change another bot's settings: name, description, instructions (system prompt), capabilities, models, look, data classification, where it runs (location, device_id), apps (app_ids) or what it may do in each app (app_restrictions). Read get_bot first. Send only the fields to change; null clears a nullable field. capabilities and app_ids replace the full list; model and classification fields are patched individually; each app_restrictions entry replaces that app's restrictions. Flux itself can't be moved. Flux's own capabilities are fixed; change your own name, description, instructions or models with bot_update_configuration. Every call asks the owner, including in auto mode. Changes apply from the bot's next turn.";
 
@@ -1420,7 +1420,7 @@ mod tests {
         .unwrap();
         assert_eq!(request, json!({"location": "device", "device_id": "dev-1"}));
         let device =
-            json!({"location": "device", "capabilities": ["command_line"], "device_id": "dev-1"});
+            json!({"location": "device", "capabilities": ["computer_use"], "device_id": "dev-1"});
         let request = update_request(&json!({"device_id": "dev-2"}), &device)
             .unwrap()
             .unwrap();
@@ -1431,7 +1431,7 @@ mod tests {
         assert_eq!(home, json!({"location": "desktop", "device_id": null}));
 
         let error = update_request(&json!({"location": "server"}), &device).unwrap_err();
-        assert!(error.message.contains("command_line"), "{}", error.message);
+        assert!(error.message.contains("computer_use"), "{}", error.message);
         let moved = update_request(
             &json!({"location": "server", "capabilities": ["internet"]}),
             &device,
@@ -1748,7 +1748,7 @@ mod tests {
             vec![
                 json!({"id": "bot_general", "system": "general", "name": null, "capabilities": ["internet"], "location": "server"}),
                 json!({"id": "bot_flux", "system": "flux", "name": null, "capabilities": ["flowpilot"], "location": "server"}),
-                json!({"id": "bot_scout", "system": null, "name": "Scout", "capabilities": ["internet", "selected_apps", "command_line"], "location": "desktop", "model": {}}),
+                json!({"id": "bot_scout", "system": null, "name": "Scout", "capabilities": ["internet", "selected_apps", "browser_use"], "location": "desktop", "model": {}}),
             ],
             vec![CrewApp {
                 app_id: "app-1".into(),

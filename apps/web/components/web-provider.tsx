@@ -79,7 +79,10 @@ import {
 	WebWidgetState,
 } from "../lib/web-states";
 import { WebAnalyticsState } from "../lib/web-states/analytics-state";
-import type { WebBackendRef } from "../lib/web-states/api-utils";
+import {
+	type WebBackendRef,
+	getApiAccountId,
+} from "../lib/web-states/api-utils";
 import { WebBotState } from "../lib/web-states/bot-state";
 import { WebBotTeamState } from "../lib/web-states/bot-team-state";
 import { WebInboxState } from "../lib/web-states/inbox-state";
@@ -158,7 +161,7 @@ export class WebBackend implements IBackendState {
 		this.inboxState = withEndToEnd(
 			new WebInboxState(this.backendRef),
 			browserInboxCrypto,
-			() => this.backendRef.auth?.user?.profile?.sub,
+			() => getApiAccountId(this.backendRef),
 		);
 		this.meetingClient = createWebMeetingClient(this.backendRef);
 		this.usageState = new WebUsageState(this.backendRef);

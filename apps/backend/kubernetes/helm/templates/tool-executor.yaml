@@ -1,0 +1,192 @@
+{{- if and (eq .Values.execution.isolationMode "per_run") .Values.toolExecutor.enabled }}
+{{- $image := required "executionManager.sandbox.image must pin the executor image by digest" .Values.executionManager.sandbox.image }}
+{{- $name := printf "%s-tool-executor" (include "flow-like.fullname" .) }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "flow-like.labels" . | nindent 4 }}
+    app.kubernetes.io/component: tool-executor
+spec:
+  {{- if not .Values.toolExecutor.autoscaling.enabled }}
+  replicas: {{ .Values.toolExecutor.replicaCount }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "flow-like.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: tool-executor
+  template:
+    metadata:
+      labels:
+        {{- include "flow-like.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: tool-executor
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      runtimeClassName: {{ required "runtimeClass.name is required for per_run isolation" .Values.runtimeClass.name | quote }}
+      terminationGracePeriodSeconds: 360
+      securityContext:
+        fsGroup: 1000
+      {{- with .Values.executionManager.sandbox.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.executionManager.sandbox.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: tool-executor
+          image: {{ $image | quote }}
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+            seccompProfile: {type: RuntimeDefault}
+          volumeMounts:
+            {{- include "flow-like.trustMount" . | nindent 12 }}
+            - {name: tmp, mountPath: /tmp}
+          readinessProbe:
+            httpGet: {path: /ready, port: http}
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+          env:
+            {{- include "flow-like.trustEnv" . | nindent 12 }}
+            # The binary's shared server mode; ingress admits only the API's tool calls.
+            - {name: EXECUTION_ISOLATION_MODE, value: trusted_shared}
+            - {name: EXECUTOR_SERVER_MODE, value: "true"}
+            - {name: EXECUTION_TIMEOUT_SECONDS, value: "300"}
+            - {name: MAX_CONCURRENT_EXECUTIONS, value: {{ .Values.toolExecutor.maxConcurrentJobs | quote }}}
+            - {name: PORT, value: {{ .Values.toolExecutor.service.port | quote }}}
+            - {name: METRICS_PORT, value: "9090"}
+            - {name: HOME, value: /tmp}
+            - {name: TMPDIR, value: /tmp}
+            - {name: RUST_LOG, value: info}
+            - name: API_BASE_URL
+              value: {{ printf "http://%s-api:%d" (include "flow-like.fullname" .) (int .Values.api.service.port) | quote }}
+            - name: BACKEND_PUB
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "flow-like.jwtSecretName" . }}
+                  key: BACKEND_PUB
+            - name: BACKEND_KID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "flow-like.jwtSecretName" . }}
+                  key: BACKEND_KID
+          ports:
+            - {containerPort: {{ .Values.toolExecutor.service.port }}, name: http}
+            - {containerPort: 9090, name: metrics}
+          {{- with .Values.toolExecutor.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+      volumes:
+        {{- include "flow-like.trustVolume" . | nindent 8 }}
+        - name: tmp
+          emptyDir: {sizeLimit: {{ .Values.toolExecutor.tmpSize }}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "flow-like.labels" . | nindent 4 }}
+    app.kubernetes.io/component: tool-executor
+spec:
+  type: ClusterIP
+  ports:
+    - {port: {{ .Values.toolExecutor.service.port }}, targetPort: http, protocol: TCP, name: http}
+    - {port: 9090, targetPort: metrics, protocol: TCP, name: metrics}
+  selector:
+    {{- include "flow-like.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: tool-executor
+{{- if .Values.toolExecutor.autoscaling.enabled }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "flow-like.labels" . | nindent 4 }}
+    app.kubernetes.io/component: tool-executor
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ $name }}
+  minReplicas: {{ .Values.toolExecutor.autoscaling.minReplicas }}
+  maxReplicas: {{ .Values.toolExecutor.autoscaling.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: {type: Utilization, averageUtilization: {{ .Values.toolExecutor.autoscaling.targetCPUUtilization }}}
+{{- end }}
+{{- if .Values.networkPolicy.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-egress
+  labels:
+    {{- include "flow-like.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "flow-like.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: tool-executor
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "flow-like.api.selectorLabels" . | nindent 14 }}
+      ports: [{protocol: TCP, port: 8080}]
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "flow-like.selectorLabels" . | nindent 14 }}
+              app.kubernetes.io/component: object-gateway
+      ports: [{protocol: TCP, port: 9000}]
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 127.0.0.0/8, 169.254.0.0/16]
+      ports: [{protocol: TCP, port: 443}]
+    {{- with .Values.networkPolicy.executionGatewayExtraEgress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+---
+# Kubernetes NetworkPolicy permits local-node traffic; Cilium deny rules close it.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: {{ $name }}-host-deny
+  labels:
+    {{- include "flow-like.labels" . | nindent 4 }}
+spec:
+  endpointSelector:
+    matchLabels:
+      {{- include "flow-like.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: tool-executor
+  egressDeny:
+    - toEntities: [host, remote-node, kube-apiserver]
+    - toCIDR:
+        - 169.254.0.0/16
+        - 100.100.100.200/32
+        - 168.63.129.16/32
+        - fd00:ec2::254/128
+        - fd00:ec2::23/128
+        - fd20:ce::254/128
+{{- end }}
+{{- end }}

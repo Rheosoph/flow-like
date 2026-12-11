@@ -79,6 +79,36 @@ describe("app visibility resolution", () => {
 		expect(mocks.visibilityPut).not.toHaveBeenCalled();
 	});
 
+	// A hosted bot's workspace app has no manifest here. Its files were signed
+	// as `asset://` links to a local folder they were never in, so every bot
+	// reply image and PDF failed to load on the desktop.
+	test("files of an app with no local manifest are read from the hub", async () => {
+		mocks.invoke.mockRejectedValue(new Error("App not found"));
+
+		await expect(backend().storesFilesLocally(APP)).resolves.toBe(false);
+	});
+
+	test("signed out, files of an app with no local manifest stay local", async () => {
+		mocks.invoke.mockRejectedValue(new Error("App not found"));
+		const signedOut = new TauriBackend(
+			() => undefined,
+			undefined,
+			{ isAuthenticated: false } as never,
+			undefined,
+		);
+
+		await expect(signedOut.storesFilesLocally(APP)).resolves.toBe(true);
+	});
+
+	test.each([
+		[IAppVisibility.Offline, true],
+		[IAppVisibility.Private, false],
+	])("a %s app stores files locally: %s", async (visibility, local) => {
+		mocks.invoke.mockResolvedValue({ visibility });
+
+		await expect(backend().storesFilesLocally(APP)).resolves.toBe(local);
+	});
+
 	test("a manifest that states no visibility is not cached as offline", async () => {
 		mocks.invoke.mockResolvedValue({});
 

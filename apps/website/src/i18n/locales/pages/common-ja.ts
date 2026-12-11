@@ -42,6 +42,7 @@ export const jaCommon = {
 	"footer.copyright": "© 2026 Flow-Like - ミュンヘンで❤️を込めて作成",
 	"footer.eula": "EULA",
 	"footer.privacy": "プライバシーポリシー",
+	"footer.trustCenter": "トラストセンター",
 	"footer.legal": "法的通知",
 	"footer.dataDeletion": "データ削除",
 

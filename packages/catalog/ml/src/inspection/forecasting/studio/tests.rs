@@ -1,5 +1,5 @@
 use super::{preparation::*, *};
-use crate::inspection::forecasting::tables::preparation::PreparedForecast;
+use crate::inspection::forecasting::tables::preparation::{PreparedForecast, SeriesStep};
 use flow_like_ml_forecast::{ForecastResult, SeriesForecast};
 use flow_like_types::json::json;
 use std::collections::BTreeMap;
@@ -17,6 +17,7 @@ fn request() -> StudioForecastRequest {
             past_covariates: vec!["weather".into()],
             known_covariates: vec!["price".into()],
             frequency_ms: None,
+            resample: None,
         },
         horizon: 2,
         quantile_levels: vec![0.1, 0.5, 0.9],
@@ -120,7 +121,7 @@ fn holdout_excludes_targets_and_past_covariates_but_retains_known_covariates() {
         held.request.series[0].known_covariates,
         [vec![5.0, 6.0, 7.0, 8.0]]
     );
-    assert_eq!(held.clocks, [(20, 10)]);
+    assert_eq!(held.clocks, [(20, SeriesStep::Fixed(10))]);
     prepared.request.series[0].targets[0][2] = 999.0;
     prepared.request.series[0].past_covariates[0][2] = 999.0;
     assert_eq!(
@@ -190,7 +191,7 @@ fn historical_holdout_isolates_targets_past_covariates_and_later_known_values() 
         held.request.series[0].known_covariates,
         [vec![5.0, 6.0, 7.0, 8.0, 9.0, 10.0]]
     );
-    assert_eq!(held.clocks, [(40, 10)]);
+    assert_eq!(held.clocks, [(40, SeriesStep::Fixed(10))]);
 
     for step in 4..8 {
         input.request.series[0].targets[0][step] = 999.0;
@@ -794,4 +795,127 @@ async fn installed_bit_runs_workbench_forecast_and_holdout_without_network() {
     assert_eq!(held.metrics[0].observations, 8);
     assert!(held.metrics[0].mae.is_some_and(f64::is_finite));
     assert!(held.metrics[0].wape.is_some_and(f64::is_finite));
+}
+
+#[test]
+fn history_and_backtest_timestamps_follow_calendar_months() {
+    let step = SeriesStep::Months {
+        every: 1,
+        end_of_month: true,
+    };
+    let at = |year, month, day| {
+        chrono::NaiveDate::from_ymd_opt(year, month, day)
+            .unwrap()
+            .and_time(chrono::NaiveTime::MIN)
+            .and_utc()
+            .timestamp_millis()
+    };
+    assert_eq!(
+        historical_timestamp(at(2026, 3, 31), step, 1).unwrap(),
+        at(2026, 2, 28)
+    );
+    assert_eq!(
+        historical_timestamp(at(2024, 3, 31), step, 1).unwrap(),
+        at(2024, 2, 29)
+    );
+    assert_eq!(
+        historical_timestamp(at(2026, 4, 30), step, 3).unwrap(),
+        at(2026, 1, 31)
+    );
+
+    let request = request();
+    let mut prepared = prepared(&request);
+    prepared.clocks[0] = (
+        at(2026, 4, 15),
+        SeriesStep::Months {
+            every: 1,
+            end_of_month: false,
+        },
+    );
+    let held = backtest(&prepared, 2, 0).unwrap().unwrap();
+    assert_eq!(held.clocks[0].0, at(2026, 2, 15));
+}
+
+#[cfg(any(feature = "inference", feature = "forecasting"))]
+#[test]
+fn inspected_rows_turn_read_problems_into_findings_and_accept_their_fixes() {
+    use flow_like_storage::{
+        arrow_schema::{DataType, TimeUnit},
+        databases::workbench::{SqlColumn, SqlQueryResult},
+    };
+    let column = |name: &str, kind: DataType, position| SqlColumn {
+        name: name.into(),
+        type_name: kind.to_string(),
+        position,
+        metadata: Default::default(),
+    };
+    let nanos = DataType::Timestamp(TimeUnit::Nanosecond, Some("UTC".into()));
+    let rows = |offsets_ms: &[i64]| SqlQueryResult {
+        columns: vec![
+            column("time", nanos.clone(), 0),
+            column("target", DataType::Int64, 1),
+        ],
+        rows: offsets_ms
+            .iter()
+            .map(|ms| json!({"time": (1_796_684_102_400 + ms) * 1_000_000, "target": 1}))
+            .collect(),
+        row_count: offsets_ms.len(),
+        truncated: false,
+    };
+    let mut request = StudioForecastInspectRequest {
+        sql: "SELECT * FROM readings".into(),
+        params: json!({}),
+        mapping: ForecastTableMapping {
+            timestamp: "time".into(),
+            timestamp_format: None,
+            series_id: None,
+            targets: vec!["target".into()],
+            past_covariates: vec![],
+            known_covariates: vec![],
+            frequency_ms: None,
+            resample: None,
+        },
+        horizon: 4,
+        future_sql: None,
+        future_params: json!({}),
+        budget: Default::default(),
+    };
+    let budget = inspect_budget(&request).unwrap();
+    let inspect = |request: &StudioForecastInspectRequest, rows| {
+        inspect_rows(request, budget.clone(), rows, None).unwrap()
+    };
+    let failed = |inspection: StudioForecastInspection| {
+        assert!(!inspection.ready);
+        assert_eq!(inspection.findings.len(), 1);
+        assert_eq!(
+            inspection.findings[0].code,
+            StudioForecastFindingCode::PrepareFailed
+        );
+        inspection.findings[0].message.clone()
+    };
+
+    assert!(failed(inspect(&request, rows(&[]))).contains("no rows"));
+    let cut = SqlQueryResult {
+        truncated: true,
+        ..rows(&[0, 100])
+    };
+    assert!(failed(inspect(&request, cut)).contains("more than"));
+    let mut flags = rows(&[0, 100]);
+    flags.columns[1].type_name = DataType::Boolean.to_string();
+    assert!(failed(inspect(&request, flags)).contains("'target'"));
+
+    let jittered = (0..40)
+        .map(|step| step * 1_000 + [0, 130, 470, 820][step as usize % 4])
+        .collect::<Vec<_>>();
+    let irregular = inspect(&request, rows(&jittered));
+    assert!(!irregular.ready);
+    let finding = irregular
+        .findings
+        .iter()
+        .find(|finding| finding.code == StudioForecastFindingCode::IrregularSpacing)
+        .expect("jittered readings are irregular");
+    finding.fixes[0].mapping.apply(&mut request.mapping);
+    let fixed = inspect(&request, rows(&jittered));
+    assert!(fixed.ready, "{:#?}", fixed.findings);
+    assert_eq!(fixed.rows, 40);
 }

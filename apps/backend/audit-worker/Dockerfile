@@ -15,6 +15,7 @@ ARG CARGO_BUILD_JOBS=1
 ENV CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS}
 RUN --mount=type=cache,target=/cargo-home,id=cargo-home-rust-beta-2026-09-27,sharing=shared \
     --mount=type=cache,target=/app/target,id=cargo-target-audit-worker-rust-beta-2026-09-27,sharing=locked \
+    sh .github/scripts/refresh-cargo-source-mtimes.sh && \
     CARGO_HOME=/cargo-home cargo build --locked --profile server --package flow-like-audit-worker --features "$AUDIT_FEATURES" && \
     cp /app/target/server/flow-like-audit-worker /tmp/flow-like-audit-worker && \
     strip --strip-all /tmp/flow-like-audit-worker

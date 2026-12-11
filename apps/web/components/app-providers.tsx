@@ -5,6 +5,7 @@ import {
 	QueryClient,
 	QueryClientProvider,
 } from "@flow-like/flow-like-ui";
+import { useBackend } from "@flow-like/flow-like-ui";
 import { GuideProvider } from "@flow-like/flow-like-ui/components/guide/guide-provider";
 import { UseKeepAliveHost } from "@flow-like/flow-like-ui/components/interfaces/use-keep-alive";
 import { ThemeProvider } from "@flow-like/flow-like-ui/components/theme-provider";
@@ -22,7 +23,9 @@ import {
 import { trackTabActivity } from "@flow-like/flow-like-ui/lib/tab-dormancy";
 import { I18nProvider } from "@flow-like/locales";
 import dynamic from "next/dynamic";
-import { useEffect } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { useEffect, useRef } from "react";
+import { useAuth } from "react-oidc-context";
 import { AppSidebar } from "../components/app-sidebar";
 import { WebAuthProvider } from "../components/auth-provider";
 import { OAuthCallbackHandler } from "../components/oauth-callback-handler";
@@ -32,6 +35,8 @@ import { SpotlightWrapper } from "../components/spotlight-wrapper";
 import { TelemetryProvider } from "../components/telemetry-provider";
 import { ThemeLoader } from "../components/theme-loader";
 import { WebProvider } from "../components/web-provider";
+import { getPlatformBranding } from "../lib/public-config";
+import { currentRelativeUrl, onboardingHref } from "../lib/return-url";
 
 // Keep the always-mounted chat surfaces out of the synchronous root-layout chunk. The bridge is
 // still rendered unconditionally once its client chunk loads, so it keeps listening independently
@@ -102,6 +107,80 @@ function NetworkAwareProvider({ children }: { children: React.ReactNode }) {
 	return <>{children}</>;
 }
 
+function BrandDocumentSync() {
+	const pathname = usePathname();
+
+	// biome-ignore lint/correctness/useExhaustiveDependencies: Next re-applies the metadata title on every navigation.
+	useEffect(() => {
+		const branding = getPlatformBranding();
+		const targetTitle = branding.title ?? branding.name;
+		if (targetTitle && typeof document !== "undefined") {
+			document.title = targetTitle;
+		}
+	}, [pathname]);
+
+	return null;
+}
+
+const ONBOARDING_GATE_SKIP_PREFIXES = [
+	"/onboarding",
+	"/callback",
+	"/logout",
+	"/join",
+	"/a",
+];
+
+function WebOnboardingGate() {
+	const auth = useAuth();
+	const backend = useBackend();
+	const pathname = usePathname();
+	const router = useRouter();
+	const sub = auth.user?.profile?.sub;
+	const settledSubRef = useRef<string | null>(null);
+
+	useEffect(() => {
+		if (auth.isLoading || !auth.isAuthenticated || !sub) return;
+		if (settledSubRef.current === sub) return;
+		if (
+			pathname &&
+			ONBOARDING_GATE_SKIP_PREFIXES.some(
+				(prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+			)
+		) {
+			return;
+		}
+		const getProfileTemplates = backend.userState.getProfileTemplates;
+		if (!getProfileTemplates) return;
+
+		let cancelled = false;
+		void (async () => {
+			try {
+				const profiles = await backend.userState.getProfiles();
+				if (cancelled) return;
+				if (profiles.length > 0) {
+					settledSubRef.current = sub;
+					return;
+				}
+				const templates = await getProfileTemplates();
+				if (cancelled) return;
+				if (templates.length === 0) {
+					settledSubRef.current = sub;
+					return;
+				}
+				router.replace(onboardingHref(currentRelativeUrl()));
+			} catch {
+				// Transient failure: the next navigation checks again.
+			}
+		})();
+
+		return () => {
+			cancelled = true;
+		};
+	}, [auth.isAuthenticated, auth.isLoading, sub, backend, pathname, router]);
+
+	return null;
+}
+
 export function AppProviders({ children }: { children: React.ReactNode }) {
 	useEffect(() => {
 		const timer = setTimeout(() => {
@@ -130,6 +209,8 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
 							<Toaster />
 							<WebProvider>
 								<WebAuthProvider>
+									<BrandDocumentSync />
+									<WebOnboardingGate />
 									<ThemeLoader />
 									<OAuthCallbackHandler>
 										<OAuthExecutionProvider>

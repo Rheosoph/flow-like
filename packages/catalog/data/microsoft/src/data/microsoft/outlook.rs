@@ -17,6 +17,66 @@ use serde::{Deserialize, Serialize};
 /// base64 adds a third to their size.
 const SEND_MAIL_FILE_BYTES: u64 = 3 * 1024 * 1024;
 
+// Shared nodes carry their own scope declarations, so personal-mail boards keep
+// requesting only Mail.Read or Mail.Send.
+fn shared_mail_node(mut node: Node, name: &str, title: &str, alias: &str, scope: &str) -> Node {
+    node.name = name.to_owned();
+    node.friendly_name = title.to_owned();
+    node.description = format!(
+        "{title} in a mailbox delegated to the signed-in user. Exchange mailbox permissions are also required."
+    );
+    node.category = "Data/Microsoft/Outlook/Shared Mailboxes".to_owned();
+    node.set_flowscript_name("microsoft.outlook.shared", alias);
+    node.set_version(1);
+    node.required_oauth_scopes = None;
+    node.add_required_oauth_scopes(MICROSOFT_PROVIDER_ID, vec![scope]);
+    node.add_input_pin(
+        "mailbox",
+        "Mailbox UPN",
+        "User principal name of the shared mailbox. It may differ from its primary email address.",
+        VariableType::String,
+    );
+    node
+}
+
+fn shared_mailbox_address(value: &str) -> flow_like_types::Result<&str> {
+    let value = value.trim();
+    let parts: Vec<_> = value.split('@').collect();
+    if value.len() > 320
+        || parts.len() != 2
+        || parts.iter().any(|part| part.is_empty())
+        || value
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace() || matches!(c, '/' | '\\' | '?' | '#'))
+    {
+        return Err(flow_like_types::anyhow!(
+            "Enter the shared mailbox's email address"
+        ));
+    }
+    Ok(value)
+}
+
+fn outlook_mail_url(
+    provider: &MicrosoftGraphProvider,
+    mailbox: Option<&str>,
+    suffix: &str,
+) -> String {
+    match mailbox {
+        Some(address) => provider.api_url(&format!(
+            "/users/{}{}",
+            urlencoding::encode(address),
+            suffix
+        )),
+        None => provider.api_url(&format!("/me{suffix}")),
+    }
+}
+
+fn apply_mailbox_sender(payload: &mut Value, mailbox: Option<&str>) {
+    if let Some(address) = mailbox {
+        payload["message"]["from"] = json!({ "emailAddress": { "address": address } });
+    }
+}
+
 // =============================================================================
 // Outlook Types
 // =============================================================================
@@ -296,14 +356,28 @@ impl NodeLogic for ListOutlookMailFoldersNode {
     }
 
     async fn run(&self, context: &mut ExecutionContext) -> flow_like_types::Result<()> {
+        self.run_for_mailbox(context, None).await
+    }
+}
+
+impl ListOutlookMailFoldersNode {
+    async fn run_for_mailbox(
+        &self,
+        context: &mut ExecutionContext,
+        mailbox: Option<&str>,
+    ) -> flow_like_types::Result<()> {
         context.deactivate_exec_pin("exec_out").await?;
         context.deactivate_exec_pin("error").await?;
 
         let provider: MicrosoftGraphProvider = context.evaluate_pin("provider").await?;
 
         let client = GuardedHttpClient::new(context.execution_environment())?;
-        match graph_get_paginated_values(&client, &provider, provider.api_url("/me/mailFolders"))
-            .await
+        match graph_get_paginated_values(
+            &client,
+            &provider,
+            outlook_mail_url(&provider, mailbox, "/mailFolders"),
+        )
+        .await
         {
             Ok(values) => {
                 let folders = values
@@ -368,7 +442,7 @@ impl NodeLogic for ListOutlookMessagesNode {
         node.add_input_pin(
             "folder_id",
             "Folder ID",
-            "Mail folder ID (empty for inbox)",
+            "Mail folder ID or well-known name. Empty lists all messages; use inbox for Inbox.",
             VariableType::String,
         )
         .set_default_value(Some(json!("")));
@@ -411,6 +485,16 @@ impl NodeLogic for ListOutlookMessagesNode {
     }
 
     async fn run(&self, context: &mut ExecutionContext) -> flow_like_types::Result<()> {
+        self.run_for_mailbox(context, None).await
+    }
+}
+
+impl ListOutlookMessagesNode {
+    async fn run_for_mailbox(
+        &self,
+        context: &mut ExecutionContext,
+        mailbox: Option<&str>,
+    ) -> flow_like_types::Result<()> {
         context.deactivate_exec_pin("exec_out").await?;
         context.deactivate_exec_pin("error").await?;
 
@@ -420,9 +504,13 @@ impl NodeLogic for ListOutlookMessagesNode {
         let top: i64 = context.evaluate_pin("top").await.unwrap_or(25);
 
         let base_url = if folder_id.is_empty() {
-            provider.api_url("/me/messages")
+            outlook_mail_url(&provider, mailbox, "/messages")
         } else {
-            provider.api_url(&format!("/me/mailFolders/{}/messages", folder_id))
+            outlook_mail_url(
+                &provider,
+                mailbox,
+                &format!("/mailFolders/{}/messages", urlencoding::encode(&folder_id)),
+            )
         };
 
         let mut query_params = vec![
@@ -517,13 +605,27 @@ impl NodeLogic for GetOutlookMessageNode {
     }
 
     async fn run(&self, context: &mut ExecutionContext) -> flow_like_types::Result<()> {
+        self.run_for_mailbox(context, None).await
+    }
+}
+
+impl GetOutlookMessageNode {
+    async fn run_for_mailbox(
+        &self,
+        context: &mut ExecutionContext,
+        mailbox: Option<&str>,
+    ) -> flow_like_types::Result<()> {
         context.deactivate_exec_pin("exec_out").await?;
         context.deactivate_exec_pin("error").await?;
 
         let provider: MicrosoftGraphProvider = context.evaluate_pin("provider").await?;
         let message_id: String = context.evaluate_pin("message_id").await?;
 
-        let url = provider.api_url(&format!("/me/messages/{}", message_id));
+        let url = outlook_mail_url(
+            &provider,
+            mailbox,
+            &format!("/messages/{}", urlencoding::encode(&message_id)),
+        );
 
         let client = GuardedHttpClient::new(context.execution_environment())?;
         match graph_get_json(&client, &provider, url).await {
@@ -619,16 +721,27 @@ impl NodeLogic for GetOutlookMessageAttachmentsNode {
     }
 
     async fn run(&self, context: &mut ExecutionContext) -> flow_like_types::Result<()> {
+        self.run_for_mailbox(context, None).await
+    }
+}
+
+impl GetOutlookMessageAttachmentsNode {
+    async fn run_for_mailbox(
+        &self,
+        context: &mut ExecutionContext,
+        mailbox: Option<&str>,
+    ) -> flow_like_types::Result<()> {
         context.deactivate_exec_pin("exec_out").await?;
         context.deactivate_exec_pin("error").await?;
 
         let provider: MicrosoftGraphProvider = context.evaluate_pin("provider").await?;
         let message: OutlookMessage = context.evaluate_pin("message").await?;
 
-        let url = provider.api_url(&format!(
-            "/me/messages/{}/attachments",
-            urlencoding::encode(&message.id)
-        ));
+        let url = outlook_mail_url(
+            &provider,
+            mailbox,
+            &format!("/messages/{}/attachments", urlencoding::encode(&message.id)),
+        );
 
         let client = GuardedHttpClient::new(context.execution_environment())?;
         match graph_get_paginated_values(&client, &provider, url).await {
@@ -864,6 +977,17 @@ impl NodeLogic for SendOutlookMessageNode {
     }
 
     async fn run(&self, context: &mut ExecutionContext) -> flow_like_types::Result<()> {
+        self.run_for_mailbox(context, None, None).await
+    }
+}
+
+impl SendOutlookMessageNode {
+    async fn run_for_mailbox(
+        &self,
+        context: &mut ExecutionContext,
+        mailbox: Option<&str>,
+        sender: Option<&str>,
+    ) -> flow_like_types::Result<()> {
         context.deactivate_exec_pin("exec_out").await?;
         context.deactivate_exec_pin("error").await?;
 
@@ -899,7 +1023,7 @@ impl NodeLogic for SendOutlookMessageNode {
         };
 
         let content_type = if is_html { "HTML" } else { "Text" };
-        let message_payload = json!({
+        let mut message_payload = json!({
             "message": {
                 "subject": subject,
                 "body": {
@@ -913,7 +1037,8 @@ impl NodeLogic for SendOutlookMessageNode {
             "saveToSentItems": save_to_sent
         });
 
-        let url = provider.api_url("/me/sendMail");
+        apply_mailbox_sender(&mut message_payload, sender);
+        let url = outlook_mail_url(&provider, mailbox, "/sendMail");
 
         let client = GuardedHttpClient::new(context.execution_environment())?;
         let response = client
@@ -2100,9 +2225,576 @@ impl NodeLogic for ForwardOutlookCalendarEventNode {
     }
 }
 
+#[crate::register_node]
+#[derive(Default)]
+pub struct ListSharedOutlookMailFoldersNode {}
+
+impl ListSharedOutlookMailFoldersNode {
+    pub fn new() -> Self {
+        Self {}
+    }
+}
+
+#[async_trait]
+impl NodeLogic for ListSharedOutlookMailFoldersNode {
+    fn get_node(&self) -> Node {
+        shared_mail_node(
+            ListOutlookMailFoldersNode::new().get_node(),
+            "data_microsoft_outlook_shared_list_mail_folders",
+            "List Shared Mail Folders",
+            "listMailFolders",
+            "Mail.Read.Shared",
+        )
+    }
+
+    async fn run(&self, context: &mut ExecutionContext) -> flow_like_types::Result<()> {
+        context.deactivate_exec_pin("exec_out").await?;
+        context.deactivate_exec_pin("error").await?;
+        let address: String = context.evaluate_pin("mailbox").await?;
+        let address = match shared_mailbox_address(&address) {
+            Ok(address) => address,
+            Err(error) => return fail_send(context, &error.to_string()).await,
+        };
+        ListOutlookMailFoldersNode::new()
+            .run_for_mailbox(context, Some(address))
+            .await
+    }
+}
+
+#[crate::register_node]
+#[derive(Default)]
+pub struct ListSharedOutlookMessagesNode {}
+
+impl ListSharedOutlookMessagesNode {
+    pub fn new() -> Self {
+        Self {}
+    }
+}
+
+#[async_trait]
+impl NodeLogic for ListSharedOutlookMessagesNode {
+    fn get_node(&self) -> Node {
+        shared_mail_node(
+            ListOutlookMessagesNode::new().get_node(),
+            "data_microsoft_outlook_shared_list_messages",
+            "List Shared Messages",
+            "listMessages",
+            "Mail.Read.Shared",
+        )
+    }
+
+    async fn run(&self, context: &mut ExecutionContext) -> flow_like_types::Result<()> {
+        context.deactivate_exec_pin("exec_out").await?;
+        context.deactivate_exec_pin("error").await?;
+        let address: String = context.evaluate_pin("mailbox").await?;
+        let address = match shared_mailbox_address(&address) {
+            Ok(address) => address,
+            Err(error) => return fail_send(context, &error.to_string()).await,
+        };
+        ListOutlookMessagesNode::new()
+            .run_for_mailbox(context, Some(address))
+            .await
+    }
+}
+
+#[crate::register_node]
+#[derive(Default)]
+pub struct GetSharedOutlookMessageNode {}
+
+impl GetSharedOutlookMessageNode {
+    pub fn new() -> Self {
+        Self {}
+    }
+}
+
+#[async_trait]
+impl NodeLogic for GetSharedOutlookMessageNode {
+    fn get_node(&self) -> Node {
+        shared_mail_node(
+            GetOutlookMessageNode::new().get_node(),
+            "data_microsoft_outlook_shared_get_message",
+            "Get Shared Message",
+            "getMessage",
+            "Mail.Read.Shared",
+        )
+    }
+
+    async fn run(&self, context: &mut ExecutionContext) -> flow_like_types::Result<()> {
+        context.deactivate_exec_pin("exec_out").await?;
+        context.deactivate_exec_pin("error").await?;
+        let address: String = context.evaluate_pin("mailbox").await?;
+        let address = match shared_mailbox_address(&address) {
+            Ok(address) => address,
+            Err(error) => return fail_send(context, &error.to_string()).await,
+        };
+        GetOutlookMessageNode::new()
+            .run_for_mailbox(context, Some(address))
+            .await
+    }
+}
+
+#[crate::register_node]
+#[derive(Default)]
+pub struct GetSharedOutlookMessageAttachmentsNode {}
+
+impl GetSharedOutlookMessageAttachmentsNode {
+    pub fn new() -> Self {
+        Self {}
+    }
+}
+
+#[async_trait]
+impl NodeLogic for GetSharedOutlookMessageAttachmentsNode {
+    fn get_node(&self) -> Node {
+        shared_mail_node(
+            GetOutlookMessageAttachmentsNode::new().get_node(),
+            "data_microsoft_outlook_shared_get_message_attachments",
+            "Get Shared Message Attachments",
+            "getMessageAttachments",
+            "Mail.Read.Shared",
+        )
+    }
+
+    async fn run(&self, context: &mut ExecutionContext) -> flow_like_types::Result<()> {
+        context.deactivate_exec_pin("exec_out").await?;
+        context.deactivate_exec_pin("error").await?;
+        let address: String = context.evaluate_pin("mailbox").await?;
+        let address = match shared_mailbox_address(&address) {
+            Ok(address) => address,
+            Err(error) => return fail_send(context, &error.to_string()).await,
+        };
+        GetOutlookMessageAttachmentsNode::new()
+            .run_for_mailbox(context, Some(address))
+            .await
+    }
+}
+
+#[crate::register_node]
+#[derive(Default)]
+pub struct SendSharedOutlookMessageNode {}
+
+impl SendSharedOutlookMessageNode {
+    pub fn new() -> Self {
+        Self {}
+    }
+}
+
+#[async_trait]
+impl NodeLogic for SendSharedOutlookMessageNode {
+    fn get_node(&self) -> Node {
+        let mut node = shared_mail_node(
+            SendOutlookMessageNode::new().get_node(),
+            "data_microsoft_outlook_shared_send_message",
+            "Send Shared Message",
+            "sendMessage",
+            "Mail.Send.Shared",
+        );
+        node.description = "Send from a shared mailbox using its Sent Items folder. Requires Mail.Send.Shared, Exchange Full Access, and Send As or Send on Behalf permission.".to_owned();
+        node.add_input_pin(
+            "from_address",
+            "From Address",
+            "Primary SMTP email address of the shared mailbox. This can differ from its UPN.",
+            VariableType::String,
+        );
+        node
+    }
+
+    async fn run(&self, context: &mut ExecutionContext) -> flow_like_types::Result<()> {
+        context.deactivate_exec_pin("exec_out").await?;
+        context.deactivate_exec_pin("error").await?;
+        let address: String = context.evaluate_pin("mailbox").await?;
+        let address = match shared_mailbox_address(&address) {
+            Ok(address) => address,
+            Err(error) => return fail_send(context, &error.to_string()).await,
+        };
+        let sender: String = context.evaluate_pin("from_address").await?;
+        let sender = match shared_mailbox_address(&sender) {
+            Ok(sender) => sender,
+            Err(error) => return fail_send(context, &error.to_string()).await,
+        };
+        SendOutlookMessageNode::new()
+            .run_for_mailbox(context, Some(address), Some(sender))
+            .await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use flow_like::{
+        flow::{
+            board::ExecutionStage,
+            execution::{
+                ExecutionEnvironment, internal_node::InternalNode, internal_pin::InternalPin,
+            },
+        },
+        profile::Profile,
+        state::{FlowLikeConfig, FlowLikeState},
+        utils::http::HTTPClient,
+    };
+    use flow_like_types::{
+        sync::{Mutex, RwLock},
+        tokio::{
+            self,
+            io::{AsyncReadExt, AsyncWriteExt},
+            net::TcpListener,
+        },
+    };
+    use std::{
+        sync::{Arc, Weak},
+        time::Duration,
+    };
+
+    async fn mail_context(logic: Arc<dyn NodeLogic>, base_url: &str) -> ExecutionContext {
+        let definition = logic.get_node();
+        let pins = definition
+            .pins
+            .iter()
+            .map(|(id, pin)| (id.clone(), Arc::new(InternalPin::new(pin, false))))
+            .collect();
+        let node = Arc::new(InternalNode::new(
+            definition,
+            pins,
+            logic,
+            Default::default(),
+        ));
+        let mut state =
+            FlowLikeState::new(FlowLikeConfig::new(), HTTPClient::new_without_refetch());
+        state.execution_environment = ExecutionEnvironment::Local;
+        let mut context = ExecutionContext::new(
+            Arc::new(
+                [(node.node_id().to_string(), node.clone())]
+                    .into_iter()
+                    .collect(),
+            ),
+            &Weak::new(),
+            &Arc::new(state),
+            &node,
+            &Arc::new(Mutex::new(Default::default())),
+            &Arc::new(RwLock::new(Default::default())),
+            LogLevel::Info,
+            ExecutionStage::Dev,
+            Arc::new(Profile::default()),
+            None,
+            Arc::new(RwLock::new(Vec::new())),
+            None,
+            None,
+            Arc::new(Default::default()),
+            None,
+        )
+        .await;
+        context
+            .set_pin_value(
+                "provider",
+                json!(MicrosoftGraphProvider {
+                    provider_id: MICROSOFT_PROVIDER_ID.into(),
+                    access_token: "synthetic-token".into(),
+                    base_url: base_url.into(),
+                }),
+            )
+            .await
+            .unwrap();
+        context
+            .set_pin_value("mailbox", json!("support+team@tenant.invalid"))
+            .await
+            .unwrap();
+        context
+    }
+
+    async fn graph_fixture(status: &str, body: Value) -> (String, tokio::task::JoinHandle<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base_url = format!("http://{}/v1.0", listener.local_addr().unwrap());
+        let body = body.to_string();
+        let response = format!(
+            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len(),
+        );
+        let request = tokio::spawn(async move {
+            tokio::time::timeout(Duration::from_secs(5), async move {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut bytes = Vec::new();
+                let mut buffer = [0_u8; 2048];
+                loop {
+                    let count = socket.read(&mut buffer).await.unwrap();
+                    assert!(count > 0, "request ended before its declared body");
+                    bytes.extend_from_slice(&buffer[..count]);
+                    assert!(
+                        bytes.len() <= 64 * 1024,
+                        "fixture request exceeded its bound"
+                    );
+                    if let Some(header_end) = bytes.windows(4).position(|part| part == b"\r\n\r\n")
+                    {
+                        let head = std::str::from_utf8(&bytes[..header_end]).unwrap();
+                        let body_length = head
+                            .lines()
+                            .filter_map(|line| line.split_once(':'))
+                            .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+                            .map(|(_, length)| length.trim().parse::<usize>().unwrap())
+                            .unwrap_or(0);
+                        if bytes.len() >= header_end + 4 + body_length {
+                            break;
+                        }
+                    }
+                }
+                socket.write_all(response.as_bytes()).await.unwrap();
+                String::from_utf8(bytes).unwrap()
+            })
+            .await
+            .expect("local Graph fixture timed out")
+        });
+        (base_url, request)
+    }
+
+    async fn assert_mail_branch(context: &ExecutionContext, success: bool) {
+        for (name, expected) in [("exec_out", success), ("error", !success)] {
+            assert_eq!(
+                context
+                    .get_pin_by_name(name)
+                    .await
+                    .unwrap()
+                    .get_raw_value()
+                    .await,
+                Some(json!(expected)),
+                "{name}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn shared_read_uses_mailbox_route_and_returns_message() {
+        let (base_url, request) = graph_fixture(
+            "200 OK",
+            json!({
+                "id": "message/1", "subject": "Synthetic shared message", "isRead": true
+            }),
+        )
+        .await;
+        let logic = Arc::new(GetSharedOutlookMessageNode::new());
+        let mut context = mail_context(logic.clone(), &base_url).await;
+        context
+            .set_pin_value("message_id", json!("message/1"))
+            .await
+            .unwrap();
+        context.activate_exec_pin("error").await.unwrap();
+        tokio::time::timeout(Duration::from_secs(5), logic.run(&mut context))
+            .await
+            .unwrap()
+            .unwrap();
+        let request = request.await.unwrap();
+        assert!(request.starts_with(
+            "GET /v1.0/users/support%2Bteam%40tenant.invalid/messages/message%2F1 HTTP/1.1\r\n"
+        ));
+        assert!(
+            request
+                .to_ascii_lowercase()
+                .contains("authorization: bearer synthetic-token\r\n")
+        );
+        assert_mail_branch(&context, true).await;
+        let message: OutlookMessage = context.evaluate_pin("message").await.unwrap();
+        assert_eq!(message.id, "message/1");
+        assert_eq!(message.subject.as_deref(), Some("Synthetic shared message"));
+        assert!(message.is_read);
+    }
+
+    #[tokio::test]
+    async fn shared_read_reports_graph_denial_on_error_branch() {
+        let (base_url, request) = graph_fixture(
+            "403 Forbidden",
+            json!({
+                "error": {"code": "ErrorAccessDenied", "message": "Synthetic mailbox denial"}
+            }),
+        )
+        .await;
+        let logic = Arc::new(GetSharedOutlookMessageNode::new());
+        let mut context = mail_context(logic.clone(), &base_url).await;
+        context
+            .set_pin_value("message_id", json!("message-1"))
+            .await
+            .unwrap();
+        context.activate_exec_pin("exec_out").await.unwrap();
+        tokio::time::timeout(Duration::from_secs(5), logic.run(&mut context))
+            .await
+            .unwrap()
+            .unwrap();
+        let request = request.await.unwrap();
+        assert!(request.starts_with(
+            "GET /v1.0/users/support%2Bteam%40tenant.invalid/messages/message-1 HTTP/1.1\r\n"
+        ));
+        assert_mail_branch(&context, false).await;
+        let error: String = context.evaluate_pin("error_message").await.unwrap();
+        assert!(error.contains("403"));
+        assert!(error.contains("ErrorAccessDenied"));
+    }
+
+    #[tokio::test]
+    async fn shared_send_routes_by_upn_and_sends_from_separate_smtp_address() {
+        let (base_url, request) = graph_fixture("202 Accepted", Value::Null).await;
+        let logic = Arc::new(SendSharedOutlookMessageNode::new());
+        let mut context = mail_context(logic.clone(), &base_url).await;
+        for (name, value) in [
+            ("from_address", json!("support@example.invalid")),
+            ("to", json!("recipient@example.invalid")),
+            ("subject", json!("Synthetic local send")),
+            (
+                "body",
+                json!("This request only reaches the local fixture."),
+            ),
+            ("save_to_sent_items", json!(false)),
+        ] {
+            context.set_pin_value(name, value).await.unwrap();
+        }
+        context.activate_exec_pin("error").await.unwrap();
+        tokio::time::timeout(Duration::from_secs(5), logic.run(&mut context))
+            .await
+            .unwrap()
+            .unwrap();
+        let request = request.await.unwrap();
+        assert!(
+            request.starts_with(
+                "POST /v1.0/users/support%2Bteam%40tenant.invalid/sendMail HTTP/1.1\r\n"
+            )
+        );
+        assert!(
+            request
+                .to_ascii_lowercase()
+                .contains("authorization: bearer synthetic-token\r\n")
+        );
+        let (_, body) = request.split_once("\r\n\r\n").unwrap();
+        let body: Value = flow_like_types::json::from_str(body).unwrap();
+        assert_eq!(
+            body["message"]["from"]["emailAddress"]["address"],
+            "support@example.invalid"
+        );
+        assert_eq!(
+            body["message"]["toRecipients"][0]["emailAddress"]["address"],
+            "recipient@example.invalid"
+        );
+        assert_eq!(body["saveToSentItems"], false);
+        assert!(body["message"].get("sender").is_none());
+        assert_mail_branch(&context, true).await;
+    }
+
+    #[test]
+    fn shared_mail_nodes_are_registered_with_explicit_mailbox_and_delegated_scopes() {
+        let nodes = crate::get_catalog();
+        for (suffix, scope) in [
+            ("list_mail_folders", "Mail.Read.Shared"),
+            ("list_messages", "Mail.Read.Shared"),
+            ("get_message", "Mail.Read.Shared"),
+            ("get_message_attachments", "Mail.Read.Shared"),
+            ("send_message", "Mail.Send.Shared"),
+        ] {
+            let name = format!("data_microsoft_outlook_shared_{suffix}");
+            let matches: Vec<_> = nodes
+                .iter()
+                .map(|logic| logic.get_node())
+                .filter(|node| node.name == name)
+                .collect();
+            assert_eq!(matches.len(), 1, "{name}");
+            let node = &matches[0];
+            assert_eq!(
+                node.get_required_oauth_scopes(MICROSOFT_PROVIDER_ID),
+                [scope]
+            );
+            let mailbox = node.get_pin_by_name("mailbox").unwrap();
+            assert_eq!(mailbox.data_type, VariableType::String);
+            assert_eq!(mailbox.default_value, None);
+        }
+        for (node, scope) in [
+            (ListOutlookMailFoldersNode::new().get_node(), "Mail.Read"),
+            (ListOutlookMessagesNode::new().get_node(), "Mail.Read"),
+            (GetOutlookMessageNode::new().get_node(), "Mail.Read"),
+            (
+                GetOutlookMessageAttachmentsNode::new().get_node(),
+                "Mail.Read",
+            ),
+            (SendOutlookMessageNode::new().get_node(), "Mail.Send"),
+        ] {
+            assert_eq!(
+                node.get_required_oauth_scopes(MICROSOFT_PROVIDER_ID),
+                [scope]
+            );
+            assert!(node.get_pin_by_name("mailbox").is_none());
+        }
+    }
+
+    #[test]
+    fn mailbox_routes_select_one_user_without_changing_the_graph_origin() {
+        let provider = MicrosoftGraphProvider {
+            provider_id: MICROSOFT_PROVIDER_ID.into(),
+            access_token: "synthetic-token".into(),
+            base_url: "https://graph.microsoft.com/v1.0/".into(),
+        };
+        let address = shared_mailbox_address(" support+reports@example.com ").unwrap();
+        for suffix in [
+            "/mailFolders",
+            "/messages",
+            "/messages/id/attachments",
+            "/sendMail",
+        ] {
+            let url =
+                reqwest::Url::parse(&outlook_mail_url(&provider, Some(address), suffix)).unwrap();
+            assert_eq!(
+                url.origin().ascii_serialization(),
+                "https://graph.microsoft.com"
+            );
+            assert_eq!(url.query(), None);
+            assert_eq!(url.fragment(), None);
+            assert_eq!(
+                url.path(),
+                format!("/v1.0/users/support%2Breports%40example.com{suffix}")
+            );
+            assert_eq!(
+                outlook_mail_url(&provider, None, suffix),
+                format!("https://graph.microsoft.com/v1.0/me{suffix}")
+            );
+        }
+    }
+
+    #[test]
+    fn shared_mailbox_rejects_missing_addresses_and_route_injection() {
+        for invalid in [
+            "",
+            " ",
+            "me",
+            "@example.com",
+            "support@",
+            "a@b@c",
+            "a/b@example.com",
+            "a\\b@example.com",
+            "a?x@example.com",
+            "a#x@example.com",
+            "a\nb@example.com",
+            "a b@example.com",
+        ] {
+            assert!(shared_mailbox_address(invalid).is_err(), "{invalid:?}");
+        }
+        assert!(shared_mailbox_address(&format!("{}@example.com", "a".repeat(320))).is_err());
+    }
+
+    #[test]
+    fn shared_send_sets_from_and_preserves_recipients_and_sent_items_choice() {
+        let original = json!({
+            "message": { "subject": "Synthetic test", "toRecipients": email_recipients("recipient@example.com") },
+            "saveToSentItems": false,
+        });
+        let mut personal = original.clone();
+        apply_mailbox_sender(&mut personal, None);
+        assert_eq!(personal, original);
+
+        let mut shared = original.clone();
+        apply_mailbox_sender(&mut shared, Some("support@example.com"));
+        assert_eq!(
+            shared["message"]["from"],
+            json!({ "emailAddress": { "address": "support@example.com" } })
+        );
+        assert_eq!(
+            shared["message"]["toRecipients"],
+            original["message"]["toRecipients"]
+        );
+        assert_eq!(shared["saveToSentItems"], false);
+        assert!(shared["message"].get("sender").is_none());
+    }
 
     fn schema_title(node: &Node, pin: &str) -> Value {
         let pin = node.get_pin_by_name(pin).unwrap();

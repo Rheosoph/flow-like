@@ -18,7 +18,7 @@ use super::{get_bit::temporary_bit, llm_model_to_evaluation};
 
 #[utoipa::path(
     post,
-    path = "/bit/search",
+    path = "/bit",
     tag = "bit",
     params(
         ("language" = Option<String>, Query, description = "Language code for metadata")
@@ -40,14 +40,22 @@ pub async fn search_bits(
     }
 
     let language = lang_query.language.as_deref().unwrap_or("en");
+    Ok(Json(load_bits(&state, &bit_query, language).await?))
+}
 
+/// One page of this hub's Bits as `POST /bit` answers `bit_query`.
+pub(crate) async fn load_bits(
+    state: &AppState,
+    bit_query: &BitSearchQuery,
+    language: &str,
+) -> Result<Vec<Bit>, ApiError> {
     let cache_key = format!("search_bits:v3:{:?}:{:?}", bit_query, language);
 
     if let Some(cached) = state.get_cache(&cache_key) {
-        return Ok(Json(cached));
+        return Ok(cached);
     }
 
-    let mut bits = search_bits_page(&state.db, &bit_query, language).await?;
+    let mut bits = search_bits_page(&state.db, bit_query, language).await?;
 
     if !state.platform_config.features.unauthorized_read {
         for bit in bits.iter_mut() {
@@ -57,7 +65,7 @@ pub async fn search_bits(
 
     state.set_cache(cache_key, &bits);
 
-    Ok(Json(bits))
+    Ok(bits)
 }
 
 async fn search_bits_page(

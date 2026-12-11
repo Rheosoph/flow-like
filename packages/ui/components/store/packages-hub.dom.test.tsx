@@ -803,4 +803,43 @@ describe("web Mine", () => {
 				?.getAttribute("href"),
 		).toBe("https://flow-like.com/download");
 	});
+
+	test("when fetcher is provided, Upload package opens the browser upload dialog", async () => {
+		const { RegistryMinePackages } = await import("./registry-mine-packages");
+		const fetcher = mock(async () => ({}));
+		await render(
+			(auth) => (
+				<RegistryMinePackages
+					auth={auth}
+					fetcher={fetcher as never}
+					navigation={<nav data-nav>Mine · Library</nav>}
+				/>
+			),
+			{
+				backend: {
+					registryState: registry([], async () => ({ packages: [] })),
+				},
+				signedIn: true,
+			},
+		);
+		await until(
+			() => Boolean(host.querySelector("[data-registry-mine-empty]")),
+			"the empty state with upload",
+		);
+		const uploadButtons = Array.from(
+			host.querySelectorAll<HTMLButtonElement>("button"),
+		).filter((btn) => btn.textContent?.includes("Upload package"));
+		expect(uploadButtons.length).toBeGreaterThanOrEqual(1);
+		const { act } = await import("react");
+		await act(async () => {
+			uploadButtons[0]?.click();
+		});
+		await until(
+			() =>
+				host.ownerDocument.body.textContent?.includes(
+					"Drop an exported package .zip or build artifacts",
+				) ?? false,
+			"the upload dialog",
+		);
+	});
 });

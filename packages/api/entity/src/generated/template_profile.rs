@@ -37,6 +37,10 @@ pub struct Model {
     #[sea_orm(column_name = "bitIds", column_type = "JsonBinary", nullable)]
     pub bit_ids: Option<crate::json_types::StringList>,
     #[sea_orm(column_type = "JsonBinary", nullable)]
+    pub bots: Option<Json>,
+    #[sea_orm(column_name = "appApprovals", column_type = "JsonBinary", nullable)]
+    pub app_approvals: Option<Json>,
+    #[sea_orm(column_type = "JsonBinary", nullable)]
     pub hubs: Option<crate::json_types::StringList>,
 }
 

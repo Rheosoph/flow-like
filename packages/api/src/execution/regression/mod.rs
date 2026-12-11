@@ -278,12 +278,14 @@ pub(crate) async fn run_log_messages(
 
 /// Gather the grading evidence for a run from its stored Lance artifacts: one
 /// `ASSERT_%` query and one error-log query on the run's own log table (the
-/// TS twin's `collectRunEvidence` shape). A missing or unreadable log table
-/// sets `log_query_failed`, so the grade becomes `error` — never a green
-/// light.
+/// TS twin's `collectRunEvidence` shape). A run whose recorded count (`logged`)
+/// is zero has no table and no log evidence. An unreadable table, or a missing
+/// one for a run that logged or whose count is not recorded yet, sets
+/// `log_query_failed`, so the grade becomes `error` — never a green light.
 pub(crate) async fn collect_lance_evidence(
     db: &flow_like_storage::lancedb::Connection,
     run_id: &str,
+    logged: Option<u64>,
 ) -> RunGradeEvidence {
     let mut evidence = RunGradeEvidence {
         metadata_present: true,
@@ -319,8 +321,8 @@ pub(crate) async fn collect_lance_evidence(
                 evidence.log_query_failed = true;
             }
         }
-    } else if !evidence.log_query_failed {
-        tracing::warn!(run_id = %run_id, "Run has no log table; the run is ungradable");
+    } else if !evidence.log_query_failed && logged != Some(0) {
+        tracing::warn!(run_id = %run_id, ?logged, "Run has no log table; the run is ungradable");
         evidence.log_query_failed = true;
     }
     evidence
@@ -328,19 +330,37 @@ pub(crate) async fn collect_lance_evidence(
 
 /// Replay grading has to tolerate the gap between the executor's `completed`
 /// event and its Lance log flush: retry the evidence read a few times before
-/// accepting `log_query_failed`.
+/// accepting `log_query_failed`. The run row's log count, written with its
+/// terminal status, tells a run that logged nothing from one not flushed yet.
 async fn collect_replay_evidence(
+    state: &AppState,
     db: &flow_like_storage::lancedb::Connection,
     run_id: &str,
 ) -> RunGradeEvidence {
-    let mut evidence = collect_lance_evidence(db, run_id).await;
+    let mut evidence = collect_lance_evidence(db, run_id, recorded_logs(state, run_id).await).await;
     let mut attempts = 0;
     while evidence.log_query_failed && attempts < GRADE_RETRIES {
         attempts += 1;
         tokio::time::sleep(GRADE_RETRY_DELAY).await;
-        evidence = collect_lance_evidence(db, run_id).await;
+        evidence = collect_lance_evidence(db, run_id, recorded_logs(state, run_id).await).await;
     }
     evidence
+}
+
+/// The log count the run reported with its terminal status; `None` until then.
+async fn recorded_logs(state: &AppState, run_id: &str) -> Option<u64> {
+    match execution_run::Entity::find_by_id(run_id)
+        .one(&state.db)
+        .await
+    {
+        Ok(run) => run
+            .and_then(|run| run.logs_count)
+            .and_then(|count| u64::try_from(count).ok()),
+        Err(error) => {
+            tracing::warn!(run_id = %run_id, %error, "Failed to read the replay run's log count");
+            None
+        }
+    }
 }
 
 fn outcome_label(outcome: &CaseOutcome) -> &'static str {
@@ -1091,7 +1111,7 @@ async fn run_case(
     let (replay_run_id, dispatch_error) = dispatch_case(state, context, &node_id, payload).await;
 
     let mut evidence = match &replay_run_id {
-        Some(run_id) => collect_replay_evidence(logs_db, run_id).await,
+        Some(run_id) => collect_replay_evidence(state, logs_db, run_id).await,
         None => RunGradeEvidence::default(),
     };
 

@@ -122,7 +122,7 @@ pub async fn get_runs(
         .map(|run| summary_row(&log_meta_from_run(run), include_nodes))
         .collect();
 
-    tracing::info!("Returning {} runs for board {}", log_metas.len(), board_id);
+    tracing::debug!("Returning {} runs for board {}", log_metas.len(), board_id);
 
     Ok(Json(log_metas))
 }

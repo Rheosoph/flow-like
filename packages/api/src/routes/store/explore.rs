@@ -246,6 +246,16 @@ pub(crate) fn forget_pages(state: &AppState, revision: &str) {
     }
 }
 
+/// Drops this replica's cached live Explore pages when package listing visibility changes.
+pub(crate) async fn invalidate_live_explore_cache(state: &AppState) {
+    if let Ok(header) = edition::header(&state.db, Edition::Live).await {
+        let revision = header
+            .as_ref()
+            .map_or(edition::DEFAULT_REVISION, |header| header.revision.as_str());
+        forget_pages(state, revision);
+    }
+}
+
 async fn timed<F: Future>(stage: &'static str, work: F) -> F::Output {
     let started = Instant::now();
     let output = work

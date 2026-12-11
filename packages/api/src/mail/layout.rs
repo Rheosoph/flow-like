@@ -8,10 +8,14 @@
 //! and Gmail keep it intact, with no web fonts. Its one image is the app icon from the website;
 //! with images blocked the wordmark stays.
 
+use std::sync::{OnceLock, RwLock};
+
 const SANS: &str =
     "Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
 const MONO: &str =
     "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace";
+const BRAND_NAME: &str = "Flow-Like";
+const BRAND_HEADER_TEXT: &str = "Flow Like";
 const CONTACT: &str = "info@flow-like.com";
 const COMPANY: &str = "Flow-Like by Rheosoph GmbH";
 const PRIVACY_POLICY: &str = "https://flow-like.com/privacy-policy";
@@ -39,6 +43,194 @@ const PANEL_GLOW: &str = "0 24px 64px -28px rgba(251,86,45,0.45)";
 /// Wider than any email is tall, so the inset shadow of [`fill`] covers the whole box.
 const FILL_SPREAD: &str = "4000px";
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EmailBranding {
+    pub brand_name: String,
+    pub header_text: String,
+    pub company: String,
+    pub contact_email: String,
+    pub privacy_policy: String,
+    pub legal_notice: String,
+    pub logo_url: String,
+    pub primary_color: String,
+    pub accent_color: String,
+}
+
+impl Default for EmailBranding {
+    fn default() -> Self {
+        Self {
+            brand_name: BRAND_NAME.to_string(),
+            header_text: BRAND_HEADER_TEXT.to_string(),
+            company: COMPANY.to_string(),
+            contact_email: CONTACT.to_string(),
+            privacy_policy: PRIVACY_POLICY.to_string(),
+            legal_notice: LEGAL_NOTICE.to_string(),
+            logo_url: LOGO.to_string(),
+            primary_color: PRIMARY.to_string(),
+            accent_color: ACCENT.to_string(),
+        }
+    }
+}
+
+fn valid_hex_color(value: Option<&str>) -> Option<String> {
+    let trimmed = value?.trim();
+    if trimmed.len() == 7
+        && trimmed.starts_with('#')
+        && trimmed[1..].bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        Some(trimmed.to_string())
+    } else {
+        None
+    }
+}
+
+fn valid_http_url(value: Option<&str>) -> Option<String> {
+    let trimmed = value?.trim();
+    if trimmed.is_empty() || trimmed.chars().any(char::is_control) {
+        return None;
+    }
+    let url = reqwest::Url::parse(trimmed).ok()?;
+    (matches!(url.scheme(), "http" | "https")
+        && url.host_str().is_some()
+        && url.username().is_empty()
+        && url.password().is_none())
+    .then(|| trimmed.to_string())
+}
+
+fn parse_hex_rgb(hex: &str) -> Option<(u8, u8, u8)> {
+    let raw = hex.strip_prefix('#')?;
+    if raw.len() != 6 {
+        return None;
+    }
+    let r = u8::from_str_radix(&raw[0..2], 16).ok()?;
+    let g = u8::from_str_radix(&raw[2..4], 16).ok()?;
+    let b = u8::from_str_radix(&raw[4..6], 16).ok()?;
+    Some((r, g, b))
+}
+
+impl EmailBranding {
+    pub fn from_hub(hub: &flow_like::hub::Hub) -> Self {
+        let mut branding = Self::default();
+        let raw_name = hub.name.trim();
+        let is_official = raw_name.is_empty()
+            || raw_name.eq_ignore_ascii_case("Flow-Like")
+            || raw_name.eq_ignore_ascii_case("Flow-Like Official");
+        if !is_official {
+            branding.brand_name = raw_name.to_string();
+            branding.header_text = raw_name.to_string();
+            branding.company = raw_name.to_string();
+        }
+        if let Some(hub_branding) = &hub.branding {
+            if let Some(company) = hub_branding
+                .company_name
+                .as_deref()
+                .map(str::trim)
+                .filter(|v| !v.is_empty() && !v.chars().any(char::is_control))
+            {
+                branding.company = company.to_string();
+            }
+            if let Some(logo) = valid_http_url(hub_branding.logo_url.as_deref()) {
+                branding.logo_url = logo;
+            }
+            if let Some(primary) = valid_hex_color(hub_branding.primary_color.as_deref()) {
+                branding.primary_color = primary;
+            }
+            if let Some(accent) = valid_hex_color(hub_branding.accent_color.as_deref()) {
+                branding.accent_color = accent;
+            }
+        }
+        if branding.logo_url == LOGO
+            && let Some(icon) = valid_http_url(hub.icon.as_deref())
+        {
+            branding.logo_url = icon;
+        }
+        let email = hub.contact.email.trim();
+        if !email.is_empty() && !email.chars().any(char::is_control) && email.contains('@') {
+            branding.contact_email = email.to_string();
+        }
+        if let Some(privacy) = valid_http_url(Some(&hub.privacy_policy)) {
+            branding.privacy_policy = privacy;
+        }
+        if let Some(legal) = valid_http_url(Some(&hub.legal_notice)) {
+            branding.legal_notice = legal;
+        }
+        branding
+    }
+
+    fn link_color(&self) -> &str {
+        if self.primary_color.eq_ignore_ascii_case(PRIMARY) {
+            LINK
+        } else {
+            &self.accent_color
+        }
+    }
+
+    fn glow(&self) -> String {
+        if self.accent_color.eq_ignore_ascii_case(ACCENT) {
+            return GLOW.to_string();
+        }
+        if let Some((r, g, b)) = parse_hex_rgb(&self.accent_color) {
+            format!(
+                "radial-gradient(ellipse 80% 60% at 30% 0%, rgba({r},{g},{b},0.32) 0%, rgba({r},{g},{b},0.11) 45%, rgba(12,14,19,0) 100%)"
+            )
+        } else {
+            GLOW.to_string()
+        }
+    }
+
+    fn dot_glow(&self) -> String {
+        if self.accent_color.eq_ignore_ascii_case(ACCENT) {
+            return DOT_GLOW.to_string();
+        }
+        if let Some((r, g, b)) = parse_hex_rgb(&self.accent_color) {
+            format!("rgba({r},{g},{b},0.75)")
+        } else {
+            DOT_GLOW.to_string()
+        }
+    }
+
+    fn button_glow(&self) -> String {
+        if self.primary_color.eq_ignore_ascii_case(PRIMARY) {
+            return BUTTON_GLOW.to_string();
+        }
+        if let Some((r, g, b)) = parse_hex_rgb(&self.primary_color) {
+            format!("0 12px 30px -10px rgba({r},{g},{b},0.55)")
+        } else {
+            BUTTON_GLOW.to_string()
+        }
+    }
+
+    fn panel_glow(&self) -> String {
+        if self.primary_color.eq_ignore_ascii_case(PRIMARY) {
+            return PANEL_GLOW.to_string();
+        }
+        if let Some((r, g, b)) = parse_hex_rgb(&self.primary_color) {
+            format!("0 24px 64px -28px rgba({r},{g},{b},0.45)")
+        } else {
+            PANEL_GLOW.to_string()
+        }
+    }
+}
+
+static ACTIVE_BRANDING: OnceLock<RwLock<EmailBranding>> = OnceLock::new();
+
+fn branding_lock() -> &'static RwLock<EmailBranding> {
+    ACTIVE_BRANDING.get_or_init(|| RwLock::new(EmailBranding::default()))
+}
+
+pub fn configure_branding(branding: EmailBranding) {
+    if let Ok(mut guard) = branding_lock().write() {
+        *guard = branding;
+    }
+}
+
+pub fn current_branding() -> EmailBranding {
+    branding_lock()
+        .read()
+        .map(|guard| guard.clone())
+        .unwrap_or_default()
+}
+
 /// Layout rules every client with a stylesheet keeps, Gmail included.
 const BASE_STYLE: &str = r#"
 :root { color-scheme: light dark; supported-color-schemes: light dark; }
@@ -65,10 +257,10 @@ a[x-apple-data-detectors] { color: inherit !important; text-decoration: none !im
 /// Outlook.com marks the cells it darkens, and this gives the button its orange back; printing
 /// drops dark backgrounds, so print turns the text dark. Apart from [`BASE_STYLE`]: Gmail drops
 /// a whole style block it cannot parse.
-fn guard_style() -> String {
+fn guard_style(primary: &str) -> String {
     format!(
         r#"
-[data-ogsb] .fl-fill {{ background-color: {PRIMARY} !important; }}
+[data-ogsb] .fl-fill {{ background-color: {primary} !important; }}
 @media print {{
   body, table, td, div, p, h1, span, a, strong {{ color: #111111 !important; background: #FFFFFF !important; border-color: #DDDDDD !important; box-shadow: none !important; }}
 }}
@@ -359,22 +551,24 @@ fn tag(label: &str, dot_color: &str, color: &str) -> String {
     )
 }
 
-fn logo_image(size: u32) -> String {
+fn logo_image(size: u32, branding: &EmailBranding) -> String {
+    let logo_url = escape(&branding.logo_url);
     format!(
-        r#"<img src="{LOGO}" width="{size}" height="{size}" alt="" style="display:block;width:{size}px;height:{size}px;border:0;outline:none;text-decoration:none;">"#
+        r#"<img src="{logo_url}" width="{size}" height="{size}" alt="" style="display:block;width:{size}px;height:{size}px;border:0;outline:none;text-decoration:none;">"#
     )
 }
 
-fn initial_avatar(name: &str) -> String {
+fn initial_avatar(name: &str, branding: &EmailBranding) -> String {
     let initial: String = name
         .chars()
         .find(|c| c.is_alphanumeric())
         .map_or_else(|| "?".to_string(), |c| c.to_uppercase().collect());
+    let primary = &branding.primary_color;
     inline_table(
         None,
         &format!(
-            r#"<td width="32" height="32" align="center" valign="middle" bgcolor="{PRIMARY}" style="width:32px;height:32px;border-radius:16px;{}{}color:#FFFFFF;text-align:center;">{}</td>"#,
-            fill(PRIMARY, None),
+            r#"<td width="32" height="32" align="center" valign="middle" bgcolor="{primary}" style="width:32px;height:32px;border-radius:16px;{}{}color:#FFFFFF;text-align:center;">{}</td>"#,
+            fill(primary, None),
             sans(14, 32, 700),
             escape(&initial)
         ),
@@ -383,7 +577,13 @@ fn initial_avatar(name: &str) -> String {
 
 /// A card like the ones on the website: an optional heading row over `content`; `glow` gives
 /// it the orange edge of the website's hero card.
-fn panel(heading: Option<&str>, content: &str, padding: &str, glow: bool) -> String {
+fn panel(
+    heading: Option<&str>,
+    content: &str,
+    padding: &str,
+    glow: bool,
+    branding: &EmailBranding,
+) -> String {
     let heading = heading
         .map(|heading| {
             format!(
@@ -391,8 +591,9 @@ fn panel(heading: Option<&str>, content: &str, padding: &str, glow: bool) -> Str
             )
         })
         .unwrap_or_default();
+    let panel_glow = branding.panel_glow();
     let (border, outer) = if glow {
-        (GLOW_BORDER, Some(PANEL_GLOW))
+        (GLOW_BORDER, Some(panel_glow.as_str()))
     } else {
         (BORDER, None)
     };
@@ -405,14 +606,16 @@ fn panel(heading: Option<&str>, content: &str, padding: &str, glow: bool) -> Str
     ))
 }
 
-fn button_html(label: &str, url: &str, primary: bool) -> String {
+fn button_html(label: &str, url: &str, primary: bool, branding: &EmailBranding) -> String {
     let url = escape(url);
     let label = escape(label);
     let font = sans(14, 20, 700);
     let cell = if primary {
+        let color = &branding.primary_color;
+        let glow = branding.button_glow();
         format!(
-            r#"<td class="fl-fill" align="center" bgcolor="{PRIMARY}" style="border-radius:10px;{}mso-padding-alt:15px 24px;"><a href="{url}" target="_blank" rel="noopener" style="display:inline-block;padding:15px 24px;{font}color:#FFFFFF;text-decoration:none;border-radius:10px;">{label}&nbsp;&nbsp;&rarr;</a></td>"#,
-            fill(PRIMARY, Some(BUTTON_GLOW))
+            r#"<td class="fl-fill" align="center" bgcolor="{color}" style="border-radius:10px;{}mso-padding-alt:15px 24px;"><a href="{url}" target="_blank" rel="noopener" style="display:inline-block;padding:15px 24px;{font}color:#FFFFFF;text-decoration:none;border-radius:10px;">{label}&nbsp;&nbsp;&rarr;</a></td>"#,
+            fill(color, Some(glow.as_str()))
         )
     } else {
         format!(
@@ -424,24 +627,31 @@ fn button_html(label: &str, url: &str, primary: bool) -> String {
 }
 
 /// A primary button with a secondary one beside it, stacked on a phone.
-fn button_pair(primary: (&str, &str), secondary: (&str, &str)) -> String {
+fn button_pair(primary: (&str, &str), secondary: (&str, &str), branding: &EmailBranding) -> String {
     inline_table(
         Some("fl-actions"),
         &format!(
             r#"<td class="fl-action" valign="middle">{}</td><td class="fl-action-gap" width="12" style="width:12px;font-size:0;line-height:0;">&nbsp;</td><td class="fl-action" valign="middle">{}</td>"#,
-            button_html(primary.0, primary.1, true),
-            button_html(secondary.0, secondary.1, false)
+            button_html(primary.0, primary.1, true, branding),
+            button_html(secondary.0, secondary.1, false, branding)
         ),
     )
 }
 
-fn hero_html(eyebrow: Option<&str>, title: &str, subtitle: Option<&str>) -> String {
+fn hero_html(
+    eyebrow: Option<&str>,
+    title: &str,
+    subtitle: Option<&str>,
+    branding: &EmailBranding,
+) -> String {
+    let accent = &branding.accent_color;
+    let dot_glow = branding.dot_glow();
     let eyebrow = eyebrow
         .map(|eyebrow| {
             format!(
-                r#"<p style="margin:0 0 22px 0;{}color:{ACCENT};">{}{}</p>"#,
+                r#"<p style="margin:0 0 22px 0;{}color:{accent};">{}{}</p>"#,
                 mono(11, 16, 500, "1.8px"),
-                dot(ACCENT, Some(DOT_GLOW)),
+                dot(accent, Some(dot_glow.as_str())),
                 escape(eyebrow)
             )
         })
@@ -466,11 +676,11 @@ fn hero_html(eyebrow: Option<&str>, title: &str, subtitle: Option<&str>) -> Stri
     )
 }
 
-fn quote_html(speaker: &Speaker, body: &str) -> String {
+fn quote_html(speaker: &Speaker, body: &str, branding: &EmailBranding) -> String {
     let (picture, heading) = match speaker {
-        Speaker::Team(name) => (logo_image(32), escape(name)),
+        Speaker::Team(name) => (logo_image(32, branding), escape(name)),
         Speaker::Named { name, role } => (
-            initial_avatar(name),
+            initial_avatar(name, branding),
             match role {
                 Some(role) => format!(
                     r#"{} <span style="color:{FAINT};">/ {}</span>"#,
@@ -482,7 +692,7 @@ fn quote_html(speaker: &Speaker, body: &str) -> String {
         ),
     };
     panel(
-        Some(&tag(&heading, ACCENT, INK)),
+        Some(&tag(&heading, &branding.accent_color, INK)),
         &full_width(&format!(
             r#"<tr><td width="46" valign="top" style="width:46px;padding-top:1px;">{picture}</td><td valign="top"><p style="margin:0;{}color:{INK};">{}</p></td></tr>"#,
             sans(16, 25, 400),
@@ -490,10 +700,11 @@ fn quote_html(speaker: &Speaker, body: &str) -> String {
         )),
         "18px 20px",
         true,
+        branding,
     )
 }
 
-fn details_html(title: Option<&str>, rows: &[(String, Value)]) -> String {
+fn details_html(title: Option<&str>, rows: &[(String, Value)], branding: &EmailBranding) -> String {
     let stacks = rows.iter().any(|(label, value)| {
         label.chars().count() > SIDE_BY_SIDE_LABEL_CHARS
             || value.text().chars().count() > SIDE_BY_SIDE_VALUE_CHARS
@@ -521,11 +732,18 @@ fn details_html(title: Option<&str>, rows: &[(String, Value)]) -> String {
             )
         })
         .collect();
-    let heading = title.map(|title| tag(&escape(title), ACCENT, MUTED));
-    panel(heading.as_deref(), &full_width(&lines), "2px 20px", false)
+    let heading = title.map(|title| tag(&escape(title), &branding.accent_color, MUTED));
+    panel(
+        heading.as_deref(),
+        &full_width(&lines),
+        "2px 20px",
+        false,
+        branding,
+    )
 }
 
-fn steps_html(title: &str, steps: &[(String, String)]) -> String {
+fn steps_html(title: &str, steps: &[(String, String)], branding: &EmailBranding) -> String {
+    let accent = &branding.accent_color;
     let items: String = steps
         .iter()
         .enumerate()
@@ -536,7 +754,7 @@ fn steps_html(title: &str, steps: &[(String, String)]) -> String {
                 format!("border-top:1px solid {HAIRLINE};")
             };
             format!(
-                r#"<tr><td width="44" valign="top" style="width:44px;padding:14px 0;{rule}{}color:{ACCENT};">{:02}</td><td valign="top" style="padding:14px 0;{rule}"><p style="margin:0;{}color:{INK};">{}</p><p style="margin:3px 0 0 0;{}color:{MUTED};">{}</p></td></tr>"#,
+                r#"<tr><td width="44" valign="top" style="width:44px;padding:14px 0;{rule}{}color:{accent};">{:02}</td><td valign="top" style="padding:14px 0;{rule}"><p style="margin:0;{}color:{INK};">{}</p><p style="margin:3px 0 0 0;{}color:{MUTED};">{}</p></td></tr>"#,
                 mono(12, 20, 600, "0.6px"),
                 index + 1,
                 sans(14, 20, 600),
@@ -547,10 +765,11 @@ fn steps_html(title: &str, steps: &[(String, String)]) -> String {
         })
         .collect();
     panel(
-        Some(&tag(&escape(title), ACCENT, MUTED)),
+        Some(&tag(&escape(title), accent, MUTED)),
         &full_width(&items),
         "0 20px",
         false,
+        branding,
     )
 }
 
@@ -577,13 +796,13 @@ fn spans_text(spans: &[Span]) -> String {
 }
 
 impl Block {
-    fn html(&self) -> String {
+    fn html(&self, branding: &EmailBranding) -> String {
         match self {
             Self::Hero {
                 eyebrow,
                 title,
                 subtitle,
-            } => hero_html(eyebrow.as_deref(), title, subtitle.as_deref()),
+            } => hero_html(eyebrow.as_deref(), title, subtitle.as_deref(), branding),
             Self::Text(spans) => row(
                 0,
                 22,
@@ -593,7 +812,7 @@ impl Block {
                     spans_html(spans)
                 ),
             ),
-            Self::Quote { speaker, body } => row(0, 24, &quote_html(speaker, body)),
+            Self::Quote { speaker, body } => row(0, 24, &quote_html(speaker, body, branding)),
             Self::Callout { tone, label, body } => {
                 let colors = tone.colors();
                 row(
@@ -608,15 +827,18 @@ impl Block {
                         ),
                         "18px 20px",
                         false,
+                        branding,
                     ),
                 )
             }
-            Self::Details { title, rows } => row(0, 24, &details_html(title.as_deref(), rows)),
+            Self::Details { title, rows } => {
+                row(0, 24, &details_html(title.as_deref(), rows, branding))
+            }
             Self::Change { label, from, to } => row(
                 0,
                 24,
                 &panel(
-                    Some(&tag(&escape(label), ACCENT, MUTED)),
+                    Some(&tag(&escape(label), &branding.accent_color, MUTED)),
                     &format!(
                         r#"<p style="margin:0;{}">{}&nbsp;&nbsp;<span style="color:{FAINT};">&rarr;</span>&nbsp;&nbsp;{}</p>"#,
                         sans(14, 26, 400),
@@ -625,11 +847,14 @@ impl Block {
                     ),
                     "18px 20px",
                     false,
+                    branding,
                 ),
             ),
-            Self::Steps { title, steps } => row(0, 24, &steps_html(title, steps)),
-            Self::Button { label, url } => row(4, 32, &button_html(label, url, true)),
-            Self::SecondaryButton { label, url } => row(0, 32, &button_html(label, url, false)),
+            Self::Steps { title, steps } => row(0, 24, &steps_html(title, steps, branding)),
+            Self::Button { label, url } => row(4, 32, &button_html(label, url, true, branding)),
+            Self::SecondaryButton { label, url } => {
+                row(0, 32, &button_html(label, url, false, branding))
+            }
             Self::Code(code) => row(
                 0,
                 28,
@@ -641,6 +866,7 @@ impl Block {
                     ),
                     "28px 16px 28px 24px",
                     true,
+                    branding,
                 ),
             ),
             Self::Note(note) => row(
@@ -707,19 +933,19 @@ impl Block {
 }
 
 impl Email {
-    fn title(&self) -> &str {
+    fn title<'a>(&'a self, branding: &'a EmailBranding) -> &'a str {
         self.blocks
             .iter()
             .find_map(|block| match block {
                 Block::Hero { title, .. } => Some(title.as_str()),
                 _ => None,
             })
-            .unwrap_or("Flow-Like")
+            .unwrap_or(branding.brand_name.as_str())
     }
 
     /// The rows under the logo: the blocks, a button with the secondary one after it side by
     /// side, then the closing notes and the main button's link below a rule.
-    fn body_html(&self) -> String {
+    fn body_html(&self, branding: &EmailBranding) -> String {
         let fine_print_from = self
             .blocks
             .iter()
@@ -741,12 +967,13 @@ impl Email {
                     &button_pair(
                         (label.as_str(), url.as_str()),
                         (second_label.as_str(), second_url.as_str()),
+                        branding,
                     ),
                 ));
                 blocks.next();
                 continue;
             }
-            rows.push_str(&block.html());
+            rows.push_str(&block.html(branding));
         }
         let primary = main.iter().find_map(|block| match block {
             Block::Button { url, .. } => Some(url.as_str()),
@@ -762,14 +989,15 @@ impl Email {
             ))
         ));
         for note in notes {
-            rows.push_str(&note.html());
+            rows.push_str(&note.html(branding));
         }
         if let Some(url) = primary {
+            let link_color = branding.link_color();
             rows.push_str(&row(
                 0,
                 10,
                 &format!(
-                    r#"<p style="margin:0;{}color:{FAINT};word-break:break-all;">Button not working? Paste this link into your browser:<br><a href="{url}" target="_blank" rel="noopener" style="color:{LINK};text-decoration:underline;">{url}</a></p>"#,
+                    r#"<p style="margin:0;{}color:{FAINT};word-break:break-all;">Button not working? Paste this link into your browser:<br><a href="{url}" target="_blank" rel="noopener" style="color:{link_color};text-decoration:underline;">{url}</a></p>"#,
                     sans(12, 19, 400),
                     url = escape(url)
                 ),
@@ -778,18 +1006,22 @@ impl Email {
         rows
     }
 
-    fn footer_html(&self) -> String {
+    fn footer_html(&self, branding: &EmailBranding) -> String {
         let small = sans(12, 19, 400);
         let quiet = |url: &str, label: &str| {
+            let url = escape(url);
             format!(
                 r#"<a href="{url}" target="_blank" rel="noopener" style="color:{MUTED};text-decoration:underline;">{label}</a>"#
             )
         };
+        let contact = escape(&branding.contact_email);
+        let company = escape(&branding.company);
+        let link_color = branding.link_color();
         let lines = format!(
-            r#"<p style="margin:0 0 6px 0;{small}color:{FAINT};">{}</p><p style="margin:0 0 6px 0;{small}color:{FAINT};">Questions? Write to <a href="mailto:{CONTACT}" style="color:{LINK};text-decoration:underline;">{CONTACT}</a></p><p style="margin:0 0 6px 0;{small}color:{FAINT};">{} &nbsp;&middot;&nbsp; {}</p><p style="margin:0;{small}color:{FAINT};">&copy; {COMPANY}</p>"#,
+            r#"<p style="margin:0 0 6px 0;{small}color:{FAINT};">{}</p><p style="margin:0 0 6px 0;{small}color:{FAINT};">Questions? Write to <a href="mailto:{contact}" style="color:{link_color};text-decoration:underline;">{contact}</a></p><p style="margin:0 0 6px 0;{small}color:{FAINT};">{} &nbsp;&middot;&nbsp; {}</p><p style="margin:0;{small}color:{FAINT};">&copy; {company}</p>"#,
             escape(&self.footer),
-            quiet(PRIVACY_POLICY, "Privacy policy"),
-            quiet(LEGAL_NOTICE, "Legal notice")
+            quiet(&branding.privacy_policy, "Privacy policy"),
+            quiet(&branding.legal_notice, "Legal notice")
         );
         format!(
             r#"<tr><td class="fl-pad" style="padding:28px 32px 0 32px;">{}</td></tr>"#,
@@ -799,25 +1031,27 @@ impl Email {
         )
     }
 
-    pub(crate) fn html(&self) -> String {
-        let title = escape(self.title());
+    pub(crate) fn html_with_branding(&self, branding: &EmailBranding) -> String {
+        let title = escape(self.title(branding));
         let preview = format!("{}{}", escape(&self.preview), PREVIEW_FILLER.repeat(40));
+        let header_text = escape(&branding.header_text);
         let brand = row(
             24,
             0,
             &inline_table(
                 None,
                 &format!(
-                    r#"<td valign="middle" width="28" style="width:28px;">{}</td><td valign="middle" style="padding-left:10px;{}letter-spacing:-0.3px;color:{INK};">Flow Like</td>"#,
-                    logo_image(28),
+                    r#"<td valign="middle" width="28" style="width:28px;">{}</td><td valign="middle" style="padding-left:10px;{}letter-spacing:-0.3px;color:{INK};">{header_text}</td>"#,
+                    logo_image(28, branding),
                     sans(18, 28, 600)
                 ),
             ),
         );
-        let body = self.body_html();
-        let footer = self.footer_html();
-        let guard = guard_style();
+        let body = self.body_html(branding);
+        let footer = self.footer_html(branding);
+        let guard = guard_style(&branding.primary_color);
         let canvas = fill(PAGE, None);
+        let glow = branding.glow();
         format!(
             r#"<!DOCTYPE html>
 <html lang="en" xmlns="http://www.w3.org/1999/xhtml" xmlns:o="urn:schemas-microsoft-com:office:office">
@@ -838,7 +1072,7 @@ impl Email {
 <div style="display:none;max-height:0;max-width:0;overflow:hidden;opacity:0;mso-hide:all;font-size:1px;line-height:1px;color:{PAGE};">{preview}</div>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="{PAGE}" style="width:100%;{canvas}">
 <tr><td style="{canvas}">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;background-image:{GLOW};">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;background-image:{glow};">
 <tr><td class="fl-outer" align="center" style="padding:16px 12px 40px 12px;">
 <!--[if mso]><table role="presentation" width="600" align="center" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->
 <table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:600px;">
@@ -856,11 +1090,19 @@ impl Email {
         )
     }
 
-    pub(crate) fn text(&self) -> String {
+    pub(crate) fn html(&self) -> String {
+        self.html_with_branding(&current_branding())
+    }
+
+    pub(crate) fn text_with_branding(&self, branding: &EmailBranding) -> String {
         let blocks = self.blocks.iter().map(Block::text);
         let footer = format!(
-            "-- \n{}\nQuestions? Write to {CONTACT}\nPrivacy policy: {PRIVACY_POLICY}\nLegal notice: {LEGAL_NOTICE}\n© {COMPANY}",
-            self.footer.trim()
+            "-- \n{}\nQuestions? Write to {}\nPrivacy policy: {}\nLegal notice: {}\n© {}",
+            self.footer.trim(),
+            branding.contact_email,
+            branding.privacy_policy,
+            branding.legal_notice,
+            branding.company,
         );
         let mut text = blocks
             .chain(std::iter::once(footer))
@@ -871,8 +1113,16 @@ impl Email {
     }
 
     /// The HTML part and the plain-text part.
+    pub(crate) fn render_with_branding(&self, branding: &EmailBranding) -> (String, String) {
+        (
+            self.html_with_branding(branding),
+            self.text_with_branding(branding),
+        )
+    }
+
+    /// The HTML part and the plain-text part.
     pub(crate) fn render(&self) -> (String, String) {
-        (self.html(), self.text())
+        self.render_with_branding(&current_branding())
     }
 }
 
@@ -1054,7 +1304,7 @@ mod tests {
                 title: None,
                 rows: vec![(label.into(), Value::Text(value.into()))],
             }
-            .html()
+            .html(&EmailBranding::default())
         };
         assert!(!details("Amount", "9.99 EUR").contains("fl-stack-label"));
         assert!(
@@ -1076,5 +1326,65 @@ mod tests {
         assert_eq!(one_line("abcdefghij", 5), "abcd…");
         assert_eq!(one_line("abcde", 5), "abcde");
         assert_eq!(one_line("\u{7}", 5), "");
+    }
+
+    #[test]
+    fn custom_hub_branding_renders_escaped_header_footer_colors_and_logo() {
+        let mut hub: flow_like::hub::Hub = serde_json::from_str(include_str!(
+            "../../../../apps/backend/kubernetes/flow-like.config.example.json"
+        ))
+        .unwrap();
+        hub.name = "Acme & <Co>".into();
+        hub.contact.email = "support@acme.test".into();
+        hub.privacy_policy = "https://acme.test/privacy?a=1&b=2".into();
+        hub.legal_notice = "https://acme.test/legal".into();
+        hub.branding = Some(flow_like::hub::HubBranding {
+            company_name: Some("Acme \"Holdings\" Inc.".into()),
+            logo_url: Some("https://cdn.acme.test/logo.png?v=1&k=\"x\"".into()),
+            primary_color: Some("#112233".into()),
+            accent_color: Some("#445566".into()),
+        });
+
+        let branding = EmailBranding::from_hub(&hub);
+        assert_eq!(branding.brand_name, "Acme & <Co>");
+        assert_eq!(branding.company, "Acme \"Holdings\" Inc.");
+        assert_eq!(branding.primary_color, "#112233");
+        assert_eq!(branding.accent_color, "#445566");
+
+        let (html, text) = sample().render_with_branding(&branding);
+        assert!(html.contains("Acme &amp; &lt;Co&gt;"));
+        assert!(html.contains("&copy; Acme &quot;Holdings&quot; Inc."));
+        assert!(html.contains("mailto:support@acme.test"));
+        assert!(html.contains("https://acme.test/privacy?a=1&amp;b=2"));
+        assert!(html.contains("https://cdn.acme.test/logo.png?v=1&amp;k=&quot;x&quot;"));
+        assert!(html.contains("background-color:#112233"));
+        assert!(html.contains("color:#445566"));
+        assert!(!html.contains(LOGO));
+        assert!(text.contains("Questions? Write to support@acme.test"));
+        assert!(text.contains("© Acme \"Holdings\" Inc."));
+    }
+
+    #[test]
+    fn invalid_branding_urls_and_colors_fall_back_to_defaults() {
+        let mut hub: flow_like::hub::Hub = serde_json::from_str(include_str!(
+            "../../../../apps/backend/kubernetes/flow-like.config.example.json"
+        ))
+        .unwrap();
+        hub.name = "Flow-Like Official".into();
+        hub.privacy_policy = "javascript:alert(1)".into();
+        hub.branding = Some(flow_like::hub::HubBranding {
+            company_name: Some(" \n ".into()),
+            logo_url: Some("https://user:pass@evil.test/logo.png".into()),
+            primary_color: Some("red".into()),
+            accent_color: Some("#123".into()),
+        });
+
+        let branding = EmailBranding::from_hub(&hub);
+        assert_eq!(branding.header_text, BRAND_HEADER_TEXT);
+        assert_eq!(branding.company, COMPANY);
+        assert_eq!(branding.privacy_policy, PRIVACY_POLICY);
+        assert_eq!(branding.logo_url, LOGO);
+        assert_eq!(branding.primary_color, PRIMARY);
+        assert_eq!(branding.accent_color, ACCENT);
     }
 }

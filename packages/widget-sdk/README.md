@@ -226,11 +226,19 @@ runtime and is treated as valid.
 ## Host media and microphone
 
 Widgets can declare `capabilities` in `defineWidget`: `workers`, `wasm`,
-`media`, `microphone`, `downloads`, `links`, `uploads` and `storage` (see
-[Host uploads](#host-uploads) and [Host storage](#host-storage)). Each is opt-in. Workers, media, and
+`media`, `microphone`, `downloads`, `links`, `uploads`, `storage` and `threads`
+(see [Host uploads](#host-uploads) and [Host storage](#host-storage)). Each is opt-in. Workers, media, and
 WebAssembly access stay restricted to bundled assets and local Blob URLs. The
 iframe retains its opaque origin. Downloads add only `allow-downloads` to its
 sandbox policy.
+
+`threads` (needs `workers`) cross-origin isolates the widget's own frame, so
+`SharedArrayBuffer` and shared-memory WebAssembly threads work: the host serves
+the widget document with `Document-Isolation-Policy: isolate-and-credentialless`.
+Only Chromium-based hosts honor it, so check `self.crossOriginIsolated` and fall
+back to one thread, and start workers as classic workers from `blob:` URLs
+(Chrome refuses module workers from `blob:` URLs in the widget frame). See the
+[contract docs](https://github.com/Rheosoph/flow-like/tree/dev/apps/docs/src/content/docs/dev/package-widgets/contract.md).
 
 `links` lets external links open in a new browser tab: the sandbox gains
 `allow-popups` and `allow-popups-to-escape-sandbox`, so a plain

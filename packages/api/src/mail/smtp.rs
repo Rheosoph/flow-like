@@ -1,4 +1,4 @@
-use flow_like::hub::{MailConfig, SmtpSettings};
+use flow_like::hub::{MailConfig, SmtpSettings, SmtpTlsMode};
 use flow_like_types::Result;
 use lettre::{
     Address, AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor,
@@ -34,7 +34,14 @@ impl SmtpMailClient {
             flow_like_types::anyhow!("SMTP password env var {} not set", smtp.password_env)
         })?;
 
-        Self::from_settings(config, &host, port, username, password, false)
+        Self::from_settings(
+            config,
+            &host,
+            port,
+            username,
+            password,
+            smtp.tls == SmtpTlsMode::Starttls,
+        )
     }
 
     pub(crate) fn from_settings(
@@ -45,6 +52,18 @@ impl SmtpMailClient {
         password: String,
         starttls: bool,
     ) -> Result<Self> {
+        if host.is_empty()
+            || host.chars().any(char::is_whitespace)
+            || host.contains(['/', '@', '\\'])
+            || port == 0
+            || username.is_empty()
+            || password.is_empty()
+        {
+            return Err(flow_like_types::anyhow!(
+                "SMTP requires a hostname, nonzero port, username and password"
+            ));
+        }
+        parse_address("sender", &config.from_email)?;
         let transport = if starttls {
             AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(host)
         } else {
@@ -220,6 +239,75 @@ impl MailClient for SmtpMailClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn smtp_tls_configuration_preserves_existing_configs_and_requires_encryption() {
+        let legacy = flow_like_types::json::json!({
+            "host_env": "MAIL_HOST", "port_env": "MAIL_PORT",
+            "username_env": "MAIL_USERNAME", "password_env": "MAIL_PASSWORD"
+        });
+        let parsed: SmtpSettings = flow_like_types::json::from_value(legacy.clone()).unwrap();
+        assert_eq!(parsed.tls, SmtpTlsMode::Tls);
+        for (value, expected) in [
+            ("tls", SmtpTlsMode::Tls),
+            ("starttls", SmtpTlsMode::Starttls),
+        ] {
+            let mut configured = legacy.clone();
+            configured["tls"] = value.into();
+            let parsed: SmtpSettings = flow_like_types::json::from_value(configured).unwrap();
+            assert_eq!(parsed.tls, expected);
+        }
+        for value in ["none", "opportunistic", "STARTTLS"] {
+            let mut configured = legacy.clone();
+            configured["tls"] = value.into();
+            assert!(flow_like_types::json::from_value::<SmtpSettings>(configured).is_err());
+        }
+    }
+
+    #[test]
+    fn smtp_rejects_invalid_configuration_before_connecting() {
+        let config = MailConfig {
+            provider: flow_like::hub::MailProviderType::Smtp,
+            from_email: "notifications@example.com".into(),
+            from_name: "Flow-Like".into(),
+            smtp: None,
+            sendgrid: None,
+        };
+        for (host, port, username, password) in [
+            ("", 587, "sender", "private-password"),
+            ("smtp.example.com/path", 587, "sender", "private-password"),
+            ("smtp.example.com", 0, "sender", "private-password"),
+            ("smtp.example.com", 587, "", "private-password"),
+            ("smtp.example.com", 587, "sender", ""),
+        ] {
+            let result = SmtpMailClient::from_settings(
+                &config,
+                host,
+                port,
+                username.into(),
+                password.into(),
+                true,
+            );
+            let error = result
+                .err()
+                .expect("invalid SMTP settings must fail")
+                .to_string();
+            assert!(!error.contains("private-password"));
+        }
+        let mut invalid_sender = config.clone();
+        invalid_sender.from_email = "not an address".into();
+        assert!(
+            SmtpMailClient::from_settings(
+                &invalid_sender,
+                "smtp.example.com",
+                587,
+                "sender".into(),
+                "password".into(),
+                true,
+            )
+            .is_err()
+        );
+    }
 
     #[test]
     fn smtp_reply_preserves_thread_and_keeps_bcc_in_envelope_only() {

@@ -3,7 +3,7 @@ export const zhDataDeletion = {
 	"dataDeletion.title": "数据删除与隐私保护",
 	"dataDeletion.description":
 		"了解 Flow-Like 存储了哪些数据、如何匿名使用应用以及如何申请删除您的数据。",
-	"dataDeletion.lastUpdated": "2026 年 2 月 12 日",
+	"dataDeletion.lastUpdated": "2026 年 12 月 10 日",
 	"dataDeletion.intro":
 		"Flow-Like 重视透明度和对您隐私的尊重。本页面说明了我们收集的数据类型、如何在无需账户的情况下使用我们的应用程序，以及如何申请删除您的个人信息。",
 
@@ -30,7 +30,7 @@ export const zhDataDeletion = {
 	// 路径二：有账户
 	"dataDeletion.withAccount.title": "有账户",
 	"dataDeletion.withAccount.subtitle": "使用 Flow-Like 云端功能",
-	"dataDeletion.withAccount.badge": "需提交删除申请",
+	"dataDeletion.withAccount.badge": "在应用内删除",
 	"dataDeletion.withAccount.description":
 		"如果您已创建账户或使用了云服务，我们会存储部分数据，这些数据可通过申请来删除。",
 
@@ -52,22 +52,26 @@ export const zhDataDeletion = {
 		"我们不会追踪您在我们服务之外的浏览活动",
 
 	// 删除步骤
-	"dataDeletion.withAccount.howToDelete": "如何申请删除",
-	"dataDeletion.withAccount.step1": "发送电子邮件至",
-	"dataDeletion.withAccount.step1Email": "privacy@flow-like.com",
-	"dataDeletion.withAccount.step1Detail": "请使用与您账户关联的邮箱地址发送",
-	"dataDeletion.withAccount.step2": "使用以下邮件主题：",
-	"dataDeletion.withAccount.step2Subject": "数据删除申请",
-	"dataDeletion.withAccount.step3": "请在邮件正文中确认您希望删除所有个人数据",
+	"dataDeletion.withAccount.howToDelete": "如何删除您的账户",
+	"dataDeletion.withAccount.step1":
+		"在任意 Flow-Like 应用或以下页面中打开“设置 → 账户 → 删除账户”：",
+	"dataDeletion.withAccount.step2":
+		"查看将被移除的内容，并输入 DELETE 进行确认",
+	"dataDeletion.withAccount.step3":
+		"您的账户将进入 30 天的恢复期。在此 30 天内重新登录即可恢复账户。",
 	"dataDeletion.withAccount.processingTime":
-		"我们将在 30 天内处理您的申请，并在数据删除完成后向您发送确认通知。",
+		"如果您无法登录账户，请使用与账户关联的邮箱发送数据删除申请至：",
 
 	// 删除之后
 	"dataDeletion.withAccount.afterDeletion": "删除之后",
-	"dataDeletion.withAccount.after1": "您的账户及所有相关数据将被永久删除",
-	"dataDeletion.withAccount.after2": "云端同步的工作流和设置将被删除",
+	"dataDeletion.withAccount.after1":
+		"30 天恢复期结束后，您的账户、个人资料及登录凭据将被永久移除",
+	"dataDeletion.withAccount.after2":
+		"云端同步的工作流、您独自拥有的应用、机器人工作区、文件及推送令牌将被删除",
 	"dataDeletion.withAccount.after3": "您设备上的本地数据不会受到影响",
-	"dataDeletion.withAccount.after4": "此操作不可逆——数据无法恢复",
+	"dataDeletion.withAccount.after4": "30 天恢复期结束后，删除操作将无法撤销",
+	"dataDeletion.withAccount.after5":
+		"法律要求保留的账单和税务记录（最长 10 年）、已发送给其他接收者的消息、共享应用的审计日志以及已颁发的证书将被保留",
 
 	// 权利部分
 	"dataDeletion.rights.title": "您的权利",

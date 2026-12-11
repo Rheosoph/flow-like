@@ -254,6 +254,7 @@ fn internal_embedding_rate() -> HostedRateSnapshot {
         api_micro_usd_per_million_ms: 20_001,
         serving_request_micro_usd: 1,
         max_request_ms: 120_000,
+        routed_models: Default::default(),
     };
     crate::routes::chat::hosted_worker::apply_worker_tariff(&mut rate);
     rate

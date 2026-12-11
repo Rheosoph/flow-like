@@ -12,7 +12,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: backend-containers-${{ github.ref }}-${{ inputs.cloud || 'all' }}
+  # Cloud selections share repositories, so only one run may advance a ref's tags.
+  group: backend-containers-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -27,6 +28,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       images: ${{ steps.matrix.outputs.images }}
+      publications: ${{ steps.matrix.outputs.publications }}
       owner: ${{ steps.matrix.outputs.owner }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.3.0
@@ -40,6 +42,11 @@ jobs:
           python3 -B -m unittest discover -s apps/backend/gcp/audit-worker -p 'test_*.py'
       - name: Test public web runtime configuration
         run: python3 -B -m unittest discover -s apps/backend/docker-compose/web/tests
+      - name: Test object-store bootstrap and browser upload authorization
+        run: |
+          python3 -m venv "$RUNNER_TEMP/flow-like-object-store-tests"
+          "$RUNNER_TEMP/flow-like-object-store-tests/bin/pip" install -r apps/backend/docker-compose/object-store/requirements.txt
+          "$RUNNER_TEMP/flow-like-object-store-tests/bin/python" -B -m unittest discover -s apps/backend/docker-compose/object-store -p 'test_*.py'
       - name: Test Compose deployment scripts
         run: python3 -B -m unittest discover -s apps/backend/docker-compose/scripts -p 'test_*.py'
       - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
@@ -55,7 +62,12 @@ jobs:
       - name: Verify the workspace lockfile is current
         run: bun install --frozen-lockfile --dry-run
       - name: Test browser configuration and API URL resolution
-        run: bun test packages/ui/lib/public-web-config.test.ts
+        run: |
+          bun test packages/ui/lib/public-web-config.test.ts
+          bun test packages/ui/lib/signed-upload.test.ts
+          bun test packages/device-crypto/tests/browser-workspace.test.ts
+          bun test ./.github/scripts/tests/container-prisma.test.ts
+          node --test packages/board-canvas/verify-web.test.mjs
       - name: Test signaling admission, limits and transport
         working-directory: apps/backend/signaling
         run: |
@@ -86,6 +98,7 @@ jobs:
           OWNER: ${{ github.repository_owner }}
         run: |
           echo "images=$(python3 .github/scripts/container_images.py build-matrix --cloud "$CLOUD")" >> "$GITHUB_OUTPUT"
+          echo "publications=$(python3 .github/scripts/container_images.py publication-matrix --cloud "$CLOUD")" >> "$GITHUB_OUTPUT"
           echo "owner=${OWNER,,}" >> "$GITHUB_OUTPUT"
 
   native-deps:
@@ -157,7 +170,7 @@ jobs:
     name: Web images export browser runtimes
     needs: validate
     # Publication builds these recipes on push; for pull requests this is the only
-    # gate on the device-crypto stage's Rust, clang and wasm-bindgen toolchain.
+    # gate on the browser asset stage's Rust, clang and wasm-bindgen toolchain.
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -168,10 +181,12 @@ jobs:
       - name: Add memory headroom for the web build and type checker
         run: |
           swapfile="$RUNNER_TEMP/flow-like-build.swap"
-          sudo fallocate -l 8G "$swapfile"
+          sudo fallocate -l 16G "$swapfile"
           sudo chmod 600 "$swapfile"
           sudo mkswap "$swapfile"
           sudo swapon "$swapfile"
+      - name: Report builder capacity
+        run: |
           free -h
           df -h "$RUNNER_TEMP"
       # Both recipes share their build stages, so the second build reuses the first's layers.
@@ -181,8 +196,13 @@ jobs:
             tag="web-smoke:${GITHUB_SHA}"
             DOCKER_BUILDKIT=1 docker build --file "$recipe" --target builder --tag "$tag" .
             docker run --rm --entrypoint sh "$tag" -c \
-              'test -s out/device-crypto/flow_like_device_crypto_bg.wasm && test -s out/device-crypto/flow_like_device_crypto.js && for name in wordcraft pdfcraft deckcraft gridcraft vectorcraft photocraft soundcraft filmcraft cadcraft solidcraft designcraft; do test -s "out/editors/$name/index.html" || exit 1; done' \
+              '/opt/node/bin/node ../../packages/board-canvas/verify-web.mjs out/board-canvas && test -s out/device-crypto/flow_like_device_crypto_bg.wasm && test -s out/device-crypto/flow_like_device_crypto.js && for name in wordcraft pdfcraft deckcraft gridcraft vectorcraft photocraft soundcraft filmcraft cadcraft solidcraft designcraft; do test -s "out/editors/$name/index.html" || exit 1; done' \
               || { echo "${recipe} omitted a required browser runtime from its static export." >&2; exit 1; }
+            DOCKER_BUILDKIT=1 docker build --file "$recipe" --tag "$tag" .
+            docker run --rm --network none --read-only --tmpfs /tmp \
+              -e FLOW_LIKE_WEB_API_URL=http://127.0.0.1:8080 \
+              --mount "type=bind,src=$PWD/apps/backend/docker-compose/web/tests/image-assets.py,dst=/image-assets.py,readonly" \
+              "$tag" python3 -B /image-assets.py
           done
 
   build:
@@ -197,7 +217,7 @@ jobs:
       max-parallel: 8
       matrix: ${{ fromJSON(needs.validate.outputs.images) }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 240
+    timeout-minutes: ${{ matrix.timeout_minutes }}
     env:
       OWNER: ${{ needs.validate.outputs.owner }}
       TARGET: ${{ matrix.id }}
@@ -216,39 +236,62 @@ jobs:
           arch="${PLATFORM#linux/}"
           tag="sha-${GITHUB_SHA}-${arch}-run-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           echo "ref=${IMAGE_REPOSITORY}:${tag}" >> "$GITHUB_OUTPUT"
-      - name: Add memory headroom for large builds
-        if: matrix.workload == 'web' || matrix.cargo_build_jobs == 1
+      - name: Add swap for builds larger than the runner's memory
+        if: matrix.swap_gb
+        env:
+          SWAP_GB: ${{ matrix.swap_gb }}
         run: |
           swapfile="$RUNNER_TEMP/flow-like-build.swap"
-          sudo fallocate -l 8G "$swapfile"
+          sudo fallocate -l "${SWAP_GB}G" "$swapfile"
           sudo chmod 600 "$swapfile"
           sudo mkswap "$swapfile"
           sudo swapon "$swapfile"
+      - name: Report builder capacity
+        run: |
           free -h
           df -h "$RUNNER_TEMP"
       - uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4.3.0
         id: buildx
+        with:
+          # A large build pages into swap inside this RAM cap while the runner agent keeps its memory.
+          driver-opts: |
+            ${{ matrix.buildkit_memory && format('memory={0}', matrix.buildkit_memory) || '' }}
+            ${{ matrix.buildkit_memory_swap && format('memory-swap={0}', matrix.buildkit_memory_swap) || '' }}
 
-      # Opt in only after budgeting storage and reviewing Cargo Git sources.
-      # Layer cache alone does not preserve RUN --mount=type=cache contents.
-      - name: Restore Cargo cache mounts (optional)
-        if: vars.CONTAINER_CARGO_CACHE == 'true' && !contains(fromJSON('["helpers","web"]'), matrix.workload)
+      # Layer cache alone does not preserve RUN --mount=type=cache contents. Builds run
+      # only for trusted refs, and only the default branch writes: each image keeps one
+      # archive (cache-prune drops older ones) that release branches and tags restore.
+      - name: Key the Cargo cache by recipe, lockfile and toolchain
+        if: matrix.cargo_cache
+        id: cargo-key
+        env:
+          INPUTS: ${{ hashFiles(matrix.dockerfile, 'Cargo.lock', 'rust-toolchain.toml', '.cargo/config.toml') }}
+        run: echo "prefix=container-cargo-v1-${TARGET}-${INPUTS}-" >> "$GITHUB_OUTPUT"
+      - name: Restore and save Cargo cache mounts
+        if: matrix.cargo_cache && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         id: cargo-cache
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/container-cargo-cache
-          key: container-cargo-v1-${{ matrix.id }}-${{ hashFiles(matrix.dockerfile, 'Cargo.lock', 'rust-toolchain.toml', '.cargo/config.toml') }}-${{ github.sha }}
-          restore-keys: |
-            container-cargo-v1-${{ matrix.id }}-${{ hashFiles(matrix.dockerfile, 'Cargo.lock', 'rust-toolchain.toml', '.cargo/config.toml') }}-
-      - name: Restore and later extract BuildKit cache mounts (optional)
-        if: vars.CONTAINER_CARGO_CACHE == 'true' && !contains(fromJSON('["helpers","web"]'), matrix.workload)
+          key: ${{ steps.cargo-key.outputs.prefix }}${{ github.sha }}
+          restore-keys: ${{ steps.cargo-key.outputs.prefix }}
+      - name: Restore Cargo cache mounts
+        if: matrix.cargo_cache && github.ref != format('refs/heads/{0}', github.event.repository.default_branch)
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/container-cargo-cache
+          key: ${{ steps.cargo-key.outputs.prefix }}${{ github.sha }}
+          restore-keys: ${{ steps.cargo-key.outputs.prefix }}
+      - name: Restore and later extract BuildKit cache mounts
+        if: matrix.cargo_cache
         uses: reproducible-containers/buildkit-cache-dance@5422eac04292c961a382e0f584ea0f03ad9da723 # v3.4.0
         with:
           builder: ${{ steps.buildx.outputs.name }}
           dockerfile: ${{ matrix.dockerfile }}
           cache-dir: ${{ runner.temp }}/container-cargo-cache
           scratch-dir: ${{ runner.temp }}/container-cache-dance
-          skip-extraction: ${{ steps.cargo-cache.outputs.cache-hit }}
+          # Extraction feeds only a new archive that the default branch saves.
+          skip-extraction: ${{ steps.cargo-cache.outcome != 'success' || steps.cargo-cache.outputs.cache-hit == 'true' }}
 
       - name: Build once into the local image store
         if: matrix.workload != 'helpers'
@@ -362,17 +405,24 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python3 .github/scripts/container_build_batch.py --records-dir "$RUNNER_TEMP/container-records"
       - name: Upload digest record only
+        # A helper batch can fail after other helpers passed every publication check.
+        if: ${{ !cancelled() && (success() || matrix.workload == 'helpers') }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: container-record-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.id }}
           path: ${{ matrix.workload == 'helpers' && format('{0}/container-records/*.json', runner.temp) || 'records/*.json' }}
-          if-no-files-found: error
+          if-no-files-found: ${{ matrix.workload == 'helpers' && 'warn' || 'error' }}
           retention-days: 30
 
   manifest:
-    name: Validate and publish complete release manifests
+    name: Publish complete ${{ matrix.cloud }} release
     needs: [validate, build]
-    if: github.event_name != 'pull_request'
+    if: ${{ always() && !cancelled() && github.event_name != 'pull_request' && needs.validate.result == 'success' && needs.build.result != 'skipped' }}
+    strategy:
+      fail-fast: false
+      # Each group owns distinct repositories; Compose and Kubernetes stay together.
+      max-parallel: 4
+      matrix: ${{ fromJSON(needs.validate.outputs.publications) }}
     permissions:
       contents: read
       packages: write
@@ -387,20 +437,21 @@ jobs:
       - uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4.3.0
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          pattern: container-record-${{ github.run_id }}-${{ github.run_attempt }}-*
+          # Failed-job retries retain successful records from earlier attempts.
+          pattern: container-record-${{ github.run_id }}-*
           path: records
       - name: Validate and merge every required digest
         env:
-          CLOUD: ${{ inputs.cloud || 'all' }}
+          CLOUD: ${{ matrix.cloud }}
           OWNER: ${{ needs.validate.outputs.owner }}
         run: |
           python3 .github/scripts/container_images.py manifest \
-            --cloud "$CLOUD" --owner "$OWNER" --source-sha "$GITHUB_SHA" \
+            --cloud "$CLOUD" --select-cloud --owner "$OWNER" --source-sha "$GITHUB_SHA" \
             --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" \
             --records-dir records --output container-images.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: container-images-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: container-images-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.cloud }}
           path: container-images.json
           if-no-files-found: error
           retention-days: 90
@@ -429,7 +480,7 @@ jobs:
             --manifest container-images.json --path container-indexes.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: container-indexes-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: container-indexes-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.cloud }}
           path: container-indexes.json
           if-no-files-found: error
           retention-days: 90

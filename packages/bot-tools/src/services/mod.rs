@@ -222,6 +222,7 @@ pub struct ConnectorRequestArgs {
     pub query: Map<String, Value>,
     /// A JSON body (at most 1 MiB).
     #[serde(default)]
+    #[schemars(schema_with = "crate::spec::any_json_value_schema")]
     pub json: Option<Value>,
 }
 

@@ -65,7 +65,7 @@ fn catalog_requires_an_image_provider_without_embedded_credentials_or_files() {
 #[test]
 fn image_price_is_explicit_and_has_no_token_tariff() {
     let mut bit = image_bit();
-    let rate = crate::bit_pricing::hosted_image_rate(&bit).unwrap();
+    let rate = crate::bit_pricing::hosted_image_rate(&bit, None).unwrap();
     assert_eq!(rate.provider_cost(100, 100), 100_000);
     for value in [
         json!(null),
@@ -76,15 +76,59 @@ fn image_price_is_explicit_and_has_no_token_tariff() {
         json!({"request_micro_usd":10,"input_micro_usd_per_million_tokens":1}),
     ] {
         bit.parameters["pricing"] = value;
-        assert!(crate::bit_pricing::hosted_image_rate(&bit).is_err());
+        assert!(crate::bit_pricing::hosted_image_rate(&bit, None).is_err());
     }
     bit.parameters["pricing"] = json!({"request_micro_usd":0});
     assert_eq!(
-        crate::bit_pricing::hosted_image_rate(&bit)
+        crate::bit_pricing::hosted_image_rate(&bit, None)
             .unwrap()
             .request_micro_usd,
         0
     );
+}
+
+fn azure_bit(params: serde_json::Value, pricing: serde_json::Value) -> Bit {
+    Bit {
+        id: "azure-image".into(),
+        bit_type: BitTypes::ImageGeneration,
+        parameters: json!({"provider":{"provider_name":"hosted:azure","model_id":"FLUX.2-pro",
+            "params":params},"pricing":pricing}),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn azure_bits_select_a_flavor_and_price_in_its_unit() {
+    let megapixels = json!({"request_micro_usd":30_000,"additional_megapixel_micro_usd":15_000});
+    let bit = azure_bit(
+        json!({"tier":"PRO","flavor":"bfl","route":"flux-2-pro"}),
+        megapixels.clone(),
+    );
+    assert!(catalog_provider(&bit).is_ok());
+    assert!(crate::bit_pricing::validate_bit_pricing(&bit).is_ok());
+    let request: HostedImageRequest = serde_json::from_value(
+        json!({"model":"azure-image","prompt":"a red cube","size":"2048x1024"}),
+    )
+    .unwrap();
+    let rate = crate::bit_pricing::hosted_image_rate(&bit, Some(&request)).unwrap();
+    assert_eq!(rate.provider_cost(0, 0), 45_000);
+    let tokens = azure_bit(
+        json!({"flavor":"mai"}),
+        json!({"input_micro_usd_per_million_tokens":5_000_000,
+            "output_micro_usd_per_million_tokens":38_000_000}),
+    );
+    let rate = crate::bit_pricing::hosted_image_rate(&tokens, None).unwrap();
+    assert_eq!(rate.provider_cost(0, 1024), 38_912);
+    for invalid in [
+        azure_bit(json!({"tier":"PRO"}), megapixels.clone()),
+        azure_bit(
+            json!({"flavor":"bfl","route":"flux-2-pro","endpoint":"https://other.invalid"}),
+            megapixels.clone(),
+        ),
+        azure_bit(json!({"flavor":"mai"}), json!({"request_micro_usd":30_000})),
+    ] {
+        assert!(crate::bit_pricing::validate_bit_pricing(&invalid).is_err());
+    }
 }
 
 #[tokio::test]

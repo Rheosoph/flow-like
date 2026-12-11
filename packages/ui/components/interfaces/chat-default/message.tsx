@@ -69,6 +69,7 @@ import {
 	unanchoredWidgets,
 } from "./inline-segments";
 import { MessageReactionPicker, MessageReactions } from "./message-reactions";
+import { ReadAloudAction } from "./message-read-aloud";
 import { MessageReference } from "./message-reference";
 import {
 	MessageTouchMenu,
@@ -458,6 +459,7 @@ const MessageActions = ({
 	onFeedbackClick,
 	onEdit,
 	onCopy,
+	readAloud,
 }: {
 	feedbackEnabled: boolean;
 	hasFooterContent: boolean;
@@ -469,6 +471,7 @@ const MessageActions = ({
 	/** Absent when the host can't save an edit. */
 	onEdit?: () => void;
 	onCopy: () => void;
+	readAloud?: ReactNode;
 }) => (
 	<div
 		className={cn(
@@ -524,6 +527,7 @@ const MessageActions = ({
 		>
 			<CopyIcon className="w-4 h-4" />
 		</MessageActionButton>
+		{readAloud}
 	</div>
 );
 
@@ -931,6 +935,15 @@ export const MessageComponent = memo(
 				Object.keys(message.reactionSummary ?? {}).length,
 		);
 		const hasCornerReactions = Boolean(onReaction || hasSelectedReactions);
+		const readAloud = (variant: "inline" | "room" | "menu") =>
+			isUser ? undefined : (
+				<ReadAloudAction
+					botId={message.storageBotId}
+					messageId={message.id}
+					text={messageContent.text}
+					variant={variant}
+				/>
+			);
 
 		return (
 			<BotFileAssets botId={message.storageBotId}>
@@ -1250,7 +1263,12 @@ export const MessageComponent = memo(
 								}
 								onCopy={copyToClipboard}
 								onEdit={openEditDialog}
-								extra={renderMenu?.(message)}
+								extra={
+									<>
+										{readAloud("menu")}
+										{renderMenu?.(message)}
+									</>
+								}
 							/>
 						)}
 						{room && showActions && (
@@ -1262,6 +1280,7 @@ export const MessageComponent = memo(
 								}
 								onEdit={openEditDialog}
 								onCopy={copyToClipboard}
+								readAloud={readAloud("room")}
 								menu={renderMenu?.(message)}
 							/>
 						)}
@@ -1276,6 +1295,7 @@ export const MessageComponent = memo(
 								onFeedbackClick={() => setShowFeedbackDialog(true)}
 								onEdit={openEditDialog}
 								onCopy={copyToClipboard}
+								readAloud={readAloud("inline")}
 							/>
 						)}
 						{hasCornerReactions && (

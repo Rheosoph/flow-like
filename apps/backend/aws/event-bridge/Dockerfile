@@ -8,7 +8,7 @@ COPY rust-toolchain.toml /rust-toolchain.toml
 WORKDIR /app
 
 RUN yum update -y && \
-    yum install -y \
+    yum install -y findutils \
         binutils \
         clang \
         gcc \
@@ -34,6 +34,7 @@ COPY . .
 
 RUN --mount=type=cache,id=flow-like-rust-beta-2026-09-27-amazonlinux2023-arm64-home,target=/cargo-home,sharing=shared \
     --mount=type=cache,id=flow-like-rust-beta-2026-09-27-amazonlinux2023-arm64-target,target=/app/target,sharing=locked \
+    sh .github/scripts/refresh-cargo-source-mtimes.sh && \
     if [ -n "${CARGO_BUILD_JOBS:-}" ]; then export CARGO_BUILD_JOBS; fi && \
     CARGO_HOME=/cargo-home cargo build --locked --release --manifest-path apps/backend/aws/event-bridge/Cargo.toml && \
     cp /app/target/release/aws-event-bridge /tmp/bootstrap && \

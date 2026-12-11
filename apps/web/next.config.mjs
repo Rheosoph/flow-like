@@ -10,6 +10,19 @@ import { prepareExcalidrawAssets } from "../../packages/ui/scripts/prepare-excal
 import { prepareMapLibreAssets } from "../../packages/ui/scripts/prepare-maplibre.mjs";
 import { prepareMonacoAssets } from "./scripts/prepare-monaco.mjs";
 
+const buildParallelism = process.env.FLOW_LIKE_BUILD_PARALLELISM;
+const buildBundler = process.env.FLOW_LIKE_WEB_BUNDLER;
+if (buildBundler !== undefined && !["turbopack", "webpack"].includes(buildBundler)) {
+	throw new Error("FLOW_LIKE_WEB_BUNDLER must be turbopack or webpack");
+}
+if (
+	buildParallelism !== undefined &&
+	(!/^[1-9]\d*$/.test(buildParallelism) ||
+		!Number.isSafeInteger(Number(buildParallelism)))
+) {
+	throw new Error("FLOW_LIKE_BUILD_PARALLELISM must be a positive integer");
+}
+
 function readAppVersion() {
 	try {
 		const config = readFileSync(
@@ -67,6 +80,14 @@ const nextConfig = {
 	// Share one server-side Yjs instance across route bundles and dev recompiles.
 	serverExternalPackages: ["yjs"],
 	experimental: {
+		...(buildParallelism ? { cpus: Number(buildParallelism) } : {}),
+		...(buildBundler === "webpack"
+			? {
+					webpackBuildWorker: true,
+					parallelServerCompiles: false,
+					parallelServerBuildTraces: false,
+				}
+			: {}),
 		serverComponentsHmrCache: true,
 		webpackMemoryOptimizations: true,
 		preloadEntriesOnStart: false,

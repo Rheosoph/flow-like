@@ -70,8 +70,66 @@ pub async fn upsert_request(
     Path(request_id): Path<String>,
     Json(body): Json<ReviewPublicationBody>,
 ) -> Result<Json<ReviewPublicationResponse>, ApiError> {
-    user.check_global_permission(&state, GlobalPermission::WritePublishing)
+    let decision = PublicationDecision::parse(&body.action).ok_or_else(|| {
+        ApiError::bad_request("Invalid action. Use 'approve', 'send_back', 'reject', or 'hold'.")
+    })?;
+    Ok(Json(
+        review_request(&state, &user, &request_id, decision, body.message).await?,
+    ))
+}
+
+/// What a reviewer decided about a publication request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PublicationDecision {
+    Approve,
+    /// Closes the request so the owner can fix it and send a new one; a bound assessment
+    /// goes back to draft instead of being rejected.
+    SendBack,
+    Reject,
+    Hold,
+}
+
+impl PublicationDecision {
+    pub fn parse(action: &str) -> Option<Self> {
+        match action.to_lowercase().as_str() {
+            "approve" | "accept" => Some(Self::Approve),
+            "send_back" => Some(Self::SendBack),
+            "reject" => Some(Self::Reject),
+            "hold" => Some(Self::Hold),
+            _ => None,
+        }
+    }
+
+    fn status(self) -> PublicationRequestStatus {
+        match self {
+            Self::Approve => PublicationRequestStatus::Accepted,
+            Self::SendBack | Self::Reject => PublicationRequestStatus::Rejected,
+            Self::Hold => PublicationRequestStatus::OnHold,
+        }
+    }
+
+    fn mail_action(self) -> &'static str {
+        match self {
+            Self::Approve => "approve",
+            Self::SendBack => "send_back",
+            Self::Reject => "reject",
+            Self::Hold => "hold",
+        }
+    }
+}
+
+/// Apply a review decision to a publication request: status, visibility, bound assessment,
+/// thread entry, owner mail and audit record.
+pub(crate) async fn review_request(
+    state: &AppState,
+    user: &AppUser,
+    request_id: &str,
+    decision: PublicationDecision,
+    message: Option<String>,
+) -> Result<ReviewPublicationResponse, ApiError> {
+    user.check_global_permission(state, GlobalPermission::WritePublishing)
         .await?;
+    let request_id = request_id.to_string();
 
     let request = publication_request::Entity::find_by_id(&request_id)
         .one(&state.db)
@@ -88,17 +146,7 @@ pub async fn upsert_request(
 
     let now = chrono::Utc::now().fixed_offset();
     let approver_id = user.sub().ok();
-
-    let new_status = match body.action.to_lowercase().as_str() {
-        "approve" | "accept" => PublicationRequestStatus::Accepted,
-        "reject" => PublicationRequestStatus::Rejected,
-        "hold" => PublicationRequestStatus::OnHold,
-        _ => {
-            return Err(ApiError::bad_request(
-                "Invalid action. Use 'approve', 'reject', or 'hold'.".to_string(),
-            ));
-        }
-    };
+    let new_status = decision.status();
 
     let target = PublicationTarget::from_model(&request)?;
 
@@ -141,9 +189,13 @@ pub async fn upsert_request(
                 }
             }
             PublicationTarget::Group(group_id) => {
-                require_group_assessments(&state, group_id).await?;
+                require_group_assessments(state, group_id).await?;
             }
         }
+    }
+
+    if new_status == PublicationRequestStatus::Accepted {
+        crate::routes::admin::governance::register::ensure_publishable(state, &target).await?;
     }
 
     // The status flip and the visibility write must not be able to diverge —
@@ -151,8 +203,8 @@ pub async fn upsert_request(
     // everyone but the database.
     let capacity_plan = if let PublicationTarget::App(app_id) = &target {
         if let Some(payer) = crate::capacity::payer_for_app(&state.db, app_id).await? {
-            crate::capacity::prepare_account(&state, &payer).await?;
-            Some(crate::quota::payer_plan(&state, &payer).await?)
+            crate::capacity::prepare_account(state, &payer).await?;
+            Some(crate::quota::payer_plan(state, &payer).await?)
         } else {
             None
         }
@@ -221,30 +273,31 @@ pub async fn upsert_request(
             .one(&state.db)
             .await?
         {
-            let next_status = match new_status {
-                PublicationRequestStatus::Accepted => Some(AiActAssessmentStatus::Approved),
-                PublicationRequestStatus::Rejected => Some(AiActAssessmentStatus::Rejected),
-                _ => None,
+            let next_status = match decision {
+                PublicationDecision::Approve => Some(AiActAssessmentStatus::Approved),
+                PublicationDecision::Reject => Some(AiActAssessmentStatus::Rejected),
+                PublicationDecision::SendBack => Some(AiActAssessmentStatus::Draft),
+                PublicationDecision::Hold => None,
             };
             if let Some(next_status) = next_status {
                 let mut active: ai_act_assessment::ActiveModel = assessment.into();
                 active.status = Set(next_status);
                 active.reviewed_by_id = Set(approver_id.clone());
                 active.reviewed_at = Set(Some(now));
-                active.review_note = Set(body.message.clone());
+                active.review_note = Set(message.clone());
                 active.updated_at = Set(now);
                 active.update(&state.db).await?;
             }
         }
     }
 
-    let reviewer_message = body.message.clone();
+    let reviewer_message = message.clone();
 
     let log = publication_log::ActiveModel {
         id: Set(create_id()),
         request_id: Set(request_id.clone()),
         author_id: Set(approver_id.clone()),
-        message: Set(body.message),
+        message: Set(message),
         visibility: Set(if new_status == PublicationRequestStatus::Accepted {
             Some(request.target_visibility.clone())
         } else {
@@ -259,7 +312,7 @@ pub async fn upsert_request(
     // suite has no team of its own.
     let (entity_label, entity_name, notify_app_id, entity_url) = match &target {
         PublicationTarget::App(app_id) => {
-            let name = app_display_name(&state, app_id).await;
+            let name = app_display_name(state, app_id).await;
             ("App", name, app_id.clone(), format!("apps/{}", app_id))
         }
         PublicationTarget::Group(group_id) => {
@@ -267,7 +320,7 @@ pub async fn upsert_request(
                 .one(&state.db)
                 .await?
                 .ok_or(ApiError::NOT_FOUND)?;
-            let name = group_display_name(&state, group_id).await;
+            let name = group_display_name(state, group_id).await;
             (
                 "Suite",
                 name,
@@ -283,7 +336,7 @@ pub async fn upsert_request(
         && let PublicationTarget::Group(group_id) = &target
     {
         notify_group_members_of_visibility(
-            &state,
+            state,
             group_id,
             &entity_name,
             &request.target_visibility,
@@ -323,14 +376,18 @@ pub async fn upsert_request(
                 entity_label,
                 &entity_name,
                 &entity_url,
-                &body.action,
+                decision.mail_action(),
                 &visibility_str,
                 reviewer_message.as_deref(),
             );
 
             let email = EmailMessage {
                 to: addr,
-                subject: format!("Publication Update: {} — {}", entity_name, body.action),
+                subject: format!(
+                    "Publication Update: {} — {}",
+                    entity_name,
+                    decision.mail_action()
+                ),
                 body_html: Some(html),
                 body_text: Some(text),
             };
@@ -349,18 +406,20 @@ pub async fn upsert_request(
         request_id,
         serde_json::json!({
             "status": new_status,
+            "decision": decision.mail_action(),
             "target_kind": target.kind(),
             "app_id": target.app_id(),
             "group_id": target.group_id(),
         })
     );
-    Ok(Json(ReviewPublicationResponse {
+    crate::routes::admin::governance::register::invalidate(state);
+    Ok(ReviewPublicationResponse {
         id: updated.id,
         status: format!("{:?}", updated.status).to_uppercase(),
         app_id: updated.app_id,
         group_id: updated.group_id,
         approver_id: updated.approver_id,
-    }))
+    })
 }
 
 /// English display name of an app, falling back to its id.

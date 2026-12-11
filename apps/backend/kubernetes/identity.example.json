@@ -1,0 +1,11 @@
+{
+  "provider": "entra",
+  "tenantId": "REPLACE_WITH_DIRECTORY_TENANT_ID",
+  "apiClientId": "REPLACE_WITH_API_APPLICATION_CLIENT_ID",
+  "webClientId": "REPLACE_WITH_WEB_APPLICATION_CLIENT_ID",
+  "scope": "access_as_user",
+  "webOrigin": "https://app.flow-like.home.arpa",
+  "apiOrigin": "https://api.flow-like.home.arpa",
+  "objectOrigin": "https://s3.flow-like.home.arpa",
+  "signalingOrigin": "https://signaling.flow-like.home.arpa"
+}

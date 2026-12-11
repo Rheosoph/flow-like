@@ -18,6 +18,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useInvoke } from "../../hooks/use-invoke";
 import { apiErrorMessage } from "../../lib/api-error";
+import { uploadArtwork } from "../../lib/artwork-upload";
 import { asArray } from "../../lib/response-shape";
 import type {
 	PackageMeta,
@@ -202,19 +203,23 @@ export function PackageMetaTab({
 
 	const uploadMedia = useCallback(
 		async (item: "icon" | "thumbnail", file: File) => {
-			if (!profile.data) return;
+			const currentProfile = profile.data;
+			if (!currentProfile) return;
 			const ext = file.name.split(".").pop() ?? "png";
-			const { signed_url } = await fetcher<PushMediaResponse>(
-				profile.data.hub_profile,
-				`registry/package/${packageId}/meta/media?language=en&item=${item}&extension=${ext}`,
+			const prepared = await fetcher<PushMediaResponse>(
+				currentProfile.hub_profile,
+				`registry/package/${packageId}/meta/media?language=en&item=${item}&extension=${encodeURIComponent(ext)}&completion=true`,
 				{ method: "PUT" },
 				auth,
 			);
-			await fetch(signed_url, {
-				method: "PUT",
-				body: file,
-				headers: { "Content-Type": file.type },
-			});
+			await uploadArtwork(prepared, file, (uploadId) =>
+				fetcher(
+					currentProfile.hub_profile,
+					`registry/package/${packageId}/meta/media/${uploadId}/complete?language=en`,
+					{ method: "POST" },
+					auth,
+				),
+			);
 			invalidateMeta();
 		},
 		[profile.data, fetcher, packageId, auth, invalidateMeta],

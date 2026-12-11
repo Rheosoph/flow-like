@@ -1101,10 +1101,10 @@ const DatabaseOverview: React.FC<DatabaseOverviewProps> = ({
 				details.push(
 					t(
 						"lengthOntologvalUpdatedVal2",
-						"{{length}} ontolog{{val}} updated: {{val2}}",
+						"{{count}} ontologies were updated: {{val2}}",
 						{
-							length: result.ontologies.length,
-							val: result.ontologies.length === 1 ? "y was" : "ies were",
+							count: result.ontologies.length,
+							defaultValue_one: "{{count}} ontology was updated: {{val2}}",
 							val2: formatList(result.ontologies),
 						},
 					),
@@ -1114,10 +1114,11 @@ const DatabaseOverview: React.FC<DatabaseOverviewProps> = ({
 				details.push(
 					t(
 						"lengthSavedQuervalStillReferenceThisTableAndWillNowFailVal2",
-						"{{length}} saved quer{{val}} still reference this table and will now fail: {{val2}}",
+						"{{count}} saved queries still reference this table and will now fail: {{val2}}",
 						{
-							length: result.saved_queries.length,
-							val: result.saved_queries.length === 1 ? "y" : "ies",
+							count: result.saved_queries.length,
+							defaultValue_one:
+								"{{count}} saved query still references this table and will now fail: {{val2}}",
 							val2: formatList(result.saved_queries),
 						},
 					),

@@ -1,4 +1,5 @@
 //! One forecast: read the rows, prepare the model inputs, stage the checkpoint, run the engine.
+//! One inspection: read the same rows and check them without a model.
 
 use super::checkpoint::CheckpointCache;
 use crate::protocol::forecast::ForecastModelSpec;
@@ -6,7 +7,8 @@ use crate::protocol::{ErrorCode, QueryShape, SurfaceSpec, ViewSpec, WireError};
 use crate::server::ops::{Opened, failed, internal, invalid, surface_of, workbench_source};
 use flow_like_catalog_ml::inspection::auto_training_tables::TableBudget;
 use flow_like_catalog_ml::inspection::forecasting::studio::{
-    self, StudioForecastModel, StudioForecastRequest, StudioForecastResult,
+    self, StudioForecastInspectRequest, StudioForecastInspection, StudioForecastModel,
+    StudioForecastRequest, StudioForecastResult,
 };
 use flow_like_storage::databases::workbench::{
     ExecutionBudget, ExternalSchema, SqlQueryResult, WorkbenchView, prepare_workbench_query,
@@ -39,22 +41,12 @@ pub(super) async fn forecast(
     let QueryShape::Workbench { surface, views } = shape else {
         return Err(invalid("A forecast reads one app's workbench surface"));
     };
-    let (connection, reader) = workbench_source(opened)?;
     let deadline = tokio::time::Instant::from_std(started + budget.timeout);
+    let reads = Reads::open(opened, &surface, &views, budget, &table_budget, deadline)?;
     let permit =
         studio::forecast_slot(time_left(deadline, "a forecast slot was free")?.min(SLOT_WAIT))
             .await
             .map_err(|error| WireError::new(ErrorCode::Unavailable, format!("{error:#}")))?;
-    let reads = Reads {
-        connection,
-        reader,
-        surface: &surface,
-        views: &views,
-        external: &opened.external,
-        budget,
-        table_budget: &table_budget,
-        deadline,
-    };
     let history = reads.rows(&request.sql, &request.params).await?;
     let future = match &request.future_sql {
         Some(sql) => Some(reads.rows(sql, &request.future_params).await?),
@@ -64,21 +56,69 @@ pub(super) async fn forecast(
         .map_err(input_or_failed)?;
     let staged = CheckpointCache::from_env().stage(&model, deadline).await?;
     time_left(deadline, "the forecasting model was loaded")?;
-    let task = tokio::task::spawn_blocking(move || {
-        let _permit = permit;
-        prepared.forecast(staged.directory(), provenance)
-    });
-    tokio::time::timeout_at(deadline, task)
+    blocking_until(
+        deadline,
+        "The forecasting model did not finish within the query service's time limit; \
+         shorten the history, the horizon or the backtest",
+        "The forecast task failed",
+        move || {
+            let _permit = permit;
+            prepared.forecast(staged.directory(), provenance)
+        },
+    )
+    .await?
+    .map_err(inference_error)
+}
+
+/// Reads the rows a forecast would read and checks them against the mapping. Row-count, column
+/// and spacing problems come back as findings; malformed requests and failed reads stay errors.
+pub(super) async fn inspect(
+    opened: &Opened,
+    request: Value,
+    shape: QueryShape,
+    budget: &ExecutionBudget,
+    started: Instant,
+) -> Result<StudioForecastInspection, WireError> {
+    let request: StudioForecastInspectRequest =
+        serde_json::from_value(request).map_err(|error| {
+            invalid(format!(
+                "The forecast inspection request is malformed: {error}"
+            ))
+        })?;
+    let table_budget = studio::inspect_budget(&request).map_err(input_or_failed)?;
+    let QueryShape::Workbench { surface, views } = shape else {
+        return Err(invalid(
+            "A forecast inspection reads one app's workbench surface",
+        ));
+    };
+    let deadline = tokio::time::Instant::from_std(started + budget.timeout);
+    let reads = Reads::open(opened, &surface, &views, budget, &table_budget, deadline)?;
+    let history = reads.collect(&request.sql, &request.params).await?;
+    let future = match &request.future_sql {
+        Some(sql) => Some(reads.collect(sql, &request.future_params).await?),
+        None => None,
+    };
+    blocking_until(
+        deadline,
+        "Checking the forecast data did not finish within the query service's time limit",
+        "The forecast inspection task failed",
+        move || studio::inspect_rows(&request, table_budget, history, future),
+    )
+    .await?
+    .map_err(input_or_failed)
+}
+
+/// Runs CPU-bound `work` on a blocking thread, giving up with `timed_out` at `deadline`.
+async fn blocking_until<T: Send + 'static>(
+    deadline: tokio::time::Instant,
+    timed_out: &str,
+    failed: &str,
+    work: impl FnOnce() -> flow_like_types::Result<T> + Send + 'static,
+) -> Result<flow_like_types::Result<T>, WireError> {
+    tokio::time::timeout_at(deadline, tokio::task::spawn_blocking(work))
         .await
-        .map_err(|_| {
-            WireError::new(
-                ErrorCode::Timeout,
-                "The forecasting model did not finish within the query service's time limit; \
-                 shorten the history, the horizon or the backtest",
-            )
-        })?
-        .map_err(|error| internal("The forecast task failed", error))?
-        .map_err(inference_error)
+        .map_err(|_| WireError::new(ErrorCode::Timeout, timed_out))?
+        .map_err(|error| internal(failed, error))
 }
 
 /// The engine's model description from the API's: Bit id, family, repository and revision.
@@ -144,15 +184,43 @@ struct Reads<'a> {
     deadline: tokio::time::Instant,
 }
 
-impl Reads<'_> {
+impl<'a> Reads<'a> {
+    fn open(
+        opened: &'a Opened,
+        surface: &'a SurfaceSpec,
+        views: &'a [ViewSpec],
+        budget: &'a ExecutionBudget,
+        table_budget: &'a TableBudget,
+        deadline: tokio::time::Instant,
+    ) -> Result<Self, WireError> {
+        let (connection, reader) = workbench_source(opened)?;
+        Ok(Self {
+            connection,
+            reader,
+            surface,
+            views,
+            external: &opened.external,
+            budget,
+            table_budget,
+            deadline,
+        })
+    }
+
+    /// Complete, nonempty rows within the forecast's budget; anything else is an input error.
     async fn rows(&self, sql: &str, params: &Value) -> Result<SqlQueryResult, WireError> {
+        let result = self.collect(sql, params).await?;
+        studio::checked_rows(result, self.table_budget).map_err(input_or_failed)
+    }
+
+    /// The statement's rows up to the forecast's row cap, marked truncated past it.
+    async fn collect(&self, sql: &str, params: &Value) -> Result<SqlQueryResult, WireError> {
         let budget = ExecutionBudget {
             rows: self.table_budget.maximum_rows,
             memory_bytes: self.budget.memory_bytes,
             spill: self.budget.spill.clone(),
             timeout: time_left(self.deadline, "its rows were read")?,
         };
-        let result = prepare_workbench_query(
+        prepare_workbench_query(
             self.connection,
             surface_of(self.surface.clone()),
             self.views.iter().map(WorkbenchView::from).collect(),
@@ -166,8 +234,7 @@ impl Reads<'_> {
         .map_err(failed)?
         .collect()
         .await
-        .map_err(failed)?;
-        studio::checked_rows(result, self.table_budget).map_err(input_or_failed)
+        .map_err(failed)
     }
 }
 

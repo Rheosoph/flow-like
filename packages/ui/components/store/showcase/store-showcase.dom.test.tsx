@@ -170,13 +170,13 @@ function fullShowcase(): IAppShowcase {
 	};
 }
 
-async function render(showcase: IAppShowcase) {
+async function render(showcase: IAppShowcase, appType = IAppType.DataFocus) {
 	const { act } = await import("react");
 	const { StoreShowcase } = await import("./store-showcase");
 	await act(async () =>
 		root.render(
 			<StoreShowcase
-				app={{ app_type: IAppType.DataFocus, price: 0 } as never}
+				app={{ app_type: appType, price: 0 } as never}
 				showcase={showcase}
 			/>,
 		),
@@ -187,6 +187,24 @@ const query = (selector: string) =>
 	Array.from(window.document.body.querySelectorAll(selector));
 
 describe("store showcase", () => {
+	test.each([
+		[IAppType.KnowledgeBase, "data"],
+		[IAppType.Learning, "pages"],
+		[IAppType.Automation, "triggers"],
+		[IAppType.ApiService, "triggers"],
+	] as const)(
+		"leads %s with its %s section",
+		async (type, firstSection) => {
+			await render(fullShowcase(), type);
+			const order = query("[data-showcase-section]").map((el) =>
+				el.getAttribute("data-showcase-section"),
+			);
+			expect(order[0]).toBe(firstSection);
+			expect(new Set(order).size).toBe(8);
+		},
+		COLD_IMPORT_TIMEOUT_MS,
+	);
+
 	test(
 		"renders the sections in the data app order",
 		async () => {

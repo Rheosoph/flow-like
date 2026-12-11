@@ -131,10 +131,12 @@ impl R2RuntimeCredentials {
             "paths": { "prefixPaths": prefixes, "objectPaths": [] },
             "sub": self.account_id, "iss": access_key_id, "aud": host,
             "iat": chrono::Utc::now().timestamp(), "exp": expires_at });
+        let key = jsonwebtoken::EncodingKey::from_secret(parent_secret.as_bytes())
+            .map_err(|_| unavailable())?;
         let jwt = jsonwebtoken::encode(
             &jsonwebtoken::Header::new(jsonwebtoken::Algorithm::HS256),
             &claims,
-            &jsonwebtoken::EncodingKey::from_secret(parent_secret.as_bytes()),
+            &key,
         )
         .map_err(|_| unavailable())?;
         let secret_access_key = format!("{:x}", Sha256::digest(jwt.as_bytes()));
@@ -686,7 +688,7 @@ mod tests {
         validation.set_audience(&[format!("{account}.r2.cloudflarestorage.com")]);
         let claims = jsonwebtoken::decode::<serde_json::Value>(
             jwt,
-            &jsonwebtoken::DecodingKey::from_secret(b"private-parent-secret"),
+            &jsonwebtoken::DecodingKey::from_secret(b"private-parent-secret").unwrap(),
             &validation,
         )
         .unwrap()

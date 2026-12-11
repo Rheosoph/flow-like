@@ -4,8 +4,11 @@ COPY rust-toolchain.toml /rust-toolchain.toml
 RUN rustup toolchain install
 WORKDIR /workspace
 COPY . .
+ARG CARGO_BUILD_JOBS=2
+ENV CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS}
 RUN --mount=type=cache,target=/cargo-home,id=cargo-home-rust-beta-2026-09-27,sharing=shared \
     --mount=type=cache,target=/workspace/target,id=cargo-target-execution-manager-rust-beta-2026-09-27,sharing=locked \
+    sh .github/scripts/refresh-cargo-source-mtimes.sh && \
     CARGO_HOME=/cargo-home cargo build --locked --release -p flow-like-execution-manager \
       --bin execution-manager --bin execution-gateway && \
     mkdir /out && cp target/release/execution-manager target/release/execution-gateway /out/

@@ -2,7 +2,7 @@ use super::{bedrock_auth, hosted_bit_policy, relay::HostedProvider};
 use crate::{error::ApiError, state::AppState};
 use flow_like::flow_like_model_provider::provider::ModelApiSurface;
 use flow_like_secrets::{ExposeSecret, SecretError, SecretRef};
-use flow_like_types::reqwest::{Client, RequestBuilder};
+use flow_like_types::reqwest::{Client, RequestBuilder, header::HeaderValue};
 use serde_json::Value;
 use std::time::Duration;
 
@@ -60,20 +60,16 @@ impl HostedConnection {
         self.authorize(state, bit_id, model_id, surface, body)
             .await?;
         let wire_body = systemone_wire_body(&self.provider, model_id, surface, body)?;
-        let client = if surface == ModelApiSurface::SystemOne {
-            Client::builder()
-                .redirect(flow_like_types::reqwest::redirect::Policy::none())
-                .build()
-                .map_err(|_| ApiError::internal("Unable to build System One provider client"))?
-        } else {
-            Client::new()
-        };
+        let client = provider_client(&self.provider, surface)?;
         let mut request = match &self.auth {
-            HostedAuth::ApiKey(api_key) => client
-                .post(&self.url)
-                .bearer_auth(api_key)
-                .json(&wire_body)
-                .timeout(timeout),
+            HostedAuth::ApiKey(api_key) => {
+                let (name, value) = api_key_header(&self.provider, api_key)?;
+                client
+                    .post(&self.url)
+                    .header(name, value)
+                    .json(&wire_body)
+                    .timeout(timeout)
+            }
             HostedAuth::BedrockIam => {
                 bedrock_auth::request_builder(state, &self.url, body, timeout).await?
             }
@@ -87,6 +83,37 @@ impl HostedConnection {
     }
 }
 
+fn provider_client(
+    provider: &HostedProvider,
+    surface: ModelApiSurface,
+) -> Result<Client, ApiError> {
+    let mut builder = Client::builder();
+    // Redirect handling strips Authorization but does not strip Azure's api-key.
+    if *provider == HostedProvider::Azure || surface == ModelApiSurface::SystemOne {
+        builder = builder.redirect(flow_like_types::reqwest::redirect::Policy::none());
+    }
+    builder
+        .build()
+        .map_err(|_| ApiError::internal("Unable to build hosted provider client"))
+}
+
+fn api_key_header(
+    provider: &HostedProvider,
+    api_key: &str,
+) -> Result<(&'static str, HeaderValue), ApiError> {
+    // Azure's native decision endpoint requires api-key for resource keys.
+    // The same header is supported by its OpenAI-compatible endpoints.
+    let (name, value) = if *provider == HostedProvider::Azure {
+        ("api-key", api_key.to_owned())
+    } else {
+        ("authorization", format!("Bearer {api_key}"))
+    };
+    let mut value = HeaderValue::from_str(&value)
+        .map_err(|_| ApiError::internal("Hosted provider API key is invalid"))?;
+    value.set_sensitive(true);
+    Ok((name, value))
+}
+
 fn systemone_wire_body(
     provider: &HostedProvider,
     model_id: &str,
@@ -95,6 +122,9 @@ fn systemone_wire_body(
 ) -> Result<Value, ApiError> {
     if surface != ModelApiSurface::SystemOne {
         return Ok(body.clone());
+    }
+    if *provider == HostedProvider::Azure {
+        return super::systemone::azure_wire_body(body, model_id);
     }
     if *provider == HostedProvider::OpenRouter {
         let request = super::systemone::validate_payload(body)?
@@ -211,6 +241,105 @@ fn configured_connection(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn azure_never_redirects_resource_keys_on_any_surface() {
+        use tokio::{
+            io::{AsyncReadExt, AsyncWriteExt},
+            net::TcpListener,
+        };
+
+        for surface in [
+            ModelApiSurface::ChatCompletions,
+            ModelApiSurface::Responses,
+            ModelApiSurface::SystemOne,
+        ] {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let server = tokio::spawn(async move {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut bytes = Vec::new();
+                let mut chunk = [0; 1024];
+                while !bytes.windows(4).any(|window| window == b"\r\n\r\n") {
+                    let read = socket.read(&mut chunk).await.unwrap();
+                    assert!(read > 0);
+                    bytes.extend_from_slice(&chunk[..read]);
+                }
+                assert!(String::from_utf8_lossy(&bytes).contains("api-key: resource-key"));
+                socket.write_all(format!("HTTP/1.1 302 Found\r\nLocation: http://localhost:{}/other\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", address.port()).as_bytes()).await.unwrap();
+            });
+            let (name, value) = api_key_header(&HostedProvider::Azure, "resource-key").unwrap();
+            let response = provider_client(&HostedProvider::Azure, surface)
+                .unwrap()
+                .post(format!("http://{address}/models"))
+                .header(name, value)
+                .timeout(Duration::from_secs(5))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(
+                response.status(),
+                flow_like_types::reqwest::StatusCode::FOUND
+            );
+            server.await.unwrap();
+        }
+    }
+
+    #[test]
+    fn azure_resource_keys_use_api_key_and_bedrock_keys_use_bearer_auth() {
+        for (provider, expected_name, expected_value) in [
+            (HostedProvider::Azure, "api-key", "configured-key"),
+            (
+                HostedProvider::Bedrock,
+                "authorization",
+                "Bearer configured-key",
+            ),
+        ] {
+            let (name, value) = api_key_header(&provider, "configured-key").unwrap();
+            let request = Client::new()
+                .post("https://example.com")
+                .header(name, value)
+                .build()
+                .unwrap();
+            assert_eq!(request.headers()[expected_name], expected_value);
+            assert!(request.headers()[expected_name].is_sensitive());
+            let other = if provider == HostedProvider::Azure {
+                "authorization"
+            } else {
+                "api-key"
+            };
+            assert!(request.headers().get(other).is_none());
+            assert!(api_key_header(&provider, "invalid\r\nkey").is_err());
+        }
+    }
+
+    #[test]
+    fn azure_native_decisions_resolve_with_server_credentials() {
+        let connection = configured_connection(
+            &HostedProvider::Azure,
+            ModelApiSurface::SystemOne,
+            Some("https://resource.services.ai.azure.com/openai/v1".into()),
+            Some("azure-resource-key".into()),
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            connection.url,
+            "https://resource.services.ai.azure.com/providers/microsoft/v1/systemone"
+        );
+        assert!(matches!(connection.auth, HostedAuth::ApiKey(_)));
+        let canonical = serde_json::json!({"model":"bit-id","state":"Ready","questions":{"ready":{"type":"noul","instructions":"Ready?"}}});
+        let body = systemone_wire_body(
+            &HostedProvider::Azure,
+            "deployment",
+            ModelApiSurface::SystemOne,
+            &canonical,
+        )
+        .unwrap();
+        assert_eq!(body["model"], "deployment");
+        assert_eq!(body["state"], canonical["state"]);
+        assert_eq!(body["questions"], canonical["questions"]);
+    }
 
     #[test]
     fn cloudflare_wrapper_preserves_questions_without_nested_model_or_chat_fields() {

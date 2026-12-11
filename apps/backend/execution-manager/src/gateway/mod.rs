@@ -1,4 +1,4 @@
-//! One execution's egress authority, enforced outside its untrusted sandbox.
+//! Egress authority for one slot's runs, enforced outside their untrusted sandbox.
 
 use std::{
     io::Write,
@@ -13,7 +13,7 @@ use tokio::{
 };
 
 pub mod policy;
-mod proxy;
+pub mod proxy;
 
 pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
 const MAX_BODY: u64 = 128 * 1024 * 1024;
@@ -21,6 +21,10 @@ const MAX_POLICY: usize = 65536;
 // The manager permits a 24-hour run plus startup and terminal work. This
 // defensive ceiling bounds policy input without truncating that full budget.
 const MAX_CAPABILITY_SECONDS: u64 = 172800;
+/// A grant's deadline comes from the manager's clock on another node. Node
+/// clocks drift apart by milliseconds, and refusing a grant for that refuses
+/// every run this gateway would serve.
+const CLOCK_SKEW_SECONDS: f64 = 30.0;
 
 /// Privileges and environment are settled before starting Tokio worker threads.
 pub fn main() -> Result<(), BoxError> {
@@ -30,6 +34,7 @@ pub fn main() -> Result<(), BoxError> {
             token: Arc<String>,
             bind: &'static str,
             max_duration: u64,
+            connections: usize,
         },
     }
     let mode = match std::env::args().skip(1).collect::<Vec<_>>().as_slice() {
@@ -56,10 +61,18 @@ pub fn main() -> Result<(), BoxError> {
             } else {
                 "0.0.0.0"
             };
+            let connections = match std::env::var("GATEWAY_CONNECTIONS") {
+                Ok(raw) => raw.parse::<usize>()?,
+                Err(_) => proxy::DEFAULT_CONNECTIONS,
+            };
+            if !(16..=4096).contains(&connections) {
+                return Err("Invalid gateway connection limit".into());
+            }
             Mode::Tcp {
                 token: Arc::new(token),
                 bind,
                 max_duration,
+                connections,
             }
         }
         _ => return Err("Usage: execution-gateway --unix-warm | --tcp".into()),
@@ -70,14 +83,24 @@ pub fn main() -> Result<(), BoxError> {
         .enable_all()
         .build()?;
     let result = runtime.block_on(async move {
-        let gateway = proxy::Gateway::new()?;
         match mode {
-            Mode::Unix(listener) => run_unix(gateway, UnixListener::from_std(listener)?).await,
+            Mode::Unix(listener) => {
+                run_unix(proxy::Gateway::new()?, UnixListener::from_std(listener)?).await
+            }
             Mode::Tcp {
                 token,
                 bind,
                 max_duration,
-            } => run_tcp(gateway, token, bind, max_duration).await,
+                connections,
+            } => {
+                run_tcp(
+                    proxy::Gateway::with_capacity(connections)?,
+                    token,
+                    bind,
+                    max_duration,
+                )
+                .await
+            }
         }
     });
     // Tokio stdin uses a blocking reader. An unused warm slot can be terminated
@@ -158,8 +181,8 @@ async fn run_unix(gateway: Arc<proxy::Gateway>, listener: UnixListener) -> Resul
         result = async {
             loop {
                 let (stream, _) = listener.accept().await?;
-                if let Ok(permit) = gateway.connections.clone().try_acquire_owned() {
-                    tokio::spawn(gateway.clone().serve_proxy(stream, permit));
+                if let Some(entry) = gateway.enter() {
+                    tokio::spawn(gateway.clone().serve_proxy(stream, entry, proxy::Binding::Assigned));
                 }
             }
             #[allow(unreachable_code)] Ok::<(), BoxError>(())
@@ -184,8 +207,8 @@ async fn run_tcp(
                 tokio::select! {
                     connection = proxy_listener.accept() => {
                         let (stream, _) = connection?; stream.set_nodelay(true)?;
-                        if !gateway.revoked.is_cancelled() && let Ok(permit) = gateway.connections.clone().try_acquire_owned() {
-                            tokio::spawn(gateway.clone().serve_proxy(stream, permit));
+                        if !gateway.revoked.is_cancelled() && let Some(entry) = gateway.enter() {
+                            tokio::spawn(gateway.clone().serve_proxy(stream, entry, proxy::Binding::Preamble));
                         }
                     },
                     connection = control_listener.accept() => {

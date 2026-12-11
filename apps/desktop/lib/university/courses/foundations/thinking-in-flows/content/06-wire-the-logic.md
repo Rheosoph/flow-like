@@ -1,4 +1,4 @@
-Create a Flow named **Normalize Label**. Its job is to turn surrounding whitespace and lowercase letters into a clean uppercase label.
+Return to **Normalize Label** in First Run. It already trims text. Add **To Upper Case** between Trim String and Print Info's Message so the same Flow produces a clean uppercase label. Keep the event and logger's execution connection.
 
 | Node | Configure or connect |
 | --- | --- |
@@ -8,6 +8,10 @@ Create a Flow named **Normalize Label**. Its job is to turn surrounding whitespa
 | Print Info (`log_info`) | Message ← Uppercase String; On Screen? = false |
 
 The execution path contains the event and logger. The two transformations are pure data dependencies. Do not add execution wires to them.
+
+@NormalizerWiring
+
+*Wiring diagram of the completed four-node Flow. The execution arrow starts Print Info; the data arrows supply its Message. This illustration does not represent a recorded run.*
 
 Run the event: expect `CEDAR`. Then use these synthetic test cases. Enter each input into Trim String's String pin and inspect the matching run.
 
@@ -22,4 +26,12 @@ Run the event: expect `CEDAR`. Then use these synthetic test cases. Enter each i
 
 An empty message is a valid result here. A production label form may reject it; **Control Flow** teaches that decision.
 
-You can create compatible connections by dragging from a pin into empty canvas and choosing a suggested node. Always confirm the node and input you selected. The table above is the contract for this build.
+**Checkpoint:** all four cases match. Keep a row for each input, expected text, observed text and run time in your own notes. Use quotation marks in the notes to make an empty result or leftover spaces visible.
+
+| Observed result for `  cedar  ` | Inspect first |
+| --- | --- |
+| `cedar` | Uppercase String must feed Message |
+| `  CEDAR  ` | Trimmed String must feed To Upper Case |
+| No Print Info log | Event → Print Info execution connection and log filter |
+
+You can drag a pin into empty canvas to find compatible nodes. Confirm the selected node and pin against the table before running.

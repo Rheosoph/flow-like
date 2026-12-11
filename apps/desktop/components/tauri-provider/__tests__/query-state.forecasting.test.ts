@@ -78,6 +78,59 @@ describe("desktop forecasting transport", () => {
 	);
 });
 
+describe("desktop forecast inspection transport", () => {
+	beforeEach(() => vi.resetAllMocks());
+	const inspectPayload = {
+		sql: payload.sql,
+		mapping: payload.mapping,
+		horizon: 7,
+	};
+
+	test.each([false, true])(
+		"posts to the hosted inspect route with user scope %s",
+		async (userScoped) => {
+			const backend = {
+				isOffline: vi.fn().mockResolvedValue(false),
+				profile: { id: "profile-1" },
+				auth: { isAuthenticated: true },
+			};
+			const reply = { ready: true, findings: [] };
+			mocks.fetcher.mockResolvedValue(reply);
+			const state = new QueryState(backend as never);
+			expect(
+				await state.inspectForecast("app-1", inspectPayload, userScoped),
+			).toBe(reply);
+			expect(mocks.fetcher).toHaveBeenCalledWith(
+				backend.profile,
+				`apps/app-1/db/queries/forecast/inspect${userScoped ? "?scope=user" : ""}`,
+				{ method: "POST", body: JSON.stringify(inspectPayload) },
+				backend.auth,
+			);
+			expect(mocks.invoke).not.toHaveBeenCalled();
+		},
+	);
+
+	test("uses the native command for device apps", async () => {
+		const state = new QueryState({
+			isOffline: vi.fn().mockResolvedValue(true),
+		} as never);
+		const reply = { ready: false, findings: [] };
+		mocks.invoke.mockResolvedValue(reply);
+		expect(await state.inspectForecast("app-1", inspectPayload, true)).toBe(
+			reply,
+		);
+		expect(mocks.invoke).toHaveBeenCalledWith("query_forecast_inspect", {
+			appId: "app-1",
+			payload: inspectPayload,
+			userScoped: true,
+		});
+		mocks.invoke.mockRejectedValueOnce(new Error("unknown command"));
+		await expect(
+			state.inspectForecast("app-1", inspectPayload),
+		).rejects.toThrow("unknown command");
+	});
+});
+
 describe("desktop saved predictions", () => {
 	beforeEach(() => vi.resetAllMocks());
 

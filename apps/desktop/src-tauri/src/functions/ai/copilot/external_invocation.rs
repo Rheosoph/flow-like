@@ -77,6 +77,9 @@ impl ExternalAgentInvocation {
             FlowPilotAgentBackendKind::GithubCopilot => Err(
                 "GitHub Copilot uses the direct SDK backend, not the external runner.".to_string(),
             ),
+            FlowPilotAgentBackendKind::Antigravity => {
+                Err("Antigravity runs model Bits only, not as a FlowPilot agent.".to_string())
+            }
         }
     }
 

@@ -27,6 +27,7 @@ use claim::{ClaimDecision, ClaimError, ClaimGuard, ClaimState, ClaimStore, InFli
 use file_tracking::{FileTrackingContext, FileTrackingError};
 use flow_like_compiler::{CompilerConfig, CompilerError, compile};
 use flow_like_db::DbDialect;
+use flow_like_executor::code_sandbox::prepare_sandbox_if_asked;
 use flow_like_executor::{
     ExecutionRequest, ExecutorConfig, ExecutorError, ResolveError, report_queue_failure,
     resolve_payload_from_str,
@@ -98,6 +99,9 @@ const FORBIDDEN_ENDPOINT_SETTINGS: &[&str] = &[
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if let Some(prepared) = prepare_sandbox_if_asked().await {
+        return Ok(prepared?);
+    }
     tracing_subscriber::registry()
         .with(EnvFilter::try_from_default_env().unwrap_or_else(|_| {
             EnvFilter::new("info")

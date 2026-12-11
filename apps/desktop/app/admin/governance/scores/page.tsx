@@ -1,7 +1,15 @@
 "use client";
 
-import { AdminGovernanceScoresPage } from "@flow-like/flow-like-ui";
+import { govHref } from "@flow-like/flow-like-ui";
+import { useRouter } from "next/navigation";
+import { useEffect } from "react";
 
 export default function Page() {
-	return <AdminGovernanceScoresPage />;
+	const router = useRouter();
+
+	useEffect(() => {
+		router.replace(govHref.projects());
+	}, [router]);
+
+	return null;
 }

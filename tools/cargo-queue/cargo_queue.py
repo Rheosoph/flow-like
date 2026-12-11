@@ -560,8 +560,8 @@ def submit(args):
                 job = create_job(jobs, key, cwd, args, env)
             heartbeat(job["id"])
     except OSError as error:
-        say(f"queue unavailable ({error}); running cargo directly")
-        return exec_cargo(args)
+        say(f"queue unavailable ({error}); no cargo process was started. Retry with access to the shared queue.")
+        return 1
 
     hint = f"reattach after an interrupt with: {queue_command_hint('wait', str(job['id']))}"
     if joined == "queued":

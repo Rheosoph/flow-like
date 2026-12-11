@@ -1033,6 +1033,17 @@ fn category_to_proto(c: &crate::entity::sea_orm_active_enums::Category) -> i32 {
         Category::Business => proto::AppCategory::Business as i32,
         Category::Communication => proto::AppCategory::Communication as i32,
         Category::Anime => proto::AppCategory::Anime as i32,
+        Category::DocumentsKnowledge => proto::AppCategory::DocumentsKnowledge as i32,
+        Category::DataAnalytics => proto::AppCategory::DataAnalytics as i32,
+        Category::DeveloperTools => proto::AppCategory::DeveloperTools as i32,
+        Category::Operations => proto::AppCategory::Operations as i32,
+        Category::SalesMarketing => proto::AppCategory::SalesMarketing as i32,
+        Category::CustomerSupport => proto::AppCategory::CustomerSupport as i32,
+        Category::HrPeople => proto::AppCategory::HrPeople as i32,
+        Category::SecurityCompliance => proto::AppCategory::SecurityCompliance as i32,
+        Category::IndustrialIot => proto::AppCategory::IndustrialIot as i32,
+        Category::ScienceEngineering => proto::AppCategory::ScienceEngineering as i32,
+        Category::LearningUniversity => proto::AppCategory::LearningUniversity as i32,
     }
 }
 

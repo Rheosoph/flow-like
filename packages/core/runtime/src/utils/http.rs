@@ -12,6 +12,7 @@ use std::{
 };
 
 use super::cache::{cache_file_exists, delete_cache_file, read_cache_file, write_cache_file};
+use crate::hub::{LocalBitCatalog, hub_api_url};
 
 /// How long a cached response is served before a read queues its revalidation.
 /// Profile reads resolve every bit through this cache, so revalidating on every
@@ -83,6 +84,47 @@ struct ConfinedHubs {
     client: reqwest::Client,
 }
 
+/// The hub this process works for, whose Bits are read from `catalog`. It goes
+/// by the address `hub` this process reaches it at and by the domain its own
+/// info names, in any spelling: a bare host, a URL, with or without `/api/v1`.
+#[derive(Clone)]
+pub struct LocalHub {
+    origin: url::Origin,
+    catalog: Arc<dyn LocalBitCatalog>,
+}
+
+fn hub_identity(hub: &str) -> Option<url::Origin> {
+    hub_api_url(hub, true, &[]).ok().map(|url| url.origin())
+}
+
+impl LocalHub {
+    pub fn new(hub: &str, catalog: Arc<dyn LocalBitCatalog>) -> flow_like_types::Result<Self> {
+        Ok(Self {
+            origin: hub_api_url(hub, true, &[])?.origin(),
+            catalog,
+        })
+    }
+
+    async fn serves(&self, hub: &str) -> bool {
+        let Some(origin) = hub_identity(hub) else {
+            return false;
+        };
+        let Ok(info) = self.catalog.hub().await else {
+            return false;
+        };
+        origin == self.origin || hub_identity(&info.domain).is_some_and(|domain| domain == origin)
+    }
+}
+
+impl std::fmt::Debug for LocalHub {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("LocalHub")
+            .field("origin", &self.origin.ascii_serialization())
+            .finish_non_exhaustive()
+    }
+}
+
 const HEADERS_TO_CACHE: [&str; 8] = [
     "authorization",
     "x-api-key",
@@ -132,6 +174,9 @@ pub struct HTTPClient {
 
     #[serde(skip)]
     confined: Option<ConfinedHubs>,
+
+    #[serde(skip)]
+    local_hub: Option<LocalHub>,
 }
 
 impl HTTPClient {
@@ -197,6 +242,7 @@ impl HTTPClient {
                 checked_at: Arc::new(DashMap::new()),
                 client: OnceLock::new(),
                 confined: None,
+                local_hub: None,
             },
             rx,
         )
@@ -209,7 +255,20 @@ impl HTTPClient {
             checked_at: Arc::new(DashMap::new()),
             client: OnceLock::new(),
             confined: None,
+            local_hub: None,
         }
+    }
+
+    /// This client reading the Bits of `hub` from its catalog instead of over HTTP.
+    pub fn serving(mut self, hub: LocalHub) -> Self {
+        self.local_hub = Some(hub);
+        self
+    }
+
+    /// The catalog of `hub` when it is the hub this process works for.
+    pub async fn local_catalog(&self, hub: &str) -> Option<Arc<dyn LocalBitCatalog>> {
+        let local = self.local_hub.as_ref()?;
+        local.serves(hub).await.then(|| local.catalog.clone())
     }
 
     /// This client with every request outside `hubs`' own origins held to its

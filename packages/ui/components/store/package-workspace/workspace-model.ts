@@ -387,6 +387,7 @@ export function storePreviewSummary(
 		status: pkg.status,
 		keywords: meta?.tags?.length ? meta.tags : manifest.keywords,
 		verified: pkg.verified,
+		listed: pkg.listed,
 		price: pkg.price ?? 0,
 		visibility: pkg.visibility,
 		primaryCategory: manifest.primaryCategory,

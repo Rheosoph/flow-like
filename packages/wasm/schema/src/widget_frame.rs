@@ -392,6 +392,30 @@ fn directive(name: &str, sources: &[&str]) -> String {
     }
 }
 
+/// `Document-Isolation-Policy` of a widget document whose policy grants
+/// `threads`. Only the document gets it, never the host page or the wrapper:
+/// the document is cross-origin isolated on its own (`SharedArrayBuffer`,
+/// shared-memory WebAssembly threads) while the app stays as it is.
+/// `credentialless` loads cross-origin no-cors subresources (images, fonts)
+/// without credentials instead of requiring a CORP header from every site; the
+/// protection is the same as `isolate-and-require-corp`, since no credentialed
+/// cross-origin data enters the isolated process. Browsers without the header
+/// (WebKit, Firefox) ignore it and the widget stays single-threaded.
+pub const WIDGET_DOCUMENT_ISOLATION_POLICY: &str = "isolate-and-credentialless";
+
+/// Name of the response header that carries [`WIDGET_DOCUMENT_ISOLATION_POLICY`].
+pub const DOCUMENT_ISOLATION_POLICY_HEADER: &str = "document-isolation-policy";
+
+/// `allow` attribute of every frame level of a widget granted `threads`. It
+/// has no effect while the host page is not isolated, and keeps `threads`
+/// working if the host page ever is.
+pub const WIDGET_FRAME_ALLOW_ISOLATION: &str = "cross-origin-isolated";
+
+/// The isolation header value a widget document carries under `policy`, if any.
+pub fn widget_document_isolation(policy: &WidgetPolicy) -> Option<&'static str> {
+    policy.threads.then_some(WIDGET_DOCUMENT_ISOLATION_POLICY)
+}
+
 /// Sandbox features a granted policy opens on every frame level: the wrapper's
 /// header, the wrapper's child frame and the widget document's header. Sandbox
 /// flags of nested frames only ever narrow, so each level must carry them.
@@ -402,6 +426,9 @@ pub struct FrameSandbox {
     /// `allow-popups allow-popups-to-escape-sandbox`: links open in a new
     /// tab that is an ordinary browsing context, not a sandboxed one.
     pub links: bool,
+    /// `allow="cross-origin-isolated"` on the wrapper's child frame. Not a
+    /// sandbox token and not part of any CSP.
+    pub threads: bool,
 }
 
 impl FrameSandbox {
@@ -409,6 +436,7 @@ impl FrameSandbox {
         Self {
             downloads: policy.downloads,
             links: policy.links,
+            threads: policy.threads,
         }
     }
 
@@ -430,7 +458,7 @@ impl From<bool> for FrameSandbox {
     fn from(downloads: bool) -> Self {
         Self {
             downloads,
-            links: false,
+            ..Self::default()
         }
     }
 }
@@ -575,7 +603,13 @@ pub fn widget_frame_document(
     if !is_relative_document_path(&child_src) && !is_child_document_url(&child_src) {
         return None;
     }
-    let sandbox = sandbox.into().tokens();
+    let sandbox = sandbox.into();
+    let allow = if sandbox.threads {
+        format!("frame.setAttribute('allow','{WIDGET_FRAME_ALLOW_ISOLATION}');")
+    } else {
+        String::new()
+    };
+    let sandbox = sandbox.tokens();
     Some(format!(
         "<!doctype html><html><head><meta charset=\"utf-8\">\
 <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
@@ -588,6 +622,7 @@ const style=document.createElement('style');\
 style.textContent='iframe{{display:block;border:0;width:100%;height:100%}}';\
 const frame=document.createElement('iframe');\
 frame.setAttribute('sandbox','{sandbox}');\
+{allow}\
 frame.setAttribute('referrerpolicy','no-referrer');\
 frame.setAttribute('src','{child_src}');\
 root.append(style,frame);\
@@ -893,6 +928,49 @@ mod tests {
     }
 
     #[test]
+    fn fixture_document_isolation_matches_exactly() {
+        let fixture: Value = serde_json::from_str(FIXTURE).unwrap();
+        let cases = fixture["documentIsolation"].as_array().unwrap();
+        assert!(cases.len() >= 5);
+        for case in cases {
+            let name = case["name"].as_str().unwrap();
+            let policy: WidgetPolicy = serde_json::from_value(case["policy"].clone()).unwrap();
+            assert_eq!(
+                widget_document_isolation(&policy),
+                case["header"].as_str(),
+                "header of case {name}"
+            );
+            assert_eq!(
+                FrameSandbox::of(&policy)
+                    .threads
+                    .then_some(WIDGET_FRAME_ALLOW_ISOLATION),
+                case["frameAllow"].as_str(),
+                "allow of case {name}"
+            );
+        }
+    }
+
+    #[test]
+    fn threads_add_the_allow_attribute_to_the_wrapper_frame_only() {
+        let isolated = FrameSandbox {
+            threads: true,
+            ..FrameSandbox::default()
+        };
+        let document = widget_frame_document("../../", "live-map", "0", None, isolated).unwrap();
+        assert!(document.contains("frame.setAttribute('allow','cross-origin-isolated');"));
+        let plain = widget_frame_document("../../", "live-map", "0", None, false).unwrap();
+        assert!(!plain.contains("allow'"));
+        // Not a sandbox token: the wrapper header is the same either way.
+        let child = format!(
+            "flow-widget://localhost/com.example.maps/{HASH}/widgets/live-map/index.0.html"
+        );
+        assert_eq!(
+            widget_frame_csp(std::slice::from_ref(&child), isolated),
+            widget_frame_csp(std::slice::from_ref(&child), false)
+        );
+    }
+
+    #[test]
     fn baseline_document_csp_allows_local_schemes_only_and_sandboxes() {
         let csp = widget_document_csp(&desktop_bundle(), &WidgetPolicy::default(), true, true);
         let bundle = desktop_bundle()[0].clone();
@@ -1145,8 +1223,8 @@ mod tests {
                 .ends_with("sandbox allow-scripts allow-forms allow-downloads")
         );
         let links = FrameSandbox {
-            downloads: false,
             links: true,
+            ..FrameSandbox::default()
         };
         assert!(
             widget_frame_csp(std::slice::from_ref(&child), links).ends_with(
@@ -1205,7 +1283,8 @@ mod tests {
             both,
             FrameSandbox {
                 downloads: true,
-                links: true
+                links: true,
+                threads: false
             }
         );
         let linked = widget_frame_document("../../", "live-map", &grant, None, both).unwrap();
@@ -1216,7 +1295,7 @@ mod tests {
             FrameSandbox::from(true),
             FrameSandbox {
                 downloads: true,
-                links: false
+                ..FrameSandbox::default()
             }
         );
         assert!(downloads.contains(&format!(

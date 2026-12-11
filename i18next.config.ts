@@ -1,5 +1,6 @@
 import { defineConfig } from "i18next-cli";
 import localeConfig from "./packages/locales/locales/config.json";
+import { translatorAliases } from "./tools/i18n/translator-aliases";
 
 /**
  * i18next-cli configuration for the whole monorepo.
@@ -13,6 +14,10 @@ const { sourceLanguage, languages, defaultNamespace } = localeConfig;
 
 export default defineConfig({
 	locales: [...languages],
+	// A helper that takes the caller's `t` files its keys under that caller's namespace
+	// only when its parameter type names one: `TFunction<"flow">` inline, an alias of
+	// it (resolved by this plugin), or keys written as `"bots:panel.…"`.
+	plugins: [translatorAliases()],
 	extract: {
 		input: [
 			"apps/desktop/{app,components,hooks,lib}/**/*.{ts,tsx}",
@@ -55,8 +60,16 @@ export default defineConfig({
 			"bots:appearance.*",
 			"chat:toolActivity.*",
 			"bots:locations.*",
+			"bots:crew.approval.fields.*",
 			"bots:presets.*",
 			"bots:system.*",
+			// Lookup tables and `translate.current(...)`, which the scanner cannot read.
+			"store:showcaseEvent*",
+			"store:showcasePerm*",
+			"common:loadingStep*",
+			"flow:canvasConnection*",
+			"flow:pinHint*",
+			"flow:wireTrace*",
 		],
 		sort: true,
 		indentation: "\t",

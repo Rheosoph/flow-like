@@ -129,6 +129,15 @@ fn clear_package_status(app_handle: &AppHandle, package_id: &str) {
     emit_package_status(app_handle, package_id, "idle");
 }
 
+/// Hands every package file download's progress to the webview, where a
+/// widget waiting for its package shows it.
+fn forward_transfer_progress(app_handle: &AppHandle, client: &RegistryClient) {
+    let app_handle = app_handle.clone();
+    client.set_transfer_progress(Arc::new(move |progress| {
+        crate::utils::emit_to_ui(&app_handle, "package-transfer", progress.clone());
+    }));
+}
+
 fn log_registry_package_error(command: &str, package_id: &str, error: &impl std::fmt::Display) {
     println!("{} failed for {}: {}", command, package_id, error);
     tracing::error!(command, package_id = %package_id, error = %error, "Registry package command failed");
@@ -970,6 +979,7 @@ pub async fn registry_init(
                 auth_token: guard.as_ref().and_then(|c| c.auth_token().cloned()),
             })?;
             client.init().await?;
+            forward_transfer_progress(&app_handle, &client);
             *guard = Some(client);
         }
     }

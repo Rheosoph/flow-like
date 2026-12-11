@@ -1,6 +1,6 @@
 use axum::{
     Router,
-    routing::{delete, get, put},
+    routing::{delete, get, post, put},
 };
 use flow_like_storage::Path as FlowPath;
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect};
@@ -25,6 +25,7 @@ use crate::{
     state::AppState,
 };
 
+pub(crate) mod artwork;
 pub mod push_media;
 pub mod remove_media;
 
@@ -35,6 +36,10 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/", get(get_meta::get_meta).put(upsert_meta::upsert_meta))
         .route("/media", put(push_media::push_media))
+        .route(
+            "/media/{upload_id}/complete",
+            post(push_media::complete_media),
+        )
         .route("/media/{media_id}", delete(remove_media::remove_media))
 }
 
@@ -47,7 +52,7 @@ pub struct MetaQuery {
     pub group_id: Option<String>,
 }
 
-#[derive(Deserialize, Debug, ToSchema)]
+#[derive(Clone, Copy, serde::Serialize, Deserialize, Debug, ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum MediaItem {
     Icon,
@@ -63,6 +68,9 @@ pub struct MediaQuery {
     pub group_id: Option<String>,
     pub item: MediaItem,
     pub extension: String,
+    /// Stage the upload until the caller explicitly completes it.
+    #[serde(default)]
+    pub completion: bool,
 }
 
 /// Extension charset for every key the API mints from client input: ASCII

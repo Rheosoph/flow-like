@@ -52,8 +52,9 @@ describe("isLocalLlmModel", () => {
 });
 
 describe("local runtime providers", () => {
-	test("native Claude Bits are only selectable on a host with agent CLI support", () => {
+	test("native Claude and Antigravity Bits are only selectable on a host with agent CLI support", () => {
 		const claude = bit("custom:claude-code");
+		const antigravity = bit("custom:antigravity");
 		const desktop = {
 			canHostLlamaCPP: true,
 			canHostMLX: true,
@@ -62,10 +63,13 @@ describe("local runtime providers", () => {
 		const browser = { canHostLlamaCPP: false, canHostMLX: false };
 		expect(isHostableLlmModel(claude, desktop)).toBe(true);
 		expect(isHostableLlmModel(claude, browser)).toBe(false);
+		expect(isHostableLlmModel(antigravity, desktop)).toBe(true);
+		expect(isHostableLlmModel(antigravity, browser)).toBe(false);
 		expect(
 			filterHostableLlmModels(
 				[
 					claude,
+					antigravity,
 					bit("custom:codex"),
 					bit("custom:github-copilot"),
 					bit("custom:microsoft-copilot"),

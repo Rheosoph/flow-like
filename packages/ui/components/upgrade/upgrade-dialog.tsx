@@ -17,6 +17,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useAuth } from "react-oidc-context";
 import { toast } from "sonner";
+import { useApiAccountId } from "../../hooks/use-api-account-id";
 import { useFeatures } from "../../hooks/use-features";
 import { useHub } from "../../hooks/use-hub";
 import { useInvoke } from "../../hooks/use-invoke";
@@ -784,6 +785,7 @@ export function GlobalUpgradeDialog() {
 	}, []);
 	const backend = useBackend();
 	const auth = useAuth();
+	const apiAccountId = useApiAccountId();
 	const queryClient = useQueryClient();
 	const hub = useHub();
 	const features = useFeatures();
@@ -802,10 +804,10 @@ export function GlobalUpgradeDialog() {
 		[false],
 		isAuthenticated &&
 			(features.data?.premium ?? hub.hub?.features?.premium ?? false),
-		[auth.user?.profile.sub],
+		[apiAccountId],
 	);
 	useEffect(() => {
-		const userId = auth.user?.profile.sub;
+		const userId = apiAccountId;
 		const summary = quota.data;
 		if (!userId || !summary || summary.payerId !== userId) return;
 		const key = [backend.userState.getQuotaUsage.name || "backendFn", userId];
@@ -819,7 +821,7 @@ export function GlobalUpgradeDialog() {
 		);
 	}, [
 		quota.data,
-		auth.user?.profile.sub,
+		apiAccountId,
 		backend.userState.getQuotaUsage.name,
 		queryClient,
 	]);
@@ -901,8 +903,7 @@ export function GlobalUpgradeDialog() {
 
 	const currentTier = (pricing.data?.current_tier ?? "FREE").toUpperCase();
 	const anotherPayer =
-		!scopedBudget &&
-		quotaBelongsToAnotherPayer(trigger?.quota, auth.user?.profile.sub);
+		!scopedBudget && quotaBelongsToAnotherPayer(trigger?.quota, apiAccountId);
 
 	const requiredModelTier = trigger?.quota?.requiredModelTier;
 	const upgradeTiers = useMemo(() => {

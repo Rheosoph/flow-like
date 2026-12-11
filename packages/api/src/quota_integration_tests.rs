@@ -130,6 +130,87 @@ async fn counters(db: &DatabaseConnection, id: &str) -> (QuotaAmounts, QuotaAmou
 
 #[tokio::test]
 #[ignore = "requires a disposable PostgreSQL database"]
+async fn claimed_runs_without_receipts_settle_from_their_ended_run_record() {
+    let db = fixture().await;
+    execute(&db, r#"CREATE TYPE "RunStatus" AS ENUM ('PENDING','RUNNING','COMPLETED','FAILED','CANCELLED','TIMEOUT')"#).await;
+    execute(&db, r#"CREATE TABLE "ExecutionRun" (id TEXT PRIMARY KEY,status "RunStatus" NOT NULL,"startedAt" TIMESTAMPTZ,"completedAt" TIMESTAMPTZ)"#).await;
+    let now = chrono::Utc::now().timestamp_millis();
+    for (id, deadline, run) in [
+        (
+            "ended",
+            now - 3_600_000,
+            Some(
+                "'COMPLETED',now()-interval '1400 milliseconds',now()-interval '1000 milliseconds'",
+            ),
+        ),
+        ("open", now - 3_600_000, Some("'RUNNING',now(),NULL")),
+        ("recent", now - 60_000, Some("'FAILED',now(),now()")),
+        ("unrecorded", now - 3_600_000, None),
+    ] {
+        seed(&db, id, "running").await;
+        db.execute_raw(Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            r#"UPDATE "QuotaOperation" SET status='unknown',deadline=$2 WHERE id=$1"#,
+            [id.into(), deadline.into()],
+        ))
+        .await
+        .unwrap();
+        if let Some(run) = run {
+            execute(
+                &db,
+                &format!(r#"INSERT INTO "ExecutionRun" VALUES ('{id}',{run})"#),
+            )
+            .await;
+        }
+    }
+    assert_eq!(
+        crate::quota::settle_from_run_records(&db, DbDialect::Postgres, 100)
+            .await
+            .unwrap(),
+        1
+    );
+    let row = db
+        .query_one_raw(Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            r#"SELECT status,used FROM "QuotaOperation" WHERE id=$1"#,
+            ["ended".into()],
+        ))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.try_get::<String>("", "status").unwrap(), "finalized");
+    let used: QuotaAmounts =
+        serde_json::from_str(&row.try_get::<String>("", "used").unwrap()).unwrap();
+    assert_eq!((used.runtime_ms, used.cloud_starts), (400, 1));
+    let (_, reserved, active) = counters(&db, "ended").await;
+    assert_eq!((reserved, active), (QuotaAmounts::default(), 0));
+    for id in ["open", "recent", "unrecorded"] {
+        let row = db
+            .query_one_raw(Statement::from_sql_and_values(
+                DatabaseBackend::Postgres,
+                r#"SELECT status FROM "QuotaOperation" WHERE id=$1"#,
+                [id.into()],
+            ))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            row.try_get::<String>("", "status").unwrap(),
+            "unknown",
+            "{id}"
+        );
+    }
+    assert_eq!(
+        crate::quota::settle_from_run_records(&db, DbDialect::Postgres, 100)
+            .await
+            .unwrap(),
+        0
+    );
+    db.close().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable PostgreSQL database"]
 async fn missing_runtime_receipts_do_not_starve_later_operations() {
     let db = fixture().await;
     for i in 0..60 {
@@ -1127,7 +1208,7 @@ async fn instance_quota_replicas_share_one_placement_budget() {
         results
             .iter()
             .filter_map(|result| result.as_ref().err())
-            .all(|error| error.status() == axum::http::StatusCode::PAYMENT_REQUIRED)
+            .all(|error| error.status() == axum::http::StatusCode::TOO_MANY_REQUESTS)
     );
     assert_eq!(instance_budget_totals(&db).await, (0, 900));
     let (used, reserved) = instance_account_totals(&db).await;
@@ -1868,5 +1949,55 @@ async fn bot_runtime_admission_uses_the_smallest_available_scope_budget() {
             .await
             .unwrap();
     assert_eq!(reserved.runtime_ms, 20_000);
+    db.close().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable PostgreSQL database"]
+async fn one_recovery_pass_returns_an_expired_unclaimed_runs_app_budget() {
+    let db = fixture().await;
+    let app = crate::scoped_usage::BudgetScope::app("app");
+    for (id, status) in [("unclaimed-run", "reserved"), ("claimed-run", "running")] {
+        seed(&db, id, status).await;
+        let mut request = crate::quota::QuotaRequest {
+            app_id: Some("app".into()),
+            bot_id: None,
+            conversation_id: None,
+            kind: "workflow".into(),
+            amounts: QuotaAmounts {
+                runtime_ms: 1000,
+                ai_cost_micros: 500,
+                ai_calls: 10,
+                cloud_starts: 1,
+            },
+            ..scoped_request(id, "", 0)
+        };
+        let txn = db.begin().await.unwrap();
+        crate::scoped_usage::reserve(&txn, &mut request, true)
+            .await
+            .unwrap();
+        txn.commit().await.unwrap();
+    }
+    assert_eq!(
+        crate::scoped_usage::current_usage(&db, &app)
+            .await
+            .unwrap()
+            .1
+            .runtime_ms,
+        2000
+    );
+    assert_eq!(flag_stale(&db, 100).await.unwrap(), 2);
+    assert_eq!(
+        recover_unstarted_releases(&db, DbDialect::Postgres, 100)
+            .await
+            .unwrap(),
+        1
+    );
+    let (used, reserved) = crate::scoped_usage::current_usage(&db, &app).await.unwrap();
+    assert_eq!(used, QuotaAmounts::default());
+    assert_eq!(
+        reserved.runtime_ms, 1000,
+        "a claimed run keeps its unknown cost"
+    );
     db.close().await.unwrap();
 }

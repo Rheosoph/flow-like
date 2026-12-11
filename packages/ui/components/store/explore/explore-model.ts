@@ -941,6 +941,7 @@ export function appCategoryForPackage(
 	category: WasmPackageCategory | null | undefined,
 ): IAppCategory | undefined {
 	if (!category) return undefined;
+	// Specific domains precede broad legacy categories in the shared mapping.
 	return APP_CATEGORIES.find((app) =>
 		APP_TO_PACKAGE_CATEGORIES[app].includes(category),
 	);

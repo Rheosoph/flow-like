@@ -96,6 +96,11 @@ model AiActModelRegistry {
 
   note String?
 
+  /// Admin decision: approved | restricted | blocked. Null means not decided yet.
+  approval    String?
+  /// Data classes the model may receive (public, internal, personal, sensitive). Null means no limit recorded.
+  allowedData Json?
+
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
 
@@ -2903,10 +2908,12 @@ model TemplateProfile {
   settings Json?
 
   // JSON with the apps that are part of the profile. Contains the app ID, if it is favorite, pinned and position of the two
-  apps   Json?
-  bitIds Json?
-  hub    String
-  hubs   Json?
+  apps         Json?
+  bitIds       Json?
+  bots         Json?
+  appApprovals Json?
+  hub          String
+  hubs         Json?
 
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
@@ -5667,6 +5674,9 @@ model WasmPackage {
   status     String  @default("PENDING_REVIEW")
   visibility String  @default("PRIVATE")
   verified   Boolean @default(false)
+  /// Whether this package appears in Store Explore and public registry search.
+  /// NULL or true = listed (default); false = unlisted (forks and direct installs keep working).
+  listed     Boolean?
 
   downloadCount BigInt @default(0)
 

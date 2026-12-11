@@ -1,5 +1,10 @@
 "use client";
 
+import {
+	buildHostedLlmBit,
+	isHostedLlmBit,
+} from "@flow-like/flow-like-ui/lib/bit/llm-provider";
+
 import { HostedAudioConfiguration } from "@flow-like/flow-like-ui/components/bits/hosted-audio-configuration";
 import {
 	buildHostedAudioBit,
@@ -377,6 +382,7 @@ export default function Page() {
 		[bit, type],
 	);
 
+	const isHostedModel = isHostedLlmBit(bit);
 	const isLocalSttBit =
 		bit.type === IBitTypes.Stt &&
 		(bit.parameters as ILlmParameters | undefined)?.provider?.provider_name ===
@@ -594,6 +600,7 @@ export default function Page() {
 		}
 		if (
 			isMlxModel ||
+			isHostedModel ||
 			!bit.download_link ||
 			bit.download_link === "" ||
 			(bit.type !== IBitTypes.Llm &&
@@ -641,7 +648,7 @@ export default function Page() {
 		} finally {
 			setLoading(false);
 		}
-	}, [bit, isMlxModel]);
+	}, [bit, isMlxModel, isHostedModel]);
 
 	const prefillEmbeddingModel = useCallback(async () => {
 		if (
@@ -931,6 +938,7 @@ export default function Page() {
 				bit.type === IBitTypes.Vlm ||
 				bit.type === IBitTypes.Stt) &&
 			!isLocalSttBit &&
+			!isHostedModel &&
 			!isHostedAudio(bit)
 		) {
 			prefillLLM();
@@ -941,7 +949,7 @@ export default function Page() {
 		) {
 			prefillEmbeddingModel();
 		}
-	}, [bit.download_link, textEmbeddingModel?.download_link]);
+	}, [bit.download_link, isHostedModel, textEmbeddingModel?.download_link]);
 
 	return (
 		<main className="flex grow h-full min-h-0 bg-background overflow-hidden flex-col w-full">
@@ -1070,6 +1078,7 @@ export default function Page() {
 				!hostedAudioMode &&
 				!isMlxModel &&
 				!isHostedSystemOne(bit) &&
+				!isHostedModel &&
 				!generationKind ? (
 					<>
 						<div className="max-w-screen-lg flex flex-row items-center gap-2 w-full">
@@ -1096,7 +1105,7 @@ export default function Page() {
 						<br />
 					</>
 				) : null}
-				{isHostedSystemOne(bit) && (
+				{(isHostedSystemOne(bit) || isHostedLlmBit(bit)) && (
 					<HostedPricing
 						parameters={bit.parameters ?? {}}
 						onChange={(parameters) =>
@@ -1183,7 +1192,7 @@ export default function Page() {
 						</p>
 					</div>
 				)}
-				{(bit.type === IBitTypes.Vlm ||
+				{((bit.type === IBitTypes.Vlm && !isHostedModel) ||
 					(bit.type === IBitTypes.SystemOne && !isHostedSystemOne(bit))) &&
 				projection &&
 				!isMlxModel ? (
@@ -1291,7 +1300,10 @@ export default function Page() {
 						bit={bit}
 						setBit={setBit}
 						hideFileFields={
-							!!generationKind || isHostedSystemOne(bit) || hostedAudioMode
+							!!generationKind ||
+							isHostedSystemOne(bit) ||
+							isHostedModel ||
+							hostedAudioMode
 						}
 					/>
 				</fieldset>
@@ -1316,6 +1328,10 @@ export default function Page() {
 						}
 						setLoading(true);
 						try {
+							if (isHostedLlmBit(bit)) {
+								const error = validateBitPricing(bit.parameters?.pricing);
+								if (error) throw new Error(error);
+							}
 							if (bit.type === IBitTypes.SystemOne) {
 								const error =
 									validateSystemOneBit(bit, projection) ??
@@ -1514,7 +1530,7 @@ export default function Page() {
 							}
 
 							if (
-								(bit.type === IBitTypes.Vlm ||
+								((bit.type === IBitTypes.Vlm && !isHostedModel) ||
 									(bit.type === IBitTypes.SystemOne &&
 										!isHostedSystemOne(bit) &&
 										projection)) &&
@@ -1642,16 +1658,18 @@ export default function Page() {
 								(bit.type === IBitTypes.Stt && !isLocalSttBit) ||
 								isHostedAudio(bit)
 							) {
-								const bitToUpload = isHostedAudio(bit)
-									? buildHostedAudioBit(bit)
-									: isMlxModel
-										? buildMlxModelRootBit(bit, dependencies)
-										: {
-												...bit,
-												dependencies: dependencies.map(
-													(dep) => `${dep.hub}:${dep.id}`,
-												),
-											};
+								const bitToUpload = isHostedLlmBit(bit)
+									? buildHostedLlmBit(bit)
+									: isHostedAudio(bit)
+										? buildHostedAudioBit(bit)
+										: isMlxModel
+											? buildMlxModelRootBit(bit, dependencies)
+											: {
+													...bit,
+													dependencies: dependencies.map(
+														(dep) => `${dep.hub}:${dep.id}`,
+													),
+												};
 								if (isMlxModel) {
 									setProgressLabel("Registering the virtual MLX model");
 									setProgressBit(bit);

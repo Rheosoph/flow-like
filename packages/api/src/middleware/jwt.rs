@@ -21,7 +21,7 @@ use axum::{
     response::Response,
 };
 use flow_like::flow::execution::{ExecutionPrincipal, RoleContext, UserExecutionContext};
-use flow_like::hub::UserTier;
+use flow_like::hub::{OpenIdUserInfoSource, UserTier};
 use flow_like_types::Result;
 use flow_like_types::anyhow;
 use hyper::header::AUTHORIZATION;
@@ -201,6 +201,48 @@ pub struct UserInfo {
 
     #[serde(flatten)]
     pub extra: serde_json::Value,
+}
+
+fn user_info_from_validated_claims(
+    validated: &crate::state::ValidatedOpenIdToken,
+    expected_subject: &str,
+) -> flow_like_types::Result<UserInfo> {
+    if validated
+        .claims
+        .get("sub")
+        .and_then(serde_json::Value::as_str)
+        != Some(expected_subject)
+    {
+        flow_like_types::bail!("Profile token subject does not match the authenticated user");
+    }
+    // Keep profile data separate from authorization claims. Email is optional
+    // display/contact data; the verified subject remains the account identifier.
+    let profile = [
+        "sub",
+        "email",
+        "email_verified",
+        "name",
+        "given_name",
+        "family_name",
+        "middle_name",
+        "nickname",
+        "preferred_username",
+        "phone_number",
+        "phone_number_verified",
+        "picture",
+        "birthdate",
+        "updated_at",
+        "username",
+    ]
+    .into_iter()
+    .filter_map(|name| {
+        validated
+            .claims
+            .get(name)
+            .map(|value| (name.to_string(), value.clone()))
+    })
+    .collect::<serde_json::Map<_, _>>();
+    Ok(serde_json::from_value(serde_json::Value::Object(profile))?)
 }
 
 #[derive(Debug, Clone)]
@@ -698,12 +740,21 @@ impl AppUser {
             }
         };
 
-        let endpoint: &str = state
+        let config = state
             .platform_config
             .authentication
             .as_ref()
             .and_then(|c| c.openid.as_ref())
-            .and_then(|o| o.user_info_url.as_deref())
+            .ok_or_else(|| anyhow!("OpenID is not configured"))?;
+        if config.user_info_source == OpenIdUserInfoSource::AccessTokenClaims {
+            // Revalidate even on an auth-cache hit. Never decode profile data
+            // from an unverified JWT or send this API's token to Graph UserInfo.
+            let validated = state.validate_token(&user.access_token).await?;
+            return user_info_from_validated_claims(&validated, &user.sub);
+        }
+        let endpoint = config
+            .user_info_url
+            .as_deref()
             .ok_or_else(|| anyhow!("User info URL not configured"))?;
 
         let res = match state
@@ -2167,6 +2218,38 @@ pub(crate) mod test_support {
 mod tests {
     use super::*;
     use crate::routes::sink::authority::RunAsDenial;
+
+    #[test]
+    fn access_token_profile_uses_subject_and_only_optional_profile_claims() {
+        let mut validated = crate::state::ValidatedOpenIdToken {
+            claims: serde_json::from_value(serde_json::json!({
+                "sub": "stable-api-subject",
+                "name": "A Person",
+                "email": "person@example.test",
+                "preferred_username": "person@example.test",
+                "roles": ["Admin"],
+                "scp": "access_as_user",
+                "tid": "tenant",
+                "iss": "https://issuer.example.test",
+                "aud": "api-resource"
+            }))
+            .unwrap(),
+            expires_at: 2_000,
+        };
+        let profile = user_info_from_validated_claims(&validated, "stable-api-subject").unwrap();
+        assert_eq!(profile.sub, "stable-api-subject");
+        assert_eq!(profile.email.as_deref(), Some("person@example.test"));
+        assert_eq!(profile.email_verified, None);
+        assert_eq!(profile.name.as_deref(), Some("A Person"));
+        assert_eq!(profile.extra, serde_json::json!({}));
+        assert!(user_info_from_validated_claims(&validated, "another-subject").is_err());
+
+        validated.claims.retain(|name, _| name == "sub");
+        let profile = user_info_from_validated_claims(&validated, "stable-api-subject").unwrap();
+        assert!(profile.email.is_none());
+        assert!(profile.name.is_none());
+        assert_eq!(profile.sub, "stable-api-subject");
+    }
 
     #[test]
     fn device_tokens_never_expose_their_attributed_subject_to_ordinary_routes() {

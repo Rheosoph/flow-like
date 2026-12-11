@@ -176,7 +176,44 @@ pub fn routes() -> Router<AppState> {
             "/usage/apps/{app_id}/technical-users/{technical_user_id}/limits",
             get(usage::get_technical_user_limits).put(usage::put_technical_user_limits),
         )
-        // Governance scores
+        // Governance
+        .route(
+            "/governance/overview",
+            get(governance::overview::get_overview),
+        )
+        .route(
+            "/governance/projects",
+            get(governance::projects::list_projects),
+        )
+        .route(
+            "/governance/projects/{app_id}",
+            get(governance::project::get_project),
+        )
+        .route(
+            "/governance/reviews",
+            get(governance::reviews::list_reviews),
+        )
+        .route(
+            "/governance/reviews/{review_id}",
+            get(governance::reviews::get_review),
+        )
+        .route(
+            "/governance/reviews/{review_id}/decision",
+            post(governance::reviews::decide),
+        )
+        .route(
+            "/governance/models",
+            get(governance::models::list_models).put(governance::models::save_model),
+        )
+        .route(
+            "/governance/ai-act",
+            get(governance::compliance::get_ai_act),
+        )
+        .route("/governance/rules", get(governance::rules::list_rules))
+        .route(
+            "/governance/activity",
+            get(governance::activity::list_activity),
+        )
         .route(
             "/governance/scores",
             get(governance::list_scores::list_scores),

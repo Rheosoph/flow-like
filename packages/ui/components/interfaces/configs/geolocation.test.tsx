@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeEach, expect, mock, test } from "bun:test";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Window } from "happy-dom";
-import { type ComponentProps, act } from "react";
+import { type ComponentProps, type ReactNode, act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import type { GeofencePermissionStatus } from "../../../lib/location";
 
@@ -28,6 +28,7 @@ const actual = {
 	oidc: { ...(await import("react-oidc-context")) },
 	geometryEditor: { ...(await import("../../flow/variables/geometry-editor")) },
 	button: { ...(await import("../../ui/button")) },
+	dialog: { ...(await import("../../ui/dialog")) },
 	input: { ...(await import("../../ui/input")) },
 	label: { ...(await import("../../ui/label")) },
 };
@@ -68,6 +69,30 @@ mock.module("../../ui/button", () => ({
 	}: ComponentProps<"button"> & { variant?: string; size?: string }) => (
 		<button {...props}>{children}</button>
 	),
+}));
+mock.module("../../ui/dialog", () => ({
+	...actual.dialog,
+	Dialog: ({
+		open,
+		children,
+	}: {
+		open?: boolean;
+		onOpenChange?: (open: boolean) => void;
+		children: ReactNode;
+	}) => (open ? <dialog open>{children}</dialog> : null),
+	DialogContent: ({ children }: { children: ReactNode }) => (
+		<div>{children}</div>
+	),
+	DialogDescription: ({ children }: { children: ReactNode }) => (
+		<p>{children}</p>
+	),
+	DialogFooter: ({ children }: { children: ReactNode }) => (
+		<div>{children}</div>
+	),
+	DialogHeader: ({ children }: { children: ReactNode }) => (
+		<div>{children}</div>
+	),
+	DialogTitle: ({ children }: { children: ReactNode }) => <h2>{children}</h2>,
 }));
 mock.module("../../ui/input", () => ({
 	...actual.input,
@@ -142,6 +167,7 @@ afterAll(() => {
 		() => actual.geometryEditor,
 	);
 	mock.module("../../ui/button", () => actual.button);
+	mock.module("../../ui/dialog", () => actual.dialog);
 	mock.module("../../ui/input", () => actual.input);
 	mock.module("../../ui/label", () => actual.label);
 });
@@ -186,7 +212,7 @@ function button(text: string) {
 	return match;
 }
 
-test("reading status never requests permission; background permission needs a deliberate click", async () => {
+test("reading status never requests permission; background permission shows disclosure before requesting", async () => {
 	await render();
 	expect(
 		commands.mock.calls.every(
@@ -197,7 +223,27 @@ test("reading status never requests permission; background permission needs a de
 		"This device monitors the region and reports each crossing; the Event runs on the hub as the account signed in on this device.",
 	);
 	expect(browser.document.body.textContent).toContain("2 of 20 region slots");
+
 	await act(async () => button("Allow background geofencing").click());
+	expect(browser.document.body.textContent).toContain(
+		"even when the app is closed or not in use",
+	);
+	expect(commands).not.toHaveBeenCalledWith(
+		"location.geofencePermission",
+		{ mode: "background" },
+		expect.anything(),
+	);
+
+	await act(async () => button("Not now").click());
+	expect(browser.document.querySelector("dialog")).toBeNull();
+	expect(commands).not.toHaveBeenCalledWith(
+		"location.geofencePermission",
+		{ mode: "background" },
+		expect.anything(),
+	);
+
+	await act(async () => button("Allow background geofencing").click());
+	await act(async () => button("Continue").click());
 	expect(commands).toHaveBeenCalledWith(
 		"location.geofencePermission",
 		{ mode: "background" },

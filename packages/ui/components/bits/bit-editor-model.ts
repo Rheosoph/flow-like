@@ -81,7 +81,8 @@ export const HOSTED_PRICING_FIELDS = [
 ] as const;
 export type HostedPricingField =
 	| (typeof HOSTED_PRICING_FIELDS)[number]["key"]
-	| "input_micro_usd_per_million_bytes";
+	| "input_micro_usd_per_million_bytes"
+	| "additional_megapixel_micro_usd";
 
 export function usdToMicroUsd(text: string): number | null {
 	const match = /^(\d*)(?:\.(\d{0,6}))?$/.exec(text.trim());

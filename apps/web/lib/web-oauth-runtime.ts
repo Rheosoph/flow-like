@@ -17,6 +17,12 @@ export interface OAuthAccount {
 	auth?: AuthContextProps;
 }
 
+/** Keep the callback on the origin that owns the browser's pending authorization. */
+export function webOAuthRedirectUri(): string | undefined {
+	if (typeof window === "undefined") return undefined;
+	return new URL("/thirdparty/callback", window.location.origin).href;
+}
+
 export function oauthAccountSession(
 	account: OAuthAccount | null | undefined,
 ): OAuthSession | undefined {

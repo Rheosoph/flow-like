@@ -17,7 +17,12 @@
 
 pub mod artifact;
 mod files;
+#[cfg(feature = "wasix")]
+pub mod wasix;
+#[cfg(feature = "wasix")]
+mod wasix_layer;
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -29,8 +34,8 @@ use tokio::sync::{OnceCell, Semaphore};
 
 use crate::pyodide::network::GuestNetwork;
 use crate::pyodide::runtime::{
-    BOOTSTRAP_SCRIPT, BootstrapResult, GuestLimits, GuestOutcome, GuestSpec, PyodideRuntime,
-    RuntimeConfig,
+    BOOTSTRAP_SCRIPT, BootstrapResult, GuestLimits, GuestOutcome, GuestRun, GuestSpec,
+    PyodideRuntime, RuntimeConfig,
 };
 
 pub use artifact::{
@@ -539,9 +544,20 @@ async fn execute(prepared: &Prepared, request: SandboxRequest) -> Result<Sandbox
             &prepared.spec,
         )
         .await?;
+    Ok(respond(root, &staged, &request, run).await)
+}
 
+/// The response to a finished guest run: what the bootstrap recorded (else the process's own
+/// output), every file under `out/` and the staged inputs the program changed.
+async fn respond(
+    root: &Path,
+    staged: &HashMap<String, String>,
+    request: &SandboxRequest,
+    run: GuestRun,
+) -> SandboxResponse {
+    let limits = &request.limits;
     let bootstrap = read_bootstrap(root).await;
-    let collected = files::collect(root, &staged, limits).await;
+    let collected = files::collect(root, staged, limits).await;
 
     let (mut outputs, mut stdout, mut stderr, mut error, dropped) = match bootstrap {
         Some(b) => (
@@ -603,7 +619,7 @@ async fn execute(prepared: &Prepared, request: SandboxRequest) -> Result<Sandbox
         truncate_utf8(e, limits.max_output_bytes);
     }
 
-    Ok(SandboxResponse {
+    SandboxResponse {
         status,
         outputs,
         stdout,
@@ -616,7 +632,7 @@ async fn execute(prepared: &Prepared, request: SandboxRequest) -> Result<Sandbox
             files: collected.truncated,
         },
         duration_ms: 0,
-    })
+    }
 }
 
 async fn guest_network(policy: &NetworkPolicy) -> GuestNetwork {

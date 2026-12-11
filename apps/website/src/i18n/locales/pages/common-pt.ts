@@ -42,6 +42,7 @@ export const ptCommon = {
 	"footer.copyright": "© 2026 Flow-Like - Feito com ❤️ em Munique",
 	"footer.eula": "EULA",
 	"footer.privacy": "Política de Privacidade",
+	"footer.trustCenter": "Central de confiança",
 	"footer.legal": "Aviso Legal",
 	"footer.dataDeletion": "Exclusão de dados",
 

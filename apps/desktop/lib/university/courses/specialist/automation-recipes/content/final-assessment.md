@@ -8,3 +8,5 @@ Record:
 - What remains before a real deployment, including any concurrency or credential setup your lab did not implement.
 
 Use the recipe's fixture expectations to judge the output. A log-only prototype is evidence of its tested steps, not proof that an unconnected send or write works. The quiz below checks decisions across recipes and does not automatically inspect your app.
+
+Keep the chosen recipe, fixture input and repeat/failure evidence together for your own review. When you need other people to invoke it, use [Interfaces and Pages](/learn/course?courseId=course-interfaces-and-pages) for its entry point, then [Release and Rollback](/learn/course?courseId=course-release-and-rollback) to preserve a tested version.

@@ -47,6 +47,7 @@ pub async fn compile(
     );
 
     let storage_client = storage_client(config)?;
+    let started = std::time::Instant::now();
     let result = tokio::time::timeout(
         config.compilation_timeout(),
         compile_inner(
@@ -57,6 +58,7 @@ pub async fn compile(
         ),
     )
     .await;
+    record_outcome(&result, started.elapsed());
 
     let compilation_result = match result {
         Ok(Ok((platforms, nodes))) => CompilationResult {
@@ -114,8 +116,24 @@ pub async fn compile(
     Ok(compilation_result)
 }
 
+/// Feeds `compilations_total` and `compilation_duration_seconds` in the
+/// process's metrics recorder; a no-op where none is installed.
+fn record_outcome<T>(
+    result: &Result<Result<T, CompilerError>, tokio::time::error::Elapsed>,
+    elapsed: Duration,
+) {
+    let status = match result {
+        Ok(Ok(_)) => "success",
+        Ok(Err(_)) => "failure",
+        Err(_) => "timeout",
+    };
+    metrics::counter!("compilations_total", "status" => status).increment(1);
+    metrics::histogram!("compilation_duration_seconds", "status" => status)
+        .record(elapsed.as_secs_f64());
+}
+
 fn storage_client(config: &CompilerConfig) -> Result<Client, CompilerError> {
-    Client::builder()
+    crate::http::client_builder()?
         // Cleartext stays off unless the operator allowlisted an http origin.
         // Every URL is still origin-checked in `validate_storage_url` first.
         .https_only(!config.allows_plaintext_storage())
@@ -947,7 +965,7 @@ async fn send_callback(
     // The bearer credential must never follow a redirect to another endpoint.
     // The User-Agent is load-bearing: the AWS edge WAF blocks UA-less
     // requests (CRS `NoUserAgent_HEADER`).
-    let client = reqwest::Client::builder()
+    let client = crate::http::client_builder()?
         .user_agent(concat!("flow-like-compiler/", env!("CARGO_PKG_VERSION")))
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(STORAGE_CONNECT_TIMEOUT)
@@ -992,6 +1010,33 @@ async fn send_callback(
 mod tests {
     use super::*;
     use flow_like_types_contracts::dispatch::{compilation_job_payload_hash, CompilationTarget};
+
+    #[test]
+    fn outcomes_feed_the_dashboard_status_labels() {
+        let recorder = metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder();
+        let handle = recorder.handle();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        let elapsed = runtime
+            .block_on(async {
+                tokio::time::timeout(Duration::ZERO, std::future::pending::<()>()).await
+            })
+            .unwrap_err();
+        metrics::with_local_recorder(&recorder, || {
+            record_outcome::<()>(&Ok(Ok(())), Duration::from_secs(1));
+            record_outcome::<()>(&Ok(Err(CompilerError::Timeout)), Duration::from_secs(1));
+            record_outcome::<()>(&Err(elapsed), Duration::from_secs(1));
+        });
+        let rendered = handle.render();
+        for status in ["success", "failure", "timeout"] {
+            assert!(
+                rendered.contains(&format!("compilations_total{{status=\"{status}\"}} 1")),
+                "{rendered}"
+            );
+        }
+    }
 
     fn azure_config() -> CompilerConfig {
         CompilerConfig {

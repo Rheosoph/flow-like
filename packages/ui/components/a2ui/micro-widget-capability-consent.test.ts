@@ -121,6 +121,17 @@ describe("readRequestedCapabilities", () => {
 	});
 });
 
+describe("threads", () => {
+	test("previews never isolate their frame", () => {
+		const threads = contract({ threads: true, workers: true });
+		expect(readRequestedCapabilities(threads, false)).toEqual([
+			"workers",
+			"threads",
+		]);
+		expect(readRequestedCapabilities(threads, true)).toEqual(["workers"]);
+	});
+});
+
 describe("consent keys", () => {
 	test("ids containing separators never share a key", () => {
 		const left = microWidgetConsentKey({

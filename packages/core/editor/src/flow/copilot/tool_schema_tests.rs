@@ -555,6 +555,49 @@ async fn every_advertised_tool_schema_is_portable() {
         "long_running_bot".to_string(),
         vec![super::work_plan::update_work_plan_tool_spec().to_tool_definition()],
     ));
+    sets.push((
+        "capability_tools".to_string(),
+        spec_definitions(
+            super::capability_tools::linked_tool_names()
+                .into_iter()
+                .filter_map(super::capability_tools::bot_tool_spec)
+                .collect(),
+        ),
+    ));
+    sets.push((
+        "memory_tools".to_string(),
+        spec_definitions(super::memory_tools::memory_tool_specs()),
+    ));
+    sets.push((
+        "bot_notes".to_string(),
+        spec_definitions(super::bot_notes::notes_tool_specs()),
+    ));
+    sets.push((
+        "bot_reply_files".to_string(),
+        spec_definitions(vec![super::bot_reply_files::file_attach_spec()]),
+    ));
+    sets.push((
+        "bot_discussion".to_string(),
+        spec_definitions(vec![
+            super::bot_discussion::discussion_propose_spec(),
+            super::bot_discussion::discussion_end_spec(),
+        ]),
+    ));
+    sets.push((
+        "bot_talk".to_string(),
+        spec_definitions(vec![
+            super::bot_talk::ask_bot_tool_spec(),
+            super::bot_talk::org_lookup_tool_spec(),
+        ]),
+    ));
+    sets.push((
+        "image_view".to_string(),
+        spec_definitions(vec![super::image_view::image_view_tool_spec()]),
+    ));
+    sets.push((
+        "subtasks".to_string(),
+        spec_definitions(vec![super::subtasks::spawn_subtasks_tool_spec()]),
+    ));
     sets.extend(
         spec_builder_definitions()
             .into_iter()

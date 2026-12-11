@@ -7,6 +7,8 @@ metadata:
     {{- include "flow-like.labels" . | nindent 4 }}
     app.kubernetes.io/component: grafana
     grafana_dashboard: "1"
+  annotations:
+    grafana_folder: Flow-Like
 data:
   flow-like-database.json: |
     {

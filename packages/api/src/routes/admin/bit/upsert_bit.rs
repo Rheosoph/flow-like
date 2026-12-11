@@ -2,6 +2,7 @@ use flow_like_storage::object_store::ObjectStoreExt;
 use std::sync::Arc;
 
 use super::mirror_cache::{self, MirroredArtifact};
+use super::model_evaluation;
 use crate::{
     entity::{bit, bit_tree_cache},
     error::ApiError,
@@ -25,9 +26,7 @@ use flow_like_types::{create_id, reqwest};
 use futures_util::StreamExt;
 use futures_util::stream::{self, Stream};
 use hyper::header::{ACCEPT_RANGES, CONTENT_LENGTH, ETAG, IF_MATCH};
-use sea_orm::{
-    ActiveEnum, ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter,
-};
+use sea_orm::{ActiveEnum, ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter};
 use serde::Serialize;
 use serde_json::json;
 use std::convert::Infallible;
@@ -247,6 +246,8 @@ pub async fn upsert_bit(
 
     crate::bit_pricing::validate_bit_pricing(&bit)?;
     validate_hosting_region(&bit)?;
+    let evaluation = model_evaluation::validate(&bit)?;
+    model_evaluation::preflight(&state.db, evaluation.as_ref()).await?;
 
     let (tx, rx) = mpsc::channel::<StreamMsg>(64);
     let state_cloned = state.clone();
@@ -334,13 +335,20 @@ pub async fn upsert_bit(
                         "Failed to invalidate persisted Bit dependency cache"
                     );
                 }
-                match updated_bit.update(&state_cloned.db).await {
+                match model_evaluation::save(
+                    &state_cloned.db,
+                    updated_bit,
+                    false,
+                    evaluation.as_ref(),
+                )
+                .await
+                {
                     Ok(updated) => {
                         if identity_changed {
                             state_cloned
                                 .invalidate_cache(&format!("get_with_dependencies:{}", updated.id));
                         }
-                        let _ = tx.send(StreamMsg::Done(Box::new(Bit::from(updated)))).await;
+                        let _ = tx.send(StreamMsg::Done(Box::new(updated))).await;
                     }
                     Err(e) => {
                         let _ = tx.send(StreamMsg::Error(e.to_string())).await;
@@ -376,13 +384,19 @@ pub async fn upsert_bit(
                 new_bit.hub = Set(state_cloned.platform_config.domain.clone());
                 new_bit.created_at = Set(chrono::Utc::now().fixed_offset());
                 new_bit.updated_at = Set(chrono::Utc::now().fixed_offset());
-                match new_bit.insert(&state_cloned.db).await {
+                match model_evaluation::save(&state_cloned.db, new_bit, true, evaluation.as_ref())
+                    .await
+                {
                     Ok(inserted) => {
-                        let _ = tx
-                            .send(StreamMsg::Done(Box::new(Bit::from(inserted))))
-                            .await;
+                        let _ = tx.send(StreamMsg::Done(Box::new(inserted))).await;
                     }
-                    Err(_e) => {
+                    Err(error) => {
+                        if evaluation.is_some() {
+                            // Never turn a metadata conflict or rolled-back write into
+                            // success by returning an unrelated dependency-hash match.
+                            let _ = tx.send(StreamMsg::Error(error.to_string())).await;
+                            return;
+                        }
                         match bit::Entity::find()
                             .filter(bit::Column::DependencyTreeHash.eq(dependency_tree_hash))
                             .one(&state_cloned.db)

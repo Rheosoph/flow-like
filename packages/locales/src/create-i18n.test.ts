@@ -189,6 +189,50 @@ describe("locale files", () => {
 		}
 	});
 
+	/*
+	 * Machine translation turned "Flow Like could not be updated" into
+	 * "Flow Wie konnte nicht aktualisiert werden". Any spelling of a name counts,
+	 * so compounds like "Flow-Like-App" pass.
+	 */
+	test("translations keep the product names their source has", () => {
+		const productNames: Array<[string, RegExp]> = [
+			["Flow Like", /(?<![A-Za-z])Flow[- ]?Like(?![A-Za-z])/g],
+			["FlowPilot", /(?<![A-Za-z])FlowPilot(?![A-Za-z])/g],
+			["Data Studio", /(?<![A-Za-z])Data Studio(?![A-Za-z])/g],
+		];
+		const read = (language: string, namespace: string) =>
+			entries(
+				JSON.parse(
+					readFileSync(
+						path.join(LOCALES_DIR, language, `${namespace}.json`),
+						"utf8",
+					),
+				),
+			);
+		const failures: string[] = [];
+		for (const namespace of LOCALE_CONFIG.namespaces) {
+			const source = read(LOCALE_CONFIG.sourceLanguage, namespace);
+			for (const language of LOCALE_CONFIG.languages) {
+				if (language === LOCALE_CONFIG.sourceLanguage) continue;
+				const target = new Map(read(language, namespace));
+				for (const [key, sourceValue] of source) {
+					const targetValue = target.get(key);
+					if (!targetValue) continue;
+					for (const [name, pattern] of productNames) {
+						const expected = sourceValue.match(pattern)?.length ?? 0;
+						const actual = targetValue.match(pattern)?.length ?? 0;
+						if (actual < expected) {
+							failures.push(
+								`${language}/${namespace}:${key} drops ${name}: ${targetValue}`,
+							);
+						}
+					}
+				}
+			}
+		}
+		expect(failures).toEqual([]);
+	});
+
 	test("German translations are complete and use the informal product voice", () => {
 		const failures: string[] = [];
 		const literalProductTerms: Array<[RegExp, RegExp]> = [

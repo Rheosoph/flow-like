@@ -437,7 +437,7 @@ mod tests {
         use super::super::*;
         use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header};
         use rsa::{
-            RsaPrivateKey,
+            PrivateKey,
             pkcs1::EncodeRsaPrivateKey,
             pkcs8::{EncodePrivateKey, EncodePublicKey, LineEnding},
         };
@@ -453,7 +453,7 @@ mod tests {
         fn keys() -> &'static TestKeys {
             static KEYS: OnceLock<TestKeys> = OnceLock::new();
             KEYS.get_or_init(|| {
-                let key = RsaPrivateKey::new(&mut rand::thread_rng(), 2048).unwrap();
+                let key = PrivateKey::new(&mut rand::rng(), 2048).unwrap();
                 TestKeys {
                     pkcs1: key.to_pkcs1_pem(LineEnding::LF).unwrap().to_string(),
                     pkcs8: key.to_pkcs8_pem(LineEnding::LF).unwrap().to_string(),

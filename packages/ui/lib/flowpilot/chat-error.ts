@@ -65,6 +65,7 @@ export interface IChatMessageError {
 }
 
 const MODEL_SETTINGS_ROUTE = "/settings/ai?tab=models";
+const ONBOARDING_ROUTE = "/onboarding";
 const DETAIL_LIMIT = 1_000;
 
 /** The API's code for a profile without a language model the server can run. */
@@ -260,6 +261,21 @@ function fromApi(
 			title: "Your plan does not cover these models",
 			message,
 			action: { kind: "upgrade", label: "See plans" },
+			retryable: false,
+		};
+	}
+
+	if (normalized.includes("no profile found for this user")) {
+		return {
+			...base,
+			kind: "config",
+			title: "Finish setting up",
+			message,
+			action: {
+				kind: "navigate",
+				label: "Set up a profile",
+				href: ONBOARDING_ROUTE,
+			},
 			retryable: false,
 		};
 	}

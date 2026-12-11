@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "consoleKeyMap": "us",
+  "cluster": {
+    "name": "flow-lab",
+    "bootstrapNode": "flow-lab-01",
+    "apiServer": "https://10.50.0.71:6443",
+    "podCIDR": "172.20.0.0/16",
+    "serviceCIDR": "172.21.0.0/16",
+    "tokenFile": "/var/lib/flow-like/secrets/k3s-token"
+  },
+  "network": {
+    "prefixLength": 24,
+    "gateway": "10.50.0.1",
+    "dnsServers": ["1.1.1.1", "8.8.8.8"],
+    "mtu": 1500
+  },
+  "admin": {
+    "user": "operator",
+    "sshAuthorizedKeys": []
+  },
+  "nodes": [
+    {
+      "name": "flow-lab-01",
+      "system": "x86_64-linux",
+      "hardwareProfile": "generic",
+      "roles": ["control-plane", "worker", "storage"],
+      "ipv4": "10.50.0.71",
+      "interface": "ens18",
+      "rootUUID": null,
+      "efiUUID": null,
+      "dataUUID": null,
+      "vm": {
+        "vcpus": 4,
+        "memoryMiB": 8192,
+        "osDiskGiB": 80,
+        "dataDiskGiB": 100
+      }
+    }
+  ]
+}

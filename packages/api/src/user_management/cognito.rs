@@ -43,4 +43,26 @@ impl CognitoUserManagement {
 
         Ok(None)
     }
+
+    pub async fn delete_user(&self, username: &str) -> flow_like_types::Result<()> {
+        let res = self
+            .client
+            .admin_delete_user()
+            .user_pool_id(self.pool_id.clone())
+            .username(username)
+            .send()
+            .await;
+
+        match res {
+            Ok(_) => Ok(()),
+            Err(err)
+                if err
+                    .as_service_error()
+                    .is_some_and(|service| service.is_user_not_found_exception()) =>
+            {
+                Ok(())
+            }
+            Err(err) => Err(err.into()),
+        }
+    }
 }

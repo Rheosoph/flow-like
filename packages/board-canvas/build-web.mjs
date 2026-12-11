@@ -13,6 +13,11 @@ import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import { wasmLinkerEnvironment } from "../device-crypto/build-web.mjs";
 
+const jobs = process.env.CARGO_BUILD_JOBS ?? "4";
+if (!/^[1-9][0-9]*$/.test(jobs) || !Number.isSafeInteger(Number(jobs))) {
+	throw new Error("CARGO_BUILD_JOBS must be a positive integer");
+}
+
 const crate = dirname(fileURLToPath(import.meta.url));
 const root = resolve(crate, "../..");
 const benchmark = join(root, "tests/board-render-browser/egui");
@@ -129,7 +134,7 @@ if (!executable) {
 		"--root",
 		tools,
 		"-j",
-		"4",
+		jobs,
 		...offline,
 	]);
 	executable = join(tools, "bin", binary);
@@ -143,7 +148,7 @@ run("cargo", [
 	"--release",
 	"--locked",
 	"-j",
-	"4",
+	jobs,
 	...offline,
 ]);
 mkdirSync(staging, { recursive: true });

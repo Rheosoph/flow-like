@@ -263,6 +263,27 @@ def origin(value, name):
     return value.rstrip("/")
 
 
+def azure_model_credentials():
+    keys = ("HOSTED_AZURE_API_KEY", "HOSTED_AZURE_ENDPOINT")
+    if not any(os.environ.get(key) for key in keys):
+        return None
+    credentials = {key: required(key) for key in keys}
+    endpoint = credentials["HOSTED_AZURE_ENDPOINT"]
+    if endpoint != endpoint.strip() or not endpoint.startswith("https://"):
+        raise ValueError("HOSTED_AZURE_ENDPOINT must be an HTTPS resource origin")
+    try:
+        parsed = urllib.parse.urlsplit(endpoint)
+        parsed.port
+        if parsed.username is not None or parsed.password is not None:
+            raise ValueError()
+    except ValueError:
+        raise ValueError("HOSTED_AZURE_ENDPOINT must have a valid port and no embedded credentials") from None
+    credentials["HOSTED_AZURE_ENDPOINT"] = origin(endpoint, "HOSTED_AZURE_ENDPOINT")
+    if not credentials["HOSTED_AZURE_API_KEY"].strip():
+        raise ValueError("HOSTED_AZURE_API_KEY must not contain only whitespace")
+    return credentials
+
+
 def pull_secret_command(name, namespace):
     return f"kubectl create secret docker-registry {name} --namespace {namespace} --docker-server=ghcr.io --docker-username=<github-user> --docker-password=<read:packages token>"
 
@@ -271,6 +292,7 @@ def generate(namespace, release, image_pull_secrets=()):
     for name, value in [("namespace", namespace), ("release", release)]:
         if len(value) > 40 or not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?", value):
             raise ValueError(f"{name} must be a DNS label of at most 40 characters")
+    azure = azure_model_credentials()
     objects = []
 
     def secret(suffix, data):
@@ -344,6 +366,8 @@ def generate(namespace, release, image_pull_secrets=()):
     if any(os.environ.get(key) for key in cloudflare):
         credentials = {key: required(key) for key in cloudflare}
         values.setdefault("llm", {})["cloudflare"] = {"enabled": True, "existingSecret": secret("cloudflare", credentials)}
+    if azure is not None:
+        values.setdefault("llm", {})["azure"] = {"enabled": True, "existingSecret": secret("azure", azure)}
     for name in image_pull_secrets:
         if len(name) > 253 or not re.fullmatch(r"[a-z0-9]([-a-z0-9.]*[a-z0-9])?", name):
             raise ValueError("image pull secret names must be DNS subdomain names")

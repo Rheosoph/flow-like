@@ -8,6 +8,7 @@ use crate::{entity::llm_model, state::AppState};
 
 pub mod get_bit;
 pub mod get_with_dependencies;
+pub(crate) mod local_catalog;
 pub mod search_bits;
 
 pub(crate) fn llm_model_to_evaluation(model: llm_model::Model) -> LlmModelEvaluation {

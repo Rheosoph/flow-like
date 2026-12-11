@@ -4,7 +4,7 @@ use crate::entity::sea_orm_active_enums::{
 use crate::entity::{meta, wasm_package, wasm_package_review};
 use crate::error::ApiError;
 use crate::middleware::jwt::AppUser;
-use crate::routes::app::meta::media_item_name;
+use crate::routes::app::meta::{MediaItem, artwork, media_item_name};
 use crate::routes::registry::server::PackageReview;
 use crate::state::AppState;
 use axum::extract::{Path, Query, State};
@@ -569,6 +569,8 @@ pub enum PackageMediaItem {
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct PackageMediaQuery {
+    #[serde(default)]
+    pub completion: bool,
     #[serde(default = "default_lang")]
     pub language: String,
     pub item: PackageMediaItem,
@@ -578,12 +580,14 @@ pub struct PackageMediaQuery {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct PushMediaResponse {
     pub signed_url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub upload_id: Option<String>,
 }
 
 /// PUT /registry/package/{package_id}/meta/media
 /// Get a signed upload URL for package media (icon, thumbnail, preview).
 /// Uses the same storage path pattern as app media: `media/packages/{package_id}/{cuid}.{ext}`.
-/// Image transformation Lambdas process files in the `media/` prefix.
+/// Completion uploads are normalized by the API before metadata is published.
 #[utoipa::path(
     put,
     path = "/registry/package/{package_id}/meta/media",
@@ -593,7 +597,8 @@ pub struct PushMediaResponse {
         ("package_id" = String, Path, description = "Package ID"),
         ("language" = Option<String>, Query, description = "Language code (default en)"),
         ("item" = String, Query, description = "Media item: icon, thumbnail, preview"),
-        ("extension" = String, Query, description = "File extension (e.g. png, webp)")
+        ("extension" = String, Query, description = "File extension (e.g. png, webp)"),
+        ("completion" = Option<bool>, Query, description = "Stage artwork until its completion endpoint succeeds")
     ),
     responses(
         (status = 200, description = "Signed upload URL", body = PushMediaResponse),
@@ -622,6 +627,35 @@ pub async fn push_package_media(
         &package_id,
         WasmPackagePermission::Maintainer
     );
+
+    if query.completion {
+        let metadata = meta::Entity::find()
+            .filter(meta::Column::WasmPackageId.eq(&package_id))
+            .filter(meta::Column::Lang.eq(&query.language))
+            .one(&state.db)
+            .await?
+            .ok_or(ApiError::NOT_FOUND)?;
+        let item = match query.item {
+            PackageMediaItem::Icon => MediaItem::Icon,
+            PackageMediaItem::Thumbnail => MediaItem::Thumbnail,
+            PackageMediaItem::Preview => MediaItem::Preview,
+        };
+        let (signed_url, upload_id) = artwork::prepare(
+            &state,
+            &user_id,
+            &metadata,
+            &FlowPath::from("media")
+                .join("packages")
+                .join(package_id.as_str()),
+            item,
+            &query.extension,
+        )
+        .await?;
+        return Ok(Json(PushMediaResponse {
+            signed_url,
+            upload_id: Some(upload_id),
+        }));
+    }
 
     let item_id = create_id();
     let item_name = media_item_name(&item_id, &query.extension)?;
@@ -695,7 +729,53 @@ pub async fn push_package_media(
 
     Ok(Json(PushMediaResponse {
         signed_url: signed_url.to_string(),
+        upload_id: None,
     }))
+}
+
+#[utoipa::path(
+    post, path = "/registry/package/{package_id}/meta/media/{upload_id}/complete", tag = "registry",
+    params(
+        ("package_id" = String, Path), ("upload_id" = String, Path),
+        ("language" = Option<String>, Query, description = "Language used during preparation (default en)")
+    ),
+    responses((status = 200, description = "Artwork published"), (status = 409, description = "Upload incomplete or metadata changed")),
+    security(("bearer_auth" = []), ("api_key" = []), ("pat" = []))
+)]
+pub async fn complete_package_media(
+    Extension(user): Extension<AppUser>,
+    State(state): State<AppState>,
+    Path((package_id, upload_id)): Path<(String, String)>,
+    Query(query): Query<MetaLangQuery>,
+) -> Result<Json<()>, ApiError> {
+    let user_id = user.sub()?;
+    state
+        .wasm_registry
+        .as_ref()
+        .ok_or_else(|| ApiError::service_unavailable("WASM registry not configured"))?;
+    crate::ensure_wasm_permission!(
+        state,
+        &user_id,
+        &package_id,
+        WasmPackagePermission::Maintainer
+    );
+    let metadata = meta::Entity::find()
+        .filter(meta::Column::WasmPackageId.eq(&package_id))
+        .filter(meta::Column::Lang.eq(&query.language))
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::NOT_FOUND)?;
+    artwork::complete(
+        &state,
+        &user_id,
+        &metadata,
+        &FlowPath::from("media")
+            .join("packages")
+            .join(package_id.as_str()),
+        &upload_id,
+    )
+    .await?;
+    Ok(Json(()))
 }
 
 fn package_media_path(package_id: &str, file_name: &str) -> FlowPath {

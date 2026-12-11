@@ -1413,10 +1413,11 @@ mod table_io {
         source: NodeDBConnection,
         store: LanceDBVectorStore,
     ) -> Result<NodeDBConnection> {
-        let (_, generation) = source.load_unflushed_with_generation(context).await?;
+        let (source_db, generation) = source.load_unflushed_with_generation(context).await?;
+        let batch_size = source_db.db.read().await.batch_size();
         let cache_key = format!("inspection::table::{}", uuid::Uuid::new_v4());
         let cached = CachedDB {
-            db: Arc::new(RwLock::new(BufferedVectorStore::new(store, 0))),
+            db: Arc::new(RwLock::new(BufferedVectorStore::new(store, batch_size))),
         };
         let refresher = Arc::new(ViewRefresher {
             source,

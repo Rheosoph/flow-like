@@ -453,6 +453,10 @@ export const sidebar = [
 				slug: "self-hosting/overview",
 			},
 			{
+				label: "Microsoft Entra ID",
+				slug: "self-hosting/entra-id",
+			},
+			{
 				label: "Device Deployment",
 				collapsed: true,
 				items: [

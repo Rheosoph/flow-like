@@ -375,6 +375,10 @@ const HARNESS_JS = `
 		if (!widget) return;
 		var iframe = document.createElement("iframe");
 		iframe.setAttribute("sandbox", "allow-scripts");
+		// threads: the dev server sends Document-Isolation-Policy for this widget; hosts also set allow.
+		if (state.contract && state.contract.capabilities && state.contract.capabilities.threads === true) {
+			iframe.setAttribute("allow", "cross-origin-isolated");
+		}
 		iframe.src = widget.entryUrl;
 		var defaultHeight = (state.contract && state.contract.sizing && state.contract.sizing.defaultHeight) || 320;
 		iframe.style.height = defaultHeight + "px";

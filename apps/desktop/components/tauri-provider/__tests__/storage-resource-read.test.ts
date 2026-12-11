@@ -28,7 +28,9 @@ beforeEach(() => vi.resetAllMocks());
 test("offline resource reads use native bytes for app and user scopes", async () => {
 	const bytes = new Uint8Array([0, 255, 128]).buffer;
 	mocks.invoke.mockResolvedValue(bytes);
-	const state = new StorageState({ isOffline: async () => true } as never);
+	const state = new StorageState({
+		storesFilesLocally: async () => true,
+	} as never);
 	for (const [prefix, userScoped] of [
 		["apps/a/upload/image.png", false],
 		["users/u/apps/a/image.png", true],
@@ -44,7 +46,9 @@ test("offline resource reads use native bytes for app and user scopes", async ()
 });
 
 test("online resource reads explicitly defer to authorized remote URL resolution", async () => {
-	const state = new StorageState({ isOffline: async () => false } as never);
+	const state = new StorageState({
+		storesFilesLocally: async () => false,
+	} as never);
 	expect(
 		await state.readStorageItem("a", "apps/a/upload/image.png", false),
 	).toBeNull();
@@ -53,7 +57,9 @@ test("online resource reads explicitly defer to authorized remote URL resolution
 });
 
 test("native denial or unavailable command propagates instead of producing an asset URL", async () => {
-	const state = new StorageState({ isOffline: async () => true } as never);
+	const state = new StorageState({
+		storesFilesLocally: async () => true,
+	} as never);
 	for (const reason of ["permission denied", "command not found"]) {
 		mocks.invoke.mockRejectedValueOnce(new Error(reason));
 		await expect(

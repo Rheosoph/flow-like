@@ -1,8 +1,11 @@
 use std::time::Duration;
 
-use flow_like::flow_like_model_provider::image_generation::{
-    HostedImageData, HostedImageRequest,
-    openrouter::{ImageCapabilities, prepare_request},
+use flow_like::flow_like_model_provider::{
+    image_generation::{
+        HostedImageData, HostedImageRequest,
+        openrouter::{ImageCapabilities, prepare_request},
+    },
+    provider::ModelProvider,
 };
 use flow_like_secrets::{ExposeSecret, SecretRef};
 use flow_like_types::{
@@ -10,10 +13,15 @@ use flow_like_types::{
     reqwest,
 };
 use futures_util::StreamExt;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
-use crate::{error::ApiError, state::AppState};
+use crate::{
+    error::ApiError,
+    state::AppState,
+    usage_accounting::{HostedRateSnapshot, TokenTariff},
+};
 
+mod azure;
 mod capabilities;
 
 const MAX_RESPONSE_BYTES: usize = 12 * 1024 * 1024;
@@ -21,26 +29,94 @@ const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
 const FLUX: &str = "@cf/black-forest-labs/flux-1-schnell";
 const SDXL: &str = "@cf/stabilityai/stable-diffusion-xl-base-1.0";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Provider {
     OpenRouter,
     Cloudflare,
+    Azure(azure::Flavor),
 }
 
 impl Provider {
-    pub(super) fn from_name(name: &str) -> Result<Self, ApiError> {
-        match name {
-            "hosted:openrouter" => Ok(Self::OpenRouter),
-            "hosted:cloudflare" => Ok(Self::Cloudflare),
-            _ => Err(ApiError::bad_request(
-                "Hosted image generation supports OpenRouter and Cloudflare",
-            )),
+    /// Resolves the implementation and validates the provider parameters it accepts.
+    pub(super) fn for_provider(provider: &ModelProvider) -> Result<Self, ApiError> {
+        let params = provider.params.as_ref();
+        if params
+            .and_then(|params| params.get("tier"))
+            .is_some_and(|tier| tier.as_str().is_none_or(|tier| tier.trim().is_empty()))
+        {
+            return Err(ApiError::bad_request(
+                "A hosted image tier must be a nonempty string",
+            ));
         }
+        let implementation = match provider.provider_name.as_str() {
+            "hosted:openrouter" => Self::OpenRouter,
+            "hosted:cloudflare" => Self::Cloudflare,
+            "hosted:azure" => return Ok(Self::Azure(azure::Flavor::from_params(params)?)),
+            _ => {
+                return Err(ApiError::bad_request(
+                    "Hosted image generation supports OpenRouter, Cloudflare and Azure",
+                ));
+            }
+        };
+        if params.is_some_and(|params| params.keys().any(|key| key != "tier")) {
+            return Err(ApiError::bad_request(
+                "Hosted images accept only a tier provider parameter; credentials and endpoints belong to the server",
+            ));
+        }
+        Ok(implementation)
     }
-    pub(super) fn label(self) -> &'static str {
+
+    pub(super) fn label(&self) -> &'static str {
         match self {
             Self::OpenRouter => "openrouter",
             Self::Cloudflare => "cloudflare",
+            Self::Azure(_) => "azure",
+        }
+    }
+
+    pub(super) fn endpoint(&self) -> &'static str {
+        match self {
+            Self::Azure(flavor) => flavor.endpoint(),
+            _ => self.label(),
+        }
+    }
+
+    /// The catalog tariff of one request, read from the Bit's `pricing` object.
+    pub(super) fn tariff(
+        &self,
+        pricing: &Map<String, Value>,
+        request: Option<&HostedImageRequest>,
+    ) -> Result<TokenTariff, ApiError> {
+        if let Self::Azure(flavor) = self {
+            return azure::tariff(flavor, pricing, request);
+        }
+        if pricing.keys().any(|key| key != "request_micro_usd") {
+            return Err(ApiError::bad_request(
+                "Hosted image pricing accepts request_micro_usd only",
+            ));
+        }
+        let request_micro_usd = pricing
+            .get("request_micro_usd")
+            .and_then(Value::as_i64)
+            .filter(|value| *value >= 0)
+            .ok_or_else(|| {
+                ApiError::bad_request("Image request_micro_usd must be a nonnegative integer")
+            })?;
+        Ok(TokenTariff {
+            input_micro_usd_per_million_tokens: 0,
+            output_micro_usd_per_million_tokens: 0,
+            request_micro_usd,
+        })
+    }
+
+    /// Input and output tokens to reserve; per-image tariffs reserve none.
+    pub(super) fn estimated_tokens(
+        &self,
+        request: &HostedImageRequest,
+    ) -> Result<(i64, i64), ApiError> {
+        match self {
+            Self::Azure(flavor) => azure::estimated_tokens(flavor, request),
+            _ => Ok((0, 0)),
         }
     }
 }
@@ -51,8 +127,8 @@ pub(super) fn validate_request(request: &HostedImageRequest) -> Result<(), ApiEr
         .map_err(|error| ApiError::bad_request(error.to_string()))
 }
 
-pub(super) fn validate_model(provider: Provider, model: &str) -> Result<(), ApiError> {
-    if provider == Provider::Cloudflare && !matches!(model, FLUX | SDXL) {
+pub(super) fn validate_model(provider: &Provider, model: &str) -> Result<(), ApiError> {
+    if *provider == Provider::Cloudflare && !matches!(model, FLUX | SDXL) {
         return Err(ApiError::bad_request(
             "Hosted Cloudflare images support FLUX.1 Schnell and Stable Diffusion XL Base 1.0",
         ));
@@ -61,24 +137,31 @@ pub(super) fn validate_model(provider: Provider, model: &str) -> Result<(), ApiE
 }
 
 pub(super) fn wire_body(
-    provider: Provider,
+    provider: &Provider,
     model: &str,
     request: &HostedImageRequest,
 ) -> Result<Value, ApiError> {
     validate_request(request)?;
     validate_model(provider, model)?;
-    if provider == Provider::OpenRouter {
-        if request.negative_prompt.is_some() {
-            return Err(ApiError::bad_request(
-                "The hosted OpenRouter image API does not support a separate negative prompt",
-            ));
+    match provider {
+        Provider::OpenRouter => {
+            if request.negative_prompt.is_some() {
+                return Err(ApiError::bad_request(
+                    "The hosted OpenRouter image API does not support a separate negative prompt",
+                ));
+            }
+            let mut body = serde_json::to_value(request)?;
+            body["model"] = json!(model);
+            body["n"] = json!(1);
+            body["stream"] = json!(false);
+            Ok(body)
         }
-        let mut body = serde_json::to_value(request)?;
-        body["model"] = json!(model);
-        body["n"] = json!(1);
-        body["stream"] = json!(false);
-        return Ok(body);
+        Provider::Azure(flavor) => azure::wire_body(flavor, model, request),
+        Provider::Cloudflare => cloudflare_body(model, request),
     }
+}
+
+fn cloudflare_body(model: &str, request: &HostedImageRequest) -> Result<Value, ApiError> {
     if request
         .quality
         .as_deref()
@@ -183,12 +266,12 @@ pub(super) struct Connection {
 
 pub(super) fn prepared_body(
     connection: &Connection,
-    provider: Provider,
+    provider: &Provider,
     model: &str,
     request: &HostedImageRequest,
 ) -> Result<Value, ApiError> {
     let body = wire_body(provider, model, request)?;
-    if provider != Provider::OpenRouter {
+    if *provider != Provider::OpenRouter {
         return Ok(body);
     }
     let capabilities = connection
@@ -210,7 +293,7 @@ fn cloudflare_url(account: &str, model: &str) -> Result<String, ApiError> {
             "Hosted Cloudflare account ID is invalid",
         ));
     }
-    validate_model(Provider::Cloudflare, model)?;
+    validate_model(&Provider::Cloudflare, model)?;
     Ok(format!(
         "https://api.cloudflare.com/client/v4/accounts/{account}/ai/run/{model}"
     ))
@@ -218,7 +301,7 @@ fn cloudflare_url(account: &str, model: &str) -> Result<String, ApiError> {
 
 pub(super) async fn connection(
     state: &AppState,
-    provider: Provider,
+    provider: &Provider,
     model: &str,
 ) -> Result<Connection, ApiError> {
     match provider {
@@ -232,6 +315,11 @@ pub(super) async fn connection(
             key: secret(state, "HOSTED_CLOUDFLARE_API_TOKEN").await?,
             capabilities: None,
         }),
+        Provider::Azure(flavor) => Ok(Connection {
+            url: azure::url(&secret(state, "HOSTED_AZURE_ENDPOINT").await?, flavor)?,
+            key: secret(state, "HOSTED_AZURE_API_KEY").await?,
+            capabilities: None,
+        }),
     }
 }
 
@@ -241,9 +329,13 @@ pub(super) struct ImageResult {
     pub request_id: Option<String>,
 }
 
+fn unprepared() -> ApiError {
+    ApiError::service_unavailable("Hosted image provider request could not be prepared")
+}
+
 pub(super) async fn call(
     connection: Connection,
-    provider: Provider,
+    provider: &Provider,
     model: &str,
     payload: &HostedImageRequest,
     timeout_ms: u64,
@@ -256,27 +348,31 @@ pub(super) async fn call(
         .timeout(Duration::from_millis(timeout_ms))
         .build()
         .map_err(|_| ApiError::internal("Unable to create image provider client"))?;
-    let mut request = client
-        .post(connection.url)
-        .bearer_auth(connection.key)
-        .json(&body);
-    if provider == Provider::OpenRouter {
+    let mut request = client.post(connection.url).json(&body);
+    request = match provider {
+        // Azure resource keys authenticate every image flavor through api-key.
+        Provider::Azure(_) => {
+            let mut key = reqwest::header::HeaderValue::from_str(&connection.key)
+                .map_err(|_| unprepared())?;
+            key.set_sensitive(true);
+            request.header("api-key", key)
+        }
+        _ => request.bearer_auth(connection.key),
+    };
+    if *provider == Provider::OpenRouter {
         request = request
             .header("HTTP-Referer", "https://flow-like.com")
             .header("X-Title", "Flow-Like");
     }
-    let request = request.build().map_err(|_| {
-        ApiError::service_unavailable("Hosted image provider request could not be prepared")
-    })?;
+    let request = request.build().map_err(|_| unprepared())?;
     *provider_request_started = true;
     let response = client
         .execute(request)
         .await
         .map_err(|error| transport_error(provider, &error))?;
-    let request_id = response
-        .headers()
-        .get("x-request-id")
-        .or_else(|| response.headers().get("cf-ray"))
+    let request_id = ["x-request-id", "apim-request-id", "cf-ray"]
+        .into_iter()
+        .find_map(|name| response.headers().get(name))
         .and_then(|value| value.to_str().ok())
         .filter(|value| {
             value.len() <= 256
@@ -286,7 +382,7 @@ pub(super) async fn call(
         })
         .map(str::to_owned);
     if !response.status().is_success() {
-        if provider == Provider::OpenRouter {
+        if *provider == Provider::OpenRouter {
             // Refresh metadata on the next request without replaying a paid generation.
             capabilities::invalidate_for_status(model, response.status().as_u16());
         }
@@ -331,7 +427,7 @@ pub(super) async fn call(
     Ok(result)
 }
 
-fn transport_error(provider: Provider, error: &reqwest::Error) -> ApiError {
+fn transport_error(provider: &Provider, error: &reqwest::Error) -> ApiError {
     let (status, code, message) = if error.is_timeout() {
         (
             axum::http::StatusCode::GATEWAY_TIMEOUT,
@@ -358,7 +454,7 @@ fn transport_error(provider: Provider, error: &reqwest::Error) -> ApiError {
     )
 }
 
-fn provider_http_error(provider: Provider, upstream: u16) -> ApiError {
+fn provider_http_error(provider: &Provider, upstream: u16) -> ApiError {
     use axum::http::StatusCode;
     let (status, code, message) = match upstream {
         400 | 422 => (
@@ -449,11 +545,11 @@ fn decode_image(encoded: &str) -> Result<HostedImageData, ApiError> {
 }
 
 fn parse_response(
-    provider: Provider,
+    provider: &Provider,
     content_type: &str,
     bytes: &[u8],
 ) -> Result<ImageResult, ApiError> {
-    if provider == Provider::Cloudflare && content_type.starts_with("image/") {
+    if *provider == Provider::Cloudflare && content_type.starts_with("image/") {
         return Ok(ImageResult {
             image: image_data(bytes)?,
             usage: None,
@@ -468,7 +564,7 @@ fn parse_response(
         return Err(invalid_response("Hosted image provider reported an error"));
     }
     let encoded = match provider {
-        Provider::OpenRouter => {
+        Provider::OpenRouter | Provider::Azure(_) => {
             let data = value
                 .get("data")
                 .and_then(Value::as_array)
@@ -485,9 +581,13 @@ fn parse_response(
     }
     .ok_or_else(|| invalid_response("Hosted image provider returned no inline image"))?;
     // Persist usage only, never the image bytes or prompt, in the accounting ledger.
+    let usage = match provider {
+        Provider::Azure(flavor) => azure::usage(flavor, &value),
+        _ => sanitized_usage(value.get("usage")),
+    };
     Ok(ImageResult {
         image: decode_image(encoded)?,
-        usage: sanitized_usage(value.get("usage")),
+        usage,
         request_id: None,
     })
 }
@@ -503,14 +603,38 @@ fn sanitized_usage(usage: Option<&Value>) -> Option<Value> {
     Some(Value::Object(result))
 }
 
-pub(super) fn settlement_cost(
-    provider: Provider,
+/// What one completed image settles at, and where that amount came from.
+pub(super) struct Charge {
+    pub cost: Option<i64>,
+    pub input_tokens: i64,
+    pub output_tokens: i64,
+    pub source: &'static str,
+}
+
+pub(super) fn charge(
+    provider: &Provider,
     usage: Option<&Value>,
-    configured: i64,
-) -> Option<i64> {
-    if provider == Provider::Cloudflare {
-        return Some(configured);
+    rate: &HostedRateSnapshot,
+    request: &HostedImageRequest,
+) -> Charge {
+    match provider {
+        Provider::OpenRouter => Charge {
+            cost: reported_cost(usage),
+            input_tokens: 0,
+            output_tokens: 0,
+            source: "provider",
+        },
+        Provider::Cloudflare => Charge {
+            cost: Some(rate.request_micro_usd),
+            input_tokens: 0,
+            output_tokens: 0,
+            source: "catalog_image_tariff",
+        },
+        Provider::Azure(flavor) => azure::charge(flavor, usage, rate, request),
     }
+}
+
+fn reported_cost(usage: Option<&Value>) -> Option<i64> {
     usage?
         .get("cost")?
         .as_f64()

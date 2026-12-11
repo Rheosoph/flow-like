@@ -871,6 +871,40 @@ fn claude_auth_status_parser_reports_login_state_without_exposing_raw_json() {
 }
 
 #[test]
+fn antigravity_auth_status_reads_the_model_catalog() {
+    let ready = antigravity_auth_probe_from_success(
+        br#"[{"id":"gemini-3-pro","displayName":"Gemini 3 Pro"},{"id":"gemini-3-flash"}]"#,
+        "",
+    )
+    .expect("a model catalog means Antigravity is signed in");
+    assert!(ready.authenticated);
+    assert_eq!(ready.login, None);
+    assert!(ready.detail.contains("2 models"));
+
+    let signed_out =
+        antigravity_auth_probe_from_success(b"", "Error: authentication required")
+            .expect("a known sign-in error is a signed-out status");
+    assert!(!signed_out.authenticated);
+    assert!(signed_out.detail.contains("authentication required"));
+
+    assert!(antigravity_auth_probe_from_success(b"", "panic: unexpected").is_err());
+}
+
+#[test]
+fn antigravity_is_a_bit_provider_and_never_a_flowpilot_agent() {
+    assert_eq!(
+        FlowPilotAgentBackendKind::parse("agy"),
+        Some(FlowPilotAgentBackendKind::Antigravity)
+    );
+    assert!(!FlowPilotAgentBackendKind::Antigravity.runs_flowpilot());
+    assert!(FlowPilotAgentBackendKind::ClaudeCode.runs_flowpilot());
+    assert!(matches!(
+        FlowPilotModelSelection::parse(Some("antigravity:gemini-3-pro".to_string())).backend,
+        FlowPilotChatBackend::Bits
+    ));
+}
+
+#[test]
 fn auth_status_nonzero_only_means_signed_out_for_known_outputs() {
     assert!(external_agent_auth_output_is_signed_out(
         FlowPilotAgentBackendKind::Codex,

@@ -3,9 +3,14 @@
 import { useTranslation } from "@flow-like/locales";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Download, History, Loader2, Rocket } from "lucide-react";
-import type { ReactNode } from "react";
+import { type ReactNode, useCallback, useState } from "react";
 import { toast } from "sonner";
+import { apiErrorMessage } from "../../../lib/api-error";
 import { getErrorMessage } from "../../../lib/error-message";
+import {
+	exportPackageVersionBundle,
+	triggerBrowserDownload,
+} from "../../../lib/package-transfer";
 import { asArray } from "../../../lib/response-shape";
 import {
 	PackageStatus,
@@ -17,6 +22,7 @@ import type { GenericFetcher } from "../../pages/store/store-package-detail";
 import { Badge, Button, RelativeTime } from "../../ui";
 import { PackageDangerZoneCard, PackageRestoreCard } from "./lifecycle-cards";
 import { PublicationReviewCard } from "./publication-cards";
+import { useHubProfile } from "./use-workspace-data";
 import { liveVersion, pendingVersion } from "./workspace-model";
 import { CountBadge, WorkspaceSection } from "./workspace-parts";
 
@@ -68,8 +74,8 @@ export function ReleasesTab({
 										{ version: diskVersion },
 									)
 								: t(
-										"workspaceNextReleaseGeneric",
-										"Publishing sends a new version to review before it goes live.",
+										"workspaceNextReleaseBrowser",
+										"Upload a compiled .wasm binary or exported package .zip to publish a new version.",
 									)}
 						</p>
 					</WorkspaceSection>
@@ -79,6 +85,8 @@ export function ReleasesTab({
 					versions={versions}
 					liveVersion={live?.version}
 					canInstall={canInstall}
+					fetcher={fetcher}
+					auth={auth}
 				/>
 			</div>
 			<div className="flex min-w-0 flex-col gap-4">
@@ -119,20 +127,34 @@ function isInstallable(version: PackageVersion): boolean {
 	);
 }
 
+function isDownloadable(version: PackageVersion): boolean {
+	return (
+		isInstallable(version) || version.status === PackageStatus.PendingReview
+	);
+}
+
 function VersionsSection({
 	packageId,
 	versions,
 	liveVersion,
 	canInstall,
+	fetcher,
+	auth,
 }: Readonly<{
 	packageId: string;
 	versions: PackageVersion[];
 	liveVersion?: string;
 	canInstall: boolean;
+	fetcher: GenericFetcher;
+	auth?: unknown;
 }>) {
 	const { t } = useTranslation("common");
 	const backend = useBackend();
+	const profile = useHubProfile();
 	const queryClient = useQueryClient();
+	const [downloadingVersion, setDownloadingVersion] = useState<string | null>(
+		null,
+	);
 
 	const installed = useQuery({
 		queryKey: ["installed-package", packageId],
@@ -159,6 +181,35 @@ function VersionsSection({
 			),
 	});
 
+	const handleDownload = useCallback(
+		async (version: string) => {
+			const hubProfile = profile.data?.hub_profile;
+			if (!hubProfile) return;
+			setDownloadingVersion(version);
+			try {
+				const { blob, fileName } = await exportPackageVersionBundle({
+					fetcher,
+					profile: hubProfile,
+					auth,
+					packageId,
+					version,
+				});
+				triggerBrowserDownload(blob, fileName);
+			} catch (error) {
+				toast.error(
+					t("workspaceDownloadFailed", "Download failed: {{message}}", {
+						message: apiErrorMessage(error, getErrorMessage(error)),
+					}),
+				);
+			} finally {
+				setDownloadingVersion((current) =>
+					current === version ? null : current,
+				);
+			}
+		},
+		[auth, fetcher, packageId, profile.data, t],
+	);
+
 	return (
 		<WorkspaceSection
 			icon={History}
@@ -181,6 +232,9 @@ function VersionsSection({
 						const isInstalled = installed.data === version.version;
 						const installingThis =
 							install.isPending && install.variables === version.version;
+						const downloadingThis = downloadingVersion === version.version;
+						const canDownloadThis =
+							Boolean(profile.data?.hub_profile) && isDownloadable(version);
 						return (
 							<li
 								key={version.version}
@@ -196,6 +250,21 @@ function VersionsSection({
 									className="text-xs text-muted-foreground"
 									value={version.publishedAt}
 								/>
+								{canDownloadThis && (
+									<Button
+										size="sm"
+										variant="outline"
+										disabled={downloadingVersion !== null}
+										onClick={() => void handleDownload(version.version)}
+									>
+										{downloadingThis ? (
+											<Loader2 className="size-3.5 animate-spin" />
+										) : (
+											<Download className="size-3.5" />
+										)}
+										{t("download", "Download")}
+									</Button>
+								)}
 								{canInstall && isInstallable(version) && (
 									<Button
 										size="sm"

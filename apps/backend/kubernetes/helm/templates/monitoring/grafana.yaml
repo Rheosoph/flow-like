@@ -1,4 +1,4 @@
-{{- if .Values.monitoring.enabled }}
+{{- if and .Values.monitoring.enabled .Values.monitoring.grafana.enabled }}
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -114,7 +114,7 @@ spec:
         runAsUser: 472
       containers:
         - name: grafana
-          image: "{{ .Values.monitoring.grafana.image.repository }}:{{ .Values.monitoring.grafana.image.tag }}"
+          image: {{ include "flow-like.image" (dict "image" .Values.monitoring.grafana.image "global" (dict "imageRegistry" "")) | quote }}
           imagePullPolicy: {{ .Values.monitoring.grafana.image.pullPolicy }}
           ports:
             - name: http

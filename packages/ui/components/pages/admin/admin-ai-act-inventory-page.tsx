@@ -3,22 +3,15 @@
 import { useTranslation } from "@flow-like/locales";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-	Activity,
-	ArrowLeft,
 	Ban,
 	Boxes,
-	ChevronLeft,
-	ChevronRight,
 	CircleHelp,
-	Download,
 	FileText,
-	Gauge,
 	Mail,
 	Pencil,
 	Plus,
 	RefreshCw,
 	ScrollText,
-	Search,
 	ShieldAlert,
 	ShieldCheck,
 	ShieldQuestion,
@@ -38,7 +31,6 @@ import {
 import { toast } from "sonner";
 import { useInvoke } from "../../../hooks/use-invoke";
 import { requestGovernanceAssist } from "../../../lib/governance-assist";
-import { asArray } from "../../../lib/response-shape";
 import { useBackend } from "../../../state/backend-state";
 import {
 	ConformityRecommendations,
@@ -95,15 +87,8 @@ import {
 	TableHead,
 	TableHeader,
 	TableRow,
-	Tabs,
-	TabsContent,
-	TabsList,
-	TabsTrigger,
 	Textarea,
-	Tooltip,
-	TooltipContent,
 	TooltipProvider,
-	TooltipTrigger,
 } from "../../ui";
 
 // ---------------------------------------------------------------------------
@@ -118,42 +103,6 @@ type RiskCategory =
 	| "UNDETERMINED";
 
 type ConformityBand = "green" | "amber" | "red";
-
-interface InventoryItem {
-	appId: string;
-	appName?: string | null;
-	riskCategory: RiskCategory;
-	status: string;
-	conformityScore?: number | null;
-	conformityBand?: string | null;
-	modelCount: number;
-	unvettedModelCount: number;
-	driftCount: number;
-	worstScore?: number | null;
-	securityScore?: number | null;
-	privacyScore?: number | null;
-	governanceScore?: number | null;
-	boardCount: number;
-	updatedAt: string;
-}
-
-interface InventoryResponse {
-	items: InventoryItem[];
-	total: number;
-	page: number;
-	limit: number;
-	hasMore: boolean;
-}
-
-interface ExportRow {
-	appId: string;
-	appName?: string | null;
-	riskCategory: RiskCategory;
-	status: string;
-	conformityScore?: number | null;
-	conformityBand?: string | null;
-	updatedAt: string;
-}
 
 interface ModelObservationItem {
 	id: string;
@@ -304,8 +253,6 @@ const SCORE_CATEGORIES = [
 
 type ScoreCategory = (typeof SCORE_CATEGORIES)[number];
 
-const PAGE_SIZE = 25;
-
 // ---------------------------------------------------------------------------
 // EU AI Act metadata (Regulation (EU) 2024/1689).
 // ---------------------------------------------------------------------------
@@ -421,25 +368,6 @@ const BAND_META: Record<
 	red: { label: "At risk", text: "text-red-600", bar: "bg-red-500" },
 };
 
-const RISK_FILTER_OPTIONS: { value: string; label: string }[] = [
-	{ value: "all", label: "All risk levels" },
-	{ value: "PROHIBITED", label: "Prohibited" },
-	{ value: "HIGH", label: "High" },
-	{ value: "LIMITED", label: "Limited" },
-	{ value: "MINIMAL", label: "Minimal" },
-	{ value: "UNDETERMINED", label: "Undetermined" },
-];
-
-const STATUS_FILTER_OPTIONS: { value: string; label: string }[] = [
-	{ value: "all", label: "All statuses" },
-	{ value: "UNASSESSED", label: "Unassessed" },
-	{ value: "DRAFT", label: "Draft" },
-	{ value: "SUBMITTED", label: "Submitted" },
-	{ value: "APPROVED", label: "Approved" },
-	{ value: "REJECTED", label: "Rejected" },
-	{ value: "BLOCKED", label: "Blocked" },
-];
-
 // ---------------------------------------------------------------------------
 // Small presentational helpers.
 // ---------------------------------------------------------------------------
@@ -448,49 +376,17 @@ function riskMeta(risk: RiskCategory) {
 	return RISK_META[risk] ?? RISK_META.UNDETERMINED;
 }
 
-function RiskBadge({
-	risk,
-	withTooltip = false,
-}: {
-	risk: RiskCategory;
-	withTooltip?: boolean;
-}) {
-	const meta = riskMeta(risk);
-	const Icon = meta.icon;
-	const badge = (
-		<Badge className={`${meta.badge} gap-1`}>
-			<Icon className="h-3 w-3" />
-			{meta.label}
-		</Badge>
-	);
-	if (!withTooltip) return badge;
-	return (
-		<Tooltip>
-			<TooltipTrigger asChild>
-				<span>{badge}</span>
-			</TooltipTrigger>
-			<TooltipContent className="max-w-xs">
-				<p className="text-xs font-medium">
-					{meta.article !== "—" ? `${meta.article} — ` : ""}
-					{meta.label}
-				</p>
-				<p className="text-xs text-muted-foreground">{meta.description}</p>
-			</TooltipContent>
-		</Tooltip>
-	);
-}
-
 function StatusBadge({ status }: { status: string }) {
 	const { t } = useTranslation("admin");
 	const normalized = status.toUpperCase();
 	const tone =
 		normalized === "APPROVED"
-			? `bg-emerald-500/15 text-emerald-600 border-emerald-500/30`
+			? "bg-emerald-500/15 text-emerald-600 border-emerald-500/30"
 			: normalized === "SUBMITTED"
-				? `bg-blue-500/15 text-blue-600 border-blue-500/30`
+				? "bg-blue-500/15 text-blue-600 border-blue-500/30"
 				: normalized === "REJECTED" || normalized === "BLOCKED"
-					? `bg-red-500/15 text-red-600 border-red-500/30`
-					: `bg-muted text-muted-foreground border-border`;
+					? "bg-red-500/15 text-red-600 border-red-500/30"
+					: "bg-muted text-muted-foreground border-border";
 	return (
 		<Badge variant="outline" className={tone}>
 			{normalized}
@@ -525,18 +421,6 @@ function formatAnswer(question: Question | undefined, value: unknown): string {
 	return labelFor(String(value));
 }
 
-function triggerDownload(filename: string, content: string, type: string) {
-	const blob = new Blob([content], { type });
-	const url = URL.createObjectURL(blob);
-	const a = document.createElement("a");
-	a.href = url;
-	a.download = filename;
-	document.body.appendChild(a);
-	a.click();
-	document.body.removeChild(a);
-	URL.revokeObjectURL(url);
-}
-
 function scoreBg(value: number): string {
 	if (value >= 7) return "bg-emerald-500";
 	if (value >= 4) return "bg-yellow-500";
@@ -559,678 +443,22 @@ function ScoreChip({ value }: { value: number }) {
 	);
 }
 
-function PageShell({ children }: { children: ReactNode }) {
-	return (
-		<main className="flex h-full min-h-0 w-full grow flex-col overflow-hidden bg-background">
-			<div className="flex-1 overflow-y-auto p-6">
-				<div className="mx-auto max-w-7xl space-y-6">{children}</div>
-			</div>
-		</main>
-	);
-}
-
 // ---------------------------------------------------------------------------
 // Page
 // ---------------------------------------------------------------------------
 
-export function AdminAiActInventoryPage({
-	initialAppId,
-	initialTab,
-	initialRegistryProvider,
-	initialRegistryModelId,
-	onAppChange,
-	onRegistryModelOpen,
-}: Readonly<{
-	initialAppId?: string | null;
-	initialTab?: string | null;
-	initialRegistryProvider?: string | null;
-	initialRegistryModelId?: string | null;
-	onAppChange?: (appId: string | null) => void;
-	onRegistryModelOpen?: (provider: string, modelId: string) => void;
-}>) {
-	const { t } = useTranslation("admin");
-	const [selectedAppId, setSelectedAppId] = useState<string | null>(
-		initialAppId ?? null,
-	);
-
-	useEffect(() => {
-		setSelectedAppId(initialAppId ?? null);
-	}, [initialAppId]);
-
-	const selectApp = useCallback(
-		(appId: string | null) => {
-			setSelectedAppId(appId);
-			onAppChange?.(appId);
-		},
-		[onAppChange],
-	);
-
-	if (selectedAppId) {
-		return (
-			<TooltipProvider>
-				<PageShell>
-					<InventoryDetail
-						appId={selectedAppId}
-						onBack={() => selectApp(null)}
-						onRegistryModelOpen={onRegistryModelOpen}
-					/>
-				</PageShell>
-			</TooltipProvider>
-		);
-	}
-
+/** The admin's full EU AI Act record of one app: answers, responsible person, models and scores. */
+export function AdminAiActAssessmentDetail({
+	appId,
+}: Readonly<{ appId: string }>) {
 	return (
 		<TooltipProvider>
-			<PageShell>
-				<div className="space-y-1">
-					<h2 className="text-xl font-semibold flex items-center gap-2">
-						<ShieldAlert className="h-5 w-5 text-primary" />
-						{t("aiInventoryAmpGovernance", "AI Inventory & Governance")}
-					</h2>
-					<p className="text-sm text-muted-foreground">
-						{t(
-							"singleRegisterOfAiConformityAndSecurityPostureUnderTheEuAiActRegulationEu20241689TrackRiskClassificationTransparencyObligationsSecurityAmpQualityScoresAndTheModelsAttachedToEveryPublishedApplication",
-							"Single register of AI conformity and security posture under the EU AI Act (Regulation (EU) 2024/1689). Track risk classification, transparency obligations, security & quality scores and the models attached to every published application.",
-						)}
-					</p>
-				</div>
-
-				<Tabs
-					defaultValue={initialTab === "registry" ? "registry" : "inventory"}
-				>
-					<TabsList>
-						<TabsTrigger value="inventory">
-							{t("conformityInventory", "Conformity Inventory")}
-						</TabsTrigger>
-						<TabsTrigger value="registry">
-							{t("gpaiModelRegistry", "GPAI Model Registry")}
-						</TabsTrigger>
-					</TabsList>
-					<TabsContent value="inventory" className="mt-4">
-						<InventoryTab onSelectApp={selectApp} />
-					</TabsContent>
-					<TabsContent value="registry" className="mt-4">
-						<RegistryTab
-							initialProvider={initialRegistryProvider}
-							initialModelId={initialRegistryModelId}
-						/>
-					</TabsContent>
-				</Tabs>
-			</PageShell>
+			<InventoryDetail appId={appId} />
 		</TooltipProvider>
 	);
 }
 
-// ---------------------------------------------------------------------------
-// KPI summary
-// ---------------------------------------------------------------------------
-
-function StatCard({
-	icon: Icon,
-	label,
-	value,
-	hint,
-	tone = "text-foreground",
-	loading,
-}: {
-	icon: LucideIcon;
-	label: string;
-	value: string | number;
-	hint?: string;
-	tone?: string;
-	loading?: boolean;
-}) {
-	return (
-		<Card>
-			<CardContent className="p-4">
-				<div className="flex items-center justify-between">
-					<span className="text-xs font-medium text-muted-foreground">
-						{label}
-					</span>
-					<Icon className="h-4 w-4 text-muted-foreground" />
-				</div>
-				{loading ? (
-					<Skeleton className="mt-2 h-7 w-16" />
-				) : (
-					<p className={`mt-1 text-2xl font-semibold ${tone}`}>{value}</p>
-				)}
-				{hint && <p className="mt-0.5 text-xs text-muted-foreground">{hint}</p>}
-			</CardContent>
-		</Card>
-	);
-}
-
-function InventoryStats() {
-	const { t } = useTranslation("admin");
-	const backend = useBackend();
-	const profile = useInvoke(
-		backend.userState.getProfile,
-		backend.userState,
-		[],
-	);
-
-	const stats = useQuery({
-		queryKey: ["admin", "ai-act", "inventory", "stats"],
-		queryFn: async () => {
-			if (!profile.data) throw new Error("Profile not loaded");
-			return backend.apiState.get<ExportRow[]>(
-				profile.data,
-				"admin/ai-act/inventory/export?format=json",
-			);
-		},
-		enabled: !!profile.data,
-	});
-
-	const summary = useMemo(() => {
-		const rows = asArray(stats.data);
-		const assessed = rows.filter(
-			(row) => row.status.toUpperCase() !== "UNASSESSED",
-		);
-		const byRisk: Record<RiskCategory, number> = {
-			PROHIBITED: 0,
-			HIGH: 0,
-			LIMITED: 0,
-			MINIMAL: 0,
-			UNDETERMINED: 0,
-		};
-		let needsReview = 0;
-		let scoreSum = 0;
-		let scoreCount = 0;
-		for (const row of rows) {
-			byRisk[row.riskCategory] = (byRisk[row.riskCategory] ?? 0) + 1;
-			if (row.status.toUpperCase() === "SUBMITTED") needsReview += 1;
-			if (typeof row.conformityScore === "number") {
-				scoreSum += row.conformityScore;
-				scoreCount += 1;
-			}
-		}
-		return {
-			total: assessed.length,
-			byRisk,
-			needsReview,
-			avgScore: scoreCount > 0 ? Math.round(scoreSum / scoreCount) : null,
-		};
-	}, [stats.data]);
-
-	const loading = stats.isLoading;
-
-	return (
-		<div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-			<StatCard
-				icon={FileText}
-				label={t("assessedApps", "Assessed apps")}
-				value={summary.total}
-				loading={loading}
-			/>
-			<StatCard
-				icon={Ban}
-				label="Prohibited"
-				value={summary.byRisk.PROHIBITED}
-				tone={
-					summary.byRisk.PROHIBITED > 0 ? "text-red-600" : "text-foreground"
-				}
-				hint="Art. 5"
-				loading={loading}
-			/>
-			<StatCard
-				icon={ShieldAlert}
-				label={t("highRisk", "High risk")}
-				value={summary.byRisk.HIGH}
-				tone={summary.byRisk.HIGH > 0 ? "text-orange-600" : "text-foreground"}
-				hint="Annex III"
-				loading={loading}
-			/>
-			<StatCard
-				icon={ShieldQuestion}
-				label={t("limitedRisk", "Limited risk")}
-				value={summary.byRisk.LIMITED}
-				hint="Art. 50"
-				loading={loading}
-			/>
-			<StatCard
-				icon={Activity}
-				label={t("awaitingReview", "Awaiting review")}
-				value={summary.needsReview}
-				tone={summary.needsReview > 0 ? "text-blue-600" : "text-foreground"}
-				loading={loading}
-			/>
-			<StatCard
-				icon={Gauge}
-				label={t("avgConformity", "Avg. conformity")}
-				value={summary.avgScore === null ? "—" : `${summary.avgScore}`}
-				tone={
-					summary.avgScore === null
-						? "text-muted-foreground"
-						: bandTextColor(
-								summary.avgScore >= 80
-									? "green"
-									: summary.avgScore >= 50
-										? "amber"
-										: "red",
-							)
-				}
-				hint="of 100"
-				loading={loading}
-			/>
-		</div>
-	);
-}
-
-// ---------------------------------------------------------------------------
-// Inventory tab
-// ---------------------------------------------------------------------------
-
-function InventoryTab({
-	onSelectApp,
-}: {
-	onSelectApp: (appId: string) => void;
-}) {
-	const { t } = useTranslation("admin");
-	const backend = useBackend();
-	const profile = useInvoke(
-		backend.userState.getProfile,
-		backend.userState,
-		[],
-	);
-
-	const [search, setSearch] = useState("");
-	const [risk, setRisk] = useState("all");
-	const [status, setStatus] = useState("all");
-	const [page, setPage] = useState(1);
-
-	const queryParams = useMemo(() => {
-		const params: Record<string, string | number> = {
-			page,
-			limit: PAGE_SIZE,
-		};
-		if (search.trim()) params.search = search.trim();
-		if (risk !== "all") params.risk = risk;
-		if (status !== "all") params.status = status;
-		return params;
-	}, [page, search, risk, status]);
-
-	const inventory = useQuery<InventoryResponse>({
-		queryKey: ["admin", "ai-act", "inventory", queryParams],
-		queryFn: async () => {
-			if (!profile.data) throw new Error("Profile not loaded");
-			const qs = new URLSearchParams(
-				Object.entries(queryParams).map(([k, v]) => [k, String(v)]),
-			).toString();
-			return backend.apiState.get<InventoryResponse>(
-				profile.data,
-				`admin/ai-act/inventory?${qs}`,
-			);
-		},
-		enabled: !!profile.data,
-	});
-
-	const exportInventory = useMutation({
-		mutationFn: async (format: "csv" | "json") => {
-			if (!profile.data) throw new Error("Profile not loaded");
-			const rows = await backend.apiState.get<Array<Record<string, unknown>>>(
-				profile.data,
-				"admin/ai-act/inventory/export?format=json",
-			);
-			if (format === "json") {
-				triggerDownload(
-					"ai-act-inventory.json",
-					JSON.stringify(rows, null, 2),
-					"application/json",
-				);
-				return;
-			}
-			const headers = [
-				`appId`,
-				`appName`,
-				"riskCategory",
-				"status",
-				"conformityScore",
-				"conformityBand",
-				"securityScore",
-				"privacyScore",
-				"worstScore",
-				"modelCount",
-				"unvettedModelCount",
-				"driftCount",
-				"updatedAt",
-			];
-			const csv = [
-				headers.join(","),
-				...rows.map((r) =>
-					headers
-						.map((h) => {
-							const v = r[h];
-							const s = v === null || v === undefined ? "" : String(v);
-							return `"${s.replace(/"/g, '""')}"`;
-						})
-						.join(","),
-				),
-			].join("\n");
-			triggerDownload("ai-act-inventory.csv", csv, "text/csv");
-		},
-		onError: (err: Error) => toast.error(err.message ?? "Export failed"),
-	});
-
-	const totalPages = Math.max(
-		1,
-		Math.ceil((inventory.data?.total ?? 0) / PAGE_SIZE),
-	);
-
-	const resetPage = useCallback(() => setPage(1), []);
-	const hasFilters = search.trim() !== "" || risk !== "all" || status !== "all";
-	const items = inventory.data?.items ?? [];
-
-	return (
-		<div className="space-y-4">
-			<InventoryStats />
-
-			<div className="flex flex-wrap items-center gap-2">
-				<div className="relative flex-1 min-w-[200px]">
-					<Search className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-					<Input
-						value={search}
-						onChange={(e) => {
-							setSearch(e.target.value);
-							resetPage();
-						}}
-						placeholder={t(
-							"searchByAppNameOrId",
-							"Search by app name or id...",
-						)}
-						className="pl-8"
-					/>
-				</div>
-				<Select
-					value={risk}
-					onValueChange={(v) => {
-						setRisk(v);
-						resetPage();
-					}}
-				>
-					<SelectTrigger className="w-[160px]">
-						<SelectValue placeholder="Risk" />
-					</SelectTrigger>
-					<SelectContent>
-						{RISK_FILTER_OPTIONS.map((o) => (
-							<SelectItem key={o.value} value={o.value}>
-								{o.label}
-							</SelectItem>
-						))}
-					</SelectContent>
-				</Select>
-				<Select
-					value={status}
-					onValueChange={(v) => {
-						setStatus(v);
-						resetPage();
-					}}
-				>
-					<SelectTrigger className="w-[160px]">
-						<SelectValue placeholder="Status" />
-					</SelectTrigger>
-					<SelectContent>
-						{STATUS_FILTER_OPTIONS.map((o) => (
-							<SelectItem key={o.value} value={o.value}>
-								{o.label}
-							</SelectItem>
-						))}
-					</SelectContent>
-				</Select>
-				<Button
-					variant="outline"
-					size="sm"
-					disabled={exportInventory.isPending || !profile.data}
-					onClick={() => exportInventory.mutate("csv")}
-				>
-					<Download className="mr-2 h-4 w-4" />
-					CSV
-				</Button>
-				<Button
-					variant="outline"
-					size="sm"
-					disabled={exportInventory.isPending || !profile.data}
-					onClick={() => exportInventory.mutate("json")}
-				>
-					<Download className="mr-2 h-4 w-4" />
-					{`JSON`}
-				</Button>
-			</div>
-
-			<Card>
-				<CardContent className="p-0">
-					<Table>
-						<TableHeader>
-							<TableRow>
-								<TableHead>{t("application", "Application")}</TableHead>
-								<TableHead>{t("riskClass", "Risk class")}</TableHead>
-								<TableHead>{t("status", "Status")}</TableHead>
-								<TableHead>{t("conformity", "Conformity")}</TableHead>
-								<TableHead className="text-center">
-									<Tooltip>
-										<TooltipTrigger asChild>
-											<span className="cursor-default">{t("sec", "Sec")}</span>
-										</TooltipTrigger>
-										<TooltipContent>
-											{t(
-												"securityScoreWorstBoard",
-												"Security score (worst board)",
-											)}
-										</TooltipContent>
-									</Tooltip>
-								</TableHead>
-								<TableHead className="text-center">
-									<Tooltip>
-										<TooltipTrigger asChild>
-											<span className="cursor-default">
-												{t("priv", "Priv")}
-											</span>
-										</TooltipTrigger>
-										<TooltipContent>
-											{t(
-												"privacyScoreWorstBoard",
-												"Privacy score (worst board)",
-											)}
-										</TooltipContent>
-									</Tooltip>
-								</TableHead>
-								<TableHead className="text-center">
-									<Tooltip>
-										<TooltipTrigger asChild>
-											<span className="cursor-default">
-												{t("worst", "Worst")}
-											</span>
-										</TooltipTrigger>
-										<TooltipContent>
-											{t(
-												"lowestQualityScoreAcrossAllCategories",
-												"Lowest quality score across all categories",
-											)}
-										</TooltipContent>
-									</Tooltip>
-								</TableHead>
-								<TableHead className="text-center">
-									{t("models", "Models")}
-								</TableHead>
-								<TableHead className="text-center">
-									{t("unvetted", "Unvetted")}
-								</TableHead>
-								<TableHead className="text-center">
-									{t("drift", "Drift")}
-								</TableHead>
-								<TableHead>{t("updated2", "Updated")}</TableHead>
-							</TableRow>
-						</TableHeader>
-						<TableBody>
-							{inventory.isLoading &&
-								["s1", "s2", "s3", "s4", "s5", "s6"].map((k) => (
-									<TableRow key={`skeleton-${k}`}>
-										<TableCell colSpan={11}>
-											<Skeleton className="h-6 w-full" />
-										</TableCell>
-									</TableRow>
-								))}
-							{!inventory.isLoading && items.length === 0 && (
-								<TableRow>
-									<TableCell colSpan={11} className="py-10">
-										<div className="flex flex-col items-center gap-1 text-center">
-											<ShieldQuestion className="h-6 w-6 text-muted-foreground" />
-											<p className="text-sm font-medium">
-												{hasFilters
-													? t(
-															"noApplicationsMatchYourFilters",
-															"No applications match your filters.",
-														)
-													: t("noInventoryAppsYet", "No inventory apps yet.")}
-											</p>
-											<p className="text-xs text-muted-foreground">
-												{hasFilters
-													? t(
-															"tryClearingTheSearchOrRiskstatusFilters",
-															"Try clearing the search or risk/status filters.",
-														)
-													: t(
-															"appsAppearHereAfterTheyHaveGovernanceScoresModelObservationsOrEuAiActAssessments",
-															"Apps appear here after they have governance scores, model observations, or EU AI Act assessments.",
-														)}
-											</p>
-										</div>
-									</TableCell>
-								</TableRow>
-							)}
-							{items.map((item) => (
-								<TableRow
-									key={item.appId}
-									className="cursor-pointer"
-									onClick={() => onSelectApp(item.appId)}
-								>
-									<TableCell className="font-medium">
-										{item.appName ?? item.appId}
-									</TableCell>
-									<TableCell>
-										<RiskBadge risk={item.riskCategory} withTooltip />
-									</TableCell>
-									<TableCell>
-										<StatusBadge status={item.status} />
-									</TableCell>
-									<TableCell>
-										{typeof item.conformityScore === "number" ? (
-											<div className="flex items-center gap-2">
-												<Progress
-													value={item.conformityScore}
-													className="h-1.5 w-16"
-												/>
-												<span
-													className={`text-sm font-semibold ${bandTextColor(item.conformityBand)}`}
-												>
-													{item.conformityScore}
-												</span>
-											</div>
-										) : (
-											<span className="text-sm text-muted-foreground">—</span>
-										)}
-									</TableCell>
-									<TableCell className="text-center">
-										{typeof item.securityScore === "number" ? (
-											<ScoreChip value={item.securityScore} />
-										) : (
-											<span className="text-muted-foreground">—</span>
-										)}
-									</TableCell>
-									<TableCell className="text-center">
-										{typeof item.privacyScore === "number" ? (
-											<ScoreChip value={item.privacyScore} />
-										) : (
-											<span className="text-muted-foreground">—</span>
-										)}
-									</TableCell>
-									<TableCell className="text-center">
-										{typeof item.worstScore === "number" ? (
-											<span
-												className={`text-base font-bold ${scoreText(item.worstScore)}`}
-											>
-												{item.worstScore}
-											</span>
-										) : (
-											<span className="text-muted-foreground">—</span>
-										)}
-									</TableCell>
-									<TableCell className="text-center">
-										{item.modelCount}
-									</TableCell>
-									<TableCell className="text-center">
-										{item.unvettedModelCount > 0 ? (
-											<span className="font-medium text-amber-600">
-												{item.unvettedModelCount}
-											</span>
-										) : (
-											<span className="text-muted-foreground">0</span>
-										)}
-									</TableCell>
-									<TableCell className="text-center">
-										{item.driftCount > 0 ? (
-											<span className="font-medium text-red-600">
-												{item.driftCount}
-											</span>
-										) : (
-											<span className="text-muted-foreground">0</span>
-										)}
-									</TableCell>
-									<TableCell>
-										<RelativeTime value={item.updatedAt} />
-									</TableCell>
-								</TableRow>
-							))}
-						</TableBody>
-					</Table>
-				</CardContent>
-			</Card>
-
-			<div className="flex items-center justify-between">
-				<p className="text-sm text-muted-foreground">
-					{inventory.data?.total ?? 0}{" "}
-					{t("appS", {
-						defaultValue_one: "app",
-						defaultValue_other: "apps",
-						count: inventory.data?.total ?? 0,
-					})}
-				</p>
-				<div className="flex items-center gap-2">
-					<Button
-						variant="outline"
-						size="sm"
-						disabled={page <= 1}
-						onClick={() => setPage((p) => Math.max(1, p - 1))}
-					>
-						<ChevronLeft className="h-4 w-4" />
-					</Button>
-					<span className="text-sm">{`${page} / ${totalPages}`}</span>
-					<Button
-						variant="outline"
-						size="sm"
-						disabled={!inventory.data?.hasMore}
-						onClick={() => setPage((p) => p + 1)}
-					>
-						<ChevronRight className="h-4 w-4" />
-					</Button>
-				</div>
-			</div>
-		</div>
-	);
-}
-
-// ---------------------------------------------------------------------------
-// Inventory detail
-// ---------------------------------------------------------------------------
-
-function InventoryDetail({
-	appId,
-	onBack,
-	onRegistryModelOpen,
-}: {
-	appId: string;
-	onBack: () => void;
-	onRegistryModelOpen?: (provider: string, modelId: string) => void;
-}) {
+function InventoryDetail({ appId }: { appId: string }) {
 	const { t } = useTranslation("admin");
 	const backend = useBackend();
 	const queryClient = useQueryClient();
@@ -1349,10 +577,6 @@ function InventoryDetail({
 		<div className="space-y-4">
 			<div className="flex flex-wrap items-center justify-between gap-3">
 				<div className="flex items-center gap-2">
-					<Button variant="ghost" size="sm" onClick={onBack}>
-						<ArrowLeft className="h-4 w-4 mr-1" />
-						{t("back", "Back")}
-					</Button>
 					<div>
 						<h2 className="text-lg font-semibold leading-tight">
 							{data?.appName ?? appId}
@@ -1424,10 +648,9 @@ function InventoryDetail({
 							appId={appId}
 							models={data.models}
 							onAcknowledge={(id) => acknowledge.mutate(id)}
-							onRegistryModelOpen={(provider, modelId) => {
-								if (onRegistryModelOpen) onRegistryModelOpen(provider, modelId);
-								else setRegistryModel({ provider, modelId });
-							}}
+							onRegistryModelOpen={(provider, modelId) =>
+								setRegistryModel({ provider, modelId })
+							}
 							acknowledging={acknowledge.isPending}
 						/>
 					</div>
@@ -1891,7 +1114,9 @@ function SecurityScores({ appId }: { appId: string }) {
 					{t("securityAmpQualityScores", "Security & Quality Scores")}
 				</CardTitle>
 				<CardDescription>
-					{`Per-board governance scores (0–10, worst-first) and flagged low-score nodes from the latest static analysis.`}
+					{
+						"Per-board governance scores (0–10, worst-first) and flagged low-score nodes from the latest static analysis."
+					}
 				</CardDescription>
 			</CardHeader>
 			<CardContent className="space-y-3">
@@ -2002,7 +1227,7 @@ function ConformityOverview({ data }: { data: InventoryDetailResponse }) {
 										"theOwnersSubmittedAssessmentAlongsideTheLiveRecomputedClassification",
 										"The owner's submitted assessment alongside the live, recomputed classification.",
 									)
-								: `No assessment submitted yet. Classification below is auto-derived from board signals.`}
+								: "No assessment submitted yet. Classification below is auto-derived from board signals."}
 						</CardDescription>
 					</div>
 					<StatusBadge status={statusLabel} />
@@ -2441,7 +1666,7 @@ function QuestionnaireSummary({ data }: { data: InventoryDetailResponse }) {
 								"answersSubmittedByTheApplicationOwner",
 								"Answers submitted by the application owner.",
 							)
-						: `Auto-derived answers from board signals (no owner submission yet).`}
+						: "Auto-derived answers from board signals (no owner submission yet)."}
 				</CardDescription>
 			</CardHeader>
 			<CardContent>
@@ -2963,7 +2188,9 @@ function RegistryTab({
 										colSpan={6}
 										className="py-8 text-center text-sm text-muted-foreground"
 									>
-										{`No registered or observed models yet. Run reconcile from an app inventory detail to scan its boards.`}
+										{
+											"No registered or observed models yet. Run reconcile from an app inventory detail to scan its boards."
+										}
 									</TableCell>
 								</TableRow>
 							)}

@@ -53,6 +53,8 @@ build
 # misc
 .DS_Store
 *.pem
+# Synthetic Teams signing key used only by #[cfg(test)].
+!packages/api/src/teams/testdata/connector-test-key.pem
 
 # debug
 npm-debug.log*
@@ -326,3 +328,4 @@ host-drag.png
 .tmp-execution-next-check/app/layout.tsx
 .tmp-execution-next-check/app/page.tsx
 notes.md
+capture-result.json

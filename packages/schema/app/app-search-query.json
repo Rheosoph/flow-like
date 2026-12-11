@@ -73,7 +73,18 @@
 				"Games",
 				"Business",
 				"Communication",
-				"Anime"
+				"Anime",
+				"DocumentsKnowledge",
+				"DataAnalytics",
+				"DeveloperTools",
+				"Operations",
+				"SalesMarketing",
+				"CustomerSupport",
+				"HrPeople",
+				"SecurityCompliance",
+				"IndustrialIot",
+				"ScienceEngineering",
+				"LearningUniversity"
 			]
 		},
 		"AppSearchSort": {

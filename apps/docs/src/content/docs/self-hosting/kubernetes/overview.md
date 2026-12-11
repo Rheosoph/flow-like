@@ -76,6 +76,7 @@ tenants.
 ## Operator guides
 
 - [Prerequisites](/self-hosting/kubernetes/prerequisites/)
+- [NixOS cluster bootstrap](/self-hosting/kubernetes/nixos/)
 - [Installation](/self-hosting/kubernetes/installation/)
 - [Configuration](/self-hosting/kubernetes/configuration/)
 - [Helm chart and Secret contracts](/self-hosting/kubernetes/helm/)

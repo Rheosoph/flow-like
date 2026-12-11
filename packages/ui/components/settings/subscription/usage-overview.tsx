@@ -10,7 +10,7 @@ import {
 	Sparkles,
 } from "lucide-react";
 import { useMemo, useState } from "react";
-import { useAuth } from "react-oidc-context";
+import { useApiAccountId } from "../../../hooks/use-api-account-id";
 import { useInvoke } from "../../../hooks/use-invoke";
 import {
 	type QuotaResource,
@@ -177,7 +177,7 @@ function QuotaMeter({
 
 export function UsageOverview() {
 	const backend = useBackend();
-	const auth = useAuth();
+	const apiAccountId = useApiAccountId();
 	const queryClient = useQueryClient();
 	const [refreshing, setRefreshing] = useState(false);
 	const [refreshFailed, setRefreshFailed] = useState(false);
@@ -186,11 +186,11 @@ export function UsageOverview() {
 		backend.userState.getQuotaUsage,
 		backend.userState,
 		[],
-		!!auth.user?.profile.sub,
-		[auth.user?.profile.sub],
+		!!apiAccountId,
+		[apiAccountId],
 	);
 	const refreshUsage = async () => {
-		const userId = auth.user?.profile.sub;
+		const userId = apiAccountId;
 		if (!userId) return;
 		setRefreshing(true);
 		setRefreshFailed(false);

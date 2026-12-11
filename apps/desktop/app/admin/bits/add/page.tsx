@@ -1,5 +1,11 @@
 "use client";
 
+import {
+	buildHostedLlmBit,
+	isHostedLlmBit,
+	llmApiSurfaceOptions,
+	selectLlmProvider,
+} from "@flow-like/flow-like-ui/lib/bit/llm-provider";
 import { HostedAudioConfiguration } from "@flow-like/flow-like-ui/components/bits/hosted-audio-configuration";
 import {
 	buildHostedAudioBit,
@@ -25,6 +31,7 @@ import {
 	type ILlmParameters,
 	type IMetadata,
 	type IModelProvider,
+	IModelApiSurface,
 	IPooling,
 	ISttDTypePreference,
 	type ISttModelParameters,
@@ -321,6 +328,9 @@ function HostedLLMForm({
 	const params = (bit.parameters as ILlmParameters) ?? {};
 	const provider = params.provider ?? { provider_name: "Hosted" };
 	const providerParams = (provider.params ?? {}) as Record<string, unknown>;
+	const apiSurfaceOptions = llmApiSurfaceOptions(provider.provider_name);
+	const isAzure =
+		provider.provider_name?.trim().toLowerCase() === "hosted:azure";
 
 	const [tagInput, setTagInput] = useState("");
 	const [authorInput, setAuthorInput] = useState("");
@@ -493,7 +503,9 @@ function HostedLLMForm({
 							<Label>{t("provider2", "Provider *")}</Label>
 							<Select
 								value={provider.provider_name ?? "Hosted"}
-								onValueChange={(v) => updateProvider({ provider_name: v })}
+								onValueChange={(v) =>
+									updateProvider(selectLlmProvider(provider, v))
+								}
 							>
 								<SelectTrigger>
 									<SelectValue />
@@ -509,7 +521,9 @@ function HostedLLMForm({
 						</div>
 						<div className="space-y-2">
 							<Label htmlFor="hosted-model-id">
-								{t("modelId", "Model ID")}
+								{isAzure
+									? t("azureDeploymentName", "Azure deployment name")
+									: t("modelId", "Model ID")}
 							</Label>
 							<Input
 								id="hosted-model-id"
@@ -517,7 +531,9 @@ function HostedLLMForm({
 								onChange={(e) =>
 									updateProvider({ model_id: e.target.value || null })
 								}
-								placeholder="@preset/prod-free"
+								placeholder={
+									isAzure ? "my-model-deployment" : "provider-model-id"
+								}
 							/>
 						</div>
 						<div className="space-y-2">
@@ -538,6 +554,34 @@ function HostedLLMForm({
 						</div>
 					</div>
 					<div className="grid gap-4 sm:grid-cols-2">
+						<div className="space-y-2">
+							<Label htmlFor="hosted-api-surface">
+								{t("apiSurface", "API Surface")}
+							</Label>
+							<Select
+								value={provider.api_surface ?? IModelApiSurface.ChatCompletions}
+								onValueChange={(value) =>
+									updateProvider({ api_surface: value as IModelApiSurface })
+								}
+							>
+								<SelectTrigger id="hosted-api-surface">
+									<SelectValue />
+								</SelectTrigger>
+								<SelectContent>
+									{apiSurfaceOptions.map((option) => (
+										<SelectItem key={option.value} value={option.value}>
+											{option.label}
+										</SelectItem>
+									))}
+								</SelectContent>
+							</Select>
+							<p className="text-xs text-muted-foreground">
+								{t(
+									"hostedApiSurfaceSelectionHint",
+									"Choose an API supported by the deployed model.",
+								)}
+							</p>
+						</div>
 						<div className="space-y-2">
 							<Label htmlFor="hosted-tier">{t("tier", "Tier")}</Label>
 							<Input
@@ -750,6 +794,13 @@ function HostedLLMForm({
 				</CardContent>
 			</Card>
 
+			<HostedPricing
+				parameters={bit.parameters ?? {}}
+				onChange={(parameters) =>
+					setBit((current) => ({ ...current, parameters }))
+				}
+			/>
+
 			<Button
 				className="w-full max-w-3xl"
 				disabled={loading || !bit.name?.trim()}
@@ -902,7 +953,9 @@ export default function Page() {
 				: undefined;
 
 	const isHostedModel =
-		(bit.type === IBitTypes.Llm || bit.type === IBitTypes.Stt) &&
+		(bit.type === IBitTypes.Llm ||
+			bit.type === IBitTypes.Vlm ||
+			bit.type === IBitTypes.Stt) &&
 		isHostedProviderName(
 			(bit.parameters as ILlmParameters | undefined)?.provider?.provider_name,
 		);
@@ -1524,6 +1577,10 @@ export default function Page() {
 		}
 		setLoading(true);
 		try {
+			if (isHostedLlmBit(bit)) {
+				const error = validateBitPricing(bit.parameters?.pricing);
+				if (error) throw new Error(error);
+			}
 			if (bit.type === IBitTypes.SystemOne) {
 				const error =
 					validateSystemOneBit(bit, projection) ??
@@ -1703,7 +1760,7 @@ export default function Page() {
 			}
 
 			if (
-				(bit.type === IBitTypes.Vlm ||
+				((bit.type === IBitTypes.Vlm && !isHostedModel) ||
 					(bit.type === IBitTypes.SystemOne &&
 						!isHostedSystemOne(bit) &&
 						projection)) &&
@@ -1826,14 +1883,16 @@ export default function Page() {
 				(bit.type === IBitTypes.Stt && !isLocalSttBit) ||
 				isHostedAudio(bit)
 			) {
-				const bitToUpload = isHostedAudio(bit)
-					? buildHostedAudioBit(bit)
-					: isMlxModel
-						? buildMlxModelRootBit(bit, dependencies)
-						: {
-								...bit,
-								dependencies: dependencies.map((d) => `${d.hub}:${d.id}`),
-							};
+				const bitToUpload = isHostedLlmBit(bit)
+					? buildHostedLlmBit(bit)
+					: isHostedAudio(bit)
+						? buildHostedAudioBit(bit)
+						: isMlxModel
+							? buildMlxModelRootBit(bit, dependencies)
+							: {
+									...bit,
+									dependencies: dependencies.map((d) => `${d.hub}:${d.id}`),
+								};
 				if (isMlxModel) {
 					setProgressLabel("Registering the virtual MLX model");
 					setProgressBit(bit);
@@ -1971,6 +2030,7 @@ export default function Page() {
 							!isHostedAudioMode &&
 							!isMlxModel &&
 							!isHostedSystemOne(bit) &&
+							!isHostedModel &&
 							!generationKind ? (
 								<div className="flex flex-row items-center gap-2 max-w-3xl">
 									{loading ? (
@@ -2016,7 +2076,7 @@ export default function Page() {
 									disabled={loading}
 								/>
 							)}
-							{isHostedSystemOne(bit) && (
+							{(isHostedSystemOne(bit) || isHostedLlmBit(bit)) && (
 								<HostedPricing
 									parameters={bit.parameters ?? {}}
 									onChange={(parameters) =>
@@ -2095,7 +2155,7 @@ export default function Page() {
 									</p>
 								</div>
 							)}
-							{(bit.type === IBitTypes.Vlm ||
+							{((bit.type === IBitTypes.Vlm && !isHostedModel) ||
 								(bit.type === IBitTypes.SystemOne &&
 									!isHostedSystemOne(bit))) &&
 							projection &&
@@ -2207,6 +2267,7 @@ export default function Page() {
 									hideFileFields={
 										!!generationKind ||
 										isHostedSystemOne(bit) ||
+										isHostedModel ||
 										isHostedAudioMode
 									}
 								/>

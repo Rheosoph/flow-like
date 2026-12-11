@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "context": "flow-lab",
+  "server": "https://10.50.0.71:6443",
+  "ingress": {
+    "address": "10.50.0.76",
+    "networkCIDR": "10.50.0.0/24",
+    "interfaces": ["ens18"],
+    "nodes": ["flow-lab-01", "flow-lab-02", "flow-lab-03"],
+    "replicas": 2
+  },
+  "dns": {
+    "mode": "coredns-hosts",
+    "names": [
+      "app.flow-like.home.arpa",
+      "api.flow-like.home.arpa",
+      "s3.flow-like.home.arpa",
+      "signaling.flow-like.home.arpa"
+    ]
+  },
+  "tls": {
+    "mode": "private-ca",
+    "namespace": "flow-like",
+    "secretName": "flow-like-tls"
+  }
+}
