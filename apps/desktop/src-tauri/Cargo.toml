@@ -136,7 +136,6 @@ rayon = "1.11.0"
 tauri-plugin-remote-push = { git = "https://github.com/Rheosoph/tauri-plugin-remote-push.git", branch = "main" }
 
 [target."cfg(any(target_os = \"macos\", windows, target_os = \"linux\"))".dependencies]
-flow-like-bot-tools = { workspace = true, features = ["wasix"] }
 flow-like-browser.workspace = true
 flow-like-catalog-automation = { workspace = true, features = ["execute"] }
 flow-like-bot-machine.workspace = true
@@ -155,6 +154,10 @@ tauri-plugin-autostart = "2.7.0"
 xcap = "0.8.1"
 arboard = "3.6.1"
 enigo = "0.6.1"
+
+# WASIX: Wasmer's coroutines (corosensei) have no AArch64 Windows support.
+[target."cfg(all(any(target_os = \"macos\", windows, target_os = \"linux\"), not(all(windows, target_arch = \"aarch64\"))))".dependencies]
+flow-like-bot-tools = { workspace = true, features = ["wasix"] }
 
 [target."cfg(unix)".dependencies]
 rustix = { version = "1.1", features = ["fs", "process"] }
