@@ -1,13 +1,17 @@
 use std::collections::HashMap;
 
 use flow_like::{
-    bit::{Bit, BitModelClassification, VLMParameters},
+    bit::{Bit, BitModelClassification, BitTypes, VLMParameters},
     flow::{
         execution::context::ExecutionContext,
         node::{Node, NodeLogic, NodeScores},
         pin::PinOptions,
         variable::VariableType,
     },
+};
+use flow_like_model_provider::{
+    image_generation::MINIMAX_PROVIDER,
+    provider::{ImageGenerationModelProvider, ModelApiSurface, ModelProvider},
 };
 use flow_like_storage::blake3;
 use flow_like_types::{
@@ -19,11 +23,20 @@ const GLOBAL_REGION: &str = "Global";
 const CHINA_REGION: &str = "China";
 const GLOBAL_ENDPOINT: &str = "https://api.minimax.io/v1";
 const CHINA_ENDPOINT: &str = "https://api.minimaxi.com/v1";
+const CHINA_IMAGE_ENDPOINT: &str = "https://api.minimax.cn/v1";
 const DEFAULT_MODEL_ID: &str = "MiniMax-M3.1-Flash";
-const SUPPORTED_MODEL_IDS: [&str; 3] = [DEFAULT_MODEL_ID, "MiniMax-M4", "MiniMax-M3"];
+const IMAGE_MODELS: [&str; 2] = ["MiniMax-H3-Image", "MiniMax-H3-Image-Highspeed"];
+const SUPPORTED_MODEL_IDS: [&str; 5] = [
+    DEFAULT_MODEL_ID,
+    "MiniMax-M4",
+    "MiniMax-M3",
+    IMAGE_MODELS[0],
+    IMAGE_MODELS[1],
+];
 
-fn endpoint_for_region(region: &str) -> &'static str {
+fn endpoint_for_region(region: &str, model: &str) -> &'static str {
     match region {
+        CHINA_REGION if IMAGE_MODELS.contains(&model) => CHINA_IMAGE_ENDPOINT,
         CHINA_REGION => CHINA_ENDPOINT,
         _ => GLOBAL_ENDPOINT,
     }
@@ -38,6 +51,76 @@ fn context_length_for_model(model_id: &str) -> u32 {
 
 fn is_multimodal_model(model_id: &str) -> bool {
     matches!(model_id, "MiniMax-M4" | "MiniMax-M3")
+}
+
+fn build_bit(
+    api_key: &str,
+    region: &str,
+    endpoint_override: &str,
+    model_id: &str,
+) -> flow_like_types::Result<Bit> {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(b"minimax");
+
+    let endpoint = if endpoint_override.trim().is_empty() {
+        endpoint_for_region(region, model_id)
+    } else {
+        endpoint_override
+    };
+
+    let mut params = HashMap::new();
+    params.insert("api_key".to_string(), json!(api_key));
+    hasher.update(api_key.as_bytes());
+    params.insert("endpoint".to_string(), json!(endpoint));
+    hasher.update(endpoint.as_bytes());
+
+    if !model_id.is_empty() {
+        params.insert("model_id".to_string(), json!(model_id.to_owned()));
+        hasher.update(model_id.as_bytes());
+    }
+
+    let bit_hash = hasher.finalize().to_hex().to_string();
+
+    let is_image = IMAGE_MODELS.contains(&model_id);
+    let provider = ModelProvider {
+        api_surface: (!is_image).then_some(ModelApiSurface::ChatCompletions),
+        provider_name: if is_image {
+            MINIMAX_PROVIDER
+        } else {
+            "custom:openai"
+        }
+        .into(),
+        model_id: Some(model_id.to_owned()),
+        version: None,
+        params: Some(params),
+    };
+    let (bit_type, parameters) = if is_image {
+        (
+            BitTypes::ImageGeneration,
+            to_value(ImageGenerationModelProvider { provider })?,
+        )
+    } else {
+        let kind = if is_multimodal_model(model_id) {
+            BitTypes::Vlm
+        } else {
+            BitTypes::Llm
+        };
+        (
+            kind,
+            to_value(VLMParameters {
+                context_length: context_length_for_model(model_id),
+                model_classification: BitModelClassification::default(),
+                data_classification: None,
+                provider,
+            })?,
+        )
+    };
+    Ok(Bit {
+        id: bit_hash,
+        bit_type,
+        parameters,
+        ..Default::default()
+    })
 }
 
 #[crate::register_node]
@@ -151,57 +234,11 @@ impl NodeLogic for BuildMiniMaxNode {
     async fn run(&self, context: &mut ExecutionContext) -> flow_like_types::Result<()> {
         context.deactivate_exec_pin("exec_out").await?;
 
-        let mut hasher = blake3::Hasher::new();
-        hasher.update(b"minimax");
-
         let api_key = context.evaluate_pin::<String>("api_key").await?;
         let region = context.evaluate_pin::<String>("region").await?;
         let endpoint_override = context.evaluate_pin::<String>("endpoint").await?;
         let model_id = context.evaluate_pin::<String>("model_id").await?;
-        let endpoint = if endpoint_override.trim().is_empty() {
-            endpoint_for_region(&region).to_string()
-        } else {
-            endpoint_override
-        };
-
-        let mut params = HashMap::new();
-        params.insert("api_key".to_string(), json!(api_key));
-        hasher.update(api_key.as_bytes());
-        params.insert("endpoint".to_string(), json!(endpoint));
-        hasher.update(endpoint.as_bytes());
-
-        if !model_id.is_empty() {
-            params.insert("model_id".to_string(), json!(model_id.clone()));
-            hasher.update(model_id.as_bytes());
-        }
-
-        let bit_hash = hasher.finalize().to_hex().to_string();
-
-        let params_obj = VLMParameters {
-            context_length: context_length_for_model(&model_id),
-            model_classification: BitModelClassification::default(),
-            data_classification: None,
-            provider: flow_like_model_provider::provider::ModelProvider {
-                api_surface: Some(
-                    flow_like_model_provider::provider::ModelApiSurface::ChatCompletions,
-                ),
-                provider_name: "custom:openai".into(),
-                model_id: Some(model_id.clone()),
-                version: None,
-                params: Some(params),
-            },
-        };
-        let params = to_value(&params_obj).unwrap_or_default();
-
-        let mut bit = Bit::default();
-        bit.id = bit_hash;
-        bit.bit_type = if is_multimodal_model(&model_id) {
-            flow_like::bit::BitTypes::Vlm
-        } else {
-            flow_like::bit::BitTypes::Llm
-        };
-        bit.parameters = params;
-
+        let bit = build_bit(&api_key, &region, &endpoint_override, &model_id)?;
         context
             .set_pin_value("model", flow_like_types::json::json!(bit))
             .await?;
@@ -226,7 +263,13 @@ mod tests {
         assert_eq!(node.version, Some(5));
         assert_eq!(
             SUPPORTED_MODEL_IDS,
-            ["MiniMax-M3.1-Flash", "MiniMax-M4", "MiniMax-M3"]
+            [
+                "MiniMax-M3.1-Flash",
+                "MiniMax-M4",
+                "MiniMax-M3",
+                "MiniMax-H3-Image",
+                "MiniMax-H3-Image-Highspeed",
+            ]
         );
         assert_eq!(
             model.default_value,
@@ -253,9 +296,48 @@ mod tests {
     }
 
     #[test]
+    fn builds_image_bits_without_changing_chat_bits() {
+        for model in IMAGE_MODELS {
+            let bit = build_bit("test", CHINA_REGION, "", model).unwrap();
+            assert_eq!(bit.bit_type, BitTypes::ImageGeneration);
+            let image: ImageGenerationModelProvider =
+                flow_like_types::json::from_value(bit.parameters).unwrap();
+            assert_eq!(image.provider.provider_name, MINIMAX_PROVIDER);
+            assert_eq!(image.provider.model_id.as_deref(), Some(model));
+            assert_eq!(
+                image.provider.params.unwrap()["endpoint"],
+                CHINA_IMAGE_ENDPOINT
+            );
+        }
+        let bit = build_bit("test", CHINA_REGION, "", DEFAULT_MODEL_ID).unwrap();
+        assert_eq!(bit.bit_type, BitTypes::Llm);
+        assert_eq!(bit.parameters["provider"]["provider_name"], "custom:openai");
+        assert_eq!(
+            bit.parameters["provider"]["params"]["endpoint"],
+            CHINA_ENDPOINT
+        );
+    }
+
+    #[test]
     fn maps_model_and_region_metadata() {
-        assert_eq!(endpoint_for_region(GLOBAL_REGION), GLOBAL_ENDPOINT);
-        assert_eq!(endpoint_for_region(CHINA_REGION), CHINA_ENDPOINT);
+        assert_eq!(
+            endpoint_for_region(GLOBAL_REGION, DEFAULT_MODEL_ID),
+            GLOBAL_ENDPOINT
+        );
+        assert_eq!(
+            endpoint_for_region(CHINA_REGION, DEFAULT_MODEL_ID),
+            CHINA_ENDPOINT
+        );
+        for model in IMAGE_MODELS {
+            assert_eq!(
+                endpoint_for_region(GLOBAL_REGION, model),
+                GLOBAL_ENDPOINT
+            );
+            assert_eq!(
+                endpoint_for_region(CHINA_REGION, model),
+                CHINA_IMAGE_ENDPOINT
+            );
+        }
         assert_eq!(context_length_for_model(DEFAULT_MODEL_ID), 1_000_000);
         assert_eq!(context_length_for_model("MiniMax-M2.7"), 204_800);
         assert!(!is_multimodal_model(DEFAULT_MODEL_ID));

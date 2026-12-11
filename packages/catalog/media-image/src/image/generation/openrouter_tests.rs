@@ -94,7 +94,7 @@ fn invalid_or_non_raster_image_responses_are_refused() {
     }
 }
 
-async fn serve(
+pub(super) async fn serve(
     responses: Vec<(u16, Value)>,
 ) -> (String, tokio::task::JoinHandle<Vec<(String, Value)>>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

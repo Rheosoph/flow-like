@@ -2,6 +2,9 @@
 
 pub mod openrouter;
 
+/// Direct provider name used by MiniMax H3 image Bits.
+pub const MINIMAX_PROVIDER: &str = "custom:minimax-image";
+
 use std::{sync::Arc, time::Duration};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
