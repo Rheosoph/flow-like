@@ -43,9 +43,11 @@ export default function Page() {
 
 	const uiEventTypes = useMemo(() => {
 		const set = new Set<string>();
-		Object.values(EVENT_CONFIG).forEach((cfg: any) => {
-			Object.keys(cfg?.useInterfaces ?? {}).forEach((t) => set.add(t));
-		});
+		for (const cfg of Object.values(EVENT_CONFIG)) {
+			for (const eventType of Object.keys(cfg.useInterfaces ?? {})) {
+				set.add(eventType);
+			}
+		}
 		return Array.from(set);
 	}, []);
 

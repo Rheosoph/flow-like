@@ -5,7 +5,6 @@ import {
 	AlertTriangleIcon,
 	ArrowRightIcon,
 	ExternalLinkIcon,
-	EyeIcon,
 	InfoIcon,
 	ShieldIcon,
 	UsersIcon,
@@ -15,6 +14,7 @@ import { useCallback } from "react";
 import { toast } from "sonner";
 import { useAppPermissions } from "../../../hooks/use-app-permissions";
 import { RolePermissions } from "../../../lib/permission/role-permission";
+import { cn } from "../../../lib/utils";
 import type { IApp } from "../../../types";
 import { IAppVisibility } from "../../../types";
 import {
@@ -28,14 +28,9 @@ import {
 	AlertDialogTitle,
 	AlertDialogTrigger,
 } from "../../ui/alert-dialog";
+import { Badge } from "../../ui/badge";
 import { Button } from "../../ui/button";
-import {
-	Card,
-	CardContent,
-	CardDescription,
-	CardHeader,
-	CardTitle,
-} from "../../ui/card";
+import { Card } from "../../ui/card";
 import { Skeleton } from "../../ui/skeleton";
 import { PermissionNotice } from "../permission/permission-notice";
 import {
@@ -61,6 +56,21 @@ export interface EntityVisibilitySwitcherProps {
 	) => Promise<VisibilityChangeOutcome> | Promise<void>;
 	availableTransitions?: IAppVisibility[];
 	docsUrl?: string;
+}
+
+const VISIBILITY_LEVELS: IAppVisibility[] = [
+	IAppVisibility.Offline,
+	IAppVisibility.Private,
+	IAppVisibility.Prototype,
+	IAppVisibility.PublicRequestAccess,
+	IAppVisibility.Public,
+];
+
+function isPublicLevel(visibility: IAppVisibility): boolean {
+	return (
+		visibility === IAppVisibility.Public ||
+		visibility === IAppVisibility.PublicRequestAccess
+	);
 }
 
 export function EntityVisibilitySwitcher({
@@ -119,155 +129,140 @@ export function EntityVisibilitySwitcher({
 		return null;
 	}
 
+	const levels = VISIBILITY_LEVELS.filter(
+		(level) => entityNoun === "app" || level !== IAppVisibility.Offline,
+	);
+
 	return (
-		<Card>
-			<CardHeader>
-				<CardTitle className="flex items-center gap-2">
-					<EyeIcon className="w-5 h-5" />
-					{t("visibilityStatus", "Visibility Status")}
-				</CardTitle>
-				<CardDescription>
-					{t(
-						"controlWhoCanAccessYourEntitynounAndHowItapossShared",
-						"Control who can access your {{entityNoun}} and how it's shared.",
-						{ entityNoun },
-					)}{" "}
-					<a href={docsUrl} target="_blank" rel="noreferrer">
-						<Button
-							variant="link"
-							className="h-auto p-0 text-xs text-muted-foreground hover:text-foreground"
-						>
-							{t(
-								"learnMoreAboutVisibilityStatuses",
-								"Learn more about visibility statuses",
-							)}
-							<ExternalLinkIcon className="w-3 h-3 ml-1" />
-						</Button>
-					</a>
-				</CardDescription>
-			</CardHeader>
-			<CardContent className="space-y-4">
-				{/* Current Status */}
-				<div className="flex items-center gap-3 p-4 bg-muted rounded-lg border">
-					<div className={`w-3 h-3 rounded-full ${currentConfig.color}`} />
-					<div>
-						<div className="font-medium">
-							{t("currentTitle", "Current: {{title}}", {
-								title: currentConfig.title,
-							})}
-						</div>
-						<div className="text-sm text-muted-foreground">
-							{currentConfig.description}
-						</div>
+		<Card className="gap-4 px-5 py-5">
+			<div className="flex flex-wrap items-start justify-between gap-2">
+				<div className="space-y-0.5">
+					<div className="text-sm font-semibold">
+						{t("visibilityStatus", "Visibility Status")}
 					</div>
+					<p className="text-xs text-muted-foreground">
+						{t(
+							"controlWhoCanAccessYourEntitynounAndHowItapossShared",
+							"Control who can access your {{entityNoun}} and how it's shared.",
+							{ entityNoun },
+						)}
+					</p>
 				</div>
+				<a
+					href={docsUrl}
+					target="_blank"
+					rel="noreferrer"
+					className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+				>
+					{t(
+						"learnMoreAboutVisibilityStatuses",
+						"Learn more about visibility statuses",
+					)}
+					<ExternalLinkIcon className="size-3" />
+				</a>
+			</div>
 
-				{/* Available Transitions */}
-				{transitions.length > 0 ? (
-					<div className="space-y-3">
-						<div className="text-sm font-medium text-muted-foreground">
-							{t("availableTransitions", "Available transitions:")}
-						</div>
-						<div className="grid gap-2">
-							{transitions.map((target) => {
-								const config = VISIBILITY_META[target];
-								const warning = getVisibilityTransitionWarning(
-									visibility,
-									target,
-									entityNoun,
-								);
-
-								return (
-									<CustomVerificationDialog
-										key={target}
-										title={warning.title}
-										description={warning.message}
-										severity={warning.severity}
-										confirmText="Change Visibility"
-										onConfirm={() => confirmVisibilityChange(target)}
-										content={
-											<div className="flex items-center justify-center gap-2 p-3 bg-muted rounded-lg">
-												<div
-													className={`w-2 h-2 rounded-full ${currentConfig.color}`}
-												/>
-												<span className="text-sm font-medium">
-													{currentConfig.title}
-												</span>
-												<ArrowRightIcon className="w-4 h-4 text-muted-foreground" />
-												<div
-													className={`w-2 h-2 rounded-full ${config.color}`}
-												/>
-												<span className="text-sm font-medium">
-													{config.title}
-												</span>
-											</div>
-										}
-									>
-										<Button
-											variant="outline"
-											className="w-full justify-between group hover:bg-muted/50 transition-colors h-fit"
-										>
-											<div className="flex items-center gap-3">
-												<div
-													className={`w-3 h-3 rounded-full ${config.color}`}
-												/>
-												<div className="text-left">
-													<div className="font-medium">{config.title}</div>
-													<div className="text-xs text-muted-foreground">
-														{config.description}
-													</div>
-												</div>
-											</div>
-											<ArrowRightIcon className="w-4 h-4 opacity-0 group-hover:opacity-100 transition-opacity" />
-										</Button>
-									</CustomVerificationDialog>
-								);
-							})}
-						</div>
-					</div>
-				) : (
-					<div className="p-4 bg-muted/50 rounded-lg border-2 border-dashed border-muted-foreground/25">
-						<div className="flex items-center gap-2 text-muted-foreground">
-							<InfoIcon className="w-4 h-4" />
-							<span className="text-sm">
-								{visibility === IAppVisibility.Offline
-									? t(
-											"noTransitionsAvailableFromOfflineStatus",
-											"No transitions available from Offline status",
-										)
-									: t(
-											"noTransitionsAvailableFromCurrentStatus",
-											"No transitions available from current status",
-										)}
+			<div className="grid gap-2">
+				{levels.map((level) => {
+					const config = VISIBILITY_META[level];
+					const current = level === visibility;
+					const reachable = !current && transitions.includes(level);
+					const needsReview =
+						isPublicLevel(level) && !isPublicLevel(visibility);
+					const row = (
+						<button
+							type="button"
+							aria-current={current ? "true" : undefined}
+							disabled={!current && !reachable}
+							className={cn(
+								"flex w-full items-center gap-3 rounded-lg border px-3.5 py-3 text-left transition-colors",
+								current && "cursor-default border-primary bg-primary/5",
+								reachable && "hover:border-primary/40 hover:bg-muted/50",
+								!current && !reachable && "opacity-50",
+							)}
+						>
+							<span
+								className={cn(
+									"grid size-4 shrink-0 place-items-center rounded-full border-2",
+									current ? "border-primary" : "border-muted-foreground/40",
+								)}
+							>
+								{current && <span className="size-2 rounded-full bg-primary" />}
 							</span>
-						</div>
+							<span
+								className={cn("size-2.5 shrink-0 rounded-full", config.color)}
+							/>
+							<span className="min-w-0 flex-1">
+								<span className="block text-sm font-medium">
+									{config.title}
+								</span>
+								<span className="block text-xs text-muted-foreground">
+									{config.description}
+								</span>
+							</span>
+							{current ? (
+								<Badge className="shrink-0 text-[10px]">
+									{t("currentVisibility", "Current")}
+								</Badge>
+							) : reachable && needsReview ? (
+								<Badge variant="outline" className="shrink-0 text-[10px]">
+									{t("needsReview", "Needs review")}
+								</Badge>
+							) : null}
+						</button>
+					);
+					if (!reachable) return <div key={level}>{row}</div>;
+					const warning = getVisibilityTransitionWarning(
+						visibility,
+						level,
+						entityNoun,
+					);
+					return (
+						<CustomVerificationDialog
+							key={level}
+							title={warning.title}
+							description={warning.message}
+							severity={warning.severity}
+							confirmText="Change Visibility"
+							onConfirm={() => confirmVisibilityChange(level)}
+							content={
+								<div className="flex items-center justify-center gap-2 rounded-lg bg-muted p-3">
+									<div
+										className={`h-2 w-2 rounded-full ${currentConfig.color}`}
+									/>
+									<span className="text-sm font-medium">
+										{currentConfig.title}
+									</span>
+									<ArrowRightIcon className="h-4 w-4 text-muted-foreground" />
+									<div className={`h-2 w-2 rounded-full ${config.color}`} />
+									<span className="text-sm font-medium">{config.title}</span>
+								</div>
+							}
+						>
+							{row}
+						</CustomVerificationDialog>
+					);
+				})}
+			</div>
+
+			<div className="space-y-1 border-t pt-3 text-xs text-muted-foreground">
+				{entityNoun === "app" && visibility === IAppVisibility.Offline && (
+					<div className="flex items-center gap-1.5">
+						<ShieldIcon className="size-3" />
+						{t(
+							"offlineAppsCannotChangeVisibilityStatus",
+							"Offline apps cannot change visibility status",
+						)}
 					</div>
 				)}
-
-				{/* Info about restrictions */}
-				<div className="text-xs text-muted-foreground space-y-1 border-t pt-3">
-					{entityNoun === "app" && (
-						<div className="flex items-center gap-1">
-							<ShieldIcon className="w-3 h-3" />
-							<span>
-								{t(
-									"offlineAppsCannotChangeVisibilityStatus",
-									"Offline apps cannot change visibility status",
-								)}
-							</span>
-						</div>
+				<div className="flex items-center gap-1.5">
+					<UsersIcon className="size-3" />
+					{t(
+						"publicTransitionsRequireCentralReview13Days",
+						"Public transitions require central review (1-3 days)",
 					)}
-					<div className="flex items-center gap-1">
-						<UsersIcon className="w-3 h-3" />
-						<span>
-							{t(
-								"publicTransitionsRequireCentralReview13Days",
-								"Public transitions require central review (1-3 days)",
-							)}
-						</span>
-					</div>
 				</div>
-			</CardContent>
+			</div>
 		</Card>
 	);
 }

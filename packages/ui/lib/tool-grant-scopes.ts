@@ -271,7 +271,10 @@ export function grantScopes(
 		case "shell_run": {
 			if (typeof args.command !== "string") return null;
 			const program = programName(args.command, args.shell === true);
-			return single(program ? cleanScopePart(`command:${program}`) : undefined);
+			const prefix = args.outside_sandbox === true ? "host_command" : "command";
+			return single(
+				program ? cleanScopePart(`${prefix}:${program}`) : undefined,
+			);
 		}
 		case "web_request":
 			return webScopes(args);

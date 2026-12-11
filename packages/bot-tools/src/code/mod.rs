@@ -44,13 +44,15 @@ pub(crate) fn default_backend() -> Option<Arc<dyn SandboxBackend>> {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct CodeRunArgs {
-    /// `python` (standard library; with `packages` the scientific libraries) or `javascript`
-    /// (QuickJS, ES2023, no Node or browser APIs).
+    /// `python` (standard library; with `packages` the scientific libraries and PyPI) or `javascript`
+    /// (QuickJS, ES2023, no Node or browser APIs, no `import`: QuickJS's `std` and `os` modules
+    /// are globals, e.g. `std.loadFile('/flow/in/a.csv')`, `std.open('out.json', 'w')`).
     pub language: String,
     /// The program. It finds `inputs` (a dict) and fills `outputs` (a JSON-serialisable dict); it runs in
     /// `/flow/out` and reads the given files from `/flow/in/<name>`. Print to see results.
     /// Write Python directly here. WASI cannot start child processes: no subprocess, os.system,
-    /// shell commands, or launching another interpreter. Use `packages` for bundled libraries.
+    /// shell commands, or launching another interpreter. Top-level `await` works, e.g.
+    /// `import micropip; await micropip.install("humanize")`.
     pub code: String,
     /// Files to stage under `/flow/in/<file name>`: workspace paths, attachments, handles, other apps' files.
     #[serde(default)]
@@ -58,9 +60,11 @@ pub struct CodeRunArgs {
     /// Hosts the program may reach. None (the default) means no network at all. Needs the owner's approval.
     #[serde(default)]
     pub network_hosts: Vec<String>,
-    /// Python only: bundled library sets to load, e.g. `["numpy", "pandas"]` (also scipy, scikit-learn, matplotlib, ...).
-    /// Import these libraries directly in `code`; do not use pip, micropip, or Pyodide to install them.
-    /// This selects a prebuilt runtime, not arbitrary PyPI packages. The first use downloads a large runtime.
+    /// Python only: libraries to import in `code`, e.g. `["numpy", "pandas", "requests"]`. The scientific
+    /// set (numpy, pandas, scipy, scikit-learn, matplotlib, pillow, ...) is bundled; any other name or
+    /// requirement (`"trimesh"`, `"humanize>=4"`) installs from PyPI with its dependencies before the code
+    /// runs, needing no network_hosts. Libraries with compiled code install only where a WebAssembly build
+    /// of them exists; pure-Python ones always do. The first use downloads a large runtime.
     #[serde(default)]
     pub packages: Vec<String>,
 }
@@ -68,7 +72,7 @@ pub struct CodeRunArgs {
 pub fn specs() -> Vec<ToolSpec> {
     vec![ToolSpec {
         name: CODE_RUN,
-        description: "Run Python or JavaScript directly in a WASI sandbox with no child processes or host files; network access requires approved network_hosts. Do not use subprocess, os.system, shell commands, pip, micropip, or Pyodide. For bundled Python libraries such as numpy, pandas or matplotlib, pass packages and import them directly. Python has `inputs`/`outputs` dicts. Staged inputs are under /flow/in and the working directory is /flow/out. Files written there are saved in the workspace and returned as handles; png/jpg/gif/webp images are also shown to you.",
+        description: "Run Python or JavaScript directly in a WASI sandbox with no child processes or host files; network access requires approved network_hosts. Do not use subprocess, os.system, shell commands or pip. Python libraries go in packages: numpy, pandas, matplotlib and the other scientific ones are bundled, any other PyPI package installs before the code runs (pure-Python ones always, compiled ones where a WebAssembly build exists); `await micropip.install(...)` in code works too. Python has `inputs`/`outputs` dicts; JavaScript has `inputs`/`outputs` objects and QuickJS's `std`/`os` as globals (no import). Staged inputs are under /flow/in and the working directory is /flow/out. Files written there are saved in the workspace and returned as handles; png/jpg/gif/webp images are also shown to you. Save images as png: not every runtime can encode jpeg.",
         capability: Some("code_execution"),
         module: "code",
         approval: Approval::None,
@@ -273,8 +277,8 @@ fn failure(status: RunStatus, response: &RunResponse, budget: usize) -> ToolErro
         }) {
         format!(
             "{headline}: this WASI sandbox cannot start child processes. \
-             Put Python directly in 'code'; use 'packages' for bundled libraries \
-             instead of pip or micropip.\n{detail}"
+             Put Python directly in 'code'; list libraries in 'packages' or \
+             `await micropip.install(...)` instead of running pip.\n{detail}"
         )
     } else {
         format!("{headline}: {detail}")

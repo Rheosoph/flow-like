@@ -19,20 +19,12 @@
 	"scenarios": [
 		{
 			"name": "visibility",
-			"path": "/library/config",
+			"path": "/library/config/settings",
 			"query": {
 				"id": "docs-app",
 				"capture": "docs"
 			},
 			"steps": [
-				{
-					"type": "waitFor",
-					"text": "Customer Support Copilot"
-				},
-				{
-					"type": "click",
-					"selector": "main button:has(svg.lucide-settings)"
-				},
 				{
 					"type": "waitFor",
 					"text": "Visibility Status"
@@ -41,7 +33,7 @@
 					"type": "capture",
 					"name": "AppVisibilitySettings",
 					"mode": "element",
-					"selector": "[data-slot=\"sheet-content\"]",
+					"selector": "#access",
 					"padding": 0
 				}
 			],

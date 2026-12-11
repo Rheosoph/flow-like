@@ -1,6 +1,6 @@
-//! `code_run` where the host has the WASIX sandbox (the executor): Python 3.13 with the
-//! scientific libraries always importable and the toolbox's programs startable. JavaScript stays
-//! on the Wasmtime sandbox.
+//! `code_run` where the host has the WASIX sandbox (the executor, the desktop app, devices):
+//! Python 3.13 with the scientific libraries always importable and the toolbox's programs
+//! startable. JavaScript stays on the Wasmtime sandbox.
 
 use std::sync::Arc;
 

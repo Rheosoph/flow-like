@@ -375,6 +375,195 @@ async fn a_host_without_a_shell_backend_refuses() {
     assert_eq!(error_code(&outcome), "shell_unavailable");
 }
 
+/// Answers every run alike, as a sandbox or as the computer's shell.
+struct Answering {
+    root: std::path::PathBuf,
+    response: ShellResponse,
+    runs: std::sync::atomic::AtomicUsize,
+}
+
+impl Answering {
+    fn new(root: &Path, response: ShellResponse) -> Arc<Self> {
+        std::fs::create_dir_all(root).expect("root");
+        Arc::new(Self {
+            root: root.to_path_buf(),
+            response,
+            runs: Default::default(),
+        })
+    }
+
+    fn sandbox(root: &Path) -> Arc<Self> {
+        Self::new(
+            root,
+            ShellResponse {
+                exit_code: Some(0),
+                stdout: "sandbox".to_string(),
+                sandboxed: true,
+                ..ShellResponse::default()
+            },
+        )
+    }
+
+    fn host(root: &Path) -> Arc<Self> {
+        Self::new(
+            root,
+            ShellResponse {
+                exit_code: Some(0),
+                stdout: "host".to_string(),
+                ..ShellResponse::default()
+            },
+        )
+    }
+
+    fn runs(&self) -> usize {
+        self.runs.load(Ordering::SeqCst)
+    }
+}
+
+#[async_trait::async_trait]
+impl ShellBackend for Answering {
+    fn root(&self) -> std::path::PathBuf {
+        self.root.clone()
+    }
+
+    async fn run(
+        &self,
+        _request: ShellRequest,
+        _cancelled: &(dyn Fn() -> bool + Sync),
+    ) -> ShellResponse {
+        self.runs.fetch_add(1, Ordering::SeqCst);
+        self.response.clone()
+    }
+}
+
+fn set(slot: &std::sync::Mutex<Option<Arc<dyn ShellBackend>>>, backend: Option<Arc<Answering>>) {
+    *slot.lock().expect("slot") = backend.map(|backend| backend as Arc<dyn ShellBackend>);
+}
+
+#[tokio::test]
+async fn only_outside_sandbox_reaches_the_computers_shell() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let env = FakeEnv::new().await;
+    let sandbox = Answering::sandbox(&dir.path().join("sandbox"));
+    let host = Answering::host(&dir.path().join("host"));
+    set(&env.shell, Some(sandbox.clone()));
+    set(&env.host_shell, Some(host.clone()));
+
+    let inside = run(SHELL_RUN, json!({ "command": "ls" }), &env).await;
+    assert_eq!(result(&inside)["stdout"], "sandbox");
+    assert_eq!(result(&inside)["outside_sandbox"], false);
+    let outside = run(
+        SHELL_RUN,
+        json!({ "command": "open", "args": ["-a", "Notes"], "outside_sandbox": true }),
+        &env,
+    )
+    .await;
+    assert_eq!(result(&outside)["stdout"], "host");
+    assert_eq!(result(&outside)["outside_sandbox"], true);
+    assert_eq!((sandbox.runs(), host.runs()), (1, 1));
+}
+
+#[tokio::test]
+async fn a_missing_sandbox_never_falls_back_to_the_computers_shell() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let env = FakeEnv::new().await;
+    let host = Answering::host(&dir.path().join("host"));
+    set(&env.host_shell, Some(host.clone()));
+    let outcome = run(SHELL_RUN, json!({ "command": "ls" }), &env).await;
+    assert_eq!(error_code(&outcome), "shell_unavailable");
+    assert!(
+        outcome
+            .error
+            .as_ref()
+            .unwrap()
+            .message
+            .contains("outside_sandbox true"),
+        "{:?}",
+        outcome.error
+    );
+    assert_eq!(host.runs(), 0);
+}
+
+#[tokio::test]
+async fn outside_sandbox_is_refused_where_the_host_has_no_shell_of_its_own() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let env = FakeEnv::new().await;
+    let sandbox = Answering::sandbox(&dir.path().join("sandbox"));
+    set(&env.shell, Some(sandbox.clone()));
+    let outcome = run(
+        SHELL_RUN,
+        json!({ "command": "git", "outside_sandbox": true }),
+        &env,
+    )
+    .await;
+    assert_eq!(error_code(&outcome), "shell_unavailable");
+    assert_eq!(sandbox.runs(), 0);
+}
+
+#[tokio::test]
+async fn a_program_missing_from_the_sandbox_points_outside_only_where_that_exists() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let env = FakeEnv::new().await;
+    let not_found = Answering::new(
+        &dir.path().join("sandbox"),
+        ShellResponse {
+            exit_code: Some(127),
+            stderr: "bash: git: command not found".to_string(),
+            sandboxed: true,
+            ..ShellResponse::default()
+        },
+    );
+    set(&env.shell, Some(not_found));
+    let hinted = |outcome: &ToolOutcome| {
+        outcome
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("outside_sandbox true"))
+    };
+
+    let server = run(
+        SHELL_RUN,
+        json!({ "command": "git status", "shell": true }),
+        &env,
+    )
+    .await;
+    assert!(!hinted(&server), "{:?}", server.warnings);
+
+    set(
+        &env.host_shell,
+        Some(Answering::host(&dir.path().join("host"))),
+    );
+    let desktop = run(
+        SHELL_RUN,
+        json!({ "command": "git status", "shell": true }),
+        &env,
+    )
+    .await;
+    assert!(hinted(&desktop), "{:?}", desktop.warnings);
+
+    let unstartable = Answering::new(
+        &dir.path().join("sandbox"),
+        ShellResponse {
+            spawn_error: Some("The program 'gcc' is not in the sandbox".to_string()),
+            sandboxed: true,
+            ..ShellResponse::default()
+        },
+    );
+    set(&env.shell, Some(unstartable));
+    let outcome = run(SHELL_RUN, json!({ "command": "gcc" }), &env).await;
+    assert_eq!(error_code(&outcome), "failed");
+    assert!(
+        outcome
+            .error
+            .as_ref()
+            .unwrap()
+            .message
+            .contains("outside_sandbox true"),
+        "{:?}",
+        outcome.error
+    );
+}
+
 #[test]
 fn every_call_is_approved_under_its_program() {
     let scope = |args: Value| grant_scope(&args);
@@ -399,6 +588,25 @@ fn every_call_is_approved_under_its_program() {
         scope(json!({ "command": "git" })),
         scope(json!({ "command": "curl" }))
     );
+    assert_eq!(
+        scope(json!({ "command": "/usr/bin/git", "outside_sandbox": true })).as_deref(),
+        Some("host_command:git")
+    );
+    assert_eq!(
+        scope(json!({ "command": "open -a Notes", "shell": true, "outside_sandbox": true }))
+            .as_deref(),
+        Some("host_command:sh")
+    );
+    assert_eq!(
+        scope(json!({ "command": "git", "outside_sandbox": false })).as_deref(),
+        Some("command:git")
+    );
+    for scope in ["command:git", "host_command:git"] {
+        assert!(
+            flow_like_types::tool_grant::is_grant_scope(scope),
+            "{scope}"
+        );
+    }
 }
 
 #[test]

@@ -13,13 +13,12 @@ import {
 	normalizeAppPublicationRequests,
 } from "@flow-like/flow-like-ui/components/settings/visibility-status/app-publication-review-card";
 import { useQuery } from "@tanstack/react-query";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 
 export default function Page() {
 	const backend = useBackend();
 	const searchParams = useSearchParams();
-	const router = useRouter();
-	const id = searchParams.get("id");
+	const id = searchParams.get("id") ?? "";
 
 	const permissions = useAppPermissions(id);
 	/** `GET /apps/{id}/publication` is `ensure_permission!(.., Admin)`. */
@@ -56,7 +55,6 @@ export default function Page() {
 			appId={id}
 			isLoading={publicationRequests.isLoading}
 			error={publicationRequests.error}
-			onBack={() => router.push(`/library/config?id=${id}`)}
 		/>
 	);
 }

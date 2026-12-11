@@ -486,6 +486,11 @@ fn approval_session_key(spec: &PlatformToolSpec, args: &Value) -> String {
     if spec.name == "code_run" {
         return format!("code_run:network:{}", network_hosts(args).join(","));
     }
+    if spec.name == flow_like_bot_tools::shell::SHELL_RUN {
+        let scope = flow_like_bot_tools::shell::grant_scope(args)
+            .unwrap_or_else(|| blake3::hash(args.to_string().as_bytes()).to_string());
+        return format!("shell_run:{scope}");
+    }
     if spec.name == flow_like_bot_tools::web::WEB_REQUEST {
         let scope = flow_like_bot_tools::web::grant_scopes(args)
             .map(|scopes| scopes.join(","))
@@ -3384,6 +3389,29 @@ mod tests {
         }
         assert!(schema["properties"]["run_id"].is_object());
         assert!(schema["properties"]["forecast_id"].is_object());
+    }
+
+    /// A session approval covers one program, and a program outside the sandbox only on its own.
+    #[test]
+    fn shell_approval_is_resolved_per_program_and_sandbox() {
+        let spec = super::super::capability_tools::bot_tool_spec("shell_run").unwrap();
+        let key = |args: Value| resolve_tool_approval(&spec, &args).session_key;
+        assert_eq!(
+            key(json!({ "command": "/usr/bin/git" })),
+            "shell_run:command:git"
+        );
+        assert_eq!(
+            key(json!({ "command": "git", "outside_sandbox": true })),
+            "shell_run:host_command:git"
+        );
+        assert_eq!(
+            key(json!({ "command": "ls | wc", "shell": true })),
+            "shell_run:command:sh"
+        );
+        assert_ne!(
+            key(json!({ "command": "git" })),
+            key(json!({ "command": "curl" }))
+        );
     }
 
     /// Approval is resolved per operation. Approving one table drop cannot authorize other drops.

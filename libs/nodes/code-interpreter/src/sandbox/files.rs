@@ -56,11 +56,18 @@ pub(super) struct Scripts {
     pub code_name: &'static str,
 }
 
+/// A Python run's `micropip`: what to install before the code runs, and its guest settings.
+pub(super) struct Micropip {
+    pub install: Vec<String>,
+    pub config: serde_json::Value,
+}
+
 pub(super) async fn stage(
     root: &Path,
     request: &SandboxRequest,
     network: &GuestNetwork,
     scripts: &Scripts,
+    micropip: Option<&Micropip>,
 ) -> Result<()> {
     let write = |name: &'static str, data: Vec<u8>| async move {
         tokio::fs::write(root.join(name), data)
@@ -77,8 +84,9 @@ pub(super) async fn stage(
     write(
         "config.json",
         serde_json::to_vec(&serde_json::json!({
-            "packages": [],
-            "package_allowlist": [],
+            "packages": micropip.map(|m| m.install.as_slice()).unwrap_or_default(),
+            "package_allowlist": null,
+            "micropip": micropip.map(|m| &m.config),
             "network_enabled": network.is_enabled(),
             "allowed_hosts": [],
             "max_output_bytes": request.limits.max_output_bytes,
@@ -86,6 +94,9 @@ pub(super) async fn stage(
         }))?,
     )
     .await?;
+    if micropip.is_some() {
+        crate::pyodide::packages::stage(root).await?;
+    }
 
     tokio::fs::create_dir_all(root.join("out"))
         .await

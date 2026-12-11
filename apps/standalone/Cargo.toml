@@ -1,6 +1,6 @@
 [package]
 name = "flow-like-standalone"
-version = "0.1.20"
+version = "0.1.21"
 edition = "2024"
 description = "Persistent Flow-Like device agent and project service host"
 
@@ -120,6 +120,10 @@ flow-like-model-provider = { workspace = true, optional = true }
 
 [target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
 flow-like-bot-machine = { workspace = true, optional = true }
+
+# WASIX for the bot shell; Wasmer's coroutines (corosensei) have no AArch64 Windows support.
+[target.'cfg(not(all(windows, target_arch = "aarch64")))'.dependencies]
+flow-like-bot-tools = { workspace = true, optional = true, features = ["wasix"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

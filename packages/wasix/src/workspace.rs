@@ -163,7 +163,7 @@ fn confined(root: &Path, relative: &Path) -> Result<PathBuf> {
     Ok(root.join(relative))
 }
 
-async fn write_file(fs: &dyn FileSystem, path: &Path, bytes: &[u8]) -> Result<()> {
+pub async fn write_file(fs: &dyn FileSystem, path: &Path, bytes: &[u8]) -> Result<()> {
     let mut file = fs
         .new_open_options()
         .write(true)
@@ -176,7 +176,7 @@ async fn write_file(fs: &dyn FileSystem, path: &Path, bytes: &[u8]) -> Result<()
     Ok(())
 }
 
-async fn read_file(fs: &dyn FileSystem, path: &Path) -> Result<Vec<u8>> {
+pub async fn read_file(fs: &dyn FileSystem, path: &Path) -> Result<Vec<u8>> {
     let mut file = fs
         .new_open_options()
         .read(true)

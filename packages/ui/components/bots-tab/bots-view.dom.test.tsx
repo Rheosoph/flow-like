@@ -45,6 +45,7 @@ const actual = {
 	locales: { ...(await import("@flow-like/locales")) },
 	navigation: { ...(await import("next/navigation")) },
 	oidc: { ...(await import("react-oidc-context")) },
+	apiAccount: { ...(await import("../../hooks/use-api-account-id")) },
 	chatBody: { ...(await import(CHAT_BODY)) },
 	chatStream: { ...(await import(CHAT_STREAM)) },
 	editor: { ...(await import(EDITOR)) },
@@ -64,6 +65,10 @@ mock.module("next/navigation", () => ({
 	useRouter: () => ({ replace: navigation.replace, push: () => {} }),
 	usePathname: () => "/bots",
 	useSearchParams: () => navigation.params,
+}));
+mock.module("../../hooks/use-api-account-id", () => ({
+	...actual.apiAccount,
+	useApiAccountId: () => "me",
 }));
 mock.module("react-oidc-context", () => ({
 	...actual.oidc,
@@ -291,6 +296,7 @@ afterAll(async () => {
 	mock.module("@flow-like/locales", () => actual.locales);
 	mock.module("next/navigation", () => actual.navigation);
 	mock.module("react-oidc-context", () => actual.oidc);
+	mock.module("../../hooks/use-api-account-id", () => actual.apiAccount);
 	mock.module(CHAT_BODY, () => actual.chatBody);
 	mock.module(CHAT_STREAM, () => actual.chatStream);
 	mock.module(EDITOR, () => actual.editor);

@@ -1,22 +1,16 @@
 "use client";
 
 import { useTranslation } from "@flow-like/locales";
-import {
-	CheckIcon,
-	ExternalLinkIcon,
-	Loader2Icon,
-	TriangleAlertIcon,
-} from "lucide-react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { CheckIcon, Loader2Icon, TriangleAlertIcon } from "lucide-react";
 import { useCallback, useMemo } from "react";
 import { useAppPermissions } from "../../../hooks/use-app-permissions";
 import { useInvoke } from "../../../hooks/use-invoke";
 import { RolePermissions } from "../../../lib/permission/role-permission";
 import type { IAppShowcaseSettings } from "../../../lib/schema/app/showcase";
+import { cn } from "../../../lib/utils";
 import { useBackend } from "../../../state/backend-state";
 import { Button } from "../../ui/button";
 import { Card, CardContent } from "../../ui/card";
-import { Separator } from "../../ui/separator";
 import { Skeleton } from "../../ui/skeleton";
 import { SectionLockedPanel } from "../permission/permission-gate";
 import { ShowcaseGroupCard } from "./showcase-group-card";
@@ -35,7 +29,9 @@ import {
 	useShowcaseSettings,
 } from "./use-showcase-settings";
 
-function SaveIndicator({ state }: Readonly<{ state: ShowcaseSaveState }>) {
+export function ShowcaseSaveIndicator({
+	state,
+}: Readonly<{ state: ShowcaseSaveState }>) {
 	const { t } = useTranslation("store");
 	if (state === "idle") return null;
 	const Icon =
@@ -66,14 +62,20 @@ function SaveIndicator({ state }: Readonly<{ state: ShowcaseSaveState }>) {
 	);
 }
 
-export function ShowcaseSettingsPage() {
+/**
+ * What visitors see on the public store page. Owner-only, autosaved, and
+ * mounted as the last section of the Listing tab. An offline project has no
+ * store page, so it gets a note instead of switches it could not use.
+ */
+export function ShowcaseSettingsSection({
+	appId,
+	offline,
+	className,
+}: Readonly<{ appId: string; offline: boolean; className?: string }>) {
 	const { t } = useTranslation("store");
-	const router = useRouter();
-	const searchParams = useSearchParams();
-	const appId = searchParams.get("id") ?? "";
 	const backend = useBackend();
 	const permissions = useAppPermissions(appId);
-	const canEdit = permissions.can(RolePermissions.Owner);
+	const canEdit = permissions.can(RolePermissions.Owner) && !offline;
 
 	const tables = useInvoke(
 		backend.dbState.listTables,
@@ -121,13 +123,68 @@ export function ShowcaseSettingsPage() {
 
 	if (!appId) return null;
 
+	const body = offline ? (
+		<p className="rounded-lg border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">
+			{t(
+				"showcaseSettingOffline",
+				"An offline project has no store page. Bring it online to choose what visitors see.",
+			)}
+		</p>
+	) : !canEdit ? (
+		<SectionLockedPanel
+			feature={t("showcaseSettingTitle", "Store page")}
+			description={t(
+				"showcaseSettingLocked",
+				"Only owners of this app can choose what its store page shows.",
+			)}
+			missing={[RolePermissions.Owner]}
+			roleName={permissions.roleName}
+		/>
+	) : error && !settings ? (
+		<Card>
+			<CardContent className="flex items-center justify-between gap-3 py-4 text-sm">
+				<span className="text-destructive">
+					{t(
+						"showcaseSettingLoadFailed",
+						"Could not load the store page settings.",
+					)}
+				</span>
+			</CardContent>
+		</Card>
+	) : isLoading || !settings ? (
+		<div className="flex flex-col gap-3">
+			<Skeleton className="h-24 w-full" />
+			<Skeleton className="h-40 w-full" />
+		</div>
+	) : (
+		<div className="flex flex-col gap-3">
+			{specs.map((spec: ShowcaseGroupSpec) => (
+				<ShowcaseGroupCard
+					key={spec.id}
+					spec={spec}
+					settings={settings as IAppShowcaseSettings}
+					readFlag={readFlag}
+					readList={readList}
+					onFlag={setFlag}
+					onItem={toggleItem}
+				/>
+			))}
+			<p className="text-xs text-muted-foreground">
+				{t("showcaseSettingFooter", "Hidden items are never sent to visitors.")}
+			</p>
+		</div>
+	);
+
 	return (
-		<div className="mx-auto flex w-full max-w-3xl flex-col gap-5 p-4 pb-8">
+		<section
+			id="store-page"
+			className={cn("flex scroll-mt-4 flex-col gap-4", className)}
+		>
 			<div className="flex flex-wrap items-start justify-between gap-3">
-				<div>
-					<h1 className="text-2xl font-bold tracking-tight">
+				<div className="space-y-0.5">
+					<h2 className="text-base font-semibold">
 						{t("showcaseSettingTitle", "Store page")}
-					</h1>
+					</h2>
 					<p className="max-w-prose text-sm text-muted-foreground">
 						{t(
 							"showcaseSettingIntro",
@@ -137,7 +194,7 @@ export function ShowcaseSettingsPage() {
 				</div>
 				{canEdit && (
 					<div className="flex flex-wrap items-center gap-2">
-						<SaveIndicator state={saveState} />
+						<ShowcaseSaveIndicator state={saveState} />
 						<Button
 							variant="outline"
 							size="sm"
@@ -154,63 +211,10 @@ export function ShowcaseSettingsPage() {
 						>
 							{t("showcaseSettingAllOn", "All on")}
 						</Button>
-						<Button size="sm" onClick={() => router.push(`/store?id=${appId}`)}>
-							<ExternalLinkIcon className="size-4" />
-							{t("showcaseSettingOpenStorePage", "Open store page")}
-						</Button>
 					</div>
 				)}
 			</div>
-
-			{!canEdit ? (
-				<SectionLockedPanel
-					feature={t("showcaseSettingTitle", "Store page")}
-					description={t(
-						"showcaseSettingLocked",
-						"Only owners of this app can choose what its store page shows.",
-					)}
-					missing={[RolePermissions.Owner]}
-					roleName={permissions.roleName}
-				/>
-			) : error && !settings ? (
-				<Card>
-					<CardContent className="flex items-center justify-between gap-3 py-4 text-sm">
-						<span className="text-destructive">
-							{t(
-								"showcaseSettingLoadFailed",
-								"Could not load the store page settings.",
-							)}
-						</span>
-					</CardContent>
-				</Card>
-			) : isLoading || !settings ? (
-				<div className="flex flex-col gap-3">
-					<Skeleton className="h-24 w-full" />
-					<Skeleton className="h-40 w-full" />
-					<Skeleton className="h-32 w-full" />
-				</div>
-			) : (
-				<div className="flex flex-col gap-3">
-					{specs.map((spec: ShowcaseGroupSpec) => (
-						<ShowcaseGroupCard
-							key={spec.id}
-							spec={spec}
-							settings={settings as IAppShowcaseSettings}
-							readFlag={readFlag}
-							readList={readList}
-							onFlag={setFlag}
-							onItem={toggleItem}
-						/>
-					))}
-					<Separator />
-					<p className="text-xs text-muted-foreground">
-						{t(
-							"showcaseSettingFooter",
-							"Hidden items are never sent to visitors.",
-						)}
-					</p>
-				</div>
-			)}
-		</div>
+			{body}
+		</section>
 	);
 }

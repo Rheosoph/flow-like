@@ -11,21 +11,28 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
+use async_trait::async_trait;
 use flow_like_types::egress::is_public_ip;
-use flow_like_wasix::workspace::{CopyLimits, load_dir, store_dir};
+use flow_like_wasix::virtual_fs::{FileSystem, mem_fs};
+use flow_like_wasix::workspace::{CopyLimits, load_dir, read_file, store_dir, write_file};
 use flow_like_wasix::{
-    EXIT_TRAPPED, EgressPolicy, FsBudget, Layer, PinnedPackage, Sandbox, SandboxConfig,
-    SandboxOutput, SandboxRun,
+    EXIT_TRAPPED, EgressPolicy, FsBudget, Layer, Mount, PinnedPackage, Sandbox, SandboxConfig,
+    SandboxRun,
 };
+use serde::{Deserialize, Serialize};
 use tokio::sync::OnceCell;
 
 use super::artifact::{ArtifactSource, ArtifactStore, HttpArtifactSource, RuntimeArtifact};
 pub use super::wasix_layer::{PYTHON_LAYER, PYTHON_LAYER_VERSION};
+use super::wasix_worker::{WorkerCommand, WorkerPool};
 use super::{
     NetworkPolicy, SandboxLimits, SandboxRequest, SandboxResponse, SandboxStatus, default_data_dir,
     files, resolve_interpreter, respond,
 };
 use crate::pyodide::network::{GuestNetwork, host_without_port};
+use crate::pyodide::packages::{
+    self, Mailbox, PackageFetcher, PackageTarget, ServeGuard, request_id,
+};
 use crate::pyodide::runtime::{BOOTSTRAP_SCRIPT, GuestOutcome, GuestRun};
 
 /// A Wasmer registry package by the name its dependents use.
@@ -111,6 +118,8 @@ const MAX_GUEST_FILES: usize = 10_000;
 /// Room in memory for what a program writes to `/tmp` and its own directories, on top of the
 /// copy of `/flow`.
 const SCRATCH_BYTES: u64 = 256 * 1024 * 1024;
+/// Where micropip installs inside the guest: in its memory, outside the `/flow` copied back.
+const GUEST_SITE: &str = "/tmp/flow-site";
 
 /// The environment a run needs to import the library layer.
 pub fn python_env() -> Vec<(String, String)> {
@@ -126,6 +135,8 @@ pub struct WasixHost {
     prebuilt: Option<Prebuilt>,
     sandbox: OnceCell<Arc<Sandbox>>,
     python_layer: OnceCell<Arc<Layer>>,
+    fetcher: Arc<PackageFetcher>,
+    workers: Option<WorkerPool>,
 }
 
 /// What [`WasixHost::prepare`] left in a data directory.
@@ -150,18 +161,29 @@ impl WasixHost {
         let data_dir = data_dir.into();
         Self {
             store: ArtifactStore::new(data_dir.join(ARTIFACTS_DIR), source),
+            fetcher: Arc::new(PackageFetcher::new(Some(data_dir.join("pypi")))),
             data_dir,
             prebuilt: None,
             sandbox: OnceCell::new(),
             python_layer: OnceCell::new(),
+            workers: None,
         }
+    }
+
+    /// Runs every program in worker processes started with `command`, each its own host over
+    /// this data directory (see [`super::wasix_worker`]).
+    pub fn with_workers(mut self, command: WorkerCommand) -> Self {
+        self.workers = Some(WorkerPool::new(command));
+        self
     }
 
     /// Uses what `dir` carries ready (see [`WasixHost::prepare`]) before downloading or compiling.
     /// Modules it lacks compile into memory only: the hosts that carry one (executor images) run
-    /// one process per environment, and their `/tmp` is small or memory-backed.
+    /// one process per environment, and their `/tmp` is small or memory-backed. For the same
+    /// reason micropip's downloads are not kept on disk there.
     pub fn with_prebuilt(mut self, dir: impl Into<PathBuf>) -> Self {
         let dir = dir.into();
+        self.fetcher = Arc::new(PackageFetcher::new(None));
         self.prebuilt = Some(Prebuilt {
             store: ArtifactStore::new(
                 dir.join(ARTIFACTS_DIR),
@@ -318,13 +340,6 @@ impl WasixHost {
         let limits = &request.limits;
         let staged =
             files::validate_inputs(&request.files, limits.max_input_bytes).map_err(error)?;
-        let (sandbox, layer) =
-            tokio::try_join!(self.sandbox(), self.python_layer()).map_err(|e| {
-                (
-                    SandboxStatus::Unavailable,
-                    format!("python runtime is not ready: {e:#}"),
-                )
-            })?;
 
         let exec_dir = tempfile::Builder::new()
             .prefix("flow-wasix-")
@@ -332,8 +347,8 @@ impl WasixHost {
             .context("create sandbox directory")
             .map_err(error)?;
         let root = exec_dir.path();
-        let egress = egress(&request.network);
-        let network = if egress.is_some() {
+        let hosts = allowed_hosts(&request.network);
+        let network = if hosts.is_some() {
             GuestNetwork::PublicInternet
         } else {
             GuestNetwork::Off
@@ -343,49 +358,278 @@ impl WasixHost {
             bootstrap: BOOTSTRAP_SCRIPT,
             code_name: "code.py",
         };
-        files::stage(root, &request, &network, &scripts)
+        let micropip = files::Micropip {
+            install: super::packages_to_install(&request.packages),
+            config: packages::guest_config(PackageTarget::Wasix, GUEST_FLOW, GUEST_SITE),
+        };
+        files::stage(root, &request, &network, &scripts, Some(&micropip))
             .await
             .map_err(error)?;
         let copy = copy_limits(limits);
-        let budget = FsBudget::shared(file_budget(copy));
-        let flow = load_dir(root, copy, &budget).await.map_err(error)?;
-        let site = layer.filesystem(&budget).map_err(error)?;
-
-        let output = sandbox
-            .run(
-                SandboxRun {
+        let output = self
+            .run_dir(
+                DirRun {
                     command: "python".to_string(),
                     args: vec![format!("{GUEST_FLOW}/{}", scripts.bootstrap_name)],
-                    env: python_env()
-                        .into_iter()
-                        .chain([("HOME".to_string(), "/tmp".to_string())])
-                        .collect(),
+                    env: vec![("HOME".to_string(), "/tmp".to_string())],
                     cwd: Some(format!("{GUEST_FLOW}/out")),
-                    stdin: Vec::new(),
-                    mounts: vec![
-                        (GUEST_FLOW.to_string(), flow.clone()),
-                        (PYTHON_LAYER_PATH.to_string(), site),
-                    ],
-                    egress,
-                    wall_time: limits.wall_time,
+                    stdin: String::new(),
+                    dir: root.to_path_buf(),
+                    guest_dir: GUEST_FLOW.to_string(),
+                    max_files: copy.max_files,
+                    max_file_bytes: copy.max_file_bytes,
+                    max_total_bytes: copy.max_total_bytes,
+                    file_budget: file_budget(copy),
+                    layer: LayerUse::Required,
+                    hosts,
+                    wall_time_ms: duration_ms(limits.wall_time),
                     output_bytes: limits.max_output_bytes,
-                    fs_budget: budget,
+                    micropip: true,
                 },
                 &|| false,
             )
-            .await;
-        if let Some(message) = output.start_error {
-            return Err((SandboxStatus::Error, message));
-        }
-        let kept = store_dir(&*flow, root, copy).await;
+            .await
+            .map_err(|failure| match failure {
+                DirFailure::Unavailable(message) => (
+                    SandboxStatus::Unavailable,
+                    format!("python runtime is not ready: {message}"),
+                ),
+                DirFailure::NotStarted(message) => (SandboxStatus::Error, message),
+            })?;
+        let store_error = output.store_error.clone();
         let mut response = respond(root, &staged, &request, guest_run(output)).await;
-        if let Err(error) = kept {
+        if let Some(error) = store_error {
             response.truncated.files = true;
             response.stderr.push_str(&format!(
-                "\n[sandbox] Some files were not returned: {error:#}"
+                "\n[sandbox] Some files were not returned: {error}"
             ));
         }
         Ok(response)
+    }
+
+    /// Runs `run` over a copy of its host directory: in a worker process when this host has
+    /// workers (see [`super::wasix_worker`]), else here.
+    pub async fn run_dir(
+        &self,
+        run: DirRun,
+        cancelled: &(dyn Fn() -> bool + Sync),
+    ) -> std::result::Result<DirOutput, DirFailure> {
+        match &self.workers {
+            Some(workers) => workers.run(run, cancelled).await,
+            None => self.run_dir_here(run, cancelled, &|_| {}).await,
+        }
+    }
+
+    /// [`Self::run_dir`] in this process; `progress` hears when the program starts and ends.
+    pub(super) async fn run_dir_here(
+        &self,
+        run: DirRun,
+        cancelled: &(dyn Fn() -> bool + Sync),
+        progress: &(dyn Fn(RunPhase) + Sync),
+    ) -> std::result::Result<DirOutput, DirFailure> {
+        let sandbox = self
+            .sandbox()
+            .await
+            .map_err(|error| DirFailure::Unavailable(format!("{error:#}")))?;
+        let copy = CopyLimits {
+            max_files: run.max_files,
+            max_file_bytes: run.max_file_bytes,
+            max_total_bytes: run.max_total_bytes,
+        };
+        let budget = FsBudget::shared(run.file_budget);
+        let dir = load_dir(&run.dir, copy, &budget).await.map_err(|error| {
+            DirFailure::NotStarted(format!(
+                "The working directory could not be copied into the sandbox: {error:#}"
+            ))
+        })?;
+
+        let mut env = run.env;
+        let mut mounts: Vec<Mount> = vec![(run.guest_dir.clone(), dir.clone())];
+        let mut layer_error = None;
+        match self
+            .python_layer()
+            .await
+            .and_then(|layer| layer.filesystem(&budget))
+        {
+            Ok(site) => {
+                env.extend(python_env());
+                mounts.push((PYTHON_LAYER_PATH.to_string(), site));
+            }
+            Err(error) if run.layer == LayerUse::Required => {
+                return Err(DirFailure::Unavailable(format!("{error:#}")));
+            }
+            Err(error) => layer_error = Some(format!("{error:#}")),
+        }
+        let package_server = run
+            .micropip
+            .then(|| ServeGuard::spawn(Arc::new(MemMailbox(dir.clone())), self.fetcher.clone()));
+
+        progress(RunPhase::Started);
+        let output = sandbox
+            .run(
+                SandboxRun {
+                    command: run.command,
+                    args: run.args,
+                    env,
+                    cwd: run.cwd,
+                    stdin: run.stdin.into_bytes(),
+                    mounts,
+                    egress: run.hosts.map(egress_policy),
+                    wall_time: Duration::from_millis(run.wall_time_ms),
+                    output_bytes: run.output_bytes,
+                    fs_budget: budget,
+                },
+                cancelled,
+            )
+            .await;
+        drop(package_server);
+        progress(RunPhase::Ran);
+        if let Some(message) = output.start_error {
+            return Err(DirFailure::NotStarted(message));
+        }
+        let store_error = store_dir(&*dir, &run.dir, copy)
+            .await
+            .err()
+            .map(|error| format!("{error:#}"));
+        Ok(DirOutput {
+            exit_code: output.exit_code,
+            timed_out: output.timed_out,
+            cancelled: output.cancelled,
+            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+            stdout_omitted: output.stdout_omitted,
+            stderr_omitted: output.stderr_omitted,
+            error: output.error,
+            duration_ms: duration_ms(output.duration),
+            layer_error,
+            store_error,
+        })
+    }
+}
+
+/// One run over a host directory: copied into the guest's memory at `guest_dir`, run, and what
+/// the program leaves there copied back. Crosses into a worker process as JSON.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DirRun {
+    pub command: String,
+    pub args: Vec<String>,
+    pub env: Vec<(String, String)>,
+    /// The working directory inside the sandbox.
+    pub cwd: Option<String>,
+    pub stdin: String,
+    pub dir: PathBuf,
+    pub guest_dir: String,
+    pub max_files: usize,
+    pub max_file_bytes: u64,
+    pub max_total_bytes: u64,
+    /// Memory for the copy, what the program writes and `/tmp`.
+    pub file_budget: usize,
+    pub layer: LayerUse,
+    /// Hosts the program may reach, at public addresses only; `None`: no network.
+    pub hosts: Option<Vec<String>>,
+    pub wall_time_ms: u64,
+    /// Per stream; the start and the end are kept.
+    pub output_bytes: usize,
+    /// Answers micropip's downloads through `<guest_dir>/.pip`.
+    pub micropip: bool,
+}
+
+/// Whether a run needs Python's library layer mounted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LayerUse {
+    /// The run fails as unavailable without it.
+    Required,
+    /// The run goes ahead without it and says why in [`DirOutput::layer_error`].
+    Optional,
+}
+
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+pub struct DirOutput {
+    pub exit_code: Option<i32>,
+    pub timed_out: bool,
+    pub cancelled: bool,
+    pub stdout: String,
+    pub stderr: String,
+    pub stdout_omitted: u64,
+    pub stderr_omitted: u64,
+    /// The process ended without an exit code, e.g. a trap.
+    pub error: Option<String>,
+    pub duration_ms: u64,
+    pub layer_error: Option<String>,
+    /// Why changed files did not all come back.
+    pub store_error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum DirFailure {
+    /// The sandbox or a library it needs could not be readied.
+    Unavailable(String),
+    /// The program never started.
+    NotStarted(String),
+}
+
+impl std::fmt::Display for DirFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unavailable(message) | Self::NotStarted(message) => f.write_str(message),
+        }
+    }
+}
+
+/// When the program of a run starts and when it has ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum RunPhase {
+    Started,
+    Ran,
+}
+
+fn duration_ms(duration: Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+}
+
+/// micropip's mailbox in a run's in-memory `/flow`, mounted at [`GUEST_FLOW`].
+struct MemMailbox(Arc<mem_fs::FileSystem>);
+
+impl MemMailbox {
+    fn path(dir: &str, name: &str) -> PathBuf {
+        PathBuf::from(format!("/.pip/{dir}/{name}"))
+    }
+}
+
+#[async_trait]
+impl Mailbox for MemMailbox {
+    async fn pending(&self) -> Result<Vec<String>> {
+        let mut ids = Vec::new();
+        for entry in self.0.read_dir(Path::new("/.pip/req"))? {
+            if let Some(id) = entry?
+                .path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .and_then(request_id)
+            {
+                ids.push(id.to_string());
+            }
+        }
+        Ok(ids)
+    }
+
+    async fn take(&self, id: &str) -> Result<Vec<u8>> {
+        let path = Self::path("req", &format!("{id}.json"));
+        let bytes = read_file(&*self.0, &path).await?;
+        self.0.remove_file(&path)?;
+        Ok(bytes)
+    }
+
+    async fn answer(&self, id: &str, status: &[u8], body: &[u8]) -> Result<()> {
+        if !body.is_empty() {
+            write_file(&*self.0, &Self::path("res", &format!("{id}.body")), body).await?;
+        }
+        let part = Self::path("res", &format!("{id}.part"));
+        write_file(&*self.0, &part, status).await?;
+        self.0
+            .rename(&part, &Self::path("res", &format!("{id}.json")))
+            .await?;
+        Ok(())
     }
 }
 
@@ -416,7 +660,7 @@ fn layer_dir(root: &Path) -> PathBuf {
     root.join(LAYERS_DIR).join(PYTHON_LAYER_VERSION)
 }
 
-fn guest_run(output: SandboxOutput) -> GuestRun {
+fn guest_run(output: DirOutput) -> GuestRun {
     let outcome = match (output.timed_out, output.error, output.exit_code) {
         (true, _, _) => GuestOutcome::TimedOut,
         (_, Some(error), _) => GuestOutcome::Failed(error),
@@ -427,13 +671,13 @@ fn guest_run(output: SandboxOutput) -> GuestRun {
     };
     GuestRun {
         outcome,
-        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        stdout: output.stdout,
+        stderr: output.stderr,
     }
 }
 
-/// Only names the call listed, and only public addresses they resolve to.
-fn egress(policy: &NetworkPolicy) -> Option<EgressPolicy> {
+/// The names the call listed, lowercased and without ports; `None`: no network.
+fn allowed_hosts(policy: &NetworkPolicy) -> Option<Vec<String>> {
     let NetworkPolicy::AllowHosts(hosts) = policy else {
         return None;
     };
@@ -446,10 +690,15 @@ fn egress(policy: &NetworkPolicy) -> Option<EgressPolicy> {
         })
         .filter(|host| !host.is_empty())
         .collect();
-    (!hosts.is_empty()).then(|| EgressPolicy {
+    (!hosts.is_empty()).then_some(hosts)
+}
+
+/// Only `hosts`, and only public addresses they resolve to.
+fn egress_policy(hosts: Vec<String>) -> EgressPolicy {
+    EgressPolicy {
         hosts,
         allow_ip: Arc::new(is_public_ip),
-    })
+    }
 }
 
 fn file_budget(copy: CopyLimits) -> usize {
@@ -547,17 +796,28 @@ fn site_path(entry: &Path) -> Option<PathBuf> {
         .then_some(rest)
 }
 
+/// The process's host: in worker processes once [`super::wasix_worker::enable`] was called.
 pub fn shared_wasix() -> Arc<WasixHost> {
     static SHARED: OnceLock<Arc<WasixHost>> = OnceLock::new();
     SHARED
         .get_or_init(|| {
-            let host = WasixHost::new(default_data_dir());
-            Arc::new(match std::env::var_os(PREBUILT_DIR_ENV) {
-                Some(dir) => host.with_prebuilt(dir),
+            let data_dir = default_data_dir();
+            let host = local_host(&data_dir);
+            Arc::new(match super::wasix_worker::enabled_command(&data_dir) {
+                Some(command) => host.with_workers(command),
                 None => host,
             })
         })
         .clone()
+}
+
+/// A host running programs in this process, with what [`PREBUILT_DIR_ENV`] names.
+pub(super) fn local_host(data_dir: &Path) -> WasixHost {
+    let host = WasixHost::new(data_dir);
+    match std::env::var_os(PREBUILT_DIR_ENV) {
+        Some(dir) => host.with_prebuilt(dir),
+        None => host,
+    }
 }
 
 #[cfg(test)]
@@ -655,14 +915,16 @@ mod tests {
 
     #[test]
     fn network_names_lose_ports_and_case_and_nothing_listed_means_none() {
-        assert!(egress(&NetworkPolicy::Off).is_none());
-        assert!(egress(&NetworkPolicy::AllowHosts(Vec::new())).is_none());
-        let policy = egress(&NetworkPolicy::AllowHosts(vec![
-            "API.Example.com:8443".to_string(),
-            "example.org.".to_string(),
-            "[2001:db8::1]".to_string(),
-        ]))
-        .unwrap();
+        assert!(allowed_hosts(&NetworkPolicy::Off).is_none());
+        assert!(allowed_hosts(&NetworkPolicy::AllowHosts(Vec::new())).is_none());
+        let policy = egress_policy(
+            allowed_hosts(&NetworkPolicy::AllowHosts(vec![
+                "API.Example.com:8443".to_string(),
+                "example.org.".to_string(),
+                "[2001:db8::1]".to_string(),
+            ]))
+            .unwrap(),
+        );
         assert_eq!(
             policy.hosts,
             ["api.example.com", "example.org", "2001:db8::1"]

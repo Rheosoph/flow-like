@@ -234,6 +234,20 @@ const ROWS: Row[] = [
 		undefined,
 		["command:sh"],
 	],
+	[
+		"outside the sandbox is approved apart",
+		"shell_run",
+		{ command: "/usr/bin/Git", outside_sandbox: true },
+		undefined,
+		["host_command:git"],
+	],
+	[
+		"a script outside the sandbox is host sh",
+		"shell_run",
+		{ command: "open -a Notes", shell: true, outside_sandbox: true },
+		undefined,
+		["host_command:sh"],
+	],
 	["shell_run without a command", "shell_run", {}, undefined, null],
 	[
 		"http_request is asked every time",

@@ -291,6 +291,7 @@
 	"noDescription": "説明なし",
 	"noDestinations": "移動先がありません",
 	"noExampleMessages": "サンプルメッセージはありません",
+	"noInterfaceYetOpenedEventSettings": "",
 	"noMcpSetupRegisteredYet": "MCP設定はまだ登録されていません。",
 	"noPromptArguments": "プロンプト引数はありません。",
 	"noResponseBody": "レスポンスボディがありません",

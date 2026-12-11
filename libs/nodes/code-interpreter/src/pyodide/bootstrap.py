@@ -8,7 +8,10 @@ It is embedded in the Rust binary (include_str!) and written to the WASI
 Layout expected inside the WASM /flow directory:
   code.py            — user-supplied Python code
   inputs.json        — JSON object passed as `inputs` dict
-  config.json        — execution options (packages, allowlists, etc.)
+  config.json        — execution options (packages, allowlists, micropip, etc.)
+  .lib/micropip.py   — micropip, when the host answers package downloads
+  .pip/req, .pip/res — micropip's download requests and the host's answers
+  .home/             — HOME, when the guest has none
   ws_manifest.json   — list of relative paths available in the workspace
   ws_pending/        — Python writes request files here (UUID → relative path)
   ws_data/           — Rust writes fetched file bytes here (mirrored structure)
@@ -204,43 +207,81 @@ packages: list = config.get("packages", [])
 # ["pkg1", ...] → only listed packages allowed
 package_allowlist = config.get("package_allowlist")  # None or list[str]
 
-# ─── Package installation via micropip ───────────────────────────────────────
+# Packages call Path.home(), which raises when the guest has no HOME.
+if "HOME" not in os.environ:
+    os.environ["HOME"] = EXEC_DIR + "/.home"
+    os.makedirs(os.environ["HOME"], exist_ok=True)
 
-if packages:
+# ─── micropip ────────────────────────────────────────────────────────────────
+# The host stages `micropip.py` in `lib` and answers its downloads; packages are
+# installed into `site`, which comes first on sys.path.
+
+_micropip_config = config.get("micropip")
+if _micropip_config:
+    os.makedirs(_micropip_config["site"], exist_ok=True)
+    sys.path.insert(0, _micropip_config["site"])
+    sys.path.insert(0, _micropip_config["lib"])
+    import micropip
+
+    sys.path.remove(_micropip_config["lib"])
+    micropip._configure(_micropip_config, package_allowlist)
+
+
+# ─── Top-level await ─────────────────────────────────────────────────────────
+
+
+def _event_loop():
+    """asyncio's own loop where it can start; on WASI (no socketpair) one that sleeps."""
+    import asyncio
+
     try:
-        import micropip  # type: ignore[import]
-        import asyncio
+        import socket
 
-        async def _install_packages():
-            for pkg in packages:
-                if package_allowlist is not None and pkg not in package_allowlist:
-                    raise PermissionError(
-                        f"Package '{pkg}' is not in the allowlist. "
-                        f"Allowed: {package_allowlist!r}"
-                    )
-                await micropip.install(pkg)
+        first, second = socket.socketpair()
+        first.close()
+        second.close()
+        return asyncio.new_event_loop()
+    except (AttributeError, ImportError, OSError):
+        pass
 
-        asyncio.run(_install_packages())
+    class _SleepingSelector:
+        def select(self, timeout=None):
+            if timeout is None:
+                raise RuntimeError(
+                    "The program awaits something that never finishes: this sandbox has no "
+                    "sockets or other event sources"
+                )
+            if timeout > 0:
+                time.sleep(timeout)
+            return []
 
-    except ImportError:
-        sys.stderr.write(
-            "[flow-like] Warning: micropip is not available in this Python runtime. "
-            "Package installation skipped.\n"
-        )
-    except PermissionError as exc:
-        sys.stderr.write(f"[flow-like] Error: {exc}\n")
-        result = {
-            "outputs": {},
-            "stdout": "",
-            "stderr": str(exc),
-            "error": str(exc),
-            "success": False,
-        }
-        with open(os.path.join(EXEC_DIR, "outputs.json"), "w") as f:
-            json.dump(result, f)
-        sys.exit(1)
-    except Exception as exc:
-        sys.stderr.write(f"[flow-like] Warning: Package installation failed: {exc}\n")
+        def close(self):
+            pass
+
+    class _WasiEventLoop(asyncio.BaseEventLoop):
+        def __init__(self):
+            super().__init__()
+            self._selector = _SleepingSelector()
+
+        def _process_events(self, event_list):
+            pass
+
+        def _write_to_self(self):
+            pass
+
+    return _WasiEventLoop()
+
+
+def _run_coroutine(coroutine):
+    import asyncio
+
+    loop = _event_loop()
+    asyncio.set_event_loop(loop)
+    try:
+        return loop.run_until_complete(coroutine)
+    finally:
+        asyncio.set_event_loop(None)
+        loop.close()
 
 
 # ─── Execute user code ────────────────────────────────────────────────────────
@@ -288,21 +329,41 @@ sys.stderr = _captured_stderr
 
 _error = None
 
-try:
-    exec(  # noqa: S102 — intentional sandbox execution
-        compile(user_code, "<flow_code>", "exec"),
-        {
+if packages:
+    if not _micropip_config:
+        _error = "Installing packages is not available in this Python runtime"
+    else:
+        try:
+            micropip._install_now(packages)
+        except Exception as exc:
+            _error = f"Installing packages failed: {exc}"
+
+if _error is None:
+    try:
+        import ast
+        import inspect
+
+        _code = compile(
+            user_code,
+            "<flow_code>",
+            "exec",
+            flags=getattr(ast, "PyCF_ALLOW_TOP_LEVEL_AWAIT", 0),
+        )
+        _globals = {
             "__name__": "__main__",
             "__builtins__": __builtins__,
             "inputs": inputs,
             "outputs": outputs,
             "workspace": workspace,
-        },
-    )
-except SystemExit:
-    pass  # allow sys.exit(0) in user code
-except Exception:
-    _error = traceback.format_exc()
+        }
+        if _code.co_flags & inspect.CO_COROUTINE:
+            _run_coroutine(eval(_code, _globals))  # noqa: S307 — intentional sandbox execution
+        else:
+            exec(_code, _globals)  # noqa: S102 — intentional sandbox execution
+    except SystemExit:
+        pass  # allow sys.exit(0) in user code
+    except Exception:
+        _error = traceback.format_exc()
 
 sys.stdout = _orig_stdout
 sys.stderr = _orig_stderr

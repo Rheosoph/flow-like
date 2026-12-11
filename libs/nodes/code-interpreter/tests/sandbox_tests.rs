@@ -307,6 +307,19 @@ mod execution {
     }
 
     #[tokio::test]
+    async fn home_is_a_writable_folder_that_is_not_returned() {
+        let runtime = runtime_or_skip!();
+        let response = runtime
+            .run(python(
+                "from pathlib import Path\n(Path.home() / 'x.txt').write_text('ok')\noutputs['home'] = str(Path.home())",
+            ))
+            .await;
+        assert_eq!(response.status, SandboxStatus::Ok, "{:?}", response.error);
+        assert_eq!(response.outputs["home"], "/flow/.home");
+        assert!(response.files.is_empty(), "{:?}", response.files);
+    }
+
+    #[tokio::test]
     async fn uncaught_exception_is_an_error_with_traceback() {
         let runtime = runtime_or_skip!();
         let response = runtime.run(python("raise ValueError('boom')")).await;

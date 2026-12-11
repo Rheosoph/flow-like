@@ -19,12 +19,14 @@ use crate::secret_text::Scrubber;
 use crate::spec::{Approval, ToolSpec, schema_of};
 
 pub use backend::{ShellBackend, ShellRequest, ShellResponse};
+#[cfg(feature = "wasix")]
+pub use flow_like_catalog_code_interpreter::sandbox::wasix_worker;
 pub use local::{LocalShell, bubblewrap_args, scrubbed_env};
 pub use sync::{Skipped, confine_cwd, mirrored};
 #[cfg(feature = "wasix")]
 pub use wasix::WasixShell;
 
-/// The shell a host without one of its own offers: the WASIX sandbox (feature `wasix`).
+/// The sandbox shell: WASIX (feature `wasix`). A host's own programs are its `host_shell`.
 pub(crate) fn default_backend(limits: &crate::env::Limits) -> Option<Arc<dyn ShellBackend>> {
     #[cfg(feature = "wasix")]
     return WasixShell::new(limits)
@@ -46,6 +48,8 @@ const MAX_ARGS: usize = 64;
 const MAX_ARG_BYTES: usize = 8 * 1024;
 const MAX_STDIN_BYTES: usize = 256 * 1024;
 const MAX_SECRETS: usize = 8;
+/// bash's exit code for a command it did not find.
+const NOT_FOUND_EXIT: i32 = 127;
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ShellRunArgs {
@@ -71,12 +75,17 @@ pub struct ShellRunArgs {
     /// of the host's environment reaches the program.
     #[serde(default)]
     pub secrets: Vec<String>,
+    /// Run one of this computer's own programs instead of the sandbox (desktop app and devices
+    /// only): to open an app, or use git, a compiler or anything else the sandbox lacks. The
+    /// owner approves each program for this separately.
+    #[serde(default)]
+    pub outside_sandbox: bool,
 }
 
 pub fn specs() -> Vec<ToolSpec> {
     vec![ToolSpec {
         name: SHELL_RUN,
-        description: "Run a program in the bot's working directory, a copy of its workspace files: on a desktop or device with that machine's programs, on a server in a sandbox with bash, coreutils (ls, sort, grep, …) and python 3.13, without network. Files the program creates or changes there are saved back to the workspace and returned as handles. Output is capped (start and end are kept); the exit code, duration and whether it timed out are returned. The owner approves each new program.",
+        description: "Run a program in a sandbox with bash, coreutils (ls, sort, grep, …) and python 3.13 with numpy and pandas, without network, in the bot's working directory: a copy of its workspace files. Files the program creates or changes there are saved back to the workspace and returned as handles. On the desktop app or a bot's device, `outside_sandbox: true` runs one of that computer's own programs instead (open an app, git, a compiler), in the same working directory. Output is capped (start and end are kept); the exit code, duration and whether it timed out are returned. The owner approves each new program, and each program outside the sandbox separately.",
         capability: Some("command_line"),
         module: "shell",
         approval: Approval::Ask,
@@ -100,11 +109,39 @@ pub fn program_name(command: &str, shell: bool) -> Option<String> {
     (!base.is_empty()).then(|| base.to_string())
 }
 
-/// The grant scope of one call: `command:<program>`.
+/// The grant scope of one call: `command:<program>` in the sandbox, `host_command:<program>`
+/// outside it.
 pub fn grant_scope(args: &Value) -> Option<String> {
     let command = args.get("command")?.as_str()?;
-    let shell = args.get("shell").and_then(Value::as_bool).unwrap_or(false);
-    program_name(command, shell).map(|name| format!("command:{name}"))
+    let flag = |name: &str| args.get(name).and_then(Value::as_bool).unwrap_or(false);
+    let prefix = if flag("outside_sandbox") {
+        "host_command"
+    } else {
+        "command"
+    };
+    program_name(command, flag("shell")).map(|name| format!("{prefix}:{name}"))
+}
+
+/// The hint for a program the sandbox does not have, where the host can run its own.
+const OUTSIDE_SANDBOX_HINT: &str = "The sandbox has bash, coreutils and python only; to run a program of this computer, call shell_run again with outside_sandbox true (the owner approves it)";
+
+fn backend_for(env: &dyn ToolEnv, outside_sandbox: bool) -> ToolResult<Arc<dyn ShellBackend>> {
+    if outside_sandbox {
+        return env.host_shell().ok_or_else(|| {
+            ToolError::new(
+                code::SHELL_UNAVAILABLE,
+                "Only the desktop app and a bot's own device run programs outside the sandbox; leave outside_sandbox false",
+            )
+        });
+    }
+    env.shell().ok_or_else(|| {
+        let message = if env.host_shell().is_some() {
+            "The sandbox is unavailable on this computer; outside_sandbox true runs the command directly on it, after the owner approves"
+        } else {
+            "This host cannot run commands: only the desktop app and a bot's own device can"
+        };
+        ToolError::new(code::SHELL_UNAVAILABLE, message)
+    })
 }
 
 fn valid_secret_name(name: &str) -> bool {
@@ -199,12 +236,8 @@ async fn run_command(
     args: ShellRunArgs,
     secrets: Vec<(String, String)>,
 ) -> ToolResult<ToolOutput> {
-    let backend = env.shell().ok_or_else(|| {
-        ToolError::new(
-            code::SHELL_UNAVAILABLE,
-            "This host cannot run commands: only the desktop app and a bot's own device can",
-        )
-    })?;
+    let backend = backend_for(env, args.outside_sandbox)?;
+    let can_leave = !args.outside_sandbox && env.host_shell().is_some();
     let limits = env.limits().clone();
     let root = backend.root();
     let cwd = confine_cwd(&root, args.cwd.as_deref())?;
@@ -231,7 +264,12 @@ async fn run_command(
         )
         .await;
     if let Some(error) = &response.spawn_error {
-        return Err(ToolError::new(code::FAILED, error.clone()));
+        let message = if response.sandboxed && can_leave {
+            format!("{error}. {OUTSIDE_SANDBOX_HINT}")
+        } else {
+            error.clone()
+        };
+        return Err(ToolError::new(code::FAILED, message));
     }
     let after = sync::snapshot(&root).await;
     let pushed = sync::push(env, &root, &before, &after).await;
@@ -253,12 +291,16 @@ async fn run_command(
             .warnings
             .push("Ran sandboxed: only the working directory is writable".to_string());
     }
+    if response.sandboxed && can_leave && response.exit_code == Some(NOT_FOUND_EXIT) {
+        output.warnings.push(OUTSIDE_SANDBOX_HINT.to_string());
+    }
     output.truncated = response.stdout_omitted + response.stderr_omitted > 0;
     output.result = json!({
         "run": run,
         "command": args.command,
         "args": args.args,
         "shell": args.shell,
+        "outside_sandbox": args.outside_sandbox,
         "cwd": cwd,
         "exit_code": response.exit_code,
         "timed_out": response.timed_out,

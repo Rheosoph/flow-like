@@ -15,6 +15,11 @@ include!("application.rs");
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 fn main() {
+    #[cfg(all(
+        any(target_os = "macos", windows, target_os = "linux"),
+        not(all(windows, target_arch = "aarch64"))
+    ))]
+    serve_sandbox_worker();
     #[cfg(unix)]
     raise_open_file_limit();
     #[cfg(target_os = "linux")]
@@ -35,6 +40,22 @@ fn main() {
         }
     }
     run()
+}
+
+/// Started as a sandbox worker, serves and exits; otherwise lets this app's sandbox runs use
+/// workers of this executable.
+#[cfg(all(
+    any(target_os = "macos", windows, target_os = "linux"),
+    not(all(windows, target_arch = "aarch64"))
+))]
+fn serve_sandbox_worker() {
+    use flow_like_bot_tools::shell::wasix_worker;
+    if let Some(data_dir) = wasix_worker::requested() {
+        std::process::exit(wasix_worker::serve_blocking(data_dir));
+    }
+    if let Err(error) = wasix_worker::enable() {
+        eprintln!("Sandbox runs stay in the app process: {error}");
+    }
 }
 
 /// Apps started from Finder inherit launchd's soft limit of 256 open files

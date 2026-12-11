@@ -3470,7 +3470,7 @@ mod real_sandbox {
         env.put(WORKSPACE, "a.csv", b"x,y\n1,2\n", "text/csv");
         let outcome = call(&env, "code_run", json!({
             "language": "js",
-            "code": "import * as std from 'std';\nconst t = std.loadFile('/flow/in/a.csv');\nconsole.log(t.split('\\n').length);\noutputs.ok = true;\nconst f = std.open('o.json', 'w'); f.puts(JSON.stringify({n: 1})); f.close();",
+            "code": "const t = std.loadFile('/flow/in/a.csv');\nconsole.log(t.split('\\n').length);\noutputs.ok = true;\nconst f = std.open('o.json', 'w'); f.puts(JSON.stringify({n: 1})); f.close();",
             "files": ["a.csv"],
         })).await;
         ok(&outcome);
@@ -3526,6 +3526,25 @@ mod real_sandbox {
         ok(&outcome);
         assert_eq!(outcome.result["outputs"]["s"], 6.0);
         assert!(outcome.saved.iter().any(|h| h.path.ends_with("out/d.csv")));
+    }
+
+    #[tokio::test]
+    #[ignore = "downloads ~98 MB and from PyPI; run with SANDBOX_TEST_DOWNLOAD=1 SANDBOX_TEST_SCIENTIFIC=1 SANDBOX_TEST_PYPI=1 -- --ignored"]
+    async fn pypi_packages_install_from_the_input_and_from_code() {
+        if std::env::var("SANDBOX_TEST_SCIENTIFIC").as_deref() != Ok("1")
+            || std::env::var("SANDBOX_TEST_PYPI").as_deref() != Ok("1")
+        {
+            return;
+        }
+        let Some(env) = real_env().await else { return };
+        let outcome = call(&env, "code_run", json!({
+            "language": "python",
+            "packages": ["numpy", "humanize"],
+            "code": "import micropip, humanize\nawait micropip.install('python-slugify')\nfrom slugify import slugify\noutputs['n'] = humanize.intcomma(1234567)\noutputs['slug'] = slugify('Grüße aus Köln')",
+        })).await;
+        ok(&outcome);
+        assert_eq!(outcome.result["outputs"]["n"], "1,234,567");
+        assert_eq!(outcome.result["outputs"]["slug"], "grusse-aus-koln");
     }
 }
 

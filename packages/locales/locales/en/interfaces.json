@@ -291,6 +291,7 @@
 	"noDescription": "No description",
 	"noDestinations": "No destinations",
 	"noExampleMessages": "No example messages",
+	"noInterfaceYetOpenedEventSettings": "This app has no interface yet, so its event settings opened instead.",
 	"noMcpSetupRegisteredYet": "No MCP setup registered yet.",
 	"noPromptArguments": "No prompt arguments.",
 	"noResponseBody": "No response body",

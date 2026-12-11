@@ -42,7 +42,7 @@ pub const MAX_KEY_CHARS: usize = 256;
 
 /// Every prefix a tool's grant scopes start with (core `tool_grants::grant_scopes`, the bot-tools
 /// scope helpers and the `ask_bot` gate).
-pub const SCOPE_PREFIXES: [&str; 14] = [
+pub const SCOPE_PREFIXES: [&str; 15] = [
     "app:",
     "host:",
     "connection:",
@@ -55,6 +55,7 @@ pub const SCOPE_PREFIXES: [&str; 14] = [
     "email:",
     "person:",
     "command:",
+    "host_command:",
     "web:",
     "bot:",
 ];

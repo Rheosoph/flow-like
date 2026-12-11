@@ -16,6 +16,7 @@ import {
 	ScrollTextIcon,
 	SendIcon,
 	ServerIcon,
+	SlidersHorizontalIcon,
 	SparklesIcon,
 	SquarePenIcon,
 	StoreIcon,
@@ -26,6 +27,25 @@ import {
 import type { ForwardRefExoticComponent, RefAttributes } from "react";
 import { IAppVisibility } from "../types";
 import { RolePermissions } from "./permission/role-permission";
+
+/** Routes other surfaces link into, so a rename happens in one place. */
+export const CONFIG_ROUTES = {
+	dashboard: "/library/config",
+	listing: "/library/config/listing",
+	publishing: "/library/config/publication",
+	settings: "/library/config/settings",
+} as const;
+
+export type ConfigRoute = (typeof CONFIG_ROUTES)[keyof typeof CONFIG_ROUTES];
+
+/** A config route for one app, optionally scrolled to a section anchor. */
+export function configHref(
+	route: ConfigRoute,
+	appId: string,
+	section?: string,
+): string {
+	return `${route}?id=${appId}${section ? `#${section}` : ""}`;
+}
 
 export type ConfigNavIcon = ForwardRefExoticComponent<
 	Omit<LucideProps, "ref"> & RefAttributes<SVGSVGElement>
@@ -99,7 +119,7 @@ export function buildNavigationItems(
 
 	return [
 		{
-			href: "/library/config",
+			href: CONFIG_ROUTES.dashboard,
 			label: t("dashboard", "Dashboard"),
 			icon: SquarePenIcon,
 			description: t(
@@ -120,6 +140,17 @@ export function buildNavigationItems(
 			permissions: [RolePermissions.ReadBoards],
 		},
 		{
+			href: CONFIG_ROUTES.listing,
+			label: t("listing", "Listing"),
+			icon: StoreIcon,
+			description: t(
+				"listingNavDescription",
+				"Name, icon, description and what the store page shows",
+			),
+			group: groups.general,
+			permissions: [RolePermissions.WriteMeta],
+		},
+		{
 			href: "/library/config/appearance",
 			label: t("appearance", "Appearance"),
 			icon: PaletteIcon,
@@ -131,13 +162,14 @@ export function buildNavigationItems(
 			permissions: [RolePermissions.Owner],
 		},
 		{
-			href: "/library/config/showcase",
-			label: t("store:showcaseSettingTitle", "Store page"),
-			icon: StoreIcon,
+			href: CONFIG_ROUTES.publishing,
+			label: t("publishingTab", "Publishing"),
+			icon: SendIcon,
 			description: t(
-				"store:showcaseSettingNavDescription",
-				"Choose what visitors see on the public store page",
+				"publishingNavDescription",
+				"EU AI Act assessment, store review and auditor feedback",
 			),
+			// Offline apps cannot change visibility, so they never reach a review.
 			visibilities: [
 				IAppVisibility.Public,
 				IAppVisibility.Prototype,
@@ -145,7 +177,17 @@ export function buildNavigationItems(
 				IAppVisibility.Private,
 			],
 			group: groups.general,
-			permissions: [RolePermissions.Owner],
+			permissions: [RolePermissions.Admin],
+		},
+		{
+			href: CONFIG_ROUTES.settings,
+			label: t("settings", "Settings"),
+			icon: SlidersHorizontalIcon,
+			description: t(
+				"projectSettingsNavDescription",
+				"Visibility, sharing, status, usage limit and deletion",
+			),
+			group: groups.general,
 		},
 		{
 			href: "/library/config/flows",
@@ -386,18 +428,6 @@ export function buildNavigationItems(
 			group: groups.insights,
 			devOnly: true,
 		},
-		{
-			href: "/library/config/publication",
-			label: t("publication", "Publication"),
-			icon: SendIcon,
-			description: t(
-				"trackPublicationReviewStatusAndAuditorFeedback",
-				"Track publication review status and auditor feedback",
-			),
-			group: groups.insights,
-			devOnly: true,
-			permissions: [RolePermissions.Admin],
-		},
 	];
 }
 
@@ -405,8 +435,8 @@ export function isConfigRouteActive(
 	itemHref: string,
 	currentRoute: string,
 ): boolean {
-	if (itemHref === "/library/config") {
-		return currentRoute === "/library/config";
+	if (itemHref === CONFIG_ROUTES.dashboard) {
+		return currentRoute === CONFIG_ROUTES.dashboard;
 	}
 	return currentRoute.startsWith(itemHref);
 }

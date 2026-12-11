@@ -14,6 +14,8 @@ import { useBackend } from "../state/backend-state";
 // Standalone read-only renderers can mount without an application query provider.
 // This client never fetches or stores an account response.
 const disconnectedClient = new QueryClient();
+// Hosts and harnesses without a user state read no account.
+const noUserState = {};
 
 /** Server ownership uses /user/info.id. ID-token subjects may be pairwise per client. */
 export function useApiAccountId(): string | undefined {
@@ -23,15 +25,18 @@ export function useApiAccountId(): string | undefined {
 		isAuthenticated: false,
 		user: null,
 	};
+	const userState: Partial<typeof backend.userState> | undefined =
+		backend.userState;
+	const getInfo = userState?.getInfo;
 	const enabled = Boolean(
-		client && auth.isAuthenticated && auth.user?.access_token,
+		getInfo && client && auth.isAuthenticated && auth.user?.access_token,
 	);
 	const query = useQuery(
 		{
 			queryKey: [
-				backend.userState.getInfo.name || "backendFn",
+				getInfo?.name || "backendFn",
 				...accountQueryDeps(
-					backend.userState,
+					userState ?? noUserState,
 					auth,
 					getApiOrigin(backend.profile),
 				),
