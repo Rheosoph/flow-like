@@ -15,10 +15,7 @@ include!("application.rs");
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 fn main() {
-    #[cfg(all(
-        any(target_os = "macos", windows, target_os = "linux"),
-        not(all(windows, target_arch = "aarch64"))
-    ))]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     serve_sandbox_worker();
     #[cfg(unix)]
     raise_open_file_limit();
@@ -44,10 +41,7 @@ fn main() {
 
 /// Started as a sandbox worker, serves and exits; otherwise lets this app's sandbox runs use
 /// workers of this executable.
-#[cfg(all(
-    any(target_os = "macos", windows, target_os = "linux"),
-    not(all(windows, target_arch = "aarch64"))
-))]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn serve_sandbox_worker() {
     use flow_like_bot_tools::shell::wasix_worker;
     if let Some(data_dir) = wasix_worker::requested() {
