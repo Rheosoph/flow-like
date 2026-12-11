@@ -1,8 +1,8 @@
 use aws_sdk_sesv2::{
     primitives::Blob,
     types::{
-        Attachment, AttachmentContentDisposition, AttachmentContentTransferEncoding, Body,
-        Content, Destination, EmailContent, Message, MessageHeader,
+        Attachment, AttachmentContentDisposition, AttachmentContentTransferEncoding, Body, Content,
+        Destination, EmailContent, Message, MessageHeader,
     },
 };
 use flow_like::hub::MailConfig;
