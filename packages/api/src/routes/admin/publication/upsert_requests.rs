@@ -412,7 +412,7 @@ pub(crate) async fn review_request(
             "group_id": target.group_id(),
         })
     );
-    crate::routes::admin::governance::register::invalidate(state);
+    crate::routes::admin::governance::register::invalidate(state).await;
     Ok(ReviewPublicationResponse {
         id: updated.id,
         status: format!("{:?}", updated.status).to_uppercase(),

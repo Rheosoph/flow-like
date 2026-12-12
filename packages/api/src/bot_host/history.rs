@@ -344,23 +344,71 @@ pub(crate) async fn sender_names<C: ConnectionTrait>(
     db: &C,
     ids: &[&str],
 ) -> Result<HashMap<String, String>, DbErr> {
-    use crate::routes::user::identity::public_display_name;
-    let mut names = HashMap::new();
     if ids.is_empty() {
-        return Ok(names);
+        return Ok(HashMap::new());
     }
-    let people = user::Entity::find()
-        .select_only()
-        .columns([
-            user::Column::Id,
-            user::Column::Name,
-            user::Column::PreferredUsername,
-            user::Column::Email,
-        ])
-        .filter(user::Column::Id.is_in(ids.iter().copied()))
-        .into_tuple::<(String, Option<String>, Option<String>, Option<String>)>()
-        .all(db)
-        .await?;
+    let (names, _) = sender_names_by_kind(db, ids, ids, ids).await?;
+    Ok(names)
+}
+
+/// Partitioned variant of [`sender_names`] for callers that already know each principal's
+/// kind (`USER` vs `BOT` vs outside channel sender). Queries `User`, `Bot` (including
+/// `ownerId`), and `BotChannelSender` concurrently so callers do not query users in `Bot`,
+/// bots in `User`, or re-query `Bot` for ownership checks.
+pub(crate) async fn sender_names_by_kind<C: ConnectionTrait>(
+    db: &C,
+    user_ids: &[&str],
+    bot_ids: &[&str],
+    outside_ids: &[&str],
+) -> Result<(HashMap<String, String>, HashMap<String, String>), DbErr> {
+    use crate::routes::user::identity::public_display_name;
+
+    let people_fut = async {
+        if user_ids.is_empty() {
+            return Ok::<_, DbErr>(Vec::new());
+        }
+        user::Entity::find()
+            .select_only()
+            .columns([
+                user::Column::Id,
+                user::Column::Name,
+                user::Column::PreferredUsername,
+                user::Column::Email,
+            ])
+            .filter(user::Column::Id.is_in(user_ids.iter().copied()))
+            .into_tuple::<(String, Option<String>, Option<String>, Option<String>)>()
+            .all(db)
+            .await
+    };
+    let bots_fut = async {
+        if bot_ids.is_empty() {
+            return Ok::<_, DbErr>(Vec::new());
+        }
+        bot::Entity::find()
+            .select_only()
+            .columns([
+                bot::Column::Id,
+                bot::Column::Name,
+                bot::Column::SystemKey,
+                bot::Column::OwnerId,
+            ])
+            .filter(bot::Column::Id.is_in(bot_ids.iter().copied()))
+            .into_tuple::<(String, Option<String>, Option<String>, String)>()
+            .all(db)
+            .await
+    };
+    let outside_fut = async {
+        if outside_ids.is_empty() {
+            return Ok::<_, DbErr>(HashMap::new());
+        }
+        crate::bot_channels::outside_names(db, outside_ids).await
+    };
+
+    let (people, bots, outside) =
+        flow_like_types::tokio::try_join!(people_fut, bots_fut, outside_fut)?;
+
+    let mut names = HashMap::with_capacity(people.len() + bots.len() + outside.len());
+    let mut bot_owners = HashMap::with_capacity(bots.len());
     for (id, name, handle, email) in people {
         if let Some(name) =
             public_display_name(name.as_deref(), handle.as_deref(), email.as_deref())
@@ -368,20 +416,14 @@ pub(crate) async fn sender_names<C: ConnectionTrait>(
             names.insert(id, name);
         }
     }
-    let bots = bot::Entity::find()
-        .select_only()
-        .columns([bot::Column::Id, bot::Column::Name, bot::Column::SystemKey])
-        .filter(bot::Column::Id.is_in(ids.iter().copied()))
-        .into_tuple::<(String, Option<String>, Option<String>)>()
-        .all(db)
-        .await?;
-    for (id, name, system) in bots {
+    for (id, name, system, owner_id) in bots {
+        bot_owners.insert(id.clone(), owner_id);
         if let Some(name) = bot_display_name(name, system.as_deref()) {
             names.insert(id, name);
         }
     }
-    names.extend(crate::bot_channels::outside_names(db, ids).await?);
-    Ok(names)
+    names.extend(outside);
+    Ok((names, bot_owners))
 }
 
 /// The display names of the room's active bot members other than `bot_id`, the way a bot

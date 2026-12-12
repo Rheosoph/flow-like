@@ -13,6 +13,8 @@ model Bot {
   description     String?
   instructions    String?
   appearance      Json
+  /// Digest of the appearance whose avatar picture is stored in content storage.
+  avatarLook      String?
   /// { primary: string | null, fallbacks: string[] }
   modelPolicy     Json                  @default("{}")
   /// DataClassification, lowercase.

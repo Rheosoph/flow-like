@@ -884,8 +884,6 @@ model AppAnalyticsDaily {
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
 
   @@unique([appId, date])
-  @@index([appId])
-  @@index([appId, date])
 }
 
 /// Pre-aggregated daily sales data for efficient dashboard queries
@@ -921,8 +919,6 @@ model AppSalesDaily {
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
 
   @@unique([appId, date])
-  @@index([appId])
-  @@index([appId, date])
 }
 
 model AppPackage {
@@ -947,7 +943,7 @@ model AppPackage {
   staleSince DateTime? @db.Timestamptz(3)
 
   @@unique([appId, packageId])
-  @@index([appId])
+  @@index([stale, appId])
   @@index([packageId])
   @@index([membershipId])
 }

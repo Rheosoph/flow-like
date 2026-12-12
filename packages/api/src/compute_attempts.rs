@@ -203,6 +203,11 @@ fn prepare(report: AttemptReport) -> Result<PreparedAttempt, ApiError> {
 }
 
 async fn write(txn: &DatabaseTransaction, attempt: PreparedAttempt) -> Result<(), ApiError> {
+    coordinate(txn, "compute-attempt", &[&attempt.id]).await?;
+    write_locked(txn, attempt).await
+}
+
+async fn write_locked(txn: &DatabaseTransaction, attempt: PreparedAttempt) -> Result<(), ApiError> {
     let PreparedAttempt {
         id,
         rank,
@@ -210,7 +215,6 @@ async fn write(txn: &DatabaseTransaction, attempt: PreparedAttempt) -> Result<()
         payload,
         report,
     } = attempt;
-    coordinate(txn, "compute-attempt", &[&id]).await?;
     let revision_id = format!("{id}:{}", report.revision);
     // New evidence needs no read-before-insert. The revision and attempt commit
     // together; a duplicate checks its immutable payload before returning.
@@ -250,6 +254,116 @@ pub async fn record(
     })
     .await?;
     Ok(id)
+}
+
+/// Maximum attempts committed per transaction during batch reconciliation.
+const RECONCILE_TXN_CHUNK: usize = 25;
+
+/// Records a batch of compute attempts in chunked transactions instead of opening
+/// one transaction per attempt.
+pub async fn record_batch(
+    db: &DatabaseConnection,
+    dialect: DbDialect,
+    reports: Vec<AttemptReport>,
+) -> Result<Vec<String>, ApiError> {
+    if reports.is_empty() {
+        return Ok(Vec::new());
+    }
+    let prepared: Vec<PreparedAttempt> = reports
+        .into_iter()
+        .map(prepare)
+        .collect::<Result<Vec<_>, _>>()?;
+    let ids: Vec<String> = prepared.iter().map(|attempt| attempt.id.clone()).collect();
+    for chunk in prepared.chunks(RECONCILE_TXN_CHUNK) {
+        let batch = chunk.to_vec();
+        retry_transaction(db, dialect, None, &RetryPolicy::idempotent(), move |txn| {
+            let batch = batch.clone();
+            Box::pin(async move {
+                let mut lock_keys: Vec<&str> =
+                    batch.iter().map(|attempt| attempt.id.as_str()).collect();
+                lock_keys.sort_unstable();
+                lock_keys.dedup();
+                coordinate(txn, "compute-attempt", &lock_keys).await?;
+                for attempt in batch {
+                    write_locked(txn, attempt).await?;
+                }
+                Ok::<(), ApiError>(())
+            })
+        })
+        .await?;
+    }
+    Ok(ids)
+}
+
+const DEFAULT_COMPUTE_ATTEMPT_RETENTION_DAYS: i64 = 30;
+const PRUNE_CHUNK: i64 = 200;
+const PRUNE_MAX_CHUNKS: usize = 25;
+
+fn compute_attempt_retention_days() -> Option<i64> {
+    match std::env::var("COMPUTE_ATTEMPT_RETENTION_DAYS")
+        .ok()
+        .and_then(|v| v.trim().parse::<i64>().ok())
+    {
+        Some(0) => None,
+        Some(days) if days > 0 => Some(days),
+        _ => Some(DEFAULT_COMPUTE_ATTEMPT_RETENTION_DAYS),
+    }
+}
+
+/// Removes `ComputeAttempt` and `ComputeAttemptRevision` rows older than
+/// `COMPUTE_ATTEMPT_RETENTION_DAYS` (default 30; 0 disables) in bounded chunks.
+pub async fn prune_expired(db: &DatabaseConnection, dialect: DbDialect) -> Result<u64, ApiError> {
+    let Some(days) = compute_attempt_retention_days() else {
+        return Ok(0);
+    };
+    let cutoff = (chrono::Utc::now() - chrono::Duration::days(days)).fixed_offset();
+    let mut deleted = 0u64;
+    for _ in 0..PRUNE_MAX_CHUNKS {
+        let rows = db
+            .query_all_raw(sql(
+                r#"SELECT id FROM "ComputeAttempt" WHERE "startedAt" < $1 ORDER BY "startedAt" ASC, id ASC LIMIT $2"#,
+                vec![cutoff.into(), PRUNE_CHUNK.into()],
+            ))
+            .await?;
+        if rows.is_empty() {
+            break;
+        }
+        let ids: Vec<String> = rows
+            .into_iter()
+            .map(|r| r.try_get("", "id"))
+            .collect::<Result<_, _>>()?;
+        let count = ids.len();
+        let removed = retry_transaction(db, dialect, None, &RetryPolicy::idempotent(), move |txn| {
+            let ids = ids.clone();
+            Box::pin(async move {
+                let placeholders = crate::rolling_usage::placeholders(1, ids.len());
+                let rev_values: Vec<sea_orm::Value> =
+                    ids.iter().cloned().map(Into::into).collect();
+                txn.execute_raw(sql(
+                    &format!(
+                        r#"DELETE FROM "ComputeAttemptRevision" WHERE "attemptId" IN ({placeholders})"#
+                    ),
+                    rev_values,
+                ))
+                .await?;
+                let attempt_values: Vec<sea_orm::Value> =
+                    ids.into_iter().map(Into::into).collect();
+                let res = txn
+                    .execute_raw(sql(
+                        &format!(r#"DELETE FROM "ComputeAttempt" WHERE id IN ({placeholders})"#),
+                        attempt_values,
+                    ))
+                    .await?;
+                Ok::<_, sea_orm::DbErr>(res.rows_affected())
+            })
+        })
+        .await?;
+        deleted += removed;
+        if (count as i64) < PRUNE_CHUNK {
+            break;
+        }
+    }
+    Ok(deleted)
 }
 
 /// Writes `report` inside the caller's transaction, so it commits or rolls back

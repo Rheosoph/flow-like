@@ -133,6 +133,8 @@ export interface IBot {
 	description: string | null;
 	instructions: string | null;
 	appearance: BotAppearance;
+	/** True when the server already holds a stored avatar picture for the current `appearance`. */
+	avatar_synced?: boolean;
 	model: IBotModelPolicy;
 	/** Bit id of the embedding model its memory uses; unset lets the host choose. */
 	embedding_model?: string | null;

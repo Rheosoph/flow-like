@@ -161,7 +161,9 @@ fn default_cors() -> CorsLayer {
     CorsLayer::permissive()
         // Authorization requires an explicit header name in the preflight cache.
         .allow_headers(tower_http::cors::AllowHeaders::mirror_request())
-        .max_age(std::time::Duration::from_secs(600))
+        // 2 hours matches Chromium's Access-Control-Max-Age cap and avoids repeated
+        // preflight invocations on long-lived polling tabs.
+        .max_age(std::time::Duration::from_secs(7200))
 }
 
 /// Construct the API router with an explicit CORS policy.

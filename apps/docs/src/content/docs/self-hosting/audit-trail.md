@@ -277,7 +277,7 @@ does not grow with traffic, the number of apps or the number of records:
 
 | Signed | When | At most |
 | --- | --- | --- |
-| Epoch | Once the oldest unsigned seal is `retention.epoch_interval_seconds` old (default 300), or earlier when 20,000 seals wait | 12 an hour, plus one per 20,000 seals under heavy load |
+| Epoch | Once the oldest unsigned seal is `retention.epoch_interval_seconds` old (default 3600), or earlier when 20,000 seals wait | 1 an hour, plus one per 20,000 seals under heavy load |
 | Prune watermarks | One signature per prune run covers every chain it prunes; a run signs at most once an hour | 1 an hour |
 | Archive manifest | Once per month | 1 a month |
 | Checkpoint | Once per UTC day after the first epoch exists | 1 a day |
@@ -322,8 +322,8 @@ compressed NDJSON in the audit bucket for the retention horizon.
 
 Four settings lower the bill further:
 
-- Raise `retention.epoch_interval_seconds`. At 900 instead of 300 the epochs drop to
-  about 2,900 a month ($1.05 with AWS KMS). It delays only when sealed records become
+- Raise `retention.epoch_interval_seconds` above the 3600 s default if hourly signing
+  is still more frequent than needed. It delays only when sealed records become
   covered by the audit key; the MAC protects them meanwhile.
 - Share one audit signing key across replicas of the dedicated worker. Only the
   lease holder signs; a separate deployment with its own key pays another key fee.

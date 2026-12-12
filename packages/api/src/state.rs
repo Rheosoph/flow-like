@@ -820,6 +820,10 @@ pub struct State {
     pub content_bucket: Arc<FlowLikeStore>,
     pub cdn_bucket: Arc<FlowLikeStore>,
     pub meta_bucket: Arc<FlowLikeStore>,
+    /// Store for high-churn ephemeral prefixes (`system/dispatch/*`, `system/quota/*`,
+    /// `system/hosted-ai/*`). Uses `EPHEMERAL_BUCKET_NAME` (standard S3) when set,
+    /// falling back to `meta_bucket` otherwise.
+    pub ephemeral_bucket: Arc<FlowLikeStore>,
     /// Which concrete bucket, region and account each of the three stores above points
     /// at. The stores themselves cannot answer that, and every provider metrics API asks.
     pub storage_identity: crate::storage_identity::StorageIdentity,
@@ -1107,6 +1111,7 @@ async fn install_signing_keys(secrets: &SecretStore, platform_config: &Hub) -> O
 struct MasterStores {
     content: Arc<FlowLikeStore>,
     meta: Arc<FlowLikeStore>,
+    ephemeral: Arc<FlowLikeStore>,
     identity: crate::storage_identity::StorageIdentity,
 }
 
@@ -1116,11 +1121,21 @@ async fn open_master_stores() -> MasterStores {
     let master_creds = RuntimeCredentials::master_credentials()
         .await
         .expect("Failed to load master credentials");
-    let (content, meta) =
-        flow_like_types::tokio::join!(master_creds.to_store(false), master_creds.to_store(true));
+    let (content, meta, ephemeral) = flow_like_types::tokio::join!(
+        master_creds.to_store(false),
+        master_creds.to_store(true),
+        master_creds.ephemeral_store_from_env(),
+    );
+    let content = Arc::new(content.expect("Failed to create content store from master credentials"));
+    let meta = Arc::new(meta.expect("Failed to create meta store from master credentials"));
+    let ephemeral = match ephemeral.expect("Failed to create ephemeral store from EPHEMERAL_BUCKET_NAME") {
+        Some(store) => Arc::new(store),
+        None => Arc::clone(&meta),
+    };
     MasterStores {
-        content: Arc::new(content.expect("Failed to create content store from master credentials")),
-        meta: Arc::new(meta.expect("Failed to create meta store from master credentials")),
+        content,
+        meta,
+        ephemeral,
         identity: crate::storage_identity::from_credentials(&master_creds),
     }
 }
@@ -1580,6 +1595,7 @@ impl State {
         let MasterStores {
             content: content_bucket,
             meta: meta_bucket,
+            ephemeral: ephemeral_bucket,
             identity: storage_identity,
         } = stores;
         #[cfg(feature = "aws")]
@@ -1636,7 +1652,7 @@ impl State {
         // Both dispatchers build their clients once from env config.
         let (dispatcher, compilation_dispatcher) = flow_like_types::tokio::join!(
             async {
-                Dispatcher::new(DispatchConfig::from_env(), Some(meta_bucket.clone()))
+                Dispatcher::new(DispatchConfig::from_env(), Some(ephemeral_bucket.clone()))
                     .await
                     .with_channel_issuer(channels.clone())
             }
@@ -1779,6 +1795,7 @@ impl State {
             content_bucket,
             cdn_bucket,
             meta_bucket,
+            ephemeral_bucket,
             storage_identity,
             locked_storage,
             response_cache,
@@ -1808,6 +1825,11 @@ impl State {
                 .time_to_live(Duration::from_secs(15 * 60))
                 .build(),
         }
+    }
+
+    /// Bucket for short-lived dispatch, quota receipt, and hosted-AI staging objects.
+    pub fn ephemeral_bucket(&self) -> &Arc<FlowLikeStore> {
+        &self.ephemeral_bucket
     }
 
     fn openid_validation_settings(&self) -> Result<OpenIdValidationSettings> {

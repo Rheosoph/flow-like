@@ -1136,6 +1136,7 @@ mod tests {
             description: Some("Builds flows".into()),
             instructions: Some("private instructions".into()),
             appearance: serde_json::json!({ "kind": "flux" }),
+            avatar_look: None,
             model_policy: serde_json::json!({}),
             classification: None,
             pii: false,

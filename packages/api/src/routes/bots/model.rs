@@ -34,6 +34,8 @@ pub struct Bot {
     /// The look from the bot builder: an object with a string `kind`.
     #[schema(value_type = Object, example = json!({ "kind": "pip" }))]
     pub appearance: Value,
+    /// Whether an avatar picture matching the bot's current `appearance` is already stored.
+    pub avatar_synced: bool,
     /// The model the bot prefers and the fallbacks hosts try in order.
     #[schema(value_type = Object, example = json!({ "primary": null, "fallbacks": [] }))]
     pub model: BotModelPolicy,
@@ -348,6 +350,8 @@ impl From<bot::Model> for Bot {
     fn from(row: bot::Model) -> Self {
         let settings = BotSettings::from_row(&row);
         let calendar_wake = crate::bot_host::calendar_tasks::wake_of(&row);
+        let avatar_synced = row.avatar_look.as_deref()
+            == Some(super::avatar::look_digest(&settings.appearance).as_str());
         Self {
             system: row.system_key.as_deref().and_then(BotSystemKind::parse),
             preset_id: row.preset_id,
@@ -355,6 +359,7 @@ impl From<bot::Model> for Bot {
             description: settings.description,
             instructions: settings.instructions,
             appearance: settings.appearance,
+            avatar_synced,
             model: settings.model,
             embedding_model: settings.embedding_model,
             stt_model: settings.stt_model,

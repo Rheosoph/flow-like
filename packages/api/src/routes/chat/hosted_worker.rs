@@ -59,8 +59,8 @@ pub(crate) enum JobPace {
 impl JobPace {
     fn flush_interval(self) -> Duration {
         match self {
-            Self::Fast => Duration::from_millis(120),
-            Self::Standard => Duration::from_millis(500),
+            Self::Fast => Duration::from_millis(250),
+            Self::Standard => Duration::from_millis(750),
         }
     }
 }
@@ -69,13 +69,14 @@ impl JobPace {
 fn poll_delay(pace: JobPace, since_progress: Duration) -> Duration {
     let millis = match pace {
         JobPace::Fast => match since_progress.as_millis() {
-            0..3_000 => 40,
-            3_000..15_000 => 100,
-            _ => 250,
+            0..3_000 => 100,
+            3_000..15_000 => 200,
+            _ => 400,
         },
         JobPace::Standard => match since_progress.as_millis() {
-            0..2_000 => 100,
-            _ => 500,
+            0..2_000 => 200,
+            2_000..10_000 => 500,
+            _ => 1_000,
         },
     };
     Duration::from_millis(millis)
@@ -238,7 +239,7 @@ async fn write_json(
 ) -> Result<(), ApiError> {
     let bytes = serde_json::to_vec(value)?;
     state
-        .meta_bucket
+        .ephemeral_bucket()
         .put(&job_path(id, suffix)?, Bytes::from(bytes))
         .await?;
     Ok(())
@@ -249,7 +250,7 @@ async fn read_json<T: for<'de> Deserialize<'de>>(
     id: &str,
     suffix: &str,
 ) -> Result<Option<T>, ApiError> {
-    read_stored_json(&state.meta_bucket, id, suffix).await
+    read_stored_json(state.ephemeral_bucket(), id, suffix).await
 }
 
 async fn read_stored_json<T: for<'de> Deserialize<'de>>(
@@ -291,7 +292,7 @@ pub(crate) async fn store_usage_receipt(
     // status and usage fields; keep provider error text out of retained evidence.
     receipt["error"] = serde_json::Value::Null;
     state
-        .meta_bucket
+        .ephemeral_bucket()
         .put(
             &StorePath::from(format!("system/quota/{hash}/hosted-{name}")),
             Bytes::from(serde_json::to_vec(&receipt)?),
@@ -308,7 +309,7 @@ async fn read_usage_receipt(
     let hash = blake3::hash(id.as_bytes()).to_hex();
     let name = if terminal { "terminal" } else { "pending" };
     let path = StorePath::from(format!("system/quota/{hash}/hosted-{name}-usage.json"));
-    match state.meta_bucket.as_generic().get(&path).await {
+    match state.ephemeral_bucket().as_generic().get(&path).await {
         Ok(response) => Ok(Some(serde_json::from_slice(&response.bytes().await?)?)),
         Err(flow_like_storage::object_store::Error::NotFound { .. }) => Ok(None),
         Err(error) => Err(ApiError::internal_error(error.into())),
@@ -543,7 +544,7 @@ pub(crate) async fn enqueue_bot_turn(state: &AppState, turn_id: &str) -> Result<
     );
     let data = Bytes::from(serde_json::to_vec(&job)?);
     let stored = state
-        .meta_bucket
+        .ephemeral_bucket()
         .as_generic()
         .put_opts(
             &job_path(turn_id, "request.json")?,
@@ -566,7 +567,7 @@ pub(crate) async fn dispatch(state: AppState, job: HostedAiJob) -> Result<Respon
     // accepted worker from observing a changed prompt or billing identity.
     let data = Bytes::from(serde_json::to_vec(&job)?);
     state
-        .meta_bucket
+        .ephemeral_bucket()
         .as_generic()
         .put_opts(
             &job_path(&job.operation_id, "request.json")?,
@@ -579,7 +580,7 @@ pub(crate) async fn dispatch(state: AppState, job: HostedAiJob) -> Result<Respon
         .await?;
     invoke(&state, &job.operation_id).await?;
     read_response(
-        state.meta_bucket.clone(),
+        state.ephemeral_bucket().clone(),
         job.operation_id,
         job.deadline,
         job.pace,
@@ -687,7 +688,7 @@ async fn flush(
         return Ok(());
     }
     state
-        .meta_bucket
+        .ephemeral_bucket()
         .put(
             &job_path(id, &format!("chunks/{:08}", head.chunks))?,
             Bytes::from(std::mem::take(buffer)),
@@ -769,37 +770,25 @@ pub(crate) async fn work(
     if let HostedWork::BotTurn { turn_id } = &job.request {
         crate::bot_host::run_hosted(&state, turn_id).await;
         let _ = state
-            .meta_bucket
+            .ephemeral_bucket()
             .as_generic()
             .delete(&job_path(&id, "request.json")?)
             .await;
         return Ok(Json(serde_json::json!({"status":"finished"})));
     }
-    if !crate::quota::mark_started(&state, &id).await? {
+    let Some(payer) = crate::quota::mark_started_payer(&state, &id).await? else {
         return Ok(Json(serde_json::json!({"status":"already_claimed"})));
-    }
-    if let Some(row) = state
-        .db
-        .query_one_raw(Statement::from_sql_and_values(
-            DatabaseBackend::Postgres,
-            "SELECT \"payerId\" FROM \"QuotaOperation\" WHERE id=$1",
-            [id.clone().into()],
-        ))
-        .await?
-    {
-        let payer: String = row.try_get("", "payerId")?;
-        let (role, cost_class) = match &job.request {
-            HostedWork::GlobalAssistant { usage, .. } | HostedWork::Copilot { usage, .. }
-                if usage.funding_class != "hosted" =>
-            {
-                ("assistant", "cloud_orchestration")
-            }
-            HostedWork::CustomBit(_) => ("assistant", "cloud_orchestration"),
-            _ => ("ai_relay", "ai_serving"),
-        };
-        crate::compute_attempts::associate_current(&state.db, &id, &payer, role, cost_class)
-            .await?;
-    }
+    };
+    let (role, cost_class) = match &job.request {
+        HostedWork::GlobalAssistant { usage, .. } | HostedWork::Copilot { usage, .. }
+            if usage.funding_class != "hosted" =>
+        {
+            ("assistant", "cloud_orchestration")
+        }
+        HostedWork::CustomBit(_) => ("assistant", "cloud_orchestration"),
+        _ => ("ai_relay", "ai_serving"),
+    };
+    crate::compute_attempts::associate_current(&state.db, &id, &payer, role, cost_class).await?;
     let started = Instant::now();
     let dispatch_ms = job
         .created_at
@@ -854,9 +843,15 @@ pub(crate) async fn work(
             )
             .await;
         }
-        retain_failure(&state.meta_bucket, &id, error, provider_request_started).await?;
+        retain_failure(
+            state.ephemeral_bucket(),
+            &id,
+            error,
+            provider_request_started,
+        )
+        .await?;
         let _ = state
-            .meta_bucket
+            .ephemeral_bucket()
             .as_generic()
             .delete(&job_path(&id, "request.json")?)
             .await;
@@ -1066,7 +1061,7 @@ async fn execute(
     // Maintenance removes expired chunks. Remove the prompt immediately after
     // settlement so conversation text is not retained for the chunk lifetime.
     state
-        .meta_bucket
+        .ephemeral_bucket()
         .as_generic()
         .delete(&job_path(&job.operation_id, "request.json")?)
         .await?;
@@ -1153,19 +1148,21 @@ mod tests {
     #[test]
     fn poll_delay_tightens_with_pace_and_backs_off_without_progress() {
         let after = |pace, ms| poll_delay(pace, Duration::from_millis(ms)).as_millis();
-        assert_eq!(after(JobPace::Fast, 0), 40);
-        assert_eq!(after(JobPace::Fast, 2_999), 40);
-        assert_eq!(after(JobPace::Fast, 3_000), 100);
-        assert_eq!(after(JobPace::Fast, 14_999), 100);
-        assert_eq!(after(JobPace::Fast, 15_000), 250);
-        assert_eq!(after(JobPace::Standard, 0), 100);
-        assert_eq!(after(JobPace::Standard, 1_999), 100);
+        assert_eq!(after(JobPace::Fast, 0), 100);
+        assert_eq!(after(JobPace::Fast, 2_999), 100);
+        assert_eq!(after(JobPace::Fast, 3_000), 200);
+        assert_eq!(after(JobPace::Fast, 14_999), 200);
+        assert_eq!(after(JobPace::Fast, 15_000), 400);
+        assert_eq!(after(JobPace::Standard, 0), 200);
+        assert_eq!(after(JobPace::Standard, 1_999), 200);
         assert_eq!(after(JobPace::Standard, 2_000), 500);
-        assert_eq!(after(JobPace::Standard, 60_000), 500);
-        assert_eq!(JobPace::Fast.flush_interval(), Duration::from_millis(120));
+        assert_eq!(after(JobPace::Standard, 9_999), 500);
+        assert_eq!(after(JobPace::Standard, 10_000), 1_000);
+        assert_eq!(after(JobPace::Standard, 60_000), 1_000);
+        assert_eq!(JobPace::Fast.flush_interval(), Duration::from_millis(250));
         assert_eq!(
             JobPace::Standard.flush_interval(),
-            Duration::from_millis(500)
+            Duration::from_millis(750)
         );
     }
 

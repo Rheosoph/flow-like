@@ -466,6 +466,33 @@ impl RuntimeCredentials {
             .await
     }
 
+    /// Opens an optional standard-S3 bucket for high-churn ephemeral objects
+    /// (`system/dispatch/*`, `system/quota/*`, `system/hosted-ai/*`) when
+    /// `EPHEMERAL_BUCKET_NAME` is configured. Returns `None` when unset so
+    /// callers fall back to `meta_bucket`.
+    pub async fn ephemeral_store_from_env(&self) -> Result<Option<FlowLikeStore>> {
+        let Some(bucket) = std::env::var("EPHEMERAL_BUCKET_NAME")
+            .ok()
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty())
+        else {
+            return Ok(None);
+        };
+        #[cfg(feature = "aws")]
+        match self {
+            RuntimeCredentials::Aws(aws) => return Ok(Some(aws.ephemeral_store(bucket).await?)),
+            RuntimeCredentials::Mixed(mixed) => {
+                if let RuntimeCredentials::Aws(aws) = mixed.meta.as_ref() {
+                    return Ok(Some(aws.ephemeral_store(bucket).await?));
+                }
+            }
+            #[allow(unreachable_patterns)]
+            _ => {}
+        }
+        let _ = bucket;
+        Ok(None)
+    }
+
     pub async fn to_db(&self, app_id: &str) -> Result<ConnectBuilder> {
         let builder = match self {
             #[cfg(feature = "aws")]

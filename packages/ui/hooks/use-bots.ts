@@ -166,6 +166,9 @@ function storeBot(queryClient: QueryClient, bot: IBot) {
 		next[index] = bot;
 		return next;
 	});
+	if (bot.avatar_synced === false) {
+		queryClient.removeQueries({ queryKey: [...botKeys.all, "avatar", bot.id] });
+	}
 	forgetBotLookups(queryClient, bot.id);
 }
 
@@ -206,18 +209,31 @@ async function syncBotAvatar(state: IBotState, bot: IBot): Promise<boolean> {
  */
 export function useBotAvatarSync(bots: readonly IBot[] | undefined) {
 	const state = useBackend().botState;
+	const queryClient = useQueryClient();
 	const accountBots = useMemo(
-		() => (bots ?? []).filter((bot) => !bot.local),
+		() => (bots ?? []).filter((bot) => !bot.local && bot.avatar_synced !== true),
 		[bots],
 	);
 	useQueries({
 		queries: accountBots.map((bot) => ({
 			queryKey: botKeys.avatar(bot.id, JSON.stringify(bot.appearance)),
-			queryFn: () => syncBotAvatar(requireBotState(state), bot),
+			queryFn: async () => {
+				const synced = await syncBotAvatar(requireBotState(state), bot);
+				if (synced) {
+					queryClient.setQueryData<IBot[]>(botKeys.list(), (current) =>
+						current?.map((item) =>
+							item.id === bot.id ? { ...item, avatar_synced: true } : item,
+						),
+					);
+					queryClient.setQueryData<IBot>(botKeys.detail(bot.id), (current) =>
+						current ? { ...current, avatar_synced: true } : current,
+					);
+				}
+				return synced;
+			},
 			enabled: Boolean(state?.getAvatar && state.putAvatar),
 			staleTime: Number.POSITIVE_INFINITY,
-			// A later look's upload deletes this one's picture, so a look shown again checks again.
-			gcTime: 0,
+			gcTime: 30 * 60 * 1000,
 			retry: false,
 			refetchOnWindowFocus: false,
 			refetchOnReconnect: false,

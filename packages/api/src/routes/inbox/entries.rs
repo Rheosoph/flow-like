@@ -142,16 +142,51 @@ fn newer_than(position: &Position) -> Condition {
 /// The newest `limit` entries of the reader's copy inside the window, newest first.
 /// `next_before` is set when more entries remain in the window below the oldest returned, so
 /// a client polling with `after` reloads instead of keeping a gap.
+#[cfg(test)]
 pub(super) async fn entries_page<C: ConnectionTrait>(
     db: &C,
     reader: &str,
     conversation_id: &str,
     bounds: &PageBounds,
 ) -> Result<InboxEntriesPage, DbErr> {
+    entries_page_with_filter(
+        db,
+        reader,
+        conversation_id,
+        bounds,
+        super::deletion::visible_entries(),
+    )
+    .await
+}
+
+pub(super) async fn entries_page_for_boundary<C: ConnectionTrait>(
+    db: &C,
+    reader: &str,
+    conversation_id: &str,
+    bounds: &PageBounds,
+    boundary: &super::deletion::ClearBoundary,
+) -> Result<InboxEntriesPage, DbErr> {
+    entries_page_with_filter(
+        db,
+        reader,
+        conversation_id,
+        bounds,
+        super::deletion::visible_entries_for_boundary(boundary),
+    )
+    .await
+}
+
+async fn entries_page_with_filter<C: ConnectionTrait>(
+    db: &C,
+    reader: &str,
+    conversation_id: &str,
+    bounds: &PageBounds,
+    visibility: sea_orm::sea_query::SimpleExpr,
+) -> Result<InboxEntriesPage, DbErr> {
     let mut query = inbox_entry::Entity::find()
         .filter(inbox_entry::Column::InboxId.eq(reader))
         .filter(inbox_entry::Column::ConversationId.eq(conversation_id))
-        .filter(super::deletion::visible_entries());
+        .filter(visibility);
     if let Some(before) = &bounds.before {
         query = query.filter(older_than(before));
     }
@@ -179,17 +214,52 @@ pub(super) async fn entries_page<C: ConnectionTrait>(
 }
 
 /// Exact reads let a recovering host find its original trigger outside the recent window.
+#[cfg(test)]
 pub(super) async fn entry_page_by_message<C: ConnectionTrait>(
     db: &C,
     reader: &str,
     conversation_id: &str,
     message_id: &str,
 ) -> Result<InboxEntriesPage, DbErr> {
+    entry_page_by_message_with_filter(
+        db,
+        reader,
+        conversation_id,
+        message_id,
+        super::deletion::visible_entries(),
+    )
+    .await
+}
+
+pub(super) async fn entry_page_by_message_for_boundary<C: ConnectionTrait>(
+    db: &C,
+    reader: &str,
+    conversation_id: &str,
+    message_id: &str,
+    boundary: &super::deletion::ClearBoundary,
+) -> Result<InboxEntriesPage, DbErr> {
+    entry_page_by_message_with_filter(
+        db,
+        reader,
+        conversation_id,
+        message_id,
+        super::deletion::visible_entries_for_boundary(boundary),
+    )
+    .await
+}
+
+async fn entry_page_by_message_with_filter<C: ConnectionTrait>(
+    db: &C,
+    reader: &str,
+    conversation_id: &str,
+    message_id: &str,
+    visibility: sea_orm::sea_query::SimpleExpr,
+) -> Result<InboxEntriesPage, DbErr> {
     let row = inbox_entry::Entity::find()
         .filter(inbox_entry::Column::InboxId.eq(reader))
         .filter(inbox_entry::Column::ConversationId.eq(conversation_id))
         .filter(inbox_entry::Column::MessageId.eq(message_id))
-        .filter(super::deletion::visible_entries())
+        .filter(visibility)
         .one(db)
         .await?;
     Ok(InboxEntriesPage {
@@ -226,6 +296,7 @@ pub(super) fn exact_message(query: &EntriesQuery) -> Result<Option<&str>, ApiErr
 
 /// The first `limit` entries of the reader's copy strictly after `after`, oldest first, and
 /// whether more follow. Without `after`, the newest `limit` entries, oldest first, and no more.
+#[cfg(test)]
 pub(crate) async fn entries_following<C: ConnectionTrait>(
     db: &C,
     reader: &str,
@@ -233,13 +304,52 @@ pub(crate) async fn entries_following<C: ConnectionTrait>(
     after: Option<&EntryCursor>,
     limit: u64,
 ) -> Result<(Vec<InboxEntry>, bool), ApiError> {
+    entries_following_with_filter(
+        db,
+        reader,
+        conversation_id,
+        after,
+        limit,
+        super::deletion::visible_entries(),
+    )
+    .await
+}
+
+pub(crate) async fn entries_following_for_boundary<C: ConnectionTrait>(
+    db: &C,
+    reader: &str,
+    conversation_id: &str,
+    after: Option<&EntryCursor>,
+    limit: u64,
+    boundary: &super::deletion::ClearBoundary,
+) -> Result<(Vec<InboxEntry>, bool), ApiError> {
+    entries_following_with_filter(
+        db,
+        reader,
+        conversation_id,
+        after,
+        limit,
+        super::deletion::visible_entries_for_boundary(boundary),
+    )
+    .await
+}
+
+async fn entries_following_with_filter<C: ConnectionTrait>(
+    db: &C,
+    reader: &str,
+    conversation_id: &str,
+    after: Option<&EntryCursor>,
+    limit: u64,
+    visibility: sea_orm::sea_query::SimpleExpr,
+) -> Result<(Vec<InboxEntry>, bool), ApiError> {
     let Some(after) = after else {
         let bounds = PageBounds {
             before: None,
             after: None,
             limit,
         };
-        let mut page = entries_page(db, reader, conversation_id, &bounds).await?;
+        let mut page =
+            entries_page_with_filter(db, reader, conversation_id, &bounds, visibility).await?;
         page.entries.reverse();
         return Ok((page.entries, false));
     };
@@ -247,7 +357,7 @@ pub(crate) async fn entries_following<C: ConnectionTrait>(
     let mut rows = inbox_entry::Entity::find()
         .filter(inbox_entry::Column::InboxId.eq(reader))
         .filter(inbox_entry::Column::ConversationId.eq(conversation_id))
-        .filter(super::deletion::visible_entries())
+        .filter(visibility)
         .filter(newer_than(&after))
         .order_by_asc(inbox_entry::Column::CreatedAt)
         .order_by_asc(inbox_entry::Column::Id)
@@ -1297,10 +1407,18 @@ pub async fn list_entries(
     let by_position = position_read(&query, page_limit(&query))?;
     let bounds = page_bounds(&query)?;
     let reader = acting_reader(&state.db, &user, query.as_bot.as_deref(), &conversation_id).await?;
-    reader_membership(&state.db, &conversation_id, &reader).await?;
+    let member = reader_membership(&state.db, &conversation_id, &reader).await?;
+    let boundary = super::deletion::ClearBoundary::from(&member);
     if let Some(message_id) = message_id {
         return Ok(Json(
-            entry_page_by_message(&state.db, &reader.inbox, &conversation_id, message_id).await?,
+            entry_page_by_message_for_boundary(
+                &state.db,
+                &reader.inbox,
+                &conversation_id,
+                message_id,
+                &boundary,
+            )
+            .await?,
         ));
     }
     Ok(Json(
@@ -1310,6 +1428,7 @@ pub async fn list_entries(
             &conversation_id,
             by_position,
             &bounds,
+            &boundary,
         )
         .await?,
     ))
@@ -1322,10 +1441,11 @@ async fn read_entries<C: ConnectionTrait>(
     conversation_id: &str,
     by_position: Option<PositionRead>,
     bounds: &PageBounds,
+    boundary: &super::deletion::ClearBoundary,
 ) -> Result<InboxEntriesPage, DbErr> {
     match by_position {
         Some(read) => entries_by_position(db, reader, conversation_id, &read).await,
-        None => entries_page(db, reader, conversation_id, bounds).await,
+        None => entries_page_for_boundary(db, reader, conversation_id, bounds, boundary).await,
     }
 }
 

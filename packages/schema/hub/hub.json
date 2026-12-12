@@ -187,10 +187,10 @@
 					"ip_days": 7,
 					"details_days": null,
 					"seal_after_records": 500,
-					"seal_after_seconds": 300,
+					"seal_after_seconds": 3600,
 					"max_records_per_seal": 1000,
-					"epoch_interval_seconds": 300,
-					"pending_alert_seconds": 900,
+					"epoch_interval_seconds": 3600,
+					"pending_alert_seconds": 10800,
 					"archive_grace_days": 3
 				}
 			}
@@ -1079,10 +1079,10 @@
 						"ip_days": 7,
 						"details_days": null,
 						"seal_after_records": 500,
-						"seal_after_seconds": 300,
+						"seal_after_seconds": 3600,
 						"max_records_per_seal": 1000,
-						"epoch_interval_seconds": 300,
-						"pending_alert_seconds": 900,
+						"epoch_interval_seconds": 3600,
+						"pending_alert_seconds": 10800,
 						"archive_grace_days": 3
 					}
 				}
@@ -1166,7 +1166,7 @@
 					"type": "integer",
 					"format": "uint32",
 					"minimum": 0,
-					"default": 300
+					"default": 3600
 				},
 				"max_records_per_seal": {
 					"description": "Largest seal the worker writes in one transaction.",
@@ -1176,18 +1176,18 @@
 					"default": 1000
 				},
 				"epoch_interval_seconds": {
-					"description": "Sign an epoch once the oldest unanchored seal is this old, or earlier when 20,000\nseals wait. Each epoch is one request to the key service, so this sets its cost:\n300 s means at most 12 routine signatures an hour.",
+					"description": "Sign an epoch once the oldest unanchored seal is this old, or earlier when 20,000\nseals wait. Each epoch is one request to the key service, so this sets its cost:\n3600 s means at most 1 routine signature an hour.",
 					"type": "integer",
 					"format": "uint32",
 					"minimum": 0,
-					"default": 300
+					"default": 3600
 				},
 				"pending_alert_seconds": {
 					"description": "Log an alert when the oldest pending record is older than this.",
 					"type": "integer",
 					"format": "uint32",
 					"minimum": 0,
-					"default": 900
+					"default": 10800
 				},
 				"archive_grace_days": {
 					"description": "Days after a month closes before it is archived.",

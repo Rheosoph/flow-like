@@ -6,7 +6,7 @@ pub mod bot_screens;
 
 use crate::{
     entity::{
-        bot_turn, conversation_member, inbox_entry, invitation, notification,
+        bot, bot_turn, conversation_member, inbox_entry, invitation, notification,
         wasm_package_invitation,
     },
     error::ApiError,
@@ -24,7 +24,8 @@ use crate::{
         role_permission::{RolePermissions, has_role_permission},
     },
     routes::{
-        execution::progress::get_state_store, inbox::entries::entries_following,
+        execution::progress::get_state_store,
+        inbox::{deletion::ClearBoundary, entries::entries_following_for_boundary},
         registry::users::pending_package_invitations,
     },
     state::AppState,
@@ -52,9 +53,9 @@ use flow_like_types::{
 use futures_util::StreamExt;
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, FromQueryResult, QueryFilter,
-    QuerySelect, QueryTrait,
+    QueryOrder, QuerySelect, QueryTrait,
     prelude::DateTimeWithTimeZone,
-    sea_query::{Alias, Expr, Query, SelectStatement},
+    sea_query::{Alias, CaseStatement, Expr, Query, SelectStatement, UnionType},
 };
 use serde::Serialize;
 use std::{
@@ -270,13 +271,24 @@ async fn collect<R: AppRoles>(
     readers: &mut RunReaders<'_, R>,
 ) -> Result<RealtimePollResponse, ApiError> {
     let mut response = RealtimePollResponse::default();
-    if let Some(subscription) = &request.notifications {
-        let update = notification_update(db, readers.sub).await?;
-        if subscription.revision.as_deref() != Some(update.revision.as_str()) {
-            response.notifications = Some(update);
+    let sub = readers.sub;
+    let notifications_fut = async {
+        match &request.notifications {
+            Some(subscription) => {
+                let update = notification_update(db, sub).await?;
+                Ok::<_, ApiError>(
+                    (subscription.revision.as_deref() != Some(update.revision.as_str()))
+                        .then_some(update),
+                )
+            }
+            None => Ok(None),
         }
-    }
-    read_conversations(db, readers.sub, &request.conversations, &mut response).await;
+    };
+    let conversations_fut = fetch_conversations(db, sub, &request.conversations);
+    let (notifications, fetched_conversations) =
+        flow_like_types::tokio::join!(notifications_fut, conversations_fut);
+    response.notifications = notifications?;
+    apply_conversations(&request.conversations, fetched_conversations, &mut response);
     replay_runs(store, readers, &request.runs, &mut response).await;
     Ok(response)
 }
@@ -455,10 +467,38 @@ async fn fetch_run_replay<R: AppRoles>(
 /// New entries of each subscribed conversation, read like `GET /inbox/conversations/{id}/entries`
 /// (own inbox, or one of the caller's bots with `as`). Missing and forbidden conversations share
 /// `not_found`; a conversation without new entries adds nothing.
+#[cfg(test)]
 async fn read_conversations<C: ConnectionTrait>(
     db: &C,
     sub: &str,
     subscriptions: &[RealtimeConversationSubscription],
+    response: &mut RealtimePollResponse,
+) {
+    let fetched = fetch_conversations(db, sub, subscriptions).await;
+    apply_conversations(subscriptions, fetched, response);
+}
+
+async fn fetch_conversations<C: ConnectionTrait>(
+    db: &C,
+    sub: &str,
+    subscriptions: &[RealtimeConversationSubscription],
+) -> Vec<Result<(Vec<crate::routes::inbox::model::InboxEntry>, bool), &'static str>> {
+    if subscriptions.is_empty() {
+        return Vec::new();
+    }
+    let fetches: Vec<_> = subscriptions
+        .iter()
+        .map(|subscription| fetch_conversation_entries(db, sub, subscription))
+        .collect();
+    futures_util::stream::iter(fetches)
+        .buffered(REPLAY_CONCURRENCY)
+        .collect()
+        .await
+}
+
+fn apply_conversations(
+    subscriptions: &[RealtimeConversationSubscription],
+    fetched: Vec<Result<(Vec<crate::routes::inbox::model::InboxEntry>, bool), &'static str>>,
     response: &mut RealtimePollResponse,
 ) {
     if subscriptions.is_empty() {
@@ -467,8 +507,11 @@ async fn read_conversations<C: ConnectionTrait>(
     let mut budget = ResponseBudget::new(response, 0)
         .reserve(subscriptions.len() * CONVERSATION_RESERVE_BYTES)
         .limit(MAX_CONVERSATION_SECTION_BYTES);
-    for subscription in subscriptions {
-        match conversation_update(db, sub, subscription, &mut budget).await {
+    for (subscription, result) in subscriptions.iter().zip(fetched) {
+        let outcome = result.and_then(|(entries, stored_has_more)| {
+            encode_conversation_update(subscription, entries, stored_has_more, &mut budget)
+        });
+        match outcome {
             Ok(Some(update)) => response.conversations.push(update),
             Ok(None) => {}
             Err(code) => response
@@ -482,12 +525,11 @@ async fn read_conversations<C: ConnectionTrait>(
     }
 }
 
-async fn conversation_update<C: ConnectionTrait>(
+async fn fetch_conversation_entries<C: ConnectionTrait>(
     db: &C,
     sub: &str,
     subscription: &RealtimeConversationSubscription,
-    budget: &mut ResponseBudget,
-) -> Result<Option<RealtimeConversationUpdate>, &'static str> {
+) -> Result<(Vec<crate::routes::inbox::model::InboxEntry>, bool), &'static str> {
     let failed = |error: ApiError| {
         if error.status().is_client_error() {
             REALTIME_ERROR_NOT_FOUND
@@ -501,7 +543,7 @@ async fn conversation_update<C: ConnectionTrait>(
         }
     };
     let after = subscription.after_cursor();
-    let inbox = crate::routes::inbox::readable_inbox(
+    let member = crate::routes::inbox::readable_membership(
         db,
         sub,
         subscription.as_principal.as_deref(),
@@ -509,15 +551,25 @@ async fn conversation_update<C: ConnectionTrait>(
     )
     .await
     .map_err(failed)?;
-    let (entries, stored_has_more) = entries_following(
+    let boundary = ClearBoundary::from(&member);
+    entries_following_for_boundary(
         db,
-        &inbox,
+        &member.principal_id,
         &subscription.conversation_id,
         after.as_ref(),
         MAX_REALTIME_CONVERSATION_ENTRIES as u64,
+        &boundary,
     )
     .await
-    .map_err(failed)?;
+    .map_err(failed)
+}
+
+fn encode_conversation_update(
+    subscription: &RealtimeConversationSubscription,
+    entries: Vec<crate::routes::inbox::model::InboxEntry>,
+    stored_has_more: bool,
+    budget: &mut ResponseBudget,
+) -> Result<Option<RealtimeConversationUpdate>, &'static str> {
     if entries.is_empty() {
         return Ok(None);
     }
@@ -612,9 +664,23 @@ async fn notification_update(
     db: &DatabaseConnection,
     sub: &str,
 ) -> Result<RealtimeNotificationUpdate, ApiError> {
+    // Resolve live bot IDs up front so InboxEntry uses O(1) per-inbox backward index
+    // probes and ConversationMember uses a single IN (...) scan on the markers index.
+    let bot_ids: Vec<String> = bot::Entity::find()
+        .select_only()
+        .column(bot::Column::Id)
+        .filter(bot::Column::OwnerId.eq(sub))
+        .filter(bot::Column::DeletedAt.is_null())
+        .into_tuple()
+        .all(db)
+        .await?;
+    let mut watched_ids = Vec::with_capacity(1 + bot_ids.len());
+    watched_ids.push(sub.to_owned());
+    watched_ids.extend(bot_ids);
+
     let fingerprint = InboxFingerprint::find_by_statement(
         db.get_database_backend()
-            .build(&inbox_fingerprint_query(sub)),
+            .build(&inbox_fingerprint_query(sub, &watched_ids)),
     )
     .one(db)
     .await?
@@ -630,125 +696,140 @@ async fn notification_update(
     })
 }
 
-/// One statement per check, so a held poll costs one round trip per pass.
-fn inbox_fingerprint_query(sub: &str) -> SelectStatement {
+/// One statement combining single-pass aggregates per table with O(1) backward index
+/// probes for `InboxEntry` and `BotTurn`.
+fn inbox_fingerprint_query(sub: &str, watched_ids: &[String]) -> SelectStatement {
     use sea_orm::sea_query::ExprTrait;
 
-    let notifications =
-        || notification::Entity::find().filter(notification::Column::UserId.eq(sub));
-    let app_invites = || invitation::Entity::find().filter(invitation::Column::UserId.eq(sub));
     let now = chrono::Utc::now().fixed_offset();
-    let mut package_invites = pending_package_invitations(sub, now)
+
+    let inv_sub = invitation::Entity::find()
+        .filter(invitation::Column::UserId.eq(sub))
         .select_only()
-        .column_as(Expr::col(wasm_package_invitation::Column::Id).count(), "n")
+        .column_as(Expr::col(invitation::Column::Id).count(), "app_invites")
+        .column_as(
+            Expr::col(invitation::Column::CreatedAt).max(),
+            "newest_app_invite",
+        )
         .into_query();
-    package_invites.clear_order_by();
-    let mut newest_package_invite = pending_package_invitations(sub, now)
+
+    let mut pkg_sub = pending_package_invitations(sub, now)
         .select_only()
         .column_as(
+            Expr::col(wasm_package_invitation::Column::Id).count(),
+            "package_invites",
+        )
+        .column_as(
             Expr::col(wasm_package_invitation::Column::CreatedAt).max(),
-            "n",
+            "newest_package_invite",
         )
         .into_query();
-    newest_package_invite.clear_order_by();
+    pkg_sub.clear_order_by();
+
+    let unread_expr = Expr::expr(
+        CaseStatement::new()
+            .case(Expr::col(notification::Column::Read).eq(false), 1)
+            .finally(sea_orm::Value::Int(None)),
+    )
+    .count();
+    let notif_sub = notification::Entity::find()
+        .filter(notification::Column::UserId.eq(sub))
+        .select_only()
+        .column_as(Expr::col(notification::Column::Id).count(), "notifications")
+        .column_as(unread_expr, "unread")
+        .column_as(Expr::col(notification::Column::CreatedAt).max(), "newest")
+        .column_as(Expr::col(notification::Column::ReadAt).max(), "last_read")
+        .into_query();
+
+    let cleared_expr = Expr::expr(
+        CaseStatement::new()
+            .case(
+                Expr::col(conversation_member::Column::PrincipalId).eq(sub),
+                Expr::col(conversation_member::Column::ClearedAt),
+            )
+            .finally(sea_orm::Value::ChronoDateTimeWithTimeZone(None)),
+    )
+    .max();
+    let hidden_expr = Expr::expr(
+        CaseStatement::new()
+            .case(
+                Expr::col(conversation_member::Column::PrincipalId).eq(sub),
+                Expr::col(conversation_member::Column::HiddenAt),
+            )
+            .finally(sea_orm::Value::ChronoDateTimeWithTimeZone(None)),
+    )
+    .count();
+    let cm_sub = conversation_member::Entity::find()
+        .filter(conversation_member::Column::PrincipalId.is_in(watched_ids.iter().cloned()))
+        .select_only()
+        .column_as(
+            Expr::col(conversation_member::Column::LastReadAt).max(),
+            "last_entry_read",
+        )
+        .column_as(cleared_expr, "cleared_history_at")
+        .column_as(hidden_expr, "hidden_conversations")
+        .into_query();
+
+    let newest_entry_query = if watched_ids.len() == 1 {
+        inbox_entry::Entity::find()
+            .select_only()
+            .column(inbox_entry::Column::CreatedAt)
+            .filter(inbox_entry::Column::InboxId.eq(watched_ids[0].as_str()))
+            .order_by_desc(inbox_entry::Column::CreatedAt)
+            .limit(1)
+            .into_query()
+    } else {
+        let mut iter = watched_ids.iter().map(|id| {
+            let probe = inbox_entry::Entity::find()
+                .select_only()
+                .column(inbox_entry::Column::CreatedAt)
+                .filter(inbox_entry::Column::InboxId.eq(id.as_str()))
+                .order_by_desc(inbox_entry::Column::CreatedAt)
+                .limit(1)
+                .into_query();
+            let mut branch = Query::select();
+            branch.expr_as(probe, Alias::new("v"));
+            branch.take()
+        });
+        let mut union_query = iter.next().expect("watched_ids is non-empty");
+        for branch in iter {
+            union_query.union(UnionType::All, branch);
+        }
+        Query::select()
+            .expr_as(
+                Expr::col((Alias::new("ie"), Alias::new("v"))).max(),
+                Alias::new("n"),
+            )
+            .from_subquery(union_query, Alias::new("ie"))
+            .take()
+    };
+
+    let newest_bot_turn_query = bot_turn::Entity::find()
+        .select_only()
+        .column(bot_turn::Column::UpdatedAt)
+        .filter(bot_turn::Column::OwnerId.eq(sub))
+        .order_by_desc(bot_turn::Column::UpdatedAt)
+        .limit(1)
+        .into_query();
+
     Query::select()
-        .expr_as(
-            app_invites()
-                .select_only()
-                .column_as(Expr::col(invitation::Column::Id).count(), "n")
-                .into_query(),
-            Alias::new("app_invites"),
-        )
-        .expr_as(
-            app_invites()
-                .select_only()
-                .column_as(Expr::col(invitation::Column::CreatedAt).max(), "n")
-                .into_query(),
-            Alias::new("newest_app_invite"),
-        )
-        .expr_as(package_invites, Alias::new("package_invites"))
-        .expr_as(newest_package_invite, Alias::new("newest_package_invite"))
-        .expr_as(
-            notifications()
-                .select_only()
-                .column_as(Expr::col(notification::Column::Id).count(), "n")
-                .into_query(),
-            Alias::new("notifications"),
-        )
-        .expr_as(
-            notifications()
-                .select_only()
-                .column_as(Expr::col(notification::Column::Id).count(), "n")
-                .filter(notification::Column::Read.eq(false))
-                .into_query(),
-            Alias::new("unread"),
-        )
-        .expr_as(
-            notifications()
-                .select_only()
-                .column_as(Expr::col(notification::Column::CreatedAt).max(), "n")
-                .into_query(),
-            Alias::new("newest"),
-        )
-        .expr_as(
-            notifications()
-                .select_only()
-                .column_as(Expr::col(notification::Column::ReadAt).max(), "n")
-                .into_query(),
-            Alias::new("last_read"),
-        )
-        .expr_as(
-            inbox_entry::Entity::find()
-                .select_only()
-                .column_as(Expr::col(inbox_entry::Column::CreatedAt).max(), "n")
-                .filter(crate::routes::inbox::watched_inboxes(
-                    inbox_entry::Column::InboxId,
-                    sub,
-                ))
-                .into_query(),
-            Alias::new("newest_entry"),
-        )
-        .expr_as(
-            conversation_member::Entity::find()
-                .select_only()
-                .column_as(
-                    Expr::col(conversation_member::Column::LastReadAt).max(),
-                    "n",
-                )
-                .filter(crate::routes::inbox::watched_inboxes(
-                    conversation_member::Column::PrincipalId,
-                    sub,
-                ))
-                .into_query(),
-            Alias::new("last_entry_read"),
-        )
-        .expr_as(
-            conversation_member::Entity::find()
-                .select_only()
-                .column_as(Expr::col(conversation_member::Column::ClearedAt).max(), "n")
-                .filter(conversation_member::Column::PrincipalId.eq(sub))
-                .into_query(),
-            Alias::new("cleared_history_at"),
-        )
-        .expr_as(
-            conversation_member::Entity::find()
-                .select_only()
-                .column_as(
-                    Expr::col(conversation_member::Column::HiddenAt).count(),
-                    "n",
-                )
-                .filter(conversation_member::Column::PrincipalId.eq(sub))
-                .into_query(),
-            Alias::new("hidden_conversations"),
-        )
-        .expr_as(
-            bot_turn::Entity::find()
-                .select_only()
-                .column_as(Expr::col(bot_turn::Column::UpdatedAt).max(), "n")
-                .filter(bot_turn::Column::OwnerId.eq(sub))
-                .into_query(),
-            Alias::new("newest_bot_turn"),
-        )
+        .column((Alias::new("inv"), Alias::new("app_invites")))
+        .column((Alias::new("inv"), Alias::new("newest_app_invite")))
+        .column((Alias::new("pkg"), Alias::new("package_invites")))
+        .column((Alias::new("pkg"), Alias::new("newest_package_invite")))
+        .column((Alias::new("notif"), Alias::new("notifications")))
+        .column((Alias::new("notif"), Alias::new("unread")))
+        .column((Alias::new("notif"), Alias::new("newest")))
+        .column((Alias::new("notif"), Alias::new("last_read")))
+        .column((Alias::new("cm"), Alias::new("last_entry_read")))
+        .column((Alias::new("cm"), Alias::new("cleared_history_at")))
+        .column((Alias::new("cm"), Alias::new("hidden_conversations")))
+        .expr_as(newest_entry_query, Alias::new("newest_entry"))
+        .expr_as(newest_bot_turn_query, Alias::new("newest_bot_turn"))
+        .from_subquery(inv_sub, Alias::new("inv"))
+        .from_subquery(pkg_sub, Alias::new("pkg"))
+        .from_subquery(notif_sub, Alias::new("notif"))
+        .from_subquery(cm_sub, Alias::new("cm"))
         .take()
 }
 

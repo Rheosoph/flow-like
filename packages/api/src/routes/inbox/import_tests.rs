@@ -54,6 +54,7 @@ async fn insert_bot(db: &DatabaseConnection, id: &str, owner_id: &str, deleted: 
         description: Set(None),
         instructions: Set(None),
         appearance: Set(json!({ "kind": "pip" })),
+        avatar_look: Set(None),
         model_policy: Set(json!({})),
         classification: Set(None),
         pii: Set(false),

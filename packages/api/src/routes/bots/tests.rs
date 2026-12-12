@@ -590,6 +590,7 @@ fn stored_rows_read_back_as_the_settings_that_wrote_them() {
         description: row.description.unwrap(),
         instructions: row.instructions.unwrap(),
         appearance: row.appearance.unwrap(),
+        avatar_look: None,
         model_policy: row.model_policy.unwrap(),
         classification: row.classification.unwrap(),
         pii: row.pii.unwrap(),

@@ -26,6 +26,7 @@ model ComputeAttempt {
   @@index([status, startedAt])
   @@index([status, id])
   @@index([evidenceRank, id])
+  @@index([startedAt, id])
 }
 
 model ComputeAttemptRevision {

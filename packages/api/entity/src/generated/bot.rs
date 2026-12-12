@@ -32,6 +32,8 @@ pub struct Model {
     pub instructions: Option<String>,
     #[sea_orm(column_type = "JsonBinary")]
     pub appearance: Json,
+    #[sea_orm(column_name = "avatarLook", column_type = "Text", nullable)]
+    pub avatar_look: Option<String>,
     #[sea_orm(column_name = "modelPolicy", column_type = "JsonBinary")]
     pub model_policy: Json,
     #[sea_orm(column_type = "Text", nullable)]

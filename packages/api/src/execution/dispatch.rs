@@ -575,7 +575,7 @@ async fn bind_runtime_allowance(
     request: &mut DispatchRequest,
     admission: &crate::quota::CloudAdmission,
 ) -> Result<(), DispatchError> {
-    let receipt_url = match state.meta_bucket.as_ref() {
+    let receipt_url = match state.ephemeral_bucket().as_ref() {
         FlowLikeStore::AWS(_) | FlowLikeStore::Azure(_) | FlowLikeStore::Google(_) => {
             let ttl = crate::quota::receipt_ttl(
                 admission.created_at,
@@ -583,7 +583,7 @@ async fn bind_runtime_allowance(
             )
             .map_err(DispatchError::Quota)?;
             let url = state
-                .meta_bucket
+                .ephemeral_bucket()
                 .sign("PUT", &crate::quota::receipt_path(&request.run_id), ttl)
                 .await
                 .map_err(|e| {
@@ -1181,6 +1181,14 @@ impl Dispatcher {
         self.dispatch_to_backend(backend, request).await
     }
 
+    /// Whether `dispatch_async` will resolve platform-specific WASM packages itself,
+    /// allowing callers to skip a duplicate upfront resolution.
+    pub fn will_resolve_async_wasm_packages(&self) -> bool {
+        self.config.async_backend == ExecutionBackend::LambdaInvoke
+            && self.config.lambda_async_function_name.is_some()
+            && self.config.lambda_async_platform.is_some()
+    }
+
     async fn dispatch_to_backend(
         &self,
         backend: ExecutionBackend,
@@ -1594,7 +1602,7 @@ impl Dispatcher {
         }
 
         if let Some(state) = self.quota_state.get().and_then(std::sync::Weak::upgrade) {
-            let intent = match super::dispatch_intent::stage(
+            let (intent, claimed_fresh) = match super::dispatch_intent::stage_and_claim(
                 &state,
                 &request.run_id,
                 job_id,
@@ -1604,7 +1612,7 @@ impl Dispatcher {
             )
             .await
             {
-                Ok(intent) => intent,
+                Ok(staged) => staged,
                 Err(error) => {
                     crate::quota::release_failed_dispatch(
                         &state,
@@ -1616,7 +1624,9 @@ impl Dispatcher {
                     return Err(DispatchError::Quota(error));
                 }
             };
-            self.deliver_intent(&state, &intent).await?;
+            let inline = claimed_fresh.then_some(payload.as_slice());
+            self.deliver_intent(&state, &intent, inline, claimed_fresh)
+                .await?;
             return Ok(DispatchResponse {
                 job_id: intent.job_id,
                 status: "invoked".into(),
@@ -1663,16 +1673,22 @@ impl Dispatcher {
         &self,
         state: &crate::state::AppState,
         intent: &super::dispatch_intent::DispatchIntent,
+        inline_payload: Option<&[u8]>,
+        already_claimed: bool,
     ) -> Result<(), DispatchError> {
-        if !super::dispatch_intent::claim(state, &intent.id)
-            .await
-            .map_err(DispatchError::Quota)?
+        if !already_claimed
+            && !super::dispatch_intent::claim(state, &intent.id)
+                .await
+                .map_err(DispatchError::Quota)?
         {
             return Ok(());
         }
-        let payload = super::dispatch_intent::payload(state, intent)
-            .await
-            .map_err(DispatchError::Quota)?;
+        let payload = match inline_payload {
+            Some(bytes) => bytes.to_vec(),
+            None => super::dispatch_intent::payload(state, intent)
+                .await
+                .map_err(DispatchError::Quota)?,
+        };
         let client = self
             .lambda_client
             .as_ref()
@@ -1713,7 +1729,7 @@ impl Dispatcher {
                 if started.elapsed() > std::time::Duration::from_secs(20) {
                     break;
                 }
-                match self.deliver_intent(state, &intent).await {
+                match self.deliver_intent(state, &intent, None, false).await {
                     Ok(()) => delivered += 1,
                     Err(error) => {
                         tracing::warn!(operation_id=%intent.id,%error,"Cloud dispatch remains pending for recovery")
@@ -1749,7 +1765,7 @@ impl Dispatcher {
         let runtime_state = self.quota_state.get().and_then(std::sync::Weak::upgrade);
         let staging = runtime_state
             .as_ref()
-            .map(|state| &state.meta_bucket)
+            .map(|state| state.ephemeral_bucket())
             .or(self.staging_bucket.as_ref())
             .ok_or_else(|| {
                 DispatchError::Configuration(

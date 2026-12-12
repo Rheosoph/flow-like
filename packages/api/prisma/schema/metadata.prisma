@@ -46,7 +46,6 @@ model Meta {
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
 
-  @@index([appId])
   @@index([appId, lang])
   @@index([bitId, lang])
   @@index([courseId, lang])

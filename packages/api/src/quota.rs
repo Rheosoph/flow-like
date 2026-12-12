@@ -150,6 +150,7 @@ struct PeriodRow {
 
 #[derive(Clone, Debug, FromQueryResult)]
 struct OperationRow {
+    #[allow(dead_code)]
     id: String,
     #[sea_orm(from_alias = "actorId")]
     actor_id: Option<String>,
@@ -287,10 +288,15 @@ async fn operation<C: ConnectionTrait>(db: &C, id: &str) -> Result<Option<Operat
 }
 
 pub async fn operation_payer(state: &AppState, id: &str) -> Result<String, ApiError> {
-    Ok(operation(&state.db, id)
+    let row = state
+        .db
+        .query_one_raw(sql(
+            r#"SELECT "payerId" FROM "QuotaOperation" WHERE id = $1"#,
+            vec![id.into()],
+        ))
         .await?
-        .ok_or(ApiError::NOT_FOUND)?
-        .payer_id)
+        .ok_or(ApiError::NOT_FOUND)?;
+    Ok(row.try_get("", "payerId")?)
 }
 
 /// The funding class of a running assistant operation that `actor_id` started, `None` for any
@@ -329,7 +335,7 @@ async fn find_active_period<C: ConnectionTrait>(
     now: DateTime<Utc>,
 ) -> Result<Option<PeriodRow>, ApiError> {
     db.query_one_raw(sql(
-        "SELECT * FROM \"QuotaPeriod\" WHERE \"payerId\" = $1 AND \"periodEnd\" > $2 AND \"periodStart\" <= $2 ORDER BY \"periodStart\" DESC LIMIT 1",
+        "SELECT * FROM \"QuotaPeriod\" WHERE \"payerId\" = $1 AND \"periodEnd\" > $2 AND \"periodStart\" <= $2 ORDER BY \"periodEnd\" DESC LIMIT 1",
         vec![payer.into(), now.timestamp_millis().into()],
     )).await?.map(|row| PeriodRow::from_query_result(&row, "").map_err(ApiError::from)).transpose()
 }
@@ -649,19 +655,38 @@ pub(crate) async fn reserve_cloud_slot(
 }
 
 pub async fn mark_started(state: &AppState, operation_id: &str) -> Result<bool, ApiError> {
-    if let Some(operation) = operation(&state.db, operation_id).await?
-        && operation.execution_mode == "instance_hosted_ai"
-    {
-        return mark_instance_started(state, operation_id, operation.payer_id).await;
+    Ok(mark_started_payer(state, operation_id).await?.is_some())
+}
+
+/// Marks a reserved operation as running and returns its `payerId` when this
+/// caller claimed it, avoiding a second lookup in the worker.
+pub async fn mark_started_payer(
+    state: &AppState,
+    operation_id: &str,
+) -> Result<Option<String>, ApiError> {
+    let Some(op) = operation(&state.db, operation_id).await? else {
+        return Ok(None);
+    };
+    if op.execution_mode == "instance_hosted_ai" {
+        let started = mark_instance_started(state, operation_id, op.payer_id.clone()).await?;
+        return Ok(started.then_some(op.payer_id));
     }
     let result = state.db.execute_raw(sql("UPDATE \"QuotaOperation\" SET status='running',\"ownerId\"=$1,generation=generation+1,\"updatedAt\"=$2 WHERE id=$1 AND status='reserved' AND deadline>$2 AND \"cancelRequested\"=FALSE", vec![operation_id.into(), Utc::now().timestamp_millis().into()])).await?;
     if result.rows_affected() == 0 {
-        let cancelled=state.db.query_one_raw(sql("SELECT id FROM \"QuotaOperation\" WHERE id=$1 AND status='reserved' AND \"cancelRequested\"=TRUE",vec![operation_id.into()])).await?.is_some();
+        let cancelled = state
+            .db
+            .query_one_raw(sql(
+                "SELECT id FROM \"QuotaOperation\" WHERE id=$1 AND status='reserved' AND \"cancelRequested\"=TRUE",
+                vec![operation_id.into()],
+            ))
+            .await?
+            .is_some();
         if cancelled {
             release_unstarted(state, operation_id, "Cancelled before work started").await?;
         }
+        return Ok(None);
     }
-    Ok(result.rows_affected() == 1)
+    Ok(Some(op.payer_id))
 }
 
 async fn mark_instance_started(
@@ -951,7 +976,12 @@ pub(crate) async fn schedule_runtime_receipt_retry(
 
 async fn read_runtime_receipt(state: &AppState, id: &str) -> Result<Option<Value>, ApiError> {
     let read = async {
-        let result = match state.meta_bucket.as_generic().get(&receipt_path(id)).await {
+        let result = match state
+            .ephemeral_bucket()
+            .as_generic()
+            .get(&receipt_path(id))
+            .await
+        {
             Ok(value) => value,
             Err(flow_like_storage::object_store::Error::NotFound { .. }) => return Ok(None),
             Err(error) => return Err(ApiError::from(error)),
@@ -1035,28 +1065,65 @@ pub(crate) async fn claim_cloud_with_db(
     attempt_id: &str,
     limit_ms: u64,
 ) -> Result<bool, ApiError> {
-    let Some(op) = operation(db, run_id).await? else {
+    let now = Utc::now().timestamp_millis();
+    let deadline = now.saturating_add(limit_ms as i64).saturating_add(120_000);
+    // Single-round-trip fast path: QuotaAmounts always serializes `runtimeMs` first,
+    // so the LIKE prefix guarantees an exact match without a pre-read SELECT.
+    let ceiling_prefix = format!(r#"{{"runtimeMs":{limit_ms},%"#);
+    let claimed = db
+        .query_one_raw(sql(
+            r#"UPDATE "QuotaOperation" SET status='running',"ownerId"=$2,generation=generation+1,deadline=$3,"updatedAt"=$4 WHERE id=$1 AND kind='workflow' AND status='reserved' AND deadline>$4 AND "cancelRequested"=FALSE AND ceiling LIKE $5 RETURNING id"#,
+            vec![
+                run_id.into(),
+                attempt_id.into(),
+                deadline.into(),
+                now.into(),
+                ceiling_prefix.into(),
+            ],
+        ))
+        .await?;
+    if claimed.is_some() {
+        return Ok(true);
+    }
+    let Some(row) = db
+        .query_one_raw(sql(
+            r#"SELECT kind, ceiling, status, "ownerId" FROM "QuotaOperation" WHERE id=$1"#,
+            vec![run_id.into()],
+        ))
+        .await?
+    else {
         return Err(ApiError::forbidden("Execution has no quota reservation"));
     };
-    if op.kind != "workflow" || decode(&op.ceiling)?.runtime_ms != limit_ms as i64 {
+    let kind: String = row.try_get("", "kind")?;
+    let ceiling: String = row.try_get("", "ceiling")?;
+    if kind != "workflow" || decode(&ceiling)?.runtime_ms != limit_ms as i64 {
         return Err(ApiError::forbidden(
             "Execution quota does not match its signed limit",
         ));
     }
-    let now = Utc::now().timestamp_millis();
-    let claimed = db.query_one_raw(sql(r#"UPDATE "QuotaOperation" SET status='running',"ownerId"=$2,generation=generation+1,deadline=$3,"updatedAt"=$4 WHERE id=$1 AND status='reserved' AND deadline>$4 AND "cancelRequested"=FALSE RETURNING id"#,
-        vec![run_id.into(),attempt_id.into(),now.saturating_add(limit_ms as i64).saturating_add(120_000).into(),now.into()])).await?;
-    if claimed.is_some() {
-        return Ok(true);
+    let status: String = row.try_get("", "status")?;
+    if status == "reserved" {
+        // Fallback when stored ceiling JSON uses non-canonical field order or spacing.
+        let retry = db
+            .query_one_raw(sql(
+                r#"UPDATE "QuotaOperation" SET status='running',"ownerId"=$2,generation=generation+1,deadline=$3,"updatedAt"=$4 WHERE id=$1 AND kind='workflow' AND status='reserved' AND deadline>$4 AND "cancelRequested"=FALSE RETURNING id"#,
+                vec![run_id.into(), attempt_id.into(), deadline.into(), now.into()],
+            ))
+            .await?;
+        if retry.is_some() {
+            return Ok(true);
+        }
+        let refreshed = db
+            .query_one_raw(sql(
+                r#"SELECT status, "ownerId" FROM "QuotaOperation" WHERE id=$1"#,
+                vec![run_id.into()],
+            ))
+            .await?
+            .ok_or(ApiError::NOT_FOUND)?;
+        return Ok(refreshed.try_get::<String>("", "status")? == "running"
+            && refreshed.try_get::<Option<String>>("", "ownerId")?.as_deref() == Some(attempt_id));
     }
-    let row = db
-        .query_one_raw(sql(
-            "SELECT status,\"ownerId\" FROM \"QuotaOperation\" WHERE id=$1",
-            vec![run_id.into()],
-        ))
-        .await?
-        .ok_or(ApiError::NOT_FOUND)?;
-    Ok(row.try_get::<String>("", "status")? == "running"
+    Ok(status == "running"
         && row.try_get::<Option<String>>("", "ownerId")?.as_deref() == Some(attempt_id))
 }
 
@@ -1066,6 +1133,19 @@ pub async fn finish_cloud(
     attempt_id: &str,
     runtime_ms: u64,
     status: &str,
+) -> Result<(), ApiError> {
+    finish_cloud_with_compute(state, run_id, attempt_id, runtime_ms, status, None).await
+}
+
+/// Settles a cloud workflow run and optionally records its bundled compute attempt
+/// inside the same transaction, avoiding a second `QuotaOperation` lookup and DSQL commit.
+pub async fn finish_cloud_with_compute(
+    state: &AppState,
+    run_id: &str,
+    attempt_id: &str,
+    runtime_ms: u64,
+    status: &str,
+    mut compute_attempt: Option<AttemptReport>,
 ) -> Result<(), ApiError> {
     let row = state
         .db
@@ -1080,10 +1160,14 @@ pub async fn finish_cloud(
             "Execution quota belongs to another worker",
         ));
     }
+    let payer_id: String = row.try_get("", "payerId")?;
+    if let Some(report) = compute_attempt.as_mut() {
+        report.payer_id = Some(payer_id.clone());
+    }
     let terminal = Terminal {
         run_id,
         owner_id: attempt_id,
-        payer_id: row.try_get("", "payerId")?,
+        payer_id,
         runtime_ms,
         status,
         measured_by: "worker",
@@ -1091,7 +1175,7 @@ pub async fn finish_cloud(
     if row.try_get::<String>("", "executionMode")? == "realtime" {
         complete_realtime_run(state, &terminal).await?;
     }
-    settle_terminal(&state.db, state.db_dialect, terminal).await
+    settle_terminal_with_compute(&state.db, state.db_dialect, terminal, compute_attempt).await
 }
 
 /// Settles a claimed run from the runtime its execution manager measured, for
@@ -1168,7 +1252,16 @@ async fn settle_terminal(
     dialect: DbDialect,
     terminal: Terminal<'_>,
 ) -> Result<(), ApiError> {
-    settle_for_payer(
+    settle_terminal_with_compute(db, dialect, terminal, None).await
+}
+
+async fn settle_terminal_with_compute(
+    db: &DatabaseConnection,
+    dialect: DbDialect,
+    terminal: Terminal<'_>,
+    compute_attempt: Option<AttemptReport>,
+) -> Result<(), ApiError> {
+    settle_for_payer_with_compute(
         db,
         dialect,
         terminal.run_id,
@@ -1182,6 +1275,7 @@ async fn settle_terminal(
         true,
         json!({"status":terminal.status,"measuredRuntimeMs":terminal.runtime_ms,"workerOwnerId":terminal.owner_id,"measuredBy":terminal.measured_by}),
         Overrun::Capped,
+        compute_attempt,
     )
     .await
 }
@@ -1189,6 +1283,9 @@ async fn settle_terminal(
 /// Time a claimed run's receipt gets after its deadline before the run's own
 /// record settles it.
 const RUN_RECORD_GRACE_MS: i64 = 15 * 60 * 1000;
+/// Maximum age past deadline to inspect `unknown` workflows against `ExecutionRun`.
+/// Older rows whose run never completed stay at their ceiling without being re-scanned forever.
+const RUN_RECORD_MAX_AGE_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 
 /// Settles claimed runs that went `unknown` without a receipt from the start
 /// and end their run record holds. Runs whose record never ended keep their
@@ -1201,8 +1298,9 @@ pub async fn settle_from_run_records(
     let cutoff = Utc::now()
         .timestamp_millis()
         .saturating_sub(RUN_RECORD_GRACE_MS);
-    let rows = db.query_all_raw(sql(r#"SELECT q.id,q."ownerId",q."payerId",r.status::text AS "runStatus",r."startedAt",r."completedAt" FROM "QuotaOperation" q JOIN "ExecutionRun" r ON r.id=q.id WHERE q.status='unknown' AND q.kind='workflow' AND q."ownerId" IS NOT NULL AND q.deadline<$1 AND r."completedAt" IS NOT NULL ORDER BY q.deadline LIMIT $2"#,
-        vec![cutoff.into(), (limit.clamp(1, 500) as i64).into()])).await?;
+    let earliest = cutoff.saturating_sub(RUN_RECORD_MAX_AGE_MS);
+    let rows = db.query_all_raw(sql(r#"SELECT q.id,q."ownerId",q."payerId",r.status::text AS "runStatus",r."startedAt",r."completedAt" FROM "QuotaOperation" q JOIN "ExecutionRun" r ON r.id=q.id WHERE q.status='unknown' AND q.kind='workflow' AND q."ownerId" IS NOT NULL AND q.deadline>=$2 AND q.deadline<$1 AND r."completedAt" IS NOT NULL ORDER BY q.deadline LIMIT $3"#,
+        vec![cutoff.into(), earliest.into(), (limit.clamp(1, 500) as i64).into()])).await?;
     let mut settled = 0;
     for row in rows {
         let id: String = row.try_get("", "id")?;
@@ -1365,17 +1463,55 @@ async fn settle_for_payer(
     detail: Value,
     overrun: Overrun,
 ) -> Result<(), ApiError> {
+    settle_for_payer_with_compute(
+        db,
+        dialect,
+        operation_id,
+        payer_id,
+        revision,
+        actual,
+        finalized,
+        detail,
+        overrun,
+        None,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn settle_for_payer_with_compute(
+    db: &DatabaseConnection,
+    dialect: DbDialect,
+    operation_id: &str,
+    payer_id: String,
+    revision: &str,
+    actual: QuotaAmounts,
+    finalized: bool,
+    detail: Value,
+    overrun: Overrun,
+    compute_attempt: Option<AttemptReport>,
+) -> Result<(), ApiError> {
     let operation_id = operation_id.to_owned();
     let event_id = format!("{operation_id}:{revision}");
     retry_transaction(db, dialect, None, &RetryPolicy::idempotent(), move |txn| {
-        let operation_id = operation_id.clone(); let event_id = event_id.clone(); let payer = payer_id.clone(); let detail = detail.clone();
+        let operation_id = operation_id.clone(); let event_id = event_id.clone(); let payer = payer_id.clone(); let detail = detail.clone(); let compute_attempt = compute_attempt.clone();
         Box::pin(async move {
             coordinate(txn, "account-quota", &[&payer]).await?;
-            if txn.query_one_raw(sql("SELECT id FROM \"QuotaEvent\" WHERE id=$1", vec![event_id.clone().into()])).await?.is_some() { return Ok(()); }
+            if txn.query_one_raw(sql("SELECT id FROM \"QuotaEvent\" WHERE id=$1", vec![event_id.clone().into()])).await?.is_some() {
+                if let Some(report) = compute_attempt {
+                    crate::compute_attempts::record_in(txn, report).await?;
+                }
+                return Ok(());
+            }
             let op = operation(txn, &operation_id).await?.ok_or_else(|| ApiError::internal("quota operation missing"))?;
             if let Some(owner) = detail.get("workerOwnerId").and_then(Value::as_str)
                 && op.owner_id.as_deref() != Some(owner) { return Err(ApiError::forbidden("A reconciled operation rejects stale worker settlement")); }
-            if op.status == "finalized" && !finalized { return Ok(()); }
+            if op.status == "finalized" && !finalized {
+                if let Some(report) = compute_attempt {
+                    crate::compute_attempts::record_in(txn, report).await?;
+                }
+                return Ok(());
+            }
             let period = period(txn, &op.period_id).await?;
             let used_before = decode(&op.used)?;
             let reserved_before = decode(&op.reserved)?;
@@ -1414,6 +1550,9 @@ async fn settle_for_payer(
             let old = txn.query_one_raw(sql("SELECT used FROM \"QuotaDailyUsage\" WHERE id=$1", vec![rollup_id.clone().into()])).await?;
             let new = match old { Some(row) => decode(&row.try_get::<String>("", "used")?)?.checked_add(delta)?, None => QuotaAmounts::default().checked_add(delta)? };
             txn.execute_raw(sql("INSERT INTO \"QuotaDailyUsage\" (id,\"payerId\",day,\"appId\",\"modelId\",provider,\"fundingClass\",\"executionMode\",used,\"updatedAt\") VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT (id) DO UPDATE SET used=EXCLUDED.used,\"updatedAt\"=EXCLUDED.\"updatedAt\"", vec![rollup_id.into(), payer.into(), day.into(), op.app_id.into(), op.model_id.into(), op.provider.into(), op.funding_class.into(), op.execution_mode.into(), encode(new).into(), now.into()])).await?;
+            if let Some(report) = compute_attempt {
+                crate::compute_attempts::record_in(txn, report).await?;
+            }
             Ok(())
         })
     }).await
@@ -1489,7 +1628,17 @@ pub async fn recover_unstarted_releases(
     dialect: DbDialect,
     limit: u64,
 ) -> Result<u64, ApiError> {
-    let rows = db.query_all_raw(sql("SELECT id FROM \"QuotaOperation\" WHERE status='releasing' OR (status='unknown' AND \"ownerId\" IS NULL AND deadline<$2) ORDER BY deadline LIMIT $1", vec![(limit.clamp(1,500) as i64).into(),Utc::now().timestamp_millis().into()])).await?;
+    let lim = limit.clamp(1, 500) as i64;
+    // Split per status so each branch uses QuotaOperation_status_deadline_idx
+    // instead of an OR scan across all statuses.
+    let rows = db.query_all_raw(sql(
+        r#"SELECT id FROM (
+            SELECT id, deadline FROM (SELECT id, deadline FROM "QuotaOperation" WHERE status='releasing' ORDER BY deadline LIMIT $1) AS rel
+            UNION ALL
+            SELECT id, deadline FROM (SELECT id, deadline FROM "QuotaOperation" WHERE status='unknown' AND "ownerId" IS NULL AND deadline<$2 ORDER BY deadline LIMIT $1) AS unk
+        ) AS due ORDER BY deadline LIMIT $1"#,
+        vec![lim.into(), Utc::now().timestamp_millis().into()],
+    )).await?;
     let mut recovered = 0;
     for row in rows {
         let id: String = row.try_get("", "id")?;
@@ -1497,6 +1646,89 @@ pub async fn recover_unstarted_releases(
         recovered += 1;
     }
     Ok(recovered)
+}
+
+const DEFAULT_QUOTA_OP_RETENTION_DAYS: i64 = 90;
+const QUOTA_PRUNE_CHUNK: i64 = 200;
+const QUOTA_PRUNE_MAX_CHUNKS: usize = 20;
+
+fn quota_operation_retention_days() -> Option<i64> {
+    match std::env::var("QUOTA_OPERATION_RETENTION_DAYS")
+        .ok()
+        .and_then(|v| v.trim().parse::<i64>().ok())
+    {
+        Some(0) => None,
+        Some(days) if days > 0 => Some(days),
+        _ => Some(DEFAULT_QUOTA_OP_RETENTION_DAYS),
+    }
+}
+
+/// Removes finalized `QuotaOperation` rows (whose private S3 payloads are already deleted)
+/// along with their `QuotaEvent` and `UsageBudgetReservation` rows once older than
+/// `QUOTA_OPERATION_RETENTION_DAYS` (default 90; 0 disables). Aggregated rollups
+/// (`QuotaPeriod`, `QuotaDailyUsage`, `UsageBudgetPeriod`) are never deleted here.
+pub async fn prune_finalized(db: &DatabaseConnection, dialect: DbDialect) -> Result<u64, ApiError> {
+    let Some(days) = quota_operation_retention_days() else {
+        return Ok(0);
+    };
+    let cutoff = Utc::now()
+        .timestamp_millis()
+        .saturating_sub(days.saturating_mul(86_400_000));
+    let mut deleted = 0u64;
+    for _ in 0..QUOTA_PRUNE_MAX_CHUNKS {
+        let rows = db
+            .query_all_raw(sql(
+                r#"SELECT id FROM "QuotaOperation" WHERE status='finalized' AND "payloadsDeletedAt" IS NOT NULL AND "updatedAt"<$1 ORDER BY "updatedAt" ASC LIMIT $2"#,
+                vec![cutoff.into(), QUOTA_PRUNE_CHUNK.into()],
+            ))
+            .await?;
+        if rows.is_empty() {
+            break;
+        }
+        let ids: Vec<String> = rows
+            .into_iter()
+            .map(|r| r.try_get("", "id"))
+            .collect::<Result<_, _>>()?;
+        let count = ids.len();
+        let removed = retry_transaction(db, dialect, None, &RetryPolicy::idempotent(), move |txn| {
+            let ids = ids.clone();
+            Box::pin(async move {
+                let placeholders = crate::rolling_usage::placeholders(1, ids.len());
+                let event_values: Vec<sea_orm::Value> =
+                    ids.iter().cloned().map(Into::into).collect();
+                txn.execute_raw(sql(
+                    &format!(
+                        r#"DELETE FROM "QuotaEvent" WHERE "operationId" IN ({placeholders})"#
+                    ),
+                    event_values,
+                ))
+                .await?;
+                let res_values: Vec<sea_orm::Value> =
+                    ids.iter().cloned().map(Into::into).collect();
+                txn.execute_raw(sql(
+                    &format!(
+                        r#"DELETE FROM "UsageBudgetReservation" WHERE "operationId" IN ({placeholders})"#
+                    ),
+                    res_values,
+                ))
+                .await?;
+                let op_values: Vec<sea_orm::Value> = ids.into_iter().map(Into::into).collect();
+                let res = txn
+                    .execute_raw(sql(
+                        &format!(r#"DELETE FROM "QuotaOperation" WHERE id IN ({placeholders})"#),
+                        op_values,
+                    ))
+                    .await?;
+                Ok::<_, sea_orm::DbErr>(res.rows_affected())
+            })
+        })
+        .await?;
+        deleted += removed;
+        if (count as i64) < QUOTA_PRUNE_CHUNK {
+            break;
+        }
+    }
+    Ok(deleted)
 }
 
 #[derive(Debug, Serialize)]
@@ -1664,12 +1896,22 @@ pub async fn operations(
     limit: u64,
 ) -> Result<Value, ApiError> {
     let limit = limit.clamp(1, 100);
-    let rows = state.db.query_all_raw(sql("SELECT * FROM \"QuotaOperation\" WHERE \"payerId\"=$1 AND ($2::text IS NULL OR id<$2) ORDER BY id DESC LIMIT $3", vec![payer_id.into(), cursor.into(), (limit as i64 + 1).into()])).await?;
+    let rows = state.db.query_all_raw(sql(r#"SELECT id,"appId","modelId",provider,kind,"fundingClass","executionMode",status,used,reserved,"createdAt" FROM "QuotaOperation" WHERE "payerId"=$1 AND ($2::text IS NULL OR id<$2) ORDER BY id DESC LIMIT $3"#, vec![payer_id.into(), cursor.into(), (limit as i64 + 1).into()])).await?;
     let has_more = rows.len() > limit as usize;
     let mut items = Vec::new();
     for r in rows.into_iter().take(limit as usize) {
-        let op = OperationRow::from_query_result(&r, "")?;
-        items.push(json!({"id":op.id,"appId":op.app_id,"modelId":op.model_id,"provider":op.provider,"kind":op.kind,"fundingClass":op.funding_class,"executionMode":op.execution_mode,"status":op.status,"used":decode(&op.used)?,"reserved":decode(&op.reserved)?,"createdAt":stamp(op.created_at)}));
+        let id: String = r.try_get("", "id")?;
+        let app_id: Option<String> = r.try_get("", "appId")?;
+        let model_id: Option<String> = r.try_get("", "modelId")?;
+        let provider: Option<String> = r.try_get("", "provider")?;
+        let kind: String = r.try_get("", "kind")?;
+        let funding_class: String = r.try_get("", "fundingClass")?;
+        let execution_mode: String = r.try_get("", "executionMode")?;
+        let status: String = r.try_get("", "status")?;
+        let used: String = r.try_get("", "used")?;
+        let reserved: String = r.try_get("", "reserved")?;
+        let created_at: i64 = r.try_get("", "createdAt")?;
+        items.push(json!({"id":id,"appId":app_id,"modelId":model_id,"provider":provider,"kind":kind,"fundingClass":funding_class,"executionMode":execution_mode,"status":status,"used":decode(&used)?,"reserved":decode(&reserved)?,"createdAt":stamp(created_at)}));
     }
     let next = if has_more {
         items.last().and_then(|v| v.get("id")).cloned()
@@ -1682,7 +1924,15 @@ pub async fn operations(
 /// Expiry is evidence that work needs reconciliation, never evidence of no cost.
 pub async fn flag_stale(db: &DatabaseConnection, limit: u64) -> Result<u64, ApiError> {
     let now = Utc::now().timestamp_millis();
-    let rows = db.query_all_raw(sql("SELECT id FROM \"QuotaOperation\" WHERE status IN ('reserved','running') AND deadline<$1 ORDER BY deadline LIMIT $2", vec![now.into(), (limit.clamp(1,500) as i64).into()])).await?;
+    let lim = limit.clamp(1, 500) as i64;
+    let rows = db.query_all_raw(sql(
+        r#"SELECT id FROM (
+            SELECT id, deadline FROM (SELECT id, deadline FROM "QuotaOperation" WHERE status='reserved' AND deadline<$1 ORDER BY deadline LIMIT $2) AS r
+            UNION ALL
+            SELECT id, deadline FROM (SELECT id, deadline FROM "QuotaOperation" WHERE status='running' AND deadline<$1 ORDER BY deadline LIMIT $2) AS u
+        ) AS due ORDER BY deadline LIMIT $2"#,
+        vec![now.into(), lim.into()],
+    )).await?;
     if rows.is_empty() {
         return Ok(0);
     }

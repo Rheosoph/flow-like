@@ -13,7 +13,7 @@ use crate::{
     ensure_permission,
     entity::{bot, execution_run},
     error::ApiError,
-    execution::run_summary::log_meta_from_run,
+    execution::run_summary::{log_meta_from_run, without_nodes},
     middleware::jwt::AppUser,
     permission::role_permission::RolePermissions,
     state::AppState,
@@ -78,11 +78,14 @@ async fn bot_names(
         return Ok(Default::default());
     }
     Ok(bot::Entity::find()
+        .select_only()
+        .column(bot::Column::Id)
+        .column(bot::Column::Name)
         .filter(bot::Column::Id.is_in(ids))
+        .into_tuple::<(String, Option<String>)>()
         .all(&state.db)
         .await?
         .into_iter()
-        .map(|bot| (bot.id, bot.name))
         .collect())
 }
 
@@ -106,7 +109,8 @@ pub(super) fn is_safe_id(id: &str) -> bool {
         ("event_id" = String, Path, description = "Event ID"),
         ("board_id" = Option<Vec<String>>, Query, description = "Boards to search — repeat the parameter per board, sourced from the timeline's board list. Defaults to the event's current board."),
         ("limit" = Option<u64>, Query, description = "Maximum runs to return (default 100, capped at 200)"),
-        ("offset" = Option<u64>, Query, description = "Number of newest runs to skip for paging")
+        ("offset" = Option<u64>, Query, description = "Number of newest runs to skip for paging"),
+        ("include_nodes" = Option<bool>, Query, description = "Include per-node execution lists (default false)")
     ),
     responses(
         (status = 200, description = "Run summaries for the event", body = EventRunsResponse),
@@ -146,6 +150,7 @@ pub async fn get_event_runs(
     let mut board_ids: Vec<String> = Vec::new();
     let mut limit = DEFAULT_RUNS_LIMIT;
     let mut offset: u64 = 0;
+    let mut include_nodes = false;
     for (key, value) in params {
         match key.as_str() {
             "board_id" => {
@@ -162,6 +167,11 @@ pub async fn get_event_runs(
                 offset = value
                     .parse()
                     .map_err(|_| ApiError::bad_request("offset must be a non-negative integer"))?;
+            }
+            "include_nodes" => {
+                include_nodes = value
+                    .parse()
+                    .map_err(|_| ApiError::bad_request("include_nodes must be a boolean"))?;
             }
             _ => {}
         }
@@ -201,10 +211,14 @@ pub async fn get_event_runs(
         }
     }
 
-    let runs = execution_run::Entity::find()
+    let mut runs_query = execution_run::Entity::find()
         .filter(execution_run::Column::AppId.eq(&app_id))
         .filter(execution_run::Column::EventId.eq(&event_id))
-        .filter(execution_run::Column::BoardId.is_in(board_ids.clone()))
+        .filter(execution_run::Column::BoardId.is_in(board_ids.clone()));
+    if !include_nodes {
+        runs_query = without_nodes(runs_query);
+    }
+    let runs = runs_query
         .order_by_desc(execution_run::Column::CreatedAt)
         .order_by_desc(execution_run::Column::Id)
         .offset(offset)

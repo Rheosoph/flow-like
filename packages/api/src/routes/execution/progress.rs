@@ -31,7 +31,9 @@ use axum::{
     http::HeaderMap,
 };
 use flow_like_types::{anyhow, create_id, tokio};
-use sea_orm::{ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter};
+use sea_orm::{
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, QuerySelect,
+};
 use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, sync::Arc};
 use utoipa::{IntoParams, ToSchema};
@@ -208,7 +210,7 @@ pub async fn report_progress(
         let claim = claim.map_err(map_lease_error)?;
         return Ok(Json(match claim {
             RunLeaseClaim::Acquired { run, expires_at } => {
-                mirror_run_update_to_sql(&state, store.as_ref(), &run).await?;
+                mirror_run_update_to_sql(&state, store.as_ref(), &run, None).await?;
                 notify_realtime_run(&state, &claims, run.status.is_terminal()).await;
                 ProgressUpdateResponse {
                     accepted: true,
@@ -229,7 +231,7 @@ pub async fn report_progress(
                 ..Default::default()
             },
             RunLeaseClaim::Terminal { run } => {
-                mirror_run_update_to_sql(&state, store.as_ref(), &run).await?;
+                mirror_run_update_to_sql(&state, store.as_ref(), &run, None).await?;
                 ProgressUpdateResponse {
                     accepted: false,
                     status: format!("{:?}", run.status),
@@ -266,7 +268,7 @@ pub async fn report_progress(
     // Don't accept updates for terminal states. A retry whose first attempt
     // stored the status still settles what it carries; each part is idempotent.
     if run.status.is_terminal() {
-        mirror_run_update_to_sql(&state, store.as_ref(), &run).await?;
+        mirror_run_update_to_sql(&state, store.as_ref(), &run, None).await?;
         let bundle = settle_terminal_bundle(
             &state,
             &claims,
@@ -374,11 +376,15 @@ pub async fn report_progress(
             .map_err(|e| ApiError::internal_error(anyhow!("Failed to update run: {}", e)))?
     };
 
-    mirror_run_update_to_sql(&state, store.as_ref(), &updated).await?;
+    let summary_merged =
+        mirror_run_update_to_sql(&state, store.as_ref(), &updated, Some(&body.summary)).await?;
     notify_realtime_run(&state, &claims, updated.status.is_terminal()).await;
 
-    let persist_summary =
-        persist_run_summary(&state, &claims.run_id, &claims.app_id, &body.summary);
+    let persist_summary = async {
+        if !summary_merged {
+            persist_run_summary(&state, &claims.run_id, &claims.app_id, &body.summary).await;
+        }
+    };
     let track_usage = async {
         if !updated.status.is_terminal() {
             return;
@@ -442,36 +448,73 @@ async fn record_bundled_compute(
 }
 
 /// Settles what an executor carried on its terminal update in place of
-/// separate quota callbacks. Each part is best-effort: one the response does
-/// not confirm, the executor sends on its own.
+/// separate quota callbacks. When both quota finish and compute evidence are
+/// present, commits both in a single transaction.
 async fn settle_terminal_bundle(
     state: &AppState,
     claims: &ExecutionClaims,
     quota_finish: Option<QuotaFinish>,
     compute: Option<AttemptReport>,
 ) -> ProgressUpdateResponse {
-    let quota = async {
-        let finish = quota_finish?;
-        let settled = super::quota::finish_runtime(
-            state,
-            claims,
-            &finish.attempt_id,
-            finish.runtime_ms,
-            &finish.status,
-        )
-        .await;
-        if let Err(error) = &settled {
-            tracing::warn!(run_id = %claims.run_id, error = %error, "Failed to settle bundled runtime quota");
+    match (quota_finish, compute) {
+        (Some(finish), Some(report)) => {
+            let settled = super::quota::finish_runtime_with_compute(
+                state,
+                claims,
+                &finish.attempt_id,
+                finish.runtime_ms,
+                &finish.status,
+                Some(report.clone()),
+            )
+            .await;
+            match settled {
+                Ok(()) => ProgressUpdateResponse {
+                    terminal_bundle: Some(true),
+                    quota_settled: Some(true),
+                    compute_recorded: Some(true),
+                    ..Default::default()
+                },
+                Err(error) => {
+                    tracing::warn!(run_id = %claims.run_id, error = %error, "Failed to settle bundled runtime quota with compute; recording compute separately");
+                    let compute_recorded =
+                        record_bundled_compute(state, claims, Some(report)).await;
+                    ProgressUpdateResponse {
+                        terminal_bundle: Some(true),
+                        quota_settled: Some(false),
+                        compute_recorded,
+                        ..Default::default()
+                    }
+                }
+            }
         }
-        Some(settled.is_ok())
-    };
-    let (quota_settled, compute_recorded) =
-        tokio::join!(quota, record_bundled_compute(state, claims, compute));
-    ProgressUpdateResponse {
-        terminal_bundle: Some(true),
-        quota_settled,
-        compute_recorded,
-        ..Default::default()
+        (Some(finish), None) => {
+            let settled = super::quota::finish_runtime(
+                state,
+                claims,
+                &finish.attempt_id,
+                finish.runtime_ms,
+                &finish.status,
+            )
+            .await;
+            if let Err(error) = &settled {
+                tracing::warn!(run_id = %claims.run_id, error = %error, "Failed to settle bundled runtime quota");
+            }
+            ProgressUpdateResponse {
+                terminal_bundle: Some(true),
+                quota_settled: Some(settled.is_ok()),
+                compute_recorded: None,
+                ..Default::default()
+            }
+        }
+        (None, compute) => {
+            let compute_recorded = record_bundled_compute(state, claims, compute).await;
+            ProgressUpdateResponse {
+                terminal_bundle: Some(true),
+                quota_settled: None,
+                compute_recorded,
+                ..Default::default()
+            }
+        }
     }
 }
 
@@ -518,14 +561,18 @@ async fn persist_run_summary(state: &AppState, run_id: &str, app_id: &str, summa
     }
 }
 
+/// Returns `true` when `summary` was merged directly into the mirrored SQL UPDATE.
 async fn mirror_run_update_to_sql(
     state: &AppState,
     store: &dyn ExecutionStateStore,
     run: &ExecutionRunRecord,
-) -> Result<(), ApiError> {
+    summary: Option<&RunSummary>,
+) -> Result<bool, ApiError> {
+    let mut persisted_row = None;
+    let mut summary_merged = false;
     if store.backend_name() != "postgres" {
-        PostgresStateStore::new(Arc::new(state.db.clone()))
-            .mirror_run_update(run)
+        persisted_row = PostgresStateStore::new(Arc::new(state.db.clone()))
+            .mirror_run_update_with_summary(run, summary)
             .await
             .map_err(|error| {
                 ApiError::internal_error(anyhow!(
@@ -533,19 +580,23 @@ async fn mirror_run_update_to_sql(
                     run.id
                 ))
             })?;
+        summary_merged = persisted_row.is_some();
     }
     if run.status.is_terminal() {
         let audit_context = crate::audit::ExecutionAuditContext::from(state);
         if !audit_context.enabled {
-            return Ok(());
+            return Ok(summary_merged);
         }
-        let persisted = crate::execution::run_summary::without_nodes(
-            crate::entity::execution_run::Entity::find_by_id(&run.id),
-        )
-        .filter(crate::entity::execution_run::Column::AppId.eq(&run.app_id))
-        .one(&state.db)
-        .await?
-        .ok_or(ApiError::NOT_FOUND)?;
+        let persisted = match persisted_row {
+            Some(row) => row,
+            None => crate::execution::run_summary::without_nodes(
+                crate::entity::execution_run::Entity::find_by_id(&run.id),
+            )
+            .filter(crate::entity::execution_run::Column::AppId.eq(&run.app_id))
+            .one(&state.db)
+            .await?
+            .ok_or(ApiError::NOT_FOUND)?,
+        };
         crate::audit::record_execution_result(
             &audit_context,
             &persisted,
@@ -554,7 +605,7 @@ async fn mirror_run_update_to_sql(
         )
         .await?;
     }
-    Ok(())
+    Ok(summary_merged)
 }
 
 /// POST /execution/events
@@ -1021,8 +1072,11 @@ async fn track_execution_usage(
     technical_user_id: Option<&str>,
     app_id: &str,
 ) -> Result<(), flow_like_types::Error> {
-    let existing = execution_usage_tracking::Entity::find()
+    let existing: Option<String> = execution_usage_tracking::Entity::find()
+        .select_only()
+        .column(execution_usage_tracking::Column::Id)
         .filter(execution_usage_tracking::Column::Version.eq(version))
+        .into_tuple()
         .one(db)
         .await?;
     if existing.is_some() {

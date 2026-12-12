@@ -91,6 +91,21 @@ pub async fn store_bot_avatar(
     Ok(())
 }
 
+/// Signs the URL for a bot avatar look that is already known to exist in storage,
+/// skipping the S3 `HeadObject` round trip.
+pub async fn bot_avatar_signed_url(
+    store: &FlowLikeStore,
+    owner_id: &str,
+    bot_id: &str,
+    look: &str,
+) -> Result<String> {
+    let path = bot_avatar_path(owner_id, bot_id, look);
+    Ok(store
+        .sign_cached("GET", &path, IMAGE_URL_LIFETIME)
+        .await?
+        .to_string())
+}
+
 /// A link to the picture of this look of the bot; `None` until a client stored one.
 pub async fn bot_avatar_url(
     store: &FlowLikeStore,

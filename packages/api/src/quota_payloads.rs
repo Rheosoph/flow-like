@@ -55,10 +55,18 @@ pub async fn request_cancellation(state: &AppState, scope: Scope<'_>) -> Result<
     Ok(rows.len() < 100)
 }
 
-fn private_prefixes(operation_id: &str, finalized: bool) -> Vec<String> {
+fn ephemeral_lifecycle_managed() -> bool {
+    std::env::var("EPHEMERAL_BUCKET_LIFECYCLE_MANAGED")
+        .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
+        .unwrap_or(false)
+}
+
+fn private_prefixes(operation_id: &str, kind: &str, finalized: bool) -> Vec<String> {
     let hash = blake3::hash(operation_id.as_bytes()).to_hex();
-    let mut prefixes = vec![format!("system/dispatch/{hash}")];
-    if !operation_id.is_empty()
+    let mut prefixes = Vec::with_capacity(2);
+    if kind == "workflow" {
+        prefixes.push(format!("system/dispatch/{hash}"));
+    } else if !operation_id.is_empty()
         && operation_id.len() <= 128
         && operation_id
             .bytes()
@@ -85,11 +93,11 @@ pub async fn cleanup(state: &AppState, scope: Option<Scope<'_>>) -> Result<u64, 
     // planner walk every operation (7.7 DPU per pass on DSQL against 0.6 split).
     let due = |status: &str, deadline: &str| {
         format!(
-            r#"SELECT id,status,deadline FROM (SELECT id,status,deadline FROM "QuotaOperation" WHERE status {status} AND "payloadsDeletedAt" IS NULL AND deadline < {deadline}{filter} ORDER BY deadline LIMIT {MAX_OPERATIONS}) AS d"#
+            r#"SELECT id,status,kind,deadline FROM (SELECT id,status,kind,deadline FROM "QuotaOperation" WHERE status {status} AND "payloadsDeletedAt" IS NULL AND deadline < {deadline}{filter} ORDER BY deadline LIMIT {MAX_OPERATIONS}) AS d"#
         )
     };
     let sql = format!(
-        r#"SELECT id,status FROM ({} UNION ALL {} UNION ALL {}) AS due ORDER BY deadline LIMIT {MAX_OPERATIONS}"#,
+        r#"SELECT id,status,kind FROM ({} UNION ALL {} UNION ALL {}) AS due ORDER BY deadline LIMIT {MAX_OPERATIONS}"#,
         due(
             "= 'finalized'",
             r#"$1 AND (kind != 'workflow' OR "createdAt" < $2)"#
@@ -114,23 +122,30 @@ pub async fn cleanup(state: &AppState, scope: Option<Scope<'_>>) -> Result<u64, 
         .await?;
     let mut completed = 0;
     let started = std::time::Instant::now();
-    let store = state.meta_bucket.as_generic();
+    // When an S3 Lifecycle Expiration rule covers system/dispatch/, system/hosted-ai/,
+    // and system/quota/ on the ephemeral bucket, avoid per-operation List/Delete calls
+    // unless a scoped deletion (app/payer removal) requires immediate erasure.
+    let skip_s3_delete = scope.is_none() && ephemeral_lifecycle_managed();
+    let store = state.ephemeral_bucket().as_generic();
     for row in rows {
         let operation_id: String = row.try_get("", "id")?;
         let finalized = row.try_get::<String>("", "status")? == "finalized";
+        let kind: String = row.try_get("", "kind")?;
         let mut done = true;
-        for prefix in private_prefixes(&operation_id, finalized) {
-            if started.elapsed() >= std::time::Duration::from_secs(5) {
-                return Ok(completed);
-            }
-            let result = flow_like_types::tokio::time::timeout(
-                std::time::Duration::from_secs(3),
-                cleanup_prefix(store.as_ref(), &prefix),
-            )
-            .await;
-            match result {
-                Ok(result) => done &= result?,
-                Err(_) => return Ok(completed),
+        if !skip_s3_delete {
+            for prefix in private_prefixes(&operation_id, &kind, finalized) {
+                if started.elapsed() >= std::time::Duration::from_secs(5) {
+                    return Ok(completed);
+                }
+                let result = flow_like_types::tokio::time::timeout(
+                    std::time::Duration::from_secs(3),
+                    cleanup_prefix(store.as_ref(), &prefix),
+                )
+                .await;
+                match result {
+                    Ok(result) => done &= result?,
+                    Err(_) => return Ok(completed),
+                }
             }
         }
         if done {
@@ -202,18 +217,42 @@ mod tests {
 
     #[test]
     fn only_finalized_operations_lose_their_billing_receipt() {
+        let workflow_finalized = private_prefixes("operation_1", "workflow", true);
         assert!(
-            private_prefixes("operation_1", true)
+            workflow_finalized
                 .iter()
                 .any(|p| p.starts_with("system/quota/"))
         );
         assert!(
-            !private_prefixes("operation_1", false)
+            workflow_finalized
+                .iter()
+                .any(|p| p.starts_with("system/dispatch/"))
+        );
+        assert!(
+            !workflow_finalized
+                .iter()
+                .any(|p| p.starts_with("system/hosted-ai/"))
+        );
+
+        let hosted_active = private_prefixes("operation_1", "hosted_ai", false);
+        assert!(
+            !hosted_active
                 .iter()
                 .any(|p| p.starts_with("system/quota/"))
         );
         assert!(
-            !private_prefixes("../other", false)
+            !hosted_active
+                .iter()
+                .any(|p| p.starts_with("system/dispatch/"))
+        );
+        assert!(
+            hosted_active
+                .iter()
+                .any(|p| p.starts_with("system/hosted-ai/"))
+        );
+
+        assert!(
+            !private_prefixes("../other", "hosted_ai", false)
                 .iter()
                 .any(|p| p.starts_with("system/hosted-ai/"))
         );

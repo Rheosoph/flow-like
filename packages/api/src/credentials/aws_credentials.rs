@@ -1215,6 +1215,38 @@ impl AwsRuntimeCredentials {
         shared
     }
 
+    /// Opens a standard-S3 `FlowLikeStore` for high-churn ephemeral prefixes
+    /// (`system/dispatch/*`, `system/quota/*`, `system/hosted-ai/*`), avoiding
+    /// S3 Express One Zone write/delete/list costs when `EPHEMERAL_BUCKET_NAME`
+    /// is configured.
+    pub(crate) async fn ephemeral_store(&self, bucket_name: String) -> Result<flow_like::flow_like_storage::files::store::FlowLikeStore> {
+        use flow_like::credentials::SharedCredentialsTrait;
+        if bucket_name == self.content_bucket {
+            return self.aws_shared_credentials().to_store(false).await;
+        }
+        let mut shared = self.aws_shared_credentials();
+        let endpoint = non_empty_env("EPHEMERAL_BUCKET_ENDPOINT")
+            .or_else(|| non_empty_env("S3_PUBLIC_ENDPOINT"))
+            .or_else(|| non_empty_env("AWS_ENDPOINT"));
+        let kms_key_arn = non_empty_env("EPHEMERAL_BUCKET_KMS_KEY_ARN")
+            .or_else(|| non_empty_env("S3_KMS_KEY_ARN"));
+        let kms_bucket_key = kms_bucket_key_enabled(non_empty_env("S3_KMS_BUCKET_KEY").as_deref());
+        let use_path_style = env_flag("AWS_USE_PATH_STYLE");
+        shared.content_bucket = bucket_name;
+        shared.content_config = (endpoint.is_some() || kms_key_arn.is_some() || use_path_style)
+            .then_some(BucketConfig {
+                allow_http: endpoint
+                    .as_ref()
+                    .is_some_and(|value| value.starts_with("http://")),
+                use_path_style,
+                endpoint,
+                express: false,
+                kms_key_arn,
+                kms_bucket_key,
+            });
+        shared.to_store(false).await
+    }
+
     /// The concrete AWS view of these credentials, including the per-bucket
     /// endpoint / express / SSE-KMS configuration read from the environment.
     fn aws_shared_credentials(&self) -> AwsSharedCredentials {

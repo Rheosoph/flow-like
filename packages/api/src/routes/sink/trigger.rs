@@ -1563,7 +1563,13 @@ async fn trigger_event_dispatch(
     let transport_run = retry_dispatch.then_some(run_id.as_str());
     let (actor_user_id, wasm_packages) = tokio::join!(
         fire_actor(state, &sink, &actor, transport_run),
-        resolve_wasm_packages(state, &sink.app_id),
+        async {
+            if state.dispatcher.will_resolve_async_wasm_packages() {
+                None
+            } else {
+                resolve_wasm_packages(state, &sink.app_id).await
+            }
+        },
     );
     let actor_user_id = actor_user_id?;
     let executor_subject = actor_user_id
@@ -1663,8 +1669,6 @@ async fn trigger_event_dispatch(
         artifact: None,
     };
 
-    // Read again right before the run is recorded: refreshing the grants can take a while, and
-    // a pinned version's sink was not read since the fire started.
     recheck_fire_for(state, &sink, actor.sink_use()).await?;
 
     // Create run record
@@ -1707,34 +1711,41 @@ async fn trigger_event_dispatch(
         logs_count: Set(None),
     };
 
-    // Insert run record
-    let run_model = match execution_run::Entity::find_by_id(&run_id)
+    // Insert run record. Fresh non-retry dispatches hold a brand-new cuid and skip
+    // the pre-insert SELECT.
+    let run_model = if !retry_dispatch {
+        run.insert(&state.db).await?
+    } else {
+        match crate::execution::run_summary::without_nodes(execution_run::Entity::find_by_id(
+            &run_id,
+        ))
         .one(&state.db)
         .await?
-    {
-        Some(existing) => {
-            if existing.app_id != sink.app_id
-                || existing.event_id.as_deref() != Some(&sink.event_id)
-            {
-                return Err(anyhow!("Run identity belongs to another event"));
+        {
+            Some(existing) => {
+                if existing.app_id != sink.app_id
+                    || existing.event_id.as_deref() != Some(&sink.event_id)
+                {
+                    return Err(anyhow!("Run identity belongs to another event"));
+                }
+                if existing.status != RunStatus::Pending {
+                    return Ok(TriggerResponse {
+                        triggered: true,
+                        run_id: Some(run_id),
+                        message: "Event already dispatched".into(),
+                    });
+                }
+                let existing_subject = existing
+                    .user_id
+                    .clone()
+                    .unwrap_or_else(|| format!("sink:{}", sink.id));
+                if existing.board_id != target.board_id || existing_subject != request.user_id {
+                    return Err(anyhow!("Pending run target or execution actor changed"));
+                }
+                existing
             }
-            if existing.status != RunStatus::Pending {
-                return Ok(TriggerResponse {
-                    triggered: true,
-                    run_id: Some(run_id),
-                    message: "Event already dispatched".into(),
-                });
-            }
-            let existing_subject = existing
-                .user_id
-                .clone()
-                .unwrap_or_else(|| format!("sink:{}", sink.id));
-            if existing.board_id != target.board_id || existing_subject != request.user_id {
-                return Err(anyhow!("Pending run target or execution actor changed"));
-            }
-            existing
+            None => run.insert(&state.db).await?,
         }
-        None => run.insert(&state.db).await?,
     };
     crate::audit::record_execution_dispatch_for(state, &run_model, "sink").await?;
 
@@ -3494,11 +3505,25 @@ pub(crate) fn validate_sink_trigger_jwt(
     Ok(token_data.claims)
 }
 
-/// Tokens known to be revoked. Revocation is permanent, so remembering it is
-/// always safe; a token that is still valid is re-checked on every trigger so a
-/// revocation takes effect at once on every replica.
+/// Tokens known to be revoked. Revocation is permanent, so remembering it is always safe.
 static REVOKED_SINK_TOKENS: std::sync::LazyLock<moka::sync::Cache<String, ()>> =
     std::sync::LazyLock::new(|| moka::sync::Cache::builder().max_capacity(1_000).build());
+
+/// Short-TTL cache for non-revoked sink tokens so high-frequency cron triggers do not
+/// hit `SinkToken` on every invocation; evicted immediately on local revocation.
+static VALID_SINK_TOKENS: std::sync::LazyLock<moka::sync::Cache<String, ()>> =
+    std::sync::LazyLock::new(|| {
+        moka::sync::Cache::builder()
+            .max_capacity(1_000)
+            .time_to_live(std::time::Duration::from_secs(30))
+            .build()
+    });
+
+/// Mark a sink token revoked in the local process caches immediately after DB update.
+pub(crate) fn mark_sink_token_revoked(jti: &str) {
+    VALID_SINK_TOKENS.invalidate(jti);
+    REVOKED_SINK_TOKENS.insert(jti.to_string(), ());
+}
 
 /// Check if a sink token has been revoked
 async fn is_token_revoked(db: &sea_orm::DatabaseConnection, jti: &str) -> Result<bool, ApiError> {
@@ -3507,6 +3532,9 @@ async fn is_token_revoked(db: &sea_orm::DatabaseConnection, jti: &str) -> Result
 
     if REVOKED_SINK_TOKENS.contains_key(jti) {
         return Ok(true);
+    }
+    if VALID_SINK_TOKENS.contains_key(jti) {
+        return Ok(false);
     }
 
     let token = sink_token::Entity::find_by_id(jti)
@@ -3518,6 +3546,8 @@ async fn is_token_revoked(db: &sea_orm::DatabaseConnection, jti: &str) -> Result
         Some(t) => {
             if t.revoked {
                 REVOKED_SINK_TOKENS.insert(jti.to_string(), ());
+            } else {
+                VALID_SINK_TOKENS.insert(jti.to_string(), ());
             }
             Ok(t.revoked)
         }
@@ -3717,19 +3747,20 @@ pub async fn trigger_service(
         return Ok(Json(ServiceTriggerResponse::inactive()));
     }
 
-    // A schedule or bot a device runs is skipped with a success: schedulers keep ticking, so
-    // nothing is replayed once it returns to the hub. Never the 404 above, which makes the
-    // AWS scheduler delete the schedule.
-    if left_to_device(
-        &state.db,
-        state.db_dialect,
-        &sink.sink_type,
-        &sink.app_id,
-        &request.event_id,
-        request.payload.as_ref(),
-    )
-    .await?
-    {
+    // Check device claim and load the event concurrently to save one DB round trip on
+    // the common cloud-dispatched path.
+    let (on_device, event_res) = tokio::join!(
+        left_to_device(
+            &state.db,
+            state.db_dialect,
+            &sink.sink_type,
+            &sink.app_id,
+            &request.event_id,
+            request.payload.as_ref(),
+        ),
+        get_event_from_db(&state.db, &request.event_id, &sink.app_id),
+    );
+    if on_device? {
         tracing::info!(
             event_id = %request.event_id,
             app_id = %sink.app_id,
@@ -3740,9 +3771,8 @@ pub async fn trigger_service(
     }
 
     // Get the event to access its config for additional payload
-    let event = get_event_from_db(&state.db, &request.event_id, &sink.app_id)
-        .await
-        .map_err(|e| ApiError::internal_error(anyhow!("Failed to get event: {}", e)))?;
+    let event =
+        event_res.map_err(|e| ApiError::internal_error(anyhow!("Failed to get event: {}", e)))?;
 
     // Merge payloads: event config payload (base) + request payload (override)
     // event.config is stored as JSON bytes (Vec<u8>) in the database

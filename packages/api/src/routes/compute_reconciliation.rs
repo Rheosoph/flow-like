@@ -33,10 +33,7 @@ pub async fn reconcile(
             "Reconcile at most 100 compute attempts per batch",
         ));
     }
-    let mut ids = Vec::new();
-    for report in request.attempts {
-        ids.push(compute_attempts::record(&state.db, state.db_dialect, report).await?);
-    }
+    let ids = compute_attempts::record_batch(&state.db, state.db_dialect, request.attempts).await?;
     Ok(Json(json!({"attemptIds":ids})))
 }
 

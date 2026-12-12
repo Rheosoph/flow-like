@@ -350,7 +350,7 @@ pub async fn save_model(
         })
         .exec(&state.db)
         .await?;
-    register::invalidate(&state);
+    register::invalidate(&state).await;
     audit!(
         state,
         user,
