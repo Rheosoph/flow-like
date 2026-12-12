@@ -1,39 +1,28 @@
 "use client";
 
 import { useCallback, useEffect, useRef } from "react";
+import { matchesChord } from "../lib/spotlight/chords";
 import {
 	type SpotlightGroup,
 	type SpotlightItem,
+	type SpotlightSurface,
 	useSpotlightStore,
 } from "../state/spotlight-state";
 
-const SPOTLIGHT_SHORTCUT_KEY = "k";
-
+/** ⌘K opens the palette; while it is open, ⌘K belongs to its actions menu and Esc steps back. */
 export function useSpotlightKeyboard() {
-	const { open, close, isOpen, toggle } = useSpotlightStore();
-
 	useEffect(() => {
-		const handleKeyDown = (event: KeyboardEvent) => {
-			if (
-				event.key === SPOTLIGHT_SHORTCUT_KEY &&
-				(event.metaKey || event.ctrlKey)
-			) {
-				event.preventDefault();
-				event.stopPropagation();
-				toggle();
-			}
-
-			if (event.key === "Escape" && isOpen) {
-				event.preventDefault();
-				close();
-			}
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (!matchesChord(event, "mod+k")) return;
+			const store = useSpotlightStore.getState();
+			if (store.isOpen) return;
+			event.preventDefault();
+			event.stopPropagation();
+			store.open();
 		};
-
-		window.addEventListener("keydown", handleKeyDown, true);
-		return () => window.removeEventListener("keydown", handleKeyDown, true);
-	}, [open, close, isOpen, toggle]);
-
-	return { open, close, toggle, isOpen };
+		window.addEventListener("keydown", onKeyDown, true);
+		return () => window.removeEventListener("keydown", onKeyDown, true);
+	}, []);
 }
 
 interface UseSpotlightItemsOptions {
@@ -47,22 +36,11 @@ export function useSpotlightItems({
 	items,
 	enabled = true,
 }: UseSpotlightItemsOptions) {
-	const { registerDynamicItems, unregisterDynamicItems } = useSpotlightStore();
-	const itemsRef = useRef(items);
-
 	useEffect(() => {
-		itemsRef.current = items;
-	}, [items]);
-
-	useEffect(() => {
-		if (enabled && items.length > 0) {
-			registerDynamicItems(sourceId, items);
-		}
-
-		return () => {
-			unregisterDynamicItems(sourceId);
-		};
-	}, [sourceId, items, enabled, registerDynamicItems, unregisterDynamicItems]);
+		if (!enabled || items.length === 0) return;
+		useSpotlightStore.getState().registerDynamicItems(sourceId, items);
+		return () => useSpotlightStore.getState().unregisterDynamicItems(sourceId);
+	}, [sourceId, items, enabled]);
 }
 
 interface UseSpotlightGroupOptions {
@@ -74,45 +52,50 @@ export function useSpotlightGroup({
 	group,
 	enabled = true,
 }: UseSpotlightGroupOptions) {
-	const { registerGroup, unregisterGroup } = useSpotlightStore();
-
 	useEffect(() => {
-		if (enabled) {
-			registerGroup(group);
-		}
-
-		return () => {
-			unregisterGroup(group.id);
-		};
-	}, [group, enabled, registerGroup, unregisterGroup]);
+		if (!enabled) return;
+		useSpotlightStore.getState().registerGroup(group);
+		return () => useSpotlightStore.getState().unregisterGroup(group.id);
+	}, [group, enabled]);
 }
 
 export function useSpotlightStaticItems(items: SpotlightItem[]) {
-	const { registerStaticItems, unregisterStaticItems } = useSpotlightStore();
-	const itemIdsRef = useRef<string[]>([]);
-
+	const registeredIds = useRef<string[]>([]);
 	useEffect(() => {
-		const newIds = items.map((item) => item.id);
-		registerStaticItems(items);
-		itemIdsRef.current = newIds;
+		const store = useSpotlightStore.getState();
+		const ids = items.map((item) => item.id);
+		const dropped = registeredIds.current.filter((id) => !ids.includes(id));
+		if (dropped.length) store.unregisterStaticItems(dropped);
+		store.registerStaticItems(items);
+		registeredIds.current = ids;
+	}, [items]);
+	useEffect(
+		() => () =>
+			useSpotlightStore.getState().unregisterStaticItems(registeredIds.current),
+		[],
+	);
+}
 
-		return () => {
-			unregisterStaticItems(itemIdsRef.current);
-		};
-	}, [items, registerStaticItems, unregisterStaticItems]);
+/** What a question asked from the palette is about while this page is in front. */
+export function useSpotlightSurface(
+	sourceId: string,
+	surface: SpotlightSurface | null,
+) {
+	useEffect(() => {
+		if (!surface) return;
+		useSpotlightStore.getState().registerSurface(sourceId, surface);
+		return () => useSpotlightStore.getState().unregisterSurface(sourceId);
+	}, [sourceId, surface]);
 }
 
 export function useSpotlightAction(callback: () => void | Promise<void>) {
-	const { close, recordItemUsage } = useSpotlightStore();
-
 	return useCallback(
 		async (itemId?: string) => {
-			if (itemId) {
-				recordItemUsage(itemId);
-			}
-			close();
+			const store = useSpotlightStore.getState();
+			if (itemId) store.recordItemUsage(itemId);
+			store.close();
 			await callback();
 		},
-		[callback, close, recordItemUsage],
+		[callback],
 	);
 }

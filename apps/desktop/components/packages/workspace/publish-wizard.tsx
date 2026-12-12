@@ -31,13 +31,12 @@ import { getErrorMessage } from "@flow-like/flow-like-ui/lib/error-message";
 import type {
 	PackageInspection,
 	PublishArtifacts,
+	UploadedArtifact,
 } from "@flow-like/flow-like-ui/lib/schema/developer";
 import { publicNameFromClaims } from "@flow-like/flow-like-ui/lib/user-display";
-import { Trans, i18n as i18next, useTranslation } from "@flow-like/locales";
+import { Trans, useTranslation } from "@flow-like/locales";
 import { useQueryClient } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
-import { readFile } from "@tauri-apps/plugin-fs";
-import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
 import {
 	AlertTriangle,
 	ArrowLeft,
@@ -100,39 +99,18 @@ const PUBLISH_STEPS: readonly PublishStep[] = [
 	"review",
 ];
 
-async function sha256Hex(data: Uint8Array): Promise<string> {
-	const copy = new Uint8Array(data);
-	const digest = await crypto.subtle.digest("SHA-256", copy.buffer);
-	return Array.from(new Uint8Array(digest))
-		.map((byte) => byte.toString(16).padStart(2, "0"))
-		.join("");
-}
-
-async function uploadArtifact(
+// The host reads and uploads the file: artifact bytes sent through the
+// webview's IPC bridge crash WebKit once a file passes roughly 300 MB.
+function uploadArtifact(
+	projectPath: string,
+	kind: "wasm" | "widgetBundle",
 	uploadUrl: string,
-	bytes: Uint8Array<ArrayBuffer>,
-	label: string,
-): Promise<void> {
-	const response = await tauriFetch(uploadUrl, {
-		method: "PUT",
-		headers: { "Content-Type": "application/octet-stream" },
-		body: bytes,
+): Promise<UploadedArtifact> {
+	return invoke<UploadedArtifact>("developer_upload_publish_artifact", {
+		projectPath,
+		kind,
+		uploadUrl,
 	});
-	if (!response.ok) {
-		const errorBody = await response.text().catch(() => "<no response body>");
-		throw new Error(
-			i18next.t(
-				"labelUploadFailedStatusStatustextErrorbody",
-				"{{label}} upload failed ({{status}} {{statusText}}): {{errorBody}}",
-				{
-					label,
-					status: response.status,
-					statusText: response.statusText,
-					errorBody,
-				},
-			),
-		);
-	}
 }
 
 function bumpPatch(version: string): string {
@@ -500,8 +478,7 @@ export function PublishWizard({
 			);
 
 			if (artifacts.wasm) {
-				const wasmBytes = await readFile(artifacts.wasm);
-				await uploadArtifact(uploadTargets.upload_url, wasmBytes, "WASM");
+				await uploadArtifact(projectPath, "wasm", uploadTargets.upload_url);
 			}
 
 			let widgetBundleHash: string | undefined;
@@ -514,13 +491,12 @@ export function PublishWizard({
 						),
 					);
 				}
-				const bundleBytes = await readFile(artifacts.widgetBundle);
-				widgetBundleHash = await sha256Hex(bundleBytes);
-				await uploadArtifact(
+				const uploaded = await uploadArtifact(
+					projectPath,
+					"widgetBundle",
 					uploadTargets.widget_bundle_upload_url,
-					bundleBytes,
-					"Widget bundle",
 				);
+				widgetBundleHash = uploaded.sha256;
 			}
 
 			const authorName = publicNameFromClaims(auth.user?.profile);

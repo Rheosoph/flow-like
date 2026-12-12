@@ -1,5 +1,3 @@
 export * from "./spotlight-dialog";
 export * from "./spotlight-provider";
-export * from "./spotlight-trigger";
-export * from "./spotlight-flowpilot";
-export * from "./spotlight-quick-create";
+export { askBot, useAskBots, type AskBot } from "./use-ask-bots";

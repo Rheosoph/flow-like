@@ -792,6 +792,11 @@ export function openDeviceWorkspace(
 	return workspaces.get(scopeKey);
 }
 
+/** The open workspace of the signed-in scope, for callers outside React; only one scope is ever open. */
+export function currentDeviceWorkspace(): DeviceWorkspace | undefined {
+	return workspaces.values().next().value;
+}
+
 /** The latest scope change that disposed a workspace (S02 notice), until dismissed. */
 export function lastWorkspaceSwitch(): WorkspaceSwitch | undefined {
 	return lastSwitch;

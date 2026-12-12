@@ -51,7 +51,7 @@ fn stage_ios_frontend() -> Result<(), Box<dyn std::error::Error>> {
     let staged = ios_frontend::stage(&source, &embedded, &resources)?;
     println!("cargo:rerun-if-changed={}", resources.display());
     fs::write(manifest, serde_json::to_vec(&staged.bundled_paths)?)?;
-    overrides["build"]["frontendDist"] = serde_json::to_value(&embedded)?;
+    overrides["build"]["frontendDist"] = ios_frontend::frontend_dist(&embedded)?.into();
     println!("cargo:rustc-env=TAURI_CONFIG={overrides}");
     println!("cargo:rustc-cfg=frontend_resource_split");
     println!(
@@ -138,7 +138,7 @@ fn stage_desktop_frontend(platform: &str) -> Result<(), Box<dyn std::error::Erro
     ios_frontend::write_if_changed(&manifest, &serde_json::to_vec(&staged.bundled_paths)?)?;
     let mut overrides: serde_json::Value =
         serde_json::from_str(&std::env::var("TAURI_CONFIG").unwrap_or_else(|_| "{}".into()))?;
-    overrides["build"]["frontendDist"] = serde_json::to_value(&embedded)?;
+    overrides["build"]["frontendDist"] = ios_frontend::frontend_dist(&embedded)?.into();
     println!("cargo:rustc-env=TAURI_CONFIG={overrides}");
     println!("cargo:rustc-cfg=frontend_resource_split");
     println!(

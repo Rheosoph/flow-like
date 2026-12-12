@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { createHash, webcrypto } from "node:crypto";
+import { webcrypto } from "node:crypto";
 import type { PackageInspection } from "@flow-like/flow-like-ui/lib/schema/developer";
 import {
 	MemoryTier,
@@ -13,8 +13,6 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
 	invoke: vi.fn(),
 	post: vi.fn(),
-	readFile: vi.fn(),
-	fetch: vi.fn(),
 	toastError: vi.fn(),
 	toastSuccess: vi.fn(),
 	onPublished: vi.fn(),
@@ -82,8 +80,6 @@ vi.mock("@flow-like/locales", () => {
 	};
 });
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
-vi.mock("@tauri-apps/plugin-fs", () => ({ readFile: mocks.readFile }));
-vi.mock("@tauri-apps/plugin-http", () => ({ fetch: mocks.fetch }));
 vi.mock("react-oidc-context", () => ({ useAuth: () => mocks.auth }));
 vi.mock("@tanstack/react-query", () => ({
 	useQueryClient: () => ({ invalidateQueries: vi.fn() }),
@@ -115,8 +111,7 @@ import { PublishWizard } from "../publish-wizard";
 const projectPath = "/projects/mailbox-elements";
 const bundlePath = `${projectPath}/dist/widgets.flwb`;
 const wasmPath = `${projectPath}/node.wasm`;
-const bundleBytes = new TextEncoder().encode("built widget bundle");
-const wasmBytes = new Uint8Array([0, 97, 115, 109]);
+const bundleHash = "b".repeat(64);
 const manifest: PackageManifest = {
 	manifestVersion: 2,
 	id: "com.acme.mailbox-elements",
@@ -203,6 +198,11 @@ beforeEach(() => {
 					wasm: args.includeWasm ? wasmPath : null,
 					widgetBundle: bundlePath,
 				};
+			case "developer_upload_publish_artifact":
+				return {
+					size: 1,
+					sha256: args.kind === "widgetBundle" ? bundleHash : "a".repeat(64),
+				};
 			default:
 				throw new Error(`Unexpected command: ${command}`);
 		}
@@ -228,10 +228,6 @@ beforeEach(() => {
 				throw new Error(`Unexpected endpoint: ${path}`);
 		}
 	});
-	mocks.readFile.mockImplementation(async (path) =>
-		path === bundlePath ? bundleBytes : wasmBytes,
-	);
-	mocks.fetch.mockResolvedValue({ ok: true });
 	container = document.createElement("div");
 	document.body.appendChild(container);
 	root = createRoot(container);
@@ -309,24 +305,25 @@ describe("PublishWizard artifacts", () => {
 				"developer_find_publish_artifacts",
 				{ projectPath, includeWasm },
 			);
-			expect(mocks.readFile.mock.calls.map(([path]) => path)).toEqual(
-				includeWasm ? [wasmPath, bundlePath] : [bundlePath],
-			);
-			expect(mocks.fetch).toHaveBeenCalledTimes(includeWasm ? 2 : 1);
-			expect(mocks.fetch).toHaveBeenCalledWith(
-				"https://uploads.test/widgets.flwb",
+			const uploads = mocks.invoke.mock.calls
+				.filter(([command]) => command === "developer_upload_publish_artifact")
+				.map(([, args]) => args);
+			expect(uploads).toEqual([
+				...(includeWasm
+					? [
+							{
+								projectPath,
+								kind: "wasm",
+								uploadUrl: "https://uploads.test/node.wasm",
+							},
+						]
+					: []),
 				{
-					method: "PUT",
-					headers: { "Content-Type": "application/octet-stream" },
-					body: bundleBytes,
+					projectPath,
+					kind: "widgetBundle",
+					uploadUrl: "https://uploads.test/widgets.flwb",
 				},
-			);
-			if (includeWasm) {
-				expect(mocks.fetch).toHaveBeenCalledWith(
-					"https://uploads.test/node.wasm",
-					expect.objectContaining({ method: "PUT", body: wasmBytes }),
-				);
-			}
+			]);
 			expect(mocks.post).toHaveBeenCalledWith(
 				mocks.profile.hub_profile,
 				"registry/publish",
@@ -343,9 +340,7 @@ describe("PublishWizard artifacts", () => {
 								keywords: [],
 							},
 						],
-						widget_bundle_hash: createHash("sha256")
-							.update(bundleBytes)
-							.digest("hex"),
+						widget_bundle_hash: bundleHash,
 					}),
 				},
 				mocks.auth,
@@ -371,8 +366,10 @@ describe("PublishWizard artifacts", () => {
 		expect(mocks.toastError).toHaveBeenCalledWith(
 			"Publish failed: Declared WASM path does not exist: node.wasm",
 		);
-		expect(mocks.readFile).not.toHaveBeenCalled();
-		expect(mocks.fetch).not.toHaveBeenCalled();
+		expect(mocks.invoke).not.toHaveBeenCalledWith(
+			"developer_upload_publish_artifact",
+			expect.anything(),
+		);
 		expect(mocks.post.mock.calls.map(([, path]) => path)).toEqual([
 			"registry/check-id",
 			"registry/check-version",

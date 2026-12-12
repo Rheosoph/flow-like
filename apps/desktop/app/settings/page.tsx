@@ -20,6 +20,7 @@ import {
 	Globe,
 	HardDrive,
 	type LucideIcon,
+	Plug,
 	Radio,
 	Scroll,
 	Server,
@@ -137,6 +138,16 @@ function buildSettingsSections(
 					),
 					href: "/settings/automation",
 					icon: Globe,
+					desktopOnly: true,
+				},
+				{
+					title: t("settings:mcpTitle", "Local MCP server"),
+					description: t(
+						"settings:mcpSettingsDescription",
+						"Let coding agents build and manage Flow-Like on this computer",
+					),
+					href: "/settings/mcp",
+					icon: Plug,
 					desktopOnly: true,
 				},
 				{

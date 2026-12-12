@@ -39,6 +39,7 @@ import {
 	TooltipTrigger,
 } from "../../..";
 import { cn } from "../../../lib/utils";
+import { OverlayScroll } from "../../ui/overlay-scroll";
 import { ToolbarButton } from "../ui/toolbar";
 
 export function EmojiToolbarButton({
@@ -86,7 +87,9 @@ export function EmojiPopover({
 			<Popover.Trigger asChild>{control}</Popover.Trigger>
 
 			<Popover.Portal>
-				<Popover.Content className="z-100">{children}</Popover.Content>
+				<OverlayScroll>
+					<Popover.Content className="z-100">{children}</Popover.Content>
+				</OverlayScroll>
 			</Popover.Portal>
 		</Popover.Root>
 	);

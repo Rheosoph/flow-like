@@ -2559,6 +2559,37 @@ function runFor(workspace: DeviceWorkspace, deploymentId: string): DeployRun {
 	return run;
 }
 
+/** A run this window started or follows, for callers outside React. */
+export interface KnownDeployRun {
+	state(): DeployRunState | null;
+	details(): DeployRunDetails;
+	subscribe(listener: () => void): () => void;
+	retry(target: string): void;
+	skip(target: string): void;
+	stop(): void;
+	resume(): void;
+	/** The access tokens of these targets were handed out: they leave memory, as after a result closes. */
+	forgetTokens(targets: readonly string[]): void;
+}
+
+export function knownDeployRun(
+	workspace: DeviceWorkspace,
+	deploymentId: string,
+): KnownDeployRun | undefined {
+	const run = runsByWorkspace.get(workspace)?.get(deploymentId);
+	if (!run) return undefined;
+	return {
+		state: run.getState,
+		details: run.getDetails,
+		subscribe: run.subscribe,
+		retry: (target) => run.dispatch({ type: "retry", target, at: run.at() }),
+		skip: (target) => run.dispatch({ type: "skip", target, at: run.at() }),
+		stop: () => run.dispatch({ type: "stop", at: run.at() }),
+		resume: () => run.resume(),
+		forgetTokens: (targets) => run.forgetTokens(targets),
+	};
+}
+
 const NO_DETAILS: DeployRunDetails = {};
 const noSubscription = () => () => {};
 const noDetails = () => NO_DETAILS;

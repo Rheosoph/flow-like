@@ -37,9 +37,11 @@ import { DeeplinkNavigationHandler } from "../components/deeplink-navigation-han
 import { DeviceModelUnlockProvider } from "../components/device-model-unlock-provider";
 import DownloadNotificationProvider from "../components/download-notification-provider";
 import GlobalAnchorHandler from "../components/global-anchor-component";
+import { GlobalPaletteHotkey } from "../components/global-palette-hotkey";
 import { IdbMigrationGate } from "../components/idb-migration-gate";
 import { IOSWebviewHardening } from "../components/ios-webview-hardening";
 import { LocalBotsBridge } from "../components/local-bots-bridge";
+import { LocalMcpBridge } from "../components/local-mcp-bridge";
 import { LocalSinkConsentProvider } from "../components/local-sink";
 import { NativeIntegrationProvider } from "../components/native-integration-provider";
 import { NativeRealtimeBridge } from "../components/native-realtime-bridge";
@@ -178,6 +180,7 @@ export function Providers({
 						<NetworkStatusIndicator />
 						<UpdateProvider />
 						<TrayProvider />
+						<GlobalPaletteHotkey />
 						<GlobalAnchorHandler />
 						<I18nProvider>
 							<ThemeProvider
@@ -205,6 +208,7 @@ export function Providers({
 														<RemotePushPrompt />
 														<NativeRealtimeBridge />
 														<LocalBotsBridge />
+														<LocalMcpBridge />
 														<RuntimeVariablesProviderComponent>
 															<ExecutionServiceProvider>
 																<ExecutionEngineProviderComponent>

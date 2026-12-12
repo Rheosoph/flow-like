@@ -3,6 +3,7 @@
 import * as PopoverPrimitive from "@radix-ui/react-popover";
 import type { ComponentProps } from "react";
 import { cx } from "../../../settings/devices/primitives/tone";
+import { OverlayScroll } from "../../../ui/overlay-scroll";
 import { usePortalContainer } from "../../../ui/portal-container";
 
 /*
@@ -26,14 +27,16 @@ export function FloatingContent({
 	const container = usePortalContainer();
 	return (
 		<PopoverPrimitive.Portal container={container}>
-			<PopoverPrimitive.Content
-				side="bottom"
-				align="start"
-				sideOffset={4}
-				collisionPadding={8}
-				className={cx(LAYER, className)}
-				{...props}
-			/>
+			<OverlayScroll>
+				<PopoverPrimitive.Content
+					side="bottom"
+					align="start"
+					sideOffset={4}
+					collisionPadding={8}
+					className={cx(LAYER, className)}
+					{...props}
+				/>
+			</OverlayScroll>
 		</PopoverPrimitive.Portal>
 	);
 }
