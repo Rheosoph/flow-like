@@ -40,6 +40,8 @@ mod fullscreen_hide;
 mod functions;
 #[cfg(not(target_os = "android"))]
 mod keychain_cache;
+#[cfg(desktop)]
+mod local_mcp;
 mod local_page_actions;
 #[cfg(any(test, not(debug_assertions)))]
 mod logging;
@@ -840,6 +842,13 @@ pub fn run() {
                 eprintln!("Failed to register updater plugin: {}", e);
             }
             #[cfg(desktop)]
+            if let Err(error) = app
+                .handle()
+                .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+            {
+                tracing::warn!(%error, "System-wide shortcut is unavailable: the global-shortcut plugin failed");
+            }
+            #[cfg(desktop)]
             if let Err(error) = app.handle().plugin(tray::autostart_plugin()) {
                 tracing::warn!(%error, "Start at login is unavailable: the autostart plugin failed");
             }
@@ -855,6 +864,8 @@ pub fn run() {
             ));
             bot_host::start(app.app_handle());
             bot_channels::start(app.app_handle());
+            #[cfg(desktop)]
+            local_mcp::start(app.app_handle());
 
             // Initialize Event Sink Manager synchronously to ensure it's ready before accepting commands
             let settings_clone = settings_state_for_sink.clone();
@@ -1276,6 +1287,18 @@ pub fn run() {
             functions::storage_management::delete_local_storage_items,
             #[cfg(desktop)]
             tray::tray_update_state,
+            #[cfg(desktop)]
+            local_mcp::local_mcp_status,
+            #[cfg(desktop)]
+            local_mcp::local_mcp_set_enabled,
+            #[cfg(desktop)]
+            local_mcp::local_mcp_set_port,
+            #[cfg(desktop)]
+            local_mcp::local_mcp_create_token,
+            #[cfg(desktop)]
+            local_mcp::local_mcp_revoke_token,
+            #[cfg(desktop)]
+            local_mcp::local_mcp_ui_respond,
             #[cfg(desktop)]
             tray::get_keep_bots_running,
             #[cfg(desktop)]
@@ -1739,6 +1762,7 @@ pub fn run() {
             functions::developer::developer_inspect_package,
             functions::developer::developer_find_publish_wasm,
             functions::developer::developer_find_publish_artifacts,
+            functions::developer::developer_upload_publish_artifact,
             functions::developer::developer_prepare_widget_preview,
             functions::developer::developer_read_manifest,
             functions::developer::developer_run_node,

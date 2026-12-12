@@ -2,14 +2,21 @@
 
 import * as ContextMenuPrimitive from "@radix-ui/react-context-menu";
 import { CheckIcon, ChevronRightIcon, CircleIcon } from "lucide-react";
-import type * as React from "react";
+import * as React from "react";
 
 import { cn } from "../../lib/utils";
+import { OverlayScroll } from "./overlay-scroll";
+
+const ContextMenuModalContext = React.createContext(true);
 
 function ContextMenu({
 	...props
 }: Readonly<React.ComponentProps<typeof ContextMenuPrimitive.Root>>) {
-	return <ContextMenuPrimitive.Root data-slot="context-menu" {...props} />;
+	return (
+		<ContextMenuModalContext.Provider value={props.modal ?? true}>
+			<ContextMenuPrimitive.Root data-slot="context-menu" {...props} />
+		</ContextMenuModalContext.Provider>
+	);
 }
 
 function ContextMenuTrigger({
@@ -99,16 +106,19 @@ function ContextMenuContent({
 	className,
 	...props
 }: React.ComponentProps<typeof ContextMenuPrimitive.Content>) {
+	const modal = React.useContext(ContextMenuModalContext);
 	return (
 		<ContextMenuPrimitive.Portal>
-			<ContextMenuPrimitive.Content
-				data-slot="context-menu-content"
-				className={cn(
-					"bg-popover/95 backdrop-blur-md text-popover-foreground data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 z-50 max-h-(--radix-context-menu-content-available-height) min-w-[8rem] origin-(--radix-context-menu-content-transform-origin) overflow-x-hidden overflow-y-auto rounded-lg border border-border/50 p-1 shadow-xl",
-					className,
-				)}
-				{...props}
-			/>
+			<OverlayScroll enabled={!modal}>
+				<ContextMenuPrimitive.Content
+					data-slot="context-menu-content"
+					className={cn(
+						"bg-popover/95 backdrop-blur-md text-popover-foreground data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 z-50 max-h-(--radix-context-menu-content-available-height) min-w-[8rem] origin-(--radix-context-menu-content-transform-origin) overflow-x-hidden overflow-y-auto rounded-lg border border-border/50 p-1 shadow-xl",
+						className,
+					)}
+					{...props}
+				/>
+			</OverlayScroll>
 		</ContextMenuPrimitive.Portal>
 	);
 }

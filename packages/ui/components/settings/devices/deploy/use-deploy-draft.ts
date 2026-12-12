@@ -234,8 +234,9 @@ function freshDraft({
 function loadDraft(
 	storageKey: string,
 	entry: EntryInput,
+	fresh: boolean,
 ): { saved: SavedDraft; resumed: boolean } {
-	const stored = readSaved(storageKey);
+	const stored = fresh ? null : readSaved(storageKey);
 	return stored && stored.draft.appId === (entry.app?.id ?? null)
 		? {
 				saved: withRouteDevices(stored, entry.route),
@@ -317,15 +318,19 @@ function useDraftStore(
 	storageKey: string,
 	ready: boolean,
 	entry: EntryInput,
-	persist: boolean,
+	{ persist, fresh }: Readonly<{ persist: boolean; fresh: boolean }>,
 ): DraftStore {
 	const entryRef = useRef(entry);
 	entryRef.current = entry;
+	const freshRef = useRef(fresh);
 	// The entry is read once per key, when the app is known.
 	const initial = useMemo<StoreEntry | null>(
 		() =>
 			ready
-				? { key: storageKey, ...loadDraft(storageKey, entryRef.current) }
+				? {
+						key: storageKey,
+						...loadDraft(storageKey, entryRef.current, freshRef.current),
+					}
 				: null,
 		[storageKey, ready],
 	);
@@ -481,10 +486,11 @@ function useDraftActions(change: DraftStore["change"]) {
 	return { update, updateTarget, toggleDevice, setReached, markDeployed };
 }
 
+/** `persist: false` keeps the draft in memory only; `fresh` also ignores a draft this window saved for the same entry. */
 export function useDeployDraft(
 	route: DeployRoute,
 	scope: DevicesScope,
-	options: Readonly<{ persist?: boolean }> = {},
+	options: Readonly<{ persist?: boolean; fresh?: boolean }> = {},
 ): DeployDraftState {
 	const backend = useBackend();
 	const { workspace, input, tokenScopeAll, items } = useAttentionState();
@@ -538,7 +544,7 @@ export function useDeployDraft(
 			runsNewest: upToDate,
 			hub,
 		},
-		options.persist ?? true,
+		{ persist: options.persist ?? true, fresh: options.fresh ?? false },
 	);
 	const { saved, change } = store;
 	const { draft } = saved;

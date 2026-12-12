@@ -3,6 +3,8 @@
 #[path = "mcp_http_security.rs"]
 mod http_security;
 
+pub(crate) use http_security::validate_session_start;
+
 use super::delegated_completion::{DelegatedDrainError, DelegatedPhase, is_owned_delegation};
 use super::mcp_progress::{
     FlowPilotMcpTool, McpProgressHeartbeat, McpToolCancellationGuard,

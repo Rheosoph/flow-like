@@ -134,6 +134,9 @@
       "allow": [{ "path": "*" }, { "path": "**/*" }]
     },
     "updater:default",
+    "global-shortcut:allow-register",
+    "global-shortcut:allow-unregister",
+    "global-shortcut:allow-is-registered",
     "notification:default",
     "flow-like-dexie-blob-offload:default",
     "notification:allow-notify",

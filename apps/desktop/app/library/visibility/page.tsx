@@ -6,6 +6,7 @@ import {
 	EmptyState,
 	type IApp,
 	type IMetadata,
+	SPOTLIGHT_NEW_APP_ITEM,
 	Separator,
 	useBackend,
 	useInvoke,
@@ -30,20 +31,17 @@ export default function Page() {
 	const [selectedApps, setSelectedApps] = useState<Set<string>>(new Set());
 	const allItems = useMemo(() => {
 		const map = new Map<string, IMetadata & { id: string; app: IApp }>();
-		apps.data?.forEach(([app, meta]) => {
+		for (const [app, meta] of apps.data ?? [])
 			if (meta) map.set(app.id, { ...meta, id: app.id, app });
-		});
 		return Array.from(map.values());
-	}, [apps.data, currentProfile.data]);
+	}, [apps.data]);
 
 	useEffect(() => {
-		const selected = new Set<string>();
-
-		currentProfile.data?.hub_profile.apps?.forEach((app) => {
-			selected.add(app.app_id);
-		});
-
-		setSelectedApps(selected);
+		setSelectedApps(
+			new Set(
+				(currentProfile.data?.hub_profile.apps ?? []).map((app) => app.app_id),
+			),
+		);
 	}, [currentProfile.data]);
 
 	return (
@@ -72,19 +70,19 @@ export default function Page() {
 						const appsToAdd: string[] = [];
 						const oldApps = new Set();
 
-						currentProfile.data?.hub_profile.apps?.forEach((app) => {
+						for (const app of currentProfile.data?.hub_profile.apps ?? []) {
 							if (!selectedApps.has(app.app_id)) {
 								appsToRemove.push(app.app_id);
 							} else {
 								oldApps.add(app.app_id);
 							}
-						});
+						}
 
-						selectedApps.forEach((app_id) => {
+						for (const app_id of selectedApps) {
 							if (!oldApps.has(app_id)) {
 								appsToAdd.push(app_id);
 							}
-						});
+						}
 
 						for await (const app of Array.from(appsToAdd)) {
 							await backend.userState.updateProfileApp(
@@ -126,8 +124,9 @@ export default function Page() {
 							{
 								label: "Create Your First App",
 								onClick: () => {
-									useSpotlightStore.getState().open();
-									useSpotlightStore.getState().setMode("quick-create");
+									useSpotlightStore
+										.getState()
+										.open({ itemId: SPOTLIGHT_NEW_APP_ITEM });
 								},
 							},
 						]}

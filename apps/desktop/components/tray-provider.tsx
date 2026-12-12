@@ -8,7 +8,10 @@ import {
 	useInvoke,
 	useNetworkStatus,
 } from "@flow-like/flow-like-ui";
-import { useSpotlightStore } from "@flow-like/flow-like-ui/state/spotlight-state";
+import {
+	SPOTLIGHT_NEW_APP_ITEM,
+	useSpotlightStore,
+} from "@flow-like/flow-like-ui/state/spotlight-state";
 import { useTranslation } from "@flow-like/locales";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -115,8 +118,7 @@ const TrayProvider: React.FC = () => {
 			useSpotlightStore.getState().open();
 		});
 		const unlistenQuickCreate = listen("tray:open-quick-create", () => {
-			useSpotlightStore.getState().open();
-			useSpotlightStore.getState().setMode("quick-create");
+			useSpotlightStore.getState().open({ itemId: SPOTLIGHT_NEW_APP_ITEM });
 		});
 
 		return () => {

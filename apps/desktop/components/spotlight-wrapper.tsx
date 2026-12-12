@@ -1,15 +1,18 @@
 "use client";
 
-import { useClientRouter } from "@flow-like/flow-like-ui/lib/client-navigation";
+import {
+	useClientHref,
+	useClientRouter,
+} from "@flow-like/flow-like-ui/lib/client-navigation";
 import { isScriptNavigationUrl } from "@flow-like/flow-like-ui/lib/navigation-url";
 import { clearPageSurfaceCache } from "@flow-like/flow-like-ui/lib/page-surface-cache";
 
 import {
 	CrashReportDialog,
 	IBitTypes,
-	type ProjectQuickLink,
 	type SpotlightItem,
 	SpotlightProvider,
+	type SpotlightTheme,
 	clearStoredPat,
 	handleUpgradeRequiredError,
 	nowSystemTime,
@@ -22,18 +25,29 @@ import {
 } from "@flow-like/flow-like-ui";
 import type { ISettingsProfile } from "@flow-like/flow-like-ui/types";
 import { i18n as i18next, useTranslation } from "@flow-like/locales";
+import { createId } from "@paralleldrive/cuid2";
 import { invoke } from "@tauri-apps/api/core";
+import { emit } from "@tauri-apps/api/event";
+import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { useLiveQuery } from "dexie-react-hooks";
 import {
+	Bell,
+	BookOpen,
 	Bookmark,
 	BookmarkMinus,
 	BookmarkPlus,
-	Bot,
-	ExternalLink,
+	CircleUser,
+	Download,
+	LogIn,
+	LogOut,
 	Package,
+	Plug,
 	Radio,
+	RefreshCw,
 	Server,
+	UserCog,
 	Users,
+	Workflow,
 } from "lucide-react";
 import { useTheme } from "next-themes";
 import { usePathname, useSearchParams } from "next/navigation";
@@ -41,13 +55,18 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useAuth } from "react-oidc-context";
 import { toast } from "sonner";
 import { type IShortcut, appsDB } from "../lib/apps-db";
-import { getBackgroundHostingPlatform } from "../lib/platform";
+import {
+	getBackgroundHostingPlatform,
+	isMobileDevice,
+	isTauriRuntime,
+} from "../lib/platform";
 import {
 	type ITelemetrySettings,
 	getTelemetrySettings,
 	isCrashReportingEnabled,
 	onTelemetrySettingsChange,
 } from "../lib/telemetry-settings";
+import { useGlobalPaletteHotkeyItems } from "./global-palette-hotkey";
 import { useTauriInvoke } from "./useInvoke";
 
 interface SpotlightWrapperProps {
@@ -66,6 +85,8 @@ const DEV_ONLY_PATHS = [
 	"/account/pat",
 ];
 
+const DOCS_URL = "https://docs.flow-like.com";
+
 function isDevOnlyPath(path: string): boolean {
 	return DEV_ONLY_PATHS.some(
 		(prefix) =>
@@ -75,25 +96,55 @@ function isDevOnlyPath(path: string): boolean {
 	);
 }
 
+const isDesktopRuntime = () => isTauriRuntime() && !isMobileDevice();
+
+function useOpenInNewWindow() {
+	const clientHref = useClientHref();
+	return useMemo(() => {
+		if (!isDesktopRuntime()) return undefined;
+		return (href: string) => {
+			const webview = new WebviewWindow(`window-${createId()}`, {
+				url: clientHref(href),
+				title: "Flow-Like",
+				focus: true,
+				resizable: true,
+				maximized: true,
+			});
+			webview.once("tauri://error", (event) => {
+				console.error("Failed to open a new window:", event);
+			});
+		};
+	}, [clientHref]);
+}
+
+const BRAND_TITLE_SUFFIX = /\s*[|·–—-]\s*Flow-Like\b.*$/;
+
 export function SpotlightWrapper({ children }: SpotlightWrapperProps) {
 	const { t } = useTranslation("common");
 	const router = useClientRouter();
 	const pathname = usePathname();
 	const searchParams = useSearchParams();
-	const { setTheme } = useTheme();
+	const { setTheme, theme } = useTheme();
 	const auth = useAuth();
 	const backend = useBackend();
 	const features = useFeatures();
 	const { developerMode } = useDeveloperMode();
 	const invalidate = useInvalidateInvoke();
+	const openInNewWindow = useOpenInNewWindow();
+	const hotkeyItems = useGlobalPaletteHotkeyItems();
 	const [crashReportOpen, setCrashReportOpen] = useState(false);
 	const [hostingAvailable, setHostingAvailable] = useState(false);
+	const [localMcpAvailable, setLocalMcpAvailable] = useState(false);
+	const [desktopRuntime, setDesktopRuntime] = useState(false);
 	const [telemetrySettings, setTelemetrySettings] = useState<
 		ITelemetrySettings | undefined
 	>();
 
 	useEffect(() => {
-		setHostingAvailable(getBackgroundHostingPlatform() !== null);
+		const platform = getBackgroundHostingPlatform();
+		setHostingAvailable(platform !== null);
+		setLocalMcpAvailable(platform === "desktop");
+		setDesktopRuntime(isDesktopRuntime());
 	}, []);
 
 	useEffect(() => {
@@ -134,13 +185,17 @@ export function SpotlightWrapper({ children }: SpotlightWrapperProps) {
 			.sortBy("order");
 	}, [currentProfile.data?.hub_profile.id]);
 
-	const isCurrentPageShortcut = useMemo(() => {
-		if (!shortcuts) return false;
-		const fullPath = searchParams.toString()
-			? `${pathname}?${searchParams.toString()}`
-			: pathname;
-		return shortcuts.some((s) => s.path === fullPath || s.path === pathname);
-	}, [shortcuts, pathname, searchParams]);
+	const fullPath = useMemo(() => {
+		const query = searchParams.toString();
+		return query ? `${pathname}?${query}` : pathname;
+	}, [pathname, searchParams]);
+
+	const isCurrentPageShortcut = useMemo(
+		() =>
+			shortcuts?.some((s) => s.path === fullPath || s.path === pathname) ??
+			false,
+		[shortcuts, fullPath, pathname],
+	);
 
 	const syncProfileShortcuts = useCallback(async () => {
 		if (!currentProfile.data?.hub_profile.id) return;
@@ -159,42 +214,33 @@ export function SpotlightWrapper({ children }: SpotlightWrapperProps) {
 		}
 	}, [backend.userState, currentProfile.data]);
 
-	const projects = useMemo<ProjectQuickLink[]>(() => {
-		if (!appMetadata.data || !currentProfile.data) return [];
-
+	const appFilter = useMemo(() => {
+		if (!currentProfile.data) return undefined;
 		const profileAppIds = new Set(
-			(currentProfile.data.hub_profile.apps ?? []).map((a) => a.app_id),
+			(currentProfile.data.hub_profile.apps ?? []).map((app) => app.app_id),
 		);
-
-		return appMetadata.data
-			.filter(([app]) => profileAppIds.has(app.id))
-			.map(([app, meta]) => ({
-				id: app.id,
-				name: meta?.name || "Unnamed Project",
-				icon: meta?.icon || meta?.preview_media?.[0]?.toString(),
-				links: {
-					flows: `/library/config/flows?id=${app.id}`,
-					storage: `/library/config/storage?id=${app.id}`,
-					events: `/library/config/events?id=${app.id}`,
-					explore: `/library/config/explore?id=${app.id}`,
-					settings: `/library/config?id=${app.id}`,
-				},
-			}));
-	}, [appMetadata.data, currentProfile.data]);
+		return (appId: string) => profileAppIds.has(appId);
+	}, [currentProfile.data]);
 
 	const openBoardItems = useMemo<SpotlightItem[]>(() => {
 		if (!openBoards.data || !developerMode) return [];
 
-		return openBoards.data.map(([appId, boardId, boardName]) => ({
-			id: `open-board-${boardId}`,
-			type: "dynamic" as const,
-			label: boardName,
-			description: t("openFlowBoard", "Open flow board"),
-			group: "open-flows",
-			keywords: ["flow", "board", boardName.toLowerCase()],
-			priority: 180,
-			action: () => router.push(`/flow?id=${boardId}&app=${appId}`),
-		}));
+		return openBoards.data.map(([appId, boardId, boardName]) => {
+			const href = `/flow?${new URLSearchParams({ id: boardId, app: appId })}`;
+			return {
+				id: `board:${appId}:${boardId}`,
+				type: "dynamic" as const,
+				kind: "board" as const,
+				label: boardName,
+				context: t("palette.openBoard", "Open on this computer"),
+				icon: Workflow,
+				group: "open-flows",
+				keywords: ["flow", "board"],
+				href,
+				searchOnly: true,
+				action: () => router.push(href),
+			};
+		});
 	}, [openBoards.data, router, developerMode, t]);
 
 	const handleNavigate = useCallback(
@@ -204,54 +250,16 @@ export function SpotlightWrapper({ children }: SpotlightWrapperProps) {
 		[router],
 	);
 
-	const handleCreateProject = useCallback(() => {
-		useSpotlightStore.getState().open();
-		useSpotlightStore.getState().setMode("quick-create");
-	}, []);
-
 	const handleToggleTheme = useCallback(
-		(theme: "light" | "dark" | "system") => {
-			setTheme(theme);
-			toast.success(`Theme set to ${theme}`);
+		(next: SpotlightTheme) => {
+			setTheme(next);
 		},
 		[setTheme],
 	);
 
 	const handleOpenDocs = useCallback(() => {
-		window.open("https://docs.flow-like.com", "_blank");
+		window.open(DOCS_URL, "_blank");
 	}, []);
-
-	const handleFlowPilotMessage = useCallback(
-		async (message: string): Promise<string> => {
-			// For now, return a helpful response about Flow-Like
-			// This can be connected to a real AI backend later
-			const responses: Record<string, string> = {
-				"how do i create a flow?": t(
-					"toCreateAFlowGoToLibraryNewProjectGiveItANameAndChooseOnlineofflineModeYoullBeTakenDirectlyToTheFlowEditorWhereYouCanStartAddingNodes",
-					"To create a flow, go to Library > New Project, give it a name, and choose Online/Offline mode. You'll be taken directly to the flow editor where you can start adding nodes!",
-				),
-				"what are nodes?": t(
-					"nodesAreTheBuildingBlocksOfYourWorkflowsEachNodePerformsASpecificActionLikeFetchingDataProcessingTextOrCallingAiModelsConnectThemTogetherToCreatePowerfulAutomations",
-					"Nodes are the building blocks of your workflows. Each node performs a specific action - like fetching data, processing text, or calling AI models. Connect them together to create powerful automations!",
-				),
-				"help with storage": `Storage in Flow-Like lets you persist data between flow runs. You can store files, JSON data, and more. Access it from your project's Storage tab.`,
-			};
-
-			const lowerMessage = message.toLowerCase();
-			for (const [key, response] of Object.entries(responses)) {
-				if (lowerMessage.includes(key.split(" ").slice(0, 3).join(" "))) {
-					return response;
-				}
-			}
-
-			return t(
-				"thanksForYourQuestionAboutMessageFlowlikeIsAVisualWorkflowAutomationToolYouCanCreateFlowsWithDraganddropNodesConnectToAiModelsForIntelligentAutomationStoreAndProcessDataDeployOnlineOrKeepOfflineForDetailedDocsVisitDocsflowlikecom",
-				'Thanks for your question about "{{message}}"! Flow-Like is a visual workflow automation tool. You can: • Create flows with drag-and-drop nodes • Connect to AI models for intelligent automation • Store and process data • Deploy online or keep offline For detailed docs, visit docs.flow-like.com',
-				{ message },
-			);
-		},
-		[t],
-	);
 
 	const handleProfileChange = useCallback(
 		async (profileId: string) => {
@@ -283,13 +291,15 @@ export function SpotlightWrapper({ children }: SpotlightWrapperProps) {
 					profiles.refetch(),
 					currentProfile.refetch(),
 				]);
-				toast.success("Profile switched successfully");
+				toast.success(t("palette.profile.switched", "Switched profile"));
 			} catch (error) {
 				console.error("Failed to switch profile:", error);
-				toast.error("Failed to switch profile");
+				toast.error(
+					t("palette.profile.switchFailed", "The profile was not switched"),
+				);
 			}
 		},
-		[invalidate, backend, profiles, currentProfile],
+		[invalidate, backend, profiles, currentProfile, t],
 	);
 
 	const handleReportBug = useCallback(() => {
@@ -298,7 +308,7 @@ export function SpotlightWrapper({ children }: SpotlightWrapperProps) {
 
 	const handleAddShortcut = useCallback(async () => {
 		if (!currentProfile.data?.hub_profile.id) {
-			toast.error("No profile selected");
+			toast.error(t("palette.shortcut.noProfile", "No profile selected"));
 			return;
 		}
 
@@ -307,13 +317,9 @@ export function SpotlightWrapper({ children }: SpotlightWrapperProps) {
 			.equals(currentProfile.data.hub_profile.id)
 			.toArray();
 
-		const fullPath = searchParams.toString()
-			? `${pathname}?${searchParams.toString()}`
-			: pathname;
-
 		const pageTitle =
-			document.title.replace(i18next.t("flowlike", "| Flow-Like"), "").trim() ||
-			"Current Page";
+			document.title.replace(BRAND_TITLE_SUFFIX, "").trim() ||
+			t("palette.shortcut.currentPage", "Current page");
 
 		const appId =
 			searchParams.get("app") ||
@@ -349,39 +355,125 @@ export function SpotlightWrapper({ children }: SpotlightWrapperProps) {
 			await appsDB.shortcuts.add(newShortcut);
 		}
 		await syncProfileShortcuts();
-		toast.success("Page added to shortcuts");
+		toast.success(t("palette.shortcut.added", "Page added to shortcuts"));
 	}, [
 		currentProfile.data?.hub_profile.id,
-		currentProfile.data,
 		pathname,
 		searchParams,
+		fullPath,
 		appMetadata.data,
 		syncProfileShortcuts,
+		t,
 	]);
 
 	const handleRemoveShortcut = useCallback(async () => {
 		if (!shortcuts) return;
-
-		const fullPath = searchParams.toString()
-			? `${pathname}?${searchParams.toString()}`
-			: pathname;
 		const shortcut = shortcuts.find(
 			(s) => s.path === fullPath || s.path === pathname,
 		);
 		if (shortcut) {
 			await appsDB.shortcuts.delete(shortcut.id);
 			await syncProfileShortcuts();
-			toast.success("Page removed from shortcuts");
+			toast.success(
+				t("palette.shortcut.removed", "Page removed from shortcuts"),
+			);
 		}
-	}, [shortcuts, pathname, searchParams, syncProfileShortcuts]);
+	}, [shortcuts, fullPath, pathname, syncProfileShortcuts, t]);
+
+	const desktopItems = useMemo<SpotlightItem[]>(() => {
+		if (!desktopRuntime) return [];
+		return [
+			{
+				id: "desktop-check-updates",
+				type: "action",
+				kind: "command",
+				label: t("palette.desktop.checkUpdates", "Check for updates"),
+				description: t(
+					"palette.desktop.checkUpdatesHint",
+					"Looks for a newer Flow-Like and offers to install it",
+				),
+				icon: Download,
+				group: "app",
+				keywords: ["update", "upgrade", "version", "release", "install"],
+				action: () => emit("tray:update-requested"),
+			},
+			{
+				id: "desktop-reload",
+				type: "action",
+				kind: "command",
+				label: t("palette.desktop.reload", "Reload the window"),
+				icon: RefreshCw,
+				group: "app",
+				keywords: ["reload", "refresh", "restart"],
+				action: () => window.location.reload(),
+			},
+		];
+	}, [desktopRuntime, t]);
+
+	const profileItem = useMemo<SpotlightItem | null>(() => {
+		const profileValues = profiles.data ? Object.values(profiles.data) : [];
+		if (profileValues.length < 2) return null;
+		const currentId = currentProfile.data?.hub_profile.id;
+		const options: SpotlightItem[] = profileValues.flatMap((profile) => {
+			const profileId = profile.hub_profile.id;
+			if (!profileId) return [];
+			const name = profile.hub_profile.name ?? profileId;
+			return [
+				{
+					id: `switch-profile-${profileId}`,
+					type: "action" as const,
+					kind: "option" as const,
+					label: t("palette.profile.switchTo", "Switch to {{name}}", { name }),
+					context:
+						profileId === currentId
+							? t("palette.profile.current", "Current")
+							: profile.hub_profile.hub?.replaceAll("https://", "") ||
+								t("palette.profile.local", "Local profile"),
+					icon: Users,
+					iconUrl: profile.hub_profile.icon ?? undefined,
+					disabled: profileId === currentId,
+					keywords: ["profile", "switch", "change", name],
+					action: () => handleProfileChange(profileId),
+				},
+			];
+		});
+		return {
+			id: "action-switch-profile",
+			type: "action",
+			kind: "command",
+			label: t("palette.profile.title", "Switch profile…"),
+			description: t(
+				"palette.profile.description",
+				"Each profile has its own apps, models and hub",
+			),
+			icon: Users,
+			group: "profiles",
+			keywords: ["profile", "switch", "change", "workspace"],
+			action: () => {},
+			subItems: options.filter((option) => !option.disabled),
+			scope: {
+				type: "items",
+				id: "profiles",
+				label: t("palette.profile.scope", "Profiles"),
+				icon: Users,
+				items: options,
+			},
+		};
+	}, [profiles.data, currentProfile.data, handleProfileChange, t]);
 
 	const additionalItems = useMemo<SpotlightItem[]>(() => {
-		const items: SpotlightItem[] = [...openBoardItems];
+		const items: SpotlightItem[] = [
+			...openBoardItems,
+			...desktopItems,
+			...hotkeyItems,
+		];
+		if (profileItem) items.push(profileItem);
 
 		if (hostingAvailable) {
 			items.push({
 				id: "nav-background-hosting",
 				type: "navigation",
+				kind: "setting",
 				label: t("backgroundHosting", "Background hosting"),
 				description: t(
 					"backgroundHostingSettingsDescription",
@@ -397,14 +489,41 @@ export function SpotlightWrapper({ children }: SpotlightWrapperProps) {
 					"startup",
 					"login",
 				],
-				priority: 80,
+				href: "/settings/hosting",
 				action: () => router.push("/settings/hosting"),
+			});
+		}
+
+		if (localMcpAvailable) {
+			items.push({
+				id: "nav-local-mcp",
+				type: "navigation",
+				kind: "setting",
+				label: t("settings:mcpTitle", "Local MCP server"),
+				description: t(
+					"settings:mcpSettingsDescription",
+					"Let coding agents build and manage Flow-Like on this computer",
+				),
+				icon: Plug,
+				group: "navigation",
+				keywords: [
+					"mcp",
+					"agent",
+					"claude",
+					"codex",
+					"cursor",
+					"token",
+					"server",
+				],
+				href: "/settings/mcp",
+				action: () => router.push("/settings/mcp"),
 			});
 		}
 
 		items.push({
 			id: "nav-devices",
 			type: "navigation",
+			kind: "setting",
 			label: t("devices", "Devices"),
 			description: t(
 				"devicesOverviewDescription",
@@ -413,7 +532,7 @@ export function SpotlightWrapper({ children }: SpotlightWrapperProps) {
 			icon: Server,
 			group: "navigation",
 			keywords: ["devices", "fleet", "servers", "deployments", "certificates"],
-			priority: 80,
+			href: "/settings/devices",
 			action: () => router.push("/settings/devices"),
 		});
 
@@ -421,27 +540,26 @@ export function SpotlightWrapper({ children }: SpotlightWrapperProps) {
 			items.push({
 				id: "action-remove-shortcut",
 				type: "action",
-				label: "Remove from Shortcuts",
-				description: "Remove this page from your quick access shortcuts",
+				kind: "command",
+				label: t("palette.shortcut.remove", "Remove this page from shortcuts"),
 				icon: BookmarkMinus,
 				group: "shortcuts",
 				keywords: ["shortcut", "remove", "bookmark", "unpin"],
-				priority: 250,
 				action: handleRemoveShortcut,
 			});
 		} else {
 			items.push({
 				id: "action-add-shortcut",
 				type: "action",
-				label: i18next.t("addToShortcuts", "Add to Shortcuts"),
-				description: i18next.t(
+				kind: "command",
+				label: t("addToShortcuts", "Add to Shortcuts"),
+				description: t(
 					"addThisPageToYourQuickAccessShortcuts",
 					"Add this page to your quick access shortcuts",
 				),
 				icon: BookmarkPlus,
 				group: "shortcuts",
 				keywords: ["shortcut", "add", "bookmark", "pin", "save"],
-				priority: 250,
 				action: handleAddShortcut,
 			});
 		}
@@ -450,8 +568,7 @@ export function SpotlightWrapper({ children }: SpotlightWrapperProps) {
 			const visibleShortcuts = developerMode
 				? shortcuts
 				: shortcuts.filter((shortcut) => !isDevOnlyPath(shortcut.path));
-			for (const shortcut of visibleShortcuts.slice(0, 5)) {
-				// Get icon from shortcut or from app metadata
+			for (const shortcut of visibleShortcuts) {
 				let iconUrl = shortcut.icon;
 				if (!iconUrl && shortcut.appId && appMetadata.data) {
 					const appData = appMetadata.data.find(
@@ -460,93 +577,81 @@ export function SpotlightWrapper({ children }: SpotlightWrapperProps) {
 					iconUrl =
 						appData?.[1]?.icon || appData?.[1]?.preview_media?.[0]?.toString();
 				}
-
+				const scriptUrl = isScriptNavigationUrl(shortcut.path);
 				items.push({
 					id: `shortcut-${shortcut.id}`,
-					type: "shortcut" as const,
+					type: "shortcut",
+					kind: "nav",
 					label: shortcut.label,
+					context: t("palette.shortcut.context", "Shortcut"),
 					description: shortcut.path,
 					icon: Bookmark,
 					iconUrl,
 					group: "shortcuts",
-					keywords: ["shortcut", "bookmark", shortcut.label.toLowerCase()],
-					priority: 200,
+					keywords: ["shortcut", "bookmark"],
+					href: scriptUrl ? undefined : shortcut.path,
 					action: () => {
-						if (!isScriptNavigationUrl(shortcut.path))
-							router.push(shortcut.path);
+						if (!scriptUrl) router.push(shortcut.path);
 					},
 				});
 			}
 		}
 
 		if (auth.isAuthenticated) {
-			items.push({
-				id: "action-logout",
-				type: "action",
-				label: i18next.t("signOut", "Sign Out"),
-				description: i18next.t(
-					"signOutOfYourAccount",
-					"Sign out of your account",
-				),
-				group: "account",
-				keywords: [
-					"logout",
-					i18next.t("signOut2", "sign out"),
-					"account",
-					"exit",
-				],
-				priority: 30,
-				action: () =>
-					clearPageSurfaceCache().then(() => {
-						clearStoredPat();
-						return auth.signoutRedirect();
-					}),
-			});
-
-			items.push({
-				id: "nav-account",
-				type: "navigation",
-				label: i18next.t("accountSettings", "Account Settings"),
-				description: i18next.t(
-					"manageYourAccountSettings",
-					"Manage your account settings",
-				),
-				group: "navigation",
-				keywords: ["account", "profile", "user", "settings"],
-				priority: 70,
-				action: () => router.push("/account"),
-			});
-
-			items.push({
-				id: "nav-notifications",
-				type: "navigation",
-				label: i18next.t("notifications", "Notifications"),
-				description: i18next.t(
-					"viewYourNotifications",
-					"View your notifications",
-				),
-				group: "navigation",
-				keywords: ["notifications", "alerts", "messages", "invites"],
-				priority: 65,
-				action: () => router.push("/notifications"),
-			});
+			items.push(
+				{
+					id: "action-logout",
+					type: "action",
+					kind: "command",
+					label: t("signOut", "Sign Out"),
+					description: t("signOutOfYourAccount", "Sign out of your account"),
+					icon: LogOut,
+					group: "account",
+					keywords: ["logout", t("signOut2", "sign out"), "account", "exit"],
+					action: () =>
+						clearPageSurfaceCache().then(() => {
+							clearStoredPat();
+							return auth.signoutRedirect();
+						}),
+				},
+				{
+					id: "nav-account",
+					type: "navigation",
+					kind: "setting",
+					label: t("accountSettings", "Account Settings"),
+					description: t(
+						"manageYourAccountSettings",
+						"Manage your account settings",
+					),
+					icon: CircleUser,
+					group: "navigation",
+					keywords: ["account", "profile", "user", "settings"],
+					href: "/account",
+					action: () => router.push("/account"),
+				},
+				{
+					id: "nav-notifications",
+					type: "navigation",
+					kind: "nav",
+					label: t("notifications", "Notifications"),
+					description: t("viewYourNotifications", "View your notifications"),
+					icon: Bell,
+					group: "navigation",
+					keywords: ["notifications", "alerts", "messages", "invites"],
+					href: "/notifications",
+					action: () => router.push("/notifications"),
+				},
+			);
 		} else {
 			items.push({
 				id: "action-login",
 				type: "action",
-				label: i18next.t("signIn", "Sign In"),
-				description: i18next.t(
-					"signInToYourAccount",
-					"Sign in to your account",
-				),
+				kind: "command",
+				label: t("signIn", "Sign In"),
+				description: t("signInToYourAccount", "Sign in to your account"),
+				icon: LogIn,
 				group: "account",
-				keywords: [
-					"login",
-					i18next.t("signIn2", "sign in"),
-					"account",
-					"authenticate",
-				],
-				priority: 40,
+				keywords: ["login", t("signIn2", "sign in"), "account", "authenticate"],
 				action: () => auth.signinRedirect(),
 			});
 		}
@@ -554,14 +659,16 @@ export function SpotlightWrapper({ children }: SpotlightWrapperProps) {
 		items.push({
 			id: "nav-profile-settings",
 			type: "navigation",
-			label: i18next.t("profileSettings", "Profile Settings"),
-			description: i18next.t(
+			kind: "setting",
+			label: t("profileSettings", "Profile Settings"),
+			description: t(
 				"editYourProfileConfiguration",
 				"Edit your profile configuration",
 			),
+			icon: UserCog,
 			group: "navigation",
 			keywords: ["profile", "settings", "configuration", "preferences"],
-			priority: 60,
+			href: "/settings/profiles",
 			action: () => router.push("/settings/profiles"),
 		});
 
@@ -569,184 +676,66 @@ export function SpotlightWrapper({ children }: SpotlightWrapperProps) {
 			items.push({
 				id: "nav-my-packages",
 				type: "navigation",
-				label: i18next.t("myPackages", "My packages"),
-				description: i18next.t(
+				kind: "nav",
+				label: t("myPackages", "My packages"),
+				description: t(
 					"packagesYouBuildOrMaintain",
 					"Packages you build or maintain",
 				),
 				icon: Package,
 				group: "navigation",
 				keywords: ["packages", "mine", "developer", "wasm", "nodes", "publish"],
-				priority: 83,
+				href: "/store/packages?tab=mine",
 				action: () => router.push("/store/packages?tab=mine"),
 			});
 		}
 
-		// Profile switching items
-		const profileValues = profiles.data ? Object.values(profiles.data) : [];
-		if (profileValues.length > 1) {
-			for (const profile of profileValues) {
-				const profileId = profile.hub_profile.id;
-				if (!profileId || profileId === currentProfile.data?.hub_profile.id)
-					continue;
-
-				items.push({
-					id: `switch-profile-${profile.hub_profile.id}`,
-					type: "action" as const,
-					label: i18next.t("switchToName", "Switch to {{name}}", {
-						name: profile.hub_profile.name,
-					}),
-					description:
-						profile.hub_profile.hub?.replaceAll("https://", "") ||
-						"Local profile",
-					icon: Users,
-					iconUrl: profile.hub_profile.icon ?? undefined,
-					group: "profiles",
-					keywords: [
-						"profile",
-						"switch",
-						"change",
-						profile.hub_profile.name?.toLowerCase() || "",
-					],
-					priority: 120,
-					action: () => handleProfileChange(profileId),
-				});
-			}
-		}
-
-		// FlowPilot Documentation items
-		items.push({
-			id: "flowpilot-docs",
-			type: "action" as const,
-			label: i18next.t("flowpilotDocumentation", "FlowPilot Documentation"),
-			description: i18next.t(
-				"learnHowToUseFlowpilotAiAssistant",
-				"Learn how to use FlowPilot AI assistant",
-			),
-			icon: Bot,
-			group: "flowpilot",
-			keywords: [
-				"flowpilot",
-				"ai",
-				"assistant",
-				"help",
-				"docs",
-				"documentation",
-				"copilot",
-			],
-			priority: 140,
-			action: () => {
-				window.open("https://docs.flow-like.com/guides/flowpilot", "_blank");
-			},
-			subItems: [
-				{
-					id: "flowpilot-docs-intro",
-					type: "action" as const,
-					label: i18next.t(
-						"gettingStartedWithFlowpilot",
-						"Getting Started with FlowPilot",
-					),
-					description: i18next.t(
-						"introductionToTheAiAssistant",
-						"Introduction to the AI assistant",
-					),
-					icon: ExternalLink,
-					group: "flowpilot",
-					keywords: ["flowpilot", "intro", "getting started", "tutorial"],
-					priority: 139,
-					action: () => {
-						window.open(
-							"https://docs.flow-like.com/guides/flowpilot",
-							"_blank",
-						);
-					},
+		items.push(
+			{
+				id: "docs-quick-start",
+				type: "action",
+				kind: "doc",
+				label: t("quickStartGuide", "Quick Start Guide"),
+				description: t("getStartedWithFlowlike", "Get started with Flow-Like"),
+				icon: BookOpen,
+				group: "actions",
+				keywords: ["docs", "quick start", "guide", "tutorial", "begin"],
+				action: () => {
+					window.open(`${DOCS_URL}/start/quickstart`, "_blank");
 				},
-				{
-					id: "flowpilot-docs-nodes",
-					type: "action" as const,
-					label: i18next.t("nodeCreationWithAi", "Node Creation with AI"),
-					description: i18next.t(
-						"useFlowpilotToCreateFlowNodes",
-						"Use FlowPilot to create flow nodes",
-					),
-					icon: ExternalLink,
-					group: "flowpilot",
-					keywords: ["flowpilot", "nodes", "create", "ai", "generate"],
-					priority: 138,
-					action: () => {
-						window.open("https://docs.flow-like.com/guides/nodes", "_blank");
-					},
-				},
-				{
-					id: "flowpilot-docs-workflows",
-					type: "action" as const,
-					label: i18next.t("buildingWorkflows", "Building Workflows"),
-					description: i18next.t(
-						"createAipoweredAutomationWorkflows",
-						"Create AI-powered automation workflows",
-					),
-					icon: ExternalLink,
-					group: "flowpilot",
-					keywords: ["flowpilot", "workflows", "automation", "ai"],
-					priority: 137,
-					action: () => {
-						window.open(
-							"https://docs.flow-like.com/guides/workflows",
-							"_blank",
-						);
-					},
-				},
-			],
-		});
-
-		// General docs quick links
-		items.push({
-			id: "docs-quick-start",
-			type: "action" as const,
-			label: i18next.t("quickStartGuide", "Quick Start Guide"),
-			description: i18next.t(
-				"getStartedWithFlowlike",
-				"Get started with Flow-Like",
-			),
-			icon: ExternalLink,
-			group: "flowpilot",
-			keywords: ["docs", "quick start", "guide", "tutorial", "begin"],
-			priority: 130,
-			action: () => {
-				window.open("https://docs.flow-like.com/start/quickstart", "_blank");
 			},
-		});
-
-		items.push({
-			id: "docs-concepts",
-			type: "action" as const,
-			label: i18next.t("coreConcepts", "Core Concepts"),
-			description: i18next.t(
-				"learnAboutFlowsNodesAndMore",
-				"Learn about flows, nodes, and more",
-			),
-			icon: ExternalLink,
-			group: "flowpilot",
-			keywords: ["docs", "concepts", "flows", "nodes", "learn"],
-			priority: 125,
-			action: () => {
-				window.open("https://docs.flow-like.com/concepts", "_blank");
+			{
+				id: "docs-concepts",
+				type: "action",
+				kind: "doc",
+				label: t("coreConcepts", "Core Concepts"),
+				description: t(
+					"learnAboutFlowsNodesAndMore",
+					"Learn about flows, nodes, and more",
+				),
+				icon: BookOpen,
+				group: "actions",
+				keywords: ["docs", "concepts", "flows", "nodes", "learn"],
+				action: () => {
+					window.open(`${DOCS_URL}/concepts`, "_blank");
+				},
 			},
-		});
+		);
 
 		return items;
 	}, [
 		openBoardItems,
+		desktopItems,
+		hotkeyItems,
+		profileItem,
 		hostingAvailable,
+		localMcpAvailable,
 		auth,
 		router,
 		isCurrentPageShortcut,
 		handleAddShortcut,
 		handleRemoveShortcut,
 		shortcuts,
-		profiles.data,
-		currentProfile.data,
-		handleProfileChange,
 		appMetadata.data,
 		developerMode,
 		t,
@@ -794,10 +783,14 @@ export function SpotlightWrapper({ children }: SpotlightWrapperProps) {
 				const boards = await backend.boardState.getBoardSummaries(app.id);
 				const boardId = boards?.[0]?.id || "";
 
-				toast.success(`Project "${name}" created! 🎉`);
+				toast.success(
+					t("palette.newApp.created", "Created “{{name}}”", { name }),
+				);
 
 				if (boardId) {
-					router.push(`/flow?id=${boardId}&app=${app.id}`);
+					router.push(
+						`/flow?${new URLSearchParams({ id: boardId, app: app.id })}`,
+					);
 				}
 
 				return { appId: app.id, boardId };
@@ -809,26 +802,28 @@ export function SpotlightWrapper({ children }: SpotlightWrapperProps) {
 					toast.error(
 						error instanceof Error
 							? error.message
-							: i18next.t("failedToCreateProject", "Failed to create project"),
+							: t("failedToCreateProject", "Failed to create project"),
 					);
 				}
 				return null;
 			}
 		},
-		[backend, currentProfile.data, router],
+		[backend, currentProfile.data, router, t],
 	);
 
 	return (
 		<SpotlightProvider
 			navigate={handleNavigate}
-			projects={projects}
-			onCreateProject={handleCreateProject}
+			pathname={pathname}
+			searchParams={searchParams.toString()}
 			onToggleTheme={handleToggleTheme}
+			currentTheme={theme}
 			onOpenDocs={handleOpenDocs}
 			onReportBug={handleReportBug}
 			additionalStaticItems={additionalItems}
-			onFlowPilotMessage={handleFlowPilotMessage}
 			onQuickCreateProject={handleQuickCreateProject}
+			openInNewWindow={openInNewWindow}
+			appFilter={appFilter}
 		>
 			{children}
 			<CrashReportDialog

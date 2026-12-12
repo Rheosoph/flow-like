@@ -241,8 +241,6 @@ import { ownsWindowChrome } from "../../lib/chrome-route";
 import { buildEdgeRerouteCommands } from "../../lib/edge-reroute";
 import { getErrorMessage } from "../../lib/error-message";
 import type { LayoutBox } from "../../lib/flow-auto-layout";
-import { planLayoutOffThread } from "../../lib/flow-layout/layout-client";
-import { sameLayoutInput } from "../../lib/flow-layout/layout-job";
 import {
 	type PendingEdgeEdit,
 	type UnconfirmedMove,
@@ -273,6 +271,8 @@ import {
 	followAnchor,
 	startCommentDrag,
 } from "../../lib/flow-comment-drag";
+import { planLayoutOffThread } from "../../lib/flow-layout/layout-client";
+import { sameLayoutInput } from "../../lib/flow-layout/layout-job";
 import {
 	FLOWSCRIPT_KEYWORDS,
 	MAIN_FILE_ID,
@@ -323,6 +323,7 @@ import {
 } from "../../state/assistant-surface";
 import { useBackend } from "../../state/backend-state";
 import type { IExecuteBoardOptions } from "../../state/backend-state/board-state";
+import { useBoardOpenRequest } from "../../state/board-open-request";
 import { useBoardQualityStore } from "../../state/board-quality-state";
 import {
 	boardTestSummary,
@@ -613,7 +614,7 @@ function FlowBoardContent({
 		(state) => state.setCurrentMetadata,
 	);
 	const currentMetadata = useLogAggregation((state) => state.currentMetadata);
-	const flowRef = useRef<any>(null);
+	const flowRef = useRef<HTMLDivElement>(null);
 	const initialVersionKey = initialVersion?.join(".");
 	const [version, setVersion] = useState<[number, number, number] | undefined>(
 		initialVersion,
@@ -5126,8 +5127,9 @@ function FlowBoardContent({
 				// Bubble hosts already have an entry point, so the rail shows nothing —
 				// but the chord and the palette still reach the assistant there.
 				surface: externalAssistant ? "palette" : "rail-bottom",
-				title: t("flowpilot", "FlowPilot"),
+				title: t("askFlux", "Ask Flux"),
 				icon: SparklesIcon,
+				keywords: ["assistant", "flux", "bot", "ai", "chat"],
 				shortcut: "mod+alt+b",
 				run: () => openAssistant(),
 			},
@@ -5158,7 +5160,13 @@ function FlowBoardContent({
 			boardDiffHasNotice,
 		],
 	);
-	useBoardCommands(boardCommands);
+	useBoardCommands(boardCommands, {
+		appId,
+		boardId,
+		name: board.data?.name,
+		fallbackName: t("boardFallbackName", "Board"),
+		runsLabel: t("pagesAndRecentRuns", "Pages and recent runs"),
+	});
 
 	// Which surface a command shows on is declared on the command itself, so the
 	// rail and the editor strip are derived rather than hand-listed — adding a
@@ -5322,6 +5330,29 @@ function FlowBoardContent({
 		(widgetId: string) => openDocument({ kind: "widget", widgetId }),
 		[openDocument],
 	);
+
+	const openRequest = useBoardOpenRequest((state) => state.request);
+	const boardLoaded = Boolean(board.data);
+	useEffect(() => {
+		if (
+			!openRequest ||
+			!boardLoaded ||
+			openRequest.appId !== appId ||
+			openRequest.boardId !== boardId
+		)
+			return;
+		useBoardOpenRequest.getState().clear(openRequest);
+		if (openRequest.target.kind === "page")
+			openPageDocument(openRequest.target.pageId);
+		else openTestRunLogs(openRequest.target.run);
+	}, [
+		openRequest,
+		boardLoaded,
+		appId,
+		boardId,
+		openPageDocument,
+		openTestRunLogs,
+	]);
 	const openStylesDocument = useCallback(
 		() => openDocument({ kind: "styles" }),
 		[openDocument],

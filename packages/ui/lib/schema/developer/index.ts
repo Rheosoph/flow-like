@@ -296,6 +296,11 @@ export interface PublishArtifacts {
 	widgetBundle?: string | null;
 }
 
+export interface UploadedArtifact {
+	size: number;
+	sha256: string;
+}
+
 export interface WidgetPreviewBundle {
 	packageId: string;
 	packageVersion: string;
