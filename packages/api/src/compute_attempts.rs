@@ -279,11 +279,15 @@ pub async fn record_batch(
         retry_transaction(db, dialect, None, &RetryPolicy::idempotent(), move |txn| {
             let batch = batch.clone();
             Box::pin(async move {
+                // One lock per attempt, the key `write` takes, in sorted order so two batches
+                // that share attempts cannot wait on each other.
                 let mut lock_keys: Vec<&str> =
                     batch.iter().map(|attempt| attempt.id.as_str()).collect();
                 lock_keys.sort_unstable();
                 lock_keys.dedup();
-                coordinate(txn, "compute-attempt", &lock_keys).await?;
+                for key in lock_keys {
+                    coordinate(txn, "compute-attempt", &[key]).await?;
+                }
                 for attempt in batch {
                     write_locked(txn, attempt).await?;
                 }
@@ -295,7 +299,9 @@ pub async fn record_batch(
     Ok(ids)
 }
 
-const DEFAULT_COMPUTE_ATTEMPT_RETENTION_DAYS: i64 = 30;
+/// Invoice evidence arrives after its month closes, so an attempt must outlive the month it
+/// ran in plus the invoice's settling time.
+const DEFAULT_COMPUTE_ATTEMPT_RETENTION_DAYS: i64 = 90;
 const PRUNE_CHUNK: i64 = 200;
 const PRUNE_MAX_CHUNKS: usize = 25;
 
@@ -311,7 +317,7 @@ fn compute_attempt_retention_days() -> Option<i64> {
 }
 
 /// Removes `ComputeAttempt` and `ComputeAttemptRevision` rows older than
-/// `COMPUTE_ATTEMPT_RETENTION_DAYS` (default 30; 0 disables) in bounded chunks.
+/// `COMPUTE_ATTEMPT_RETENTION_DAYS` (default 90; 0 disables) in bounded chunks.
 pub async fn prune_expired(db: &DatabaseConnection, dialect: DbDialect) -> Result<u64, ApiError> {
     let Some(days) = compute_attempt_retention_days() else {
         return Ok(0);

@@ -1561,16 +1561,14 @@ async fn trigger_event_dispatch(
     let expires_at = chrono::Utc::now().fixed_offset() + chrono::Duration::hours(24);
     let actor = FireActor::of(input.actor);
     let transport_run = retry_dispatch.then_some(run_id.as_str());
-    let (actor_user_id, wasm_packages) = tokio::join!(
-        fire_actor(state, &sink, &actor, transport_run),
-        async {
+    let (actor_user_id, wasm_packages) =
+        tokio::join!(fire_actor(state, &sink, &actor, transport_run), async {
             if state.dispatcher.will_resolve_async_wasm_packages() {
                 None
             } else {
                 resolve_wasm_packages(state, &sink.app_id).await
             }
-        },
-    );
+        },);
     let actor_user_id = actor_user_id?;
     let executor_subject = actor_user_id
         .clone()
@@ -3505,23 +3503,14 @@ pub(crate) fn validate_sink_trigger_jwt(
     Ok(token_data.claims)
 }
 
-/// Tokens known to be revoked. Revocation is permanent, so remembering it is always safe.
+/// Tokens known to be revoked. Revocation is permanent, so remembering it is
+/// always safe; a token that is still valid is re-checked on every trigger so a
+/// revocation takes effect at once on every replica.
 static REVOKED_SINK_TOKENS: std::sync::LazyLock<moka::sync::Cache<String, ()>> =
     std::sync::LazyLock::new(|| moka::sync::Cache::builder().max_capacity(1_000).build());
 
-/// Short-TTL cache for non-revoked sink tokens so high-frequency cron triggers do not
-/// hit `SinkToken` on every invocation; evicted immediately on local revocation.
-static VALID_SINK_TOKENS: std::sync::LazyLock<moka::sync::Cache<String, ()>> =
-    std::sync::LazyLock::new(|| {
-        moka::sync::Cache::builder()
-            .max_capacity(1_000)
-            .time_to_live(std::time::Duration::from_secs(30))
-            .build()
-    });
-
-/// Mark a sink token revoked in the local process caches immediately after DB update.
+/// Remembers a revocation this replica just wrote, so its next trigger skips the lookup.
 pub(crate) fn mark_sink_token_revoked(jti: &str) {
-    VALID_SINK_TOKENS.invalidate(jti);
     REVOKED_SINK_TOKENS.insert(jti.to_string(), ());
 }
 
@@ -3533,9 +3522,6 @@ async fn is_token_revoked(db: &sea_orm::DatabaseConnection, jti: &str) -> Result
     if REVOKED_SINK_TOKENS.contains_key(jti) {
         return Ok(true);
     }
-    if VALID_SINK_TOKENS.contains_key(jti) {
-        return Ok(false);
-    }
 
     let token = sink_token::Entity::find_by_id(jti)
         .one(db)
@@ -3546,8 +3532,6 @@ async fn is_token_revoked(db: &sea_orm::DatabaseConnection, jti: &str) -> Result
         Some(t) => {
             if t.revoked {
                 REVOKED_SINK_TOKENS.insert(jti.to_string(), ());
-            } else {
-                VALID_SINK_TOKENS.insert(jti.to_string(), ());
             }
             Ok(t.revoked)
         }

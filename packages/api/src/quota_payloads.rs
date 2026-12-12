@@ -55,6 +55,10 @@ pub async fn request_cancellation(state: &AppState, scope: Scope<'_>) -> Result<
     Ok(rows.len() < 100)
 }
 
+/// The operator states that an S3 Lifecycle Expiration rule on the separate ephemeral bucket
+/// removes `system/dispatch/`, `system/hosted-ai/` and `system/quota/`. Its expiration must
+/// outlast the longest time an operation can stay unsettled: a billing receipt it deletes early
+/// is gone before the operation that needs it is finalized.
 fn ephemeral_lifecycle_managed() -> bool {
     std::env::var("EPHEMERAL_BUCKET_LIFECYCLE_MANAGED")
         .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
@@ -122,10 +126,11 @@ pub async fn cleanup(state: &AppState, scope: Option<Scope<'_>>) -> Result<u64, 
         .await?;
     let mut completed = 0;
     let started = std::time::Instant::now();
-    // When an S3 Lifecycle Expiration rule covers system/dispatch/, system/hosted-ai/,
-    // and system/quota/ on the ephemeral bucket, avoid per-operation List/Delete calls
-    // unless a scoped deletion (app/payer removal) requires immediate erasure.
-    let skip_s3_delete = scope.is_none() && ephemeral_lifecycle_managed();
+    // A lifecycle rule replaces per-operation List/Delete calls only on a separate ephemeral
+    // bucket: without one these objects live in the meta bucket, which no rule covers. Scoped
+    // deletions (app or payer removal) always erase at once.
+    let skip_s3_delete =
+        scope.is_none() && ephemeral_lifecycle_managed() && state.has_separate_ephemeral_bucket();
     let store = state.ephemeral_bucket().as_generic();
     for row in rows {
         let operation_id: String = row.try_get("", "id")?;
@@ -235,11 +240,7 @@ mod tests {
         );
 
         let hosted_active = private_prefixes("operation_1", "hosted_ai", false);
-        assert!(
-            !hosted_active
-                .iter()
-                .any(|p| p.starts_with("system/quota/"))
-        );
+        assert!(!hosted_active.iter().any(|p| p.starts_with("system/quota/")));
         assert!(
             !hosted_active
                 .iter()

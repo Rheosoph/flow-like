@@ -71,7 +71,9 @@ fn above_boundary_for_values(
     if let Some(cleared_seq) = boundary.cleared_seq {
         values.push(cleared_seq.into());
         let p = values.len();
-        parts.push(format!(r#"({entry}."seq" IS NULL OR {entry}."seq" > ${p})"#));
+        parts.push(format!(
+            r#"({entry}."seq" IS NULL OR {entry}."seq" > ${p})"#
+        ));
     }
     if let Some(cleared_legacy_at) = boundary.cleared_legacy_at {
         values.push(cleared_legacy_at.into());

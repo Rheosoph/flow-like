@@ -264,12 +264,8 @@ async fn run_maintenance_job(
                 .unwrap_or(false);
             if !sweeper_disabled {
                 let sweep_cfg = crate::telemetry::sweeper::TelemetrySweeperConfig::from_env();
-                match crate::telemetry::sweeper::sweep_once(
-                    &state.db,
-                    state.db_dialect,
-                    &sweep_cfg,
-                )
-                .await
+                match crate::telemetry::sweeper::sweep_once(&state.db, state.db_dialect, &sweep_cfg)
+                    .await
                 {
                     Ok(res) if res.is_empty() => {}
                     Ok(res) => tracing::info!(

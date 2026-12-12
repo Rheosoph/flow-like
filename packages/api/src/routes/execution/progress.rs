@@ -15,7 +15,7 @@ use crate::{
         run_summary::{RunSummary, apply_run_summary},
         state::{
             CreateEventInput, EventQuery, EventReplay, ExecutionEventRecord, ExecutionRunRecord,
-            ExecutionStateStore, PostgresStateStore, ReplayCursor, RunLeaseClaim,
+            ExecutionStateStore, MirroredRun, PostgresStateStore, ReplayCursor, RunLeaseClaim,
             RunMode as StateRunMode, RunStatus as StateRunStatus, StateStoreError, UpdateRunInput,
         },
         subject::account_user_id,
@@ -449,14 +449,15 @@ async fn record_bundled_compute(
 
 /// Settles what an executor carried on its terminal update in place of
 /// separate quota callbacks. When both quota finish and compute evidence are
-/// present, commits both in a single transaction.
+/// present, commits both in a single transaction. Each part the response does
+/// not confirm, the executor sends on its own.
 async fn settle_terminal_bundle(
     state: &AppState,
     claims: &ExecutionClaims,
     quota_finish: Option<QuotaFinish>,
     compute: Option<AttemptReport>,
 ) -> ProgressUpdateResponse {
-    match (quota_finish, compute) {
+    let (quota_settled, compute_recorded) = match (quota_finish, compute) {
         (Some(finish), Some(report)) => {
             let settled = super::quota::finish_runtime_with_compute(
                 state,
@@ -468,54 +469,50 @@ async fn settle_terminal_bundle(
             )
             .await;
             match settled {
-                Ok(()) => ProgressUpdateResponse {
-                    terminal_bundle: Some(true),
-                    quota_settled: Some(true),
-                    compute_recorded: Some(true),
-                    ..Default::default()
-                },
+                Ok(()) => (Some(true), Some(true)),
                 Err(error) => {
-                    tracing::warn!(run_id = %claims.run_id, error = %error, "Failed to settle bundled runtime quota with compute; recording compute separately");
-                    let compute_recorded =
-                        record_bundled_compute(state, claims, Some(report)).await;
-                    ProgressUpdateResponse {
-                        terminal_bundle: Some(true),
-                        quota_settled: Some(false),
-                        compute_recorded,
-                        ..Default::default()
-                    }
+                    // A report the shared transaction refused must not hold back the quota
+                    // settlement, so each part is retried on its own.
+                    tracing::warn!(run_id = %claims.run_id, error = %error, "Failed to settle bundled runtime quota with compute; settling each part separately");
+                    let (quota, compute) = tokio::join!(
+                        settle_bundled_quota(state, claims, &finish),
+                        record_bundled_compute(state, claims, Some(report)),
+                    );
+                    (Some(quota), compute)
                 }
             }
         }
-        (Some(finish), None) => {
-            let settled = super::quota::finish_runtime(
-                state,
-                claims,
-                &finish.attempt_id,
-                finish.runtime_ms,
-                &finish.status,
-            )
-            .await;
-            if let Err(error) = &settled {
-                tracing::warn!(run_id = %claims.run_id, error = %error, "Failed to settle bundled runtime quota");
-            }
-            ProgressUpdateResponse {
-                terminal_bundle: Some(true),
-                quota_settled: Some(settled.is_ok()),
-                compute_recorded: None,
-                ..Default::default()
-            }
-        }
-        (None, compute) => {
-            let compute_recorded = record_bundled_compute(state, claims, compute).await;
-            ProgressUpdateResponse {
-                terminal_bundle: Some(true),
-                quota_settled: None,
-                compute_recorded,
-                ..Default::default()
-            }
-        }
+        (Some(finish), None) => (
+            Some(settle_bundled_quota(state, claims, &finish).await),
+            None,
+        ),
+        (None, compute) => (None, record_bundled_compute(state, claims, compute).await),
+    };
+    ProgressUpdateResponse {
+        terminal_bundle: Some(true),
+        quota_settled,
+        compute_recorded,
+        ..Default::default()
     }
+}
+
+async fn settle_bundled_quota(
+    state: &AppState,
+    claims: &ExecutionClaims,
+    finish: &QuotaFinish,
+) -> bool {
+    let settled = super::quota::finish_runtime(
+        state,
+        claims,
+        &finish.attempt_id,
+        finish.runtime_ms,
+        &finish.status,
+    )
+    .await;
+    if let Err(error) = &settled {
+        tracing::warn!(run_id = %claims.run_id, error = %error, "Failed to settle bundled runtime quota");
+    }
+    settled.is_ok()
 }
 
 /// The one account `can_read_run` lets replay this run: the run's user. Every
@@ -568,11 +565,16 @@ async fn mirror_run_update_to_sql(
     run: &ExecutionRunRecord,
     summary: Option<&RunSummary>,
 ) -> Result<bool, ApiError> {
+    let audit_context = run
+        .status
+        .is_terminal()
+        .then(|| crate::audit::ExecutionAuditContext::from(state))
+        .filter(|context| context.enabled);
     let mut persisted_row = None;
     let mut summary_merged = false;
     if store.backend_name() != "postgres" {
-        persisted_row = PostgresStateStore::new(Arc::new(state.db.clone()))
-            .mirror_run_update_with_summary(run, summary)
+        let mirrored = PostgresStateStore::new(Arc::new(state.db.clone()))
+            .mirror_run_update_with_summary(run, summary, audit_context.is_some())
             .await
             .map_err(|error| {
                 ApiError::internal_error(anyhow!(
@@ -580,31 +582,31 @@ async fn mirror_run_update_to_sql(
                     run.id
                 ))
             })?;
-        summary_merged = persisted_row.is_some();
-    }
-    if run.status.is_terminal() {
-        let audit_context = crate::audit::ExecutionAuditContext::from(state);
-        if !audit_context.enabled {
-            return Ok(summary_merged);
+        if let MirroredRun::Applied(row) = mirrored {
+            summary_merged = true;
+            persisted_row = row;
         }
-        let persisted = match persisted_row {
-            Some(row) => row,
-            None => crate::execution::run_summary::without_nodes(
-                crate::entity::execution_run::Entity::find_by_id(&run.id),
-            )
-            .filter(crate::entity::execution_run::Column::AppId.eq(&run.app_id))
-            .one(&state.db)
-            .await?
-            .ok_or(ApiError::NOT_FOUND)?,
-        };
-        crate::audit::record_execution_result(
-            &audit_context,
-            &persisted,
-            &run.id,
-            crate::entity::sea_orm_active_enums::AuditActorType::Executor,
-        )
-        .await?;
     }
+    let Some(audit_context) = audit_context else {
+        return Ok(summary_merged);
+    };
+    let persisted = match persisted_row {
+        Some(row) => row,
+        None => crate::execution::run_summary::without_nodes(
+            crate::entity::execution_run::Entity::find_by_id(&run.id),
+        )
+        .filter(crate::entity::execution_run::Column::AppId.eq(&run.app_id))
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::NOT_FOUND)?,
+    };
+    crate::audit::record_execution_result(
+        &audit_context,
+        &persisted,
+        &run.id,
+        crate::entity::sea_orm_active_enums::AuditActorType::Executor,
+    )
+    .await?;
     Ok(summary_merged)
 }
 

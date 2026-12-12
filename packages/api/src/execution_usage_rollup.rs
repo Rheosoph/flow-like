@@ -540,24 +540,22 @@ async fn expire(
     Ok(deleted)
 }
 
-const DEFAULT_RAW_EXECUTION_USAGE_RETENTION_DAYS: i64 = 30;
 const RAW_PRUNE_MAX_CHUNKS: usize = 20;
 
+/// Off unless `EXECUTION_USAGE_RAW_RETENTION_DAYS` is a positive number of days: the raw rows
+/// are the execution history users page through, and app analytics, event-filtered overviews
+/// and admin period windows still read them for days the rollup already covers.
 fn raw_retention_days() -> Option<i64> {
-    match std::env::var("EXECUTION_USAGE_RAW_RETENTION_DAYS")
+    std::env::var("EXECUTION_USAGE_RAW_RETENTION_DAYS")
         .ok()
         .and_then(|v| v.trim().parse::<i64>().ok())
-    {
-        Some(0) => None,
-        Some(days) if days > 0 => Some(days),
-        _ => Some(DEFAULT_RAW_EXECUTION_USAGE_RETENTION_DAYS),
-    }
+        .filter(|days| *days > 0)
 }
 
 /// Removes raw `ExecutionUsageTracking` rows strictly inside the already rolled-up
-/// `[first_kept, min(live_from, today - EXECUTION_USAGE_RAW_RETENTION_DAYS))` window
-/// (default 30 days; 0 disables). Days outside the rollup window or not yet rolled up
-/// are left untouched so `lifetime_executions` and recent raw analytics remain exact.
+/// `[first_kept, min(live_from, today - EXECUTION_USAGE_RAW_RETENTION_DAYS))` window.
+/// Days outside the rollup window or not yet rolled up are left untouched so
+/// `lifetime_executions` stays exact.
 pub(crate) async fn prune_rolled_raw(
     db: &DatabaseConnection,
     dialect: DbDialect,
@@ -568,8 +566,7 @@ pub(crate) async fn prune_rolled_raw(
     };
     let first_kept = first_kept_day(now, retention_days());
     let live_from = first_unrolled_day(db, first_kept, last_closed_day(now)).await;
-    let raw_cutoff_day =
-        std::cmp::Ord::min(now.date_naive() - Duration::days(raw_days), live_from);
+    let raw_cutoff_day = std::cmp::Ord::min(now.date_naive() - Duration::days(raw_days), live_from);
     if raw_cutoff_day <= first_kept {
         return Ok(0);
     }

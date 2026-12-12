@@ -1121,7 +1121,10 @@ pub(crate) async fn claim_cloud_with_db(
             .await?
             .ok_or(ApiError::NOT_FOUND)?;
         return Ok(refreshed.try_get::<String>("", "status")? == "running"
-            && refreshed.try_get::<Option<String>>("", "ownerId")?.as_deref() == Some(attempt_id));
+            && refreshed
+                .try_get::<Option<String>>("", "ownerId")?
+                .as_deref()
+                == Some(attempt_id));
     }
     Ok(status == "running"
         && row.try_get::<Option<String>>("", "ownerId")?.as_deref() == Some(attempt_id))

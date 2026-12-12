@@ -1219,7 +1219,10 @@ impl AwsRuntimeCredentials {
     /// (`system/dispatch/*`, `system/quota/*`, `system/hosted-ai/*`), avoiding
     /// S3 Express One Zone write/delete/list costs when `EPHEMERAL_BUCKET_NAME`
     /// is configured.
-    pub(crate) async fn ephemeral_store(&self, bucket_name: String) -> Result<flow_like::flow_like_storage::files::store::FlowLikeStore> {
+    pub(crate) async fn ephemeral_store(
+        &self,
+        bucket_name: String,
+    ) -> Result<flow_like::flow_like_storage::files::store::FlowLikeStore> {
         use flow_like::credentials::SharedCredentialsTrait;
         if bucket_name == self.content_bucket {
             return self.aws_shared_credentials().to_store(false).await;

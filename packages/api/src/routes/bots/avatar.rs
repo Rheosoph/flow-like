@@ -21,10 +21,9 @@ use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect, sea_query::Exp
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-/// Half the 24-hour signed URL lifetime, so a 304 response never revalidates a URL
-/// with less than 12 hours of validity left.
-const ETAG_BUCKET_SECS: i64 = 12 * 60 * 60;
-const AVATAR_CACHE_CONTROL: &str = "private, max-age=3600";
+/// Every read revalidates, so a browser never answers with the link of a look the bot no longer
+/// has (whose picture the next upload deletes); an unchanged link costs a 304.
+const AVATAR_CACHE_CONTROL: &str = "private, no-cache";
 
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 pub struct PutBotAvatarRequest {
@@ -68,9 +67,10 @@ pub(crate) fn look_digest(appearance: &Value) -> String {
     blake3::hash(canonical(&look).to_string().as_bytes()).to_hex()[..32].to_string()
 }
 
-fn avatar_etag(look: &str) -> String {
-    let bucket = chrono::Utc::now().timestamp() / ETAG_BUCKET_SECS;
-    format!("\"{look}-1-{bucket}\"")
+/// Names the exact link. `sign_cached` returns the same URL only while at least half of its
+/// lifetime remains, so a 304 never confirms a link that is about to expire.
+fn avatar_etag(url: &str) -> String {
+    format!("\"{}\"", &blake3::hash(url.as_bytes()).to_hex()[..32])
 }
 
 fn etag_matches(headers: &HeaderMap, etag: &str) -> bool {
@@ -165,22 +165,8 @@ pub async fn get_bot_avatar(
     let (id, owner_id, appearance, avatar_look) =
         owned_bot_avatar_fields(&state, &sub, &bot_id).await?;
     let look = look_digest(&appearance);
-    let etag = avatar_etag(&look);
 
     let url = if avatar_look.as_deref() == Some(look.as_str()) {
-        if etag_matches(&headers, &etag) {
-            let mut response = StatusCode::NOT_MODIFIED.into_response();
-            let res_headers = response.headers_mut();
-            if let Ok(value) = HeaderValue::from_str(&etag) {
-                res_headers.insert(header::ETAG, value);
-            }
-            res_headers.insert(
-                header::CACHE_CONTROL,
-                HeaderValue::from_static(AVATAR_CACHE_CONTROL),
-            );
-            res_headers.insert(header::VARY, HeaderValue::from_static("Authorization"));
-            return Ok(response);
-        }
         Some(
             bot_avatar_signed_url(&state.content_bucket, &owner_id, &id, &look)
                 .await
@@ -198,21 +184,28 @@ pub async fn get_bot_avatar(
         url
     };
 
-    let has_url = url.is_some();
-    let mut response = Json(BotAvatar { url }).into_response();
+    let Some(url) = url else {
+        let mut response = Json(BotAvatar { url: None }).into_response();
+        let res_headers = response.headers_mut();
+        res_headers.insert(header::VARY, HeaderValue::from_static("Authorization"));
+        res_headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        return Ok(response);
+    };
+    let etag = avatar_etag(&url);
+    let mut response = if etag_matches(&headers, &etag) {
+        StatusCode::NOT_MODIFIED.into_response()
+    } else {
+        Json(BotAvatar { url: Some(url) }).into_response()
+    };
     let res_headers = response.headers_mut();
     res_headers.insert(header::VARY, HeaderValue::from_static("Authorization"));
-    if has_url {
-        if let Ok(value) = HeaderValue::from_str(&etag) {
-            res_headers.insert(header::ETAG, value);
-        }
-        res_headers.insert(
-            header::CACHE_CONTROL,
-            HeaderValue::from_static(AVATAR_CACHE_CONTROL),
-        );
-    } else {
-        res_headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    if let Ok(value) = HeaderValue::from_str(&etag) {
+        res_headers.insert(header::ETAG, value);
     }
+    res_headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static(AVATAR_CACHE_CONTROL),
+    );
     Ok(response)
 }
 

@@ -1126,12 +1126,14 @@ async fn open_master_stores() -> MasterStores {
         master_creds.to_store(true),
         master_creds.ephemeral_store_from_env(),
     );
-    let content = Arc::new(content.expect("Failed to create content store from master credentials"));
+    let content =
+        Arc::new(content.expect("Failed to create content store from master credentials"));
     let meta = Arc::new(meta.expect("Failed to create meta store from master credentials"));
-    let ephemeral = match ephemeral.expect("Failed to create ephemeral store from EPHEMERAL_BUCKET_NAME") {
-        Some(store) => Arc::new(store),
-        None => Arc::clone(&meta),
-    };
+    let ephemeral =
+        match ephemeral.expect("Failed to create ephemeral store from EPHEMERAL_BUCKET_NAME") {
+            Some(store) => Arc::new(store),
+            None => Arc::clone(&meta),
+        };
     MasterStores {
         content,
         meta,
@@ -1830,6 +1832,11 @@ impl State {
     /// Bucket for short-lived dispatch, quota receipt, and hosted-AI staging objects.
     pub fn ephemeral_bucket(&self) -> &Arc<FlowLikeStore> {
         &self.ephemeral_bucket
+    }
+
+    /// Whether `EPHEMERAL_BUCKET_NAME` opened its own bucket instead of falling back to `meta_bucket`.
+    pub fn has_separate_ephemeral_bucket(&self) -> bool {
+        !Arc::ptr_eq(&self.ephemeral_bucket, &self.meta_bucket)
     }
 
     fn openid_validation_settings(&self) -> Result<OpenIdValidationSettings> {

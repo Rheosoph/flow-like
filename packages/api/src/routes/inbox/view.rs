@@ -3,7 +3,8 @@
 //! message ids, one for the active members, two for participant names, one for the newest messages.
 
 use super::{
-    MEMBER_BLOCKED, MEMBER_DECLINED, MEMBER_PENDING, Reader, active_member, conversation_not_found,
+    MEMBER_ACTIVE, MEMBER_BLOCKED, MEMBER_DECLINED, MEMBER_PENDING, Reader, active_member,
+    conversation_not_found,
     image::sign_images,
     model::{Conversation, ConversationMember, InboxEntry, PendingMember},
     requests, stored,
@@ -106,11 +107,10 @@ pub(super) async fn conversations_for<C: ConnectionTrait>(
         return Ok(Vec::new());
     }
     let ids: Vec<String> = rows.iter().map(|row| row.id.clone()).collect();
-    let ((mut members, mut pending, bot_owners), mut last_entries) =
-        flow_like_types::tokio::try_join!(
-            members_and_pending_by_conversation(db, &ids),
-            entries_by_id(db, &reader.inbox, &rows),
-        )?;
+    let ((mut members, mut pending, bot_owners), mut last_entries) = flow_like_types::tokio::try_join!(
+        members_and_pending_by_conversation(db, &ids),
+        entries_by_id(db, &reader.inbox, &rows),
+    )?;
     let muted = flagged_conversations(reader, &members, super::person_push::is_muted);
     let watching = flagged_conversations(reader, &members, super::person_push::is_watching);
     mask_other_bot_limits(reader, &bot_owners, &mut members);
@@ -198,7 +198,7 @@ async fn members_and_pending_by_conversation<C: ConnectionTrait>(
     let mut active = Vec::new();
     let mut pending_rows = Vec::new();
     for member in all_rows {
-        if member.left_at.is_none() && member.status == "ACTIVE" {
+        if member.left_at.is_none() && member.status == MEMBER_ACTIVE {
             active.push(member);
         } else if matches!(
             member.status.as_str(),
@@ -212,9 +212,12 @@ async fn members_and_pending_by_conversation<C: ConnectionTrait>(
             .cmp(&b.joined_at)
             .then_with(|| a.principal_id.cmp(&b.principal_id))
     });
+    // Invitations without a time go last, as `ORDER BY "invitedAt"` puts NULLs.
     pending_rows.sort_by(|a, b| {
         a.invited_at
-            .cmp(&b.invited_at)
+            .is_none()
+            .cmp(&b.invited_at.is_none())
+            .then_with(|| a.invited_at.cmp(&b.invited_at))
             .then_with(|| a.principal_id.cmp(&b.principal_id))
     });
 
@@ -223,7 +226,7 @@ async fn members_and_pending_by_conversation<C: ConnectionTrait>(
     let mut outside_ids: HashSet<&str> = HashSet::new();
     for member in &active {
         let id = member.principal_id.as_str();
-        if id.starts_with("outside:") {
+        if id.starts_with(crate::bot_channels::OUTSIDE_REQUESTER_PREFIX) {
             outside_ids.insert(id);
         } else if member.principal_kind.eq_ignore_ascii_case("BOT") {
             bot_ids.insert(id);
@@ -234,13 +237,9 @@ async fn members_and_pending_by_conversation<C: ConnectionTrait>(
     let user_vec: Vec<&str> = user_ids.into_iter().collect();
     let bot_vec: Vec<&str> = bot_ids.into_iter().collect();
     let outside_vec: Vec<&str> = outside_ids.into_iter().collect();
-    let (names, bot_owners) = crate::bot_host::history::sender_names_by_kind(
-        db,
-        &user_vec,
-        &bot_vec,
-        &outside_vec,
-    )
-    .await?;
+    let (names, bot_owners) =
+        crate::bot_host::history::sender_names_by_kind(db, &user_vec, &bot_vec, &outside_vec)
+            .await?;
 
     let mut members: HashMap<String, Vec<ConversationMember>> = HashMap::new();
     for member in active {

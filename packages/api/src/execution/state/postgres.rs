@@ -388,30 +388,43 @@ impl PostgresStateStore {
     /// timestamp. Terminal updates win over mutable SQL state, but never
     /// replace an existing terminal result.
     pub async fn mirror_run_update(&self, run: &ExecutionRunRecord) -> Result<(), StateStoreError> {
-        self.mirror_run_update_with_summary(run, None)
+        self.mirror_run_update_with_summary(run, None, false)
             .await
             .map(|_| ())
     }
 
-    /// Mirrors `run` and optionally merges `summary` into the same `UPDATE`, returning
-    /// the updated row when the row transitioned (so callers can audit it without a
-    /// follow-up `SELECT` and skip a separate summary `UPDATE`).
+    /// Mirrors `run` and optionally merges `summary` into the same `UPDATE`, so the caller
+    /// skips a separate summary write when the row took it. With `read_back` the updated row
+    /// comes back from that statement, sparing an audit its `SELECT`; it carries `nodes`, so
+    /// only a caller that needs the row once per run asks for it, never per progress update.
     pub async fn mirror_run_update_with_summary(
         &self,
         run: &ExecutionRunRecord,
         summary: Option<&crate::execution::run_summary::RunSummary>,
-    ) -> Result<Option<execution_run::Model>, StateStoreError> {
+        read_back: bool,
+    ) -> Result<MirroredRun, StateStoreError> {
         let mut model = run_mirror_model(run);
         if let Some(summary) = summary {
             summary.apply_to(&mut model);
         }
-        let updated = run_mirror_update_with_model(run, model)
-            .exec_with_returning(self.db.as_ref())
-            .await
-            .map_err(|error| StateStoreError::Database(error.to_string()))?;
-
-        if let Some(persisted) = updated.into_iter().next() {
-            return Ok(Some(persisted));
+        let update = run_mirror_update_with_model(run, model);
+        let applied = if read_back {
+            update
+                .exec_with_returning(self.db.as_ref())
+                .await
+                .map_err(|error| StateStoreError::Database(error.to_string()))?
+                .into_iter()
+                .next()
+                .map(Some)
+        } else {
+            let result = update
+                .exec(self.db.as_ref())
+                .await
+                .map_err(|error| StateStoreError::Database(error.to_string()))?;
+            (result.rows_affected > 0).then_some(None)
+        };
+        if let Some(row) = applied {
+            return Ok(MirroredRun::Applied(row));
         }
 
         // A retried callback may find a terminal SQL row, while an out-of-order
@@ -435,7 +448,7 @@ impl PostgresStateStore {
                     accepted_updated_at,
                 ) =>
             {
-                Ok(None)
+                Ok(MirroredRun::Obsolete)
             }
             Some(_) => Err(StateStoreError::Database(format!(
                 "canonical SQL run '{}' rejected an accepted state-store update",
@@ -444,6 +457,14 @@ impl PostgresStateStore {
             None => Err(StateStoreError::NotFound),
         }
     }
+}
+
+/// What mirroring an accepted state-store update did to the canonical SQL row.
+pub enum MirroredRun {
+    /// The row took the update; it holds the updated row when the caller asked to read it back.
+    Applied(Option<execution_run::Model>),
+    /// The row was already terminal or newer, so the update changed nothing.
+    Obsolete,
 }
 
 fn accepted_mirror_is_obsolete(
@@ -940,12 +961,11 @@ impl ExecutionStateStore for PostgresStateStore {
     }
 
     async fn get_run(&self, run_id: &str) -> Result<Option<ExecutionRunRecord>, StateStoreError> {
-        let result = crate::execution::run_summary::without_nodes(
-            execution_run::Entity::find_by_id(run_id),
-        )
-        .one(self.db.as_ref())
-        .await
-        .map_err(|e| StateStoreError::Database(e.to_string()))?;
+        let result =
+            crate::execution::run_summary::without_nodes(execution_run::Entity::find_by_id(run_id))
+                .one(self.db.as_ref())
+                .await
+                .map_err(|e| StateStoreError::Database(e.to_string()))?;
 
         Ok(result.map(run_model_to_record))
     }
@@ -982,13 +1002,12 @@ impl ExecutionStateStore for PostgresStateStore {
             return Ok(run_model_to_record(model));
         }
 
-        let current = crate::execution::run_summary::without_nodes(
-            execution_run::Entity::find_by_id(run_id),
-        )
-        .one(self.db.as_ref())
-        .await
-        .map_err(|e| StateStoreError::Database(e.to_string()))?
-        .ok_or(StateStoreError::NotFound)?;
+        let current =
+            crate::execution::run_summary::without_nodes(execution_run::Entity::find_by_id(run_id))
+                .one(self.db.as_ref())
+                .await
+                .map_err(|e| StateStoreError::Database(e.to_string()))?
+                .ok_or(StateStoreError::NotFound)?;
         if matches!(
             current.status,
             EntityRunStatus::Completed
