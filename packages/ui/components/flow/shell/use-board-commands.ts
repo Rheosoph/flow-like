@@ -1,8 +1,17 @@
 "use client";
 
-import type { LucideIcon } from "lucide-react";
+import { History, type LucideIcon } from "lucide-react";
 import { useEffect, useMemo, useRef } from "react";
-import { useSpotlightStore } from "../../../state/spotlight-state";
+import {
+	formatChord,
+	isEditableTarget,
+	matchesChord,
+} from "../../../lib/spotlight/chords";
+import {
+	type SpotlightItem,
+	useSpotlightStore,
+} from "../../../state/spotlight-state";
+import { boardScope } from "../../spotlight/spotlight-sources";
 
 /**
  * Where a command is visible, besides the palette.
@@ -50,70 +59,33 @@ export function commandsFor(
 
 const SPOTLIGHT_SOURCE = "flow-board";
 const SPOTLIGHT_GROUP = "board";
-
-const isApple = () =>
-	typeof navigator !== "undefined" &&
-	/Mac|iPod|iPhone|iPad/.test(navigator.platform);
+const SPOTLIGHT_SURFACE = "flow-board";
 
 /** `mod+shift+p` → `⌘⇧P`, for the tooltip and the palette row. */
 export function formatShortcut(shortcut: string): string {
-	const apple = isApple();
-	return shortcut
-		.split("+")
-		.map((part) => {
-			switch (part) {
-				case "mod":
-					return apple ? "⌘" : "Ctrl";
-				case "shift":
-					return "⇧";
-				case "alt":
-					return apple ? "⌥" : "Alt";
-				default:
-					return part.length === 1 ? part.toUpperCase() : part.toUpperCase();
-			}
-		})
-		.join(apple ? "" : "+");
+	return formatChord(shortcut);
 }
 
-function matches(event: KeyboardEvent, shortcut: string): boolean {
-	const parts = shortcut.toLowerCase().split("+");
-	const key = parts[parts.length - 1];
-	const wantMod = parts.includes("mod");
-	const wantShift = parts.includes("shift");
-	const wantAlt = parts.includes("alt");
-	const mod = isApple() ? event.metaKey : event.ctrlKey;
-	if (wantMod !== mod) return false;
-	if (wantShift !== event.shiftKey) return false;
-	if (wantAlt !== event.altKey) return false;
-	return event.key.toLowerCase() === key;
-}
-
-/** Typing anywhere editable — including the Monaco textarea — never triggers a chord. */
-function isEditableTarget(target: EventTarget | null): boolean {
-	const element = target as HTMLElement | null;
-	if (!element || typeof element.closest !== "function") return false;
-	return Boolean(
-		element.closest(
-			"input, textarea, select, [contenteditable='true'], .monaco-editor",
-		),
-	);
+export interface IBoardCommandContext {
+	appId: string;
+	boardId: string;
+	/** The board's name: the palette's heading for these commands. */
+	name?: string;
+	/** Heading while the name is unknown. */
+	fallbackName: string;
+	/** Label of the row that lists the board's pages and recent runs. */
+	runsLabel: string;
 }
 
 /**
  * One registry behind three surfaces: the activity rail renders from it, the
- * chords are bound from it, and every entry is contributed to the Spotlight
- * palette the app already ships — which the board previously never touched, so
- * none of its thirteen dock actions were searchable.
+ * chords are bound from it, and every entry is contributed to the palette as
+ * this page's commands, listed first while its field is empty.
  */
-export function useBoardCommands(commands: IBoardCommand[]): void {
-	const registerDynamicItems = useSpotlightStore(
-		(state) => state.registerDynamicItems,
-	);
-	const unregisterDynamicItems = useSpotlightStore(
-		(state) => state.unregisterDynamicItems,
-	);
-	const registerGroup = useSpotlightStore((state) => state.registerGroup);
-
+export function useBoardCommands(
+	commands: IBoardCommand[],
+	context?: IBoardCommandContext,
+): void {
 	const commandsRef = useRef(commands);
 	commandsRef.current = commands;
 
@@ -122,33 +94,70 @@ export function useBoardCommands(commands: IBoardCommand[]): void {
 		[commands],
 	);
 
+	const appId = context?.appId;
+	const boardId = context?.boardId;
+	const label = context?.name || context?.fallbackName || "";
+	const runsLabel = context?.runsLabel ?? "";
+
 	useEffect(() => {
-		registerGroup({ id: SPOTLIGHT_GROUP, label: "Board", priority: 5 });
-		registerDynamicItems(
-			SPOTLIGHT_SOURCE,
-			enabled.map((command) => ({
-				id: `board:${command.id}`,
-				type: "action" as const,
-				label: command.title,
-				description: command.description,
-				icon: command.icon,
-				keywords: command.keywords,
-				shortcut: command.shortcut
-					? formatShortcut(command.shortcut)
-					: undefined,
+		const store = useSpotlightStore.getState();
+		store.registerGroup({
+			id: SPOTLIGHT_GROUP,
+			label,
+			context: true,
+			priority: 10,
+		});
+		const items: SpotlightItem[] = enabled.map((command) => ({
+			id: `board:${command.id}`,
+			type: "action",
+			kind: "command",
+			label: command.title,
+			description: command.description,
+			icon: command.icon,
+			keywords: command.keywords,
+			shortcut: command.shortcut ? formatChord(command.shortcut) : undefined,
+			group: SPOTLIGHT_GROUP,
+			action: () => command.run(),
+		}));
+		if (appId && boardId)
+			items.push({
+				id: `board:${appId}:${boardId}:runs`,
+				type: "action",
+				kind: "run",
+				label: runsLabel,
+				icon: History,
 				group: SPOTLIGHT_GROUP,
-				action: () => command.run(),
-			})),
-		);
-		return () => unregisterDynamicItems(SPOTLIGHT_SOURCE);
-	}, [enabled, registerDynamicItems, unregisterDynamicItems, registerGroup]);
+				keywords: ["runs", "history", "logs", "pages", "failed"],
+				action: () => {},
+				scope: boardScope(appId, boardId, label),
+			});
+		store.registerDynamicItems(SPOTLIGHT_SOURCE, items);
+		return () => {
+			const current = useSpotlightStore.getState();
+			current.unregisterDynamicItems(SPOTLIGHT_SOURCE);
+			current.unregisterGroup(SPOTLIGHT_GROUP);
+		};
+	}, [enabled, appId, boardId, label, runsLabel]);
+
+	useEffect(() => {
+		if (!appId || !boardId) return;
+		useSpotlightStore.getState().registerSurface(SPOTLIGHT_SURFACE, {
+			pointedAt: { kind: "board", app_id: appId, board_id: boardId, label },
+			appId,
+			boardId,
+			rank: 2,
+		});
+		return () =>
+			useSpotlightStore.getState().unregisterSurface(SPOTLIGHT_SURFACE);
+	}, [appId, boardId, label]);
 
 	useEffect(() => {
 		const onKeyDown = (event: KeyboardEvent) => {
 			if (isEditableTarget(event.target)) return;
+			if (useSpotlightStore.getState().isOpen) return;
 			for (const command of commandsRef.current) {
 				if (!command.shortcut || command.when === false) continue;
-				if (!matches(event, command.shortcut)) continue;
+				if (!matchesChord(event, command.shortcut)) continue;
 				event.preventDefault();
 				event.stopPropagation();
 				command.run();

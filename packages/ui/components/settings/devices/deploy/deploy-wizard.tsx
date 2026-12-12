@@ -638,12 +638,12 @@ function StagedBanner({
 	);
 }
 
-interface Blocking {
+export interface Blocking {
 	text: string;
 	busy?: boolean;
 }
 
-interface BlockingContext {
+export interface BlockingContext {
 	t: DevicesT;
 	time: ReturnType<typeof useAreaTime>;
 	state: DeployDraftState;
@@ -768,7 +768,7 @@ const STEP_BLOCKING: Partial<
 };
 
 /** Why Continue is off on this step: the first failing check, then what only the frame knows (preparation, stored values, live connection, limits). */
-function stepBlocking(
+export function stepBlocking(
 	step: DeployStepId,
 	context: BlockingContext,
 ): Blocking | null {
@@ -797,7 +797,7 @@ const HOLDING: readonly DeployStepId[] = [
 ];
 
 /** What the plan's own checks can't see and Review would deploy over: a settled frame blocker of an earlier step. */
-function reviewHold(
+export function reviewHold(
 	context: BlockingContext,
 ): { step: DeployStepId; text: string } | null {
 	for (const step of HOLDING) {

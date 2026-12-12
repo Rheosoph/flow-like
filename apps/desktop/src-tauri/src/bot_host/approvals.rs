@@ -38,8 +38,7 @@ impl AnswerRefused {
     }
 }
 
-/// `decision` answers every item of the card that `items` does not list. Nothing is stored when
-/// the turn no longer waits for this card or an item is not on it.
+#[cfg(test)]
 pub async fn answer_local(
     store: &Arc<dyn HostStore>,
     bot_id: &str,
@@ -51,7 +50,9 @@ pub async fn answer_local(
     answer_local_for(store, bot_id, turn_id, approval_id, decision, items, false).await
 }
 
-/// [`answer_local`]; `rest_of_run` also allows every later call of the run that would ask.
+/// `decision` answers every item of the card that `items` does not list. Nothing is stored when
+/// the turn no longer waits for this card or an item is not on it. `rest_of_run` also allows
+/// every later call of the run that would ask.
 pub async fn answer_local_for(
     store: &Arc<dyn HostStore>,
     bot_id: &str,

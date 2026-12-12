@@ -71,6 +71,7 @@ function deviceItems(input: DevicesSpotlightInput): SpotlightItem[] {
 	return input.devices.map((device) => ({
 		id: id("device", device.id),
 		type: "dynamic",
+		kind: "device",
 		group: DEVICES_SPOTLIGHT_GROUP,
 		label: device.name,
 		description: device.note,
@@ -311,7 +312,12 @@ export function useDevicesSpotlight(input: DevicesSpotlightInput | null): void {
 	useEffect(() => {
 		if (items.length === 0) return;
 		const store = useSpotlightStore.getState();
-		store.registerGroup({ id: DEVICES_SPOTLIGHT_GROUP, label, priority: 80 });
+		store.registerGroup({
+			id: DEVICES_SPOTLIGHT_GROUP,
+			label,
+			priority: 80,
+			context: true,
+		});
 		store.registerDynamicItems(DEVICES_SPOTLIGHT_GROUP, items);
 		return () => {
 			const current = useSpotlightStore.getState();

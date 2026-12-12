@@ -1205,6 +1205,86 @@ fn find_publish_artifacts(
     })
 }
 
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PublishArtifactKind {
+    Wasm,
+    WidgetBundle,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UploadedArtifact {
+    pub size: u64,
+    pub sha256: String,
+}
+
+fn publish_artifact_path(
+    project: &Path,
+    kind: PublishArtifactKind,
+) -> Result<PathBuf, TauriFunctionError> {
+    match kind {
+        PublishArtifactKind::Wasm => find_wasm_for_publish(project),
+        PublishArtifactKind::WidgetBundle => find_widget_bundle(project).ok_or_else(|| {
+            TauriFunctionError::new(
+                "No widget bundle found. Build your widgets and review the package before publishing.",
+            )
+        }),
+    }
+}
+
+/// PUT a publish artifact to its presigned URL from the host. Passing the bytes
+/// through the webview turns them into a JSON number array on the IPC bridge,
+/// which crashes WebKit once a file passes roughly 300 MB.
+#[tauri::command]
+pub async fn developer_upload_publish_artifact(
+    project_path: String,
+    kind: PublishArtifactKind,
+    upload_url: String,
+) -> Result<UploadedArtifact, TauriFunctionError> {
+    let path = publish_artifact_path(Path::new(&project_path), kind)?;
+    let read_path = path.clone();
+    let (bytes, sha256) = tokio::task::spawn_blocking(move || {
+        use sha2::{Digest, Sha256};
+        let bytes = std::fs::read(&read_path)?;
+        let sha256 = format!("{:x}", Sha256::digest(&bytes));
+        Ok::<_, std::io::Error>((bytes, sha256))
+    })
+    .await
+    .map_err(|e| TauriFunctionError::new(&format!("Task panicked: {e}")))?
+    .map_err(|e| {
+        TauriFunctionError::new(&format!("Couldn't read '{}': {e}", path.display()))
+    })?;
+    let size = bytes.len() as u64;
+
+    let client = reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(30))
+        .build()
+        .map_err(|e| TauriFunctionError::new(&format!("Couldn't build upload client: {e}")))?;
+    let response = client
+        .put(&upload_url)
+        .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
+        .body(bytes)
+        .send()
+        .await
+        .map_err(|e| {
+            TauriFunctionError::new(&format!(
+                "Upload of '{}' ({size} bytes) failed: {e}",
+                path.display()
+            ))
+        })?;
+    let status = response.status();
+    if !status.is_success() {
+        let body = response.text().await.unwrap_or_default();
+        return Err(TauriFunctionError::new(&format!(
+            "Upload of '{}' ({size} bytes) was refused with HTTP {status}: {body}",
+            path.display()
+        )));
+    }
+
+    Ok(UploadedArtifact { size, sha256 })
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WidgetPreviewBundle {

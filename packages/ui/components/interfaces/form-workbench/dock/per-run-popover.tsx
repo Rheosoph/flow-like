@@ -4,6 +4,7 @@ import { useTranslation } from "@flow-like/locales";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import * as PopoverPrimitive from "@radix-ui/react-popover";
 import { useRef } from "react";
+import { OverlayScroll } from "../../../ui/overlay-scroll";
 import { usePortalContainer } from "../../../ui/portal-container";
 import {
 	PerRunPanel,
@@ -43,27 +44,29 @@ export function PerRunPopoverContent({
 	const openedFor = useRef(focusName);
 	return (
 		<PopoverPrimitive.Portal container={container}>
-			<PopoverPrimitive.Content
-				ref={contentRef}
-				side="top"
-				align="end"
-				sideOffset={8}
-				collisionPadding={8}
-				aria-label={t("interfaces:workbench.dock.panelTitle", "Per run")}
-				onOpenAutoFocus={(event) => {
-					event.preventDefault();
-					rowInput(contentRef.current, focusName)?.focus();
-				}}
-				onCloseAutoFocus={(event) => {
-					const name = openedFor.current;
-					openedFor.current = null;
-					if (name !== null && returnFocus(name)) event.preventDefault();
-				}}
-				style={{ maxHeight }}
-				className="z-50 flex w-80 flex-col rounded-xl border border-border-strong bg-popover p-3 text-foreground shadow-floating outline-none"
-			>
-				<PerRunPanel {...panel} Title={PlainText} Lead={PlainText} />
-			</PopoverPrimitive.Content>
+			<OverlayScroll>
+				<PopoverPrimitive.Content
+					ref={contentRef}
+					side="top"
+					align="end"
+					sideOffset={8}
+					collisionPadding={8}
+					aria-label={t("interfaces:workbench.dock.panelTitle", "Per run")}
+					onOpenAutoFocus={(event) => {
+						event.preventDefault();
+						rowInput(contentRef.current, focusName)?.focus();
+					}}
+					onCloseAutoFocus={(event) => {
+						const name = openedFor.current;
+						openedFor.current = null;
+						if (name !== null && returnFocus(name)) event.preventDefault();
+					}}
+					style={{ maxHeight }}
+					className="z-50 flex w-80 flex-col rounded-xl border border-border-strong bg-popover p-3 text-foreground shadow-floating outline-none"
+				>
+					<PerRunPanel {...panel} Title={PlainText} Lead={PlainText} />
+				</PopoverPrimitive.Content>
+			</OverlayScroll>
 		</PopoverPrimitive.Portal>
 	);
 }

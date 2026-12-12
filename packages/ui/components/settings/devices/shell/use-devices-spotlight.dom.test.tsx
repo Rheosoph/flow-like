@@ -189,6 +189,7 @@ describe("useDevicesSpotlight", () => {
 			id: DEVICES_SPOTLIGHT_GROUP,
 			label: "Devices",
 			priority: 80,
+			context: true,
 		});
 		expect(registered()).toHaveLength(9);
 		await view.unmount();

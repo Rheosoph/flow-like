@@ -121,6 +121,38 @@ pub fn stage(source: &Path, embedded: &Path, resources: &Path) -> io::Result<Sta
     })
 }
 
+/// Whether a WHATWG URL parser reads `value` as an absolute URL, as `D:\out` with scheme `d`.
+fn parses_as_url(value: &str) -> bool {
+    value.split_once(':').is_some_and(|(scheme, _)| {
+        scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+            && scheme
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+    })
+}
+
+/// The `build.frontendDist` value for a staged frontend directory.
+///
+/// Tauri tries `frontendDist` as a URL before a path. A Windows path such as `D:\…\out` is a
+/// URL with scheme `d`, so Tauri would embed nothing and the window would open that path
+/// (WebView2: ERR_FILE_NOT_FOUND). Canonical Windows paths are verbatim (`\\?\D:\…`), which is
+/// not a URL.
+pub fn frontend_dist(embedded: &Path) -> io::Result<String> {
+    let path = fs::canonicalize(embedded)?;
+    let value = path.to_str().ok_or_else(|| {
+        io::Error::other(format!(
+            "staged frontend path is not UTF-8: {}",
+            path.display()
+        ))
+    })?;
+    if parses_as_url(value) {
+        return Err(io::Error::other(format!(
+            "staged frontend path {value} would be read as a URL by Tauri, which then embeds no frontend"
+        )));
+    }
+    Ok(value.to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -231,5 +263,31 @@ mod tests {
         fs::remove_dir_all(fixture.0.join("resources")).unwrap();
         fixture.stage();
         assert!(fixture.0.join("resources/module.wasm").exists());
+    }
+
+    #[test]
+    fn frontend_dist_is_never_read_as_a_url() {
+        for value in [
+            r"D:\a\flow-like\target\release\build\desktop\out\frontend-embedded",
+            "C:/target/out/frontend-embedded",
+            "file:///target/out",
+            "https://app.example/out",
+        ] {
+            assert!(parses_as_url(value), "{value}");
+        }
+        for value in [
+            r"\\?\D:\a\flow-like\target\release\build\desktop\out\frontend-embedded",
+            r"\\?\UNC\server\share\out",
+            "/Users/dev/target/release/build/desktop/out/frontend-embedded",
+            "/Volumes/Build Disk/a:b/out",
+            "assets/frontend-embedded",
+        ] {
+            assert!(!parses_as_url(value), "{value}");
+        }
+        let fixture = Fixture::new();
+        fixture.stage();
+        let dist = frontend_dist(&fixture.0.join("embedded")).unwrap();
+        assert!(Path::new(&dist).is_absolute(), "{dist}");
+        assert!(!parses_as_url(&dist), "{dist}");
     }
 }

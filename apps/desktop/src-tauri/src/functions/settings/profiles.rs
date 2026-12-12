@@ -843,14 +843,83 @@ fn validate_profile_image(bytes: &[u8]) -> Result<&'static str, TauriFunctionErr
     Ok(extension)
 }
 
+async fn replace_profile_icon(
+    app_handle: &AppHandle,
+    profile_id: &str,
+    icon: Option<String>,
+) -> Result<(), TauriFunctionError> {
+    let settings = TauriSettingsState::construct(app_handle).await?;
+    let mut settings = settings.lock().await;
+    let profile = settings
+        .profiles
+        .get_mut(profile_id)
+        .ok_or(anyhow::anyhow!("Profile not found"))?;
+
+    let icon_to_delete = profile
+        .hub_profile
+        .icon
+        .take()
+        .filter(|old| !old.starts_with("http://") && !old.starts_with("https://"));
+
+    profile.hub_profile.icon = icon;
+    profile.advance_revision(None);
+    settings.serialize();
+
+    if let Some(icon) = icon_to_delete {
+        let profiles_using_icon = settings
+            .profiles
+            .values()
+            .filter(|p| p.hub_profile.icon.as_ref() == Some(&icon))
+            .count();
+        if profiles_using_icon == 0
+            && let Err(error) = std::fs::remove_file(&icon)
+        {
+            tracing::warn!(%error, "Could not remove the previous profile image");
+        }
+    }
+
+    Ok(())
+}
+
+pub async fn apply_profile_image(
+    app_handle: &AppHandle,
+    profile_id: &str,
+    file_path: &std::path::Path,
+) -> Result<String, TauriFunctionError> {
+    let dir = get_cache_dir().join("icons");
+    let metadata =
+        std::fs::metadata(file_path).map_err(|e| TauriFunctionError::new(&e.to_string()))?;
+    if metadata.len() == 0 || metadata.len() > 10 * 1024 * 1024 {
+        return Err(TauriFunctionError::new(
+            "Choose an image smaller than 10 MB.",
+        ));
+    }
+    let bytes = std::fs::read(file_path).map_err(|e| TauriFunctionError::new(&e.to_string()))?;
+    let extension = validate_profile_image(&bytes)?;
+    let hash = hash_file(&file_path.to_path_buf());
+    let new_path = dir.join(format!("{hash}.{extension}"));
+    std::fs::create_dir_all(&dir).map_err(|e| TauriFunctionError::new(&e.to_string()))?;
+    if file_path != new_path {
+        std::fs::write(&new_path, &bytes).map_err(|e| TauriFunctionError::new(&e.to_string()))?;
+    }
+    let icon = new_path.to_string_lossy().to_string();
+    replace_profile_icon(app_handle, profile_id, Some(icon.clone())).await?;
+    Ok(icon)
+}
+
+pub async fn clear_profile_image(
+    app_handle: &AppHandle,
+    profile_id: &str,
+) -> Result<(), TauriFunctionError> {
+    replace_profile_icon(app_handle, profile_id, None).await
+}
+
 #[instrument(skip_all)]
 #[tauri::command(async)]
 pub async fn change_profile_image(
     app_handle: AppHandle,
     profile: UserProfile,
 ) -> Result<(), TauriFunctionError> {
-    let dir = get_cache_dir();
-    let dir = dir.join("icons");
     let Some(file_path) = app_handle
         .dialog()
         .file()
@@ -862,54 +931,7 @@ pub async fn change_profile_image(
     let file_path = file_path
         .into_path()
         .map_err(|e| TauriFunctionError::new(&e.to_string()))?;
-    let metadata =
-        std::fs::metadata(&file_path).map_err(|e| TauriFunctionError::new(&e.to_string()))?;
-    if metadata.len() == 0 || metadata.len() > 10 * 1024 * 1024 {
-        return Err(TauriFunctionError::new(
-            "Choose an image smaller than 10 MB.",
-        ));
-    }
-    let bytes = std::fs::read(&file_path).map_err(|e| TauriFunctionError::new(&e.to_string()))?;
-    let extension = validate_profile_image(&bytes)?;
-    let hash = hash_file(&file_path);
-    let new_path = dir.join(format!("{hash}.{extension}"));
-    std::fs::create_dir_all(&dir).map_err(|e| TauriFunctionError::new(&e.to_string()))?;
-    if file_path != new_path {
-        std::fs::write(&new_path, &bytes).map_err(|e| TauriFunctionError::new(&e.to_string()))?;
-    }
-    let icon = new_path.to_string_lossy().to_string();
-    let settings = TauriSettingsState::construct(&app_handle).await?;
-    let mut settings = settings.lock().await;
-    let profile = settings
-        .profiles
-        .get_mut(&profile.hub_profile.id)
-        .ok_or(anyhow::anyhow!("Profile not found"))?;
-
-    let mut icon_to_delete = None;
-    if let Some(old_icon) = profile.hub_profile.icon.take()
-        && !old_icon.starts_with("http://")
-        && !old_icon.starts_with("https://")
-    {
-        icon_to_delete = Some(old_icon);
-    }
-
-    println!("Setting icon to {}", icon);
-    profile.hub_profile.icon = Some(icon);
-    profile.advance_revision(None);
-    settings.serialize();
-
-    if let Some(icon) = icon_to_delete {
-        let profiles_using_icon = settings
-            .profiles
-            .values()
-            .filter(|p| p.hub_profile.icon == Some(icon.clone()))
-            .count();
-        if profiles_using_icon == 0
-            && let Err(error) = std::fs::remove_file(&icon) {
-                tracing::warn!(%error, "Could not remove the previous profile image");
-            }
-    }
-
+    apply_profile_image(&app_handle, &profile.hub_profile.id, &file_path).await?;
     Ok(())
 }
 

@@ -110,6 +110,49 @@ impl Default for BotNotchSettings {
     }
 }
 
+pub const DEFAULT_LOCAL_MCP_PORT: u16 = 47621;
+
+/// The local MCP server coding agents connect to. Off until the person turns it on.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct LocalMcpSettings {
+    pub enabled: bool,
+    pub port: u16,
+    pub tokens: Vec<LocalMcpToken>,
+}
+
+impl Default for LocalMcpSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            port: DEFAULT_LOCAL_MCP_PORT,
+            tokens: Vec::new(),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum LocalMcpAccess {
+    #[default]
+    Full,
+    ReadOnly,
+}
+
+/// One agent's access. Only the SHA-256 of the secret is kept; the secret is shown once.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Default)]
+#[serde(default, rename_all = "camelCase")]
+pub struct LocalMcpToken {
+    pub id: String,
+    pub name: String,
+    pub client: String,
+    pub access: LocalMcpAccess,
+    pub hash: String,
+    pub hint: String,
+    pub created_at: u64,
+    pub last_used_at: Option<u64>,
+}
+
 // Mobile-only centralized, sandbox-safe roots (iOS + Android).
 #[cfg(target_os = "ios")]
 fn app_data_root() -> PathBuf {
@@ -296,6 +339,8 @@ pub struct Settings {
     pub background: BackgroundSettings,
     #[serde(default)]
     pub bot_notch: BotNotchSettings,
+    #[serde(default)]
+    pub local_mcp: LocalMcpSettings,
     pub profiles: HashMap<String, UserProfile>,
     /// User-wide library of custom model bits. Definitions (and their
     /// credentials) are configured once here; each profile activates the ones
@@ -376,6 +421,7 @@ impl Settings {
             telemetry: TelemetrySettings::default(),
             background: BackgroundSettings::default(),
             bot_notch: BotNotchSettings::default(),
+            local_mcp: LocalMcpSettings::default(),
             profiles: HashMap::new(),
             custom_bits: Vec::new(),
             created: SystemTime::now(),
@@ -410,6 +456,7 @@ impl Settings {
             },
             background: BackgroundSettings::default(),
             bot_notch: BotNotchSettings::default(),
+            local_mcp: LocalMcpSettings::default(),
             profiles: HashMap::from([(profile.hub_profile.id.clone(), profile)]),
             custom_bits: Vec::new(),
             created: SystemTime::now(),
@@ -675,6 +722,7 @@ mod profile_selection_tests {
             telemetry: TelemetrySettings::default(),
             background: BackgroundSettings::default(),
             bot_notch: BotNotchSettings::default(),
+            local_mcp: LocalMcpSettings::default(),
             profiles: HashMap::from([
                 ("foreground".into(), profile("foreground")),
                 ("background".into(), profile("background")),

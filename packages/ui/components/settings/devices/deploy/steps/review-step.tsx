@@ -201,7 +201,9 @@ function readsSignature(reads: ReadonlyMap<string, ExistingRead>): string {
 	return parts.join("|");
 }
 
-function useReviewTargets(props: Readonly<DeployStepProps>): ReviewTarget[] {
+export function useReviewTargets(
+	props: Readonly<Pick<DeployStepProps, "plan" | "prepared">>,
+): ReviewTarget[] {
 	const { plan } = props;
 	const stored = deployRunExtras(plan.draft.deploymentId).prepared;
 	const bundle = props.prepared ?? stored;
@@ -233,14 +235,16 @@ function eventNames(c: Context, ids: readonly string[]): string {
 	return c.list(names);
 }
 
-interface Context {
+export interface ReviewContext {
 	t: DevicesT;
 	time: AreaTime;
 	plan: DeployPlan;
 	list(values: readonly string[]): string;
 }
 
-function useReviewContext(plan: DeployPlan): Context {
+type Context = ReviewContext;
+
+export function useReviewContext(plan: DeployPlan): Context {
 	const { t } = useTranslation("devices");
 	const time = useAreaTime();
 	return useMemo(() => {
@@ -2218,7 +2222,7 @@ function IdsDisclosure({
 
 /* The primary. */
 
-interface Blocker {
+export interface Blocker {
 	text: string;
 	step?: DeployStepId;
 }
@@ -2258,11 +2262,12 @@ const PROBLEM_COPY: Record<
 		),
 };
 
-function blockerOf(
+/** Why Deploy is off: the plan's first error, an unread service, the safe-update times or a target that can't be sent. */
+export function blockerOf(
 	c: Context,
-	props: Readonly<DeployStepProps>,
+	props: Readonly<Pick<DeployStepProps, "check" | "blockingText">>,
 	items: readonly ReviewTarget[],
-	choices: ApplyChoices,
+	choices: Pick<ApplyChoices, "timings">,
 ): Blocker | null {
 	const { t } = c;
 	const blocking = props.check.firstBlocking;

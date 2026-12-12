@@ -9,7 +9,7 @@ use rmcp::model::{ClientJsonRpcMessage, ClientRequest};
 
 const MAX_INITIALIZE_BODY_BYTES: usize = 4 * 1024 * 1024;
 
-pub(super) async fn validate_session_start(request: Request, next: Next) -> Response {
+pub(crate) async fn validate_session_start(request: Request, next: Next) -> Response {
     let has_session = request
         .headers()
         .get("mcp-session-id")

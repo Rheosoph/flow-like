@@ -43,6 +43,7 @@ mod external_stream;
 mod external_usage;
 mod global_chat;
 mod mcp;
+pub(crate) use mcp::validate_session_start as validate_mcp_session_start;
 mod mcp_progress;
 mod model_catalog;
 mod platform_bridge;
