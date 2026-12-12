@@ -18,7 +18,10 @@ use crate::{
     cache::{require_cache_store, sweeper::sweep_once as sweep_cache_once},
     channel::sweep_expired as sweep_channels_once,
     error::ApiError,
-    execution::run_sweeper::{RunSweeperConfig, sweep_once as sweep_runs_once},
+    execution::{
+        run_sweeper::{RunSweeperConfig, sweep_once as sweep_runs_once},
+        state::ExecutionStateStore,
+    },
     state::AppState,
     telemetry::alerts::{TelemetryAlertConfig, evaluate_once},
 };
@@ -178,13 +181,28 @@ async fn run_maintenance_job(
 
             let store = crate::routes::execution::progress::get_state_store(&state).await?;
 
-            let deleted_runs = store.delete_expired_runs().await.map_err(|error| {
+            let mut deleted_runs = store.delete_expired_runs().await.map_err(|error| {
                 tracing::error!(error = %error, "Scheduled state-store run cleanup failed");
                 ApiError::internal_error(flow_like_types::anyhow!(
                     "Expired execution run cleanup failed: {}",
                     error
                 ))
             })?;
+            // Canonical ExecutionRun rows live in SQL even when DynamoDB/Redis handles
+            // live execution state, where `store.delete_expired_runs()` is a no-op.
+            if store.backend_name() != "postgres" {
+                let sql_store = crate::execution::state::PostgresStateStore::with_dialect(
+                    std::sync::Arc::new(state.db.clone()),
+                    state.db_dialect,
+                )
+                .with_content_store(state.content_bucket.clone());
+                match sql_store.delete_expired_runs().await {
+                    Ok(sql_deleted) => deleted_runs += sql_deleted,
+                    Err(error) => {
+                        tracing::error!(error = %error, "Canonical SQL expired run cleanup failed");
+                    }
+                }
+            }
             let deleted_events = store.delete_expired_events().await.map_err(|error| {
                 tracing::error!(error = %error, "Scheduled state-store event cleanup failed");
                 ApiError::internal_error(flow_like_types::anyhow!(
@@ -192,6 +210,71 @@ async fn run_maintenance_job(
                     error
                 ))
             })?;
+
+            // Bounded SQL retention pruning for append-only execution/quota/telemetry tables.
+            #[cfg(feature = "lambda")]
+            match crate::execution::dispatch_intent::prune_expired(&state.db, state.db_dialect)
+                .await
+            {
+                Ok(0) => {}
+                Ok(n) => tracing::info!(deleted = n, "Pruned expired CloudDispatchIntent rows"),
+                Err(error) => tracing::warn!(%error, "CloudDispatchIntent retention prune failed"),
+            }
+            match crate::compute_attempts::prune_expired(&state.db, state.db_dialect).await {
+                Ok(0) => {}
+                Ok(n) => tracing::info!(deleted = n, "Pruned expired ComputeAttempt rows"),
+                Err(error) => tracing::warn!(%error, "ComputeAttempt retention prune failed"),
+            }
+            match crate::quota::prune_finalized(&state.db, state.db_dialect).await {
+                Ok(0) => {}
+                Ok(n) => tracing::info!(deleted = n, "Pruned finalized QuotaOperation rows"),
+                Err(error) => tracing::warn!(%error, "QuotaOperation retention prune failed"),
+            }
+            match crate::execution_usage_rollup::prune_rolled_raw(
+                &state.db,
+                state.db_dialect,
+                chrono::Utc::now().fixed_offset(),
+            )
+            .await
+            {
+                Ok(0) => {}
+                Ok(n) => {
+                    tracing::info!(deleted = n, "Pruned rolled-up ExecutionUsageTracking rows")
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "ExecutionUsageTracking retention prune failed")
+                }
+            }
+            if !crate::telemetry::rollup::rollup_disabled() {
+                let rollup_cfg = crate::telemetry::rollup::TelemetryRollupConfig::from_env();
+                match crate::telemetry::rollup::rollup_once_with(
+                    &state.db,
+                    state.db_dialect,
+                    &rollup_cfg,
+                )
+                .await
+                {
+                    Ok(res) if res.is_empty() => {}
+                    Ok(res) => tracing::info!(days = res.days, "Telemetry rollup pass completed"),
+                    Err(error) => tracing::warn!(%error, "Scheduled telemetry rollup failed"),
+                }
+            }
+            let sweeper_disabled = std::env::var("FLOW_LIKE_TELEMETRY_SWEEPER_DISABLED")
+                .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+                .unwrap_or(false);
+            if !sweeper_disabled {
+                let sweep_cfg = crate::telemetry::sweeper::TelemetrySweeperConfig::from_env();
+                match crate::telemetry::sweeper::sweep_once(&state.db, state.db_dialect, &sweep_cfg)
+                    .await
+                {
+                    Ok(res) if res.is_empty() => {}
+                    Ok(res) => tracing::info!(
+                        deleted = res.total(),
+                        "Scheduled telemetry retention sweep completed"
+                    ),
+                    Err(error) => tracing::warn!(%error, "Scheduled telemetry sweep failed"),
+                }
+            }
 
             // Staged event payloads are written to the content store before the
             // row that references them, so a write that fails — or a

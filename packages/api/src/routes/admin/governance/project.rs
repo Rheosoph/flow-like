@@ -618,7 +618,7 @@ async fn find_entry(state: &AppState, app_id: &str) -> Result<(Register, usize),
     if let Some(index) = register.projects.iter().position(|p| p.app_id == app_id) {
         return Ok((register, index));
     }
-    register::invalidate(state);
+    register::invalidate(state).await;
     let register = register::load(state).await?;
     let index = register
         .projects

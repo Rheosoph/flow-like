@@ -1,21 +1,29 @@
 //! The picture of a bot's look. Looks are drawn by clients only, so a client that shows a bot
 //! uploads its picture once per look; push notifications show it as the bot's avatar.
 
-use super::owned_bot;
 use crate::{
     entity::bot,
     error::ApiError,
     middleware::jwt::AppUser,
-    notification_images::{bot_avatar_url, decode_inline_icon, store_bot_avatar},
+    notification_images::{
+        bot_avatar_signed_url, bot_avatar_url, decode_inline_icon, store_bot_avatar,
+    },
     state::AppState,
 };
 use axum::{
     Extension, Json,
     extract::{Path, State},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
+    response::{IntoResponse, Response},
 };
 use flow_like_types::{Value, bot_notify::MUTE_KEY};
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect, sea_query::Expr};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
+
+/// Every read revalidates, so a browser never answers with the link of a look the bot no longer
+/// has (whose picture the next upload deletes); an unchanged link costs a 304.
+const AVATAR_CACHE_CONTROL: &str = "private, no-cache";
 
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 pub struct PutBotAvatarRequest {
@@ -59,19 +67,78 @@ pub(crate) fn look_digest(appearance: &Value) -> String {
     blake3::hash(canonical(&look).to_string().as_bytes()).to_hex()[..32].to_string()
 }
 
+/// Names the exact link. `sign_cached` returns the same URL only while at least half of its
+/// lifetime remains, so a 304 never confirms a link that is about to expire.
+fn avatar_etag(url: &str) -> String {
+    format!("\"{}\"", &blake3::hash(url.as_bytes()).to_hex()[..32])
+}
+
+fn etag_matches(headers: &HeaderMap, etag: &str) -> bool {
+    headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|raw| {
+            raw.split(',').any(|candidate| {
+                let candidate = candidate.trim();
+                candidate == "*" || candidate == etag || candidate.strip_prefix("W/") == Some(etag)
+            })
+        })
+}
+
+async fn persist_avatar_look(
+    state: &AppState,
+    owner_id: &str,
+    bot_id: &str,
+    look: &str,
+) -> Result<(), sea_orm::DbErr> {
+    bot::Entity::update_many()
+        .col_expr(bot::Column::AvatarLook, Expr::value(look.to_string()))
+        .filter(bot::Column::Id.eq(bot_id))
+        .filter(bot::Column::OwnerId.eq(owner_id))
+        .filter(bot::Column::DeletedAt.is_null())
+        .exec(&state.db)
+        .await?;
+    Ok(())
+}
+
 /// The link to the picture of the bot's current look, if a client uploaded one.
 pub(crate) async fn current_avatar_url(
     state: &AppState,
     bot: &bot::Model,
 ) -> flow_like_types::Result<Option<String>> {
-    let store = state.master_credentials().await?.to_store(false).await?;
-    bot_avatar_url(
-        &store,
-        &bot.owner_id,
-        &bot.id,
-        &look_digest(&bot.appearance),
-    )
-    .await
+    let look = look_digest(&bot.appearance);
+    if bot.avatar_look.as_deref() == Some(look.as_str()) {
+        return Ok(Some(
+            bot_avatar_signed_url(&state.content_bucket, &bot.owner_id, &bot.id, &look).await?,
+        ));
+    }
+    let url = bot_avatar_url(&state.content_bucket, &bot.owner_id, &bot.id, &look).await?;
+    if url.is_some()
+        && let Err(error) = persist_avatar_look(state, &bot.owner_id, &bot.id, &look).await
+    {
+        tracing::warn!(%error, bot_id = %bot.id, "Failed to backfill Bot.avatarLook");
+    }
+    Ok(url)
+}
+
+async fn owned_bot_avatar_fields(
+    state: &AppState,
+    owner_id: &str,
+    bot_id: &str,
+) -> Result<(String, String, Value, Option<String>), ApiError> {
+    bot::Entity::find()
+        .select_only()
+        .column(bot::Column::Id)
+        .column(bot::Column::OwnerId)
+        .column(bot::Column::Appearance)
+        .column(bot::Column::AvatarLook)
+        .filter(bot::Column::Id.eq(bot_id))
+        .filter(bot::Column::OwnerId.eq(owner_id))
+        .filter(bot::Column::DeletedAt.is_null())
+        .into_tuple()
+        .one(&state.db)
+        .await?
+        .ok_or_else(|| ApiError::not_found(format!("Bot '{bot_id}' not found")))
 }
 
 #[utoipa::path(
@@ -82,6 +149,7 @@ pub(crate) async fn current_avatar_url(
     params(("bot_id" = String, Path, description = "One of your bots")),
     responses(
         (status = 200, description = "The picture, or none when no picture of the current look was uploaded", body = BotAvatar),
+        (status = 304, description = "The avatar has not changed since the caller's ETag"),
         (status = 404, description = "Not your bot")
     ),
     security(("bearer_auth" = []))
@@ -91,13 +159,54 @@ pub async fn get_bot_avatar(
     State(state): State<AppState>,
     Extension(user): Extension<AppUser>,
     Path(bot_id): Path<String>,
-) -> Result<Json<BotAvatar>, ApiError> {
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
     let sub = user.sub()?;
-    let bot = owned_bot(&state.db, &sub, &bot_id).await?;
-    let url = current_avatar_url(&state, &bot)
-        .await
-        .map_err(ApiError::internal_error)?;
-    Ok(Json(BotAvatar { url }))
+    let (id, owner_id, appearance, avatar_look) =
+        owned_bot_avatar_fields(&state, &sub, &bot_id).await?;
+    let look = look_digest(&appearance);
+
+    let url = if avatar_look.as_deref() == Some(look.as_str()) {
+        Some(
+            bot_avatar_signed_url(&state.content_bucket, &owner_id, &id, &look)
+                .await
+                .map_err(ApiError::internal_error)?,
+        )
+    } else {
+        let url = bot_avatar_url(&state.content_bucket, &owner_id, &id, &look)
+            .await
+            .map_err(ApiError::internal_error)?;
+        if url.is_some()
+            && let Err(error) = persist_avatar_look(&state, &owner_id, &id, &look).await
+        {
+            tracing::warn!(%error, bot_id = %id, "Failed to backfill Bot.avatarLook");
+        }
+        url
+    };
+
+    let Some(url) = url else {
+        let mut response = Json(BotAvatar { url: None }).into_response();
+        let res_headers = response.headers_mut();
+        res_headers.insert(header::VARY, HeaderValue::from_static("Authorization"));
+        res_headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        return Ok(response);
+    };
+    let etag = avatar_etag(&url);
+    let mut response = if etag_matches(&headers, &etag) {
+        StatusCode::NOT_MODIFIED.into_response()
+    } else {
+        Json(BotAvatar { url: Some(url) }).into_response()
+    };
+    let res_headers = response.headers_mut();
+    res_headers.insert(header::VARY, HeaderValue::from_static("Authorization"));
+    if let Ok(value) = HeaderValue::from_str(&etag) {
+        res_headers.insert(header::ETAG, value);
+    }
+    res_headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static(AVATAR_CACHE_CONTROL),
+    );
+    Ok(response)
 }
 
 #[utoipa::path(
@@ -123,15 +232,15 @@ pub async fn put_bot_avatar(
     Json(request): Json<PutBotAvatarRequest>,
 ) -> Result<Json<BotAvatar>, ApiError> {
     let sub = user.sub()?;
-    let bot = owned_bot(&state.db, &sub, &bot_id).await?;
-    let look = look_digest(&bot.appearance);
+    let (id, owner_id, appearance, _) = owned_bot_avatar_fields(&state, &sub, &bot_id).await?;
+    let look = look_digest(&appearance);
     if look_digest(&request.appearance) != look {
         return Err(ApiError::conflict(format!(
             "Bot '{bot_id}' looks different now; draw its current look and upload that"
         )));
     }
     let png = decode_avatar(&bot_id, request.image).await?;
-    let url = save_avatar(&state, &bot, &look, png)
+    let url = save_avatar(&state, &owner_id, &id, &look, png)
         .await
         .map_err(ApiError::internal_error)?;
     Ok(Json(BotAvatar { url }))
@@ -150,13 +259,17 @@ async fn decode_avatar(bot_id: &str, image: String) -> Result<Vec<u8>, ApiError>
 
 async fn save_avatar(
     state: &AppState,
-    bot: &bot::Model,
+    owner_id: &str,
+    bot_id: &str,
     look: &str,
     png: Vec<u8>,
 ) -> flow_like_types::Result<Option<String>> {
-    let store = state.master_credentials().await?.to_store(false).await?;
-    store_bot_avatar(&store, &bot.owner_id, &bot.id, look, png).await?;
-    bot_avatar_url(&store, &bot.owner_id, &bot.id, look).await
+    store_bot_avatar(&state.content_bucket, owner_id, bot_id, look, png).await?;
+    if let Err(error) = persist_avatar_look(state, owner_id, bot_id, look).await {
+        tracing::warn!(%error, %bot_id, "Failed to persist Bot.avatarLook after upload");
+    }
+    let url = bot_avatar_signed_url(&state.content_bucket, owner_id, bot_id, look).await?;
+    Ok(Some(url))
 }
 
 #[cfg(test)]

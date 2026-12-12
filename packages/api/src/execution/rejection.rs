@@ -272,10 +272,12 @@ async fn record_rejection_audit(
         let run = match persisted {
             Some(run) => run,
             None => {
-                let Some(run) = execution_run::Entity::find_by_id(run_id)
-                    .filter(execution_run::Column::AppId.eq(&context.app_id))
-                    .one(&state.db)
-                    .await?
+                let Some(run) = crate::execution::run_summary::without_nodes(
+                    execution_run::Entity::find_by_id(run_id)
+                        .filter(execution_run::Column::AppId.eq(&context.app_id)),
+                )
+                .one(&state.db)
+                .await?
                 else {
                     return Ok(());
                 };

@@ -388,13 +388,43 @@ impl PostgresStateStore {
     /// timestamp. Terminal updates win over mutable SQL state, but never
     /// replace an existing terminal result.
     pub async fn mirror_run_update(&self, run: &ExecutionRunRecord) -> Result<(), StateStoreError> {
-        let result = run_mirror_update(run)
-            .exec(self.db.as_ref())
+        self.mirror_run_update_with_summary(run, None, false)
             .await
-            .map_err(|error| StateStoreError::Database(error.to_string()))?;
+            .map(|_| ())
+    }
 
-        if result.rows_affected > 0 {
-            return Ok(());
+    /// Mirrors `run` and optionally merges `summary` into the same `UPDATE`, so the caller
+    /// skips a separate summary write when the row took it. With `read_back` the updated row
+    /// comes back from that statement, sparing an audit its `SELECT`; it carries `nodes`, so
+    /// only a caller that needs the row once per run asks for it, never per progress update.
+    pub async fn mirror_run_update_with_summary(
+        &self,
+        run: &ExecutionRunRecord,
+        summary: Option<&crate::execution::run_summary::RunSummary>,
+        read_back: bool,
+    ) -> Result<MirroredRun, StateStoreError> {
+        let mut model = run_mirror_model(run);
+        if let Some(summary) = summary {
+            summary.apply_to(&mut model);
+        }
+        let update = run_mirror_update_with_model(run, model);
+        let applied = if read_back {
+            update
+                .exec_with_returning(self.db.as_ref())
+                .await
+                .map_err(|error| StateStoreError::Database(error.to_string()))?
+                .into_iter()
+                .next()
+                .map(Some)
+        } else {
+            let result = update
+                .exec(self.db.as_ref())
+                .await
+                .map_err(|error| StateStoreError::Database(error.to_string()))?;
+            (result.rows_affected > 0).then_some(None)
+        };
+        if let Some(row) = applied {
+            return Ok(MirroredRun::Applied(row));
         }
 
         // A retried callback may find a terminal SQL row, while an out-of-order
@@ -402,11 +432,13 @@ impl PostgresStateStore {
         // no-ops. Other zero-row results indicate a lost or inconsistent
         // canonical handoff and must remain retryable.
         let accepted_updated_at = ts_to_datetime(run.updated_at);
-        match execution_run::Entity::find_by_id(&run.id)
-            .filter(execution_run::Column::AppId.eq(&run.app_id))
-            .one(self.db.as_ref())
-            .await
-            .map_err(|error| StateStoreError::Database(error.to_string()))?
+        match crate::execution::run_summary::without_nodes(
+            execution_run::Entity::find_by_id(&run.id)
+                .filter(execution_run::Column::AppId.eq(&run.app_id)),
+        )
+        .one(self.db.as_ref())
+        .await
+        .map_err(|error| StateStoreError::Database(error.to_string()))?
         {
             Some(existing)
                 if accepted_mirror_is_obsolete(
@@ -416,7 +448,7 @@ impl PostgresStateStore {
                     accepted_updated_at,
                 ) =>
             {
-                Ok(())
+                Ok(MirroredRun::Obsolete)
             }
             Some(_) => Err(StateStoreError::Database(format!(
                 "canonical SQL run '{}' rejected an accepted state-store update",
@@ -425,6 +457,14 @@ impl PostgresStateStore {
             None => Err(StateStoreError::NotFound),
         }
     }
+}
+
+/// What mirroring an accepted state-store update did to the canonical SQL row.
+pub enum MirroredRun {
+    /// The row took the update; it holds the updated row when the caller asked to read it back.
+    Applied(Option<execution_run::Model>),
+    /// The row was already terminal or newer, so the update changed nothing.
+    Obsolete,
 }
 
 fn accepted_mirror_is_obsolete(
@@ -442,9 +482,12 @@ fn accepted_mirror_is_obsolete(
     ) || (!accepted.status.is_terminal() && existing_updated_at > accepted_updated_at)
 }
 
-fn run_mirror_update(run: &ExecutionRunRecord) -> sea_orm::UpdateMany<execution_run::Entity> {
+fn run_mirror_update_with_model(
+    run: &ExecutionRunRecord,
+    model: execution_run::ActiveModel,
+) -> sea_orm::UpdateMany<execution_run::Entity> {
     let mut update = execution_run::Entity::update_many()
-        .set(run_mirror_model(run))
+        .set(model)
         .filter(execution_run::Column::Id.eq(&run.id))
         .filter(execution_run::Column::AppId.eq(&run.app_id))
         .filter(
@@ -461,6 +504,11 @@ fn run_mirror_update(run: &ExecutionRunRecord) -> sea_orm::UpdateMany<execution_
     }
 
     update
+}
+
+#[cfg(test)]
+fn run_mirror_update(run: &ExecutionRunRecord) -> sea_orm::UpdateMany<execution_run::Entity> {
+    run_mirror_update_with_model(run, run_mirror_model(run))
 }
 
 fn run_mirror_model(run: &ExecutionRunRecord) -> execution_run::ActiveModel {
@@ -540,6 +588,7 @@ fn expired_run_page(expired: &Condition) -> Select<execution_run::Entity> {
         .filter(expired.clone())
         .select_only()
         .column(execution_run::Column::Id)
+        .order_by_asc(execution_run::Column::ExpiresAt)
         .order_by_asc(execution_run::Column::Id)
         .limit(RUN_DELETE_PAGE as u64)
 }
@@ -912,10 +961,11 @@ impl ExecutionStateStore for PostgresStateStore {
     }
 
     async fn get_run(&self, run_id: &str) -> Result<Option<ExecutionRunRecord>, StateStoreError> {
-        let result = execution_run::Entity::find_by_id(run_id)
-            .one(self.db.as_ref())
-            .await
-            .map_err(|e| StateStoreError::Database(e.to_string()))?;
+        let result =
+            crate::execution::run_summary::without_nodes(execution_run::Entity::find_by_id(run_id))
+                .one(self.db.as_ref())
+                .await
+                .map_err(|e| StateStoreError::Database(e.to_string()))?;
 
         Ok(result.map(run_model_to_record))
     }
@@ -925,11 +975,13 @@ impl ExecutionStateStore for PostgresStateStore {
         run_id: &str,
         app_id: &str,
     ) -> Result<Option<ExecutionRunRecord>, StateStoreError> {
-        let result = execution_run::Entity::find_by_id(run_id)
-            .filter(execution_run::Column::AppId.eq(app_id))
-            .one(self.db.as_ref())
-            .await
-            .map_err(|e| StateStoreError::Database(e.to_string()))?;
+        let result = crate::execution::run_summary::without_nodes(
+            execution_run::Entity::find_by_id(run_id)
+                .filter(execution_run::Column::AppId.eq(app_id)),
+        )
+        .one(self.db.as_ref())
+        .await
+        .map_err(|e| StateStoreError::Database(e.to_string()))?;
 
         Ok(result.map(run_model_to_record))
     }
@@ -950,11 +1002,12 @@ impl ExecutionStateStore for PostgresStateStore {
             return Ok(run_model_to_record(model));
         }
 
-        let current = execution_run::Entity::find_by_id(run_id)
-            .one(self.db.as_ref())
-            .await
-            .map_err(|e| StateStoreError::Database(e.to_string()))?
-            .ok_or(StateStoreError::NotFound)?;
+        let current =
+            crate::execution::run_summary::without_nodes(execution_run::Entity::find_by_id(run_id))
+                .one(self.db.as_ref())
+                .await
+                .map_err(|e| StateStoreError::Database(e.to_string()))?
+                .ok_or(StateStoreError::NotFound)?;
         if matches!(
             current.status,
             EntityRunStatus::Completed
@@ -975,10 +1028,11 @@ impl ExecutionStateStore for PostgresStateStore {
         limit: i32,
         cursor: Option<&str>,
     ) -> Result<Vec<ExecutionRunRecord>, StateStoreError> {
-        let mut query = execution_run::Entity::find()
-            .filter(execution_run::Column::AppId.eq(app_id))
-            .order_by_desc(execution_run::Column::CreatedAt)
-            .limit(limit as u64);
+        let mut query = crate::execution::run_summary::without_nodes(
+            execution_run::Entity::find().filter(execution_run::Column::AppId.eq(app_id)),
+        )
+        .order_by_desc(execution_run::Column::CreatedAt)
+        .limit(limit as u64);
 
         if let Some(cursor) = cursor {
             query = query.filter(execution_run::Column::Id.lt(cursor));
@@ -1447,7 +1501,7 @@ mod terminal_mirror_tests {
         assert!(statement.contains("\"ExecutionRun\".\"expiresAt\" IS NOT NULL"));
         assert!(statement.contains("\"ExecutionRun\".\"expiresAt\" <"));
         assert!(statement.ends_with(&format!(
-            "ORDER BY \"ExecutionRun\".\"id\" ASC LIMIT {RUN_DELETE_PAGE}"
+            "ORDER BY \"ExecutionRun\".\"expiresAt\" ASC, \"ExecutionRun\".\"id\" ASC LIMIT {RUN_DELETE_PAGE}"
         )));
     }
 

@@ -1112,7 +1112,7 @@ pub async fn decide(
             ));
         }
     };
-    register::invalidate(&state);
+    register::invalidate(&state).await;
     let title = match &app_id {
         Some(id) => register::load_names(&state.db, Some(std::slice::from_ref(id)))
             .await?

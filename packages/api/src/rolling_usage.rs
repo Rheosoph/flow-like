@@ -605,7 +605,17 @@ async fn maintain_batch_with_db(
 ) -> Result<(), DbErr> {
     let deadline = tokio::time::Instant::now() + budget;
     let work = async {
-        let rows = Counter::find_by_statement(statement(format!(r#"SELECT * FROM "AppRollingUsage" ORDER BY "sweptAt",id LIMIT {MAINTENANCE_COUNTERS}"#),vec![])).all(db).await?;
+        let now = Utc::now().timestamp_millis();
+        // Skip counters that are already ready with no expired contributions so idle
+        // sweeps do not update sweptAt and open transactions on every tick.
+        let rows = Counter::find_by_statement(statement(
+            format!(
+                r#"SELECT u.* FROM "AppRollingUsage" u WHERE u.ready = FALSE OR EXISTS (SELECT 1 FROM "AppRollingContribution" c WHERE c."counterId" = u.id AND c."expiresAt" < $1) ORDER BY u."sweptAt", u.id LIMIT {MAINTENANCE_COUNTERS}"#
+            ),
+            vec![now.into()],
+        ))
+        .all(db)
+        .await?;
         let mut queue = VecDeque::from(rows);
         for _ in 0..MAINTENANCE_COUNTERS {
             let Some(counter) = queue.pop_front() else {

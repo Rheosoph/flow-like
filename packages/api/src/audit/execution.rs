@@ -125,10 +125,13 @@ pub async fn record_execution_dispatch(
     if !context.enabled {
         return Ok(());
     }
-    let run = execution_run::Entity::find_by_id(run_id)
-        .one(&state.db)
-        .await?
-        .ok_or_else(|| flow_like_types::anyhow!("Execution run missing before audit: {run_id}"))?;
+    let run =
+        crate::execution::run_summary::without_nodes(execution_run::Entity::find_by_id(run_id))
+            .one(&state.db)
+            .await?
+            .ok_or_else(|| {
+                flow_like_types::anyhow!("Execution run missing before audit: {run_id}")
+            })?;
     record_execution_dispatch_for(state, &run, source).await
 }
 
@@ -163,10 +166,13 @@ pub async fn record_execution_outcome(
     if !context.enabled {
         return Ok(());
     }
-    let run = execution_run::Entity::find_by_id(run_id)
-        .one(&state.db)
-        .await?
-        .ok_or_else(|| flow_like_types::anyhow!("Execution run missing before audit: {run_id}"))?;
+    let run =
+        crate::execution::run_summary::without_nodes(execution_run::Entity::find_by_id(run_id))
+            .one(&state.db)
+            .await?
+            .ok_or_else(|| {
+                flow_like_types::anyhow!("Execution run missing before audit: {run_id}")
+            })?;
     record_execution_result(&context, &run, source, AuditActorType::System).await
 }
 

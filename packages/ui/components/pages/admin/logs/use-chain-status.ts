@@ -7,9 +7,9 @@ import { useBackend } from "../../../../state/backend-state";
 import type { IChainStatusResponse } from "./types";
 
 /** Default of `retention.pending_alert_seconds`, used when the server omits it. */
-export const DEFAULT_PENDING_ALERT_SECONDS = 900;
+export const DEFAULT_PENDING_ALERT_SECONDS = 10_800;
 /** Default of `retention.epoch_interval_seconds`, used when the server omits it. */
-export const DEFAULT_EPOCH_INTERVAL_SECONDS = 300;
+export const DEFAULT_EPOCH_INTERVAL_SECONDS = 3_600;
 /** Slack for one worker tick before a waiting seal counts as not anchored in time. */
 const ANCHOR_GRACE_SECONDS = 60;
 
@@ -55,5 +55,6 @@ export function epochIntervalSeconds(status: IChainStatusResponse): number {
 
 /** Age after which the oldest unanchored seal means the worker is not anchoring. */
 export function anchorAlertSeconds(status: IChainStatusResponse): number {
-	return epochIntervalSeconds(status) + ANCHOR_GRACE_SECONDS;
+	const interval = epochIntervalSeconds(status);
+	return interval + Math.max(ANCHOR_GRACE_SECONDS, interval);
 }

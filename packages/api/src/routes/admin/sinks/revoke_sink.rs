@@ -80,6 +80,7 @@ pub async fn revoke_sink(
         .update(&state.db)
         .await
         .map_err(|e| ApiError::internal_error(anyhow!("Failed to revoke token: {}", e)))?;
+    crate::routes::sink::trigger::mark_sink_token_revoked(&jti);
 
     tracing::info!(jti = %jti, revoked_by = ?revoked_by, "Revoked sink token");
 

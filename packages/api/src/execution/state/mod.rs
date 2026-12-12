@@ -102,7 +102,7 @@ mod firestore;
 #[cfg(feature = "s3")]
 mod object_storage;
 
-pub use postgres::PostgresStateStore;
+pub use postgres::{MirroredRun, PostgresStateStore};
 pub use replay::*;
 pub use types::*;
 

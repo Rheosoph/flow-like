@@ -19,9 +19,70 @@ use sea_orm::{
     sea_query::{Expr, Func, SimpleExpr},
 };
 
+/// A member's cleared-history watermark, reused across entry queries so callers that
+/// already loaded `ConversationMember` do not repeat a correlated lookup per row.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct ClearBoundary {
+    pub cleared_seq: Option<i64>,
+    pub cleared_legacy_at: Option<DateTime<FixedOffset>>,
+}
+
+impl From<&conversation_member::Model> for ClearBoundary {
+    fn from(member: &conversation_member::Model) -> Self {
+        Self {
+            cleared_seq: member.cleared_seq,
+            cleared_legacy_at: member.cleared_legacy_at,
+        }
+    }
+}
+
 /// A correlated filter for an InboxEntry query. Keeping the rows preserves message-id claims.
 pub(crate) fn visible_entries() -> SimpleExpr {
     Expr::cust(visible_entries_sql("\"InboxEntry\""))
+}
+
+/// Visibility filter using a pre-fetched [`ClearBoundary`], avoiding per-row
+/// correlated `ConversationMember` lookups.
+pub(crate) fn visible_entries_for_boundary(boundary: &ClearBoundary) -> SimpleExpr {
+    let mut values: Vec<sea_orm::Value> = Vec::new();
+    let visible = above_boundary_for_values("\"InboxEntry\"", boundary, &mut values);
+    let parent_visible = above_boundary_for_values("cleared_target", boundary, &mut values);
+    let sql = format!(
+        r#"({visible}) AND NOT ("InboxEntry"."kind" IN ('EDIT', 'REACTION', 'DELETE')
+        AND EXISTS (SELECT 1 FROM "InboxEntry" cleared_target
+          WHERE cleared_target."inboxId" = "InboxEntry"."inboxId"
+            AND cleared_target."conversationId" = "InboxEntry"."conversationId"
+            AND cleared_target."messageId" = ("InboxEntry"."envelope" -> 'body' ->> 'target')
+            AND NOT ({parent_visible})))"#
+    );
+    if values.is_empty() {
+        Expr::cust(sql)
+    } else {
+        Expr::cust_with_values(sql, values)
+    }
+}
+
+fn above_boundary_for_values(
+    entry: &str,
+    boundary: &ClearBoundary,
+    values: &mut Vec<sea_orm::Value>,
+) -> String {
+    let mut parts = vec![format!(r#"{entry}."cleared" IS NOT true"#)];
+    if let Some(cleared_seq) = boundary.cleared_seq {
+        values.push(cleared_seq.into());
+        let p = values.len();
+        parts.push(format!(
+            r#"({entry}."seq" IS NULL OR {entry}."seq" > ${p})"#
+        ));
+    }
+    if let Some(cleared_legacy_at) = boundary.cleared_legacy_at {
+        values.push(cleared_legacy_at.into());
+        let p = values.len();
+        parts.push(format!(
+            r#"({entry}."seq" IS NOT NULL OR {entry}."createdAt" > ${p})"#
+        ));
+    }
+    parts.join(" AND ")
 }
 
 fn above_boundary(entry: &str) -> String {

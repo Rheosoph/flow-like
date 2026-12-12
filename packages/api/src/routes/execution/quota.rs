@@ -164,22 +164,30 @@ fn validate_attempt_id(attempt_id: &str) -> Result<(), ApiError> {
     Ok(())
 }
 
-/// Records the executor's evidence of its own physical attempt. The server
-/// fixes the operation, payer and pricing; the executor reports only what it measured.
-pub(super) async fn record_compute_attempt(
-    state: &AppState,
+fn normalize_executor_compute_attempt(
     claims: &ExecutionClaims,
     mut report: AttemptReport,
-) -> Result<(), ApiError> {
+) -> Result<AttemptReport, ApiError> {
     signed_runtime_allowance(claims)?;
     report.operation_id = Some(claims.run_id.clone());
-    report.payer_id = Some(crate::quota::operation_payer(state, &claims.run_id).await?);
     report.role = "executor".into();
     report.cost_class = "workflow_compute".into();
     report.evidence = "measured_estimate".into();
     report.billed_duration_ms = None;
     report.cost_micro_usd = None;
     report.rate_version = crate::compute_attempts::RATE_VERSION.into();
+    Ok(report)
+}
+
+/// Records the executor's evidence of its own physical attempt. The server
+/// fixes the operation, payer and pricing; the executor reports only what it measured.
+pub(super) async fn record_compute_attempt(
+    state: &AppState,
+    claims: &ExecutionClaims,
+    report: AttemptReport,
+) -> Result<(), ApiError> {
+    let mut report = normalize_executor_compute_attempt(claims, report)?;
+    report.payer_id = Some(crate::quota::operation_payer(state, &claims.run_id).await?);
     crate::compute_attempts::record(&state.db, state.db_dialect, report).await?;
     Ok(())
 }
@@ -192,7 +200,31 @@ pub(super) async fn finish_runtime(
     runtime_ms: u64,
     status: &str,
 ) -> Result<(), ApiError> {
+    finish_runtime_with_compute(state, claims, attempt_id, runtime_ms, status, None).await
+}
+
+/// Settles runtime quota and records a bundled executor compute attempt inside
+/// a single database transaction.
+pub(super) async fn finish_runtime_with_compute(
+    state: &AppState,
+    claims: &ExecutionClaims,
+    attempt_id: &str,
+    runtime_ms: u64,
+    status: &str,
+    compute: Option<AttemptReport>,
+) -> Result<(), ApiError> {
     signed_runtime_allowance(claims)?;
     validate_attempt_id(attempt_id)?;
-    crate::quota::finish_cloud(state, &claims.run_id, attempt_id, runtime_ms, status).await
+    let compute = compute
+        .map(|report| normalize_executor_compute_attempt(claims, report))
+        .transpose()?;
+    crate::quota::finish_cloud_with_compute(
+        state,
+        &claims.run_id,
+        attempt_id,
+        runtime_ms,
+        status,
+        compute,
+    )
+    .await
 }

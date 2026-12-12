@@ -80,18 +80,56 @@ impl ProjectEntry {
     }
 }
 
-/// Cached for the response-cache lifetime (one minute); decisions invalidate it.
+const REGISTER_PLATFORM_NAMESPACE: &str = "admin-governance";
+const REGISTER_PLATFORM_TTL: std::time::Duration = std::time::Duration::from_secs(300);
+
+/// Cached in L1 response cache and shared across replicas in the platform cache for 5 minutes;
+/// governance decisions invalidate both layers.
 pub async fn load(state: &AppState) -> Result<Register, ApiError> {
     if let Some(cached) = state.get_cache::<Register>(REGISTER_CACHE_KEY) {
         return Ok(cached);
     }
+    if let Ok(cache) = state.cache.platform().await {
+        match cache
+            .get::<Register>(REGISTER_PLATFORM_NAMESPACE, REGISTER_CACHE_KEY)
+            .await
+        {
+            Ok(Some(cached)) => {
+                state.set_cache(REGISTER_CACHE_KEY.to_string(), &cached);
+                return Ok(cached);
+            }
+            Ok(None) => {}
+            Err(error) => {
+                tracing::warn!(%error, "Governance register platform cache read failed");
+            }
+        }
+    }
     let register = build(state).await?;
     state.set_cache(REGISTER_CACHE_KEY.to_string(), &register);
+    if let Ok(cache) = state.cache.platform().await
+        && let Err(error) = cache
+            .set(
+                REGISTER_PLATFORM_NAMESPACE,
+                REGISTER_CACHE_KEY,
+                &register,
+                REGISTER_PLATFORM_TTL,
+            )
+            .await
+    {
+        tracing::warn!(%error, "Governance register platform cache write failed");
+    }
     Ok(register)
 }
 
-pub fn invalidate(state: &AppState) {
+pub async fn invalidate(state: &AppState) {
     state.invalidate_cache(REGISTER_CACHE_KEY);
+    if let Ok(cache) = state.cache.platform().await
+        && let Err(error) = cache
+            .delete(REGISTER_PLATFORM_NAMESPACE, REGISTER_CACHE_KEY)
+            .await
+    {
+        tracing::warn!(%error, "Governance register platform cache invalidation failed");
+    }
 }
 
 pub(super) fn utc(at: DateTime<chrono::FixedOffset>) -> DateTime<Utc> {

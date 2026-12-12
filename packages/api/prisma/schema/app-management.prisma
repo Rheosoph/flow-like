@@ -36,7 +36,6 @@ model JoinQueue {
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
 
   @@unique([userId, appId])
-  @@index([userId, appId])
   @@index([appId, createdAt])
 }
 

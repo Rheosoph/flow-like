@@ -540,6 +540,50 @@ async fn expire(
     Ok(deleted)
 }
 
+const RAW_PRUNE_MAX_CHUNKS: usize = 20;
+
+/// Off unless `EXECUTION_USAGE_RAW_RETENTION_DAYS` is a positive number of days: the raw rows
+/// are the execution history users page through, and app analytics, event-filtered overviews
+/// and admin period windows still read them for days the rollup already covers.
+fn raw_retention_days() -> Option<i64> {
+    std::env::var("EXECUTION_USAGE_RAW_RETENTION_DAYS")
+        .ok()
+        .and_then(|v| v.trim().parse::<i64>().ok())
+        .filter(|days| *days > 0)
+}
+
+/// Removes raw `ExecutionUsageTracking` rows strictly inside the already rolled-up
+/// `[first_kept, min(live_from, today - EXECUTION_USAGE_RAW_RETENTION_DAYS))` window.
+/// Days outside the rollup window or not yet rolled up are left untouched so
+/// `lifetime_executions` stays exact.
+pub(crate) async fn prune_rolled_raw(
+    db: &DatabaseConnection,
+    dialect: DbDialect,
+    now: DateTime<FixedOffset>,
+) -> Result<u64, DbErr> {
+    let Some(raw_days) = raw_retention_days() else {
+        return Ok(0);
+    };
+    let first_kept = first_kept_day(now, retention_days());
+    let live_from = first_unrolled_day(db, first_kept, last_closed_day(now)).await;
+    let raw_cutoff_day = std::cmp::Ord::min(now.date_naive() - Duration::days(raw_days), live_from);
+    if raw_cutoff_day <= first_kept {
+        return Ok(0);
+    }
+    let condition = Condition::all()
+        .add(execution_usage_tracking::Column::CreatedAt.gte(utc_midnight(first_kept)))
+        .add(execution_usage_tracking::Column::CreatedAt.lt(utc_midnight(raw_cutoff_day)));
+    let outcome = crate::db::delete_in_batches::<execution_usage_tracking::Entity>(
+        db,
+        dialect,
+        condition,
+        DELETE_CHUNK,
+        Some(RAW_PRUNE_MAX_CHUNKS),
+    )
+    .await?;
+    Ok(outcome.rows)
+}
+
 enum DayOutcome {
     Rolled,
     /// Rolled up or claimed by another runner, or this runner lost its claim.

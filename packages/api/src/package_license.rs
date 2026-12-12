@@ -623,29 +623,45 @@ pub async fn sweep(state: &AppState) -> Result<u64, ApiError> {
     {
         return Ok(0);
     }
+    if !crate::interval_lease::claim(state, "package-license-sweep", SWEEP_INTERVAL).await {
+        return Ok(0);
+    }
     let mut reminded = 0;
     let mut after: Option<String> = None;
     for _ in 0..SWEEP_MAX_PAGES {
-        let mut page = app_package::Entity::find()
+        // Split stale vs null-membership into two indexed scans so neither branch
+        // forces a full table scan of AppPackage via OR.
+        let mut stale_page = app_package::Entity::find()
             .select_only()
             .column(app_package::Column::AppId)
-            .filter(
-                Condition::any()
-                    .add(app_package::Column::Stale.eq(true))
-                    .add(app_package::Column::MembershipId.is_null()),
-            )
+            .filter(app_package::Column::Stale.eq(true))
+            .distinct()
+            .order_by_asc(app_package::Column::AppId)
+            .limit(SWEEP_PAGE);
+        let mut unowned_page = app_package::Entity::find()
+            .select_only()
+            .column(app_package::Column::AppId)
+            .filter(app_package::Column::MembershipId.is_null())
             .distinct()
             .order_by_asc(app_package::Column::AppId)
             .limit(SWEEP_PAGE);
         if let Some(after) = after.as_deref() {
-            page = page.filter(app_package::Column::AppId.gt(after));
+            stale_page = stale_page.filter(app_package::Column::AppId.gt(after));
+            unowned_page = unowned_page.filter(app_package::Column::AppId.gt(after));
         }
-        let app_ids: Vec<String> = page.into_tuple().all(&state.db).await?;
+        let (stale_ids, unowned_ids): (Vec<String>, Vec<String>) = flow_like_types::tokio::try_join!(
+            stale_page.into_tuple().all(&state.db),
+            unowned_page.into_tuple().all(&state.db),
+        )?;
+        let merged: std::collections::BTreeSet<String> =
+            stale_ids.into_iter().chain(unowned_ids).collect();
+        let has_more = merged.len() as u64 >= SWEEP_PAGE;
+        let app_ids: Vec<String> = merged.into_iter().take(SWEEP_PAGE as usize).collect();
         for app_id in &app_ids {
             refresh_app(state, app_id).await;
             reminded += remind_app(state, app_id, now).await?;
         }
-        if (app_ids.len() as u64) < SWEEP_PAGE {
+        if !has_more {
             return Ok(reminded);
         }
         after = app_ids.last().cloned();
@@ -668,19 +684,36 @@ async fn remind_app(state: &AppState, app_id: &str, now: DateTime<Utc>) -> Resul
         .filter(app_package::Column::StaleSince.gt(reminders_due_since))
         .all(&state.db)
         .await?;
+    let due: Vec<_> = lapsed
+        .into_iter()
+        .filter_map(|pin| {
+            let since = pin.stale_since?;
+            let stage = Stage::at(since, now);
+            (stage != Stage::Lapsed).then_some((pin, since, stage))
+        })
+        .collect();
+    if due.is_empty() {
+        return Ok(0);
+    }
+    let package_ids: std::collections::BTreeSet<&str> = due
+        .iter()
+        .map(|(pin, _, _)| pin.package_id.as_str())
+        .collect();
+    let names: std::collections::HashMap<String, String> = wasm_package::Entity::find()
+        .select_only()
+        .column(wasm_package::Column::Id)
+        .column(wasm_package::Column::Name)
+        .filter(wasm_package::Column::Id.is_in(package_ids))
+        .into_tuple::<(String, String)>()
+        .all(&state.db)
+        .await?
+        .into_iter()
+        .collect();
     let mut reminded = 0;
-    for pin in lapsed {
-        let Some(since) = pin.stale_since else {
-            continue;
-        };
-        let stage = Stage::at(since, now);
-        if stage == Stage::Lapsed {
-            continue;
-        }
-        let name = wasm_package::Entity::find_by_id(&pin.package_id)
-            .one(&state.db)
-            .await?
-            .map(|package| package.name)
+    for (pin, since, stage) in due {
+        let name = names
+            .get(&pin.package_id)
+            .cloned()
             .unwrap_or_else(|| pin.package_id.clone());
         if let Err(error) = notify_stage(state, app_id, &pin.id, &name, since, stage).await {
             tracing::warn!(error = %error, app_id, pin_id = %pin.id, "Package licence reminder failed");

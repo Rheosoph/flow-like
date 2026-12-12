@@ -13,5 +13,6 @@ model CloudDispatchIntent {
   createdAt     BigInt
 
   @@index([state, nextAttemptAt])
+  @@index([state, expiresAt])
   @@index([payerId, id])
 }

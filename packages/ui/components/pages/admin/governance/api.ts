@@ -72,12 +72,12 @@ function query(params: Record<string, string | number | null | undefined>) {
 
 /**
  * Also read by the Control center, whose Refresh button refetches `adminDashboard` queries.
- * Fresh as long as the server's register snapshot (60 s).
+ * Fresh as long as the server's shared register snapshot (5 min).
  */
 export function useGovOverview(enabled = true) {
 	return useGovGet<GovOverview>(["overview"], "admin/governance/overview", {
-		refetchInterval: 120_000,
-		staleTime: 60_000,
+		refetchInterval: 300_000,
+		staleTime: 300_000,
 		enabled,
 		meta: { adminDashboard: true },
 	});

@@ -9,7 +9,7 @@
 use crate::{
     bot_caller,
     db::coordination::coordinate,
-    entity::{bot, conversation, conversation_member, inbox_entry},
+    entity::{conversation, conversation_member, inbox_entry},
     error::ApiError,
     middleware::jwt::AppUser,
     routes::bots::owned_bot,
@@ -25,7 +25,7 @@ use chrono::{DateTime, FixedOffset, Timelike};
 use flow_like_types::inbox::{InboxEntryKind, MAX_CONVERSATION_MEMBERS, MAX_ENVELOPE_BYTES};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, DbErr,
-    EntityTrait, QueryFilter, QueryOrder, QuerySelect, QueryTrait, SqlErr, Statement,
+    EntityTrait, QueryFilter, QueryOrder, SqlErr, Statement,
 };
 
 pub(crate) mod activity;
@@ -372,32 +372,31 @@ async fn reader_membership<C: ConnectionTrait>(
     db: &C,
     conversation_id: &str,
     reader: &Reader,
-) -> Result<(), ApiError> {
-    active_membership(db, conversation_id, &reader.inbox)
-        .await
-        .map(|_| ())
+) -> Result<conversation_member::Model, ApiError> {
+    active_membership(db, conversation_id, &reader.inbox).await
 }
 
-/// The inbox `sub` reads a conversation from, itself or with `as_bot` one of its bots, as the
-/// entries route resolves it; the reader must be an active member.
-pub(crate) async fn readable_inbox<C: ConnectionTrait>(
+/// The active membership `sub` reads a conversation through, itself or with `as_bot` one of
+/// its bots, as the entries route resolves it.
+pub(crate) async fn readable_membership<C: ConnectionTrait>(
     db: &C,
     sub: &str,
     as_bot: Option<&str>,
     conversation_id: &str,
-) -> Result<String, ApiError> {
+) -> Result<conversation_member::Model, ApiError> {
     let reader = reader(db, sub, as_bot).await?;
-    reader_membership(db, conversation_id, &reader).await?;
-    Ok(reader.inbox)
+    reader_membership(db, conversation_id, &reader).await
 }
 
 /// The inboxes a person's realtime fingerprint covers: their own and their live bots'.
+#[cfg(test)]
 pub(crate) fn watched_inboxes(column: impl ColumnTrait, sub: &str) -> Condition {
-    let bots = bot::Entity::find()
+    use sea_orm::{QuerySelect, QueryTrait};
+    let bots = crate::entity::bot::Entity::find()
         .select_only()
-        .column(bot::Column::Id)
-        .filter(bot::Column::OwnerId.eq(sub))
-        .filter(bot::Column::DeletedAt.is_null())
+        .column(crate::entity::bot::Column::Id)
+        .filter(crate::entity::bot::Column::OwnerId.eq(sub))
+        .filter(crate::entity::bot::Column::DeletedAt.is_null())
         .into_query();
     Condition::any()
         .add(column.eq(sub))

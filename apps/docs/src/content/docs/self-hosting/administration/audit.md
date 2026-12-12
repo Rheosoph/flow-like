@@ -214,10 +214,10 @@ is optional; the example shows the defaults.
     "ip_days": 7,
     "details_days": null,
     "seal_after_records": 500,
-    "seal_after_seconds": 300,
+    "seal_after_seconds": 3600,
     "max_records_per_seal": 1000,
-    "epoch_interval_seconds": 300,
-    "pending_alert_seconds": 900,
+    "epoch_interval_seconds": 3600,
+    "pending_alert_seconds": 10800,
     "archive_grace_days": 3
   }
 }
@@ -232,10 +232,10 @@ is optional; the example shows the defaults.
 | `ip_days` | 7 | Days a recorded client IP stays on its record |
 | `details_days` | unset | Days `details` stay on their record. Unset keeps them as long as the record, including in the archive |
 | `seal_after_records` | 500 | Seal a chain once this many records are pending |
-| `seal_after_seconds` | 300 | Seal a chain once its oldest pending record is this old |
+| `seal_after_seconds` | 3600 | Seal a chain once its oldest pending record is this old |
 | `max_records_per_seal` | 1000 | Largest seal the worker writes, at most 2,000 |
-| `epoch_interval_seconds` | 300 | How long a seal may wait for its signed epoch; earlier when 20,000 seals wait. Each epoch is one key-service request, so this sets the signing cost: at most 12 routine signatures an hour |
-| `pending_alert_seconds` | 900 | Age of the oldest pending record that triggers the alert log |
+| `epoch_interval_seconds` | 3600 | How long a seal may wait for its signed epoch; earlier when 20,000 seals wait. Each epoch is one key-service request, so this sets the signing cost: at most 1 routine signature an hour |
+| `pending_alert_seconds` | 10800 | Age of the oldest pending record that triggers the alert log |
 | `archive_grace_days` | 3 | Days after a month closes before it is archived |
 
 The defaults keep 13 months of evidence in the database, which covers a 12-month

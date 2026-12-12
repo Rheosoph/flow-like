@@ -3,14 +3,14 @@
 //! message ids, one for the active members, two for participant names, one for the newest messages.
 
 use super::{
-    MEMBER_BLOCKED, MEMBER_DECLINED, MEMBER_PENDING, Reader, active_members,
+    MEMBER_ACTIVE, MEMBER_BLOCKED, MEMBER_DECLINED, MEMBER_PENDING, Reader, active_member,
     conversation_not_found,
     image::sign_images,
     model::{Conversation, ConversationMember, InboxEntry, PendingMember},
     requests, stored,
 };
 use crate::{
-    entity::{bot, conversation_member, inbox_entry},
+    entity::{conversation_member, inbox_entry},
     error::ApiError,
     state::AppState,
 };
@@ -18,7 +18,7 @@ use chrono::{DateTime, FixedOffset};
 use flow_like_types::inbox::InboxEntryKind;
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DbErr, EntityTrait, FromQueryResult, QueryFilter,
-    QueryOrder, QuerySelect, Statement, Value,
+    Statement, Value,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -37,6 +37,8 @@ struct ConversationRow {
     last_activity_at: DateTime<FixedOffset>,
     pinned_at: Option<DateTime<FixedOffset>>,
     history_cleared_at: Option<DateTime<FixedOffset>>,
+    cleared_seq: Option<i64>,
+    cleared_legacy_at: Option<DateTime<FixedOffset>>,
     unread_count: i64,
     last_entry_id: Option<String>,
 }
@@ -71,12 +73,13 @@ fn conversations_statement(
        p."encryption" AS encryption,
        p."createdBy" AS created_by, p."createdAt" AS created_at,
        p."lastActivityAt" AS last_activity_at, p."pinnedAt" AS pinned_at, p."clearedAt" AS history_cleared_at,
+       p."clearedSeq" AS cleared_seq, p."clearedLegacyAt" AS cleared_legacy_at,
        CASE WHEN p."unreadCount" IS NULL THEN {unread} ELSE p."unreadCount" END AS unread_count,
        CASE WHEN p."unreadCount" IS NULL THEN {newest} ELSE p."lastEntryId" END AS last_entry_id
 FROM (
     SELECT c."id", c."kind", c."title", c."image", c."encryption", c."createdBy", c."createdAt",
-           c."lastActivityAt", m."lastReadAt", m."clearedAt", m."unreadCount", m."lastEntryId",
-           pc."pinnedAt"
+           c."lastActivityAt", m."lastReadAt", m."clearedAt", m."clearedSeq", m."clearedLegacyAt",
+           m."unreadCount", m."lastEntryId", pc."pinnedAt"
     FROM "ConversationMember" m
     JOIN "Conversation" c ON c."id" = m."conversationId"
     LEFT JOIN "PinnedConversation" pc
@@ -104,12 +107,13 @@ pub(super) async fn conversations_for<C: ConnectionTrait>(
         return Ok(Vec::new());
     }
     let ids: Vec<String> = rows.iter().map(|row| row.id.clone()).collect();
-    let mut members = members_by_conversation(db, &ids).await?;
+    let ((mut members, mut pending, bot_owners), mut last_entries) = flow_like_types::tokio::try_join!(
+        members_and_pending_by_conversation(db, &ids),
+        entries_by_id(db, &reader.inbox, &rows),
+    )?;
     let muted = flagged_conversations(reader, &members, super::person_push::is_muted);
     let watching = flagged_conversations(reader, &members, super::person_push::is_watching);
-    reveal_own_bot_limits(db, reader, &mut members).await?;
-    let mut pending = pending_by_conversation(db, &ids).await?;
-    let mut last_entries = entries_by_id(db, &reader.inbox, &rows).await?;
+    mask_other_bot_limits(reader, &bot_owners, &mut members);
     Ok(rows
         .into_iter()
         .map(|row| Conversation {
@@ -165,18 +169,79 @@ fn flagged_conversations(
         .collect()
 }
 
-async fn members_by_conversation<C: ConnectionTrait>(
+/// Fetches both active and pending/declined/blocked members in one `ConversationMember` scan,
+/// resolves participant names by principal kind in parallel, and returns bot owners so
+/// room-limit visibility needs no second `Bot` query.
+async fn members_and_pending_by_conversation<C: ConnectionTrait>(
     db: &C,
     conversation_ids: &[String],
-) -> Result<HashMap<String, Vec<ConversationMember>>, DbErr> {
+) -> Result<
+    (
+        HashMap<String, Vec<ConversationMember>>,
+        HashMap<String, Vec<PendingMember>>,
+        HashMap<String, String>,
+    ),
+    DbErr,
+> {
+    let all_rows = conversation_member::Entity::find()
+        .filter(conversation_member::Column::ConversationId.is_in(conversation_ids.iter().cloned()))
+        .filter(
+            Condition::any()
+                .add(active_member())
+                .add(conversation_member::Column::Status.eq(MEMBER_PENDING))
+                .add(conversation_member::Column::Status.eq(MEMBER_DECLINED))
+                .add(conversation_member::Column::Status.eq(MEMBER_BLOCKED)),
+        )
+        .all(db)
+        .await?;
+
+    let mut active = Vec::new();
+    let mut pending_rows = Vec::new();
+    for member in all_rows {
+        if member.left_at.is_none() && member.status == MEMBER_ACTIVE {
+            active.push(member);
+        } else if matches!(
+            member.status.as_str(),
+            MEMBER_PENDING | MEMBER_DECLINED | MEMBER_BLOCKED
+        ) {
+            pending_rows.push(member);
+        }
+    }
+    active.sort_by(|a, b| {
+        a.joined_at
+            .cmp(&b.joined_at)
+            .then_with(|| a.principal_id.cmp(&b.principal_id))
+    });
+    // Invitations without a time go last, as `ORDER BY "invitedAt"` puts NULLs.
+    pending_rows.sort_by(|a, b| {
+        a.invited_at
+            .is_none()
+            .cmp(&b.invited_at.is_none())
+            .then_with(|| a.invited_at.cmp(&b.invited_at))
+            .then_with(|| a.principal_id.cmp(&b.principal_id))
+    });
+
+    let mut user_ids: HashSet<&str> = HashSet::new();
+    let mut bot_ids: HashSet<&str> = HashSet::new();
+    let mut outside_ids: HashSet<&str> = HashSet::new();
+    for member in &active {
+        let id = member.principal_id.as_str();
+        if id.starts_with(crate::bot_channels::OUTSIDE_REQUESTER_PREFIX) {
+            outside_ids.insert(id);
+        } else if member.principal_kind.eq_ignore_ascii_case("BOT") {
+            bot_ids.insert(id);
+        } else {
+            user_ids.insert(id);
+        }
+    }
+    let user_vec: Vec<&str> = user_ids.into_iter().collect();
+    let bot_vec: Vec<&str> = bot_ids.into_iter().collect();
+    let outside_vec: Vec<&str> = outside_ids.into_iter().collect();
+    let (names, bot_owners) =
+        crate::bot_host::history::sender_names_by_kind(db, &user_vec, &bot_vec, &outside_vec)
+            .await?;
+
     let mut members: HashMap<String, Vec<ConversationMember>> = HashMap::new();
-    let active = active_members(db, conversation_ids).await?;
-    let ids: HashSet<&str> = active
-        .iter()
-        .map(|member| member.principal_id.as_str())
-        .collect();
-    let names =
-        crate::bot_host::history::sender_names(db, &ids.into_iter().collect::<Vec<_>>()).await?;
     for member in active {
         let conversation_id = member.conversation_id.clone();
         let name = names.get(&member.principal_id).cloned();
@@ -184,90 +249,79 @@ async fn members_by_conversation<C: ConnectionTrait>(
         member.name = name;
         members.entry(conversation_id).or_default().push(member);
     }
-    Ok(members)
-}
-
-async fn pending_by_conversation<C: ConnectionTrait>(
-    db: &C,
-    conversation_ids: &[String],
-) -> Result<HashMap<String, Vec<PendingMember>>, DbErr> {
     let mut pending: HashMap<String, Vec<PendingMember>> = HashMap::new();
-    for member in conversation_member::Entity::find()
-        .filter(conversation_member::Column::ConversationId.is_in(conversation_ids.iter().cloned()))
-        .filter(
-            Condition::any()
-                .add(conversation_member::Column::Status.eq(MEMBER_PENDING))
-                .add(conversation_member::Column::Status.eq(MEMBER_DECLINED))
-                .add(conversation_member::Column::Status.eq(MEMBER_BLOCKED)),
-        )
-        .order_by_asc(conversation_member::Column::InvitedAt)
-        .order_by_asc(conversation_member::Column::PrincipalId)
-        .all(db)
-        .await?
-    {
+    for member in pending_rows {
         pending
             .entry(member.conversation_id.clone())
             .or_default()
             .push(member.into());
     }
-    Ok(pending)
+    Ok((members, pending, bot_owners))
 }
 
 /// Room limits show only to the owner of the bot they limit; everyone else sees none.
-async fn reveal_own_bot_limits<C: ConnectionTrait>(
-    db: &C,
+fn mask_other_bot_limits(
     reader: &Reader,
+    bot_owners: &HashMap<String, String>,
     members: &mut HashMap<String, Vec<ConversationMember>>,
-) -> Result<(), DbErr> {
+) {
     let owner = reader.owner.as_deref().unwrap_or(&reader.inbox);
-    let limited: Vec<String> = members
-        .values()
-        .flatten()
-        .filter(|member| member.limits.is_some())
-        .map(|member| member.principal_id.clone())
-        .collect();
-    let owned: HashSet<String> = if limited.is_empty() {
-        HashSet::new()
-    } else {
-        bot::Entity::find()
-            .select_only()
-            .column(bot::Column::Id)
-            .filter(bot::Column::Id.is_in(limited))
-            .filter(bot::Column::OwnerId.eq(owner))
-            .into_tuple::<String>()
-            .all(db)
-            .await?
-            .into_iter()
-            .collect()
-    };
     for member in members.values_mut().flatten() {
-        if !owned.contains(&member.principal_id) {
+        if member.limits.is_some()
+            && bot_owners.get(&member.principal_id).map(String::as_str) != Some(owner)
+        {
             member.limits = None;
         }
     }
-    Ok(())
 }
 
 /// The newest messages the rows name, from the reader's inbox, by entry id.
+/// `last_entry_id` points to a `MESSAGE` entry, so checking `cleared` and the
+/// reader's already-loaded clear boundaries in memory avoids correlated SQL subqueries.
 async fn entries_by_id<C: ConnectionTrait>(
     db: &C,
     reader: &str,
     rows: &[ConversationRow],
 ) -> Result<HashMap<String, InboxEntry>, DbErr> {
-    let ids: Vec<String> = rows
-        .iter()
-        .filter_map(|row| row.last_entry_id.clone())
-        .collect();
+    let mut boundaries: HashMap<&str, (Option<i64>, Option<DateTime<FixedOffset>>)> =
+        HashMap::with_capacity(rows.len());
+    let mut ids = Vec::new();
+    for row in rows {
+        if let Some(id) = row.last_entry_id.as_ref() {
+            ids.push(id.clone());
+            boundaries.insert(row.id.as_str(), (row.cleared_seq, row.cleared_legacy_at));
+        }
+    }
     if ids.is_empty() {
         return Ok(HashMap::new());
     }
     Ok(inbox_entry::Entity::find()
-        .filter(super::deletion::visible_entries())
         .filter(inbox_entry::Column::Id.is_in(ids))
         .filter(inbox_entry::Column::InboxId.eq(reader))
         .all(db)
         .await?
         .into_iter()
+        .filter(|entry| {
+            if entry.cleared == Some(true) {
+                return false;
+            }
+            if let Some(&(cleared_seq, cleared_legacy_at)) =
+                boundaries.get(entry.conversation_id.as_str())
+            {
+                if let (Some(seq), Some(cs)) = (entry.seq, cleared_seq)
+                    && seq <= cs
+                {
+                    return false;
+                }
+                if entry.seq.is_none()
+                    && let Some(cla) = cleared_legacy_at
+                    && entry.created_at <= cla
+                {
+                    return false;
+                }
+            }
+            true
+        })
         .map(|row| (row.id.clone(), InboxEntry::from(row)))
         .collect())
 }
