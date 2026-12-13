@@ -1654,9 +1654,13 @@ impl State {
         // Both dispatchers build their clients once from env config.
         let (dispatcher, compilation_dispatcher) = flow_like_types::tokio::join!(
             async {
-                Dispatcher::new(DispatchConfig::from_env(), Some(ephemeral_bucket.clone()))
-                    .await
-                    .with_channel_issuer(channels.clone())
+                Dispatcher::new(
+                    DispatchConfig::from_env(),
+                    Some(ephemeral_bucket.clone()),
+                    Some(meta_bucket.clone()),
+                )
+                .await
+                .with_channel_issuer(channels.clone())
             }
             .instrument(init_span!("api.init.dispatcher")),
             async {

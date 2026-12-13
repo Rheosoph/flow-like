@@ -779,7 +779,10 @@ pub struct Dispatcher {
     config: Arc<DispatchConfig>,
     /// Reuse executor connections across invocations and dispatcher clones.
     http_client: reqwest::Client,
+    /// Bucket for ephemeral staged payloads (`system/dispatch/*`, `tmp/sqs/*`, `tmp/execution/*`).
     staging_bucket: Option<Arc<FlowLikeStore>>,
+    /// Meta store holding compiled `.flcb` artifacts written by `compiled_artifacts`.
+    artifact_bucket: Option<Arc<FlowLikeStore>>,
     artifact_ensurer: std::sync::OnceLock<ArtifactEnsurer>,
     async_wasm_package_resolver: std::sync::OnceLock<WasmPackageResolver>,
     channels: Option<Arc<ChannelIssuer>>,
@@ -795,7 +798,11 @@ pub struct Dispatcher {
 }
 
 impl Dispatcher {
-    pub async fn new(config: DispatchConfig, staging_bucket: Option<Arc<FlowLikeStore>>) -> Self {
+    pub async fn new(
+        config: DispatchConfig,
+        staging_bucket: Option<Arc<FlowLikeStore>>,
+        artifact_bucket: Option<Arc<FlowLikeStore>>,
+    ) -> Self {
         // Determine if any AWS SDK clients are needed
         #[allow(unused_variables)]
         let needs_aws = {
@@ -863,6 +870,7 @@ impl Dispatcher {
             config: Arc::new(config),
             http_client: executor_http_client(),
             staging_bucket,
+            artifact_bucket,
             artifact_ensurer: std::sync::OnceLock::new(),
             async_wasm_package_resolver: std::sync::OnceLock::new(),
             channels: None,
@@ -883,6 +891,7 @@ impl Dispatcher {
             config: Arc::new(config),
             http_client: executor_http_client(),
             staging_bucket: None,
+            artifact_bucket: None,
             artifact_ensurer: std::sync::OnceLock::new(),
             async_wasm_package_resolver: std::sync::OnceLock::new(),
             channels: None,
@@ -978,12 +987,18 @@ impl Dispatcher {
         ensured: &EnsuredArtifact,
         backend: &ExecutionBackend,
     ) -> Result<CompiledArtifactRef, DispatchError> {
-        let staging = self.staging_bucket.as_ref().ok_or_else(|| {
-            DispatchError::Configuration(
-                "a staging store is required to sign compiled artifacts for the executor".into(),
-            )
-        })?;
-        let url = staging
+        let runtime_state = self.quota_state.get().and_then(std::sync::Weak::upgrade);
+        let artifacts = runtime_state
+            .as_ref()
+            .map(|state| &state.meta_bucket)
+            .or(self.artifact_bucket.as_ref())
+            .ok_or_else(|| {
+                DispatchError::Configuration(
+                    "an artifact store is required to sign compiled artifacts for the executor"
+                        .into(),
+                )
+            })?;
+        let url = artifacts
             .sign("GET", &ensured.path, artifact_url_ttl(backend))
             .await
             .map_err(|e| {
@@ -4991,21 +5006,23 @@ mod tests {
         use flow_like_storage::object_store::{ObjectStoreExt, PutPayload, memory::InMemory};
 
         let ensured = ensured_for_test();
-        let store = Arc::new(InMemory::new());
-        store
+        let staging_store = Arc::new(InMemory::new());
+        let artifact_store = Arc::new(InMemory::new());
+        artifact_store
             .put(&ensured.path, PutPayload::from_static(b"flcb"))
             .await
-            .expect("staged artifact");
+            .expect("persisted artifact in meta store");
         let dispatcher = Dispatcher::new(
             DispatchConfig::default(),
-            Some(Arc::new(FlowLikeStore::Memory(store))),
+            Some(Arc::new(FlowLikeStore::Memory(staging_store))),
+            Some(Arc::new(FlowLikeStore::Memory(artifact_store))),
         )
         .await;
 
         let artifact = dispatcher
             .sign_artifact(&ensured, &ExecutionBackend::Http)
             .await
-            .expect("signing needs only the staging store");
+            .expect("signing reads from the artifact (meta) store, not the ephemeral staging store");
         assert_eq!(artifact.path, ensured.path.to_string());
         assert_eq!(artifact.source_etag.as_deref(), Some("etag-1"));
         assert_eq!(
@@ -5028,6 +5045,34 @@ mod tests {
         assert!(
             bare.get("artifact").is_none(),
             "an unsigned request serialises without the field, which the executor rejects"
+        );
+    }
+
+    #[tokio::test]
+    async fn sign_artifact_does_not_fall_back_to_ephemeral_staging_bucket() {
+        use flow_like_storage::object_store::{ObjectStoreExt, PutPayload, memory::InMemory};
+
+        let ensured = ensured_for_test();
+        let staging_store = Arc::new(InMemory::new());
+        staging_store
+            .put(&ensured.path, PutPayload::from_static(b"wrong-bucket"))
+            .await
+            .expect("staged artifact");
+        let dispatcher = Dispatcher::new(
+            DispatchConfig::default(),
+            Some(Arc::new(FlowLikeStore::Memory(staging_store))),
+            None,
+        )
+        .await;
+
+        assert!(
+            matches!(
+                dispatcher
+                    .sign_artifact(&ensured, &ExecutionBackend::Http)
+                    .await,
+                Err(DispatchError::Configuration(_))
+            ),
+            "compiled artifacts must never be signed against the ephemeral staging bucket"
         );
     }
 
