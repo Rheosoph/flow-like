@@ -251,6 +251,43 @@ async fn missing_runtime_receipts_do_not_starve_later_operations() {
 
 #[tokio::test]
 #[ignore = "requires a disposable PostgreSQL database"]
+async fn finalization_reopens_cleanup_for_retained_receipts() {
+    let db = fixture().await;
+    seed(&db, "retained-receipt", "unknown").await;
+    execute(
+        &db,
+        r#"UPDATE "QuotaOperation" SET "payloadsDeletedAt"=1 WHERE id='retained-receipt'"#,
+    )
+    .await;
+    settle_with_db(
+        &db,
+        DbDialect::Postgres,
+        "retained-receipt",
+        "terminal",
+        QuotaAmounts::default(),
+        true,
+        json!({}),
+    )
+    .await
+    .unwrap();
+    let row = db
+        .query_one_raw(Statement::from_string(
+            DatabaseBackend::Postgres,
+            r#"SELECT status,"payloadsDeletedAt" FROM "QuotaOperation" WHERE id='retained-receipt'"#,
+        ))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.try_get::<String>("", "status").unwrap(), "finalized");
+    assert_eq!(
+        row.try_get::<Option<i64>>("", "payloadsDeletedAt").unwrap(),
+        None
+    );
+    db.close().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable PostgreSQL database"]
 async fn durable_quota_settlement_and_recovery() {
     let db = fixture().await;
     seed(&db, "duplicate", "running").await;

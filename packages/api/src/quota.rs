@@ -976,12 +976,7 @@ pub(crate) async fn schedule_runtime_receipt_retry(
 
 async fn read_runtime_receipt(state: &AppState, id: &str) -> Result<Option<Value>, ApiError> {
     let read = async {
-        let result = match state
-            .ephemeral_bucket()
-            .as_generic()
-            .get(&receipt_path(id))
-            .await
-        {
+        let result = match state.meta_bucket.as_generic().get(&receipt_path(id)).await {
             Ok(value) => value,
             Err(flow_like_storage::object_store::Error::NotFound { .. }) => return Ok(None),
             Err(error) => return Err(ApiError::from(error)),
@@ -1539,7 +1534,8 @@ async fn settle_for_payer_with_compute(
             crate::scoped_usage::settle(txn, &operation_id, delta, reserved_delta).await?;
             let now = Utc::now().timestamp_millis();
             txn.execute_raw(sql("UPDATE \"QuotaPeriod\" SET used=$2,reserved=$3,\"updatedAt\"=$4 WHERE id=$1", vec![period.id.into(), encode(period_used).into(), encode(period_reserved).into(), now.into()])).await?;
-            txn.execute_raw(sql("UPDATE \"QuotaOperation\" SET used=$2,reserved=$3,status=$4,\"updatedAt\"=$5 WHERE id=$1", vec![operation_id.clone().into(), encode(used).into(), encode(reserved).into(), if is_final { "finalized" } else { "unknown" }.into(), now.into()])).await?;
+            // Finalization makes retained receipts eligible for cleanup after private inputs expired.
+            txn.execute_raw(sql("UPDATE \"QuotaOperation\" SET used=$2,reserved=$3,\"payloadsDeletedAt\"=CASE WHEN $4='finalized' AND status!='finalized' THEN NULL ELSE \"payloadsDeletedAt\" END,status=$4,\"updatedAt\"=$5 WHERE id=$1", vec![operation_id.clone().into(), encode(used).into(), encode(reserved).into(), if is_final { "finalized" } else { "unknown" }.into(), now.into()])).await?;
             if detail.get("administrative").and_then(Value::as_bool)==Some(true) {
                 txn.execute_raw(sql("UPDATE \"QuotaOperation\" SET \"ownerId\"=$2,generation=generation+1 WHERE id=$1",vec![operation_id.clone().into(),format!("adjusted:{event_id}").into()])).await?;
             }

@@ -415,6 +415,59 @@ in the sending region before sending to arbitrary recipients. In the sandbox,
 recipients must be verified or use the SES mailbox simulator. Sender identities
 must remain verified after production access is granted.
 
+## Usage maintenance
+
+Apply database migration `20261213120000_rolling_usage_due_index` before
+deploying the API that uses it. Rolling budget maintenance selects counters
+by their next due time. New contributions move that deadline earlier in the
+same transaction as the usage totals. Existing counters are scheduled in
+bounded batches on their first maintenance pass.
+
+Raw execution usage remains the source for execution history, analytics,
+and lifetime totals after daily rollups expire. `EXECUTION_USAGE_RAW_RETENTION_DAYS`
+no longer enables deletion. Aggregate retention alone does not make these
+raw rows safe to delete.
+
+The `hosted_job_latency` log records `head_gets`, `idle_head_gets`,
+`chunk_gets`, and `response_bytes` alongside first-chunk and total latency.
+These count application requests; storage-client retries can add further
+S3 requests. Use them to compare polling overhead per hosted AI response
+before changing polling or flush intervals.
+
+## Temporary execution data
+
+The API stores dispatch payloads, hosted AI response chunks, and billing
+recovery receipts in the meta bucket alongside compiled boards. On S3 Express
+One Zone, this keeps storage access on the execution path in the same store.
+
+The deployment repository's `modules/aws/meta-bucket/main.tf` applies these
+expiration rules to both Express and standard meta buckets:
+
+| Prefix | Expiration age | Purpose |
+| --- | --- | --- |
+| `system/dispatch/`, `tmp/sqs/`, `tmp/execution/` | 2 days | Dispatch and queue payloads, including a margin beyond their 24-hour access window |
+| `system/hosted-ai/` | 1 day | Hosted AI requests and response chunks |
+| `tmp/` | 30 days | Other temporary objects, including compiled draft boards |
+| `execution/` | 30 days | Temporary execution objects |
+
+Incomplete multipart uploads are aborted after seven days. Lifecycle deletion
+runs asynchronously. For Express buckets, the bucket policy must allow
+`lifecycle.s3.amazonaws.com` to call `s3express:CreateSession` with `ReadWrite`
+session mode; the deployment module installs this permission.
+
+Keep `apps/` and `system/quota/` outside age-based expiration. Published board
+artifacts remain under `apps/`. The API deletes recovery receipts under
+`system/quota/` after their operation is finalized, so an unresolved charge
+keeps its evidence. Routine cleanup and explicit app or account deletion
+also remove private inputs before lifecycle expiration when eligible.
+
+When retiring a separate staging bucket, copy retained recovery receipts and
+pending payloads to the same keys in the meta bucket without replacing newer
+objects. Keep the old bucket readable until outstanding signed URLs expire.
+Repeat the receipt copy after that window to preserve writes from queued
+executors. Remove the old bucket and its IAM permissions only after verifying
+that it has drained, then apply their Terraform removal.
+
 ## Device archive lifecycle
 
 Device archive payloads use the private `device-archives/` prefix in the

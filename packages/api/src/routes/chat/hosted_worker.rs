@@ -109,8 +109,13 @@ struct ReadLatency {
     id: String,
     pace: JobPace,
     started: Instant,
-    first_head_ms: u64,
+    first_head_ms: Option<u64>,
     first_chunk_ms: Option<u64>,
+    head_gets: u64,
+    idle_head_gets: u64,
+    chunk_gets: u64,
+    response_bytes: u64,
+    completed: bool,
 }
 
 impl Drop for ReadLatency {
@@ -119,9 +124,15 @@ impl Drop for ReadLatency {
             target: "hosted_job_latency",
             operation_id = %self.id,
             pace = ?self.pace,
-            first_head_ms = self.first_head_ms,
+            first_head_ms = self.first_head_ms.unwrap_or_default(),
+            head_received = self.first_head_ms.is_some(),
             first_chunk_ms = ?self.first_chunk_ms,
             total_ms = self.started.elapsed().as_millis() as u64,
+            head_gets = self.head_gets,
+            idle_head_gets = self.idle_head_gets,
+            chunk_gets = self.chunk_gets,
+            response_bytes = self.response_bytes,
+            completed = self.completed,
             "Hosted AI response read"
         );
     }
@@ -239,7 +250,7 @@ async fn write_json(
 ) -> Result<(), ApiError> {
     let bytes = serde_json::to_vec(value)?;
     state
-        .ephemeral_bucket()
+        .meta_bucket
         .put(&job_path(id, suffix)?, Bytes::from(bytes))
         .await?;
     Ok(())
@@ -250,7 +261,7 @@ async fn read_json<T: for<'de> Deserialize<'de>>(
     id: &str,
     suffix: &str,
 ) -> Result<Option<T>, ApiError> {
-    read_stored_json(state.ephemeral_bucket(), id, suffix).await
+    read_stored_json(&state.meta_bucket, id, suffix).await
 }
 
 async fn read_stored_json<T: for<'de> Deserialize<'de>>(
@@ -292,7 +303,7 @@ pub(crate) async fn store_usage_receipt(
     // status and usage fields; keep provider error text out of retained evidence.
     receipt["error"] = serde_json::Value::Null;
     state
-        .ephemeral_bucket()
+        .meta_bucket
         .put(
             &StorePath::from(format!("system/quota/{hash}/hosted-{name}")),
             Bytes::from(serde_json::to_vec(&receipt)?),
@@ -309,7 +320,7 @@ async fn read_usage_receipt(
     let hash = blake3::hash(id.as_bytes()).to_hex();
     let name = if terminal { "terminal" } else { "pending" };
     let path = StorePath::from(format!("system/quota/{hash}/hosted-{name}-usage.json"));
-    match state.ephemeral_bucket().as_generic().get(&path).await {
+    match state.meta_bucket.as_generic().get(&path).await {
         Ok(response) => Ok(Some(serde_json::from_slice(&response.bytes().await?)?)),
         Err(flow_like_storage::object_store::Error::NotFound { .. }) => Ok(None),
         Err(error) => Err(ApiError::internal_error(error.into())),
@@ -544,7 +555,7 @@ pub(crate) async fn enqueue_bot_turn(state: &AppState, turn_id: &str) -> Result<
     );
     let data = Bytes::from(serde_json::to_vec(&job)?);
     let stored = state
-        .ephemeral_bucket()
+        .meta_bucket
         .as_generic()
         .put_opts(
             &job_path(turn_id, "request.json")?,
@@ -567,7 +578,7 @@ pub(crate) async fn dispatch(state: AppState, job: HostedAiJob) -> Result<Respon
     // accepted worker from observing a changed prompt or billing identity.
     let data = Bytes::from(serde_json::to_vec(&job)?);
     state
-        .ephemeral_bucket()
+        .meta_bucket
         .as_generic()
         .put_opts(
             &job_path(&job.operation_id, "request.json")?,
@@ -580,7 +591,7 @@ pub(crate) async fn dispatch(state: AppState, job: HostedAiJob) -> Result<Respon
         .await?;
     invoke(&state, &job.operation_id).await?;
     read_response(
-        state.ephemeral_bucket().clone(),
+        state.meta_bucket.clone(),
         job.operation_id,
         job.deadline,
         job.pace,
@@ -596,8 +607,22 @@ async fn read_response(
 ) -> Result<Response, ApiError> {
     let reader_deadline = deadline + chrono::Duration::seconds(30);
     let waited = Instant::now();
+    let mut latency = ReadLatency {
+        id: id.clone(),
+        pace,
+        started: waited,
+        first_head_ms: None,
+        first_chunk_ms: None,
+        head_gets: 0,
+        idle_head_gets: 0,
+        chunk_gets: 0,
+        response_bytes: 0,
+        completed: false,
+    };
     let head = loop {
+        latency.head_gets += 1;
         if let Some(head) = read_stored_json::<StreamHead>(&bucket, &id, "head.json").await? {
+            latency.first_head_ms = Some(waited.elapsed().as_millis() as u64);
             tracing::debug!(
                 operation_id = %id,
                 first_head_ms = waited.elapsed().as_millis() as u64,
@@ -605,19 +630,13 @@ async fn read_response(
             );
             break head;
         }
+        latency.idle_head_gets += 1;
         if Utc::now() >= reader_deadline {
             return Err(ApiError::service_unavailable(
                 "Hosted AI is still being reconciled. Check your usage before retrying.",
             ));
         }
         flow_like_types::tokio::time::sleep(poll_delay(pace, waited.elapsed())).await;
-    };
-    let mut latency = ReadLatency {
-        id: id.clone(),
-        pace,
-        started: waited,
-        first_head_ms: waited.elapsed().as_millis() as u64,
-        first_chunk_ms: None,
     };
     let mut last_progress = Instant::now();
     let status = StatusCode::from_u16(head.status).unwrap_or(StatusCode::BAD_GATEWAY);
@@ -629,12 +648,14 @@ async fn read_response(
         let mut head = head;
         loop {
             while next < head.chunks {
+                latency.chunk_gets += 1;
                 let chunk = async {
                     let path = job_path(&id, &format!("chunks/{next:08}"))?;
                     Ok::<_, ApiError>(bucket.as_generic().get(&path).await?.bytes().await?)
                 }.await;
                 match chunk {
                     Ok(chunk) => {
+                        latency.response_bytes += chunk.len() as u64;
                         last_progress = Instant::now();
                         if latency.first_chunk_ms.is_none() {
                             latency.first_chunk_ms = Some(latency.started.elapsed().as_millis() as u64);
@@ -646,6 +667,7 @@ async fn read_response(
                 next += 1;
             }
             if head.done {
+                latency.completed = head.error.is_none();
                 if let Some(error) = &head.error { yield Err(std::io::Error::other(error.clone())); }
                 break;
             }
@@ -654,14 +676,17 @@ async fn read_response(
                 break;
             }
             flow_like_types::tokio::time::sleep(poll_delay(pace, last_progress.elapsed())).await;
+            latency.head_gets += 1;
             match read_stored_json::<StreamHead>(&bucket, &id, "head.json").await {
                 Ok(Some(updated)) => {
                     if updated.chunks != head.chunks || updated.done != head.done {
                         last_progress = Instant::now();
+                    } else {
+                        latency.idle_head_gets += 1;
                     }
                     head = updated;
                 }
-                Ok(None) => {},
+                Ok(None) => { latency.idle_head_gets += 1; },
                 Err(error) => { yield Err(std::io::Error::other(error.to_string())); break; }
             }
         }
@@ -688,7 +713,7 @@ async fn flush(
         return Ok(());
     }
     state
-        .ephemeral_bucket()
+        .meta_bucket
         .put(
             &job_path(id, &format!("chunks/{:08}", head.chunks))?,
             Bytes::from(std::mem::take(buffer)),
@@ -770,7 +795,7 @@ pub(crate) async fn work(
     if let HostedWork::BotTurn { turn_id } = &job.request {
         crate::bot_host::run_hosted(&state, turn_id).await;
         let _ = state
-            .ephemeral_bucket()
+            .meta_bucket
             .as_generic()
             .delete(&job_path(&id, "request.json")?)
             .await;
@@ -843,15 +868,9 @@ pub(crate) async fn work(
             )
             .await;
         }
-        retain_failure(
-            state.ephemeral_bucket(),
-            &id,
-            error,
-            provider_request_started,
-        )
-        .await?;
+        retain_failure(&state.meta_bucket, &id, error, provider_request_started).await?;
         let _ = state
-            .ephemeral_bucket()
+            .meta_bucket
             .as_generic()
             .delete(&job_path(&id, "request.json")?)
             .await;
@@ -1061,7 +1080,7 @@ async fn execute(
     // Maintenance removes expired chunks. Remove the prompt immediately after
     // settlement so conversation text is not retained for the chunk lifetime.
     state
-        .ephemeral_bucket()
+        .meta_bucket
         .as_generic()
         .delete(&job_path(&job.operation_id, "request.json")?)
         .await?;

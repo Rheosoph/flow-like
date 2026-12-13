@@ -230,21 +230,6 @@ async fn run_maintenance_job(
                 Ok(n) => tracing::info!(deleted = n, "Pruned finalized QuotaOperation rows"),
                 Err(error) => tracing::warn!(%error, "QuotaOperation retention prune failed"),
             }
-            match crate::execution_usage_rollup::prune_rolled_raw(
-                &state.db,
-                state.db_dialect,
-                chrono::Utc::now().fixed_offset(),
-            )
-            .await
-            {
-                Ok(0) => {}
-                Ok(n) => {
-                    tracing::info!(deleted = n, "Pruned rolled-up ExecutionUsageTracking rows")
-                }
-                Err(error) => {
-                    tracing::warn!(%error, "ExecutionUsageTracking retention prune failed")
-                }
-            }
             if !crate::telemetry::rollup::rollup_disabled() {
                 let rollup_cfg = crate::telemetry::rollup::TelemetryRollupConfig::from_env();
                 match crate::telemetry::rollup::rollup_once_with(

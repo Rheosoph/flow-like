@@ -55,16 +55,6 @@ pub async fn request_cancellation(state: &AppState, scope: Scope<'_>) -> Result<
     Ok(rows.len() < 100)
 }
 
-/// The operator states that an S3 Lifecycle Expiration rule on the separate ephemeral bucket
-/// removes `system/dispatch/`, `system/hosted-ai/` and `system/quota/`. Its expiration must
-/// outlast the longest time an operation can stay unsettled: a billing receipt it deletes early
-/// is gone before the operation that needs it is finalized.
-fn ephemeral_lifecycle_managed() -> bool {
-    std::env::var("EPHEMERAL_BUCKET_LIFECYCLE_MANAGED")
-        .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
-        .unwrap_or(false)
-}
-
 fn private_prefixes(operation_id: &str, kind: &str, finalized: bool) -> Vec<String> {
     let hash = blake3::hash(operation_id.as_bytes()).to_hex();
     let mut prefixes = Vec::with_capacity(2);
@@ -126,31 +116,26 @@ pub async fn cleanup(state: &AppState, scope: Option<Scope<'_>>) -> Result<u64, 
         .await?;
     let mut completed = 0;
     let started = std::time::Instant::now();
-    // A lifecycle rule replaces per-operation List/Delete calls only on a separate ephemeral
-    // bucket: without one these objects live in the meta bucket, which no rule covers. Scoped
-    // deletions (app or payer removal) always erase at once.
-    let skip_s3_delete =
-        scope.is_none() && ephemeral_lifecycle_managed() && state.has_separate_ephemeral_bucket();
-    let store = state.ephemeral_bucket().as_generic();
+    // Lifecycle expires abandoned inputs. Receipts stay until settlement, and
+    // explicit app or payer deletion still removes private inputs immediately.
+    let store = state.meta_bucket.as_generic();
     for row in rows {
         let operation_id: String = row.try_get("", "id")?;
         let finalized = row.try_get::<String>("", "status")? == "finalized";
         let kind: String = row.try_get("", "kind")?;
         let mut done = true;
-        if !skip_s3_delete {
-            for prefix in private_prefixes(&operation_id, &kind, finalized) {
-                if started.elapsed() >= std::time::Duration::from_secs(5) {
-                    return Ok(completed);
-                }
-                let result = flow_like_types::tokio::time::timeout(
-                    std::time::Duration::from_secs(3),
-                    cleanup_prefix(store.as_ref(), &prefix),
-                )
-                .await;
-                match result {
-                    Ok(result) => done &= result?,
-                    Err(_) => return Ok(completed),
-                }
+        for prefix in private_prefixes(&operation_id, &kind, finalized) {
+            if started.elapsed() >= std::time::Duration::from_secs(5) {
+                return Ok(completed);
+            }
+            let result = flow_like_types::tokio::time::timeout(
+                std::time::Duration::from_secs(3),
+                cleanup_prefix(store.as_ref(), &prefix),
+            )
+            .await;
+            match result {
+                Ok(result) => done &= result?,
+                Err(_) => return Ok(completed),
             }
         }
         if done {

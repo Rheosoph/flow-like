@@ -575,7 +575,7 @@ async fn bind_runtime_allowance(
     request: &mut DispatchRequest,
     admission: &crate::quota::CloudAdmission,
 ) -> Result<(), DispatchError> {
-    let receipt_url = match state.ephemeral_bucket().as_ref() {
+    let receipt_url = match state.meta_bucket.as_ref() {
         FlowLikeStore::AWS(_) | FlowLikeStore::Azure(_) | FlowLikeStore::Google(_) => {
             let ttl = crate::quota::receipt_ttl(
                 admission.created_at,
@@ -583,7 +583,7 @@ async fn bind_runtime_allowance(
             )
             .map_err(DispatchError::Quota)?;
             let url = state
-                .ephemeral_bucket()
+                .meta_bucket
                 .sign("PUT", &crate::quota::receipt_path(&request.run_id), ttl)
                 .await
                 .map_err(|e| {
@@ -779,7 +779,7 @@ pub struct Dispatcher {
     config: Arc<DispatchConfig>,
     /// Reuse executor connections across invocations and dispatcher clones.
     http_client: reqwest::Client,
-    /// Bucket for ephemeral staged payloads (`system/dispatch/*`, `tmp/sqs/*`, `tmp/execution/*`).
+    /// Meta store for temporary staged payloads (`system/dispatch/*`, `tmp/sqs/*`, `tmp/execution/*`).
     staging_bucket: Option<Arc<FlowLikeStore>>,
     /// Meta store holding compiled `.flcb` artifacts written by `compiled_artifacts`.
     artifact_bucket: Option<Arc<FlowLikeStore>>,
@@ -1780,7 +1780,7 @@ impl Dispatcher {
         let runtime_state = self.quota_state.get().and_then(std::sync::Weak::upgrade);
         let staging = runtime_state
             .as_ref()
-            .map(|state| state.ephemeral_bucket())
+            .map(|state| &state.meta_bucket)
             .or(self.staging_bucket.as_ref())
             .ok_or_else(|| {
                 DispatchError::Configuration(
@@ -5022,7 +5022,7 @@ mod tests {
         let artifact = dispatcher
             .sign_artifact(&ensured, &ExecutionBackend::Http)
             .await
-            .expect("signing reads from the artifact (meta) store, not the ephemeral staging store");
+            .expect("signing reads from the artifact store");
         assert_eq!(artifact.path, ensured.path.to_string());
         assert_eq!(artifact.source_etag.as_deref(), Some("etag-1"));
         assert_eq!(
@@ -5049,7 +5049,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn sign_artifact_does_not_fall_back_to_ephemeral_staging_bucket() {
+    async fn sign_artifact_requires_an_explicit_artifact_store() {
         use flow_like_storage::object_store::{ObjectStoreExt, PutPayload, memory::InMemory};
 
         let ensured = ensured_for_test();
@@ -5072,7 +5072,7 @@ mod tests {
                     .await,
                 Err(DispatchError::Configuration(_))
             ),
-            "compiled artifacts must never be signed against the ephemeral staging bucket"
+            "compiled artifacts require the configured artifact store"
         );
     }
 
