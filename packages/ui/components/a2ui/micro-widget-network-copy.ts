@@ -267,12 +267,61 @@ export const WIDGET_CAPABILITY_COPY: Readonly<
 				"Flow-Like records through your microphone whenever the widget asks (up to 60 seconds and 8 MB per request) and hands the audio to the widget. A stop button is shown while recording.",
 			),
 	},
+	motion: {
+		label: (t) => t("widgetCapabilityMotion", "Motion and tilt"),
+		description: (t) =>
+			t(
+				"widgetCapabilityMotionDescription",
+				"Flow-Like reads how your device is tilted and moved and passes it to the widget, up to 60 times a second. Readings stop while the widget is off screen, the page is in the background, or you type in another field.",
+			),
+	},
+	location: {
+		label: (t) => t("widgetCapabilityLocation", "Location"),
+		description: (t) =>
+			t(
+				"widgetCapabilityLocationDescription",
+				"Flow-Like reads your device's position whenever the widget asks and passes the coordinates and their accuracy to the widget. It asks only while the widget is on screen. Your device may also ask whether Flow-Like may use your location.",
+			),
+	},
+	camera: {
+		label: (t) => t("widgetCapabilityCamera", "Camera"),
+		description: (t) =>
+			t(
+				"widgetCapabilityCameraDescription",
+				"When you tap in the widget, Flow-Like can open its own camera view. The widget gets only the photo you take there, never the live picture.",
+			),
+	},
 	uploads: {
 		label: (t) => t("widgetCapabilityUploads", "File uploads"),
 		description: (t) =>
 			t(
 				"widgetCapabilityUploadsDescription",
 				"The widget may send files you pick to this app's temporary storage (up to 25 MB each), where the app's workflows can read them.",
+			),
+	},
+	realtime: {
+		label: (t) => t("widgetCapabilityRealtime", "Receive live updates"),
+		description: (t) =>
+			t(
+				"widgetCapabilityRealtimeDescription",
+				"The widget can read messages from the channels this app shares with it.",
+			),
+	},
+	realtimePublish: {
+		label: (t) => t("widgetCapabilityRealtimePublish", "Publish updates"),
+		description: (t) =>
+			t(
+				"widgetCapabilityRealtimePublishDescription",
+				"The widget can send messages to this app’s channels. Other subscribers can read them.",
+			),
+	},
+	realtimePeers: {
+		label: (t) =>
+			t("widgetCapabilityRealtimePeers", "Connect to other participants"),
+		description: (t) =>
+			t(
+				"widgetCapabilityRealtimePeersDescription",
+				"The widget can exchange data and presence with others in this app’s rooms. Direct WebRTC connections may reveal your IP address to other participants.",
 			),
 	},
 	storage: {

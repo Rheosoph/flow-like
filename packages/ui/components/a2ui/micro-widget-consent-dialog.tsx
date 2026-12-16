@@ -4,19 +4,25 @@ import { Trans, useTranslation } from "@flow-like/locales";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import {
 	BinaryIcon,
+	CameraIcon,
 	ChevronRightIcon,
 	CpuIcon,
 	DownloadIcon,
 	ExternalLinkIcon,
 	HardDriveIcon,
 	type LucideIcon,
+	MapPinIcon,
 	MemoryStickIcon,
 	MicIcon,
+	RadioIcon,
+	Rotate3dIcon,
+	SendIcon,
 	ShieldAlertIcon,
 	ShieldCheckIcon,
 	ShieldOffIcon,
 	TriangleAlertIcon,
 	UploadIcon,
+	UsersIcon,
 	Volume2Icon,
 } from "lucide-react";
 import { Fragment, useEffect, useId, useMemo, useRef, useState } from "react";
@@ -72,10 +78,16 @@ import { useMicroWidgetInertWindow } from "./use-micro-widget-inert-window";
 
 const CAPABILITY_ICONS: Readonly<Record<MicroWidgetCapability, LucideIcon>> = {
 	microphone: MicIcon,
+	motion: Rotate3dIcon,
+	location: MapPinIcon,
+	camera: CameraIcon,
 	downloads: DownloadIcon,
 	links: ExternalLinkIcon,
 	uploads: UploadIcon,
 	storage: HardDriveIcon,
+	realtime: RadioIcon,
+	realtimePublish: SendIcon,
+	realtimePeers: UsersIcon,
 	media: Volume2Icon,
 	workers: CpuIcon,
 	wasm: BinaryIcon,

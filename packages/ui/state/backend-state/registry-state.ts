@@ -26,6 +26,19 @@ import type {
 } from "../../lib/schema/wasm";
 
 export interface IRegistryState {
+	/** Online hosts keep realtime credentials outside the package iframe. */
+	appRealtime?<T>(
+		appId: string,
+		operation:
+			| "channels/subscribe"
+			| "channels/poll"
+			| "channels/publish"
+			| "rooms/join",
+		body: unknown,
+		signal: AbortSignal,
+	): Promise<T>;
+	getAppRealtimePolicy?(appId: string): Promise<unknown>;
+	putAppRealtimePolicy?(appId: string, policy: unknown): Promise<unknown>;
 	/**
 	 * Packages install into this device's own cache (desktop). Without it there is
 	 * no device install store (web): a package is used by adding it to a project.

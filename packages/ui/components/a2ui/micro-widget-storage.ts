@@ -187,9 +187,8 @@ export function createMicroWidgetStorage(options: {
 			if (disposed || envelope.type !== "storage:request") return;
 			const request = readStorageRequest(envelope.payload);
 			if (!request) {
-				const requestId = isRecord(envelope.payload)
-					? envelope.payload.requestId
-					: undefined;
+				const payload: unknown = envelope.payload;
+				const requestId = isRecord(payload) ? payload.requestId : undefined;
 				if (typeof requestId === "string" && REQUEST_ID.test(requestId))
 					fail(requestId, "invalid");
 				return;

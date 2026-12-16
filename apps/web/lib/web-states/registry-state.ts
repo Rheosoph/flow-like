@@ -40,6 +40,7 @@ import type {
 import {
 	type WebBackendRef,
 	apiDelete,
+	apiFetch,
 	apiGet,
 	apiPost,
 	apiPut,
@@ -85,6 +86,34 @@ export class WebRegistryState implements IRegistryState {
 	private accessAnswered = false;
 
 	constructor(private readonly backend: WebBackendRef) {}
+
+	appRealtime<T>(
+		appId: string,
+		operation: Parameters<NonNullable<IRegistryState["appRealtime"]>>[1],
+		body: unknown,
+		signal: AbortSignal,
+	): Promise<T> {
+		return apiFetch<T>(
+			`apps/${encodeURIComponent(appId)}/realtime/${operation}`,
+			{ method: "POST", body: JSON.stringify(body), signal, cache: "no-store" },
+			this.backend.auth,
+		);
+	}
+
+	getAppRealtimePolicy(appId: string) {
+		return apiGet(
+			`apps/${encodeURIComponent(appId)}/realtime/policy`,
+			this.backend.auth,
+		);
+	}
+
+	putAppRealtimePolicy(appId: string, policy: unknown) {
+		return apiPut(
+			`apps/${encodeURIComponent(appId)}/realtime/policy`,
+			policy,
+			this.backend.auth,
+		);
+	}
 
 	async init(registryUrl?: string): Promise<void> {
 		// In web mode, registry is managed server-side

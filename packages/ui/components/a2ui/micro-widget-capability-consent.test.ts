@@ -119,6 +119,16 @@ describe("readRequestedCapabilities", () => {
 		]);
 		expect(readRequestedCapabilities(uploads, true)).toEqual(["workers"]);
 	});
+
+	test("legacy page declarations cannot grant access to channels or rooms", () => {
+		const widget = contract({
+			realtime: true,
+			realtimePublish: true,
+			realtimePeers: true,
+		});
+		expect(readRequestedCapabilities(widget, false)).toEqual([]);
+		expect(readRequestedCapabilities(widget, true)).toEqual([]);
+	});
 });
 
 describe("threads", () => {

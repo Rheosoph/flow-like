@@ -240,6 +240,49 @@ export class RegistryState implements IRegistryState {
 
 	constructor(private readonly backend: TauriBackend) {}
 
+	private async realtimeRequest<T>(
+		appId: string,
+		path: string,
+		method: "POST" | "PUT" | "GET",
+		body?: unknown,
+		signal?: AbortSignal,
+	): Promise<T> {
+		const { profile, auth } = this.backend;
+		if (
+			!profile ||
+			!auth?.user?.access_token ||
+			(await this.backend.isLocalOnly(appId))
+		) {
+			throw new Error(
+				"Realtime requires an online app and a signed-in account",
+			);
+		}
+		signal?.throwIfAborted();
+		return fetcher<T>(
+			profile,
+			`apps/${encodeURIComponent(appId)}/realtime/${path}`,
+			{ method, body: JSON.stringify(body), signal },
+			auth,
+		);
+	}
+
+	appRealtime<T>(
+		appId: string,
+		operation: Parameters<NonNullable<IRegistryState["appRealtime"]>>[1],
+		body: unknown,
+		signal: AbortSignal,
+	): Promise<T> {
+		return this.realtimeRequest<T>(appId, operation, "POST", body, signal);
+	}
+
+	getAppRealtimePolicy(appId: string) {
+		return this.realtimeRequest(appId, "policy", "GET");
+	}
+
+	putAppRealtimePolicy(appId: string, policy: unknown) {
+		return this.realtimeRequest(appId, "policy", "PUT", policy);
+	}
+
 	async init(registryUrl?: string): Promise<void> {
 		if (this.initialized) return;
 		if (this.initPromise) return this.initPromise;

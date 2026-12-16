@@ -7,10 +7,16 @@
 
 export const MICRO_WIDGET_CAPABILITIES = [
 	"microphone",
+	"motion",
+	"location",
+	"camera",
 	"downloads",
 	"links",
 	"uploads",
 	"storage",
+	"realtime",
+	"realtimePublish",
+	"realtimePeers",
 	"media",
 	"workers",
 	"wasm",
@@ -45,10 +51,16 @@ export interface WidgetPolicy {
 	wasm?: boolean;
 	media?: boolean;
 	microphone?: boolean;
+	motion?: boolean;
+	location?: boolean;
+	camera?: boolean;
 	downloads?: boolean;
 	links?: boolean;
 	uploads?: boolean;
 	storage?: boolean;
+	realtime?: boolean;
+	realtimePublish?: boolean;
+	realtimePeers?: boolean;
 	threads?: boolean;
 	csp?: WidgetCsp;
 }

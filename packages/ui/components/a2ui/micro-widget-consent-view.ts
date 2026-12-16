@@ -31,20 +31,32 @@ export const WIDGET_CAPABILITY_TONE: Readonly<
 	wasm: "known",
 	media: "known",
 	microphone: "shared",
+	motion: "shared",
+	location: "shared",
+	camera: "shared",
 	downloads: "broad",
 	links: "broad",
 	uploads: "known",
 	storage: "known",
+	realtime: "shared",
+	realtimePublish: "shared",
+	realtimePeers: "shared",
 	threads: "known",
 };
 
 /** Capabilities that keep a full row; the rest share "Also asks for". */
 export const WIDGET_FULL_ROW_CAPABILITIES: readonly MicroWidgetCapability[] = [
 	"microphone",
+	"motion",
+	"location",
+	"camera",
 	"downloads",
 	"links",
 	"uploads",
 	"storage",
+	"realtime",
+	"realtimePublish",
+	"realtimePeers",
 ];
 
 /** Declared chips shown on a card before "+N more". */

@@ -35,6 +35,11 @@ export function cancelDeviceCommands(runId: string): void {
 	for (const cancel of runCancellations.get(runId) ?? []) cancel();
 }
 
+/** The desktop or mobile app registered its native device adapter. */
+export function nativeDeviceAdapterRegistered(): boolean {
+	return nativeAdapter !== undefined;
+}
+
 export function registerDeviceAdapter(
 	adapter: DeviceAdapter,
 	capabilities?: { location?: boolean | "native" },

@@ -59,7 +59,16 @@ import {
 
 /** Capabilities that let a widget move data off the device or record the user. */
 const ELEVATED_WIDGET_CAPABILITIES: ReadonlySet<MicroWidgetCapability> =
-	new Set(["microphone", "uploads", "downloads"]);
+	new Set([
+		"microphone",
+		"motion",
+		"location",
+		"camera",
+		"uploads",
+		"downloads",
+		"realtimePublish",
+		"realtimePeers",
+	]);
 
 const ELEVATED_CHIP =
 	"border-primary/35 bg-primary/10 font-normal text-primary";
@@ -366,7 +375,7 @@ function WidgetRuntimeSlots({
 			<WidgetHostCopy>
 				{t(
 					"widgetNetworkRuntimeClassified",
-					"Each address is checked and shown to the viewer for approval when it appears.",
+					"Flow-Like checks each new address and asks the viewer to approve it unless a platform admin has already approved access.",
 				)}
 			</WidgetHostCopy>
 		</div>
@@ -517,7 +526,7 @@ export function WidgetCapabilitiesCard({
 				<CardDescription>
 					{t(
 						"widgetCapabilitiesDescription",
-						"Browser capabilities and network addresses each widget declares. Viewers must approve them before they take effect, so check that every address is needed.",
+						"Review the browser features and network addresses each widget requests. Check that the widget needs each one before approving access.",
 					)}
 				</CardDescription>
 			</CardHeader>

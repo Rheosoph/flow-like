@@ -185,9 +185,19 @@ export function readRequestedCapabilities(
 		return [];
 	}
 	return MICRO_WIDGET_CAPABILITIES.filter((name) => {
+		// A page contract alone can never authorize access to an app's channels or rooms.
+		if (
+			name === "realtime" ||
+			name === "realtimePublish" ||
+			name === "realtimePeers"
+		)
+			return false;
 		if (
 			preview &&
 			(name === "microphone" ||
+				name === "motion" ||
+				name === "location" ||
+				name === "camera" ||
 				name === "media" ||
 				name === "uploads" ||
 				name === "storage" ||
