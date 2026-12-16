@@ -42,6 +42,10 @@ use super::bot_notes::{self, NotesBridge, NotesHandle, notes_tool_specs};
 use super::bot_reply_files::{GroupChat, ReplyFiles, ReplyFilesBridge, file_attach_spec};
 use super::bot_talk::{BotTalk, BotTalkBridge, ask_bot_tool_spec, org_lookup_tool_spec};
 use super::bot_trail::{ToolTrail, TrailBridge};
+use super::bot_workflows::{
+    PromotedTools, WorkflowBridge, WorkflowTool, offers_workflows, sequences_section,
+    workflow_propose_spec,
+};
 use super::capability_tools::{
     HostTools, bot_tool_spec, is_room_tool, is_secret_tool, linked_tool_names, tool_capability,
     uses_secrets,
@@ -594,6 +598,9 @@ pub struct BotRunContext {
     pub skills: Vec<SkillIndexEntry>,
     /// The active index has already been ranked for the current turn.
     pub skills_ranked: bool,
+    /// The bot's approved workflows whose Events exist; the turn offers them as tools from its
+    /// start ([`PromotedTools`]). The host loads them; unbuilt or pending ones never belong here.
+    pub workflow_tools: Vec<WorkflowTool>,
     /// Who woke this turn; `None` for an owner's open chat.
     pub requester: Option<TurnRequester>,
     /// Owner rights, the bot's restrictions and the room invitation's limits, combined.
@@ -1698,6 +1705,7 @@ fn capability_label(capability: BotCapability) -> &'static str {
         BotCapability::Connectors => "Connectors",
         BotCapability::Channels => "Channels",
         BotCapability::Skills => "Skills",
+        BotCapability::Workflows => "Workflows",
         BotCapability::ImageGeneration => "Image generation",
         BotCapability::Delegation => "Delegation",
         BotCapability::CommandLine => "Command line",
@@ -1765,6 +1773,7 @@ fn pending_capabilities(bot: &BotRunContext, offered: &[&str]) -> Vec<String> {
             BotCapability::Webhook => None,
             BotCapability::Delegation if offered.contains(&SPAWN_SUBTASKS_TOOL) => None,
             BotCapability::Skills if offered.contains(&"skill_load") => None,
+            BotCapability::Workflows if offers_workflows(bot) => None,
             capability if HOST_TOOL_CAPABILITIES.contains(&capability) && backed(capability) => {
                 None
             }

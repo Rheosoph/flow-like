@@ -16,6 +16,7 @@ pub mod bot_run;
 pub mod bot_talk;
 pub mod bot_trail;
 pub mod bot_usage;
+pub mod bot_workflows;
 mod capability_tools;
 mod configuration_models;
 mod context;
@@ -88,6 +89,10 @@ pub use bot_run::{
     run_bot_chat, run_bot_chat_with_talk, runnable_completion_model, workspace_graph_refusal,
 };
 pub use bot_trail::ToolTrail;
+pub use bot_workflows::{
+    MAX_WORKFLOW_TOOLS, WORKFLOW_SKILL_PREFIX, WorkflowSpec, WorkflowTool, event_input_schema,
+    offers_workflows, workflow_spec,
+};
 pub use capability_tools::{HostTools, bot_tool_spec, linked_tool_names, tool_outcome_output};
 pub use configuration_models::{
     model_changes_need_catalogue, profile_models, validate_model_changes,

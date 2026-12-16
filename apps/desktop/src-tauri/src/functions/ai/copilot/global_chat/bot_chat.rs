@@ -427,6 +427,7 @@ pub(super) fn desktop_bot(
         host_tools: super::super::super::native_bot_tools::host_tools(),
         skills: Vec::new(),
         skills_ranked: false,
+        workflow_tools: Vec::new(),
         requester: None,
         permissions: Default::default(),
         connectors: Vec::new(),

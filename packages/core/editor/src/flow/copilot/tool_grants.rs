@@ -10,6 +10,7 @@
 //! | tool call | scope |
 //! |---|---|
 //! | `call_app_event`, `call_app_chat`, `database_tool` (not `delete_table`) | `app:<app_id>` (argument, else the chat's app) |
+//! | `call_app_event` of a workflow tool (with `workflow_tool`) | `workflow:<app_id>:<event_id>` |
 //! | `database_tool` `delete_table` | `table:<table_name>` |
 //! | `knowledge_drop` | `table:<index>` |
 //! | `interact_app_page` | `target:<app_id>:event:<id>` or `target:<app_id>:page:<id>` |
@@ -51,6 +52,7 @@ use std::sync::{Mutex, PoisonError};
 
 use flow_like_bot_tools as tools;
 
+use super::bot_workflows::WORKFLOW_TOOL_FIELD;
 use super::tool_authorization::AuthorizationInference;
 use super::tool_spec::spec_arg_str;
 
@@ -190,6 +192,11 @@ pub fn grant_scopes(tool: &str, args: &Value, context_app: Option<&str>) -> Opti
     }
     let one = |scope: Option<String>| scope.map(|scope| vec![scope]);
     match tool {
+        "call_app_event" if !arg(args, WORKFLOW_TOOL_FIELD, WORKFLOW_TOOL_FIELD).is_empty() => {
+            let app = clean(arg(args, "app_id", "appId"))?;
+            let event = clean(arg(args, "event_id", "eventId"))?;
+            Some(vec![format!("workflow:{app}:{event}")])
+        }
         "call_app_event" | "call_app_chat" => {
             one(app_id(args, context_app).map(|id| format!("app:{id}")))
         }
@@ -2251,6 +2258,36 @@ mod tests {
             ),
             Some(vec!["app:w".into()])
         );
+    }
+
+    #[test]
+    fn a_workflow_tool_has_its_own_scope_apart_from_its_apps_events() {
+        let workflow =
+            json!({"app_id": "a1", "event_id": "e1", "payload": {}, "workflow_tool": "wf_weekly"});
+        assert_eq!(
+            grant_scopes("call_app_event", &workflow, Some("ctx")),
+            Some(vec!["workflow:a1:e1".into()])
+        );
+        assert_eq!(
+            grant_scopes(
+                "call_app_event",
+                &json!({"event_id": "e1", "workflow_tool": "wf_weekly"}),
+                Some("ctx")
+            ),
+            None
+        );
+        let app_grant = [GrantKey::new("call_app_event", "app:a1")];
+        let scopes = grant_scopes("call_app_event", &workflow, None).unwrap();
+        assert!(covering_grants(&app_grant, "call_app_event", &scopes, false).is_none());
+        let own = [GrantKey::new("call_app_event", "workflow:a1:e1")];
+        assert!(covering_grants(&own, "call_app_event", &scopes, false).is_some());
+        let direct = grant_scopes(
+            "call_app_event",
+            &json!({"app_id": "a1", "event_id": "e1"}),
+            None,
+        )
+        .unwrap();
+        assert!(covering_grants(&own, "call_app_event", &direct, false).is_none());
     }
 
     #[test]

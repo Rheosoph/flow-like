@@ -335,6 +335,7 @@ fn context_of(grant: &DeviceTurnGrant, job: &TurnJob, tools: HostTools) -> BotRu
         host_tools: tools,
         skills: spec.skills.clone(),
         skills_ranked: false,
+        workflow_tools: Vec::new(),
         requester,
         acknowledgement: job.acknowledgement,
         live_call: job.live_call,

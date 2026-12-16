@@ -11,12 +11,14 @@ use std::collections::BTreeSet;
 use flow_like_bot_tools as tools;
 use flow_like_types::base64::{Engine as _, engine::general_purpose::STANDARD};
 use flow_like_types::bot::BotCapability;
+use flow_like_types::bot_tool_trail::LastTurn;
 use serde_json::{Value, json};
 
 use super::bot_discussion::DiscussionReply;
 use super::bot_notes::NotesHandle;
 use super::bot_reply_files::ReplyFiles;
 use super::bot_trail::ToolTrail;
+use super::bot_workflows::WORKFLOW_PROPOSE_TOOL;
 use super::memory_tools::MemoryHandle;
 use super::platform::PLATFORM_TOOL_IMAGE_URLS_FIELD;
 
@@ -371,8 +373,12 @@ pub(super) fn required_capability(spec: &tools::ToolSpec) -> Option<BotCapabilit
     }
 }
 
-/// The capability behind a registered tool that the bot-tools crate links in this build.
+/// The capability behind a registered tool that the bot-tools crate links in this build, or
+/// behind `workflow_propose`, which core answers.
 pub(super) fn tool_capability(name: &str) -> Option<BotCapability> {
+    if name == WORKFLOW_PROPOSE_TOOL {
+        return Some(BotCapability::Workflows);
+    }
     if !REGISTERED.contains(&name) {
         return None;
     }
@@ -426,6 +432,7 @@ pub struct HostTools {
     memory: Option<MemoryHandle>,
     notes: Option<NotesHandle>,
     trail: Option<ToolTrail>,
+    last_turn: Option<LastTurn>,
     reply_files: Option<ReplyFiles>,
     discussion: Option<DiscussionReply>,
     conversation_key: Option<String>,
@@ -507,6 +514,18 @@ impl HostTools {
 
     pub fn trail(&self) -> Option<&ToolTrail> {
         self.trail.as_ref()
+    }
+
+    /// When the conversation's newest earlier reply made its last model request and at what
+    /// thinking level, from the receipt that reply carries. Without it the turn never changes
+    /// its thinking level while the conversation may still hold a warm prompt cache.
+    pub fn with_last_turn(mut self, last_turn: Option<LastTurn>) -> Self {
+        self.last_turn = last_turn;
+        self
+    }
+
+    pub fn last_turn(&self) -> Option<&LastTurn> {
+        self.last_turn.as_ref()
     }
 
     /// Collects the files the bot attaches with `file_attach`; offered only when a host passes
@@ -635,6 +654,19 @@ mod tests {
             Some(BotCapability::Knowledge)
         );
         assert_eq!(tool_capability("database_tool"), None);
+    }
+
+    #[test]
+    fn proposing_workflows_needs_workflows_and_promoted_tools_have_no_capability() {
+        assert_eq!(
+            tool_capability(WORKFLOW_PROPOSE_TOOL),
+            Some(BotCapability::Workflows)
+        );
+        assert_eq!(
+            tool_capability("skill_propose"),
+            Some(BotCapability::Skills)
+        );
+        assert_eq!(tool_capability("wf_weekly_invoices"), None);
     }
 
     #[test]
