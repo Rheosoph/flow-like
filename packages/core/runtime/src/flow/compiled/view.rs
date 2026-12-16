@@ -14,7 +14,7 @@ use crate::flow::pin::{Pin, PinOptions};
 use crate::flow::variable::Variable;
 use crate::state::FlowNodeRegistryInner;
 use flow_like_storage::Path;
-use flow_like_types::{Result, anyhow, sync::Mutex};
+use flow_like_types::{Result, anyhow};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -303,6 +303,6 @@ fn reconstruct_variable(cv: &CompiledVariable) -> Result<Variable> {
         hash: None,
         schema: cv.schema.clone(),
         runtime_configured: cv.runtime_configured,
-        value: Arc::new(Mutex::new(flow_like_types::Value::Null)),
+        value: Arc::default(),
     })
 }

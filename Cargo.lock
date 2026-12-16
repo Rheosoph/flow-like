@@ -13005,6 +13005,7 @@ dependencies = [
  "futures 0.3.34",
  "highway",
  "image",
+ "indexmap 2.14.2",
  "json5",
  "jsonschema",
  "lz4_flex 0.11.6",

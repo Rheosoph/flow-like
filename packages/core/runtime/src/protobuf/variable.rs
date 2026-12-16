@@ -2,8 +2,7 @@ use crate::flow::{
     pin::{PinType, ValueType},
     variable::{Variable, VariableType},
 };
-use flow_like_types::Value;
-use flow_like_types::{FromProto, ToProto, sync::Mutex};
+use flow_like_types::{FromProto, ToProto};
 use std::sync::Arc;
 
 impl VariableType {
@@ -133,7 +132,7 @@ impl FromProto<flow_like_types::proto::Variable> for Variable {
             exposed: proto.exposed,
             secret: proto.secret,
             editable: proto.editable,
-            value: Arc::new(Mutex::new(Value::Null)),
+            value: Arc::default(),
             hash: proto.hash,
             schema: proto.schema,
             runtime_configured: proto.runtime_configured,

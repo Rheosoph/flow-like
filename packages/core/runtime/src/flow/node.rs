@@ -10,6 +10,7 @@ use std::{
 use super::{
     board::Board,
     execution::context::ExecutionContext,
+    execution::inline::{InlineBinder, InlineOp, InlineRole},
     pin::{Pin, PinType, ValueType, is_open_object_schema},
     variable::VariableType,
 };
@@ -927,6 +928,21 @@ pub trait NodeLogic: Send + Sync {
     fn get_node(&self) -> Node;
 
     async fn run(&self, context: &mut ExecutionContext) -> flow_like_types::Result<()>;
+
+    /// For a node that runs exec chains repeatedly, such as a loop: what to run next. Such a
+    /// node's `run` is [`drive::run`](crate::flow::execution::drive::run).
+    async fn drive(
+        &self,
+        context: &mut ExecutionContext,
+        _state: &mut crate::flow::execution::drive::DriveState,
+        _event: crate::flow::execution::drive::DriveEvent,
+    ) -> flow_like_types::Result<crate::flow::execution::drive::Drive> {
+        Err(flow_like_types::anyhow!(
+            "Node '{}' does not drive exec chains",
+            context.node.node_name()
+        ))
+    }
+
     async fn on_drop(&self) {}
 
     async fn get_progress(&self, context: &mut ExecutionContext) -> i32 {
@@ -942,6 +958,18 @@ pub trait NodeLogic: Send + Sync {
 
     async fn on_update(&self, _node: &mut Node, _board: &Board) {}
     async fn on_delete(&self, _node: &mut Node, _board: Arc<Board>) {}
+
+    /// A fast path the plan engine may run instead of `run`, without an `ExecutionContext`.
+    /// It binds the pins it uses here; see [`InlineOp`] for what it must keep equal to `run`.
+    fn inline(&self, _pins: &InlineBinder<'_>) -> Option<Arc<dyn InlineOp>> {
+        None
+    }
+
+    /// What the node is to the plan besides its op: a variable read or write, or an update
+    /// the plan may apply in place. See [`InlineRole`].
+    fn inline_role(&self, _pins: &InlineBinder<'_>) -> Option<InlineRole> {
+        None
+    }
 }
 
 /// Node types whose `on_update` mints input pins that are not in their catalog definition.

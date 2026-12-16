@@ -409,6 +409,25 @@ impl ByteStore {
         }
     }
 
+    /// `materialize` for a shared value: copies it only when it carries handles.
+    pub async fn materialize_shared(&self, value: Arc<Value>) -> Result<Arc<Value>> {
+        match self.resolve(&value).await? {
+            Some(resolved) => Ok(Arc::new(resolved.materialize(Arc::unwrap_or_clone(value)))),
+            None => Ok(value),
+        }
+    }
+
+    /// `deserialize` for a borrowed value: copies it only when it carries handles.
+    pub async fn deserialize_ref<T: DeserializeOwned>(&self, value: &Value) -> Result<T> {
+        match self.resolve(value).await? {
+            Some(resolved) => Ok(T::deserialize(Resolved {
+                value: value.clone(),
+                bytes: &resolved,
+            })?),
+            None => Ok(T::deserialize(value)?),
+        }
+    }
+
     /// Deserialize `value`, reading each handle as the bytes it stands for.
     pub async fn deserialize<T: DeserializeOwned>(&self, value: Value) -> Result<T> {
         match self.resolve(&value).await? {

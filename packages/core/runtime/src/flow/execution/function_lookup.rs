@@ -15,12 +15,12 @@ pub(super) struct RunFunctionLookup {
 impl RunFunctionLookup {
     pub(super) fn new(
         topology: Arc<FunctionTopology>,
-        pins: &[Arc<InternalPin>],
+        pins: Arc<[Arc<InternalPin>]>,
         nodes: &Arc<AHashMap<String, Arc<InternalNode>>>,
     ) -> Self {
         Self {
             topology,
-            pins: pins.into(),
+            pins,
             nodes: Arc::downgrade(nodes),
         }
     }

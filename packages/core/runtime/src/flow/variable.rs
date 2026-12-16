@@ -1,10 +1,204 @@
-use flow_like_types::{Value, create_id, json, sync::Mutex};
+use flow_like_types::{
+    Value, create_id, json,
+    sync::Mutex,
+    tokio::sync::{MutexGuard, TryLockError},
+};
 use highway::{HighwayHash, HighwayHasher};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
+use std::fmt;
+use std::ops::{Deref, DerefMut};
+use std::sync::{Arc, OnceLock};
 
+use super::cell::Cell;
 use super::pin::ValueType;
+
+/// A variable's value: the cell as its writer wrote it, its JSON view once a JSON reader
+/// needed it, and, once a run declared the variable, what a write has to match.
+///
+/// Readers share the value instead of copying it. Writing through the guard's `&mut Value`
+/// copies it first when a reader still holds it, so a value read earlier never changes.
+#[derive(Default)]
+pub struct VariableCell {
+    state: Mutex<VariableState>,
+}
+
+struct VariableState {
+    cell: Cell,
+    json: OnceLock<Arc<Value>>,
+    declared: Option<Declared>,
+}
+
+impl Default for VariableState {
+    fn default() -> Self {
+        Self {
+            cell: Cell::Null,
+            json: OnceLock::new(),
+            declared: None,
+        }
+    }
+}
+
+/// What a run declared a variable as: the type writes are checked against, and whether its
+/// value stays out of logs.
+#[derive(Debug, Clone)]
+pub struct Declared {
+    data_type: VariableType,
+    value_type: ValueType,
+    sensitive: bool,
+}
+
+impl Declared {
+    fn of(variable: &Variable) -> Self {
+        Self {
+            data_type: variable.data_type.clone(),
+            value_type: variable.value_type.clone(),
+            sensitive: variable.secret || variable.runtime_configured,
+        }
+    }
+
+    pub fn sensitive(&self) -> bool {
+        self.sensitive
+    }
+
+    /// Whether `Variable::validate_value` passes any value: false for string variables,
+    /// which check every member, and for geometry variables, whose check needs the board.
+    pub fn accepts_any(&self) -> bool {
+        !matches!(
+            self.data_type,
+            VariableType::String | VariableType::Geometry
+        )
+    }
+
+    /// Whether `Variable::validate_value` passes `cell`'s JSON view. Geometry variables are
+    /// never admitted here, because their check needs the board.
+    pub fn admits(&self, cell: &Cell) -> bool {
+        match (&self.data_type, &self.value_type, cell) {
+            (VariableType::Geometry, _, _) => false,
+            (VariableType::String, ValueType::Normal, Cell::Str(_)) => true,
+            (VariableType::String, value_type, cell) => {
+                validate_string_variable_value(value_type, &cell.json_view()).is_ok()
+            }
+            _ => true,
+        }
+    }
+}
+
+impl VariableState {
+    fn json(&self) -> &Arc<Value> {
+        match &self.cell {
+            Cell::Json(value) => value,
+            typed => self.json.get_or_init(|| Arc::new(typed.to_json())),
+        }
+    }
+
+    fn json_mut(&mut self) -> &mut Value {
+        if !matches!(self.cell, Cell::Json(_)) {
+            let json = self
+                .json
+                .take()
+                .unwrap_or_else(|| Arc::new(self.cell.to_json()));
+            self.cell = Cell::Json(json);
+        }
+        let Cell::Json(value) = &mut self.cell else {
+            unreachable!("the variable's cell was just made JSON")
+        };
+        Arc::make_mut(value)
+    }
+}
+
+impl VariableCell {
+    pub fn new(value: Value) -> Self {
+        Self::holding(Cell::from(value), None)
+    }
+
+    /// A value cell for `variable` as a run declares it.
+    pub(crate) fn declared(value: Value, variable: &Variable) -> Self {
+        Self::holding(Cell::from(value), Some(Declared::of(variable)))
+    }
+
+    fn holding(cell: Cell, declared: Option<Declared>) -> Self {
+        Self {
+            state: Mutex::new(VariableState {
+                cell,
+                json: OnceLock::new(),
+                declared,
+            }),
+        }
+    }
+
+    pub async fn lock(&self) -> VariableGuard<'_> {
+        VariableGuard(self.state.lock().await)
+    }
+
+    pub fn try_lock(&self) -> Result<VariableGuard<'_>, TryLockError> {
+        self.state.try_lock().map(VariableGuard)
+    }
+}
+
+impl fmt::Debug for VariableCell {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.state.try_lock() {
+            Ok(state) => f.debug_tuple("VariableCell").field(&state.cell).finish(),
+            Err(_) => f.write_str("VariableCell(<locked>)"),
+        }
+    }
+}
+
+/// A locked variable value. It reads as its JSON view; writing through `&mut Value` works on
+/// the variable's own copy.
+pub struct VariableGuard<'a>(MutexGuard<'a, VariableState>);
+
+impl VariableGuard<'_> {
+    /// The value as its writer wrote it. JSON null, booleans and numbers come back typed,
+    /// so they cost no allocation.
+    pub fn cell(&self) -> Cell {
+        match &self.0.cell {
+            Cell::Json(value) if !(value.is_array() || value.is_object() || value.is_string()) => {
+                Cell::from_json_typed(value)
+            }
+            cell => cell.clone(),
+        }
+    }
+
+    /// The JSON view, shared with the variable.
+    pub fn shared(&self) -> Arc<Value> {
+        self.0.json().clone()
+    }
+
+    pub fn set(&mut self, value: Value) {
+        self.set_cell(Cell::from(value));
+    }
+
+    pub fn set_cell(&mut self, cell: Cell) {
+        self.0.cell = cell;
+        self.0.json = OnceLock::new();
+    }
+
+    /// What the run declared the variable as. `None` for a value no run declared, whose
+    /// checks only the variable's own metadata knows.
+    pub fn declared(&self) -> Option<&Declared> {
+        self.0.declared.as_ref()
+    }
+
+    pub(crate) fn declare(&mut self, variable: &Variable) {
+        self.0.declared = Some(Declared::of(variable));
+    }
+}
+
+impl Deref for VariableGuard<'_> {
+    type Target = Value;
+
+    fn deref(&self) -> &Value {
+        self.0.json()
+    }
+}
+
+impl DerefMut for VariableGuard<'_> {
+    fn deref_mut(&mut self) -> &mut Value {
+        self.0.json_mut()
+    }
+}
 
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone)]
 pub struct Variable {
@@ -25,7 +219,7 @@ pub struct Variable {
     pub runtime_configured: bool,
 
     #[serde(skip)]
-    pub value: Arc<Mutex<Value>>,
+    pub value: Arc<VariableCell>,
 }
 
 impl PartialEq for Variable {
@@ -73,7 +267,7 @@ impl Variable {
             exposed: false,
             secret: false,
             editable: true,
-            value: Arc::new(Mutex::new(Value::Null)),
+            value: Arc::default(),
             hash: None,
             schema: None,
             runtime_configured: false,
@@ -92,7 +286,7 @@ impl Variable {
             exposed: self.exposed,
             secret: self.secret,
             editable: self.editable,
-            value: Arc::new(Mutex::new(Value::Null)),
+            value: Arc::default(),
             hash: None,
             schema: self.schema.clone(),
             runtime_configured: self.runtime_configured,
@@ -134,7 +328,7 @@ impl Variable {
         self
     }
 
-    pub fn get_value(&self) -> Arc<Mutex<Value>> {
+    pub fn get_value(&self) -> Arc<VariableCell> {
         self.value.clone()
     }
 
@@ -525,8 +719,10 @@ impl crate::flow::board::Board {
 
 #[cfg(test)]
 mod tests {
+    use super::{Cell, Value, json};
     use flow_like_types::{FromProto, ToProto};
     use flow_like_types::{Message, tokio};
+    use std::sync::Arc;
 
     #[test]
     fn string_variables_require_strings_in_the_declared_container() {
@@ -838,5 +1034,121 @@ mod tests {
         );
 
         assert_eq!(variable.id, deser.id);
+    }
+
+    #[tokio::test]
+    async fn readers_share_the_value_and_a_write_never_changes_what_they_read() {
+        let cell = super::VariableCell::new(json::json!([1, 2]));
+        let mut guard = cell.lock().await;
+        let read = guard.shared();
+        assert!(Arc::ptr_eq(&read, &guard.shared()));
+
+        guard.as_array_mut().unwrap().push(json::json!(3));
+        assert_eq!(*read, json::json!([1, 2]));
+        assert_eq!(*guard, json::json!([1, 2, 3]));
+
+        drop(read);
+        let before = Arc::as_ptr(&guard.shared());
+        guard.as_array_mut().unwrap().push(json::json!(4));
+        assert_eq!(
+            Arc::as_ptr(&guard.shared()),
+            before,
+            "a value no reader holds is written in place"
+        );
+        assert_eq!(*guard, json::json!([1, 2, 3, 4]));
+    }
+
+    #[tokio::test]
+    async fn typed_cells_read_as_their_json_and_become_json_when_written() {
+        let cell = super::VariableCell::default();
+        let mut guard = cell.lock().await;
+        assert!(matches!(guard.cell(), Cell::Null));
+        guard.set_cell(Cell::F64s(Arc::new(vec![0.5, 1.0])));
+        assert_eq!(*guard, json::json!([0.5, 1.0]));
+        assert!(matches!(guard.cell(), Cell::F64s(_)));
+
+        guard.as_array_mut().unwrap().push(json::json!(2.0));
+        assert!(matches!(guard.cell(), Cell::Json(_)));
+        assert_eq!(*guard, json::json!([0.5, 1.0, 2.0]));
+
+        guard.set_cell(Cell::I64(5));
+        assert_eq!(*guard, json::json!(5));
+        *guard = json::json!("text");
+        assert!(matches!(guard.cell(), Cell::Json(_)));
+        assert_eq!(*guard, json::json!("text"));
+    }
+
+    #[tokio::test]
+    async fn json_scalars_read_back_typed() {
+        let cell = super::VariableCell::new(json::json!(7));
+        assert!(matches!(cell.lock().await.cell(), Cell::I64(7)));
+        cell.lock().await.set(json::json!(true));
+        assert!(matches!(cell.lock().await.cell(), Cell::Bool(true)));
+        cell.lock().await.set(json::json!(null));
+        assert!(matches!(cell.lock().await.cell(), Cell::Null));
+        cell.lock().await.set(json::json!("seven"));
+        assert!(matches!(cell.lock().await.cell(), Cell::Json(_)));
+    }
+
+    #[tokio::test]
+    async fn declared_types_admit_what_validate_value_passes() {
+        let declare = |data_type: super::VariableType, value_type: super::ValueType| {
+            let variable = super::Variable::new("v", data_type, value_type);
+            super::VariableCell::declared(Value::Null, &variable)
+        };
+        let samples = [
+            Cell::Null,
+            Cell::Bool(true),
+            Cell::I64(1),
+            Cell::F64(0.5),
+            Cell::Str(Arc::from("a")),
+            Cell::Json(Arc::new(json::json!("a"))),
+            Cell::Json(Arc::new(json::json!(["a", "b"]))),
+            Cell::Json(Arc::new(json::json!(["a", 1]))),
+            Cell::Json(Arc::new(json::json!({"k": "a"}))),
+            Cell::I64s(Arc::new(vec![1, 2])),
+        ];
+        for data_type in [
+            super::VariableType::String,
+            super::VariableType::Integer,
+            super::VariableType::Generic,
+            super::VariableType::Struct,
+        ] {
+            for value_type in [
+                super::ValueType::Normal,
+                super::ValueType::Array,
+                super::ValueType::HashSet,
+                super::ValueType::HashMap,
+            ] {
+                let variable = super::Variable::new("v", data_type.clone(), value_type.clone());
+                let cell = declare(data_type.clone(), value_type.clone());
+                let guard = cell.lock().await;
+                let declared = guard.declared().unwrap();
+                assert_eq!(
+                    declared.accepts_any(),
+                    data_type != super::VariableType::String
+                );
+                for sample in &samples {
+                    assert_eq!(
+                        declared.admits(sample),
+                        variable.validate_value(&sample.json_view()).is_ok(),
+                        "{data_type:?} {value_type:?} {sample:?}"
+                    );
+                }
+            }
+        }
+
+        let geometry = declare(super::VariableType::Geometry, super::ValueType::Normal);
+        let guard = geometry.lock().await;
+        let declared = guard.declared().unwrap();
+        assert!(!declared.accepts_any());
+        assert!(!declared.admits(&Cell::Null));
+        assert!(
+            super::VariableCell::new(Value::Null)
+                .lock()
+                .await
+                .declared()
+                .is_none()
+        );
     }
 }
