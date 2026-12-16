@@ -14,7 +14,8 @@ use flow_like::flow::copilot::{
     tool_gate::ToolGate,
 };
 use flow_like_types::inbox::PrincipalKind;
-use std::time::Instant;
+use flow_like_types::tokio::sync::OnceCell;
+use std::{sync::Arc, time::Instant};
 
 /// The people who receive the stored reply: the conversation's active user members.
 async fn people(state: &AppState, conversation_id: &str) -> Vec<String> {
@@ -37,18 +38,31 @@ struct Outbox {
     state: AppState,
     turn_id: String,
     route: ReplyRoute,
-    recipients: Option<Vec<String>>,
+    recipients: Arc<OnceCell<Vec<String>>>,
     messages: u32,
     live_call: bool,
+}
+
+impl Outbox {
+    /// The people are looked up once, by whoever asks first: the stream asks as it opens, so the
+    /// first message does not wait for the lookup.
+    async fn people(
+        recipients: &OnceCell<Vec<String>>,
+        state: &AppState,
+        conversation_id: &str,
+    ) -> Vec<String> {
+        recipients
+            .get_or_init(|| people(state, conversation_id))
+            .await
+            .clone()
+    }
 }
 
 #[async_trait]
 impl ReplyOutbox for Outbox {
     async fn send(&mut self, message: &Message) -> bool {
-        if self.recipients.is_none() {
-            self.recipients = Some(people(&self.state, self.route.conversation_id()).await);
-        }
-        let to = self.recipients.as_deref().unwrap_or_default();
+        let to = Self::people(&self.recipients, &self.state, self.route.conversation_id()).await;
+        let to = to.as_slice();
         let Some(payload) = self.route.encode(message).filter(|_| !to.is_empty()) else {
             return false;
         };
@@ -66,7 +80,7 @@ impl ReplyOutbox for Outbox {
         if self.messages == 0 {
             return;
         }
-        let people = self.recipients.as_ref().map_or(0, Vec::len);
+        let people = self.recipients.get().map_or(0, Vec::len);
         let total_ms = opened.elapsed().as_millis() as u64;
         if self.live_call {
             tracing::info!(
@@ -114,10 +128,18 @@ impl ReplyStream {
                 &turn.bot_id,
                 &turn.trigger_message_id,
             ),
-            recipients: None,
+            recipients: Arc::default(),
             messages: 0,
             live_call,
         };
+        let (recipients, state, conversation_id) = (
+            outbox.recipients.clone(),
+            state.clone(),
+            turn.conversation_id.clone(),
+        );
+        flow_like_types::tokio::spawn(async move {
+            Outbox::people(&recipients, &state, &conversation_id).await;
+        });
         Some(Self(reply_stream::ReplyStream::start(
             outbox,
             gate,
