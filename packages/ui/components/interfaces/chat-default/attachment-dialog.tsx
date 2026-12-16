@@ -17,16 +17,10 @@ import SearchIcon from "lucide-react/dist/esm/icons/search.js";
 import VideoIcon from "lucide-react/dist/esm/icons/video.js";
 import XIcon from "lucide-react/dist/esm/icons/x.js";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { toast } from "sonner";
 import { useIsMobile } from "../../../hooks/use-mobile";
 import { openExternalUrl } from "../../../lib/open-external";
-import { isTauri } from "../../../lib/platform";
 import { cn, humanFileSize } from "../../../lib/utils";
-import {
-	fetchFileBlob,
-	saveBlobAsFile,
-	shareFileOnIOS,
-} from "../../storage/save-download";
+import { downloadLinkedFile } from "../../storage/save-download";
 import { Badge } from "../../ui/badge";
 import { Button } from "../../ui/button";
 import {
@@ -107,65 +101,9 @@ export const canPreviewFile = (file: ProcessedAttachment) => {
 	);
 };
 
-async function fetchAttachment(
-	file: ProcessedAttachment,
-	fileName: string,
-): Promise<Blob | null> {
-	const preparing = file.isDataUrl
-		? undefined
-		: toast.loading(
-				i18next.t("common:preparingDownload", "Preparing download…"),
-			);
-	try {
-		return await fetchFileBlob(file.url, fileName);
-	} catch (error) {
-		console.warn("Fetching the attachment failed:", error);
-		if (!/^https?:/i.test(file.url)) throw error;
-		await openExternalUrl(file.url);
-		return null;
-	} finally {
-		if (preparing !== undefined) toast.dismiss(preparing);
-	}
-}
-
-async function saveAttachment(file: ProcessedAttachment): Promise<void> {
-	const fileName = file.name || "file";
-	const blob = await fetchAttachment(file, fileName);
-	if (!blob) return;
-
-	if (await shareFileOnIOS(blob, fileName)) return;
-
-	if (isTauri()) {
-		try {
-			const { save } = await import("@tauri-apps/plugin-dialog");
-			const { writeFile } = await import("@tauri-apps/plugin-fs");
-			const filePath = await save({
-				defaultPath: fileName,
-				filters: [
-					{ name: i18next.t("allFiles", "All Files"), extensions: ["*"] },
-				],
-			});
-			if (filePath) {
-				await writeFile(filePath, new Uint8Array(await blob.arrayBuffer()));
-			}
-			return;
-		} catch (e) {
-			console.warn("Tauri save failed, falling back to browser download", e);
-		}
-	}
-
-	saveBlobAsFile(blob, fileName);
-}
-
 /** Saves the file: the share sheet on iOS, a save dialog in the desktop app, a download in browsers. Never throws. */
-export async function downloadFile(file: ProcessedAttachment): Promise<void> {
-	try {
-		await saveAttachment(file);
-	} catch (error) {
-		console.error("Saving the attachment failed:", error);
-		toast.error(i18next.t("common:downloadFailed", "Download failed"));
-	}
-}
+export const downloadFile = (file: ProcessedAttachment): Promise<void> =>
+	downloadLinkedFile(file.url, file.name || "file");
 
 const opensAsLink = (file: ProcessedAttachment) => file.type === "website";
 
