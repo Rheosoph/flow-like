@@ -8,6 +8,8 @@ mod ml_tests {
     use crate::NodeLogic;
     #[cfg(feature = "execute")]
     use crate::ml::make_new_field;
+    #[cfg(feature = "execute")]
+    use flow_like_storage::arrow_schema::DataType;
     use crate::ml::{
         AccuracyMetrics, ConfusionMatrixResult, GridSearchEntry, GridSearchResult, KMeansCentroids,
         LinearCoefficients, ParameterSpec, RegressionMetrics, prediction::MLPredictNode,
@@ -269,6 +271,11 @@ mod ml_tests {
         let value = json!({"count": 42});
         let field = make_new_field(&value, "count").unwrap();
         assert_eq!(field.name(), "count");
+        assert_eq!(field.data_type(), &DataType::Int64);
+
+        let value = json!({"count": u64::MAX});
+        let field = make_new_field(&value, "count").unwrap();
+        assert_eq!(field.data_type(), &DataType::UInt64);
     }
 
     #[test]

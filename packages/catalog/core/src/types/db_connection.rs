@@ -1,11 +1,13 @@
 #[cfg(feature = "execute")]
 use flow_like::flow::execution::{InternalRun, context::ExecutionContext};
 #[cfg(feature = "execute")]
+use flow_like_storage::arrow_array::RecordBatch;
+#[cfg(feature = "execute")]
 use flow_like_storage::databases::vector::{
     VectorStore,
     buffered::{
         BufferedVectorStore, BufferedWriteError, BufferedWriteFailure, BufferedWriteKind,
-        BufferedWriteOrigin,
+        BufferedWriteOrigin, RenderRows,
     },
     lancedb::LanceDBVectorStore,
 };
@@ -134,6 +136,22 @@ impl CachedDB {
     > {
         let mut db = self.db.write().await;
         db.insert_with_origin(items, Self::write_origin(context))
+            .await?;
+        Ok(db.inner().last_write_receipt())
+    }
+
+    /// Inserts the rows of `batches` as they are where the table takes them, and as `rows`
+    /// otherwise. See [`BufferedVectorStore::insert_batches_with_origin`].
+    pub async fn insert_batches_from_with_receipt(
+        &self,
+        context: &ExecutionContext,
+        batches: Vec<RecordBatch>,
+        rows: RenderRows,
+    ) -> flow_like_types::Result<
+        Option<flow_like_storage::databases::vector::lancedb::LocalWriteReceipt>,
+    > {
+        let mut db = self.db.write().await;
+        db.insert_batches_with_origin(batches, rows, Self::write_origin(context))
             .await?;
         Ok(db.inner().last_write_receipt())
     }

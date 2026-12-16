@@ -1,4 +1,5 @@
 pub mod append_commit;
+pub mod batch_input;
 pub mod buffered;
 pub mod compare;
 pub mod lancedb;

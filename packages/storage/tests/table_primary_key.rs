@@ -188,19 +188,23 @@ async fn concurrent_upserts_mark_an_indexed_unkeyed_table() -> Result<()> {
     assert_one_row_per_raced_id(&db, &string_ids()).await
 }
 
-/// Non-negative JSON numbers infer as UInt64. lancedb's own key setter refuses that type,
-/// but Lance's conflict filter hashes it, so the store writes the marker itself.
+/// JSON integers infer as Int64; a key seeded above `i64::MAX` stays UInt64, the type of
+/// tables made before that. lancedb's own key setter refuses UInt64, but Lance's conflict
+/// filter hashes it, so the store writes the marker itself.
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
 async fn concurrent_upserts_of_new_numeric_ids_keep_one_row_each() -> Result<()> {
-    let db = TempDb::new();
-    let mut seed = db.open().await?;
-    seed.upsert(vec![json!({ "id": 0, "value": 0 })], "id".into())
-        .await?;
-    assert_eq!(seed.primary_key().await?.as_deref(), Some("id"));
+    for seed_id in [json!(0), json!(u64::MAX)] {
+        let db = TempDb::new();
+        let mut seed = db.open().await?;
+        seed.upsert(vec![json!({ "id": seed_id, "value": 0 })], "id".into())
+            .await?;
+        assert_eq!(seed.primary_key().await?.as_deref(), Some("id"));
 
-    let ids = [json!(1), json!(2), json!(3)];
-    race_upserts(&db, &ids).await?;
-    assert_one_row_per_raced_id(&db, &ids).await
+        let ids = [json!(1), json!(2), json!(3)];
+        race_upserts(&db, &ids).await?;
+        assert_one_row_per_raced_id(&db, &ids).await?;
+    }
+    Ok(())
 }
 
 #[tokio::test]

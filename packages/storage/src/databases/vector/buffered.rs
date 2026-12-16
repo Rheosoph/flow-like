@@ -1,5 +1,7 @@
 use super::VectorStore;
+use super::batch_input::InsertBatches;
 use super::lancedb::is_batch_wide_failure;
+use arrow_array::RecordBatch;
 use arrow_schema::Schema;
 use flow_like_types::{Cacheable, Result, Value, anyhow, async_trait};
 use std::any::Any;
@@ -79,9 +81,36 @@ struct BufferedItem {
     origin: Option<BufferedWriteOrigin>,
 }
 
+/// The JSON rows of an Arrow insert, rendered only when the batches cannot go as they are.
+pub type RenderRows = Arc<dyn Fn() -> Result<Vec<Value>> + Send + Sync>;
+
+struct BufferedBatches {
+    batches: Vec<RecordBatch>,
+    rows: RenderRows,
+    origin: Option<BufferedWriteOrigin>,
+}
+
+impl BufferedBatches {
+    fn len(&self) -> usize {
+        self.batches.iter().map(RecordBatch::num_rows).sum()
+    }
+}
+
 enum BufferedOp {
     Insert(Vec<BufferedItem>),
     Upsert(Vec<BufferedItem>, String),
+    InsertBatches(BufferedBatches),
+}
+
+impl BufferedOp {
+    fn origins(&self) -> Vec<Option<&BufferedWriteOrigin>> {
+        match self {
+            BufferedOp::Insert(items) | BufferedOp::Upsert(items, _) => {
+                items.iter().map(|item| item.origin.as_ref()).collect()
+            }
+            BufferedOp::InsertBatches(batches) => vec![batches.origin.as_ref()],
+        }
+    }
 }
 
 pub struct BufferedVectorStore<T: VectorStore> {
@@ -102,7 +131,7 @@ impl<T: VectorStore + 'static> Cacheable for BufferedVectorStore<T> {
     }
 }
 
-impl<T: VectorStore> BufferedVectorStore<T> {
+impl<T: VectorStore + InsertBatches> BufferedVectorStore<T> {
     /// Flushes once `batch_size` rows are queued; 0 writes every call through, like 1.
     pub fn new(inner: T, batch_size: usize) -> Self {
         Self {
@@ -124,6 +153,16 @@ impl<T: VectorStore> BufferedVectorStore<T> {
 
     pub fn inner_mut(&mut self) -> &mut T {
         &mut self.inner
+    }
+
+    /// The store to read from, refused while writes wait as the trait's reads refuse them.
+    pub fn readable(&self) -> Result<&T> {
+        if !self.buffer.is_empty() {
+            return Err(anyhow!(
+                "BufferedVectorStore has unflushed writes — call flush() before reading"
+            ));
+        }
+        Ok(&self.inner)
     }
 
     /// Drops every queued write without persisting it. Used when the target
@@ -150,21 +189,18 @@ impl<T: VectorStore> BufferedVectorStore<T> {
     pub fn pending_write_origins(&self) -> Vec<BufferedWriteOrigin> {
         self.buffer
             .iter()
-            .flat_map(|operation| match operation {
-                BufferedOp::Insert(items) | BufferedOp::Upsert(items, _) => items.iter(),
-            })
-            .filter_map(|item| item.origin.clone())
+            .flat_map(BufferedOp::origins)
+            .flatten()
+            .cloned()
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect()
     }
 
     pub fn has_unattributed_pending_writes(&self) -> bool {
-        self.buffer.iter().any(|operation| match operation {
-            BufferedOp::Insert(items) | BufferedOp::Upsert(items, _) => {
-                items.iter().any(|item| item.origin.is_none())
-            }
-        })
+        self.buffer
+            .iter()
+            .any(|operation| operation.origins().iter().any(Option::is_none))
     }
 
     async fn flush_buffer(&mut self) -> Result<()> {
@@ -195,6 +231,9 @@ impl<T: VectorStore> BufferedVectorStore<T> {
                     }
                     failures
                         .extend(Self::write_smart(&mut self.inner, merged, Some(&id_field)).await);
+                }
+                BufferedOp::InsertBatches(batches) => {
+                    failures.extend(Self::write_batches(&mut self.inner, batches).await);
                 }
             }
         }
@@ -312,6 +351,47 @@ impl<T: VectorStore> BufferedVectorStore<T> {
         failures
     }
 
+    /// Writes the batches as they are where the table takes them. Otherwise, and when that
+    /// write fails for something in the rows, their JSON rows go as a JSON insert would, so
+    /// rejected rows are isolated the same way. A failure every subset would repeat fails the
+    /// rows once, as it fails a JSON insert.
+    async fn write_batches(inner: &mut T, batches: BufferedBatches) -> Vec<BufferedWriteFailure> {
+        match inner.insert_batches(&batches.batches).await {
+            Ok(true) => return Vec::new(),
+            Ok(false) => {}
+            Err(error) if is_batch_wide_failure(&error) => {
+                return Self::batch_failures(&batches, &error);
+            }
+            Err(error) => eprintln!(
+                "[BufferedVectorStore] Arrow insert of {} record(s) failed, writing their rows: {error:#}",
+                batches.len()
+            ),
+        }
+        let items = match (batches.rows)() {
+            Ok(rows) => rows
+                .into_iter()
+                .map(|value| BufferedItem {
+                    value,
+                    origin: batches.origin.clone(),
+                })
+                .collect(),
+            Err(error) => return Self::batch_failures(&batches, &error),
+        };
+        Self::write_smart(inner, items, None).await
+    }
+
+    fn batch_failures(
+        batches: &BufferedBatches,
+        error: &flow_like_types::Error,
+    ) -> Vec<BufferedWriteFailure> {
+        let failure = BufferedWriteFailure {
+            origin: batches.origin.clone(),
+            operation: BufferedWriteKind::Insert,
+            error: format!("{error:#}"),
+        };
+        vec![failure; batches.len().max(1)]
+    }
+
     /// Splits a rejected batch until the rejected rows are isolated. A failure
     /// no subset can avoid (storage, credentials, a missing table, losing every
     /// commit race) fails the batch once instead: each split would repeat it,
@@ -401,6 +481,10 @@ impl<T: VectorStore> BufferedVectorStore<T> {
             Some(id_field) => BufferedOp::Upsert(items, id_field),
             None => BufferedOp::Insert(items),
         });
+        self.flush_when_full(origin).await
+    }
+
+    async fn flush_when_full(&mut self, origin: Option<BufferedWriteOrigin>) -> Result<()> {
         if self.buffered_count < self.batch_size {
             return Ok(());
         }
@@ -439,10 +523,33 @@ impl<T: VectorStore> BufferedVectorStore<T> {
     ) -> Result<()> {
         self.enqueue(items, None, Some(origin)).await
     }
+
+    /// Queues the rows of `batches` like [`Self::insert_with_origin`] queues JSON rows. At the
+    /// flush they go as Arrow where the table takes them as they are, and as `rows` otherwise;
+    /// a durably logged table takes `rows` now.
+    pub async fn insert_batches_with_origin(
+        &mut self,
+        batches: Vec<RecordBatch>,
+        rows: RenderRows,
+        origin: BufferedWriteOrigin,
+    ) -> Result<()> {
+        self.inner.ensure_writable()?;
+        if self.inner.is_durably_managed() {
+            return self.inner.insert(rows()?).await;
+        }
+        let batches = BufferedBatches {
+            batches,
+            rows,
+            origin: Some(origin.clone()),
+        };
+        self.buffered_count += batches.len();
+        self.buffer.push(BufferedOp::InsertBatches(batches));
+        self.flush_when_full(Some(origin)).await
+    }
 }
 
 #[async_trait]
-impl<T: VectorStore + 'static> VectorStore for BufferedVectorStore<T> {
+impl<T: VectorStore + InsertBatches + 'static> VectorStore for BufferedVectorStore<T> {
     fn is_durably_managed(&self) -> bool {
         self.inner.is_durably_managed()
     }
@@ -612,22 +719,31 @@ mod tests {
     use flow_like_types::json::json;
 
     /// Rejects every batch holding a row flagged `bad`, or every write during an outage.
+    /// Arrow rows meet `arrow`; taken, they are written as their JSON rows.
     #[derive(Default)]
     struct ScriptedStore {
         attempts: usize,
         outage: bool,
         written: Vec<Value>,
+        arrow: ArrowReply,
+        arrow_writes: usize,
+        durable: bool,
+    }
+
+    #[derive(Clone, Copy, Default)]
+    enum ArrowReply {
+        #[default]
+        Decline,
+        Take,
+        Reject,
+        Outage,
     }
 
     impl ScriptedStore {
         fn write(&mut self, items: Vec<Value>) -> Result<()> {
             self.attempts += 1;
             if self.outage {
-                return Err(object_store::Error::Generic {
-                    store: "test",
-                    source: "credentials expired".into(),
-                }
-                .into());
+                return Err(outage());
             }
             if items.iter().any(|item| item["bad"] == json!(true)) {
                 return Err(TableInputRejected("row rejected".to_string()).into());
@@ -637,8 +753,39 @@ mod tests {
         }
     }
 
+    fn outage() -> flow_like_types::Error {
+        object_store::Error::Generic {
+            store: "test",
+            source: "credentials expired".into(),
+        }
+        .into()
+    }
+
+    #[async_trait]
+    impl InsertBatches for ScriptedStore {
+        async fn insert_batches(&mut self, batches: &[RecordBatch]) -> Result<bool> {
+            match self.arrow {
+                ArrowReply::Decline => Ok(false),
+                ArrowReply::Take => {
+                    self.arrow_writes += 1;
+                    for batch in batches {
+                        self.written
+                            .extend(crate::arrow_utils::record_batch_to_value(batch)?);
+                    }
+                    Ok(true)
+                }
+                ArrowReply::Reject => Err(TableInputRejected("arrow rejected".into()).into()),
+                ArrowReply::Outage => Err(outage()),
+            }
+        }
+    }
+
     #[async_trait]
     impl VectorStore for ScriptedStore {
+        fn is_durably_managed(&self) -> bool {
+            self.durable
+        }
+
         async fn vector_search(
             &self,
             _: Vec<f64>,
@@ -805,6 +952,176 @@ mod tests {
             .expect_err("the triggering node's own rows were rejected");
         let report = error.downcast_ref::<BufferedWriteError>().unwrap();
         assert_eq!(report.failures.len(), 2);
+        Ok(())
+    }
+
+    /// Arrow rows of `ids`, flagged `bad` where `bad` holds, with a counter of how often their
+    /// JSON rows were rendered.
+    fn arrow_rows(
+        ids: std::ops::Range<i64>,
+        bad: impl Fn(i64) -> bool,
+    ) -> (
+        Vec<RecordBatch>,
+        RenderRows,
+        Arc<std::sync::atomic::AtomicUsize>,
+    ) {
+        let batch = RecordBatch::try_from_iter([
+            (
+                "id",
+                Arc::new(arrow_array::Int64Array::from_iter_values(ids.clone()))
+                    as arrow_array::ArrayRef,
+            ),
+            (
+                "bad",
+                Arc::new(arrow_array::BooleanArray::from(
+                    ids.map(&bad).collect::<Vec<_>>(),
+                )),
+            ),
+        ])
+        .unwrap();
+        let renders = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let rendered = batch.clone();
+        let counter = renders.clone();
+        let rows: RenderRows = Arc::new(move || {
+            counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            crate::arrow_utils::record_batch_to_value(&rendered)
+        });
+        (vec![batch], rows, renders)
+    }
+
+    fn renders(counter: &std::sync::atomic::AtomicUsize) -> usize {
+        counter.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn written_ids(store: &ScriptedStore) -> Vec<i64> {
+        store
+            .written
+            .iter()
+            .map(|row| row["id"].as_i64().unwrap())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn arrow_rows_keep_their_place_among_json_rows() -> Result<()> {
+        for (reply, arrow_writes, rendered) in
+            [(ArrowReply::Take, 1, 0), (ArrowReply::Decline, 0, 1)]
+        {
+            let store = ScriptedStore {
+                arrow: reply,
+                ..ScriptedStore::default()
+            };
+            let mut db = BufferedVectorStore::new(store, 1000);
+            db.insert(vec![json!({"id": 0, "bad": false})]).await?;
+            let (batches, rows, counter) = arrow_rows(1..3, |_| false);
+            db.insert_batches_with_origin(batches, rows, origin("arrow"))
+                .await?;
+            db.insert(vec![json!({"id": 3, "bad": false})]).await?;
+            assert_eq!(db.pending_write_origins(), vec![origin("arrow")]);
+
+            db.flush().await?;
+            assert_eq!(written_ids(db.inner()), vec![0, 1, 2, 3]);
+            assert_eq!(db.inner().arrow_writes, arrow_writes);
+            assert_eq!(renders(&counter), rendered);
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn rejected_arrow_rows_go_as_json_rows_and_the_bad_row_is_isolated() -> Result<()> {
+        let store = ScriptedStore {
+            arrow: ArrowReply::Reject,
+            ..ScriptedStore::default()
+        };
+        let mut db = BufferedVectorStore::new(store, 1000);
+        let (batches, rows, counter) = arrow_rows(0..8, |id| id == 3);
+        db.insert_batches_with_origin(batches, rows, origin("arrow"))
+            .await?;
+
+        let error = db.flush().await.expect_err("row 3 is rejected");
+        let report = error.downcast_ref::<BufferedWriteError>().unwrap();
+        assert_eq!(report.failures.len(), 1);
+        assert_eq!(report.failures[0].origin, Some(origin("arrow")));
+        assert_eq!(written_ids(db.inner()), vec![0, 1, 2, 4, 5, 6, 7]);
+        assert_eq!(renders(&counter), 1);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_batch_wide_arrow_failure_fails_the_rows_once() -> Result<()> {
+        let store = ScriptedStore {
+            arrow: ArrowReply::Outage,
+            ..ScriptedStore::default()
+        };
+        let mut db = BufferedVectorStore::new(store, 1000);
+        let (batches, rows, counter) = arrow_rows(0..8, |_| false);
+        db.insert_batches_with_origin(batches, rows, origin("arrow"))
+            .await?;
+
+        let error = db.flush().await.expect_err("storage is down");
+        let report = error.downcast_ref::<BufferedWriteError>().unwrap();
+        assert_eq!(report.failures.len(), 8);
+        assert!(
+            report
+                .failures
+                .iter()
+                .all(|failure| failure.origin == Some(origin("arrow")))
+        );
+        assert_eq!(renders(&counter), 0);
+        assert_eq!(db.inner().attempts, 0);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn rows_that_fail_to_render_fail_with_their_origin() -> Result<()> {
+        let mut db = BufferedVectorStore::new(ScriptedStore::default(), 1000);
+        let (batches, _, _) = arrow_rows(0..4, |_| false);
+        let rows: RenderRows = Arc::new(|| Err(anyhow!("buffers disagree with their type")));
+        db.insert_batches_with_origin(batches, rows, origin("arrow"))
+            .await?;
+
+        let error = db.flush().await.expect_err("the rows cannot render");
+        let report = error.downcast_ref::<BufferedWriteError>().unwrap();
+        assert_eq!(report.failures.len(), 4);
+        assert!(report.failures[0].error.contains("buffers disagree"));
+        assert_eq!(report.failures[0].origin, Some(origin("arrow")));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn arrow_rows_count_toward_the_threshold() -> Result<()> {
+        let store = ScriptedStore {
+            arrow: ArrowReply::Take,
+            ..ScriptedStore::default()
+        };
+        let mut db = BufferedVectorStore::new(store, 4);
+        let (batches, rows, _) = arrow_rows(0..2, |_| false);
+        db.insert_batches_with_origin(batches, rows, origin("a"))
+            .await?;
+        assert!(db.is_dirty());
+        let (batches, rows, _) = arrow_rows(2..4, |_| false);
+        db.insert_batches_with_origin(batches, rows, origin("b"))
+            .await?;
+        assert!(!db.is_dirty());
+        assert_eq!(written_ids(db.inner()), vec![0, 1, 2, 3]);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_durably_logged_table_takes_the_json_rows_now() -> Result<()> {
+        let store = ScriptedStore {
+            arrow: ArrowReply::Take,
+            durable: true,
+            ..ScriptedStore::default()
+        };
+        let mut db = BufferedVectorStore::new(store, 1000);
+        let (batches, rows, counter) = arrow_rows(0..3, |_| false);
+        db.insert_batches_with_origin(batches, rows, origin("arrow"))
+            .await?;
+
+        assert!(!db.is_dirty());
+        assert_eq!(written_ids(db.inner()), vec![0, 1, 2]);
+        assert_eq!(db.inner().arrow_writes, 0);
+        assert_eq!(renders(&counter), 1);
         Ok(())
     }
 

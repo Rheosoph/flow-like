@@ -123,7 +123,7 @@ async fn version(store: &LanceDBVectorStore) -> u64 {
     store.raw().await.unwrap().version().await.unwrap()
 }
 
-async fn ids(store: &LanceDBVectorStore) -> Vec<u64> {
+async fn ids(store: &LanceDBVectorStore) -> Vec<i64> {
     let table = store.raw().await.unwrap();
     table.checkout_latest().await.unwrap();
     let batches = table
@@ -138,7 +138,7 @@ async fn ids(store: &LanceDBVectorStore) -> Vec<u64> {
     for batch in batches {
         let column = batch.column_by_name("id").unwrap();
         let column =
-            arrow_array::cast::AsArray::as_primitive::<arrow_array::types::UInt64Type>(column);
+            arrow_array::cast::AsArray::as_primitive::<arrow_array::types::Int64Type>(column);
         ids.extend(column.iter().flatten());
     }
     ids.sort_unstable();
@@ -188,7 +188,7 @@ async fn committed_record_batch_append_is_visible() {
     let batch = RecordBatch::try_new(
         schema.clone(),
         vec![
-            Arc::new(arrow_array::UInt64Array::from(vec![7_u64])),
+            Arc::new(arrow_array::Int64Array::from(vec![7_i64])),
             Arc::new(arrow_array::LargeStringArray::from(vec!["x"])),
         ],
     )
@@ -300,11 +300,11 @@ async fn a_batch_commit_records_every_append_id() {
     let dataset = Arc::new(lance::Dataset::open(&fixture.committer.uri).await.unwrap());
     let schema = fixture.store.raw().await.unwrap().schema().await.unwrap();
     let mut staged = Vec::new();
-    for (id, append_id) in [(5_u64, "run-1/a"), (6, "run-2/b")] {
+    for (id, append_id) in [(5_i64, "run-1/a"), (6, "run-2/b")] {
         let batch = RecordBatch::try_new(
             schema.clone(),
             vec![
-                Arc::new(arrow_array::UInt64Array::from(vec![id])),
+                Arc::new(arrow_array::Int64Array::from(vec![id])),
                 Arc::new(arrow_array::LargeStringArray::from(vec!["x"])),
             ],
         )
