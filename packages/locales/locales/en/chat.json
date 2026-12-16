@@ -508,6 +508,8 @@
 	"usageReceipt": {
 		"callMeta": "{{input}} in · {{output}} out",
 		"callMetaCached": "{{input}} in ({{cached}} cached) · {{output}} out",
+		"cacheMiss": "cache miss: {{reason}}",
+		"cacheMissTitle": "The prompt cache missed: {{reason}}",
 		"calls": "Calls",
 		"close": "Close",
 		"contextTab": "Context & cache",
@@ -515,6 +517,8 @@
 		"copy": "Copy usage as JSON",
 		"copyFailed": "Couldn't copy the usage",
 		"cost": "Cost",
+		"firstToken": "first token after {{time}}",
+		"firstToolCall": "first tool call after {{time}}",
 		"localCost": "local",
 		"model": "Model",
 		"modelCount_one": "{{count}} model",
