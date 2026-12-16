@@ -85,11 +85,6 @@ impl<T: ?Sized + Send + Sync> FactoryCache<T> {
         entry.clone()
     }
 
-    pub fn remove(&self, key: &str) {
-        let removed = self.entries.lock().remove(key);
-        drop(removed);
-    }
-
     #[cfg(test)]
     pub fn contains(&self, key: &str) -> bool {
         self.entries

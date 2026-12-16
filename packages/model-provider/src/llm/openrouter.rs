@@ -4,7 +4,7 @@ use super::{
     ModelLogic, UsageReportingMode, extract_headers,
     media::{self, MediaDialect},
     merge_additional_params, output_budget_as_body_param,
-    prompt_cache::{CacheBreakpoints, CacheDialect, is_openrouter_claude},
+    prompt_cache::{CacheBreakpoints, CacheDialect},
     user_media::{self, leading_bytes},
 };
 use crate::authorization::AuthorizedHttpClient;
@@ -74,12 +74,12 @@ impl OpenRouterModel {
         )
     }
 
-    /// A hosted Bit through the Flow-Like API. Its requests name the Bit, so `upstream_model`,
-    /// the model its catalog entry names, decides whether a stable system head is cached.
+    /// A hosted Bit through the Flow-Like API. Its requests name the Bit, not its model, so
+    /// `claude` (see `prompt_cache::hosted_routes_to_claude`) decides whether a stable system head is cached.
     pub async fn from_provider_with_authorizer(
         provider: &ModelProvider,
         authorizer: Option<Arc<dyn RequestAuthorizer>>,
-        upstream_model: Option<&str>,
+        claude: bool,
     ) -> anyhow::Result<Self> {
         let http_client = match authorizer {
             Some(authorizer) => AuthorizedHttpClient::new(
@@ -95,8 +95,8 @@ impl OpenRouterModel {
                     })?,
             )?,
             None => AuthorizedHttpClient::default(),
-        };
-        let claude = upstream_model.is_some_and(is_openrouter_claude);
+        }
+        .hosted_relay();
         Self::with_http_client(
             provider,
             CacheBreakpoints::new(http_client, CacheDialect::OpenRouter { claude }),
@@ -231,6 +231,7 @@ mod tests {
     use super::*;
     use crate::history::{Content, ContentType, HistoryMessage, MessageContent, Role};
     use crate::llm::LLMCallback;
+    use crate::llm::prompt_cache::hosted_routes_to_claude;
     use crate::llm::test_support::{chat_completion, json_response, serve_once, sse_response};
     use crate::response_chunk::ResponseChunk;
     use rig::completion::Completion;
@@ -681,9 +682,13 @@ mod tests {
     const STABLE: &str = "You are Ada, one of your owner's bots.\n\n## WHAT YOU CAN DO\nSearch.";
     const CONTEXT: &str = "## CONTEXT\nIt is Friday, 09:30.";
 
-    /// The body of one bot-turn call. `upstream` builds the client for a hosted Bit whose catalog
-    /// names that model; `stable` runs the call with that stable system head.
-    async fn bot_turn_body(upstream: Option<&str>, model_id: &str, stable: Option<&str>) -> String {
+    /// The body of one bot-turn call. `hosted_claude` builds the client for a hosted Bit that
+    /// routes to Claude or not; `stable` runs the call with that stable system head.
+    async fn bot_turn_body(
+        hosted_claude: Option<bool>,
+        model_id: &str,
+        stable: Option<&str>,
+    ) -> String {
         let (endpoint, server) =
             serve_once(json_response(chat_completion(model_id, "stop", 1))).await;
         let provider = ModelProvider {
@@ -697,12 +702,10 @@ mod tests {
                 ("endpoint".to_string(), json!(endpoint)),
             ])),
         };
-        let model = match upstream {
-            Some(upstream) => {
-                OpenRouterModel::from_provider_with_authorizer(&provider, None, Some(upstream))
-                    .await
-                    .unwrap()
-            }
+        let model = match hosted_claude {
+            Some(claude) => OpenRouterModel::from_provider_with_authorizer(&provider, None, claude)
+                .await
+                .unwrap(),
             None => OpenRouterModel::from_provider(&provider, ProviderEgress::Open)
                 .await
                 .unwrap(),
@@ -736,9 +739,10 @@ mod tests {
 
     #[tokio::test]
     async fn claude_bot_turns_cache_the_stable_head_direct_and_hosted() {
-        for (upstream, model_id) in [(None, MODEL), (Some(MODEL), "bit-id")] {
+        let hosted = hosted_routes_to_claude(None, Some(MODEL), None);
+        for (hosted_claude, model_id) in [(None, MODEL), (Some(hosted), "bit-id")] {
             let body: Value =
-                serde_json::from_str(&bot_turn_body(upstream, model_id, Some(STABLE)).await)
+                serde_json::from_str(&bot_turn_body(hosted_claude, model_id, Some(STABLE)).await)
                     .unwrap();
 
             assert_eq!(body["model"], model_id);
@@ -762,15 +766,35 @@ mod tests {
 
     #[tokio::test]
     async fn other_models_send_the_same_bytes_with_or_without_a_stable_head() {
-        for (upstream, model_id) in [
+        let gpt_preset = hosted_routes_to_claude(None, Some("@preset/gpt-fast"), Some("gpt-6-2"));
+        assert!(!gpt_preset);
+        for (hosted_claude, model_id) in [
             (None, "openai/gpt-4o-mini"),
-            (Some("openai/gpt-4o-mini"), "bit-id"),
+            (Some(false), "bit-id"),
+            (Some(gpt_preset), "bit-id"),
             (None, "bit-id"),
         ] {
-            let plain = bot_turn_body(upstream, model_id, None).await;
-            let scoped = bot_turn_body(upstream, model_id, Some(STABLE)).await;
-            assert_eq!(plain, scoped, "{model_id} upstream={upstream:?}");
+            let plain = bot_turn_body(hosted_claude, model_id, None).await;
+            let scoped = bot_turn_body(hosted_claude, model_id, Some(STABLE)).await;
+            assert_eq!(plain, scoped, "{model_id} hosted={hosted_claude:?}");
             assert!(!plain.contains("cache_control"), "{plain}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_claude_preset_bit_caches_the_stable_head() {
+        let params = HashMap::new();
+        for (params, slug) in [
+            (Some(&params), Some("claude-sonnet-5-5")),
+            (
+                Some(&HashMap::from([("routes_to_claude".into(), json!(true))])),
+                None,
+            ),
+        ] {
+            let claude = hosted_routes_to_claude(params, Some("@preset/claude-sonnet"), slug);
+            assert!(claude, "{slug:?}");
+            let body = bot_turn_body(Some(claude), "bit-id", Some(STABLE)).await;
+            assert_eq!(body.matches("cache_control").count(), 2, "{body}");
         }
     }
 }

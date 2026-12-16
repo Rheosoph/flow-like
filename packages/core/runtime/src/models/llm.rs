@@ -66,10 +66,61 @@ impl ExecutionSettings {
     }
 }
 
+/// A cached client only serves the token or authorizer in its key, so the TTL only bounds how
+/// long an idle client keeps its connections and its credential in memory.
+const HOSTED_MODEL_TTL: Duration = Duration::from_secs(240);
+const HOSTED_MODEL_CAPACITY: u64 = 1_024;
+
+/// A hosted proxy client and the authorizer it was built for. Holding the authorizer keeps
+/// its address, which is part of the cache key, from being reused while the entry lives.
+#[derive(Clone)]
+struct HostedModel {
+    model: Arc<dyn ModelLogic>,
+    _authorizer: Option<Arc<dyn flow_like_types::authorization::RequestAuthorizer>>,
+}
+
+/// Every input of a hosted client is in its key: the proxy endpoint, the usage headers, the
+/// snapshot token when there is no authorizer, and the authorizer's identity. A refreshed
+/// token or another caller's credential therefore never reaches an existing client.
+fn hosted_model_key(
+    hosted_type: &str,
+    provider: &ModelProvider,
+    upstream_model: Option<&str>,
+    routes_to_claude: bool,
+    authorizer: Option<&Arc<dyn flow_like_types::authorization::RequestAuthorizer>>,
+) -> String {
+    let params: Option<std::collections::BTreeMap<_, _>> = provider
+        .params
+        .as_ref()
+        .map(|params| params.iter().collect());
+    let inputs = json::to_vec(&(
+        hosted_type,
+        &provider.provider_name,
+        &provider.model_id,
+        &provider.version,
+        provider.api_surface_or_default().as_str(),
+        upstream_model,
+        routes_to_claude,
+        params,
+    ))
+    .unwrap_or_default();
+    let inputs = blake3::hash(&inputs).to_hex();
+    let authority = authorizer.map_or(0, |authorizer| {
+        Arc::as_ptr(authorizer).cast::<()>() as usize
+    });
+    format!(
+        "{}#{}#{authority:x}",
+        provider.model_id.as_deref().unwrap_or_default(),
+        &inputs[..32]
+    )
+}
+
 /// Shared by every run without an outer lock: builds of one cache key coalesce, builds of other
 /// keys proceed in parallel, so a cold start or an unlock prompt never stalls unrelated models.
 pub struct ModelFactory {
     models: FactoryCache<dyn ModelLogic>,
+    /// Rounds of one turn reuse a hosted client and with it its connections and TLS sessions.
+    hosted_models: moka::sync::Cache<String, HostedModel>,
     pub(super) systemone_models:
         FactoryCache<dyn flow_like_model_provider::systemone::SystemOneModelLogic>,
     pub(super) execution_settings: RwLock<ExecutionSettings>,
@@ -293,6 +344,10 @@ impl ModelFactory {
     pub fn new() -> Self {
         Self {
             models: FactoryCache::default(),
+            hosted_models: moka::sync::Cache::builder()
+                .max_capacity(HOSTED_MODEL_CAPACITY)
+                .time_to_live(HOSTED_MODEL_TTL)
+                .build(),
             systemone_models: FactoryCache::default(),
             execution_settings: RwLock::new(ExecutionSettings::new()),
         }
@@ -300,6 +355,36 @@ impl ModelFactory {
 
     pub fn set_execution_settings(&self, settings: ExecutionSettings) {
         *self.execution_settings.write() = settings;
+    }
+
+    /// The Bit's context window within the configured local limit; `None` when the Bit
+    /// declares none.
+    fn local_context_window(&self, bit: &Bit) -> Option<u32> {
+        let limit = match self.execution_settings.read().max_context_size {
+            0 => DEFAULT_MAX_CONTEXT_SIZE,
+            size => size,
+        };
+        let limit = u32::try_from(limit).unwrap_or(u32::MAX);
+        bit.try_to_context_length()
+            .filter(|length| *length > 0)
+            .map(|length| length.min(limit))
+    }
+
+    /// Ollama loads a model with the context its request names and reloads it for another one,
+    /// so every request of an Ollama Bit names the Bit's context window. A Bit's own `num_ctx`
+    /// wins.
+    fn with_ollama_context(&self, bit: &Bit, mut provider: ModelProvider) -> ModelProvider {
+        if !matches!(provider.provider_name.as_str(), "ollama" | "custom:ollama") {
+            return provider;
+        }
+        if let Some(window) = self.local_context_window(bit) {
+            provider
+                .params
+                .get_or_insert_default()
+                .entry("num_ctx".to_string())
+                .or_insert_with(|| flow_like_types::Value::from(window));
+        }
+        provider
     }
 
     async fn build_standard_model(
@@ -562,6 +647,7 @@ impl ModelFactory {
             .ok_or_else(|| flow_like_types::anyhow!("Model type not supported"))?;
         let provider = model_provider.provider_name.trim().to_ascii_lowercase();
         model_provider.provider_name = provider.clone();
+        let model_provider = self.with_ollama_context(bit, model_provider);
 
         if let Some(endpoint) =
             device::resolve_endpoint(bit, &app_state, usage_context.as_ref()).await?
@@ -580,10 +666,9 @@ impl ModelFactory {
         }
 
         if is_hosted_provider_name(&provider) {
-            // Legacy callers still supply a token snapshot. Live-authorized
-            // clients resolve their lease at dispatch, including retained agents.
-            self.models.remove(&bit.id);
-
+            // Legacy callers still supply a token snapshot, which is part of the cache key, so
+            // a refreshed token builds a new client. Live-authorized clients resolve their lease
+            // at dispatch, including retained agents.
             let authorizer = app_state.request_authorizer.clone();
             let access_token = app_state
                 .hosted_model_token
@@ -598,12 +683,6 @@ impl ModelFactory {
                     bit.id
                 ));
             }
-            tracing::debug!(
-                bit_id = %bit.id,
-                provider = %provider,
-                "Building hosted model (no-cache)"
-            );
-
             let mut model_provider = model_provider.clone();
             let upstream_model = model_provider.model_id.clone();
             // Only fields required by the trusted Flow-Like proxy are passed to
@@ -682,6 +761,24 @@ impl ModelFactory {
                 )
             };
 
+            let routes_to_claude =
+                flow_like_model_provider::llm::prompt_cache::hosted_routes_to_claude(
+                    model_provider.params.as_ref(),
+                    upstream_model.as_deref(),
+                    bit.model_slug
+                        .as_deref()
+                        .or(bit.model_evaluation.as_ref().map(|e| e.slug.as_str())),
+                );
+            let key = hosted_model_key(
+                hosted_type,
+                &model_provider,
+                upstream_model.as_deref(),
+                routes_to_claude,
+                authorizer.as_ref(),
+            );
+            if let Some(cached) = self.hosted_models.get(&key) {
+                return Ok(cached.model);
+            }
             let model: Arc<dyn ModelLogic> = match hosted_type {
                 "openrouter" if api_surface.is_responses() => {
                     return Err(reject_responses("openrouter"));
@@ -690,7 +787,7 @@ impl ModelFactory {
                     OpenRouterModel::from_provider_with_authorizer(
                         &model_provider,
                         authorizer.clone(),
-                        upstream_model.as_deref(),
+                        routes_to_claude,
                     )
                     .await
                     .map_err(|e| {
@@ -733,6 +830,13 @@ impl ModelFactory {
                 }
             };
 
+            self.hosted_models.insert(
+                key,
+                HostedModel {
+                    model: model.clone(),
+                    _authorizer: authorizer,
+                },
+            );
             return Ok(model);
         }
 
@@ -745,6 +849,7 @@ impl ModelFactory {
     pub fn gc(&self) {
         self.models.gc(Instant::now(), MODEL_IDLE_TTL);
         self.systemone_models.gc(Instant::now(), MODEL_IDLE_TTL);
+        self.hosted_models.run_pending_tasks();
     }
 }
 
@@ -1460,6 +1565,170 @@ mod tests {
         };
 
         assert!(error.to_string().contains("requires an access token"));
+    }
+
+    mod hosted_cache {
+        use super::*;
+        use flow_like_types::authorization::{
+            AuthorizationFuture, AuthorizationRequest, RequestAuthorizer,
+        };
+
+        struct Lease;
+        impl RequestAuthorizer for Lease {
+            fn authorize<'a>(&'a self, _: AuthorizationRequest<'a>) -> AuthorizationFuture<'a> {
+                unreachable!("building a client never authorizes a request")
+            }
+        }
+
+        fn state_with(
+            hosted_model_token: Option<&str>,
+            authorizer: Option<Arc<dyn RequestAuthorizer>>,
+        ) -> Arc<FlowLikeState> {
+            let store = FlowLikeStore::Memory(Arc::new(
+                flow_like_storage::object_store::memory::InMemory::new(),
+            ));
+            let mut state = FlowLikeState::new(
+                FlowLikeConfig::with_default_store(store),
+                crate::utils::http::HTTPClient::new_without_refetch(),
+            );
+            state.hosted_model_token = hosted_model_token.map(ToOwned::to_owned);
+            state.request_authorizer = authorizer;
+            Arc::new(state)
+        }
+
+        fn run(run_id: &str) -> Option<ModelUsageContext> {
+            Some(ModelUsageContext {
+                app_id: Some("app-1".into()),
+                run_id: Some(run_id.into()),
+                api_base_url: Some("https://api.example/api/v1".into()),
+            })
+        }
+
+        async fn client(
+            factory: &ModelFactory,
+            bit: &str,
+            state: &Arc<FlowLikeState>,
+            token: &str,
+            context: Option<ModelUsageContext>,
+        ) -> Arc<dyn ModelLogic> {
+            factory
+                .build_inner(
+                    &completion_bit(bit, "hosted:openrouter"),
+                    state.clone(),
+                    Some(token.into()),
+                    context,
+                )
+                .await
+                .unwrap_or_else(|error| panic!("hosted client for {bit} failed: {error}"))
+        }
+
+        #[tokio::test]
+        async fn rounds_of_one_run_share_a_client_but_no_other_credential_reaches_it() {
+            let factory = ModelFactory::new();
+            let state = state_with(None, None);
+            let first = client(&factory, "bit-a", &state, "jwt-1", run("run-1")).await;
+            let again = client(&factory, "bit-a", &state, "jwt-1", run("run-1")).await;
+            assert!(
+                Arc::ptr_eq(&first, &again),
+                "a round of the same run rebuilt its client"
+            );
+
+            let other_user = client(&factory, "bit-a", &state, "jwt-2", run("run-1")).await;
+            let other_run = client(&factory, "bit-a", &state, "jwt-1", run("run-2")).await;
+            let other_bit = client(&factory, "bit-b", &state, "jwt-1", run("run-1")).await;
+            let unscoped = client(&factory, "bit-a", &state, "jwt-1", None).await;
+            for (case, model) in [
+                ("another token", &other_user),
+                ("another run", &other_run),
+                ("another bit", &other_bit),
+                ("no usage context", &unscoped),
+            ] {
+                assert!(!Arc::ptr_eq(&first, model), "{case} reused a client");
+            }
+
+            let scoped = state_with(Some("executor-jwt"), None);
+            let executor = client(&factory, "bit-a", &scoped, "jwt-1", run("run-1")).await;
+            assert!(
+                !Arc::ptr_eq(&first, &executor),
+                "the run's own model token must replace the caller's"
+            );
+        }
+
+        #[tokio::test]
+        async fn a_live_authorized_client_is_shared_only_by_its_own_authorizer() {
+            let factory = ModelFactory::new();
+            let lease: Arc<dyn RequestAuthorizer> = Arc::new(Lease);
+            let state = state_with(None, Some(lease.clone()));
+            let first = client(&factory, "bit-a", &state, "ignored-1", run("run-1")).await;
+            let again = client(&factory, "bit-a", &state, "ignored-2", run("run-1")).await;
+            assert!(
+                Arc::ptr_eq(&first, &again),
+                "an authorizer resolves its own lease, so the snapshot token is not part of its key"
+            );
+
+            let other = state_with(None, Some(Arc::new(Lease)));
+            let theirs = client(&factory, "bit-a", &other, "ignored-1", run("run-1")).await;
+            assert!(
+                !Arc::ptr_eq(&first, &theirs),
+                "another authorizer reused a client"
+            );
+        }
+
+        #[tokio::test]
+        async fn hosted_clients_expire_and_stay_bounded() {
+            let factory = ModelFactory::new();
+            let policy = factory.hosted_models.policy();
+            assert_eq!(policy.time_to_live(), Some(HOSTED_MODEL_TTL));
+            assert_eq!(policy.max_capacity(), Some(HOSTED_MODEL_CAPACITY));
+
+            let state = state_with(None, None);
+            client(&factory, "bit-a", &state, "jwt-1", run("run-1")).await;
+            factory.gc();
+            assert_eq!(factory.hosted_models.entry_count(), 1);
+            factory.hosted_models.invalidate_all();
+            factory.gc();
+            assert_eq!(factory.hosted_models.entry_count(), 0);
+        }
+    }
+
+    #[test]
+    fn ollama_bits_name_their_context_window_on_every_request() {
+        let factory = ModelFactory::new();
+        let context = |bit: &Bit| {
+            let provider = bit.try_to_provider().unwrap();
+            factory
+                .with_ollama_context(bit, provider)
+                .params
+                .and_then(|params| params.get("num_ctx").cloned())
+        };
+
+        assert_eq!(
+            context(&completion_bit("llama3", "ollama")),
+            Some(flow_like_types::Value::from(20_000))
+        );
+        assert_eq!(
+            context(&completion_bit("llama3", "custom:ollama")),
+            Some(flow_like_types::Value::from(20_000))
+        );
+        assert_eq!(context(&completion_bit("gpt", "openai")), None);
+
+        factory.set_execution_settings(ExecutionSettings {
+            gpu_mode: true,
+            max_context_size: 8_192,
+        });
+        assert_eq!(
+            context(&completion_bit("llama3", "ollama")),
+            Some(flow_like_types::Value::from(8_192))
+        );
+
+        let mut own = completion_bit("llama3", "ollama");
+        let mut parameters: LLMParameters = json::from_value(own.parameters.clone()).unwrap();
+        parameters.provider.params = Some(HashMap::from([(
+            "num_ctx".to_string(),
+            flow_like_types::Value::from(4_096),
+        )]));
+        own.parameters = json::to_value(parameters).unwrap();
+        assert_eq!(context(&own), Some(flow_like_types::Value::from(4_096)));
     }
 
     mod device_models {
