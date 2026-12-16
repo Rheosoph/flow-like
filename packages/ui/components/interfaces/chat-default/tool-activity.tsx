@@ -3,27 +3,36 @@
 import { useTranslation } from "@flow-like/locales";
 import type { TFunction } from "i18next";
 import AppWindow from "lucide-react/dist/esm/icons/app-window.js";
-import ChevronDown from "lucide-react/dist/esm/icons/chevron-down.js";
-import ChevronRight from "lucide-react/dist/esm/icons/chevron-right.js";
+import ArrowUpRight from "lucide-react/dist/esm/icons/arrow-up-right.js";
 import Database from "lucide-react/dist/esm/icons/database.js";
-import ExternalLink from "lucide-react/dist/esm/icons/external-link.js";
 import FileText from "lucide-react/dist/esm/icons/file-text.js";
 import Globe from "lucide-react/dist/esm/icons/globe.js";
 import Search from "lucide-react/dist/esm/icons/search.js";
 import SquareTerminal from "lucide-react/dist/esm/icons/square-terminal.js";
 import Workflow from "lucide-react/dist/esm/icons/workflow.js";
 import Wrench from "lucide-react/dist/esm/icons/wrench.js";
-import Zap from "lucide-react/dist/esm/icons/zap.js";
-import { type ReactNode, useId, useState } from "react";
+import { useId, useState } from "react";
 import { useInvoke } from "../../../hooks/use-invoke";
 import { cn } from "../../../lib/utils";
 import { useBackend } from "../../../state/backend-state";
 import { getToolActivityLabel } from "../../../state/global-chat/tool-step-activity";
+import type { BotExchangeView } from "../../global-chat/bot-exchange";
 import { BotExchangeCard } from "../../global-chat/bot-exchange-card";
 import { ComputerPermissionCard } from "../../global-chat/computer-permission-card";
-import { AppReferenceChip } from "./app-references";
+import {
+	DetailsBody,
+	DetailsToggle,
+	DotList,
+	RailRow,
+	StepNode,
+} from "./activity-rail";
+import {
+	AppMark,
+	AppReferenceChip,
+	appIconOf,
+	useAppMeta,
+} from "./app-references";
 import type { IPlanStep, IToolActivityDetail } from "./chat-db";
-import { ReasoningBody } from "./reasoning-viewer";
 import { translateToolActivityLabel } from "./tool-activity-i18n";
 import { TerminalCard } from "./tool-terminal";
 
@@ -31,7 +40,7 @@ export type ActivitySource = NonNullable<
 	IToolActivityDetail["sources"]
 >[number];
 
-const ACTIVITY_ICONS = {
+export const ACTIVITY_ICONS = {
 	web: Globe,
 	search: Search,
 	apps: AppWindow,
@@ -79,7 +88,10 @@ function faviconUrl(hostname: string): string | undefined {
 	return `https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=32`;
 }
 
-export function WebsiteIcon({ source }: { source: ActivitySource }) {
+export function WebsiteIcon({
+	source,
+	className,
+}: Readonly<{ source: ActivitySource; className?: string }>) {
 	const url = faviconUrl(source.hostname);
 	const [failedUrl, setFailedUrl] = useState<string>();
 	return url && failedUrl !== url ? (
@@ -91,36 +103,22 @@ export function WebsiteIcon({ source }: { source: ActivitySource }) {
 			loading="lazy"
 			referrerPolicy="no-referrer"
 			onError={() => setFailedUrl(url)}
-			className="size-4 shrink-0 rounded-sm object-contain"
+			className={cn("size-4 shrink-0 rounded-sm object-contain", className)}
 		/>
 	) : (
 		<Globe
-			className="size-4 shrink-0 text-muted-foreground"
+			className={cn("size-4 shrink-0 text-muted-foreground", className)}
 			aria-hidden="true"
 		/>
-	);
-}
-
-const CHIP_CLASS =
-	"flex w-fit min-w-0 max-w-full items-center gap-1.5 rounded-md border border-border/60 bg-background/50 px-2 py-1 text-[11px] text-muted-foreground";
-
-function ContextChip({ text, isQuery }: { text: string; isQuery: boolean }) {
-	return (
-		<span className={CHIP_CLASS} title={text}>
-			{isQuery && (
-				<Search className="size-3 shrink-0 opacity-70" aria-hidden="true" />
-			)}
-			<span className="min-w-0 truncate font-medium text-foreground/80">
-				{text}
-			</span>
-		</span>
 	);
 }
 
 const SAVED_APP_ID = /^[a-z][a-z0-9]{23,31}$/;
 
 /** Steps saved before `app` existed kept the raw app id as their target. */
-function activityApp(detail: IToolActivityDetail): IToolActivityDetail["app"] {
+export function activityApp(
+	detail: IToolActivityDetail,
+): IToolActivityDetail["app"] {
 	if (detail.app) return detail.app;
 	return detail.category === "apps" &&
 		detail.target &&
@@ -134,8 +132,14 @@ function humanize(value: string): string {
 	return text ? text[0].toUpperCase() + text.slice(1) : value;
 }
 
+export function botInitial(exchange: BotExchangeView): string {
+	return (exchange.calleeName.trim()[0] ?? "?").toUpperCase();
+}
+
+const FACT_CLASS = "min-w-0 max-w-full truncate";
+
 /** The app's event by name; an MCP call adds the tool it ran on that server. */
-function AppActionChip({
+function AppActionText({
 	appId,
 	eventId,
 	eventName,
@@ -162,41 +166,45 @@ function AppActionChip({
 		(eventType ? humanize(eventType) : t("toolActivity.action", "Action"));
 	const description = event.data?.description?.trim();
 	return (
-		<span className={CHIP_CLASS} title={description || name}>
-			<Zap className="size-3 shrink-0 opacity-70" aria-hidden="true" />
-			<span className="min-w-0 truncate font-medium text-foreground/80">
-				{name}
-			</span>
+		<span className={FACT_CLASS} title={description || name}>
+			{name}
 			{mcpTool && (
-				<>
-					<ChevronRight
-						className="size-3 shrink-0 opacity-50"
-						aria-hidden="true"
-					/>
-					<span className="min-w-0 truncate font-mono text-[10px]">
-						{mcpTool}
-					</span>
-				</>
+				<span className="ml-1.5 font-mono text-[11.5px] text-muted-foreground/80">
+					{mcpTool}
+				</span>
 			)}
 		</span>
 	);
 }
 
-function SourceChip({ source }: { source: ActivitySource }) {
-	const className = cn("group/source", CHIP_CLASS);
+function ContextText({ text, isQuery }: { text: string; isQuery: boolean }) {
+	return (
+		<span
+			className={cn(FACT_CLASS, "inline-flex items-center gap-1")}
+			title={text}
+		>
+			{isQuery && (
+				<Search className="size-3 shrink-0 opacity-70" aria-hidden="true" />
+			)}
+			<span className="min-w-0 truncate text-foreground/75">{text}</span>
+		</span>
+	);
+}
+
+function SourceLink({ source }: { source: ActivitySource }) {
 	const content = (
 		<>
-			<WebsiteIcon source={source} />
+			<WebsiteIcon source={source} className="size-3.5" />
 			<span className="min-w-0 truncate">
-				<span className="font-medium text-foreground/80">
-					{source.hostname}
-				</span>
+				<span className="text-foreground/80">{source.hostname}</span>
 				{source.path && source.path !== "/" && (
-					<span className="ml-1.5">{source.path}</span>
+					<span className="text-muted-foreground/70">{source.path}</span>
 				)}
 			</span>
 		</>
 	);
+	const className =
+		"group/source inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-sm text-[12.5px] text-muted-foreground";
 	if (source.linkable === false) {
 		return (
 			<span className={className} title={source.url}>
@@ -212,12 +220,12 @@ function SourceChip({ source }: { source: ActivitySource }) {
 			title={source.url}
 			className={cn(
 				className,
-				"transition-colors hover:bg-muted/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
+				"transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
 			)}
 		>
 			{content}
-			<ExternalLink
-				className="size-3 shrink-0 opacity-50 group-hover/source:opacity-100"
+			<ArrowUpRight
+				className="size-3 shrink-0 opacity-0 transition-opacity group-hover/source:opacity-70 group-focus-visible/source:opacity-70"
 				aria-hidden="true"
 			/>
 		</a>
@@ -235,46 +243,6 @@ export function siteKey(hostname: string): string {
 	return COUNTRY_SECOND_LEVEL.test(tail) ? labels.slice(-3).join(".") : tail;
 }
 
-/** The folded summary hints at the sites with a few icons; the count carries the rest. */
-const SITE_ICON_LIMIT = 4;
-
-/** Keep the sites visible even after the completed activity group folds away. */
-export function ActivitySources({ steps }: { steps: IPlanStep[] }) {
-	const { t } = useTranslation("chat");
-	const sites = new Map<string, ActivitySource>();
-	for (const step of steps) {
-		if (step.detail?.kind !== "tool_activity") continue;
-		for (const source of step.detail.sources ?? []) {
-			const key = siteKey(source.hostname);
-			if (!sites.has(key)) sites.set(key, source);
-		}
-	}
-	if (!sites.size) return null;
-	return (
-		<span className="flex min-w-0 items-center gap-2 text-[11px] font-normal text-muted-foreground">
-			<span className="flex shrink-0 -space-x-1.5" aria-hidden="true">
-				{[...sites].slice(0, SITE_ICON_LIMIT).map(([key, source]) => (
-					<span
-						key={key}
-						title={key}
-						data-activity-site
-						className="inline-flex size-6 items-center justify-center rounded-full border border-border/60 bg-background"
-					>
-						<WebsiteIcon source={source} />
-					</span>
-				))}
-			</span>
-			<span className="truncate tabular-nums">
-				{t("toolActivity.websites", {
-					count: sites.size,
-					defaultValue_one: "{{count}} website",
-					defaultValue_other: "{{count}} websites",
-				})}
-			</span>
-		</span>
-	);
-}
-
 /** The outcome supersedes the in-flight progress note, so the meta line stays one line. */
 function activityNote(
 	detail: IToolActivityDetail,
@@ -286,25 +254,106 @@ function activityNote(
 	return description && !shown.includes(description) ? description : undefined;
 }
 
+/** A step asks the user to act: a permission it lacks, or another bot it may not ask yet. */
+export function activityNeedsUser(detail: IToolActivityDetail): boolean {
+	return Boolean(detail.permission) || detail.exchange?.state === "waiting";
+}
+
+function AppNode({
+	appId,
+	status,
+	attention,
+}: Readonly<{
+	appId: string;
+	status: IPlanStep["status"];
+	attention: boolean;
+}>) {
+	const meta = useAppMeta(appId);
+	return (
+		<StepNode status={status} attention={attention} shape="tile">
+			<AppMark
+				icon={appIconOf(meta.data)}
+				className="size-full rounded-md bg-muted text-muted-foreground"
+			/>
+		</StepNode>
+	);
+}
+
+function ActivityNode({
+	step,
+	detail,
+}: Readonly<{ step: IPlanStep; detail: IToolActivityDetail }>) {
+	const attention = activityNeedsUser(detail);
+	const app = activityApp(detail);
+	if (app) {
+		return (
+			<AppNode appId={app.id} status={step.status} attention={attention} />
+		);
+	}
+	if (detail.exchange) {
+		return (
+			<StepNode status={step.status} attention={attention}>
+				<span
+					data-initial={botInitial(detail.exchange)}
+					className="text-[10px] font-semibold leading-none before:content-[attr(data-initial)]"
+				/>
+			</StepNode>
+		);
+	}
+	const Icon = ACTIVITY_ICONS[detail.category] ?? Wrench;
+	return (
+		<StepNode status={step.status} attention={attention}>
+			<Icon aria-hidden="true" />
+		</StepNode>
+	);
+}
+
+/** A step that waits on the user is not a failure, even when the tool call itself failed. */
+export function StepTitle({
+	step,
+	title,
+	needsUser = false,
+}: Readonly<{ step: IPlanStep; title: string; needsUser?: boolean }>) {
+	const { t } = useTranslation("chat");
+	const failed = step.status === "failed" && !needsUser;
+	return (
+		<div className="flex min-w-0 items-baseline gap-2">
+			<span
+				className={cn(
+					"min-w-0 truncate font-medium",
+					failed
+						? "text-muted-foreground"
+						: step.status === "progress" || needsUser
+							? "text-foreground"
+							: "text-foreground/80",
+				)}
+				title={title}
+			>
+				{title}
+			</span>
+			{failed && (
+				<span className="shrink-0 text-xs text-muted-foreground/70">
+					{t("toolActivity.status.failed", "Not completed")}
+				</span>
+			)}
+		</div>
+	);
+}
+
 export function ToolActivityRow({
 	step,
 	detail,
-	isActive,
 	isExpanded,
 	onToggle,
-	statusIcon,
 	duration,
 }: {
 	step: IPlanStep;
 	detail: IToolActivityDetail;
-	isActive: boolean;
 	isExpanded: boolean;
 	onToggle: (stepId: string) => void;
-	statusIcon: ReactNode;
 	duration: string | null;
 }) {
 	const { t } = useTranslation("chat");
-	const Icon = ACTIVITY_ICONS[detail.category] ?? Wrench;
 	const reasoningId = useId();
 	const hasReasoning = Boolean(step.reasoning?.trim());
 	const app = activityApp(detail);
@@ -316,124 +365,84 @@ export function ToolActivityRow({
 		title,
 		detail.label,
 	]);
-	const hasChips = Boolean(app || context || detail.sources?.length);
-	const hasMeta = Boolean(detail.method || note || hasReasoning);
 	return (
-		<div
-			className={cn(
-				"min-w-0 rounded-lg px-2 py-1.5 motion-safe:animate-in motion-safe:fade-in motion-safe:duration-300",
-				isActive && "bg-primary/5",
-			)}
+		<RailRow
+			node={<ActivityNode step={step} detail={detail} />}
+			aside={duration}
 			data-tool-activity={detail.category}
 		>
-			<div className="flex min-w-0 items-start gap-2.5">
-				<span
-					className="flex size-7 shrink-0 items-center justify-center rounded-md border border-border/60 bg-muted/30"
-					aria-hidden="true"
-				>
-					<Icon className="size-3.5 text-muted-foreground" />
-				</span>
-				<div className="min-w-0 flex-1 space-y-1">
-					<div className="flex min-h-7 min-w-0 items-center gap-2 text-xs">
-						<span
-							className={cn(
-								"min-w-0 flex-1 truncate font-medium",
-								step.status === "failed"
-									? "text-muted-foreground"
-									: "text-foreground/90",
-							)}
-							title={title}
-						>
-							{title}
-						</span>
-						{duration && (
-							<span className="shrink-0 text-[10px] tabular-nums text-muted-foreground/70">
-								{duration}
-							</span>
+			<StepTitle
+				step={step}
+				title={title}
+				needsUser={activityNeedsUser(detail)}
+			/>
+			<DotList>
+				{app && (
+					<AppReferenceChip
+						key="app"
+						appId={app.id}
+						fallbackName={app.name}
+						variant="link"
+					/>
+				)}
+				{app?.eventId && (
+					<AppActionText
+						key="event"
+						appId={app.id}
+						eventId={app.eventId}
+						eventName={app.eventName}
+						eventType={app.eventType}
+						mcpTool={app.mcpTool}
+					/>
+				)}
+				{context && (
+					<ContextText
+						key="context"
+						text={context}
+						isQuery={context === detail.query}
+					/>
+				)}
+				{detail.method && (
+					<span key="method" className="font-mono text-[11.5px]">
+						{detail.method}
+					</span>
+				)}
+				{note && (
+					<span
+						key="note"
+						className={cn(
+							"min-w-0 max-w-full",
+							step.status === "failed"
+								? "line-clamp-2 wrap-break-word"
+								: "truncate",
 						)}
-						<span className="shrink-0">{statusIcon}</span>
-					</div>
-					{hasChips && (
-						<div className="flex min-w-0 flex-wrap gap-1.5">
-							{app && (
-								<AppReferenceChip
-									appId={app.id}
-									fallbackName={app.name}
-									variant="inline"
-								/>
-							)}
-							{app?.eventId && (
-								<AppActionChip
-									appId={app.id}
-									eventId={app.eventId}
-									eventName={app.eventName}
-									eventType={app.eventType}
-									mcpTool={app.mcpTool}
-								/>
-							)}
-							{context && (
-								<ContextChip
-									text={context}
-									isQuery={context === detail.query}
-								/>
-							)}
-							{detail.sources?.map((source) => (
-								<SourceChip key={source.url} source={source} />
-							))}
-						</div>
-					)}
-					{detail.terminal && <TerminalCard terminal={detail.terminal} />}
-					{detail.exchange && <BotExchangeCard exchange={detail.exchange} />}
-					{detail.permission && (
-						<ComputerPermissionCard need={detail.permission} />
-					)}
-					{hasMeta && (
-						<div className="flex min-w-0 items-center gap-2 pt-0.5 text-[11px] text-muted-foreground/80">
-							{detail.method && (
-								<span className="shrink-0 rounded border border-border/60 px-1 font-mono text-[10px]">
-									{detail.method}
-								</span>
-							)}
-							{note && (
-								<span
-									className={cn(
-										"min-w-0",
-										step.status === "failed"
-											? "line-clamp-2 break-words"
-											: "truncate",
-									)}
-									title={note}
-								>
-									{note}
-								</span>
-							)}
-							{hasReasoning && (
-								<button
-									type="button"
-									onClick={() => onToggle(step.id)}
-									aria-expanded={isExpanded}
-									aria-controls={reasoningId}
-									className="ml-auto flex shrink-0 items-center gap-1 rounded text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-								>
-									{t("common:details", "Details")}
-									<ChevronDown
-										className={cn(
-											"size-3 transition-transform",
-											isExpanded && "rotate-180",
-										)}
-										aria-hidden="true"
-									/>
-								</button>
-							)}
-						</div>
-					)}
-					{isExpanded && hasReasoning && (
-						<div id={reasoningId}>
-							<ReasoningBody reasoning={step.reasoning ?? ""} compact />
-						</div>
-					)}
+						title={note}
+					>
+						{note}
+					</span>
+				)}
+				{hasReasoning && (
+					<DetailsToggle
+						key="details"
+						controls={reasoningId}
+						expanded={isExpanded}
+						onToggle={() => onToggle(step.id)}
+					/>
+				)}
+			</DotList>
+			{detail.sources?.length ? (
+				<div className="mt-0.5 flex min-w-0 flex-wrap gap-x-3">
+					{detail.sources.map((source) => (
+						<SourceLink key={source.url} source={source} />
+					))}
 				</div>
-			</div>
-		</div>
+			) : null}
+			{detail.terminal && <TerminalCard terminal={detail.terminal} />}
+			{detail.exchange && <BotExchangeCard exchange={detail.exchange} />}
+			{detail.permission && <ComputerPermissionCard need={detail.permission} />}
+			{isExpanded && hasReasoning && (
+				<DetailsBody id={reasoningId} reasoning={step.reasoning ?? ""} />
+			)}
+		</RailRow>
 	);
 }

@@ -66,15 +66,15 @@ export function ComputerPermissionCard({
 			aria-label={title}
 			data-computer-permission={need.permission}
 			data-restart-required={need.restartRequired || undefined}
-			tone="warning"
-			className="my-2 text-sm"
+			tone="primary"
+			className="mt-1.5 border-0 bg-muted/50 text-sm shadow-none"
 		>
 			<RequestCardHeader
 				dense
 				mark={
 					<RequestMark
 						icon={need.restartRequired ? RotateCcwIcon : ShieldAlertIcon}
-						tone="warning"
+						tone="primary"
 						size="sm"
 					/>
 				}

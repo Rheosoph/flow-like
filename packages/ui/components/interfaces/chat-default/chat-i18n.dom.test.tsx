@@ -216,10 +216,8 @@ test("saved tool labels follow the provider language without changing model text
 					key={step.id}
 					step={step}
 					detail={step.detail}
-					isActive={false}
 					isExpanded={false}
 					onToggle={() => {}}
-					statusIcon={null}
 					duration={null}
 				/>
 			) : null,

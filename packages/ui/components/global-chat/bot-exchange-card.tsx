@@ -8,13 +8,7 @@ import {
 	ShieldQuestionIcon,
 	XCircleIcon,
 } from "lucide-react";
-import {
-	RequestCard,
-	RequestCardBody,
-	RequestCardHeader,
-	RequestMark,
-	type RequestTone,
-} from "../interfaces/chat-default/request-card";
+import { cn } from "../../lib/utils";
 import type { BotExchangeEntry, BotExchangeView } from "./bot-exchange";
 
 const ICONS = {
@@ -24,14 +18,6 @@ const ICONS = {
 	denied: XCircleIcon,
 	error: XCircleIcon,
 } as const;
-
-const TONES: Record<BotExchangeView["state"], RequestTone> = {
-	answered: "muted",
-	pending: "primary",
-	waiting: "warning",
-	denied: "critical",
-	error: "critical",
-};
 
 function ExchangeLink({
 	conversationId,
@@ -45,7 +31,7 @@ function ExchangeLink({
 		<button
 			type="button"
 			onClick={() => onOpen(conversationId)}
-			className="inline-flex items-center gap-1.5 rounded text-xs font-medium text-primary underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-primary/40"
+			className="inline-flex w-fit items-center gap-1.5 rounded text-xs text-muted-foreground underline-offset-2 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-primary/40"
 		>
 			<ExternalLinkIcon className="size-3" aria-hidden />
 			{t("exchange.open", "Open the full exchange")}
@@ -63,6 +49,7 @@ export function BotExchangeCard({
 }>) {
 	const { t } = useTranslation("bots");
 	const Icon = ICONS[exchange.state];
+	const waiting = exchange.state === "waiting";
 	const vars = {
 		caller: exchange.callerName || t("exchange.thisBot", "This bot"),
 		callee: exchange.calleeName,
@@ -86,58 +73,56 @@ export function BotExchangeCard({
 		),
 		error: t("exchange.error", "{{caller}} could not ask {{callee}}", vars),
 	}[exchange.state];
-	const tone = TONES[exchange.state];
-	const hasBody = Boolean(
-		exchange.question ||
-			exchange.answer ||
-			exchange.note ||
-			(exchange.conversationId && onOpen),
-	);
 	return (
-		<RequestCard
+		<section
 			aria-label={headline}
 			data-state={exchange.state}
-			tone={tone}
-			live={exchange.state === "pending" || exchange.state === "waiting"}
-			className="my-2 text-sm"
+			className="mt-0.5 grid min-w-0 gap-1 text-[12.5px] leading-5"
 		>
-			<RequestCardHeader
-				dense
-				mark={<RequestMark icon={Icon} tone={tone} size="sm" />}
-				title={headline}
-				className={hasBody ? undefined : "pb-3"}
-			/>
-			{hasBody && (
-				<RequestCardBody dense>
+			<p
+				className={cn(
+					"flex min-w-0 items-center gap-1.5",
+					waiting ? "font-medium text-foreground/90" : "text-muted-foreground",
+				)}
+			>
+				<Icon
+					className={cn(
+						"size-3 shrink-0",
+						waiting ? "text-primary" : "opacity-70",
+					)}
+					aria-hidden
+				/>
+				<span className="min-w-0 truncate">{headline}</span>
+			</p>
+			{(exchange.question || exchange.answer) && (
+				<div className="grid gap-1 border-l border-border pl-3">
 					{exchange.question && (
-						<p className="line-clamp-3 rounded-lg bg-muted/50 px-3 py-2 text-[13px] leading-relaxed text-muted-foreground">
+						<p className="line-clamp-3 text-muted-foreground">
 							{exchange.question}
 						</p>
 					)}
 					{exchange.answer && (
-						<div className="space-y-1 border-l-2 border-primary/40 pl-3">
-							<span className="block text-xs font-medium text-muted-foreground">
+						<div>
+							<span className="block text-xs text-muted-foreground/70">
 								{t("exchange.answeredBy", "{{callee}} answered", vars)}
 							</span>
-							<p className="whitespace-pre-wrap leading-relaxed">
+							<p className="whitespace-pre-wrap text-foreground/85">
 								{exchange.answer}
 							</p>
 						</div>
 					)}
-					{exchange.note && (
-						<p className="text-xs leading-relaxed text-muted-foreground">
-							{exchange.note}
-						</p>
-					)}
-					{exchange.conversationId && onOpen && (
-						<ExchangeLink
-							conversationId={exchange.conversationId}
-							onOpen={onOpen}
-						/>
-					)}
-				</RequestCardBody>
+				</div>
 			)}
-		</RequestCard>
+			{exchange.note && (
+				<p className="text-xs text-muted-foreground">{exchange.note}</p>
+			)}
+			{exchange.conversationId && onOpen && (
+				<ExchangeLink
+					conversationId={exchange.conversationId}
+					onOpen={onOpen}
+				/>
+			)}
+		</section>
 	);
 }
 

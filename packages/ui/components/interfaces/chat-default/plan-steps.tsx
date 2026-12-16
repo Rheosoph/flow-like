@@ -1,18 +1,22 @@
 "use client";
 
 import { useTranslation } from "@flow-like/locales";
+import Check from "lucide-react/dist/esm/icons/check.js";
 import ChevronDown from "lucide-react/dist/esm/icons/chevron-down.js";
-import ChevronRight from "lucide-react/dist/esm/icons/chevron-right.js";
-import CheckCircle2 from "lucide-react/dist/esm/icons/circle-check.js";
-import CircleMinus from "lucide-react/dist/esm/icons/circle-minus.js";
 import Circle from "lucide-react/dist/esm/icons/circle.js";
 import DatabaseIcon from "lucide-react/dist/esm/icons/database.js";
 import History from "lucide-react/dist/esm/icons/history.js";
-import Loader2 from "lucide-react/dist/esm/icons/loader-2.js";
 import LayoutIcon from "lucide-react/dist/esm/icons/panels-top-left.js";
 import AlertTriangle from "lucide-react/dist/esm/icons/triangle-alert.js";
 import WorkflowIcon from "lucide-react/dist/esm/icons/workflow.js";
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+	type ReactNode,
+	useEffect,
+	useId,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import { formatDuration } from "../../../lib/date";
 import { cn } from "../../../lib/utils";
 import {
@@ -20,14 +24,24 @@ import {
 	CollapsibleContent,
 	CollapsibleTrigger,
 } from "../../ui/collapsible";
-import type { IBuildLaneDetail, IPlanStep, PlanStepStatus } from "./chat-db";
+import {
+	DetailsBody,
+	DetailsToggle,
+	DotList,
+	ProgressRing,
+	RailRow,
+	StepNode,
+} from "./activity-rail";
+import {
+	WhereMarks,
+	WhereNames,
+	collectWhere,
+	hasPlaces,
+} from "./activity-where";
+import type { IBuildLaneDetail, IPlanStep } from "./chat-db";
 import { ReasoningBody } from "./reasoning-viewer";
 import { ResearchActivity, getResearchSteps } from "./research-activity";
-import {
-	ActivitySources,
-	ToolActivityRow,
-	stepActivityTitle,
-} from "./tool-activity";
+import { StepTitle, ToolActivityRow, stepActivityTitle } from "./tool-activity";
 
 interface PlanStepsProps {
 	steps: IPlanStep[];
@@ -54,36 +68,6 @@ function needsUser(step: IPlanStep): boolean {
 	return step.detail?.kind === "tool_activity" && !!step.detail.permission;
 }
 
-function StatusIcon({ status }: { status: PlanStepStatus }) {
-	const { t } = useTranslation("chat");
-	const labels: Record<PlanStepStatus, string> = {
-		planned: t("toolActivity.status.planned", "Planned"),
-		progress: t("toolActivity.status.progress", "In progress"),
-		done: t("toolActivity.status.done", "Completed"),
-		failed: t("toolActivity.status.failed", "Not completed"),
-	};
-	return (
-		<span role="img" aria-label={labels[status]} title={labels[status]}>
-			<StatusGlyph status={status} />
-		</span>
-	);
-}
-
-function StatusGlyph({ status }: { status: PlanStepStatus }) {
-	switch (status) {
-		case "planned":
-			return <Circle className="size-3.5 text-muted-foreground/60" />;
-		case "progress":
-			return <Loader2 className="size-3.5 text-primary animate-spin" />;
-		case "done":
-			return <CheckCircle2 className="size-3.5 text-emerald-500" />;
-		case "failed":
-			// A tool attempt can fail while the agent successfully takes another route. Keep the
-			// outcome legible without making it look like the whole response failed.
-			return <CircleMinus className="size-3.5 text-muted-foreground/70" />;
-	}
-}
-
 const LANE_META: Record<
 	IBuildLaneDetail["lane"],
 	{ label: string; Icon: typeof DatabaseIcon }
@@ -92,9 +76,6 @@ const LANE_META: Record<
 	page: { label: "Page", Icon: LayoutIcon },
 	workflow: { label: "Workflow", Icon: WorkflowIcon },
 };
-
-/** Status dots shown beyond this count are folded into a "+N". */
-const SUMMARY_DOT_LIMIT = 8;
 
 interface IStepSummary {
 	readonly total: number;
@@ -132,140 +113,129 @@ function summariseSteps(steps: IPlanStep[]): IStepSummary {
 	};
 }
 
-/**
- * The whole run at a glance: one dot per step, so a failure is visible without
- * expanding anything.
- */
-function StatusDots({ steps }: { steps: IPlanStep[] }) {
-	const { t } = useTranslation("chat");
-	const shown = steps.slice(0, SUMMARY_DOT_LIMIT);
-	const overflow = steps.length - shown.length;
+function stepDuration(step: IPlanStep): string | null {
+	return step.startTime && step.endTime
+		? formatDuration((step.endTime - step.startTime) * 1000)
+		: null;
+}
 
+function SummaryMeta({ children }: Readonly<{ children: ReactNode }>) {
+	if (!children) return null;
 	return (
-		<span className="flex shrink-0 items-center gap-1" aria-hidden="true">
-			{shown.map((step) => (
-				<span
-					key={step.id}
-					className={cn(
-						"size-1.5 rounded-full",
-						step.status === "done" && "bg-emerald-500",
-						step.status === "failed" && "bg-destructive/70",
-						step.status === "progress" &&
-							"bg-primary motion-safe:animate-pulse-soft",
-						step.status === "planned" && "bg-muted-foreground/35",
-					)}
-				/>
-			))}
-			{overflow > 0 && (
-				<span className="text-[10px] tabular-nums text-muted-foreground/60">{`+${overflow}`}</span>
-			)}
+		<span className="ml-2 font-mono text-[11.5px] tabular-nums text-muted-foreground/70">
+			{children}
 		</span>
 	);
 }
 
-/** The one line a settled run collapses to. */
-function ActivitySummaryLabel({
-	summary,
-	running,
-	activeTitle,
-}: {
-	summary: IStepSummary;
-	running: boolean;
-	activeTitle?: string;
-}) {
-	const { t } = useTranslation("chat");
-	if (running) {
-		return (
-			<span className="min-w-0 flex-1 truncate">
-				<span className="text-foreground">
-					{activeTitle ?? t("toolActivity.workingEllipsis", "Working…")}
-				</span>
-				<span className="text-muted-foreground">
-					{" · "}
-					{`${summary.settledCount}/${summary.total}`}
-				</span>
-			</span>
-		);
-	}
-
-	const parts = [t("countSteps", "{{count}} step", { count: summary.total })];
-	if (summary.laneCount > 1)
-		parts.push(
-			t("toolActivity.acrossLanes", {
-				count: summary.laneCount,
-				defaultValue_one: "across {{count}} lane",
-				defaultValue_other: "across {{count}} lanes",
-			}),
-		);
-	if (summary.durationLabel) parts.push(summary.durationLabel);
-	if (summary.failedCount > 0) {
-		parts.push(
-			t("toolActivity.notCompleted", {
-				count: summary.failedCount,
-				defaultValue_one: "{{count}} not completed",
-				defaultValue_other: "{{count}} not completed",
-			}),
-		);
-	}
-
-	return <span className="min-w-0 flex-1 truncate">{parts.join(" · ")}</span>;
-}
-
-/** A group of one is named after its step: "1 step" and a "0/1" counter add nothing to its title. */
-function SoloSummaryLabel({
-	step,
-	running,
-	durationLabel,
-}: {
-	step: IPlanStep;
-	running: boolean;
-	durationLabel: string | null;
-}) {
-	const { t } = useTranslation("chat");
-	const title = stepActivityTitle(step, t);
-	if (running) {
-		return (
-			<span className="min-w-0 flex-1 truncate text-foreground">{title}</span>
-		);
-	}
-	return (
-		<span className="min-w-0 flex-1 truncate">
-			{durationLabel ? `${title} · ${durationLabel}` : title}
-		</span>
-	);
-}
-
-function GroupSummaryLabel({
+/** While the run works: its progress, the step it is on and how far it has got. */
+function RunningSummary({
 	steps,
-	running,
+	summary,
 	activeStep,
-}: {
+}: Readonly<{
 	steps: IPlanStep[];
-	running: boolean;
+	summary: IStepSummary;
 	activeStep?: IPlanStep;
-}) {
+}>) {
 	const { t } = useTranslation("chat");
-	const summary = summariseSteps(steps);
-	if (steps.length === 1) {
-		return (
-			<SoloSummaryLabel
-				step={steps[0]}
-				running={running}
-				durationLabel={summary.durationLabel}
-			/>
-		);
-	}
+	const solo = steps.length === 1 ? steps[0] : undefined;
+	const focus = solo ?? activeStep;
 	return (
-		<ActivitySummaryLabel
-			summary={summary}
-			running={running}
-			activeTitle={activeStep && stepActivityTitle(activeStep, t)}
-		/>
+		<>
+			<ProgressRing value={summary.settledCount} total={summary.total} />
+			<span className="min-w-0 flex-1 truncate">
+				<span className="font-medium text-foreground">
+					{focus
+						? stepActivityTitle(focus, t)
+						: t("toolActivity.workingEllipsis", "Working…")}
+				</span>
+				{!solo && (
+					<SummaryMeta>
+						{[`${summary.settledCount}/${summary.total}`, summary.durationLabel]
+							.filter(Boolean)
+							.join(" · ")}
+					</SummaryMeta>
+				)}
+			</span>
+		</>
+	);
+}
+
+/**
+ * The one line a settled run folds to: where it went (apps, bots, sites), then how much it did.
+ * A group of one is named after its step; "1 step" adds nothing to its title.
+ */
+function SettledSummary({
+	steps,
+	summary,
+}: Readonly<{ steps: IPlanStep[]; summary: IStepSummary }>) {
+	const { t } = useTranslation("chat");
+	const where = collectWhere(steps);
+	const places = hasPlaces(where);
+	const solo = steps.length === 1 ? steps[0] : undefined;
+	const stepCount = t("countSteps", "{{count}} step", { count: summary.total });
+	const lanes =
+		summary.laneCount > 1
+			? t("toolActivity.acrossLanes", {
+					count: summary.laneCount,
+					defaultValue_one: "across {{count}} lane",
+					defaultValue_other: "across {{count}} lanes",
+				})
+			: null;
+	const notCompleted =
+		summary.failedCount > 0
+			? t("toolActivity.notCompleted", {
+					count: summary.failedCount,
+					defaultValue_one: "{{count}} not completed",
+					defaultValue_other: "{{count}} not completed",
+				})
+			: null;
+
+	let label: ReactNode;
+	let meta: string | null = summary.durationLabel;
+	if (solo) {
+		label = (
+			<>
+				{stepActivityTitle(solo, t)}
+				{places && (
+					<span className="text-muted-foreground">
+						{" · "}
+						<WhereNames where={where} />
+					</span>
+				)}
+				{notCompleted && ` · ${notCompleted}`}
+			</>
+		);
+	} else if (places) {
+		label = (
+			<>
+				<WhereNames where={where} />
+				{notCompleted && ` · ${notCompleted}`}
+			</>
+		);
+		meta = [stepCount, lanes, summary.durationLabel]
+			.filter(Boolean)
+			.join(" · ");
+	} else {
+		label = [stepCount, lanes, notCompleted].filter(Boolean).join(" · ");
+	}
+
+	return (
+		<>
+			<WhereMarks where={where} />
+			<span className="min-w-0 flex-1 truncate">
+				<span className="text-foreground/75 group-hover:text-foreground">
+					{label}
+				</span>
+				<SummaryMeta>{meta}</SummaryMeta>
+			</span>
+		</>
 	);
 }
 
 const ACTIVITY_TRIGGER_CLASS =
-	"group flex w-full items-center gap-2.5 border-y py-2 text-left text-xs font-medium text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-0";
+	"group flex w-full items-center gap-2.5 rounded-md py-1 pl-0.5 text-left text-[13px] leading-5 text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-0";
 
 /**
  * A lone step without structured detail IS the group: its title becomes the header and its text
@@ -283,9 +253,11 @@ function hasStepBody(step: IPlanStep): boolean {
 
 function SoloStepBody({ step }: { step: IPlanStep }) {
 	return (
-		<div className="pt-1 pb-1">
+		<div className="pt-1 pb-1 pl-7">
 			{step.description && (
-				<p className="px-2 text-xs text-muted-foreground">{step.description}</p>
+				<p className="text-[12.5px] leading-5 text-muted-foreground">
+					{step.description}
+				</p>
 			)}
 			{step.reasoning && <ReasoningBody reasoning={step.reasoning} compact />}
 		</div>
@@ -305,28 +277,22 @@ function StepGroupTrigger({
 	activeStep?: IPlanStep;
 	expandable?: boolean;
 }) {
+	const summary = summariseSteps(steps);
 	return (
-		<CollapsibleTrigger
-			className={ACTIVITY_TRIGGER_CLASS}
-			style={{ borderColor: "var(--fl-chat-rule, var(--border))" }}
-		>
+		<CollapsibleTrigger className={ACTIVITY_TRIGGER_CLASS}>
 			{running ? (
-				<Loader2 className="size-3.5 shrink-0 animate-spin text-primary" />
-			) : (
-				<StatusDots steps={steps} />
-			)}
-			<span className="flex min-w-0 flex-1 flex-col gap-1.5">
-				<GroupSummaryLabel
+				<RunningSummary
 					steps={steps}
-					running={running}
+					summary={summary}
 					activeStep={activeStep}
 				/>
-				<ActivitySources steps={steps} />
-			</span>
+			) : (
+				<SettledSummary steps={steps} summary={summary} />
+			)}
 			{expandable && (
 				<ChevronDown
 					className={cn(
-						"size-3.5 shrink-0 transition-transform",
+						"size-3.5 shrink-0 opacity-60 transition-transform",
 						open ? "rotate-180" : "",
 					)}
 				/>
@@ -345,11 +311,9 @@ function StepGroupTrigger({
 function BuildLaneRow({
 	step,
 	detail,
-	isActive,
 }: {
 	step: IPlanStep;
 	detail: IBuildLaneDetail;
-	isActive: boolean;
 }) {
 	const { t } = useTranslation("chat");
 	const { label, Icon } = LANE_META[detail.lane];
@@ -359,62 +323,50 @@ function BuildLaneRow({
 		detail.segments?.filter((segment) => segment.applied).length ??
 		0;
 	const showSegments = (detail.segments?.length ?? 0) > 1;
+	const progress = [
+		total > 1 ? `${applied}/${total}` : null,
+		detail.earnedMinutes ? `+${detail.earnedMinutes}m` : null,
+	]
+		.filter(Boolean)
+		.join(" · ");
 
 	return (
-		<div
-			className={cn(
-				"rounded-md px-2 py-1.5 motion-safe:animate-in motion-safe:fade-in motion-safe:duration-300",
-				isActive && "bg-primary/5",
-			)}
+		<RailRow
+			node={
+				<StepNode status={step.status} attention={Boolean(detail.gaps?.length)}>
+					<Icon aria-hidden="true" />
+				</StepNode>
+			}
+			aside={progress || undefined}
 		>
-			<div className="flex items-center gap-2">
-				<span className="shrink-0">
-					<StatusIcon status={step.status} />
-				</span>
-				<Icon className="size-3.5 shrink-0 text-muted-foreground" />
-				<span
-					className={cn(
-						"text-xs font-medium shrink-0",
-						step.status === "failed"
-							? "text-muted-foreground"
-							: "text-foreground/90",
-					)}
-				>
-					{t(`toolActivity.lane.${detail.lane}`, { defaultValue: label })}
-				</span>
+			<StepTitle
+				step={step}
+				title={t(`toolActivity.lane.${detail.lane}`, { defaultValue: label })}
+			/>
+			<DotList>
 				{detail.target && (
-					<span className="text-xs text-muted-foreground truncate min-w-0 flex-1">
+					<span key="target" className="min-w-0 max-w-full truncate">
 						{detail.target}
 					</span>
 				)}
-				<span className="ml-auto flex items-center gap-1.5 shrink-0">
-					{total > 1 && (
-						<span className="text-[10px] font-mono text-muted-foreground/70">{`${applied}/${total}`}</span>
-					)}
-					{detail.earnedMinutes ? (
-						<span className="text-[10px] font-mono text-muted-foreground/70">{`+${detail.earnedMinutes}m`}</span>
-					) : null}
-				</span>
-			</div>
+			</DotList>
 			{showSegments && (
-				<ul className="mt-1 pl-7 grid gap-0.5">
+				<ul className="mt-1 grid gap-0.5">
 					{detail.segments?.map((segment) => (
 						<li
 							key={segment.id}
-							className="flex items-center gap-1.5 text-[11px] min-w-0"
+							className="flex min-w-0 items-center gap-1.5 text-[12.5px] text-muted-foreground"
 						>
 							{segment.applied ? (
-								<CheckCircle2 className="size-3 shrink-0 text-emerald-500" />
+								<Check className="size-3 shrink-0" aria-hidden="true" />
 							) : (
-								<Circle className="size-3 shrink-0 text-muted-foreground/50" />
+								<Circle
+									className="size-3 shrink-0 opacity-50"
+									aria-hidden="true"
+								/>
 							)}
 							<span
-								className={cn(
-									"truncate",
-									segment.applied
-										? "text-muted-foreground"
-										: "text-muted-foreground/70",
-								)}
+								className={cn("truncate", !segment.applied && "opacity-70")}
 							>
 								{segment.title}
 							</span>
@@ -423,10 +375,13 @@ function BuildLaneRow({
 				</ul>
 			)}
 			{detail.gaps?.length ? (
-				<div className="mt-1.5 ml-7 rounded-md border border-amber-500/30 bg-amber-500/5 px-2 py-1">
+				<div className="mt-1.5 rounded-md bg-primary/5 px-2.5 py-1.5">
 					<div className="flex items-center gap-1.5">
-						<AlertTriangle className="size-3 shrink-0 text-amber-500" />
-						<span className="text-[11px] font-medium text-amber-600 dark:text-amber-400">
+						<AlertTriangle
+							className="size-3 shrink-0 text-primary"
+							aria-hidden="true"
+						/>
+						<span className="text-[12.5px] font-medium text-foreground/85">
 							{t("countFunctionsNeedYourLogic", {
 								defaultValue_one: "1 function needs your logic",
 								defaultValue_other: "{{count}} functions need your logic",
@@ -438,10 +393,10 @@ function BuildLaneRow({
 						{detail.gaps.map((gap) => (
 							<li
 								key={`${gap.function ?? ""}:${gap.detail}`}
-								className="text-[11px] text-muted-foreground min-w-0"
+								className="min-w-0 text-[12.5px] text-muted-foreground"
 							>
 								{gap.function && (
-									<span className="font-mono text-foreground/80">
+									<span className="font-mono text-[11.5px] text-foreground/80">
 										{gap.function}
 									</span>
 								)}
@@ -452,18 +407,16 @@ function BuildLaneRow({
 					</ul>
 				</div>
 			) : null}
-		</div>
+		</RailRow>
 	);
 }
 
 function ActivityRows({
 	steps,
-	currentStepId,
 	expandedSteps,
 	onToggle,
 }: {
 	steps: IPlanStep[];
-	currentStepId?: string;
 	expandedSteps: Set<string>;
 	onToggle: (id: string) => void;
 }) {
@@ -479,7 +432,6 @@ function ActivityRows({
 			<StepRow
 				key={step.id}
 				step={step}
-				isActive={currentStepId === step.id}
 				isExpanded={expandedSteps.has(step.id)}
 				onToggle={onToggle}
 			/>
@@ -489,97 +441,117 @@ function ActivityRows({
 
 function StepRow({
 	step,
-	isActive,
 	isExpanded,
 	onToggle,
 }: {
 	step: IPlanStep;
-	isActive: boolean;
 	isExpanded: boolean;
 	onToggle: (stepId: string) => void;
 }) {
-	const { t } = useTranslation("chat");
 	if (step.detail?.kind === "build_lane") {
-		return (
-			<BuildLaneRow step={step} detail={step.detail} isActive={isActive} />
-		);
+		return <BuildLaneRow step={step} detail={step.detail} />;
 	}
-	const hasReasoning = Boolean(step.reasoning?.trim());
-	const duration =
-		step.startTime && step.endTime
-			? formatDuration((step.endTime - step.startTime) * 1000)
-			: null;
 	if (step.detail?.kind === "tool_activity") {
 		return (
 			<ToolActivityRow
 				step={step}
 				detail={step.detail}
-				isActive={isActive}
 				isExpanded={isExpanded}
 				onToggle={onToggle}
-				statusIcon={<StatusIcon status={step.status} />}
-				duration={duration}
+				duration={stepDuration(step)}
 			/>
 		);
 	}
-
 	return (
-		<div
-			className={cn(
-				"rounded-md motion-safe:animate-in motion-safe:fade-in motion-safe:duration-300",
-				isActive && "bg-primary/5",
-			)}
+		<PlainStepRow step={step} isExpanded={isExpanded} onToggle={onToggle} />
+	);
+}
+
+function PlainStepRow({
+	step,
+	isExpanded,
+	onToggle,
+}: {
+	step: IPlanStep;
+	isExpanded: boolean;
+	onToggle: (stepId: string) => void;
+}) {
+	const { t } = useTranslation("chat");
+	const reasoningId = useId();
+	const hasReasoning = Boolean(step.reasoning?.trim());
+	return (
+		<RailRow
+			node={
+				<StepNode status={step.status}>
+					<span className="size-1 rounded-full bg-current" />
+				</StepNode>
+			}
+			aside={stepDuration(step)}
 		>
-			<button
-				onClick={() => hasReasoning && onToggle(step.id)}
-				type="button"
-				className={cn(
-					"w-full flex items-center gap-2 px-2 py-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-0 rounded-md",
-					hasReasoning
-						? "cursor-pointer hover:bg-muted/40 transition-colors"
-						: "cursor-default",
-				)}
-			>
-				<span className="shrink-0">
-					<StatusIcon status={step.status} />
-				</span>
-				<span
-					className={cn(
-						"text-xs font-medium truncate",
-						step.status === "failed"
-							? "text-muted-foreground"
-							: "text-foreground/90",
-					)}
-				>
-					{stepActivityTitle(step, t)}
-				</span>
+			<StepTitle step={step} title={stepActivityTitle(step, t)} />
+			<DotList>
 				{step.description && (
-					<span className="text-xs text-muted-foreground truncate min-w-0 flex-1">
+					<span key="description" className="min-w-0 max-w-full truncate">
 						{step.description}
 					</span>
 				)}
-				<span className="ml-auto flex items-center gap-1.5 shrink-0">
-					{duration && (
-						<span className="text-[10px] font-mono text-muted-foreground/70">
-							{duration}
-						</span>
-					)}
-					{hasReasoning &&
-						(isExpanded ? (
-							<ChevronDown className="size-3.5 text-muted-foreground" />
-						) : (
-							<ChevronRight className="size-3.5 text-muted-foreground" />
-						))}
-				</span>
-			</button>
+				{hasReasoning && (
+					<DetailsToggle
+						key="details"
+						controls={reasoningId}
+						expanded={isExpanded}
+						onToggle={() => onToggle(step.id)}
+					/>
+				)}
+			</DotList>
 			{isExpanded && hasReasoning && (
-				<div className="pl-7 pr-2 pb-1.5">
-					<ReasoningBody reasoning={step.reasoning ?? ""} compact />
-				</div>
+				<DetailsBody id={reasoningId} reasoning={step.reasoning ?? ""} />
 			)}
-		</div>
+		</RailRow>
 	);
 }
+
+function EarlierStepsToggle({
+	count,
+	shown,
+	onToggle,
+}: Readonly<{ count: number; shown: boolean; onToggle: () => void }>) {
+	const { t } = useTranslation("chat");
+	return (
+		<RailRow
+			node={
+				<span className="flex size-5 items-center justify-center rounded-full bg-background text-muted-foreground/70 ring-1 ring-border">
+					<History className="size-2.75" aria-hidden="true" />
+				</span>
+			}
+		>
+			<button
+				type="button"
+				onClick={onToggle}
+				aria-expanded={shown}
+				className="inline-flex items-center gap-1 rounded text-[12.5px] text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary/40"
+			>
+				{shown
+					? t("toolActivity.hideEarlier", {
+							defaultValue_one: "Hide {{count}} earlier step",
+							defaultValue_other: "Hide {{count}} earlier steps",
+							count,
+						})
+					: t("toolActivity.showEarlier", {
+							defaultValue_one: "Show {{count}} earlier step",
+							defaultValue_other: "Show {{count}} earlier steps",
+							count,
+						})}
+				<ChevronDown
+					className={cn("size-3 transition-transform", shown && "rotate-180")}
+					aria-hidden="true"
+				/>
+			</button>
+		</RailRow>
+	);
+}
+
+const ROWS_CLASS = "pt-2.5 pb-1";
 
 /** Above this size an inline group stops showing bare rows and reuses the collapsible timeline. */
 const INLINE_GROUP_COLLAPSE_THRESHOLD = 5;
@@ -671,10 +643,9 @@ export function InlineStepGroup({
 				{solo ? (
 					<SoloStepBody step={solo} />
 				) : (
-					<div className="space-y-0.5 pt-2 pb-1">
+					<div className={ROWS_CLASS}>
 						<ActivityRows
 							steps={steps}
-							currentStepId={currentStepId}
 							expandedSteps={expandedSteps}
 							onToggle={toggleStep}
 						/>
@@ -695,15 +666,11 @@ export function PlanSteps({
 	loading,
 	turnActive,
 }: PlanStepsProps) {
-	const { t } = useTranslation("chat");
 	const [expandedSteps, setExpandedSteps] = useState<Set<string>>(
 		new Set(currentStepId ? [currentStepId] : []),
 	);
 	const [showOlderSteps, setShowOlderSteps] = useState(false);
 
-	const doneCount = steps.filter((s) => s.status === "done").length;
-	const failedCount = steps.filter((s) => s.status === "failed").length;
-	const settledCount = doneCount + failedCount;
 	const allSettled =
 		steps.length > 0 &&
 		steps.every((s) => s.status === "done" || s.status === "failed");
@@ -804,48 +771,25 @@ export function PlanSteps({
 				{solo ? (
 					<SoloStepBody step={solo} />
 				) : (
-					<div className="space-y-0.5 pt-2 pb-1">
+					<div className={ROWS_CLASS}>
 						{olderSteps.length > 0 && (
-							<button
-								type="button"
-								onClick={() => setShowOlderSteps((show) => !show)}
-								className="w-full flex items-center gap-2 px-2 py-1 rounded-md text-left text-xs text-muted-foreground hover:bg-muted/40 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-0"
-							>
-								<History className="size-3.5 shrink-0" />
-								<span className="flex-1">
-									{showOlderSteps
-										? t("toolActivity.hideEarlier", {
-												defaultValue_one: "Hide {{count}} earlier step",
-												defaultValue_other: "Hide {{count}} earlier steps",
-												count: olderSteps.length,
-											})
-										: t("toolActivity.showEarlier", {
-												defaultValue_one: "Show {{count}} earlier step",
-												defaultValue_other: "Show {{count}} earlier steps",
-												count: olderSteps.length,
-											})}
-								</span>
-								<ChevronDown
-									className={cn(
-										"size-3.5 transition-transform",
-										showOlderSteps ? "rotate-180" : "",
-									)}
-								/>
-							</button>
+							<EarlierStepsToggle
+								count={olderSteps.length}
+								shown={showOlderSteps}
+								onToggle={() => setShowOlderSteps((show) => !show)}
+							/>
 						)}
 						{showOlderSteps &&
 							olderSteps.map((step) => (
 								<StepRow
 									key={step.id}
 									step={step}
-									isActive={currentStepId === step.id}
 									isExpanded={expandedSteps.has(step.id)}
 									onToggle={toggleStep}
 								/>
 							))}
 						<ActivityRows
 							steps={visibleSteps}
-							currentStepId={currentStepId}
 							expandedSteps={expandedSteps}
 							onToggle={toggleStep}
 						/>
