@@ -1,4 +1,4 @@
-import type { CatalogNode, CatalogScores } from "./NodeReference";
+import type { CatalogNode } from "./NodeReference";
 
 export type CatalogSummary = Pick<
 	CatalogNode,
@@ -11,7 +11,8 @@ export type CatalogSummary = Pick<
 	| "icon"
 	| "inputCount"
 	| "outputCount"
-> & { scores?: Pick<CatalogScores, "security"> };
+	| "effects"
+>;
 
 // Directory cards never need pin schemas, OAuth scopes, or node documentation.
 // Keep that metadata on the individual reference page, outside hydration props.
@@ -26,7 +27,7 @@ export function toCatalogSummary(node: CatalogNode): CatalogSummary {
 		icon: node.icon,
 		inputCount: node.inputCount,
 		outputCount: node.outputCount,
-		scores: node.scores ? { security: node.scores.security } : undefined,
+		effects: node.effects,
 	};
 }
 

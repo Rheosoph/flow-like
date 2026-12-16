@@ -1,0 +1,30 @@
+---
+title: "Realtime Node Catalog"
+description: "Realtime Flow-Like node category with 1 generated node reference."
+sidebar:
+  order: 0
+  label: "Realtime"
+head:
+  - tag: meta
+    attrs:
+      name: keywords
+      content: "Realtime nodes, Realtime, Flow-Like node catalog, Flow-Like nodes, workflow automation, node reference, pins, schemas, effects"
+  - tag: meta
+    attrs:
+      property: article:section
+      content: "Realtime"
+  - tag: script
+    attrs:
+      type: application/ld+json
+    content: "{\"@context\":\"https://schema.org\",\"@type\":\"CollectionPage\",\"name\":\"Realtime Node Catalog\",\"description\":\"Realtime Flow-Like node category with 1 generated node reference.\",\"url\":\"https://docs.flow-like.com/nodes/realtime/\",\"isPartOf\":{\"@type\":\"CollectionPage\",\"name\":\"Flow-Like Node Catalog\",\"url\":\"https://docs.flow-like.com/nodes/overview/\"},\"about\":\"Realtime\",\"keywords\":\"Realtime nodes, Realtime, Flow-Like node catalog, Flow-Like nodes, workflow automation, node reference, pins, schemas, effects\"}"
+---
+
+import { NodeCategoryOverview } from "../../../components/node-docs/NodeReference";
+import { nodesByCategory } from "../../../generated/catalog-nodes";
+
+<NodeCategoryOverview
+	category={"Realtime"}
+	label="Realtime"
+	nodes={nodesByCategory["Realtime"] ?? []}
+	client:load
+/>

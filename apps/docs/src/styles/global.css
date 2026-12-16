@@ -494,47 +494,14 @@ html:has(.node-doc) mobile-starlight-toc {
 	letter-spacing: 0;
 }
 
-.node-section-heading p {
+.node-section-heading p,
+.node-section-heading output {
+	display: block;
 	margin: 0.25rem 0 0;
 	color: var(--sl-color-gray-3);
 }
 
-.node-score-grid {
-	display: grid;
-	grid-template-columns: repeat(2, minmax(0, 1fr));
-	gap: 0.75rem;
-}
-
-.node-score-item {
-	display: flex;
-	gap: 0.75rem;
-	align-items: center;
-	justify-content: space-between;
-	min-width: 0;
-	padding: 0.9rem;
-	border: 1px solid var(--sl-color-gray-5);
-	border-radius: 8px;
-	background: color-mix(in oklab, var(--sl-color-gray-6) 72%, transparent);
-}
-
-.node-score-copy {
-	min-width: 0;
-}
-
-.node-score-copy strong {
-	display: block;
-	color: var(--sl-color-white);
-}
-
-.node-score-copy span {
-	display: block;
-	margin-top: 0.15rem;
-	color: var(--sl-color-gray-3);
-	font-size: 0.86rem;
-	line-height: 1.35;
-}
-
-.node-score,
+.node-effect,
 .node-type {
 	display: inline-flex;
 	flex-shrink: 0;
@@ -547,37 +514,13 @@ html:has(.node-doc) mobile-starlight-toc {
 	white-space: nowrap;
 }
 
-.node-score {
+.node-effect {
 	padding: 0.34rem 0.5rem;
-}
-
-.node-score small {
-	color: currentColor;
-	font-size: 0.68rem;
-	opacity: 0.78;
-}
-
-.node-score-low {
-	background: color-mix(in oklab, #2fbf71 15%, transparent);
-	color: color-mix(in oklab, #2fbf71 78%, var(--sl-color-white));
-}
-
-.node-score-medium {
-	background: color-mix(in oklab, #d39c1f 18%, transparent);
-	color: color-mix(in oklab, #d39c1f 82%, var(--sl-color-white));
-}
-
-.node-score-high {
-	background: color-mix(in oklab, var(--sl-color-accent) 18%, transparent);
-	color: var(--sl-color-accent-high);
-}
-
-.node-score-unrated {
 	background: color-mix(in oklab, var(--sl-color-gray-4) 16%, transparent);
 	color: var(--sl-color-gray-2);
 }
 
-.node-score-empty,
+.node-effects-empty,
 .node-doc-missing,
 .node-empty-copy {
 	padding: 1rem;
@@ -1211,7 +1154,6 @@ html:has(.node-doc) mobile-starlight-toc {
 
 @media (max-width: 980px) {
 	.node-meta-grid,
-	.node-score-grid,
 	.node-pin-layout,
 	.node-card-grid,
 	.node-category-grid {
@@ -1229,7 +1171,6 @@ html:has(.node-doc) mobile-starlight-toc {
 	}
 
 	.node-meta-grid,
-	.node-score-grid,
 	.node-pin-layout,
 	.node-card-grid,
 	.node-category-grid {

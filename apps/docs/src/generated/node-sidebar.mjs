@@ -8721,6 +8721,20 @@ export const generatedNodeSidebar = [
     ]
   },
   {
+    "label": "Realtime",
+    "collapsed": true,
+    "items": [
+      {
+        "label": "Overview",
+        "slug": "nodes/realtime"
+      },
+      {
+        "label": "Publish Realtime Message",
+        "slug": "nodes/realtime/publish-realtime-message"
+      }
+    ]
+  },
+  {
     "label": "Streaming",
     "collapsed": true,
     "items": [

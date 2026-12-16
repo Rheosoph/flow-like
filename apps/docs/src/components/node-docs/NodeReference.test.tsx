@@ -2,14 +2,13 @@ import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
 	type CatalogNode,
-	type CatalogScores,
 	NodeCatalogOverview,
 	NodeCategoryOverview,
 	NodeReference,
 } from "./NodeReference";
 import { DIRECTORY_PAGE_SIZE, toCatalogSummary } from "./catalog-summary";
 
-function node(scores?: CatalogScores): CatalogNode {
+function node(effects?: string[]): CatalogNode {
 	return {
 		slug: "nodes/testing/example",
 		packageName: "flow-like-catalog",
@@ -19,7 +18,7 @@ function node(scores?: CatalogScores): CatalogNode {
 		category: "Testing",
 		categoryPath: ["Testing"],
 		categorySlug: "testing",
-		scores,
+		effects,
 		pins: [],
 		inputCount: 0,
 		outputCount: 0,
@@ -30,7 +29,7 @@ function node(scores?: CatalogScores): CatalogNode {
 	};
 }
 
-describe("NodeReference catalog scores", () => {
+describe("NodeReference catalog effects", () => {
 	test("keeps schema and permission payloads out of directory hydration", () => {
 		const full = {
 			...node(),
@@ -66,37 +65,32 @@ describe("NodeReference catalog scores", () => {
 		expect(html).toContain("<noscript>");
 	});
 
-	test("renders raw high-impact scores consistently", () => {
+	test("renders effects as labelled chips", () => {
 		const markup = renderToStaticMarkup(
-			<NodeReference
-				node={node({
-					security: 8,
-					privacy: 7,
-					performance: 6,
-					governance: 5,
-					reliability: 4,
-					cost: 3,
-				})}
-			/>,
+			<NodeReference node={node(["model_call", "network_egress"])} />,
 		);
-
-		expect(markup).toContain("<strong>8/10</strong>");
-		expect(markup).toContain("<span>8/10</span><small>High</small>");
-		expect(markup).not.toContain("Security exposure</span><strong>2/10");
-	});
-
-	test("marks nodes without score metadata as unrated", () => {
-		const reference = renderToStaticMarkup(<NodeReference node={node()} />);
-		expect(reference).toContain("<strong>Unrated</strong>");
-		expect(reference).toContain(
-			"No score metadata has been set for this node yet.",
-		);
+		expect(markup).toContain("<span>AI model</span>");
+		expect(markup).toContain("<span>Sends data out</span>");
+		expect(markup).toContain("what this node does outside the flow");
+		expect(markup).not.toContain("No outside effects");
 
 		const catalog = renderToStaticMarkup(
-			<NodeCatalogOverview nodes={[node()]} categories={[]} />,
+			<NodeCatalogOverview
+				nodes={[toCatalogSummary(node(["reads_data"]))]}
+				categories={[]}
+			/>,
 		);
-		expect(catalog).toContain("Security unrated");
-		expect(catalog).toContain('<option value="unrated">Unrated</option>');
+		expect(catalog).toContain("Reads data");
+		expect(catalog).toContain("Nodes with effects");
+	});
+
+	test("shows no outside effects only for an empty effects array", () => {
+		const empty = renderToStaticMarkup(<NodeReference node={node([])} />);
+		expect(empty).toContain("No outside effects");
+
+		const absent = renderToStaticMarkup(<NodeReference node={node()} />);
+		expect(absent).not.toContain("No outside effects");
+		expect(absent).not.toContain('aria-label="Node effects"');
 	});
 
 	test("leaves the page-level heading to the docs layout", () => {
