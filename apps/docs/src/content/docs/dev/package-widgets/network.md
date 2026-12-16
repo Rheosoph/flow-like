@@ -7,7 +7,7 @@ description: Declare network purposes and understand viewer consent and CSP enfo
 
 Package micro widgets are built with `@flow-like/widget-sdk`, packed into `widgets.flwb`, and communicate with Flow-Like through their [typed contract](/dev/package-widgets/contract/). Complete the [first widget example](/dev/package-widgets/overview/) before adding network access.
 
-A micro widget runs in a sandboxed iframe with an opaque origin. It can load its own bundle files and use bytes it already holds, and it cannot reach any site on the network. To reach sites, a widget declares Content Security Policy (CSP) sources, grouped by purpose. A declaration has no effect until the person viewing the widget approves it, and every viewer approves for themselves.
+A micro widget runs in a sandboxed iframe with an opaque origin. By default it can load its own bundle files and use bytes it already holds. To reach sites, a widget declares Content Security Policy (CSP) sources, grouped by purpose. Each viewer approves access unless a [platform admin has approved the app's interfaces](#platform-approval).
 
 ### Local data needs no approval
 
@@ -197,12 +197,12 @@ export default defineWidget<Inputs>({
 
 **This app's Flow-Like storage.** A URL into the deployment's content storage, for example from the **Sign URLs** node, is not approved as a host, because that host serves every app. The host turns it into a path scope for this app's files only, such as `https://s3.eu-central-1.amazonaws.com/flow-like-content/apps/{appId}/`. The shape follows the deployment's content bucket (virtual-hosted or path-style S3, a custom S3 endpoint, Google Cloud Storage, Azure Blob Storage) and is published by the hub. The scope classifies as `known` and is shown as "this app's files". It needs a project: a widget shown outside a project cannot use it, and a URL outside `/apps/{appId}/` on the storage host is rejected. CSP path matching confines the requests; browsers ignore paths after a redirect, which storage services do not issue inside a correctly addressed container.
 
-**Approval.** The backend validates and classifies the extracted addresses again. The viewer then approves them:
+**Approval.** The backend validates and classifies the extracted addresses again. Unless [platform approval](#platform-approval) covers the widget, the viewer decides which addresses to allow.
 
 - On first mount they appear in the consent dialog inside their group's card, marked **Provided while the app runs**, with **Also allow the N addresses provided while the app runs**. The box is checked by default up to `external` and unchecked for `shared` and `broad`.
 - A new address while the widget runs shows a non-modal banner, **Wants to load from N new sites**, with **Review**. The widget keeps running without it until the viewer allows it; allowing reloads the widget, because a document's CSP cannot change. **Don't allow** blocks the addresses for this session. **Stop asking for this widget** stops asking until **Ask again** in the widget permissions.
 - Approvals are stored only on the viewer's device: for the project with **Always allow for this project**, otherwise for the session. They never expire. **Revoke**, **Don't allow** and **Clear widget permissions on this device** are the only ways an approval ends. Each widget keeps at most 64 runtime addresses; the least recently used drops out.
-- No approval is stored on a server, and nobody can approve for another viewer: not the publisher, not the app's admins.
+- Publishers and project admins cannot grant approval on behalf of viewers. Only a platform admin can approve the app's interfaces.
 
 **How approved addresses reach the document.** Desktop keeps the effective policy in its in-memory grant registry. On web, the approved slots travel in the frame URL, `frame/{widgetId}/{token}~{runtime}`, where `runtime` is the base64url canonical JSON of the slots (at most 1 KB before encoding). The signed token binds the digest of that component, the wrapper pins the exact URL, and the document route recomputes the digest from the path. A missing or altered component falls back to the declared sources. Nothing is written on the server, so anonymous viewers of public apps can use runtime addresses too.
 
@@ -240,7 +240,7 @@ The version bump is deliberate. Hubs, desktop builds and bundlers released befor
 
 ### Consent
 
-The host decides how to mount a widget like this:
+By default, the host checks the widget's policy and asks the viewer for permission.
 
 1. It asks its backend for the widget's policy. Desktop reads the `contract.json` of the installed bundle. Web reads the published package version. The contract copy stored in page JSON is never used for consent.
 2. A widget that declares no capabilities and no `csp` mounts right away, without a prompt.
@@ -253,7 +253,7 @@ The host decides how to mount a widget like this:
 
 A widget update that adds a capability or a source, or a source whose level rises, prompts again. Removing one does not. A code-only update that keeps the same sources does not prompt, because approvals are bound to the package, widget and sources, not to the bundle hash.
 
-Approvals belong to one viewer on one device. Project admins cannot approve sources on behalf of their users.
+Viewer approvals belong to one person on one device.
 
 To revoke an approval, use the provenance header of the widget in the Inspector or the **Widget permissions** sheet on the app's packages page. In developer mode, a package's **⋯** menu under **Packages › Library** has **Clear widget permissions on this device**, which revokes every approval for that package's widgets at once. Revoking unmounts the widget in every open tab.
 
@@ -263,11 +263,21 @@ To revoke an approval, use the provenance header of the widget in the Inspector 
 | Lifetime | 24 hours, renewed when the same grant is reused | 1 hour |
 | Revocation | Immediate, also on uninstall | Cannot recall issued tokens. They expire within an hour and only work for the exact widget document they were issued for. |
 
-The grant only carries what the viewer approved. The approval itself never expires; the host mints a new grant when one runs out.
+The host requests a new grant when the previous one expires. The backend checks the widget's policy again each time.
 
 If the server does not support widget policies yet, a widget with `csp` shows a card asking for a newer server. Widgets without `csp` keep loading as before.
 
 Before install, the store shows each widget's network summary on its card and the purpose cards in the package's **Permissions** tab, including the inputs that can add addresses at runtime.
+
+### Platform approval
+
+If you have the global `Admin` permission, open **Admin → Governance → Projects**, select the app and find **Interface permissions** on the **Overview** tab. Choose **Approve for everyone**, check the app name and confirm. The decision applies to that app and its future updates. Forks start without approval.
+
+Review the app's publishers, packages and runtime inputs first. Flow-Like will skip its prompts for widget browser capabilities, validated network sources including addresses supplied at runtime, and [WASM nodes](/dev/wasm-nodes/sandboxing/#consent-before-execution) in the app's interfaces. The sandbox still enforces the widget policy and a viewer's existing refusal still applies.
+
+Widgets that request app channels or peer rooms still need viewer consent. Desktop automation and OAuth connections have separate prompts. The browser or operating system may also ask for permission.
+
+Choose **Revoke approval** on the same tab to restore the usual prompts. Reopen the interface to pick up the change. Any permissions viewers saved on their own devices still apply. If auditing is enabled, the governance activity log shows who approved or revoked access.
 
 ### Previews run without network access
 
@@ -463,7 +473,7 @@ To migrate:
 1. Remove `--connect` from `mise.toml` and any build scripts.
 2. Add a `csp` group to each widget that needs the network, with a reason and only the hosts that widget uses. A `--connect` host only ever went into `connect-src`, so it becomes a `connectSrc` entry. It must now follow the [source rules](#sources): `http://` hosts, ports and paths are rejected. Images, fonts, media and stylesheets from other sites were never allowed before; declare them under their own directives if the widget needs them.
 3. Update `@flow-like/widget-bundler` and `@flow-like/widget-sdk`, rebuild, and run `flow-like-widgets validate`.
-4. Publish a new version. The affected widgets now carry contract version 2 and need a hub and desktop release with `csp` support. Viewers are asked to approve the hosts the first time they open the widget.
+4. Publish a new version. The affected widgets now carry contract version 2 and need a hub and desktop release with `csp` support. By default, viewers are asked to approve the hosts the first time they open the widget.
 
 ```diff
 - bunx @flow-like/widget-bundler pack --project . --out widgets.flwb --connect https://api.maptiler.com

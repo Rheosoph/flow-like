@@ -18,6 +18,8 @@ export interface ExecutionMetadata {
 	title: string;
 	path?: string;
 	interfaceType?: string;
+	/** Set only by a running app interface. Native triggers can have the same interfaceType. */
+	fromInterface?: boolean;
 	pageId?: string;
 	widgetInstanceId?: string;
 	startedAt: string;

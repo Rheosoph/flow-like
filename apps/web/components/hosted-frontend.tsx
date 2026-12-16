@@ -19,6 +19,7 @@ import { QueryParamNavigationContext } from "@flow-like/flow-like-ui/lib/set-que
 import { parseUint8ArrayToJson } from "@flow-like/flow-like-ui/lib/uint8";
 import { useBackendStore } from "@flow-like/flow-like-ui/state/backend-state";
 import { ExecutionEngineProviderComponent } from "@flow-like/flow-like-ui/state/execution-engine-context";
+import { InterfaceApprovalContext } from "@flow-like/flow-like-ui/state/interface-approval";
 import { I18nProvider } from "@flow-like/locales";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useSearchParams } from "next/navigation";
@@ -474,49 +475,59 @@ function HostedRuntime({
 									{data.kind === "u" && (
 										<HostedLegalMenu legal={data.legal} floating />
 									)}
-									<Container ref={sidebarRef}>
-										{data.kind === "c" ? (
-											<ChatFeedbackEnabledContext.Provider value={false}>
-												<ChatInterface {...props} />
-											</ChatFeedbackEnabledContext.Provider>
-										) : data.kind === "f" ? (
-											<FormWorkbenchInterface {...props} host="hosted" />
-										) : bootstrap.page ? (
-											<PageInterface
-												{...props}
-												page={bootstrap.page}
-												pageRevision={bootstrap.revision ?? undefined}
-												pageExecutionRevision={
-													bootstrap.executionRevision ?? undefined
-												}
-												pageElementDemand={bootstrap.elementDemand ?? undefined}
-												route={bootstrap.canonicalRoute ?? undefined}
-												queryParams={queryParams}
-												onNavigationMessage={(message) => {
-													if (message.type === "navigateTo") {
-														void onNavigate(
-															message.route,
-															message.replace,
-															message.queryParams,
-														);
-														return;
+									<InterfaceApprovalContext.Provider
+										value={{ appId, approved: data.interfaceApproved === true }}
+									>
+										<Container ref={sidebarRef}>
+											{data.kind === "c" ? (
+												<ChatFeedbackEnabledContext.Provider value={false}>
+													<ChatInterface {...props} />
+												</ChatFeedbackEnabledContext.Provider>
+											) : data.kind === "f" ? (
+												<FormWorkbenchInterface {...props} host="hosted" />
+											) : bootstrap.page ? (
+												<PageInterface
+													{...props}
+													page={bootstrap.page}
+													pageRevision={bootstrap.revision ?? undefined}
+													pageExecutionRevision={
+														bootstrap.executionRevision ?? undefined
 													}
-													const next = new URL(window.location.href);
-													if (message.value === undefined)
-														next.searchParams.delete(message.key);
-													else
-														next.searchParams.set(message.key, message.value);
-													window.history[
-														message.replace ? "replaceState" : "pushState"
-													](null, "", next.pathname + next.search + next.hash);
-												}}
-											/>
-										) : (
-											<Status error>
-												This event does not have a published page.
-											</Status>
-										)}
-									</Container>
+													pageElementDemand={
+														bootstrap.elementDemand ?? undefined
+													}
+													route={bootstrap.canonicalRoute ?? undefined}
+													queryParams={queryParams}
+													onNavigationMessage={(message) => {
+														if (message.type === "navigateTo") {
+															void onNavigate(
+																message.route,
+																message.replace,
+																message.queryParams,
+															);
+															return;
+														}
+														const next = new URL(window.location.href);
+														if (message.value === undefined)
+															next.searchParams.delete(message.key);
+														else
+															next.searchParams.set(message.key, message.value);
+														window.history[
+															message.replace ? "replaceState" : "pushState"
+														](
+															null,
+															"",
+															next.pathname + next.search + next.hash,
+														);
+													}}
+												/>
+											) : (
+												<Status error>
+													This event does not have a published page.
+												</Status>
+											)}
+										</Container>
+									</InterfaceApprovalContext.Provider>
 								</main>
 								<Toaster />
 								{oauth && <HostedOAuthPrompt oauth={oauth} />}

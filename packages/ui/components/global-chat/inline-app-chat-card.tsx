@@ -10,10 +10,14 @@ import {
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useAuth } from "react-oidc-context";
+import { useNetworkStatus } from "../../hooks/use-network-status";
 import { Button, type IEvent, useBackend } from "../../index";
+import { getApiOrigin } from "../../lib/api-url";
 import { isChatEventType } from "../../lib/event-config";
 import { parseUint8ArrayToJson } from "../../lib/uint8";
 import type { InlineAppChat } from "../../state/global-chat/global-chat-store";
+import { InterfaceApprovalProvider } from "../../state/interface-approval";
 import { ChatInterfaceMemoized } from "../interfaces/chat-default";
 import { useInlineCardExpanded } from "./use-inline-card-expanded";
 
@@ -36,6 +40,8 @@ export function InlineAppChatCard({
 }: InlineAppChatCardProps) {
 	const { t } = useTranslation("chat");
 	const backend = useBackend();
+	const auth = useAuth();
+	const online = useNetworkStatus();
 	const router = useRouter();
 	const [event, setEvent] = useState<IEvent | null>(null);
 	const [error, setError] = useState<string | null>(null);
@@ -139,13 +145,23 @@ export function InlineAppChatCard({
 								className={`${compact ? "h-80 max-h-[45vh]" : "h-105 max-h-[55vh]"} overflow-hidden flex flex-col rounded-md border border-black/15 dark:border-black/60 bg-background`}
 							>
 								{event ? (
-									<ChatInterfaceMemoized
+									<InterfaceApprovalProvider
 										appId={chat.appId}
-										event={event}
-										config={config}
-										toolbarRef={toolbarRef}
-										sidebarRef={sidebarRef}
-									/>
+										scope={JSON.stringify([
+											auth.user?.profile.sub,
+											getApiOrigin(backend.profile),
+											backend.profile?.id,
+										])}
+										online={online && Boolean(auth.user?.access_token)}
+									>
+										<ChatInterfaceMemoized
+											appId={chat.appId}
+											event={event}
+											config={config}
+											toolbarRef={toolbarRef}
+											sidebarRef={sidebarRef}
+										/>
+									</InterfaceApprovalProvider>
 								) : (
 									<div className="flex flex-1 items-center justify-center text-sm text-muted-foreground p-6">
 										{error ?? t("loadingAppChat", "Loading app chat…")}

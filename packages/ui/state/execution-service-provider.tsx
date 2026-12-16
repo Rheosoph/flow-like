@@ -16,6 +16,8 @@ import {
 } from "../components/flow/wasm-sandbox-warning-dialog";
 import { NodePaymentPrompt } from "../components/payments/node-payment";
 import type { IIntercomEvent, ILogMetadata, IRunPayload } from "../lib";
+import { getExecutionMetadata } from "../lib/execution/types";
+import { readInterfaceApproval } from "../lib/interface-approval";
 import { asArray } from "../lib/response-shape";
 import { recordRunStep, runTimingNow, timeRunStep } from "../lib/run-timing";
 import type { IBoard, IVariable } from "../lib/schema/flow/board";
@@ -771,8 +773,6 @@ export function ExecutionServiceProvider({
 						);
 			};
 
-			// Run WASM consent check first (independent of runtime vars).
-			// Fetch prerun once and reuse the result for runtime vars later.
 			let prerunResult: Awaited<
 				ReturnType<NonNullable<typeof backend.eventState.prerunEvent>>
 			> | null = null;
@@ -793,26 +793,36 @@ export function ExecutionServiceProvider({
 									{ onDrift: (key) => notifyPrerunDrift(key) },
 								),
 							);
-
-					if (
-						prerunResult.has_wasm_nodes &&
-						prerunResult.wasm_package_ids?.length
-					) {
-						const packageIds = prerunResult.wasm_package_ids;
-						const { board_id, wasm_package_permissions } = prerunResult;
-						const granted = await timeRunStep("service.wasm_consent", () =>
-							checkWasmConsent(
-								packageIds,
-								board_id,
-								eventIdStr,
-								wasm_package_permissions,
-							),
-						);
-						if (!granted) return undefined;
-					}
 				} catch {
 					// Prerun failed — continue without it; WASM guard in Rust is the final safety net
 				}
+			}
+
+			if (
+				prerunResult?.has_wasm_nodes &&
+				prerunResult.wasm_package_ids?.length
+			) {
+				const { board_id, wasm_package_ids, wasm_package_permissions } =
+					prerunResult;
+				const metadata = getExecutionMetadata(payload);
+				const fromInterface =
+					!!pageTrigger ||
+					(metadata?.fromInterface === true &&
+						metadata.appId === appId &&
+						metadata.eventId === eventIdStr);
+				const granted = await timeRunStep("service.wasm_consent", async () => {
+					if (isWasmTrusted(wasm_package_ids, board_id, eventIdStr))
+						return true;
+					if (fromInterface && (await readInterfaceApproval(backend, appId)))
+						return true;
+					return checkWasmConsent(
+						wasm_package_ids,
+						board_id,
+						eventIdStr,
+						wasm_package_permissions,
+					);
+				});
+				if (!granted) return undefined;
 			}
 
 			// If no runtime vars context, execute directly

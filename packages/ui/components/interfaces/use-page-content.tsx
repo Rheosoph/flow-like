@@ -52,6 +52,7 @@ import type {
 	IPageState,
 } from "../../state/backend-state/page-state";
 import type { IRouteMapping } from "../../state/backend-state/route-state";
+import { InterfaceApprovalProvider } from "../../state/interface-approval";
 import type { ISettingsProfile } from "../../types";
 import { ScopedCustomCss } from "../scoped-custom-css";
 import { Container } from "./container";
@@ -1750,7 +1751,13 @@ export function UsePageContent({
 							switchEvent={switchEvent}
 						/>
 					) : null}
-					<PageTransition scope={pageTransitionScope} view={view} />
+					<InterfaceApprovalProvider
+						appId={appId}
+						scope={pageTransitionScope}
+						online={isOnline && hasAccessToken}
+					>
+						<PageTransition scope={pageTransitionScope} view={view} />
+					</InterfaceApprovalProvider>
 				</div>
 			</Container>
 		</Root>

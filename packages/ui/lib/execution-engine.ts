@@ -87,6 +87,7 @@ interface IExecuteEventOptions {
 	path?: string;
 	title?: string;
 	interfaceType?: string;
+	fromInterface?: boolean;
 	skipConsentCheck?: boolean;
 	pageTrigger?: PageTrigger;
 	/** Revalidate the initiating request after asynchronous setup and immediately before dispatch. */
@@ -705,6 +706,7 @@ export class ExecutionEngineProvider {
 				startedAt: task.startedAt,
 				path: task.path,
 				interfaceType: task.interfaceType,
+				fromInterface: options.fromInterface,
 				chat: task.chat,
 			},
 		};
