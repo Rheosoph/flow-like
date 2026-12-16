@@ -26,6 +26,9 @@ use super::tool_spec::{
 };
 
 const TOOL_TIMEOUT_SECS: u64 = 180;
+/// iOS interprets bot code and gives a run 300 s, and a first call also downloads and compiles
+/// the interpreter.
+const CODE_RUN_TIMEOUT_SECS: u64 = 360;
 
 fn email_ask_message(args: &Value) -> String {
     let recipients = ["to", "cc"]
@@ -391,7 +394,11 @@ pub fn bot_tool_spec(name: &str) -> Option<PlatformToolSpec> {
             _ if !spec.approval_args.is_empty() => bot_args_approval(),
             _ => ToolApprovalSpec::None,
         },
-        timeout_secs: TOOL_TIMEOUT_SECS,
+        timeout_secs: if name == tools::code::CODE_RUN {
+            CODE_RUN_TIMEOUT_SECS
+        } else {
+            TOOL_TIMEOUT_SECS
+        },
     })
 }
 
