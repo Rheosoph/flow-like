@@ -26,6 +26,8 @@ pub const MAX_BODY_BYTES: usize = 40 * 1024;
 pub const MAX_SECTION_CHARS: usize = 16_000;
 /// Earlier replies the trail section looks at, newest first.
 pub const MAX_TRAIL_REPLIES: usize = 6;
+/// Earlier replies whose tool parts [`TrailSection::replies`] keeps for sequence mining.
+pub const MAX_MINED_REPLIES: usize = 24;
 const MAX_ASKED_CHARS: usize = 120;
 const MAX_SHAPE_KEYS: usize = 12;
 const MAX_FAILURE_CHARS: usize = 300;
@@ -52,6 +54,9 @@ pub struct TrailReply<'a> {
 pub struct TrailSection {
     pub text: String,
     pub seen: DataSensitivity,
+    /// The tool parts of the latest [`MAX_MINED_REPLIES`] replies with tool calls, oldest first,
+    /// one list per reply: what repeated sequences are mined from. Empty from [`trail_section`].
+    pub replies: Vec<Vec<ToolPart>>,
 }
 
 fn head(text: &str, max: usize) -> String {
@@ -108,6 +113,12 @@ fn size_label(chars: usize) -> String {
     } else {
         format!("{:.1}k chars", chars as f64 / 1_000.0)
     }
+}
+
+/// Whether a tool's output reports a failure: `status` error, refused, denied or failed, or `ok`
+/// or `success` false.
+pub fn output_failed(output: &str) -> bool {
+    failed(serde_json::from_str::<Value>(output).ok().as_ref())
 }
 
 fn failed(value: Option<&Value>) -> bool {
@@ -414,7 +425,58 @@ pub fn trail_of<'a>(
             parts,
         })
         .collect();
-    trail_section(&trail)
+    let mut section = trail_section(&trail)?;
+    section.replies = replies[replies.len().saturating_sub(MAX_MINED_REPLIES)..]
+        .iter()
+        .map(|(_, parts)| {
+            parts
+                .iter()
+                .filter_map(|part| match part {
+                    MessagePart::Tool(tool) => Some(tool.clone()),
+                    _ => None,
+                })
+                .collect()
+        })
+        .collect();
+    Some(section)
+}
+
+/// When the bot's newest earlier reply made its last model request and the thinking level that
+/// request sent (`off`, `low`, `mid` or `high`), from the receipt the reply carries.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LastTurn {
+    pub at_ms: i64,
+    pub level: String,
+}
+
+/// The [`LastTurn`] of `bot_id`'s newest reply among `entries` (oldest first) that carries a
+/// receipt. A reply from before receipts, a sealed one or none at all gives `None`.
+pub fn last_turn_of<'a>(
+    bot_id: &str,
+    entries: impl IntoIterator<Item = TrailEntry<'a>>,
+) -> Option<LastTurn> {
+    entries
+        .into_iter()
+        .filter(|entry| {
+            entry.kind == InboxEntryKind::Message
+                && entry.sender_id == bot_id
+                && !is_tombstone(entry.envelope)
+                && entry.envelope.get("enc").and_then(Value::as_str) == Some(PLAIN_ENCRYPTION)
+        })
+        .filter_map(|entry| {
+            entry.envelope["body"]["usage_stats"]
+                .as_array()?
+                .iter()
+                .filter_map(|record| {
+                    let receipt = record.pointer("/stats/turn_effort")?;
+                    Some(LastTurn {
+                        at_ms: receipt.get("at_ms")?.as_i64()?,
+                        level: receipt.get("level")?.as_str()?.to_owned(),
+                    })
+                })
+                .max_by_key(|turn| turn.at_ms)
+        })
+        .last()
 }
 
 /// The trail section for the bot's earlier `replies` (oldest first): the newest
@@ -455,6 +517,7 @@ pub fn trail_section(replies: &[TrailReply<'_>]) -> Option<TrailSection> {
             blocks.join("\n\n")
         ),
         seen,
+        replies: Vec::new(),
     })
 }
 
@@ -688,6 +751,84 @@ mod tests {
         ));
         assert!(!section.text.contains("before_topic"));
         assert_eq!(section.text.matches("### ").count(), 1);
+        assert_eq!(section.replies.len(), 1);
+        assert_eq!(section.replies[0][0].name, "database_tool");
+        assert_eq!(
+            section.replies[0][0].arguments,
+            Some(json!({ "table_name": "cards" }))
+        );
+    }
+
+    #[test]
+    fn mining_keeps_the_latest_replies_oldest_first_beyond_what_the_section_shows() {
+        let envelopes: Vec<(String, Value)> = (0..MAX_MINED_REPLIES + 4)
+            .map(|index| {
+                let mut body = json!({ "text": "ok" });
+                attach_tool_parts(
+                    &mut body,
+                    &[call("database_tool", json!({ "n": index }), "{}")],
+                );
+                (format!("r{index}"), crate::inbox::plain_envelope(body))
+            })
+            .collect();
+        let section = trail_of(
+            "bot",
+            envelopes.iter().map(|(message_id, envelope)| TrailEntry {
+                message_id,
+                sender_id: "bot",
+                kind: InboxEntryKind::Message,
+                envelope,
+            }),
+        )
+        .unwrap();
+        assert_eq!(section.replies.len(), MAX_MINED_REPLIES);
+        assert_eq!(section.replies[0][0].arguments, Some(json!({ "n": 4 })));
+        assert_eq!(
+            section.replies[MAX_MINED_REPLIES - 1][0].arguments,
+            Some(json!({ "n": MAX_MINED_REPLIES + 3 }))
+        );
+        assert_eq!(section.text.matches("### ").count(), MAX_TRAIL_REPLIES);
+    }
+
+    #[test]
+    fn the_last_turn_is_the_newest_own_reply_with_a_receipt() {
+        let reply = |at: i64, level: &str| {
+            json!({
+                "enc": PLAIN_ENCRYPTION,
+                "body": {"usage_stats": [{"step_name": "Assistant", "stats": {"turn_effort": {"at_ms": at, "level": level}}}]},
+            })
+        };
+        let bare = json!({"enc": PLAIN_ENCRYPTION, "body": {"text": "hi"}});
+        let (first, second) = (reply(10, "low"), reply(20, "mid"));
+        let entry = |id, sender, envelope| TrailEntry {
+            message_id: id,
+            sender_id: sender,
+            kind: InboxEntryKind::Message,
+            envelope,
+        };
+        let entries = [
+            entry("1", "bot", &first),
+            entry("2", "user", &bare),
+            entry("3", "bot", &second),
+            entry("4", "bot", &bare),
+            entry("5", "other", &first),
+        ];
+        assert_eq!(
+            last_turn_of("bot", entries),
+            Some(LastTurn {
+                at_ms: 20,
+                level: "mid".into()
+            })
+        );
+        assert_eq!(last_turn_of("bot", [entry("2", "user", &bare)]), None);
+    }
+
+    #[test]
+    fn output_failed_reads_the_status_and_flags() {
+        assert!(output_failed(r#"{"status":"error","message":"x"}"#));
+        assert!(output_failed(r#"{"ok":false}"#));
+        assert!(!output_failed(r#"{"status":"ok"}"#));
+        assert!(!output_failed("plain text"));
     }
 
     #[test]

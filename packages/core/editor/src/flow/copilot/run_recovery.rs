@@ -119,6 +119,50 @@ pub async fn scope_call<T>(scope: CallScope, future: impl std::future::Future<Ou
     CALL_SCOPE.scope(scope, future).await
 }
 
+/// What a read that ran before the model asked for it (an early call, a prefetch) leaves for the
+/// turn's record, such as its trail: held back until a call of the model's reply uses the result,
+/// then recorded once. A result no call uses leaves nothing.
+#[derive(Clone, Default)]
+pub(super) struct Speculation(Arc<std::sync::Mutex<Vec<HeldRecord>>>);
+
+type HeldRecord = Box<dyn FnOnce() + Send>;
+
+impl Speculation {
+    pub(super) fn defer(&self, record: impl FnOnce() + Send + 'static) {
+        self.held().push(Box::new(record));
+    }
+
+    /// A call of the reply uses the result.
+    pub(super) fn keep(&self) {
+        let records = std::mem::take(&mut *self.held());
+        for record in records {
+            record();
+        }
+    }
+
+    fn held(&self) -> std::sync::MutexGuard<'_, Vec<HeldRecord>> {
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+flow_like_types::tokio::task_local! {
+    static SPECULATION: Speculation;
+}
+
+/// The running call's [`Speculation`], when it runs before the model asked for it.
+pub(super) fn current_speculation() -> Option<Speculation> {
+    SPECULATION.try_with(Clone::clone).ok()
+}
+
+pub(super) async fn speculate<T>(
+    speculation: Speculation,
+    future: impl std::future::Future<Output = T>,
+) -> T {
+    SPECULATION.scope(speculation, future).await
+}
+
 /// A host may publish an already-finished reply without resolving a model or rerunning tools.
 pub fn finished_reply(checkpoint: &BotRunCheckpoint) -> Result<Option<String>> {
     Ok(load_checkpoint(checkpoint)?

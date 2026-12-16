@@ -615,6 +615,22 @@ impl PlatformToolBridge for ReplyFilesBridge {
     async fn is_cancelled(&self) -> bool {
         self.inner.is_cancelled().await
     }
+
+    fn cancel_poll_interval(&self) -> std::time::Duration {
+        self.inner.cancel_poll_interval()
+    }
+
+    async fn prewarm(&self, tool_name: &str) {
+        self.inner.prewarm(tool_name).await
+    }
+
+    async fn prewarm_call(&self, tool_name: &str, arguments: &Value) {
+        self.inner.prewarm_call(tool_name, arguments).await
+    }
+
+    async fn drain_surface_events(&self) -> Vec<String> {
+        self.inner.drain_surface_events().await
+    }
 }
 
 fn refusal(code: &str, message: impl Into<String>) -> String {
