@@ -252,7 +252,7 @@ describe("board shell surfaces", () => {
 		expect(strip?.textContent).toContain("Refresh");
 	});
 
-	test("the inspector shows pin types, constraints and scores for one node", () => {
+	test("the inspector shows pin types, constraints and effects for one node", () => {
 		const board = {
 			nodes: {
 				n1: {
@@ -261,14 +261,7 @@ describe("board shell surfaces", () => {
 					friendly_name: "For Each",
 					category: "control",
 					description: "Iterates an array",
-					scores: {
-						privacy: 9,
-						security: 8,
-						performance: 4,
-						governance: 7,
-						reliability: 6,
-						cost: 5,
-					},
+					effects: ["network_egress", "human_approval"],
 					pins: {
 						p1: {
 							id: "p1",
@@ -308,7 +301,41 @@ describe("board shell surfaces", () => {
 		expect(container.textContent).toContain("HashSet<String>");
 		expect(container.textContent).toContain("Step 2");
 		expect(container.textContent).toContain("Not connected");
-		expect(container.textContent).toContain("performance");
+		expect(container.textContent).toContain("Sends data out");
+		expect(container.textContent).toContain("Human approval");
+	});
+
+	test("the inspector says a node with no declared effects has none", () => {
+		const board = {
+			nodes: {
+				n1: {
+					id: "n1",
+					name: "add",
+					friendly_name: "Add",
+					category: "math",
+					description: "Adds two numbers",
+					effects: [],
+					pins: {},
+				},
+			},
+		} as unknown as IBoard;
+
+		const declaredNone = render(
+			createElement(BoardInspector, { board, selectedNodeIds: ["n1"] }),
+		);
+		expect(declaredNone.textContent).toContain("No outside effects");
+
+		const undeclared = render(
+			createElement(BoardInspector, {
+				board: {
+					...board,
+					nodes: { n1: { ...board.nodes.n1, effects: null } },
+				} as IBoard,
+				selectedNodeIds: ["n1"],
+			}),
+		);
+		expect(undeclared.textContent).not.toContain("No outside effects");
+		expect(undeclared.textContent).not.toContain("Effects");
 	});
 
 	test("toggling the script pane keeps the canvas mounted", () => {

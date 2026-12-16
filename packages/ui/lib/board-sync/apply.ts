@@ -210,7 +210,7 @@ export function toNode(
 		category: wire.category ?? catalogNode?.category ?? "",
 		icon: wire.icon ?? catalogNode?.icon ?? null,
 		docs: wire.docs ?? catalogNode?.docs ?? null,
-		scores: wire.scores ?? catalogNode?.scores ?? null,
+		effects: wire.effects ?? catalogNode?.effects ?? null,
 		long_running: wire.long_running ?? catalogNode?.long_running ?? null,
 		event_callback: wire.event_callback ?? catalogNode?.event_callback ?? null,
 		only_offline: wire.only_offline ?? catalogNode?.only_offline ?? false,

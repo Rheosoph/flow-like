@@ -1,16 +1,15 @@
 "use client";
 
 import { useTranslation } from "@flow-like/locales";
-import { ChevronDown, ChevronRight } from "lucide-react";
 import Link from "next/link";
-import { Fragment, useCallback, useState } from "react";
+import { useCallback } from "react";
 import { cn } from "../../../../lib/utils";
 import { RelativeTime } from "../../../ui/relative-time";
 import { TableCell, TableRow } from "../../../ui/table";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../../../ui/tooltip";
 import { formatCompactCount, formatCost } from "../admin-usage-shared";
 import { ApprovalChip, type GovTone, StatusChip } from "./chips";
-import { useDimensionLabel } from "./copy";
+import { GradeChip, openCount, useCountsText } from "./findings-parts";
 import { govHref } from "./links";
 import { useMaySeeLabel } from "./models-editor";
 import {
@@ -22,26 +21,12 @@ import {
 } from "./project-shared";
 import type {
 	GovBoard,
-	GovBoardScores,
 	GovCapabilities,
 	GovDataSource,
 	GovPackage,
 	GovProjectModel,
 	GovUses,
 } from "./types";
-
-const SCORE_KEYS: readonly (keyof GovBoardScores)[] = [
-	"security",
-	"privacy",
-	"performance",
-	"governance",
-	"reliability",
-	"cost",
-];
-
-function scoreTone(score: number): GovTone {
-	return score < 5 ? "action" : "muted";
-}
 
 function ModelRow({ model }: { model: GovProjectModel }) {
 	const { t } = useTranslation("admin");
@@ -155,145 +140,72 @@ function ModelsSection({ models }: { models: GovProjectModel[] }) {
 	);
 }
 
-function BoardDetails({ board }: { board: GovBoard }) {
+function BoardRow({ appId, board }: { appId: string; board: GovBoard }) {
 	const { t } = useTranslation("admin");
-	const dimension = useDimensionLabel();
+	const countsText = useCountsText();
 	return (
-		<div className="flex flex-col gap-3 py-1">
-			<dl className="grid grid-cols-[repeat(auto-fill,minmax(130px,1fr))] gap-2">
-				{SCORE_KEYS.map((key) => (
-					<div
-						key={key}
-						className="flex items-center justify-between gap-2 rounded-lg border bg-background px-3 py-2"
-					>
-						<dt className="text-xs text-muted-foreground">{dimension(key)}</dt>
-						<dd>
-							<StatusChip tone={scoreTone(board.scores[key])}>
-								{board.scores[key]}
-							</StatusChip>
-						</dd>
-					</div>
-				))}
-			</dl>
-			{board.flagged.length > 0 ? (
-				<div>
-					<p className="text-xs font-medium text-muted-foreground">
-						{t("govFlaggedPatterns", "Flagged patterns")}
-					</p>
-					<ul className="mt-1.5 flex flex-col gap-1">
-						{board.flagged.map((flag) => (
-							<li
-								key={`${flag.node}:${flag.category}`}
-								className="flex flex-wrap items-center gap-2 text-sm"
-							>
-								<span className="font-medium">{flag.node}</span>
-								<span className="text-muted-foreground">
-									{dimension(flag.category)}
-								</span>
-								<StatusChip tone={scoreTone(flag.score)}>
-									{flag.score}
-								</StatusChip>
-								{flag.count > 1 ? (
-									<span className="text-xs text-muted-foreground">
-										{t("govFlaggedTimes", "{{n}} times", { n: flag.count })}
-									</span>
-								) : null}
-							</li>
-						))}
-					</ul>
-				</div>
-			) : (
-				<p className="text-xs text-muted-foreground">
-					{t("govFlaggedNone", "No node pattern was flagged.")}
-				</p>
-			)}
-		</div>
+		<TableRow>
+			<TableCell className={TD_CLASS}>
+				<Link
+					href={govHref.boardChecks(appId, board.boardId)}
+					className="font-medium hover:underline"
+				>
+					{board.name ?? t("govUnnamedBoard", "Unnamed board")}
+				</Link>
+			</TableCell>
+			<TableCell className={TD_CLASS}>
+				<GradeChip grade={board.grade} />
+			</TableCell>
+			<TableCell
+				className={cn(
+					TD_CLASS,
+					openCount(board.counts) === 0 && "text-muted-foreground",
+				)}
+			>
+				{countsText(board.counts)}
+			</TableCell>
+			<TableCell className={TD_NUM_CLASS}>{board.counts.accepted}</TableCell>
+		</TableRow>
 	);
 }
 
-function BoardRow({ board }: { board: GovBoard }) {
-	const { t } = useTranslation("admin");
-	const dimension = useDimensionLabel();
-	const [open, setOpen] = useState(false);
-	const name = board.name ?? t("govUnnamedBoard", "Unnamed board");
-	const detailsId = `gov-board-${board.boardId}`;
-	return (
-		<Fragment>
-			<TableRow>
-				<TableCell className={TD_CLASS}>
-					<button
-						type="button"
-						aria-expanded={open}
-						aria-controls={detailsId}
-						onClick={() => setOpen((value) => !value)}
-						className="inline-flex items-center gap-1.5 rounded font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-					>
-						{open ? (
-							<ChevronDown
-								aria-hidden="true"
-								className="size-4 text-muted-foreground"
-							/>
-						) : (
-							<ChevronRight
-								aria-hidden="true"
-								className="size-4 text-muted-foreground"
-							/>
-						)}
-						{name}
-					</button>
-				</TableCell>
-				<TableCell className={TD_CLASS}>{board.stage ?? "—"}</TableCell>
-				<TableCell className={TD_CLASS}>
-					<StatusChip tone={scoreTone(board.worstScore)}>
-						{t("govBoardWorst", "{{score}} · {{dimension}}", {
-							score: board.worstScore,
-							dimension: dimension(board.worstDimension),
-						})}
-					</StatusChip>
-				</TableCell>
-				<TableCell className={TD_NUM_CLASS}>{board.nodeCount}</TableCell>
-				<TableCell className={cn(TD_CLASS, "text-muted-foreground")}>
-					<RelativeTime value={board.computedAt} />
-				</TableCell>
-			</TableRow>
-			{open ? (
-				<TableRow id={detailsId} className="bg-muted/30 hover:bg-muted/30">
-					<TableCell colSpan={5} className="px-4 py-3 whitespace-normal">
-						<BoardDetails board={board} />
-					</TableCell>
-				</TableRow>
-			) : null}
-		</Fragment>
-	);
-}
-
-function BoardsSection({ boards }: { boards: GovBoard[] }) {
+function BoardsSection({
+	appId,
+	boards,
+}: {
+	appId: string;
+	boards: GovBoard[];
+}) {
 	const { t } = useTranslation("admin");
 	return (
 		<SectionCard
 			id="gov-uses-boards"
 			title={t("govUsesBoards", "Boards")}
 			note={t(
-				"govUsesBoardsNote",
-				"lowest of six quality scores · expand a row to see all six",
+				"govUsesBoardsGraded",
+				"graded by their open findings · open a board to see them",
 			)}
 		>
 			{boards.length === 0 ? (
 				<EmptyNote>
-					{t("govUsesBoardsEmpty", "No board has been scored yet.")}
+					{t("govFindingsNoBoards", "This project has no boards yet.")}
 				</EmptyNote>
 			) : (
 				<ProjectTable
+					minWidth="min-w-[560px]"
 					columns={[
 						{ key: "board", label: t("govColBoard", "Board") },
-						{ key: "stage", label: t("govColStage", "Stage") },
-						{ key: "score", label: t("govColLowestScore", "Lowest score") },
-						{ key: "nodes", label: t("govColNodes", "Nodes"), numeric: true },
-						{ key: "scored", label: t("govColScored", "Scored") },
+						{ key: "grade", label: t("govColGrade", "Grade") },
+						{ key: "open", label: t("govColOpenFindings", "Open findings") },
+						{
+							key: "accepted",
+							label: t("govColAccepted", "Accepted"),
+							numeric: true,
+						},
 					]}
 				>
 					{boards.map((board) => (
-						<BoardRow key={board.boardId} board={board} />
+						<BoardRow key={board.boardId} appId={appId} board={board} />
 					))}
 				</ProjectTable>
 			)}
@@ -522,11 +434,17 @@ function CapabilitiesSection({
 	);
 }
 
-export function ProjectUsesTab({ uses }: { uses: GovUses }) {
+export function ProjectUsesTab({
+	appId,
+	uses,
+}: {
+	appId: string;
+	uses: GovUses;
+}) {
 	return (
 		<div className="flex flex-col gap-6">
 			<ModelsSection models={uses.models} />
-			<BoardsSection boards={uses.boards} />
+			<BoardsSection appId={appId} boards={uses.boards} />
 			<DataSourcesSection sources={uses.dataSources} />
 			<PackagesSection packages={uses.packages} />
 			<CapabilitiesSection

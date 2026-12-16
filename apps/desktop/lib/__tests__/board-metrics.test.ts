@@ -1,34 +1,16 @@
 import {
 	connectionCount,
 	entryPointNodes,
-	flaggedPatterns,
 	layerCounts,
-	minScores,
-	scoreCoverage,
 	totalBoardNodeCount,
 	variableCounts,
 	wasmPackages,
-	worstDimension,
-	worstScore,
 } from "@flow-like/flow-like-ui/lib/board-metrics";
 import type {
 	IBoard,
 	INode,
-	INodeScores,
 } from "@flow-like/flow-like-ui/lib/schema/flow/board";
 import { describe, expect, it } from "vitest";
-
-function scores(overrides: Partial<INodeScores> = {}): INodeScores {
-	return {
-		security: 10,
-		privacy: 10,
-		governance: 10,
-		performance: 10,
-		reliability: 10,
-		cost: 10,
-		...overrides,
-	};
-}
 
 function node(id: string, overrides: Partial<INode> = {}): INode {
 	return {
@@ -63,110 +45,6 @@ function board(overrides: Partial<IBoard> = {}): IBoard {
 		...overrides,
 	} as IBoard;
 }
-
-describe("minScores", () => {
-	it("is undefined when no node declares a score, so callers never print 10/10", () => {
-		expect(minScores(board({ nodes: { a: node("a") } }))).toBeUndefined();
-	});
-
-	it("takes the minimum per category, not an average", () => {
-		const result = minScores(
-			board({
-				nodes: {
-					a: node("a", { scores: scores({ security: 2 }) }),
-					b: node("b", { scores: scores({ security: 9, cost: 4 }) }),
-				},
-			}),
-		);
-		expect(result?.security).toBe(2);
-		expect(result?.cost).toBe(4);
-		expect(result?.privacy).toBe(10);
-	});
-
-	it("skips reroute nodes the way the server does", () => {
-		const result = minScores(
-			board({
-				nodes: {
-					a: node("a", { scores: scores({ security: 8 }) }),
-					r: node("reroute", {
-						name: "reroute",
-						scores: scores({ security: 1 }),
-					}),
-				},
-			}),
-		);
-		expect(result?.security).toBe(8);
-	});
-});
-
-describe("worstDimension", () => {
-	it("names the lowest dimension and breaks ties in category order", () => {
-		const board_ = board({
-			nodes: { a: node("a", { scores: scores({ security: 3, privacy: 3 }) }) },
-		});
-		const result = minScores(board_);
-		expect(worstDimension(result)).toBe("security");
-		expect(worstScore(result)).toBe(3);
-	});
-
-	it("is undefined for an unscored board", () => {
-		expect(worstDimension(undefined)).toBeUndefined();
-		expect(worstScore(undefined)).toBeUndefined();
-	});
-});
-
-describe("scoreCoverage", () => {
-	it("counts scored nodes against non-reroute nodes", () => {
-		const coverage = scoreCoverage(
-			board({
-				nodes: {
-					a: node("a", { scores: scores() }),
-					b: node("b"),
-					r: node("reroute", { name: "reroute" }),
-				},
-			}),
-		);
-		expect(coverage).toEqual({ nodeCount: 2, scoredNodeCount: 1, ratio: 0.5 });
-	});
-});
-
-describe("flaggedPatterns", () => {
-	it("groups by node type and category, keeping the lowest score and a count", () => {
-		const patterns = flaggedPatterns(
-			board({
-				nodes: {
-					a: node("a", {
-						name: "http_request",
-						friendly_name: "HTTP Request",
-						scores: scores({ security: 3 }),
-					}),
-					b: node("b", {
-						name: "http_request",
-						friendly_name: "HTTP Request",
-						scores: scores({ security: 2 }),
-					}),
-					c: node("c", { name: "safe", scores: scores() }),
-				},
-			}),
-		);
-		expect(patterns).toHaveLength(1);
-		expect(patterns[0]).toMatchObject({
-			node: "http_request",
-			friendlyName: "HTTP Request",
-			category: "security",
-			score: 2,
-			count: 2,
-		});
-	});
-
-	it("ignores anything at or above the flag threshold", () => {
-		expect(
-			flaggedPatterns(
-				board({ nodes: { a: node("a", { scores: scores({ cost: 4 }) }) } }),
-			),
-		).toHaveLength(0);
-	});
-});
 
 describe("entryPointNodes", () => {
 	it("returns only nodes marked as a start", () => {

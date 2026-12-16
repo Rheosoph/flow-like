@@ -13,29 +13,23 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import {
-	ActivityIcon,
 	ChevronRight,
-	CircleCheckIcon,
-	CoinsIcon,
 	Crosshair,
 	Info,
 	Layers,
-	LockIcon,
 	type LucideIcon,
-	ScaleIcon,
 	ShieldIcon,
 	Variable,
 } from "lucide-react";
 import { useTheme } from "next-themes";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { resolveLayerChain } from "../../hooks/use-layer-navigation";
+import { type IBoard, type INode, type IVariable, parseBoard } from "../../lib";
 import {
-	type IBoard,
-	type INode,
-	type IVariable,
-	cn,
-	parseBoard,
-} from "../../lib";
+	type IBoardAssessment,
+	openFindings,
+} from "../../lib/board-assessment";
+import { acceptedCount } from "../../lib/board-assessment-view";
 import { isRecord } from "../../lib/response-shape";
 import type { ILayer, ILayerType } from "../../lib/schema/flow/board";
 import {
@@ -47,6 +41,13 @@ import {
 	TabsList,
 	TabsTrigger,
 } from "../ui";
+import {
+	AssessmentFindingItem,
+	DimensionGrades,
+	GradeBadge,
+	type IFindingNodeTarget,
+	ProfileChips,
+} from "./assessment/assessment-parts";
 import { CallFunctionNode } from "./call-function-node";
 import {
 	CommentNode,
@@ -56,166 +57,19 @@ import { FlowBreadCrumb } from "./flow-breadcrumb";
 import { FlowNode, type FlowNode as FlowNodeType } from "./flow-node";
 import { type ILayerInnerNode, LayerInnerNode } from "./layer-inner-node";
 import { LayerNode, type LayerNode as LayerNodeType } from "./layer-node";
-
-const SCORE_CATEGORIES = [
-	"security",
-	"privacy",
-	"performance",
-	"governance",
-	"reliability",
-	"cost",
-] as const;
-
-type ScoreCategory = (typeof SCORE_CATEGORIES)[number];
-type NodeScores = NonNullable<INode["scores"]>;
-type ScoreAggregate = {
-	scores: Record<ScoreCategory, number>;
-	worstScore: number;
-	worstCategory: ScoreCategory;
-	scoredNodeCount: number;
-	nodeCount: number;
-};
-type NodeScoreSummary = {
-	node: INode;
-	scores: NodeScores;
-	worstScore: number;
-	worstCategory: ScoreCategory;
-};
-
-const SCORE_LABELS: Record<ScoreCategory, string> = {
-	security: "Security",
-	privacy: "Privacy",
-	performance: "Performance",
-	governance: "Governance",
-	reliability: "Reliability",
-	cost: "Cost",
-};
-
-const SCORE_ABBR: Record<ScoreCategory, string> = {
-	security: "Sec",
-	privacy: "Priv",
-	performance: "Perf",
-	governance: "Gov",
-	reliability: "Rel",
-	cost: "Cost",
-};
-
-const SCORE_ICONS: Record<ScoreCategory, LucideIcon> = {
-	security: ShieldIcon,
-	privacy: LockIcon,
-	performance: ActivityIcon,
-	governance: ScaleIcon,
-	reliability: CircleCheckIcon,
-	cost: CoinsIcon,
-};
+import { NodeEffectChips } from "./node-effects";
 
 function normalizedLayerId(layerId?: string | null) {
 	return layerId && layerId !== "" ? layerId : undefined;
 }
 
-function scoreTone(value: number) {
-	if (value >= 7) {
-		return {
-			bg: "bg-green-500",
-			text: `text-green-600 dark:text-green-400`,
-			border: "border-green-500/40",
-			soft: "bg-green-500/10",
-		};
-	}
-	if (value >= 4) {
-		return {
-			bg: "bg-yellow-500",
-			text: `text-yellow-600 dark:text-yellow-400`,
-			border: "border-yellow-500/40",
-			soft: "bg-yellow-500/10",
-		};
-	}
-	return {
-		bg: "bg-red-500",
-		text: `text-red-600 dark:text-red-400`,
-		border: "border-red-500/40",
-		soft: "bg-red-500/10",
-	};
-}
-
-function getWorstScore(scores: Record<ScoreCategory, number>) {
-	return SCORE_CATEGORIES.map((category) => ({
-		category,
-		value: scores[category] ?? 0,
-	})).sort((a, b) => a.value - b.value)[0];
-}
-
-function nodeSortLabel(node: INode) {
-	return node.friendly_name || node.name || node.id;
-}
-
-function buildNodeScoreSummary(node: INode): NodeScoreSummary | undefined {
-	if (!node.scores || node.name === "reroute") return undefined;
-	const worstScore = getWorstScore(node.scores);
-	return {
-		node,
-		scores: node.scores,
-		worstScore: worstScore.value,
-		worstCategory: worstScore.category,
-	};
-}
-
-function aggregateNodeScores(nodes: INode[]): ScoreAggregate | undefined {
-	const relevantNodes = nodes.filter((node) => node.name !== "reroute");
-	const scoredNodes = relevantNodes.filter(
-		(node): node is INode & { scores: NodeScores } => !!node.scores,
-	);
-
-	if (scoredNodes.length === 0) return undefined;
-
-	const scores = SCORE_CATEGORIES.reduce(
-		(acc, category) => {
-			acc[category] = Math.min(
-				...scoredNodes.map((node) => node.scores[category] ?? 0),
-			);
-			return acc;
-		},
-		{} as Record<ScoreCategory, number>,
-	);
-	const worstScore = getWorstScore(scores);
-
-	return {
-		scores,
-		worstScore: worstScore.value,
-		worstCategory: worstScore.category,
-		scoredNodeCount: scoredNodes.length,
-		nodeCount: relevantNodes.length,
-	};
-}
-
 // Read-only wrapped node types – pointer-events disabled on flow/comment
 // nodes to prevent editing, but layer nodes keep events for double-click.
-const PreviewFlowNode = memo((props: NodeProps<FlowNodeType>) => {
-	const worstScore = props.data.node.scores
-		? getWorstScore(props.data.node.scores)
-		: undefined;
-
-	return (
-		<div className="relative">
-			<div className="pointer-events-none">
-				<FlowNode {...props} />
-			</div>
-			{worstScore && (
-				<div
-					className={cn(
-						"pointer-events-none absolute -top-6 right-0 z-10 flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-semibold tabular-nums shadow-sm backdrop-blur",
-						scoreTone(worstScore.value).border,
-						scoreTone(worstScore.value).soft,
-						scoreTone(worstScore.value).text,
-					)}
-				>
-					<span>{SCORE_ABBR[worstScore.category]}</span>
-					<span>{worstScore.value}</span>
-				</div>
-			)}
-		</div>
-	);
-});
+const PreviewFlowNode = memo((props: NodeProps<FlowNodeType>) => (
+	<div className="pointer-events-none">
+		<FlowNode {...props} />
+	</div>
+));
 PreviewFlowNode.displayName = "PreviewFlowNode";
 
 const PreviewLayerNode = memo((props: NodeProps<LayerNodeType>) => (
@@ -328,97 +182,28 @@ function LayerIcon({ type }: { type?: ILayerType | string }) {
 	);
 }
 
-function ScorePill({
-	category,
-	value,
-	compact = false,
+function AssessmentSummaryStrip({
+	assessment,
 }: {
-	category: ScoreCategory;
-	value: number;
-	compact?: boolean;
+	assessment?: IBoardAssessment;
 }) {
 	const { t } = useTranslation("flow");
-	const Icon = SCORE_ICONS[category];
-	const tone = scoreTone(value);
+	if (!assessment) return null;
 	return (
-		<div
-			className={cn(
-				"inline-flex items-center gap-1 rounded-md border font-semibold tabular-nums",
-				compact ? "px-1.5 py-0.5 text-[10px]" : "px-2 py-1 text-xs",
-				tone.border,
-				tone.soft,
-				tone.text,
-			)}
-			title={`${SCORE_LABELS[category]}: ${value}/10`}
-		>
-			<Icon className={compact ? "h-3 w-3" : "h-3.5 w-3.5"} />
-			<span>{SCORE_ABBR[category]}</span>
-			<span>{value}</span>
-		</div>
-	);
-}
-
-function ScoreBarRow({
-	category,
-	value,
-}: {
-	category: ScoreCategory;
-	value: number;
-}) {
-	const { t } = useTranslation("flow");
-	const Icon = SCORE_ICONS[category];
-	const tone = scoreTone(value);
-	return (
-		<div className="space-y-1">
-			<div className="flex items-center gap-2 text-xs">
-				<Icon className={cn("h-3.5 w-3.5 shrink-0", tone.text)} />
-				<span className="flex-1 text-muted-foreground">
-					{SCORE_LABELS[category]}
-				</span>
-				<span
-					className={cn("font-semibold tabular-nums", tone.text)}
-				>{`${value}/10`}</span>
-			</div>
-			<div className="h-1.5 overflow-hidden rounded-full bg-muted">
-				<div
-					className={cn("h-full rounded-full", tone.bg)}
-					style={{ width: `${Math.max(0, Math.min(10, value)) * 10}%` }}
-				/>
-			</div>
-		</div>
-	);
-}
-
-function ScoreSummaryStrip({
-	aggregate,
-}: {
-	aggregate?: ScoreAggregate;
-}) {
-	const { t } = useTranslation("flow");
-	if (!aggregate) {
-		return (
-			<Badge variant="outline" className="shrink-0 text-[11px]">
-				{t("noScores", "No scores")}
-			</Badge>
-		);
-	}
-
-	return (
-		<div className="flex flex-wrap items-center justify-end gap-1.5">
-			<ScorePill
-				category={aggregate.worstCategory}
-				value={aggregate.worstScore}
+		<div className="flex shrink-0 items-center gap-1.5">
+			<span className="text-[11px] text-muted-foreground">
+				{t("countFindings", {
+					defaultValue_one: "1 finding",
+					defaultValue_other: "{{count}} findings",
+					count: openFindings(assessment).length,
+				})}
+			</span>
+			<GradeBadge
+				grade={assessment.grade}
+				title={t("qualityGovernanceGrade", "Grade {{grade}}", {
+					grade: assessment.grade,
+				})}
 			/>
-			<div className="hidden xl:flex flex-wrap justify-end gap-1">
-				{SCORE_CATEGORIES.map((category) => (
-					<ScorePill
-						key={category}
-						category={category}
-						value={aggregate.scores[category]}
-						compact
-					/>
-				))}
-			</div>
 		</div>
 	);
 }
@@ -442,8 +227,6 @@ function SelectedNodeInspector({
 		);
 	}
 
-	const summary = buildNodeScoreSummary(node);
-
 	return (
 		<div className="space-y-3 rounded-md border bg-card/60 p-3">
 			<div className="flex items-start justify-between gap-2">
@@ -464,139 +247,93 @@ function SelectedNodeInspector({
 					<Crosshair className="h-3.5 w-3.5" />
 				</button>
 			</div>
-			{summary ? (
-				<div className="space-y-2.5">
-					<ScorePill
-						category={summary.worstCategory}
-						value={summary.worstScore}
-					/>
-					<div className="space-y-2.5">
-						{SCORE_CATEGORIES.map((category) => (
-							<ScoreBarRow
-								key={category}
-								category={category}
-								value={summary.scores[category]}
-							/>
-						))}
-					</div>
-				</div>
-			) : (
-				<p className="text-xs text-muted-foreground">
-					{t(
-						"thisNodeDoesNotDefineGovernanceScores",
-						"This node does not define governance scores.",
-					)}
-				</p>
-			)}
+			<NodeEffectChips effects={node.effects} showNone />
 		</div>
 	);
 }
 
-function ScoresPanel({
-	aggregate,
-	worstNodes,
+function GovernancePanel({
+	board,
+	assessment,
 	selectedNode,
 	onFocusNode,
 }: {
-	aggregate?: ScoreAggregate;
-	worstNodes: NodeScoreSummary[];
+	board: IBoard;
+	assessment?: IBoardAssessment;
 	selectedNode?: INode;
 	onFocusNode: (nodeId: string) => void;
 }) {
 	const { t } = useTranslation("flow");
-	if (!aggregate) {
-		return (
-			<div className="space-y-3 p-3">
-				<SelectedNodeInspector node={selectedNode} onFocusNode={onFocusNode} />
-				<p className="text-xs text-muted-foreground">
-					{t(
-						"noScoredNodesWereFoundInThisBoard",
-						"No scored nodes were found in this board.",
-					)}
-				</p>
-			</div>
-		);
-	}
-
+	const target = useMemo<IFindingNodeTarget>(
+		() => ({
+			nodeLabel: (nodeId) => {
+				const node = board.nodes[nodeId];
+				return node ? node.friendly_name || node.name : undefined;
+			},
+			onSelectNode: onFocusNode,
+		}),
+		[board.nodes, onFocusNode],
+	);
+	const findings = openFindings(assessment);
+	const accepted = acceptedCount(assessment);
 	return (
 		<div className="space-y-4 p-3">
-			<div className="space-y-3 rounded-md border bg-card/60 p-3">
-				<div className="flex items-center justify-between gap-3">
-					<div>
+			{assessment ? (
+				<div className="space-y-3 rounded-md border bg-card/60 p-3">
+					<div className="flex items-center justify-between gap-3">
 						<p className="text-xs font-semibold">
-							{t("boardScore", "Board score")}
+							{t("qualityRuleGovernance", "Governance")}
 						</p>
-						<p className="text-[10px] text-muted-foreground">
-							{t(
-								"minimumScoreAcrossScoredNodes",
-								"Minimum score across scored nodes",
-							)}
-						</p>
+						<GradeBadge grade={assessment.grade} />
 					</div>
-					<ScorePill
-						category={aggregate.worstCategory}
-						value={aggregate.worstScore}
-					/>
+					<DimensionGrades assessment={assessment} />
+					<ProfileChips profile={assessment.profile} />
 				</div>
-				<div className="space-y-2.5">
-					{SCORE_CATEGORIES.map((category) => (
-						<ScoreBarRow
-							key={category}
-							category={category}
-							value={aggregate.scores[category]}
-						/>
-					))}
-				</div>
-				<p className="text-[10px] text-muted-foreground">{`${aggregate.scoredNodeCount}/${aggregate.nodeCount} nodes scored`}</p>
-			</div>
+			) : (
+				<p className="text-xs text-muted-foreground">
+					{t(
+						"assessmentNotAvailableForBoard",
+						"No assessment is available for this board.",
+					)}
+				</p>
+			)}
 
 			<SelectedNodeInspector node={selectedNode} onFocusNode={onFocusNode} />
 
-			<div className="space-y-2">
-				<h4 className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-					{t("worstNodes", "Worst nodes")}
-				</h4>
-				{worstNodes.length === 0 ? (
-					<p className="text-xs text-muted-foreground">
-						{t("noScoredNodesFound", "No scored nodes found.")}
-					</p>
-				) : (
-					<div className="space-y-1.5">
-						{worstNodes.map((item) => {
-							const tone = scoreTone(item.worstScore);
-							return (
-								<button
-									key={item.node.id}
-									type="button"
-									className={cn(
-										"flex w-full items-center gap-2 rounded-md border px-2 py-1.5 text-left transition-colors hover:bg-muted/50",
-										tone.border,
-									)}
-									onClick={() => onFocusNode(item.node.id)}
+			{assessment ? (
+				<div className="space-y-2">
+					<h4 className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+						{t("assessmentFindings", "Findings")}
+					</h4>
+					{findings.length === 0 ? (
+						<p className="text-xs text-muted-foreground">
+							{t("assessmentNoOpenFindingsShort", "No open findings")}
+						</p>
+					) : (
+						<ul className="space-y-2">
+							{findings.map((finding) => (
+								<li
+									key={finding.fingerprint}
+									className="rounded-md border px-2 py-1.5"
 								>
-									<div className="min-w-0 flex-1">
-										<p className="truncate text-xs font-medium">
-											{item.node.friendly_name || item.node.name}
-										</p>
-										<p className="truncate text-[10px] text-muted-foreground">
-											{SCORE_LABELS[item.worstCategory]}
-										</p>
-									</div>
-									<span
-										className={cn(
-											"inline-flex h-6 min-w-6 items-center justify-center rounded-md px-1.5 text-xs font-semibold tabular-nums",
-											tone.bg,
-											"text-white",
-										)}
-									>
-										{item.worstScore}
-									</span>
-								</button>
-							);
-						})}
-					</div>
-				)}
-			</div>
+									<AssessmentFindingItem finding={finding} target={target} />
+								</li>
+							))}
+						</ul>
+					)}
+					{accepted > 0 ? (
+						<p className="text-[10px] text-muted-foreground">
+							{t("assessmentAcceptedCount", {
+								defaultValue_one:
+									"{{count}} accepted finding no longer counts toward the grade.",
+								defaultValue_other:
+									"{{count}} accepted findings no longer count toward the grade.",
+								count: accepted,
+							})}
+						</p>
+					) : null}
+				</div>
+			) : null}
 		</div>
 	);
 }
@@ -604,12 +341,10 @@ function ScoresPanel({
 function LayersPanel({
 	layers,
 	layerNodeCounts,
-	layerScores,
 	onNavigate,
 }: {
 	layers: Record<string, ILayer>;
 	layerNodeCounts: Record<string, number>;
-	layerScores: Record<string, ScoreAggregate | undefined>;
 	onNavigate: (layerId: string) => void;
 }) {
 	const { t } = useTranslation("flow");
@@ -645,21 +380,6 @@ function LayersPanel({
 						<span className="text-xs font-medium truncate flex-1">
 							{layer.name || layer.id}
 						</span>
-						{layerScores[layer.id] && (
-							<span
-								className={cn(
-									"inline-flex h-5 min-w-5 items-center justify-center rounded px-1 text-[10px] font-semibold tabular-nums text-white",
-									scoreTone(layerScores[layer.id]?.worstScore ?? 0).bg,
-								)}
-								title={t(
-									"worstLayerScoreVal10",
-									"Worst layer score: {{val}}/10",
-									{ val: layerScores[layer.id]?.worstScore },
-								)}
-							>
-								{layerScores[layer.id]?.worstScore}
-							</span>
-						)}
 						<span className="text-[10px] text-muted-foreground">
 							{Math.max(
 								Object.keys(layer.nodes).length,
@@ -707,7 +427,13 @@ function SidebarSection({
 	);
 }
 
-function BoardPreviewInner({ board }: { board: IBoard }) {
+function BoardPreviewInner({
+	board,
+	assessment,
+}: {
+	board: IBoard;
+	assessment?: IBoardAssessment;
+}) {
 	const { t } = useTranslation("flow");
 	const { resolvedTheme } = useTheme();
 	const instanceRef = useRef<ReactFlowInstance | null>(null);
@@ -729,35 +455,10 @@ function BoardPreviewInner({ board }: { board: IBoard }) {
 			allNodes.filter((node) => normalizedLayerId(node.layer) === currentLayer),
 		[allNodes, currentLayer],
 	);
-	const boardScoreAggregate = useMemo(
-		() => aggregateNodeScores(allNodes),
-		[allNodes],
-	);
-	const currentLayerScoreAggregate = useMemo(
-		() => aggregateNodeScores(visibleNodes),
-		[visibleNodes],
-	);
-	const activeScoreAggregate = currentLayer
-		? currentLayerScoreAggregate
-		: boardScoreAggregate;
 	const selectedNode = selectedNodeId ? board.nodes[selectedNodeId] : undefined;
 	const selectedNodeSet = useMemo(
 		() => new Set(selectedNodeId ? [selectedNodeId] : []),
 		[selectedNodeId],
-	);
-	const worstNodes = useMemo(
-		() =>
-			allNodes
-				.map(buildNodeScoreSummary)
-				.filter((item): item is NodeScoreSummary => !!item)
-				.sort(
-					(a, b) =>
-						a.worstScore - b.worstScore ||
-						nodeSortLabel(a.node).localeCompare(nodeSortLabel(b.node)) ||
-						a.node.id.localeCompare(b.node.id),
-				)
-				.slice(0, 12),
-		[allNodes],
 	);
 	const layerNodeCounts = useMemo(() => {
 		const counts: Record<string, number> = {};
@@ -768,23 +469,6 @@ function BoardPreviewInner({ board }: { board: IBoard }) {
 		}
 		return counts;
 	}, [allNodes]);
-	const layerScores = useMemo(() => {
-		const grouped: Record<string, INode[]> = {};
-		for (const node of allNodes) {
-			const layerId = normalizedLayerId(node.layer);
-			if (!layerId) continue;
-			grouped[layerId] ??= [];
-			grouped[layerId].push(node);
-		}
-
-		return Object.fromEntries(
-			Object.entries(grouped).map(([layerId, nodes]) => [
-				layerId,
-				aggregateNodeScores(nodes),
-			]),
-		) as Record<string, ScoreAggregate | undefined>;
-	}, [allNodes]);
-
 	const nodeTypes = useMemo(
 		() => ({
 			flowNode: PreviewFlowNode,
@@ -992,7 +676,7 @@ function BoardPreviewInner({ board }: { board: IBoard }) {
 								})}
 							</p>
 						</div>
-						<ScoreSummaryStrip aggregate={activeScoreAggregate} />
+						<AssessmentSummaryStrip assessment={assessment} />
 					</div>
 					<div className="mt-2">
 						<FlowBreadCrumb
@@ -1032,8 +716,8 @@ function BoardPreviewInner({ board }: { board: IBoard }) {
 							}
 							color={
 								currentLayer
-									? `color-mix(in oklch, var(--foreground) 5%, transparent)`
-									: `color-mix(in oklch, var(--foreground) 20%, transparent)`
+									? "color-mix(in oklch, var(--foreground) 5%, transparent)"
+									: "color-mix(in oklch, var(--foreground) 20%, transparent)"
 							}
 							bgColor="color-mix(in oklch, var(--background) 80%, transparent)"
 							gap={12}
@@ -1051,9 +735,9 @@ function BoardPreviewInner({ board }: { board: IBoard }) {
 							<Layers className="h-3 w-3 mr-1" />
 							{t("layers", "Layers")}
 						</TabsTrigger>
-						<TabsTrigger value="scores" className="text-xs">
+						<TabsTrigger value="governance" className="text-xs">
 							<ShieldIcon className="h-3 w-3 mr-1" />
-							{t("scores", "Scores")}
+							{t("qualityRuleGovernance", "Governance")}
 						</TabsTrigger>
 						<TabsTrigger value="variables" className="text-xs">
 							<Variable className="h-3 w-3 mr-1" />
@@ -1065,14 +749,13 @@ function BoardPreviewInner({ board }: { board: IBoard }) {
 							<LayersPanel
 								layers={board.layers}
 								layerNodeCounts={layerNodeCounts}
-								layerScores={layerScores}
 								onNavigate={navigateToLayer}
 							/>
 						</TabsContent>
-						<TabsContent value="scores" className="mt-0">
-							<ScoresPanel
-								aggregate={boardScoreAggregate}
-								worstNodes={worstNodes}
+						<TabsContent value="governance" className="mt-0">
+							<GovernancePanel
+								board={board}
+								assessment={assessment}
 								selectedNode={selectedNode}
 								onFocusNode={focusNode}
 							/>
@@ -1095,9 +778,13 @@ function BoardPreviewInner({ board }: { board: IBoard }) {
 
 export interface AdminBoardPreviewProps {
 	board: IBoard;
+	assessment?: IBoardAssessment;
 }
 
-export function AdminBoardPreview({ board }: AdminBoardPreviewProps) {
+export function AdminBoardPreview({
+	board,
+	assessment,
+}: AdminBoardPreviewProps) {
 	const { t } = useTranslation("flow");
 	// The caller hands over the raw admin response body; anything but a board reads as empty.
 	const wellFormed = isRecord(board.nodes) && isRecord(board.layers);
@@ -1116,7 +803,7 @@ export function AdminBoardPreview({ board }: AdminBoardPreviewProps) {
 	return (
 		<LegacyBoardRuntimeScope>
 			<ReactFlowProvider>
-				<BoardPreviewInner board={board} />
+				<BoardPreviewInner board={board} assessment={assessment} />
 			</ReactFlowProvider>
 		</LegacyBoardRuntimeScope>
 	);

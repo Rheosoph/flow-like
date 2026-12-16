@@ -90,6 +90,8 @@ import {
 	Textarea,
 	TooltipProvider,
 } from "../../ui";
+import { useGovProjectFindings } from "./governance/api";
+import { BoardFindingsDigest } from "./governance/findings-digest";
 
 // ---------------------------------------------------------------------------
 // Types (camelCase JSON from the admin AI Act API).
@@ -212,46 +214,6 @@ interface RegistryItem {
 	needsRating: boolean;
 	observedCount: number;
 }
-
-interface FlaggedPattern {
-	node: string;
-	category: string;
-	score: number;
-	count?: number;
-}
-
-interface BoardScoreItem {
-	boardId: string;
-	security: number;
-	privacy: number;
-	performance: number;
-	governance: number;
-	reliability: number;
-	cost: number;
-	worstScore: number;
-	nodeCount: number;
-	scoredNodeCount: number;
-	flaggedPatterns: FlaggedPattern[];
-	computedAt: string;
-	updatedAt: string;
-}
-
-interface AppScoreDetailResponse {
-	appId: string;
-	appName?: string | null;
-	boards: BoardScoreItem[];
-}
-
-const SCORE_CATEGORIES = [
-	"security",
-	"privacy",
-	"performance",
-	"governance",
-	"reliability",
-	"cost",
-] as const;
-
-type ScoreCategory = (typeof SCORE_CATEGORIES)[number];
 
 // ---------------------------------------------------------------------------
 // EU AI Act metadata (Regulation (EU) 2024/1689).
@@ -421,33 +383,11 @@ function formatAnswer(question: Question | undefined, value: unknown): string {
 	return labelFor(String(value));
 }
 
-function scoreBg(value: number): string {
-	if (value >= 7) return "bg-emerald-500";
-	if (value >= 4) return "bg-yellow-500";
-	return "bg-red-500";
-}
-
-function scoreText(value: number): string {
-	if (value >= 7) return "text-emerald-600 dark:text-emerald-400";
-	if (value >= 4) return "text-yellow-600 dark:text-yellow-400";
-	return "text-red-600 dark:text-red-400";
-}
-
-function ScoreChip({ value }: { value: number }) {
-	return (
-		<span
-			className={`inline-flex h-6 w-6 items-center justify-center rounded-md text-xs font-semibold text-white ${scoreBg(value)}`}
-		>
-			{value}
-		</span>
-	);
-}
-
 // ---------------------------------------------------------------------------
 // Page
 // ---------------------------------------------------------------------------
 
-/** The admin's full EU AI Act record of one app: answers, responsible person, models and scores. */
+/** The admin's full EU AI Act record of one app: answers, responsible person, models and board checks. */
 export function AdminAiActAssessmentDetail({
 	appId,
 }: Readonly<{ appId: string }>) {
@@ -633,7 +573,7 @@ function InventoryDetail({ appId }: { appId: string }) {
 						onResolve={resolveRecommendation}
 					/>
 					<div ref={scoresRef} tabIndex={-1} className="scroll-mt-4">
-						<SecurityScores appId={appId} />
+						<BoardChecksCard appId={appId} />
 						<Button asChild variant="outline" size="sm" className="mt-2">
 							<a href={`/library/config/flows?id=${encodeURIComponent(appId)}`}>
 								Open app flows
@@ -1083,118 +1023,43 @@ function QuestionField({
 	return null;
 }
 
-function SecurityScores({ appId }: { appId: string }) {
+function BoardChecksCard({ appId }: { appId: string }) {
 	const { t } = useTranslation("admin");
-	const backend = useBackend();
-	const profile = useInvoke(
-		backend.userState.getProfile,
-		backend.userState,
-		[],
-	);
-
-	const detail = useQuery<AppScoreDetailResponse>({
-		queryKey: ["admin", "governance", "scores", appId],
-		queryFn: async () => {
-			if (!profile.data) throw new Error("Profile not loaded");
-			return backend.apiState.get<AppScoreDetailResponse>(
-				profile.data,
-				`admin/governance/scores/${encodeURIComponent(appId)}`,
-			);
-		},
-		enabled: !!profile.data,
-	});
-
-	const boards = detail.data?.boards ?? [];
+	const findings = useGovProjectFindings(appId);
+	const boards = findings.data?.boards ?? [];
 
 	return (
 		<Card>
 			<CardHeader>
 				<CardTitle className="text-sm flex items-center gap-2">
 					<ShieldCheck className="h-4 w-4" />
-					{t("securityAmpQualityScores", "Security & Quality Scores")}
+					{t("govProjectTabChecks", "Board checks")}
 				</CardTitle>
 				<CardDescription>
-					{
-						"Per-board governance scores (0–10, worst-first) and flagged low-score nodes from the latest static analysis."
-					}
+					{t(
+						"govFindingsIntro",
+						"Each board is graded by its open findings. Accepted risks and false positives don’t count.",
+					)}
 				</CardDescription>
 			</CardHeader>
 			<CardContent className="space-y-3">
-				{detail.isLoading && <Skeleton className="h-24 w-full" />}
-				{!detail.isLoading && boards.length === 0 && (
+				{findings.isLoading && <Skeleton className="h-24 w-full" />}
+				{findings.isError && (
+					<p className="text-sm text-destructive">
+						{t("govFindingsLoadError", "The board checks couldn’t be loaded.")}
+					</p>
+				)}
+				{findings.isSuccess && boards.length === 0 && (
 					<p className="text-sm text-muted-foreground">
-						{t(
-							"noBoardScoresRecordedYetScoresAreComputedWhenTheAppsBoardsAreAnalysed",
-							"No board scores recorded yet. Scores are computed when the app's boards are analysed.",
-						)}
+						{t("govFindingsNoBoards", "This project has no boards yet.")}
 					</p>
 				)}
 				{boards.map((board) => (
-					<div key={board.boardId} className="rounded-lg border p-3 space-y-3">
-						<div className="flex items-center justify-between gap-3">
-							<div className="min-w-0">
-								<p className="truncate font-mono text-xs text-muted-foreground">
-									{board.boardId}
-								</p>
-								<p className="text-xs text-muted-foreground">
-									{`${board.scoredNodeCount}/${board.nodeCount} nodes scored · updated`}{" "}
-									<RelativeTime
-										value={board.updatedAt}
-										fallback={board.updatedAt}
-									/>
-								</p>
-							</div>
-							<span
-								className={`text-lg font-bold ${scoreText(board.worstScore)}`}
-							>
-								{board.worstScore}
-							</span>
-						</div>
-
-						<div className="flex flex-wrap gap-3">
-							{SCORE_CATEGORIES.map((category) => (
-								<div
-									key={category}
-									className="flex items-center gap-1.5 text-xs"
-								>
-									<ScoreChip value={board[category]} />
-									<span className="capitalize text-muted-foreground">
-										{category}
-									</span>
-								</div>
-							))}
-						</div>
-
-						{board.flaggedPatterns.length > 0 && (
-							<div className="space-y-1.5 border-t pt-3">
-								<p className="flex items-center gap-1.5 text-xs font-medium">
-									<ShieldAlert className="h-3.5 w-3.5 text-red-500" />
-									{t("flaggedNodesLength", "Flagged nodes ({{length}})", {
-										length: board.flaggedPatterns.length,
-									})}
-								</p>
-								<div className="flex flex-wrap gap-1.5">
-									{board.flaggedPatterns.map((pattern, index) => (
-										<Badge
-											key={`${pattern.node}-${pattern.category}-${index}`}
-											variant="outline"
-											className="text-[11px]"
-										>
-											<span className="font-medium">{pattern.node}</span>
-											<span className="mx-1 text-muted-foreground">
-												{pattern.category}
-											</span>
-											<span className={scoreText(pattern.score)}>
-												{pattern.score}
-											</span>
-											{(pattern.count ?? 1) > 1 && (
-												<span className="ml-1 text-muted-foreground">{`×${pattern.count}`}</span>
-											)}
-										</Badge>
-									))}
-								</div>
-							</div>
-						)}
+					<div key={board.boardId} className="rounded-lg border p-3 space-y-2">
+						<p className="truncate text-sm font-medium">
+							{board.name ?? t("govUnnamedBoard", "Unnamed board")}
+						</p>
+						<BoardFindingsDigest appId={appId} board={board} />
 					</div>
 				))}
 			</CardContent>

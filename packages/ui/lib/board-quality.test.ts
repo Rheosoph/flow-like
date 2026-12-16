@@ -1,8 +1,14 @@
 import { describe, expect, test } from "bun:test";
+import type { IAssessmentFinding, IBoardAssessment } from "./board-assessment";
 import {
 	COMPLEXITY_LIMITS,
 	type IQualityFinding,
+	type QualityTranslate,
 	analyzeBoardQuality,
+	combineQualityMarks,
+	describeQualityFinding,
+	governanceQuality,
+	governanceSeverity,
 	looksLikeSecretName,
 	matchSecretValue,
 } from "./board-quality";
@@ -696,54 +702,188 @@ describe("hard-coded secrets", () => {
 	});
 });
 
-describe("insecure nodes", () => {
-	test("low security scores sort worst first and network grants are informational", () => {
+function assessmentFinding(
+	overrides: Partial<IAssessmentFinding>,
+): IAssessmentFinding {
+	return {
+		rule: "personal_data_egress",
+		dimension: "privacy",
+		severity: "high",
+		fingerprint: "fp",
+		...overrides,
+	};
+}
+
+function assessment(findings: IAssessmentFinding[]): IBoardAssessment {
+	return {
+		grade: "D",
+		grades: {
+			security: "A",
+			privacy: "D",
+			governance: "A",
+			reliability: "A",
+			performance: "A",
+			cost: "A",
+		},
+		findings,
+		counts: { blocking: 0, high: 0, medium: 0, low: 0, accepted: 0 },
+		profile: {
+			usesAi: false,
+			externalModels: false,
+			personalData: true,
+			untrustedInput: false,
+			actsAutonomously: false,
+			effects: [],
+		},
+		knownNodes: 0,
+		nodeCount: 0,
+	};
+}
+
+const nodeRef = (nodeId: string) => ({
+	nodeId,
+	nodeName: "http_request",
+	friendlyName: nodeId,
+});
+
+describe("governance findings", () => {
+	test("the structural linter no longer reports insecure nodes", () => {
 		const start = startNode("start");
-		const weak = node("weak", [execIn("weak.in")], {
-			scores: {
-				security: 2,
-				privacy: 8,
-				governance: 5,
-				performance: 5,
-				reliability: 5,
-				cost: 5,
-			},
-		});
-		const worst = node("worst", [execIn("worst.in")], {
-			scores: {
-				security: 1,
-				privacy: 3,
-				governance: 5,
-				performance: 5,
-				reliability: 5,
-				cost: 5,
-			},
-		});
 		const wasm = node("wasm", [execIn("wasm.in")], {
 			wasm: {
 				package_id: "pkg",
-				permissions: ["NetworkHttp", "Cache"] as never,
+				permissions: ["NetworkHttp"] as never,
 			},
 		});
-		for (const target of [weak, worst, wasm]) {
-			connect([start, target], "start.out", `${target.id}.in`);
-		}
+		connect([start, wasm], "start.out", "wasm.in");
+		const report = analyzeBoardQuality(board([start, wasm]));
+		expect(report.findings).toHaveLength(0);
+	});
 
-		const findings = ofRule(
-			analyzeBoardQuality(board([start, weak, worst, wasm])),
-			"insecure-node",
-		);
-		expect(findings.map((finding) => finding.target.id)).toEqual([
-			"worst",
-			"weak",
-			"worst",
-			"wasm",
-		]);
-		expect(findings[0].severity).toBe("error");
-		expect(findings.at(-1)?.detail).toEqual({
-			kind: "wasm-network",
-			permissions: ["NetworkHttp"],
+	test("an open finding marks the node it sits on and every source node", () => {
+		const sink = node("sink", []);
+		const reader = node("reader", []);
+		const finding = assessmentFinding({
+			node: nodeRef("sink"),
+			sources: [
+				{ nodeId: "reader", source: { kind: "table", name: "customers" } },
+			],
 		});
+
+		const quality = governanceQuality(
+			board([sink, reader]),
+			assessment([finding]),
+		);
+
+		expect(quality.counts).toEqual({ error: 1, warning: 0, info: 0 });
+		expect(quality.marks.sink?.severity).toBe("error");
+		expect(quality.marks.sink?.findings[0].detail).toEqual({
+			kind: "governance",
+			finding,
+			role: "node",
+		});
+		expect(quality.marks.reader?.findings[0].detail).toMatchObject({
+			role: "source",
+		});
+	});
+
+	test("accepted findings and nodes deleted since the assessment are skipped", () => {
+		const sink = node("sink", []);
+		const quality = governanceQuality(
+			board([sink]),
+			assessment([
+				assessmentFinding({
+					fingerprint: "gone",
+					node: nodeRef("deleted"),
+				}),
+				assessmentFinding({
+					fingerprint: "accepted",
+					node: nodeRef("sink"),
+					accepted: "accepted_risk",
+				}),
+			]),
+		);
+
+		expect(quality.counts).toEqual({ error: 1, warning: 0, info: 0 });
+		expect(Object.keys(quality.marks)).toHaveLength(0);
+	});
+
+	test("severities map onto the panel's three levels", () => {
+		expect(governanceSeverity("blocking")).toBe("error");
+		expect(governanceSeverity("high")).toBe("error");
+		expect(governanceSeverity("medium")).toBe("warning");
+		expect(governanceSeverity("low")).toBe("info");
+	});
+
+	test("a finding inside a collapsed layer is counted on its ancestors", () => {
+		const outer = layer("outer", ILayerType.Collapsed, []);
+		const inner = layer("inner", ILayerType.Collapsed, [], {
+			parent_id: "outer",
+		});
+		const sink = node("sink", [], { layer: "inner" });
+		const quality = governanceQuality(
+			board([sink], [outer, inner]),
+			assessment([
+				assessmentFinding({ severity: "medium", node: nodeRef("sink") }),
+			]),
+		);
+
+		expect(quality.marks.sink?.severity).toBe("warning");
+		expect(quality.marks.inner?.nested).toBe(1);
+		expect(quality.marks.outer?.nested).toBe(1);
+	});
+
+	test("lint and governance marks on one node add up", () => {
+		const orphan = node("orphan", [execIn("orphan.in")]);
+		const lint = analyzeBoardQuality(board([orphan])).marks;
+		const governance = governanceQuality(
+			board([orphan]),
+			assessment([assessmentFinding({ node: nodeRef("orphan") })]),
+		).marks;
+
+		const combined = combineQualityMarks(lint, governance);
+		expect(combined.orphan?.counts).toEqual({ error: 1, warning: 1, info: 0 });
+		expect(combined.orphan?.severity).toBe("error");
+		expect(combined.orphan?.findings).toHaveLength(2);
+		expect(combineQualityMarks(lint, {})).toBe(lint);
+		expect(combineQualityMarks({}, governance)).toBe(governance);
+	});
+
+	test("the description explains a node finding and names the role of a source", () => {
+		const t = ((_key: string, fallback: string, options?: object) =>
+			Object.entries(options ?? {}).reduce(
+				(text, [name, value]) => text.replaceAll(`{{${name}}}`, String(value)),
+				fallback,
+			)) as unknown as QualityTranslate;
+		const finding = assessmentFinding({
+			rule: "oversight_missing",
+			dimension: "governance",
+			node: nodeRef("sink"),
+		});
+		const base = {
+			id: "x",
+			rule: "governance" as const,
+			severity: "error" as const,
+			target: {
+				kind: "node" as const,
+				id: "sink",
+				name: "sink",
+				layerId: null,
+			},
+		};
+
+		expect(
+			describeQualityFinding(
+				{ ...base, detail: { kind: "governance", finding, role: "node" } },
+				t,
+			),
+		).toStartWith("No human oversight: ");
+		expect(
+			describeQualityFinding(
+				{ ...base, detail: { kind: "governance", finding, role: "source" } },
+				t,
+			),
+		).toBe("No human oversight: data from this node is involved.");
 	});
 });
 

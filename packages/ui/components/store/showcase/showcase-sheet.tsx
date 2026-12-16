@@ -17,6 +17,7 @@ import type {
 } from "../../../lib/schema/app/showcase";
 import { cn } from "../../../lib/utils";
 import type { QueryColumn } from "../../../state/backend-state/query-state";
+import { GradeBadge } from "../../flow/assessment/assessment-parts";
 import {
 	QueryResultTable,
 	type ResultTablePresentation,
@@ -75,15 +76,6 @@ export interface ShowcaseSelection {
 	kind: ShowcaseNodeKind;
 	id: string;
 }
-
-const SCORE_KEYS = [
-	"security",
-	"privacy",
-	"performance",
-	"governance",
-	"reliability",
-	"cost",
-] as const;
 
 function SectionLabel({ children }: Readonly<{ children: ReactNode }>) {
 	return (
@@ -648,14 +640,6 @@ function FlowDetail({
 	onSelect: (s: ShowcaseSelection) => void;
 }>) {
 	const { t } = useTranslation("store");
-	const labels: Record<(typeof SCORE_KEYS)[number], string> = {
-		security: t("showcaseScoreSecurity", "Security"),
-		privacy: t("showcaseScorePrivacy", "Privacy"),
-		performance: t("showcaseScorePerformance", "Performance"),
-		governance: t("showcaseScoreGovernance", "Governance"),
-		reliability: t("showcaseScoreReliability", "Reliability"),
-		cost: t("showcaseScoreCost", "Cost"),
-	};
 	return (
 		<div className="space-y-6">
 			{flow.description ? (
@@ -666,37 +650,18 @@ function FlowDetail({
 					[t("showcaseStatNodes", "Nodes"), formatNumber(flow.node_count)],
 				]}
 			/>
-			{flow.scores ? (
+			{flow.grade ? (
 				<div className="space-y-3">
 					<SectionLabel>{t("showcaseQuality", "Quality")}</SectionLabel>
-					<ul className="grid gap-x-8 gap-y-2.5 sm:grid-cols-2">
-						{SCORE_KEYS.map((k) => {
-							const v = flow.scores?.[k] ?? 0;
-							return (
-								<li
-									key={k}
-									className="grid grid-cols-[96px_1fr_28px] items-center gap-2.5 text-[13px]"
-								>
-									<span className="text-muted-foreground">{labels[k]}</span>
-									<span
-										className="h-1.5 overflow-hidden rounded-full bg-muted"
-										role="img"
-										aria-label={`${v}/10`}
-									>
-										<span
-											className="block h-full rounded-full bg-primary"
-											style={{
-												width: `${Math.min(100, Math.max(0, v * 10))}%`,
-											}}
-										/>
-									</span>
-									<span className="text-right font-semibold tabular-nums">
-										{v}
-									</span>
-								</li>
-							);
-						})}
-					</ul>
+					<div className="flex items-center gap-3 text-[13px]">
+						<GradeBadge grade={flow.grade} />
+						<span className="text-muted-foreground">
+							{t(
+								"showcaseQualityGradeExplanation",
+								"Graded A to F by what the flow does with data. The worst open finding sets the grade.",
+							)}
+						</span>
+					</div>
 				</div>
 			) : null}
 			<Related

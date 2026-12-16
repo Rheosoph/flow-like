@@ -7,18 +7,23 @@ import {
 	useQueryClient,
 } from "@tanstack/react-query";
 import { useInvoke } from "../../../../hooks/use-invoke";
+import type { IAssessmentPolicy } from "../../../../lib/board-assessment";
 import { useBackend } from "../../../../state/backend-state";
 import type {
+	GovAcceptanceBody,
 	GovActivityEntry,
 	GovActivityList,
 	GovAiActOverview,
+	GovAssessmentPolicy,
 	GovDecisionBody,
 	GovDecisionResponse,
+	GovFindingAcceptance,
 	GovModel,
 	GovModelBody,
 	GovModelList,
 	GovOverview,
 	GovProjectDetail,
+	GovProjectFindings,
 	GovProjectList,
 	GovProjectView,
 	GovReviewDetail,
@@ -132,6 +137,24 @@ export function useGovRules() {
 	return useGovGet<GovRuleList>(["rules"], "admin/governance/rules");
 }
 
+function findingsPath(appId: string) {
+	return `admin/governance/projects/${encodeURIComponent(appId)}/findings`;
+}
+
+export function useGovProjectFindings(appId: string | null) {
+	return useGovGet<GovProjectFindings>(
+		["project-findings", appId],
+		appId ? findingsPath(appId) : null,
+	);
+}
+
+export function useGovAssessmentPolicy() {
+	return useGovGet<GovAssessmentPolicy>(
+		["assessment-policy"],
+		"admin/governance/assessment-policy",
+	);
+}
+
 export function useGovActivity(
 	category: GovActivityEntry["category"] | "all",
 	cursor: string | null,
@@ -147,8 +170,9 @@ export function useGovActivity(
 }
 
 function useGovMutation<TBody, TResult>(
-	method: "post" | "put",
+	method: "post" | "put" | "del",
 	path: (body: TBody) => string,
+	onSaved?: (result: TResult) => void,
 ) {
 	const backend = useBackend();
 	const profile = useGovProfile();
@@ -156,9 +180,12 @@ function useGovMutation<TBody, TResult>(
 	return useMutation<TResult, Error, TBody>({
 		mutationFn: async (body) => {
 			if (!profile.data) throw new Error("Profile not loaded");
+			if (method === "del")
+				return backend.apiState.del<TResult>(profile.data, path(body));
 			return backend.apiState[method]<TResult>(profile.data, path(body), body);
 		},
-		onSuccess: async () => {
+		onSuccess: async (result) => {
+			onSaved?.(result);
 			await queryClient.invalidateQueries({ queryKey: GOV_QUERY_ROOT });
 		},
 	});
@@ -175,5 +202,44 @@ export function useGovSaveModel() {
 	return useGovMutation<GovModelBody, GovModel>(
 		"put",
 		() => "admin/governance/models",
+	);
+}
+
+type InterfaceApproval = { approved: boolean };
+
+export function useGovInterfaceApproval(appId: string) {
+	const client = useQueryClient();
+	return useGovMutation<InterfaceApproval, InterfaceApproval>(
+		"put",
+		() =>
+			`admin/governance/projects/${encodeURIComponent(appId)}/interface-approval`,
+		({ approved }) => {
+			// Keep the confirmed setting visible even if refreshing the project fails.
+			client.setQueryData<GovProjectDetail>(
+				[...GOV_QUERY_ROOT, "project", appId],
+				(detail) => detail && { ...detail, interfaceApproved: approved },
+			);
+		},
+	);
+}
+
+export function useGovAcceptFinding(appId: string) {
+	return useGovMutation<GovAcceptanceBody, GovFindingAcceptance>(
+		"post",
+		() => `${findingsPath(appId)}/acceptances`,
+	);
+}
+
+export function useGovRevokeAcceptance(appId: string) {
+	return useGovMutation<string, unknown>(
+		"del",
+		(id) => `${findingsPath(appId)}/acceptances/${encodeURIComponent(id)}`,
+	);
+}
+
+export function useGovSaveAssessmentPolicy() {
+	return useGovMutation<IAssessmentPolicy, unknown>(
+		"put",
+		() => "admin/governance/assessment-policy",
 	);
 }

@@ -1,4 +1,4 @@
-import type { IBoardScores } from "../../board-metrics";
+import type { IBoardAssessment } from "../../board-assessment";
 import type {
 	IExecutionMode,
 	IExecutionStage,
@@ -25,7 +25,6 @@ export interface IBoardSummary {
 	variableCount: number;
 	layerCount: number;
 	commentCount: number;
-	scores?: IBoardScores;
 	pages: IBoardSummaryPage[];
 	/** Only present when requested with `include: ["node_types"]`. */
 	nodeTypes?: string[];
@@ -34,21 +33,9 @@ export interface IBoardSummary {
 	/** Absent only for summaries cached before it was recorded. */
 	updatedAt?: ISystemTime | null;
 	/** Only present when requested with `include: ["metrics"]`. */
-	scoredNodeCount?: number;
-	/** Only present when requested with `include: ["metrics"]`. */
-	flaggedPatterns?: IBoardFlaggedPattern[];
-	/** Only present when requested with `include: ["metrics"]`. */
 	metrics?: IBoardSummaryMetrics;
-}
-
-/** Server-side twin of `flaggedPatterns()` in `board-metrics.ts` (`scoring.rs::FlaggedPattern`). */
-export interface IBoardFlaggedPattern {
-	node: string;
-	/** Empty on rows persisted before it was recorded; fall back to `node`. */
-	friendlyName: string;
-	category: string;
-	score: number;
-	count: number;
+	/** Only present when requested with `include: ["assessment"]`. */
+	assessment?: IBoardAssessment;
 }
 
 export interface IBoardSummaryMetrics {
@@ -87,7 +74,7 @@ export interface IBoardEntryNode {
 	friendlyName?: string;
 }
 
-export type IBoardSummaryInclude = "node_types" | "metrics";
+export type IBoardSummaryInclude = "node_types" | "metrics" | "assessment";
 
 /**
  * The little a listing UI needs to know about a board. Satisfied by a summary directly and by

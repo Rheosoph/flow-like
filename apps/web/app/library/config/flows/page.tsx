@@ -1,5 +1,6 @@
 "use client";
 import {
+	FLOWS_OVERVIEW_INCLUDE,
 	type FlowLibraryBoardCreationState,
 	FlowsOverviewPage,
 	IExecutionStage,
@@ -36,7 +37,7 @@ export default function Page() {
 	const boards = useInvoke(
 		backend.boardState.getBoardSummaries,
 		backend.boardState,
-		[id ?? "", ["metrics", "node_types"]],
+		[id ?? "", FLOWS_OVERVIEW_INCLUDE],
 		typeof id === "string" && canReadBoards,
 	);
 

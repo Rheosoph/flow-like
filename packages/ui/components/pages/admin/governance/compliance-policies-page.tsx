@@ -17,6 +17,7 @@ import { QueryErrorState } from "../admin-usage-shared";
 import { useGovRules } from "./api";
 import { StatusChip } from "./chips";
 import { ComplianceHeader } from "./compliance-ai-act-page";
+import { BoardChecksPolicy } from "./compliance-board-checks";
 import { govHref } from "./links";
 import { GovCard, GovernanceShell } from "./shell";
 import type { GovRule, GovRuleEnforcement } from "./types";
@@ -143,16 +144,13 @@ function useRuleCopy() {
 							t("govRuleRereviewWhen", "the last approval is older than that"),
 						),
 					};
-				case "board_scores":
+				case "board_checks":
 					return {
-						title: t(
-							"govRuleBoardScores",
-							"Every board scores at least 4 of 10",
-						),
+						title: t("govRuleBoardChecks", "Boards pass their checks"),
 						when: when(
 							t(
-								"govRuleBoardScoresWhen",
-								"a board’s lowest quality score is under 4",
+								"govRuleBoardChecksWhen",
+								"a board has an open blocking or high finding",
 							),
 						),
 					};
@@ -248,6 +246,7 @@ export function GovernancePoliciesPage() {
 			) : (
 				<PoliciesSkeleton />
 			)}
+			<BoardChecksPolicy />
 		</GovernanceShell>
 	);
 }

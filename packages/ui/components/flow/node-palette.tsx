@@ -50,6 +50,7 @@ import {
 } from "../ui/dropdown-menu";
 import { DynamicImage } from "../ui/dynamic-image";
 import { PopoverContent } from "../ui/popover";
+import { NodeEffectChips } from "./node-effects";
 import {
 	type PaletteCategory,
 	type PaletteDropIndex,
@@ -2112,57 +2113,15 @@ function DropLanding({
 	);
 }
 
-const QUALITY_KEYS = [
-	"privacy",
-	"security",
-	"performance",
-	"governance",
-	"reliability",
-	"cost",
-] as const;
-
-function QualityScores({
-	scores,
-}: Readonly<{ scores: NonNullable<INode["scores"]> }>) {
+/** Only declared effects are shown; undeclared ones resolve from the category on the server. */
+function NodeEffectsDetail({
+	effects,
+}: Readonly<{ effects: INode["effects"] }>) {
 	const { t } = useTranslation("flow");
-	const labels: Record<(typeof QUALITY_KEYS)[number], string> = {
-		privacy: t("privacy", "Privacy"),
-		security: t("security", "Security"),
-		performance: t("performance", "Performance"),
-		governance: t("governance", "Governance"),
-		reliability: t("reliability", "Reliability"),
-		cost: t("cost", "Cost"),
-	};
+	if (!Array.isArray(effects)) return null;
 	return (
-		<DetailSection title={t("quality", "Quality")}>
-			<div className="grid grid-cols-2 gap-x-3.5 gap-y-2">
-				{QUALITY_KEYS.map((key) => {
-					const value = Math.max(0, Math.min(10, Number(scores[key]) || 0));
-					return (
-						<div key={key}>
-							<div className="flex justify-between gap-1.5 text-[11px] text-muted-foreground">
-								<span>{labels[key]}</span>
-								<span className="font-mono text-[10.5px] text-foreground tabular-nums">
-									{value}
-								</span>
-							</div>
-							<div
-								role="meter"
-								aria-label={labels[key]}
-								aria-valuemin={0}
-								aria-valuemax={10}
-								aria-valuenow={value}
-								className="mt-1 h-1 overflow-hidden rounded-full bg-muted"
-							>
-								<div
-									className="h-full rounded-full bg-foreground/60"
-									style={{ width: `${value * 10}%` }}
-								/>
-							</div>
-						</div>
-					);
-				})}
-			</div>
+		<DetailSection title={t("effects", "Effects")}>
+			<NodeEffectChips effects={effects} showNone />
 		</DetailSection>
 	);
 }
@@ -2200,7 +2159,7 @@ function NodeDetail({
 					{localOnlyLabel}
 				</p>
 			)}
-			{node.scores && <QualityScores scores={node.scores} />}
+			<NodeEffectsDetail effects={node.effects} />
 		</>
 	);
 }

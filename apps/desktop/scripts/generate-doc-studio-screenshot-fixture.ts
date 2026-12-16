@@ -113,7 +113,7 @@ const makeNode = ({
 	description,
 	coordinates,
 	category,
-	scores: null,
+	effects: null,
 	pins,
 	start,
 	icon,

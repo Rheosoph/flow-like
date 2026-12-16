@@ -1,3 +1,4 @@
+import type { INodeEffect } from "../../../../board-assessment";
 import type { INodePermission } from "../../board";
 
 export interface IGeneric {
@@ -78,7 +79,11 @@ export interface INode {
 	long_running?: boolean | null;
 	name: string;
 	pins: { [key: string]: IPin };
-	scores?: null | INodeScores;
+	/**
+	 * What the node does to data or the outside world when it runs; governance findings are
+	 * derived from these. Absent on nodes that never declared any.
+	 */
+	effects?: INodeEffect[] | null;
 	start?: boolean | null;
 	/** Schema version for node migration. When catalog version > placed version, pins are synced. */
 	version?: number | null;
@@ -156,25 +161,6 @@ export enum IValueType {
 	HashMap = "HashMap",
 	HashSet = "HashSet",
 	Normal = "Normal",
-}
-
-/**
- * Represents quality metrics for a node, with scores ranging from 0 to 10. Higher scores
- * indicate worse performance in each category.
- *
- * # Score Categories * `privacy` - Measures data protection and confidentiality level *
- * `security` - Assesses resistance against potential attacks * `performance` - Evaluates
- * computational efficiency and speed * `governance` - Indicates compliance with policies
- * and regulations
- */
-export interface INodeScores {
-	governance: number;
-	performance: number;
-	privacy: number;
-	security: number;
-	reliability: number;
-	cost: number;
-	[property: string]: any;
 }
 
 export interface IVariable {

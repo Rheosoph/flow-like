@@ -1,5 +1,15 @@
 import type { TFunction } from "i18next";
-import { SCORE_FLAG_THRESHOLD } from "./board-metrics";
+import {
+	type IAssessmentFinding,
+	type IAssessmentSeverity,
+	type IBoardAssessment,
+	openFindings,
+} from "./board-assessment";
+import {
+	explainFinding,
+	findingNodeIds,
+	ruleTitle,
+} from "./board-assessment-view";
 import {
 	type IBoard,
 	type ILayer,
@@ -19,24 +29,27 @@ import { parseUint8ArrayToJson } from "./uint8";
  * board edit from a debounced effect.
  */
 
+/**
+ * `governance` findings are not linted here: they come from the server's board assessment and
+ * only share the marks pipeline (`governanceQuality`), so canvas markers show both.
+ */
 export type IQualityRule =
 	| "dead-code"
 	| "complexity"
-	| "insecure-node"
 	| "missing-input"
 	| "no-return"
 	| "cycle"
 	| "hardcoded-secret"
-	| "payment-readiness";
+	| "payment-readiness"
+	| "governance";
 
-/** Panel order. Severity sorts above this. */
+/** Panel order of the linter's rules. Severity sorts above this. */
 export const QUALITY_RULES: readonly IQualityRule[] = [
 	"hardcoded-secret",
 	"payment-readiness",
 	"cycle",
 	"no-return",
 	"missing-input",
-	"insecure-node",
 	"dead-code",
 	"complexity",
 ];
@@ -65,8 +78,12 @@ export type IQualityDetail =
 	| { kind: "unused-result" }
 	| { kind: "uncalled-function" }
 	| { kind: "complex"; nodes: number; branches: number; depth: number }
-	| { kind: "low-score"; category: "security" | "privacy"; score: number }
-	| { kind: "wasm-network"; permissions: string[] }
+	| {
+			kind: "governance";
+			finding: IAssessmentFinding;
+			/** `node`: where the risk materialises; `source`: where its data came from. */
+			role: "node" | "source";
+	  }
 	| { kind: "missing-input"; pin: string }
 	| { kind: "entry-unwired" }
 	| { kind: "output-unassigned"; pin: string }
@@ -139,8 +156,6 @@ const CYCLE_BREAKERS = new Set([
 
 const CALL_FUNCTION_NODE = "control_call_function";
 const FUNCTION_LAYER_PIN = "function_layer_id";
-
-const NETWORK_PERMISSION = /^Network/;
 
 interface ISecretPattern {
 	id: string;
@@ -522,13 +537,16 @@ function callTargets(graph: Graph): Map<string, string[]> {
 	return calls;
 }
 
-function ancestorLayers(graph: Graph, layerId: string | null | undefined) {
+function ancestorLayers(
+	layers: ReadonlyMap<string, ILayer>,
+	layerId: string | null | undefined,
+) {
 	const chain: string[] = [];
 	let current = layerId ?? undefined;
 	let guard = 0;
 	while (current && guard < 64 && !chain.includes(current)) {
 		chain.push(current);
-		current = graph.layers.get(current)?.parent_id ?? undefined;
+		current = layers.get(current)?.parent_id ?? undefined;
 		guard += 1;
 	}
 	return chain;
@@ -834,7 +852,8 @@ function checkCycles(
 		for (const callerId of callers) {
 			const caller = graph.nodes.get(callerId);
 			if (!caller) continue;
-			if (!ancestorLayers(graph, caller.layer).includes(layerId)) continue;
+			if (!ancestorLayers(graph.layers, caller.layer).includes(layerId))
+				continue;
 			out.push("cycle", "warning", nodeTarget(caller), {
 				kind: "recursion",
 				functionName: layer.name,
@@ -988,33 +1007,6 @@ function checkPaymentReadiness(graph: Graph, out: Findings) {
 	}
 }
 
-function checkInsecureNodes(graph: Graph, out: Findings) {
-	for (const node of graph.nodes.values()) {
-		if (node.name === "reroute") continue;
-		const target = nodeTarget(node);
-		for (const category of ["security", "privacy"] as const) {
-			const score = node.scores?.[category];
-			if (typeof score !== "number" || score >= SCORE_FLAG_THRESHOLD) continue;
-			out.push(
-				"insecure-node",
-				score <= 1 ? "error" : "warning",
-				target,
-				{ kind: "low-score", category, score },
-				category,
-			);
-		}
-		const permissions = (node.wasm?.permissions ?? []).filter((permission) =>
-			NETWORK_PERMISSION.test(permission),
-		);
-		if (permissions.length > 0) {
-			out.push("insecure-node", "info", target, {
-				kind: "wasm-network",
-				permissions,
-			});
-		}
-	}
-}
-
 function checkSecrets(graph: Graph, board: IBoard, out: Findings) {
 	for (const node of graph.nodes.values()) {
 		const target = nodeTarget(node);
@@ -1117,7 +1109,7 @@ function worstSeverity(counts: IQualityCounts): IQualitySeverity {
 }
 
 function buildMarks(
-	graph: Graph,
+	layers: ReadonlyMap<string, ILayer>,
 	findings: IQualityFinding[],
 ): Record<string, IQualityMark> {
 	const own = new Map<string, IQualityFinding[]>();
@@ -1127,7 +1119,7 @@ function buildMarks(
 		const list = own.get(finding.target.id) ?? [];
 		list.push(finding);
 		own.set(finding.target.id, list);
-		for (const layerId of ancestorLayers(graph, finding.target.layerId)) {
+		for (const layerId of ancestorLayers(layers, finding.target.layerId)) {
 			const counts = nested.get(layerId) ?? emptyCounts();
 			counts[finding.severity] += 1;
 			nested.set(layerId, counts);
@@ -1169,7 +1161,6 @@ export function analyzeBoardQuality(board: IBoard): IBoardQualityReport {
 	checkCycles(graph, calls, out);
 	checkFunctions(graph, calls, out);
 	checkMissingInputs(graph, reachability, out);
-	checkInsecureNodes(graph, out);
 	checkPaymentReadiness(graph, out);
 	checkDeadCode(graph, reachability, calls, out);
 	checkComplexity(graph, out);
@@ -1182,10 +1173,101 @@ export function analyzeBoardQuality(board: IBoard): IBoardQualityReport {
 	return {
 		findings,
 		counts,
-		marks: buildMarks(graph, findings),
+		marks: buildMarks(graph.layers, findings),
 		nodeCount: graph.nodes.size,
 		durationMs: Math.max(0, endedAt - startedAt),
 	};
+}
+
+/** Blocking and high read as errors on the canvas, medium as warnings, low as hints. */
+export function governanceSeverity(
+	severity: IAssessmentSeverity,
+): IQualitySeverity {
+	switch (severity) {
+		case "blocking":
+		case "high":
+			return "error";
+		case "medium":
+			return "warning";
+		default:
+			return "info";
+	}
+}
+
+export interface IGovernanceQuality {
+	/** One per open finding: what the panel and the rail count. */
+	counts: IQualityCounts;
+	/** One mark per node an open finding names, the node it sits on and every source. */
+	marks: Record<string, IQualityMark>;
+}
+
+/**
+ * Maps the server's open findings onto the live board's nodes for the canvas markers. Nodes the
+ * board no longer has (deleted since the assessment) are skipped. Never touches xyflow node data.
+ */
+export function governanceQuality(
+	board: IBoard,
+	assessment: IBoardAssessment | undefined,
+): IGovernanceQuality {
+	const counts = emptyCounts();
+	const open = openFindings(assessment);
+	if (open.length === 0) return { counts, marks: {} };
+	const nodes = board.nodes ?? {};
+	const findings: IQualityFinding[] = [];
+	for (const finding of open) {
+		const severity = governanceSeverity(finding.severity);
+		counts[severity] += 1;
+		for (const nodeId of findingNodeIds(finding)) {
+			const node = nodes[nodeId];
+			if (!node) continue;
+			findings.push({
+				id: `governance:${finding.fingerprint}:${nodeId}`,
+				rule: "governance",
+				severity,
+				target: nodeTarget(node),
+				detail: {
+					kind: "governance",
+					finding,
+					role: finding.node?.nodeId === nodeId ? "node" : "source",
+				},
+			});
+		}
+	}
+	const layers = new Map<string, ILayer>();
+	for (const layer of Object.values(board.layers ?? {})) {
+		if (layer?.id) layers.set(layer.id, layer);
+	}
+	return { counts, marks: buildMarks(layers, findings) };
+}
+
+/** Two mark maps over the same board as one: counts add up, findings concatenate. */
+export function combineQualityMarks(
+	first: Record<string, IQualityMark> | undefined,
+	second: Record<string, IQualityMark> | undefined,
+): Record<string, IQualityMark> {
+	if (!second || Object.keys(second).length === 0) return first ?? {};
+	if (!first || Object.keys(first).length === 0) return second;
+	const combined = { ...first };
+	for (const [id, mark] of Object.entries(second)) {
+		const base = combined[id];
+		if (!base) {
+			combined[id] = mark;
+			continue;
+		}
+		const counts: IQualityCounts = {
+			error: base.counts.error + mark.counts.error,
+			warning: base.counts.warning + mark.counts.warning,
+			info: base.counts.info + mark.counts.info,
+		};
+		combined[id] = {
+			severity: worstSeverity(counts),
+			counts,
+			findings: [...base.findings, ...mark.findings],
+			nested: base.nested + mark.nested,
+			signature: `${base.signature}+${mark.signature}`,
+		};
+	}
+	return combined;
 }
 
 export function emptyQualityReport(): IBoardQualityReport {
@@ -1212,8 +1294,8 @@ export function qualityRuleLabel(
 			return t("qualityRuleDeadCode", "Dead code");
 		case "complexity":
 			return t("qualityRuleComplexity", "Too complex");
-		case "insecure-node":
-			return t("qualityRuleInsecureNode", "Potentially insecure nodes");
+		case "governance":
+			return t("qualityRuleGovernance", "Governance");
 		case "missing-input":
 			return t("qualityRuleMissingInput", "Missing required input");
 		case "no-return":
@@ -1260,16 +1342,18 @@ export function describeQualityFinding(
 				"{{nodes}} nodes, {{branches}} branches, {{depth}} deep. Split it into functions.",
 				detail,
 			);
-		case "low-score":
-			return detail.category === "security"
-				? t("qualityLowSecurity", "Security score {{score}}/10.", detail)
-				: t("qualityLowPrivacy", "Privacy score {{score}}/10.", detail);
-		case "wasm-network":
-			return t(
-				"qualityWasmNetwork",
-				"Sandboxed node with network access: {{permissions}}.",
-				{ permissions: detail.permissions.join(", ") },
-			);
+		case "governance": {
+			const title = ruleTitle(detail.finding.rule, t);
+			if (detail.role === "source") {
+				return t(
+					"qualityGovernanceSource",
+					"{{title}}: data from this node is involved.",
+					{ title },
+				);
+			}
+			const explanation = explainFinding(detail.finding, t);
+			return explanation ? `${title}: ${explanation}` : title;
+		}
 		case "missing-input":
 			return t(
 				"qualityMissingInput",

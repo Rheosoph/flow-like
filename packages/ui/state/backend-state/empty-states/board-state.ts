@@ -23,6 +23,7 @@ import type {
 	CanvasSettings,
 	SurfaceComponent,
 } from "../../../components/a2ui/types";
+import type { IBoardAssessment } from "../../../lib/board-assessment";
 import type { FlowScriptApplyOrigin } from "../../../lib/flowscript-apply-failure";
 import type {
 	ChatImage,
@@ -51,6 +52,12 @@ export class EmptyBoardState implements IBoardState {
 		appId: string,
 		include?: IBoardSummaryInclude[],
 	): Promise<IBoardSummary[]> {
+		throw new Error("Method not implemented.");
+	}
+	getBoardAssessment(
+		appId: string,
+		boardId: string,
+	): Promise<IBoardAssessment> {
 		throw new Error("Method not implemented.");
 	}
 	getBoardVariables(appId: string): Promise<IBoardVariables[]> {

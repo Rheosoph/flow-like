@@ -72,7 +72,7 @@ export function ConformityRecommendations({
 					</CardTitle>
 					<CardDescription>
 						{score === 100
-							? "This assessment scores full marks on every weighted factor. Keep the board scores and attached-model registry up to date to maintain it."
+							? "This assessment scores full marks on every weighted factor. Keep the board findings and attached-model registry up to date to maintain it."
 							: "Review the assessment and refresh its board and model evidence to check the score."}
 					</CardDescription>
 				</CardHeader>

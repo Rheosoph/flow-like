@@ -12,9 +12,16 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import { useInvoke } from "../../../hooks/use-invoke";
 import { useSearch } from "../../../hooks/use-search-index";
 import {
-	type IScoreCategory,
-	SCORE_CATEGORIES,
-} from "../../../lib/board-metrics";
+	ASSESSMENT_DIMENSIONS,
+	type IAssessmentDimension,
+} from "../../../lib/board-assessment";
+import {
+	type IAssessmentBand,
+	bandDescription,
+	bandLabel,
+	dimensionLabel,
+	gradeBand,
+} from "../../../lib/board-assessment-view";
 import { asArray } from "../../../lib/response-shape";
 import type { IBoardSummary } from "../../../lib/schema/flow/board-summary";
 import { cn } from "../../../lib/utils";
@@ -25,6 +32,7 @@ import { Button } from "../../ui/button";
 import { Card } from "../../ui/card";
 import { Input } from "../../ui/input";
 import { Skeleton } from "../../ui/skeleton";
+import { BAND_SQUARE, BAND_TEXT } from "../assessment/assessment-tokens";
 import {
 	type FlowLibraryBoardCreationState,
 	FlowLibraryCreateDialog,
@@ -34,22 +42,13 @@ import { FlowsExecutionsRail } from "./flows-executions-rail";
 import {
 	BAND_ORDER,
 	type IFlowRow,
-	appWideMinimum,
-	appWideSecurityGovernance,
+	appWideWorstGrade,
 	buildFlowRows,
 	buildRouteByPage,
 	groupIntoBands,
 	indexPages,
 	sortRows,
 } from "./flows-overview-model";
-import {
-	AI_ACT_MAX_POINTS,
-	BAND_SQUARE,
-	BAND_TEXT,
-	DIMENSION_LABEL,
-	aiActPoints,
-	bandOf,
-} from "./flows-overview-tokens";
 
 /** How long a card stays ringed after being reached from the timeline. */
 const HIGHLIGHT_MS = 2400;
@@ -60,8 +59,8 @@ function DimensionControl({
 	onSort,
 }: Readonly<{
 	rows: IFlowRow[];
-	sortDimension: IScoreCategory | null;
-	onSort: (dimension: IScoreCategory | null) => void;
+	sortDimension: IAssessmentDimension | null;
+	onSort: (dimension: IAssessmentDimension | null) => void;
 }>) {
 	const { t } = useTranslation("flow");
 	return (
@@ -79,16 +78,16 @@ function DimensionControl({
 			>
 				{t("weakestFirst", "Weakest first")}
 			</button>
-			{SCORE_CATEGORIES.map((category) => {
-				const minimum = appWideMinimum(rows, category);
-				const active = sortDimension === category;
-				const categoryLabel = t(category, DIMENSION_LABEL[category]);
+			{ASSESSMENT_DIMENSIONS.map((dimension) => {
+				const worst = appWideWorstGrade(rows, dimension);
+				const active = sortDimension === dimension;
+				const categoryLabel = dimensionLabel(dimension, t);
 				return (
 					<button
-						key={category}
+						key={dimension}
 						type="button"
 						aria-pressed={active}
-						onClick={() => onSort(active ? null : category)}
+						onClick={() => onSort(active ? null : dimension)}
 						title={t("sortEveryBandByVal", "Sort every band by {{val}}", {
 							val: categoryLabel,
 						})}
@@ -100,14 +99,14 @@ function DimensionControl({
 						)}
 					>
 						{categoryLabel}
-						{minimum !== undefined ? (
+						{worst !== undefined ? (
 							<span
 								className={cn(
-									"font-mono text-[11px] tabular-nums",
-									BAND_TEXT[bandOf(minimum)],
+									"font-mono text-[11px] font-semibold",
+									BAND_TEXT[gradeBand(worst)],
 								)}
 							>
-								{minimum}
+								{worst}
 							</span>
 						) : null}
 					</button>
@@ -122,24 +121,14 @@ function BandSection({
 	rows,
 	children,
 }: Readonly<{
-	band: (typeof BAND_ORDER)[number];
+	band: IAssessmentBand;
 	rows: IFlowRow[];
 	children: React.ReactNode;
 }>) {
 	const { t } = useTranslation("flow");
 	if (rows.length === 0) return null;
-	const label = {
-		flagged: t("flagged", "Flagged"),
-		watch: t("watch", "Watch"),
-		good: t("good", "Good"),
-		unscored: t("notScored", "Not scored"),
-	}[band];
-	const description = {
-		flagged: t("weakestDimensionIsUnder4", "Weakest dimension is under 4"),
-		watch: t("weakestDimensionIs4To6", "Weakest dimension is 4 to 6"),
-		good: t("everyDimensionIs7OrBetter", "Every dimension is 7 or better"),
-		unscored: t("noNodeDeclaresAScore", "No Node declares a score"),
-	}[band];
+	const label = bandLabel(band, t);
+	const description = bandDescription(band, t);
 	return (
 		<section className="flex flex-col gap-2.5">
 			<div className="flex items-baseline gap-2">
@@ -223,9 +212,8 @@ export function FlowsOverviewPage({
 	const runs = useProjectRuns(enabled ? appId : undefined, boards.data);
 
 	const [query, setQuery] = useState("");
-	const [sortDimension, setSortDimension] = useState<IScoreCategory | null>(
-		null,
-	);
+	const [sortDimension, setSortDimension] =
+		useState<IAssessmentDimension | null>(null);
 	const [expandedId, setExpandedId] = useState<string | null>(null);
 	const [highlightedId, setHighlightedId] = useState<string | null>(null);
 	const cardRefs = useRef(new Map<string, HTMLDivElement>());
@@ -273,8 +261,6 @@ export function FlowsOverviewPage({
 		[bands],
 	);
 
-	const conformity = useMemo(() => appWideSecurityGovernance(rows), [rows]);
-
 	const registerCard = useCallback(
 		(boardId: string, element: HTMLDivElement | null) => {
 			if (element) cardRefs.current.set(boardId, element);
@@ -315,13 +301,9 @@ export function FlowsOverviewPage({
 							{t("flows", "Flows")}
 						</h1>
 						<p className="mt-0.5 text-xs text-muted-foreground">
-							{t("ratedByThe", "Rated by the")}{" "}
-							<span className="font-medium text-foreground">
-								{t("lowestscoringNode", "lowest-scoring node")}
-							</span>{" "}
 							{t(
-								"inEachCategoryHigherIsBetter",
-								"in each category — higher is better.",
+								"flowsGradedByFindings",
+								"Graded by open findings: what the nodes do with data, judged against your models and policies. Using AI alone never lowers a grade.",
 							)}
 						</p>
 					</div>
@@ -364,30 +346,6 @@ export function FlowsOverviewPage({
 							sortDimension={sortDimension}
 							onSort={setSortDimension}
 						/>
-						{conformity !== undefined ? (
-							<p className="text-[11px] italic text-muted-foreground/70">
-								{t("aiActConformityScalesOn", "AI Act conformity scales on")}{" "}
-								<span className="font-mono not-italic">
-									{t("minsecurityGovernance", "min(security, governance)")}
-								</span>{" "}
-								{t("weakestFlow", "— weakest flow")}{" "}
-								<span
-									className={cn(
-										"font-mono not-italic",
-										BAND_TEXT[bandOf(conformity)],
-									)}
-								>{`${conformity}/10`}</span>{" "}
-								→{" "}
-								<span
-									className={cn(
-										"font-mono not-italic",
-										BAND_TEXT[bandOf(conformity)],
-									)}
-								>
-									{aiActPoints(conformity)}/{AI_ACT_MAX_POINTS} pts
-								</span>
-							</p>
-						) : null}
 					</div>
 				) : hasLoadingFlows ? (
 					<Skeleton aria-hidden className="h-9 w-full max-w-2xl" />

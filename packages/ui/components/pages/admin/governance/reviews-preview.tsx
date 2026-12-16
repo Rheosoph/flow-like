@@ -12,6 +12,7 @@ import { AdminBoardPreview } from "../../../flow/admin-board-preview";
 import { Button } from "../../../ui/button";
 import { Dialog, DialogContent, DialogTitle } from "../../../ui/dialog";
 import { AdminPagePreview } from "../admin-app-request-detail";
+import { useGovProjectFindings } from "./api";
 
 export type ReviewPreviewTarget =
 	| { type: "board"; boardId: string; name: string }
@@ -80,6 +81,15 @@ export function ReviewContentPreview({
 	const { t } = useTranslation("admin");
 	const board = useReviewContent<IBoard>(appId, target, "board");
 	const page = useReviewContent<IPage>(appId, target, "page");
+	const findings = useGovProjectFindings(
+		target?.type === "board" ? appId : null,
+	);
+	const assessment =
+		target?.type === "board"
+			? findings.data?.boards.find(
+					(candidate) => candidate.boardId === target.boardId,
+				)?.assessment
+			: undefined;
 
 	const body = (() => {
 		if (!target) return null;
@@ -113,7 +123,7 @@ export function ReviewContentPreview({
 				</CenteredNote>
 			);
 		return board.data ? (
-			<AdminBoardPreview board={board.data} />
+			<AdminBoardPreview board={board.data} assessment={assessment} />
 		) : (
 			<CenteredNote>{t("boardNotFound", "Board not found.")}</CenteredNote>
 		);

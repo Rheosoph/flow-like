@@ -277,7 +277,10 @@ export function useCheckCopy() {
 					"Every model may see the data it gets",
 				),
 				no_blocking_issues: t("govCheckNoBlocking", "No blocking issue"),
-				scores_ok: t("govCheckScoresOk", "Every board scores at least 4 of 10"),
+				board_checks_ok: t(
+					"govCheckBoardsOk",
+					"No board has an open high or blocking finding",
+				),
 			})[id] ?? id,
 		[t],
 	);

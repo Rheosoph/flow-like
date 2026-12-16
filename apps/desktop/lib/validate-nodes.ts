@@ -78,16 +78,6 @@ function lintNode(node: WasmNodeDefinition, nodeIndex: number): LintIssue[] {
 		});
 	}
 
-	// WARNING: No scores defined
-	if (!node.scores) {
-		issues.push({
-			...ctx,
-			severity: "warning",
-			message:
-				"No scores defined (privacy, security, performance, etc.). Add scores to rate the node.",
-		});
-	}
-
 	// WARNING: No icon set
 	if (!node.icon?.trim()) {
 		issues.push({
