@@ -74,6 +74,8 @@ async fn run_saved(
         cancelled: client.0.cancelled.clone(),
         large_results: false,
         steering: Mutex::new(Vec::new()),
+        tool_delay: Duration::ZERO,
+        ..Default::default()
     });
     let result = PlatformCopilot::new(state, None)
         .with_tool_specs(vec![find_global_tool_spec("list_apps").unwrap()])
@@ -258,7 +260,12 @@ async fn recovery_keeps_original_round_and_attempt_limits() {
     .0
     .unwrap();
     assert!(answer.contains("step limit"));
-    assert!(client.0.requests.lock().unwrap()[0].tools.is_empty());
+    let synthesis = client.0.requests.lock().unwrap()[0].clone();
+    assert!(!synthesis.tools.is_empty());
+    assert!(matches!(
+        synthesis.tool_choice,
+        Some(rig::message::ToolChoice::None)
+    ));
 
     let store = Arc::new(Store::default());
     interrupted(store.clone(), true, 20).await;
@@ -774,7 +781,11 @@ async fn a_late_cost_approval_joins_the_batch() {
     let store = Arc::new(Store::default());
     let grants = Arc::new(Grants::default());
     let round = [
-        call("extract", "file_extract", json!({"file": "report.pdf"})),
+        call(
+            "extract",
+            "file_extract",
+            json!({"files": ["report.pdf"], "schema": {"type": "object"}}),
+        ),
         fetch("fetch-1", "https://a.example/feed"),
     ]
     .concat();
@@ -1248,4 +1259,76 @@ async fn a_snapshot_without_the_new_fields_loads() {
 
     state["pending_calls"][0]["surprise"] = json!(1);
     assert!(serde_json::from_value::<RunSnapshot>(state).is_err());
+}
+
+/// A host that keeps the saved checkpoint each time a call starts: what a crash there leaves.
+struct CheckpointAtCall {
+    store: Arc<Store>,
+    seen: Mutex<Vec<BotRunCheckpoint>>,
+}
+
+#[async_trait]
+impl PlatformToolBridge for CheckpointAtCall {
+    async fn call(&self, _: &str, _: Value) -> String {
+        self.seen.lock().unwrap().push(saved(&self.store));
+        json!({"status": "ok", "apps": []}).to_string()
+    }
+}
+
+#[tokio::test]
+async fn a_crash_with_only_an_early_read_open_asks_the_model_again() {
+    let store = Arc::new(Store::default());
+    let host = Arc::new(CheckpointAtCall {
+        store: store.clone(),
+        seen: Mutex::default(),
+    });
+    let mut reply = streamed_call("early", "list_apps", json!({}), 1);
+    reply.push(RawStreamingChoice::Message(
+        "while the reply goes on.".into(),
+    ));
+    let client = Client::new(vec![reply, text("The inventory is listed.")]);
+    let answer = PlatformCopilot::new(
+        Arc::new(FlowLikeState::new(
+            FlowLikeConfig::new(),
+            HTTPClient::new_without_refetch(),
+        )),
+        None,
+    )
+    .with_tool_specs(vec![find_global_tool_spec("list_apps").unwrap()])
+    .with_tool_rounds(20)
+    .with_long_running()
+    .with_recovery(store)
+    .chat_with_client(
+        PlatformSurface::Orchestrator,
+        "Help the owner.".into(),
+        "Inspect the app inventory.".into(),
+        None,
+        Vec::new(),
+        "scripted".into(),
+        &client,
+        None,
+        host.clone(),
+        None,
+        None::<fn(String)>,
+    )
+    .await
+    .unwrap();
+    assert!(answer.ends_with("The inventory is listed."));
+    let crashed = host.seen.lock().unwrap().clone();
+    assert_eq!(crashed.len(), 1);
+    assert_eq!(crashed[0].state["phase"], "ready");
+    assert_eq!(crashed[0].state["pending_calls"], json!([]));
+
+    let client = Client::new(vec![text("The inventory is listed again.")]);
+    let (answer, bridge) = run_saved(
+        &client,
+        stored(&crashed[0]),
+        20,
+        "Inspect the app inventory.",
+        None,
+    )
+    .await;
+    assert_eq!(answer.unwrap(), "The inventory is listed again.");
+    assert_eq!(client.0.requests.lock().unwrap().len(), 1);
+    assert_eq!(bridge.calls.load(Ordering::Relaxed), 0);
 }
