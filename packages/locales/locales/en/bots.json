@@ -641,6 +641,10 @@
 		"webhook": {
 			"description": "A URL that wakes the bot when something calls it",
 			"label": "Webhook"
+		},
+		"workflows": {
+			"description": "Proposes workflows from tool sequences it repeats; you approve each one",
+			"label": "Workflows"
 		}
 	},
 	"chat": {
@@ -1689,6 +1693,7 @@
 				"talk": "Talk",
 				"web": "Web"
 			},
+			"needsCapability": "Needs {{capability}}. Switch it on first.",
 			"needsLocal": "Needs the desktop app or a device. Change where it runs to switch this on.",
 			"notOnDevice": "Not available on a device yet.",
 			"profile": "Profile",
@@ -1986,7 +1991,8 @@
 		"webPrivateWrite": "Write to {{site}} on a private network",
 		"webRead": "Read from {{site}}",
 		"webSecret": "Send {{secret}} to {{site}}",
-		"webWrite": "Write to {{site}}"
+		"webWrite": "Write to {{site}}",
+		"workflow": "Run the workflow on event {{id}} of app {{app}}"
 	},
 	"history": {
 		"busy": "Wait for the reply to finish, then try again.",

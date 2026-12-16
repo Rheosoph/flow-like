@@ -21,6 +21,7 @@ const NEW_CAPABILITIES = [
 	"connectors",
 	"channels",
 	"skills",
+	"workflows",
 	"image_generation",
 	"delegation",
 ] as const;

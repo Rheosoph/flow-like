@@ -34,6 +34,7 @@ export const BOT_CAPABILITIES = [
 	"connectors",
 	"channels",
 	"skills",
+	"workflows",
 	"image_generation",
 	"delegation",
 	"command_line",
@@ -49,6 +50,20 @@ export const FLOWPILOT_CAPABILITY: BotCapability = "flowpilot";
 
 /** Recalls and saves what matters from the bot's chats. FlowPilot bots always remember. */
 export const MEMORY_CAPABILITY: BotCapability = "memory";
+
+/** Capabilities that work only next to another: Workflows saves its proposals as skills. */
+export const BOT_CAPABILITY_REQUIRES: Readonly<
+	Partial<Record<BotCapability, BotCapability>>
+> = { workflows: "skills" };
+
+/** The capability `capability` still needs among `capabilities`, or `null`. */
+export function unmetBotCapabilityRequirement(
+	capability: BotCapability,
+	capabilities: readonly BotCapability[],
+): BotCapability | null {
+	const required = BOT_CAPABILITY_REQUIRES[capability];
+	return required && !capabilities.includes(required) ? required : null;
+}
 
 export const BOT_LOCATIONS = ["server", "desktop", "device"] as const;
 export type BotLocation = (typeof BOT_LOCATIONS)[number];

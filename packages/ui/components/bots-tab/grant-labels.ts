@@ -158,6 +158,14 @@ export function useGrantLabel(scopes: readonly string[] = []) {
 					? t("grants.event", "Run event {{id}} of app {{app}}", { id, app })
 					: t("grants.page", "Use page {{id}} of app {{app}}", { id, app });
 			}
+			if (scope.startsWith("workflow:")) {
+				const [app, ...rest] = after(scope, "workflow:").split(":");
+				return t(
+					"grants.workflow",
+					"Run the workflow on event {{id}} of app {{app}}",
+					{ id: rest.join(":"), app },
+				);
+			}
 			if (scope.startsWith("connection:")) {
 				const [kind, host, , database] = after(scope, "connection:").split(":");
 				return t(

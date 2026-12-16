@@ -26,6 +26,7 @@ import {
 	SquareTerminal,
 	Table2,
 	UserRound,
+	Waypoints,
 	Webhook,
 	Workflow,
 } from "lucide-react";
@@ -51,6 +52,7 @@ export const BOT_CAPABILITY_GROUPS: readonly {
 		capabilities: [
 			"code_execution",
 			"skills",
+			"workflows",
 			"image_generation",
 			"delegation",
 			"computer_use",
@@ -109,6 +111,7 @@ export const BOT_CAPABILITY_ICONS: Readonly<Record<BotCapability, LucideIcon>> =
 		connectors: Plug,
 		channels: MessagesSquare,
 		skills: Sparkles,
+		workflows: Waypoints,
 		image_generation: ImagePlus,
 		delegation: Split,
 		storage: FolderOpen,

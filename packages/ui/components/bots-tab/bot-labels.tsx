@@ -136,6 +136,7 @@ export function useBotCapabilityLabel() {
 			connectors: t("capabilities.connectors.label", "Connectors"),
 			channels: t("capabilities.channels.label", "Channels"),
 			skills: t("capabilities.skills.label", "Skills"),
+			workflows: t("capabilities.workflows.label", "Workflows"),
 			image_generation: t(
 				"capabilities.image_generation.label",
 				"Image generation",

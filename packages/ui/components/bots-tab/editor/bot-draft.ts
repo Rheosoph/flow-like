@@ -2,6 +2,7 @@ import { isEqual } from "lodash-es";
 import type { IDataSensitivity } from "../../../lib/data-classification";
 import {
 	BOT_CAPABILITIES,
+	BOT_CAPABILITY_REQUIRES,
 	BOT_LIMITS,
 	type BotCapability,
 	type BotExecutionMode,
@@ -15,6 +16,7 @@ import {
 	type IUpdateBotRequest,
 	MEMORY_CAPABILITY,
 	isBotCapabilityAvailable,
+	unmetBotCapabilityRequirement,
 } from "../../../state/backend-state/bot-state";
 import { defaultBotCatalog } from "../../bots/catalog";
 import type { BotAppearance } from "../../bots/types";
@@ -224,7 +226,11 @@ export function botDraftFromPreset(
 	};
 }
 
-/** `flowpilot` is never switched on or off, and a bot that has it keeps every other ability as is. */
+/**
+ * `flowpilot` is never switched on or off, and a bot that has it keeps every other ability as is.
+ * An ability that needs another (`BOT_CAPABILITY_REQUIRES`) switches on only after it, and
+ * switching that one off switches it off too.
+ */
 export function setBotDraftCapability(
 	draft: BotDraft,
 	capability: BotCapability,
@@ -237,9 +243,20 @@ export function setBotDraftCapability(
 		return draft;
 	if (enabled && !isBotCapabilityAvailable(capability, draft.location))
 		return draft;
+	if (
+		enabled &&
+		unmetBotCapabilityRequirement(capability, draft.capabilities) !== null
+	)
+		return draft;
 	const next = new Set(draft.capabilities);
 	if (enabled) next.add(capability);
-	else next.delete(capability);
+	else {
+		next.delete(capability);
+		for (const dependent of BOT_CAPABILITIES) {
+			if (BOT_CAPABILITY_REQUIRES[dependent] === capability)
+				next.delete(dependent);
+		}
+	}
 	return { ...draft, capabilities: orderBotCapabilities(next) };
 }
 

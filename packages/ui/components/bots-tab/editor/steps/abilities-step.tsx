@@ -9,6 +9,7 @@ import {
 	type BotLocation,
 	FLOWPILOT_CAPABILITY,
 	botCapabilityUnavailableReason,
+	unmetBotCapabilityRequirement,
 } from "../../../../state/backend-state/bot-state";
 import { Label } from "../../../ui/label";
 import { Switch } from "../../../ui/switch";
@@ -185,6 +186,10 @@ export function AbilitiesStep({
 								capability={capability}
 								location={draft.location}
 								checked={draft.capabilities.includes(capability)}
+								requires={unmetBotCapabilityRequirement(
+									capability,
+									draft.capabilities,
+								)}
 								onToggle={onToggle}
 							>
 								{details[capability]}
@@ -203,6 +208,7 @@ export function BotCapabilityRow({
 	location,
 	checked,
 	locked = false,
+	requires = null,
 	onToggle,
 	children,
 }: Readonly<{
@@ -211,15 +217,18 @@ export function BotCapabilityRow({
 	checked: boolean;
 	/** The switch can't be used: a FlowPilot bot's abilities are fixed. */
 	locked?: boolean;
+	/** The ability this one needs and the bot doesn't have yet. */
+	requires?: BotCapability | null;
 	onToggle: (capability: BotCapability, enabled: boolean) => void;
 	children?: ReactNode;
 }>) {
 	const { t } = useTranslation("bots");
-	const copy = useBotCapabilityCopy()(capability);
+	const copyOf = useBotCapabilityCopy();
+	const copy = copyOf(capability);
 	const switchId = useId();
 	const Icon = BOT_CAPABILITY_ICONS[capability];
 	const unavailable = botCapabilityUnavailableReason(capability, location);
-	const available = unavailable === null;
+	const available = unavailable === null && requires === null;
 	return (
 		<div className="flex flex-col gap-3 px-4 py-3.5">
 			<div className="flex items-start gap-3">
@@ -242,11 +251,18 @@ export function BotCapabilityRow({
 						className="text-xs leading-relaxed text-muted-foreground"
 					>
 						{copy.description}
-						{!available && (
+						{unavailable !== null && (
 							<span className="mt-1 block text-warning">
 								{unavailable === "device"
 									? t("editor.abilities.notOnDevice")
 									: t("editor.abilities.needsLocal")}
+							</span>
+						)}
+						{unavailable === null && requires !== null && (
+							<span className="mt-1 block text-muted-foreground">
+								{t("editor.abilities.needsCapability", {
+									capability: copyOf(requires).label,
+								})}
 							</span>
 						)}
 					</p>
