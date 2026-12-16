@@ -1730,6 +1730,8 @@ pub fn run() {
             bot_host::connector_commands::local_bot_update_connector,
             bot_host::connector_commands::local_bot_delete_connector,
             bot_host::connector_commands::local_bot_refresh_connector,
+            bot_host::mcp_sign_in::local_bot_connector_sign_in,
+            bot_host::mcp_sign_in::local_bot_connector_sign_in_finish,
             bot_host::grant_commands::local_bot_delete_tool_grant,
             bot_host::grant_commands::local_bot_answer_approval,
             bot_host::task_commands::local_bot_tasks,

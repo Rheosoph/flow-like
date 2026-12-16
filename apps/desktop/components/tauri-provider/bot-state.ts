@@ -32,6 +32,8 @@ import type {
 	ICalendarRange,
 	ICalendarWake,
 	IConnectedAccount,
+	IConnectorSignIn,
+	IConnectorSignInRequest,
 	ICreateBotConnectorRequest,
 	ICreateBotRequest,
 	ICreateBotSkillRequest,
@@ -99,6 +101,7 @@ import { LocalBotMover } from "../../lib/local-bots/move";
 import { idsOf, localRegistries } from "../../lib/local-bots/registry";
 import { localSkills } from "../../lib/local-bots/skills";
 import { BotTurnHost } from "../../lib/local-bots/turns";
+import { oauthService } from "../../lib/oauth-service";
 import { offerStartAtLogin } from "../../lib/start-at-login";
 import type { TauriBackend } from "../tauri-provider";
 
@@ -1517,6 +1520,50 @@ export class BotState implements IBotState {
 				account.profile,
 				`${botPath(account.id)}/connectors/${encodeURIComponent(connectorId)}/refresh`,
 				undefined,
+				account.auth,
+			),
+		);
+	}
+
+	async signInConnector(
+		botId: string,
+		request: IConnectorSignInRequest,
+	): Promise<IConnectorSignIn> {
+		const account = await this.accountFor(botId);
+		if (!account) {
+			return this.here(botId, () =>
+				oauthService.startConnectorSignIn(botId, ({ state, redirectUri }) =>
+					localConnectors.startSignIn(botId, request, state, redirectUri),
+				),
+			);
+		}
+		return oauthService.startConnectorSignIn(botId, ({ state, redirectUri }) =>
+			post<IConnectorSignIn>(
+				account.profile,
+				`${botPath(account.id)}/connectors/sign-in`,
+				{ ...request, state, redirect_uri: redirectUri },
+				account.auth,
+			),
+		);
+	}
+
+	async finishConnectorSignIn(
+		botId: string,
+		pending: string,
+		state: string,
+		code: string,
+	): Promise<IBotConnector> {
+		const account = await this.accountFor(botId);
+		if (!account) {
+			return this.here(botId, () =>
+				localConnectors.finishSignIn(botId, pending, state, code),
+			);
+		}
+		return expectConnector(
+			await post<IBotConnector>(
+				account.profile,
+				`${botPath(account.id)}/connectors/sign-in/finish`,
+				{ pending, state, code },
 				account.auth,
 			),
 		);

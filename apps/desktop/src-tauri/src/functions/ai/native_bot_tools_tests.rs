@@ -171,7 +171,9 @@ impl ToolHost for TestHost {
             return Ok(None);
         }
         let attachments = self.attachments.lock().unwrap().clone();
-        read_chat_file(&attachments, path, max_bytes).await.map(Some)
+        read_chat_file(&attachments, path, max_bytes)
+            .await
+            .map(Some)
     }
 }
 
@@ -251,15 +253,29 @@ async fn a_bot_reads_conversation_files_of_the_turns_conversation_only() {
     let env = env_for(&host, &bot(&[BotCapability::Storage]))
         .with_turn_conversation(Some("room-1".into()));
 
-    assert!(env.read_file("conversation_room-1", "f1.pdf", 10).await.is_ok());
+    assert!(
+        env.read_file("conversation_room-1", "f1.pdf", 10)
+            .await
+            .is_ok()
+    );
     assert!(env.stat_file("conversation_room-1", "f1.pdf").await.is_ok());
     assert!(env.file_link("conversation_room-1", "f1.pdf").await.is_ok());
     host.attach("x.txt", "text/plain", "attached to the chat");
-    assert!(env.read_file("conversation_chat", "x.txt", 10).await.is_ok());
+    assert!(
+        env.read_file("conversation_chat", "x.txt", 10)
+            .await
+            .is_ok()
+    );
     for refused in [
-        env.read_file("conversation_room-2", "f1.pdf", 10).await.map(drop),
-        env.stat_file("conversation_room-2", "f1.pdf").await.map(drop),
-        env.file_link("conversation_room-2", "f1.pdf").await.map(drop),
+        env.read_file("conversation_room-2", "f1.pdf", 10)
+            .await
+            .map(drop),
+        env.stat_file("conversation_room-2", "f1.pdf")
+            .await
+            .map(drop),
+        env.file_link("conversation_room-2", "f1.pdf")
+            .await
+            .map(drop),
     ] {
         let message = refused.unwrap_err().to_string();
         assert!(message.contains("room-2"), "{message}");
@@ -281,7 +297,9 @@ async fn a_file_attached_to_the_message_is_read_through_its_handle_while_it_is_a
     let saved = call(&env, "file_save", json!({ "file": handle })).await;
     assert_eq!(saved["status"], "ok", "{saved}");
     assert_eq!(
-        host.text(WORKSPACE, "bot/files/scan notes.txt").await.as_deref(),
+        host.text(WORKSPACE, "bot/files/scan notes.txt")
+            .await
+            .as_deref(),
         Some("Invoice 4711")
     );
 
@@ -562,7 +580,12 @@ async fn a_bot_with_files_off_reads_no_files_of_that_app_but_keeps_its_tables() 
     assert!(env.stat_file(LOCAL_APP, "a.txt").await.is_err());
     assert!(env.list_files(LOCAL_APP, "", 10).await.is_err());
     assert!(env.app_tables(LOCAL_APP).await.is_ok());
-    assert!(env.read_file(ACCOUNT_APP, "a.txt", 100).await.unwrap().is_some());
+    assert!(
+        env.read_file(ACCOUNT_APP, "a.txt", 100)
+            .await
+            .unwrap()
+            .is_some()
+    );
     let refused = call(
         &env,
         "file_read",
@@ -592,7 +615,12 @@ async fn a_bot_with_the_database_off_reaches_no_tables_of_that_app() {
     no_tables.scopes.tables = Some(Vec::new());
     let env = restricted_env(&host, &granted, None, &[(LOCAL_APP, no_tables)]);
     assert!(env.app_tables(LOCAL_APP).await.is_err());
-    assert!(env.read_file(LOCAL_APP, "a.txt", 100).await.unwrap().is_some());
+    assert!(
+        env.read_file(LOCAL_APP, "a.txt", 100)
+            .await
+            .unwrap()
+            .is_some()
+    );
 }
 
 #[test]
@@ -642,7 +670,11 @@ fn the_scope_leaves_out_apps_without_rights_and_apps_the_resolver_did_not_name()
     .into();
     assert!(scope_with(&granted, Some(&rights)).apps.is_empty());
     assert_eq!(scope_with(&granted, None).apps.len(), 2);
-    assert!(scope_with(&granted, Some(&RightsMap::new())).apps.is_empty());
+    assert!(
+        scope_with(&granted, Some(&RightsMap::new()))
+            .apps
+            .is_empty()
+    );
 }
 
 #[test]
@@ -702,7 +734,10 @@ fn resolved_rights_are_reused_inside_their_lifetime_and_the_cache_is_bounded() {
     )]
     .into();
     cache.store("k".into(), rights.clone(), start);
-    assert_eq!(cache.fresh("k", start + Duration::from_secs(29)), Some(rights));
+    assert_eq!(
+        cache.fresh("k", start + Duration::from_secs(29)),
+        Some(rights)
+    );
     assert!(cache.fresh("k", start + RIGHTS_TTL).is_none());
     assert!(cache.fresh("other", start).is_none());
     for index in 0..(RIGHTS_CAPACITY * 2) {

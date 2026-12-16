@@ -1,4 +1,5 @@
 use super::fixture;
+use crate::McpSignInTarget;
 use flow_like_types::bot_connector::{
     ConnectorAuth, ConnectorKind, ConnectorPolicy, ConnectorToolInfo, CreateBotConnector,
     UpdateBotConnector,
@@ -278,4 +279,88 @@ fn a_caldav_connector_seals_its_password_and_keeps_its_calendars() {
             )
             .is_err()
     );
+}
+
+#[test]
+fn an_mcp_sign_in_is_sealed_and_only_attached_through_its_sign_in() {
+    let f = fixture();
+    let bot = f.bot("Audity");
+    let issuer = "https://api.example.com/mcp";
+    let mut direct = mcp("Vanta", "https://mcp.example.com/mcp");
+    direct.auth = ConnectorAuth::McpOauth {
+        issuer: issuer.into(),
+    };
+    assert!(f.store.create_connector(&bot.id, direct).is_err());
+
+    assert_eq!(
+        f.store.check_new_connector(&bot.id, " Vanta ").unwrap(),
+        "Vanta"
+    );
+    let made = f
+        .store
+        .attach_mcp_sign_in(
+            &bot.id,
+            McpSignInTarget::New {
+                label: "Vanta".into(),
+                url: "https://mcp.example.com/mcp".into(),
+                default_policy: None,
+            },
+            issuer,
+            r#"{"access_token":"secret-one"}"#,
+        )
+        .unwrap();
+    assert!(made.has_grant);
+    assert_eq!(made.kind, ConnectorKind::Mcp);
+    assert_eq!(made.provider_id, None);
+    assert_eq!(
+        made.auth,
+        ConnectorAuth::McpOauth {
+            issuer: issuer.into()
+        }
+    );
+    assert!(!serde_json::to_string(&made).unwrap().contains("secret-one"));
+    assert!(f.store.check_new_connector(&bot.id, "vanta").is_err());
+
+    f.store
+        .set_connector_mcp_grant(&bot.id, &made.id, r#"{"access_token":"secret-two"}"#)
+        .unwrap();
+    assert_eq!(
+        f.store.connector_mcp_grant(&bot.id, &made.id).unwrap(),
+        r#"{"access_token":"secret-two"}"#
+    );
+
+    let moved = McpSignInTarget::Existing {
+        connector_id: made.id.clone(),
+        url: "https://elsewhere.example.com/mcp".into(),
+    };
+    assert!(
+        f.store
+            .attach_mcp_sign_in(&bot.id, moved, issuer, "{}")
+            .is_err(),
+        "a sign-in started for another URL never lands on this connector"
+    );
+
+    let plain = f
+        .store
+        .create_connector(&bot.id, mcp("Docs", "http://127.0.0.1:8931/mcp"))
+        .unwrap();
+    assert!(
+        f.store
+            .set_connector_mcp_grant(&bot.id, &plain.id, "{}")
+            .is_err()
+    );
+    let signed = f
+        .store
+        .attach_mcp_sign_in(
+            &bot.id,
+            McpSignInTarget::Existing {
+                connector_id: plain.id.clone(),
+                url: "http://127.0.0.1:8931/mcp".into(),
+            },
+            issuer,
+            r#"{"access_token":"secret-three"}"#,
+        )
+        .unwrap();
+    assert!(signed.has_grant);
+    assert!(matches!(signed.auth, ConnectorAuth::McpOauth { .. }));
 }

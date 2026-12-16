@@ -9,10 +9,11 @@ import {
 	useQuery,
 	useQueryClient,
 } from "@tanstack/react-query";
-import { useCallback, useMemo } from "react";
+import { useCallback, useEffect, useMemo } from "react";
 import { approvalResponseRequest } from "../components/bots-tab/approval-entry";
 import { adaptiveRefetchInterval } from "../lib/adaptive-polling";
 import { botSecretRequest } from "../lib/bot-secret-sealing";
+import { BOT_CONNECTOR_SIGNED_IN } from "../lib/oauth/service";
 import {
 	AUTO_APPROVE_TOOL,
 	SCOPE_ALL,
@@ -36,6 +37,8 @@ import type {
 	ICalendarFeed,
 	ICalendarRange,
 	ICalendarWake,
+	IConnectorSignIn,
+	IConnectorSignInRequest,
 	ICreateBotConnectorRequest,
 	ICreateBotRequest,
 	ICreateBotSkillRequest,
@@ -211,7 +214,8 @@ export function useBotAvatarSync(bots: readonly IBot[] | undefined) {
 	const state = useBackend().botState;
 	const queryClient = useQueryClient();
 	const accountBots = useMemo(
-		() => (bots ?? []).filter((bot) => !bot.local && bot.avatar_synced !== true),
+		() =>
+			(bots ?? []).filter((bot) => !bot.local && bot.avatar_synced !== true),
 		[bots],
 	);
 	useQueries({
@@ -985,6 +989,39 @@ export function useBotConnectorAction() {
 		onSettled: (_, __, { botId }) =>
 			queryClient.invalidateQueries({ queryKey: botKeys.connectors(botId) }),
 	});
+}
+
+/** Starts signing an MCP server in with OAuth; the browser opens at its sign-in page. */
+export function useBotConnectorSignIn() {
+	const state = useBackend().botState;
+	return useMutation({
+		mutationFn: ({
+			botId,
+			request,
+		}: {
+			botId: string;
+			request: IConnectorSignInRequest;
+		}): Promise<IConnectorSignIn> =>
+			requireBotState(state).signInConnector?.(botId, request) ??
+			unsupported<IConnectorSignIn>(),
+	});
+}
+
+/** Refetches a bot's connectors when one of its sign-ins finishes in this window. */
+export function useBotConnectorSignedIn(botId?: string | null) {
+	const queryClient = useQueryClient();
+	useEffect(() => {
+		if (!botId) return;
+		const refetch = (event: Event) => {
+			const detail = (event as CustomEvent<{ botId?: string }>).detail;
+			if (detail?.botId !== botId) return;
+			void queryClient.invalidateQueries({
+				queryKey: botKeys.connectors(botId),
+			});
+		};
+		window.addEventListener(BOT_CONNECTOR_SIGNED_IN, refetch);
+		return () => window.removeEventListener(BOT_CONNECTOR_SIGNED_IN, refetch);
+	}, [botId, queryClient]);
 }
 
 /** The public URLs that wake an account bot. */

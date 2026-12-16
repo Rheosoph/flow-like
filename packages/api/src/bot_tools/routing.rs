@@ -285,6 +285,7 @@ mod tests {
         for internal in [
             flow_like_bot_tools::calendar::CALENDAR_JOB,
             flow_like_bot_tools::services::CONNECTOR_REFRESH,
+            flow_like_bot_tools::services::mcp_auth::MCP_OAUTH_JOB,
             flow_like_bot_tools::skills::SKILL_IMPORT,
         ] {
             assert_eq!(route(internal, &json!({ "op": "list" }), true), None);

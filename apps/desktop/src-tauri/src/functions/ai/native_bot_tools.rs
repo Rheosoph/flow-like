@@ -14,8 +14,8 @@ use flow_like::{
     bit::Bit,
     credentials::SharedCredentials,
     flow::copilot::{
-        AttachmentManifestEntry, BotRunContext, EffectivePermissions, HostTools,
-        linked_tool_names, resolve_host_completion_model, tool_outcome_output,
+        AttachmentManifestEntry, BotRunContext, EffectivePermissions, HostTools, linked_tool_names,
+        resolve_host_completion_model, tool_outcome_output,
     },
     flow_like_model_provider::llm::ModelLogic,
     flow_like_storage::{
@@ -311,7 +311,11 @@ pub(crate) async fn execute(
     .with_rights(Some(rights))
     .with_turn_conversation(turn_conversation)
     .with_configuration(Arc::new(
-        super::bot_tools::configuration::DesktopConfiguration::new(app, runtime.clone(), host.clone()),
+        super::bot_tools::configuration::DesktopConfiguration::new(
+            app,
+            runtime.clone(),
+            host.clone(),
+        ),
     ))
     .with_scheduler(scheduler)
     .with_skills(
@@ -822,7 +826,10 @@ impl DesktopToolEnv {
     }
 
     /// Flux's management of its owner's bots; other bots never get one.
-    pub(crate) fn with_crew(mut self, crew: Arc<dyn flow_like_bot_tools::crew::CrewBackend>) -> Self {
+    pub(crate) fn with_crew(
+        mut self,
+        crew: Arc<dyn flow_like_bot_tools::crew::CrewBackend>,
+    ) -> Self {
         self.crew = Some(crew);
         self
     }
@@ -851,12 +858,18 @@ impl DesktopToolEnv {
         self
     }
 
-    pub(crate) fn with_rooms(mut self, rooms: Option<Arc<dyn flow_like_bot_tools::RoomInvites>>) -> Self {
+    pub(crate) fn with_rooms(
+        mut self,
+        rooms: Option<Arc<dyn flow_like_bot_tools::RoomInvites>>,
+    ) -> Self {
         self.rooms = rooms;
         self
     }
 
-    pub(crate) fn with_user_context(mut self, context: Option<Arc<dyn flow_like_bot_tools::user_context::UserContextBackend>>) -> Self {
+    pub(crate) fn with_user_context(
+        mut self,
+        context: Option<Arc<dyn flow_like_bot_tools::user_context::UserContextBackend>>,
+    ) -> Self {
         self.user_context = context;
         self
     }
@@ -1125,7 +1138,9 @@ impl ToolEnv for DesktopToolEnv {
         self.notifier.clone()
     }
 
-    fn user_context(&self) -> Option<Arc<dyn flow_like_bot_tools::user_context::UserContextBackend>> {
+    fn user_context(
+        &self,
+    ) -> Option<Arc<dyn flow_like_bot_tools::user_context::UserContextBackend>> {
         self.user_context.clone()
     }
 
@@ -1172,9 +1187,11 @@ async fn download_head(url: &str, max_bytes: u64) -> Result<(Bytes, u64)> {
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .build()?;
-    let mut response = client.get(url).send().await.map_err(|error| {
-        anyhow!("The download failed: {}", error.without_url())
-    })?;
+    let mut response = client
+        .get(url)
+        .send()
+        .await
+        .map_err(|error| anyhow!("The download failed: {}", error.without_url()))?;
     if !response.status().is_success() {
         return Err(anyhow!(
             "The download failed (HTTP {})",
@@ -1195,7 +1212,10 @@ async fn download_head(url: &str, max_bytes: u64) -> Result<(Bytes, u64)> {
     }
     let read = bytes.len() as u64;
     bytes.truncate(max_bytes as usize);
-    Ok((Bytes::from(bytes), announced.map_or(read, |size| size.max(read))))
+    Ok((
+        Bytes::from(bytes),
+        announced.map_or(read, |size| size.max(read)),
+    ))
 }
 
 /// The bot's secrets for a connector's sign-in.
@@ -1205,6 +1225,13 @@ struct HostSecrets(Arc<LiveHost>);
 impl super::bot_tools::connectors::SecretReader for HostSecrets {
     async fn secret(&self, name: &str) -> Result<Option<String>> {
         ToolHost::secret(self.0.as_ref(), name).await
+    }
+
+    async fn hub_authorization(
+        &self,
+        connector_id: &str,
+    ) -> Result<flow_like_bot_tools::services::Credential> {
+        self.0.connector_authorization(connector_id).await
     }
 }
 
@@ -1324,11 +1351,10 @@ impl LiveHost {
     async fn app_restrictions(&self) -> Result<HashMap<String, BotRestrictions>> {
         let bot_id = self.runtime.context.bot_id.clone();
         if let Ok(Some(bots)) = self.local_bots().await {
-            let apps = crate::functions::local_bots::on_store(&bots, move |store| {
-                store.bot_apps(&bot_id)
-            })
-            .await
-            .map_err(|error| anyhow!(error.to_string()))?;
+            let apps =
+                crate::functions::local_bots::on_store(&bots, move |store| store.bot_apps(&bot_id))
+                    .await
+                    .map_err(|error| anyhow!(error.to_string()))?;
             return Ok(apps
                 .into_iter()
                 .map(|app| (app.app_id, app.restrictions))
@@ -1336,7 +1362,11 @@ impl LiveHost {
         }
         let listed = self
             .session
-            .request(Method::GET, &format!("bots/{}/apps", segment(&bot_id)), None)
+            .request(
+                Method::GET,
+                &format!("bots/{}/apps", segment(&bot_id)),
+                None,
+            )
             .await
             .map_err(|error| anyhow!("The apps of bot '{bot_id}' can't be read: {error}"))?;
         let mut held = HashMap::new();
@@ -1345,10 +1375,11 @@ impl LiveHost {
                 .as_str()
                 .ok_or_else(|| anyhow!("The hub listed an app of bot '{bot_id}' without an id"))?;
             let restrictions = match app.get("restrictions") {
-                Some(value) if !value.is_null() => serde_json::from_value(value.clone())
-                    .map_err(|error| {
+                Some(value) if !value.is_null() => {
+                    serde_json::from_value(value.clone()).map_err(|error| {
                         anyhow!("The restrictions of app '{app_id}' are unreadable: {error}")
-                    })?,
+                    })?
+                }
                 _ => BotRestrictions::default(),
             };
             held.insert(app_id.to_string(), restrictions);
@@ -1744,6 +1775,39 @@ impl LiveHost {
             .to_string();
         *cached = Some(token.clone());
         Ok(token)
+    }
+
+    /// The hub's `Authorization` value for one of an account bot's connectors, read with the
+    /// bot's own token while its turn runs; never cached.
+    async fn connector_authorization(
+        &self,
+        connector_id: &str,
+    ) -> Result<flow_like_bot_tools::services::Credential> {
+        let turn_id = self.runtime.turn_id.as_deref().ok_or_else(|| {
+            anyhow!(
+                "An account bot signs in to connector '{connector_id}' only inside one of its turns"
+            )
+        })?;
+        let token = self.bot_token(turn_id).await?;
+        let bot_id = &self.runtime.context.bot_id;
+        let answer = self
+            .session
+            .request_as_bot(
+                &token,
+                Method::POST,
+                &format!(
+                    "bots/{}/connectors/{}/credential",
+                    segment(bot_id),
+                    segment(connector_id)
+                ),
+            )
+            .await
+            .map_err(|error| anyhow!("The sign-in for connector '{connector_id}': {error}"))?
+            .ok_or_else(|| anyhow!("Bot '{bot_id}' has no connector '{connector_id}'"))?;
+        Ok(answer["authorization"].as_str().map_or_else(
+            flow_like_bot_tools::services::Credential::none,
+            flow_like_bot_tools::services::Credential::authorization,
+        ))
     }
 
     /// An account bot's secret, read with the bot's own token while its turn runs; never cached.

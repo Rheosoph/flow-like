@@ -278,6 +278,14 @@ pub fn routes() -> Router<AppState> {
             get(connectors::list_bot_connector_entries),
         )
         .route(
+            "/{bot_id}/connectors/sign-in",
+            post(connectors::sign_in::start_connector_sign_in),
+        )
+        .route(
+            "/{bot_id}/connectors/sign-in/finish",
+            post(connectors::sign_in::finish_connector_sign_in),
+        )
+        .route(
             "/{bot_id}/connectors/{connector_id}/credential",
             post(connectors::bot_connector_credential),
         )

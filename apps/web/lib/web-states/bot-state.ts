@@ -27,6 +27,8 @@ import type {
 	ICalendarRange,
 	ICalendarWake,
 	IConnectedAccount,
+	IConnectorSignIn,
+	IConnectorSignInRequest,
 	ICreateBotConnectorRequest,
 	ICreateBotRequest,
 	ICreateBotSkillRequest,
@@ -63,6 +65,7 @@ import {
 	type ISealedApprovalAnswer,
 	approvalAnswerBody,
 } from "@flow-like/flow-like-ui/state/backend-state/bot-state";
+import { getOAuthService } from "../oauth-service";
 import {
 	type WebBackendRef,
 	apiDelete,
@@ -870,6 +873,36 @@ export class WebBotState implements IBotState {
 			await apiPost<IBotConnector>(
 				`${botPath(botId)}/connectors/${encodeURIComponent(connectorId)}/refresh`,
 				undefined,
+				this.backend.auth,
+			),
+		);
+	}
+
+	async signInConnector(
+		botId: string,
+		request: IConnectorSignInRequest,
+	): Promise<IConnectorSignIn> {
+		return getOAuthService().startConnectorSignIn(
+			botId,
+			({ state, redirectUri }) =>
+				apiPost<IConnectorSignIn>(
+					`${botPath(botId)}/connectors/sign-in`,
+					{ ...request, state, redirect_uri: redirectUri },
+					this.backend.auth,
+				),
+		);
+	}
+
+	async finishConnectorSignIn(
+		botId: string,
+		pending: string,
+		state: string,
+		code: string,
+	): Promise<IBotConnector> {
+		return expectConnector(
+			await apiPost<IBotConnector>(
+				`${botPath(botId)}/connectors/sign-in/finish`,
+				{ pending, state, code },
 				this.backend.auth,
 			),
 		);

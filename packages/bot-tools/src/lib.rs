@@ -217,6 +217,9 @@ async fn dispatch(tool: &str, args: Value, env: &dyn ToolEnv) -> ToolResult<Tool
         services::CONNECTOR_REQUEST => {
             services::connector_request(env, parse_args(tool, args)?).await
         }
+        services::mcp_auth::MCP_OAUTH_JOB => {
+            services::mcp_auth::mcp_oauth_job(env, parse_args(tool, args)?).await
+        }
         web::WEB_REQUEST => web::web_request(env, parse_args(tool, args)?).await,
         other => Err(ToolError::new(
             error::code::UNKNOWN_TOOL,

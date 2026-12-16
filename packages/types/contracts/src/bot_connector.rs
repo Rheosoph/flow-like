@@ -105,6 +105,9 @@ pub enum ConnectorAuth {
     Oauth { provider_id: String },
     /// HTTP Basic: this user name and the password stored sealed as the connector's grant.
     Basic { username: String },
+    /// MCP: the owner signed in at the server's own authorization server (`issuer`), found and
+    /// registered with at sign-in; no hub configuration. The token goes to the connector's URL only.
+    McpOauth { issuer: String },
 }
 
 /// One tool of an MCP server as the last refresh saw it.
@@ -261,6 +264,96 @@ pub struct UpdateBotConnector {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct BotConnectorList {
     pub connectors: Vec<BotConnector>,
+}
+
+/// The path every OAuth redirect of the apps ends in.
+pub const OAUTH_CALLBACK_PATH: &str = "/thirdparty/callback";
+pub const MAX_SIGN_IN_STATE_CHARS: usize = 200;
+pub const MAX_CLIENT_ID_CHARS: usize = 512;
+
+/// `POST /bots/{bot_id}/connectors/sign-in`: starts signing an MCP server in with OAuth. A new
+/// connector needs `label` and `url`; `connector_id` signs an existing MCP connector in again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct StartConnectorSignIn {
+    #[serde(default)]
+    pub connector_id: Option<String>,
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub url: Option<String>,
+    /// Where the authorization server sends the owner back: the app's `/thirdparty/callback`.
+    pub redirect_uri: String,
+    /// The app's own `state`, which routes the callback back to it.
+    pub state: String,
+    /// For a server that lets no client register itself: the client id its owner issued.
+    #[serde(default)]
+    pub client_id: Option<String>,
+    #[serde(default)]
+    pub default_policy: Option<ConnectorPolicy>,
+}
+
+/// What the owner opens to sign in, and the sealed sign-in the app hands back to finish it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ConnectorSignIn {
+    pub authorize_url: String,
+    /// Opaque and sealed: the host's record of this sign-in. It expires after 15 minutes.
+    pub pending: String,
+    /// Where the owner signs in.
+    pub issuer: String,
+    pub scopes: Vec<String>,
+}
+
+/// `POST /bots/{bot_id}/connectors/sign-in/finish`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct FinishConnectorSignIn {
+    pub pending: String,
+    pub state: String,
+    pub code: String,
+}
+
+/// Checks the redirect URI of a sign-in: an app's `/thirdparty/callback` over https, or over
+/// http on this machine for development.
+pub fn validate_redirect_uri(raw: &str) -> Result<String, String> {
+    let refused = || {
+        format!("The redirect URI must be an app's https URL ending in {OAUTH_CALLBACK_PATH}")
+    };
+    let raw = raw.trim();
+    let (secure, rest) = match (raw.strip_prefix("https://"), raw.strip_prefix("http://")) {
+        (Some(rest), _) => (true, rest),
+        (None, Some(rest)) => (false, rest),
+        _ => return Err(refused()),
+    };
+    let (authority, path) = rest.split_at(rest.find('/').ok_or_else(refused)?);
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((host, port)) => (host, Some(port)),
+        None => (authority, None),
+    };
+    let host_ok = !host.is_empty()
+        && host.len() <= 253
+        && host
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-'));
+    let port_ok = port.is_none_or(|port| port.parse::<u16>().is_ok_and(|port| port > 0));
+    let loopback = matches!(host.to_ascii_lowercase().as_str(), "localhost" | "127.0.0.1");
+    if !host_ok || !port_ok || path != OAUTH_CALLBACK_PATH || !(secure || loopback) {
+        return Err(refused());
+    }
+    Ok(raw.to_string())
+}
+
+/// Checks the app's `state` of a sign-in.
+pub fn validate_sign_in_state(state: &str) -> Result<(), String> {
+    let fits = (8..=MAX_SIGN_IN_STATE_CHARS).contains(&state.len())
+        && state
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~'));
+    if fits {
+        Ok(())
+    } else {
+        Err(format!(
+            "The sign-in state has 8 to {MAX_SIGN_IN_STATE_CHARS} letters, digits, '-', '_', '.' or '~'"
+        ))
+    }
 }
 
 /// One grant of the owner's OAuth accounts, as `GET /oauth/connections` lists it.
@@ -584,5 +677,41 @@ mod tests {
         rule.tool_policies
             .insert("read".into(), ConnectorPolicy::Never);
         assert_eq!(rule.request_call_policy("GET"), CallPolicy::Never);
+    }
+
+    #[test]
+    fn a_sign_in_returns_only_to_an_app_callback() {
+        for good in [
+            "https://flow-like.com/thirdparty/callback",
+            "https://app.flow-like.com/thirdparty/callback",
+            "http://localhost:3001/thirdparty/callback",
+            "http://127.0.0.1:3001/thirdparty/callback",
+        ] {
+            assert!(validate_redirect_uri(good).is_ok(), "{good}");
+        }
+        for bad in [
+            "http://flow-like.com/thirdparty/callback",
+            "https://flow-like.com/thirdparty/callback?x=1",
+            "https://flow-like.com/thirdparty/callback#x",
+            "https://user@evil.com/thirdparty/callback",
+            "https://evil.com/other",
+            "https://evil.com:0/thirdparty/callback",
+            "flow-like://thirdparty/callback",
+            "https:///thirdparty/callback",
+        ] {
+            assert!(validate_redirect_uri(bad).is_err(), "{bad}");
+        }
+        assert!(validate_sign_in_state("desktop_abcdef123").is_ok());
+        assert!(validate_sign_in_state("short").is_err());
+        assert!(validate_sign_in_state("web-prod_abc def").is_err());
+        let auth: ConnectorAuth =
+            serde_json::from_str(r#"{"type":"mcp_oauth","issuer":"https://api.vanta.com/mcp"}"#)
+                .unwrap();
+        assert_eq!(
+            auth,
+            ConnectorAuth::McpOauth {
+                issuer: "https://api.vanta.com/mcp".into()
+            }
+        );
     }
 }

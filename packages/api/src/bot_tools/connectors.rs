@@ -20,6 +20,7 @@ use flow_like_types::{Result, anyhow};
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
 
 use super::calendar_jobs::ExecutorCalendars;
+pub(crate) use super::mcp_oauth::AUTH_MCP_OAUTH;
 use crate::{
     entity::bot_connector,
     middleware::jwt::BotUser,
@@ -37,6 +38,7 @@ pub(crate) fn auth_of(row: &bot_connector::Model) -> ConnectorAuth {
         (AUTH_SECRET, Some(name)) => ConnectorAuth::Secret { name },
         (AUTH_OAUTH, Some(provider_id)) => ConnectorAuth::Oauth { provider_id },
         (AUTH_BASIC, Some(username)) => ConnectorAuth::Basic { username },
+        (AUTH_MCP_OAUTH, Some(issuer)) => ConnectorAuth::McpOauth { issuer },
         _ => ConnectorAuth::None,
     }
 }
@@ -224,6 +226,7 @@ pub(crate) async fn authorization_of(
                 .header()
                 .map(str::to_string))
         }
+        AUTH_MCP_OAUTH => super::mcp_oauth::authorization(state, owner, row).await,
         _ => Ok(None),
     }
 }

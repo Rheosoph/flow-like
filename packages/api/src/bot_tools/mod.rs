@@ -14,6 +14,7 @@ mod email;
 mod executor;
 mod host;
 mod images;
+pub(crate) mod mcp_oauth;
 mod routing;
 pub(crate) mod schedule;
 mod scope;

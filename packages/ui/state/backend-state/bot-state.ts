@@ -749,7 +749,9 @@ export type BotConnectorAuth =
 	| { type: "none" }
 	| { type: "secret"; name: string }
 	| { type: "oauth"; provider_id: string }
-	| { type: "basic"; username: string };
+	| { type: "basic"; username: string }
+	/** Signed in at the MCP server's own authorization server. */
+	| { type: "mcp_oauth"; issuer: string };
 
 /** One calendar a CalDAV account offers, as the last discovery saw it. */
 export interface IBotConnectorCalendar {
@@ -814,6 +816,24 @@ export interface IUpdateBotConnectorRequest {
 	scopes?: string[];
 	/** Tools whose changed schema the owner has looked at and accepts. */
 	confirm_tools?: string[];
+}
+
+/** Signs an MCP server in with OAuth: `label` and `url` for a new one, `connector_id` again. */
+export interface IConnectorSignInRequest {
+	connector_id?: string;
+	label?: string;
+	url?: string;
+	/** Only for a server that lets no client register itself. */
+	client_id?: string;
+	default_policy?: BotConnectorPolicy;
+}
+
+/** A started connector sign-in: where the person signs in, and the host's sealed record. */
+export interface IConnectorSignIn {
+	authorize_url: string;
+	pending: string;
+	issuer: string;
+	scopes: string[];
 }
 
 /** An account the person connected, as the picker lists it. */
@@ -1301,6 +1321,21 @@ export interface IBotState {
 	deleteConnector?(botId: string, connectorId: string): Promise<void>;
 	/** Asks the MCP server for its tools and keeps the list with the connector. */
 	refreshConnector?(botId: string, connectorId: string): Promise<IBotConnector>;
+	/**
+	 * Opens the sign-in of an MCP server at its own authorization server. The connector is
+	 * attached (or signed in again) when the redirect returns.
+	 */
+	signInConnector?(
+		botId: string,
+		request: IConnectorSignInRequest,
+	): Promise<IConnectorSignIn>;
+	/** Finishes a connector sign-in with the code its redirect returned. */
+	finishConnectorSignIn?(
+		botId: string,
+		pending: string,
+		state: string,
+		code: string,
+	): Promise<IBotConnector>;
 	/** The accounts the person connected, to attach to a bot. */
 	listConnectedAccounts?(): Promise<IConnectedAccount[]>;
 	/** The bot's own mail address; absent where bots have no mail domain. */

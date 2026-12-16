@@ -39,26 +39,40 @@ pub(crate) trait JobBinding: Send + Sync {
 }
 
 /// The run a calendar job belongs to: the turn's own, or outside a turn a fresh
-/// `calendar-<uuid>` run per job, like `connector-refresh-…` and `skill-import-…` jobs.
-fn principal_for(turn: Option<&BotUser>, bot_id: &str) -> BotUser {
+/// `<prefix><uuid>` run per job, like `connector-refresh-…` and `skill-import-…` jobs.
+fn principal_for(turn: Option<&BotUser>, bot_id: &str, prefix: &str) -> BotUser {
     turn.cloned().unwrap_or_else(|| BotUser {
         bot_id: bot_id.to_string(),
-        turn_id: format!("{RUN_PREFIX}{}", uuid::Uuid::new_v4().simple()),
+        turn_id: format!("{prefix}{}", uuid::Uuid::new_v4().simple()),
         conv_id: None,
     })
 }
 
-/// The binding of a bot's calendar jobs on this server: its workspace (made on first use, as
-/// for a connector refresh) with the owner's read-only credential.
+/// The binding of a bot's jobs outside a turn on this server: its workspace (made on first use,
+/// as for a connector refresh) with the owner's read-only credential.
 pub(crate) struct ServerBinding {
     state: AppState,
     owner: String,
     bot_id: String,
     turn: Option<BotUser>,
     workspace: OnceCell<String>,
+    prefix: &'static str,
 }
 
 impl ServerBinding {
+    /// The binding of jobs that each run as a fresh `<prefix><uuid>` run of the bot.
+    pub(crate) fn fresh_runs(
+        state: &AppState,
+        owner: &str,
+        bot_id: &str,
+        prefix: &'static str,
+    ) -> Self {
+        Self {
+            prefix,
+            ..Self::new(state, owner, bot_id, None)
+        }
+    }
+
     fn new(state: &AppState, owner: &str, bot_id: &str, turn: Option<(BotUser, &str)>) -> Self {
         let workspace = OnceCell::new();
         let turn = turn.map(|(principal, turn_workspace)| {
@@ -73,6 +87,7 @@ impl ServerBinding {
             bot_id: bot_id.to_string(),
             turn,
             workspace,
+            prefix: RUN_PREFIX,
         }
     }
 }
@@ -88,7 +103,7 @@ impl JobBinding for ServerBinding {
                     .map(|ensured| ensured.app_id)
                     .map_err(|error| {
                         format!(
-                            "Connected calendars need the bot's workspace, which is not available: {error}"
+                            "Jobs for connectors need the bot's workspace, which is not available: {error}"
                         )
                     })
             })
@@ -99,14 +114,14 @@ impl JobBinding for ServerBinding {
             .scoped_credentials(&self.owner, &workspace, CredentialsAccess::ReadAppContent)
             .await
             .map_err(|error| {
-                format!("Scoping the workspace credential for a calendar job failed: {error}")
+                format!("Scoping the workspace credential for a connector job failed: {error}")
             })?
             .into_shared_credentials();
         let credential = serde_json::to_value(credential).map_err(|error| {
-            format!("Encoding the workspace credential for a calendar job failed: {error}")
+            format!("Encoding the workspace credential for a connector job failed: {error}")
         })?;
         Ok(JobIdentity {
-            principal: principal_for(self.turn.as_ref(), &self.bot_id),
+            principal: principal_for(self.turn.as_ref(), &self.bot_id, self.prefix),
             workspace,
             credential,
         })
@@ -517,17 +532,25 @@ mod tests {
 
     #[test]
     fn outside_a_turn_every_job_gets_its_own_run_without_a_conversation() {
-        let first = principal_for(None, BOT);
-        let second = principal_for(None, BOT);
+        let first = principal_for(None, BOT, RUN_PREFIX);
+        let second = principal_for(None, BOT, RUN_PREFIX);
         assert!(first.turn_id.starts_with(RUN_PREFIX));
         assert_ne!(first.turn_id, second.turn_id);
         assert_eq!((first.bot_id.as_str(), first.conv_id), (BOT, None));
+        assert!(
+            principal_for(None, BOT, "connector-sign-in-")
+                .turn_id
+                .starts_with("connector-sign-in-")
+        );
         let turn = BotUser {
             bot_id: BOT.into(),
             turn_id: "turn-9".into(),
             conv_id: Some("conv-9".into()),
         };
-        assert_eq!(principal_for(Some(&turn), BOT).turn_id, "turn-9");
+        assert_eq!(
+            principal_for(Some(&turn), BOT, RUN_PREFIX).turn_id,
+            "turn-9"
+        );
     }
 
     /// The server's connector source as the calendar module sees it: rows and credentials here,
