@@ -1284,6 +1284,39 @@ pub(crate) async fn complete_silent_in<C: ConnectionTrait>(
     Ok(done.rows_affected > 0)
 }
 
+/// Ends the turn an interactive chat holds `DONE` without a reply: the chat judged that none is
+/// owed. `false`: a host answers the turn or it is finished.
+pub(crate) async fn complete_interactive_silent_in<C: ConnectionTrait>(
+    db: &C,
+    turn_id: &str,
+    host_id: &str,
+    now: DateTime<FixedOffset>,
+) -> Result<bool, DbErr> {
+    let done = bot_turn::Entity::update_many()
+        .col_expr(bot_turn::Column::Status, Expr::value(STORED_DONE))
+        .col_expr(bot_turn::Column::StatusText, Expr::value(None::<String>))
+        .col_expr(bot_turn::Column::ErrorCode, Expr::value(ERROR_SILENT))
+        .col_expr(
+            bot_turn::Column::LeaseUntil,
+            Expr::value(None::<DateTime<FixedOffset>>),
+        )
+        .col_expr(bot_turn::Column::UpdatedAt, Expr::value(now))
+        .filter(bot_turn::Column::Id.eq(turn_id))
+        .filter(bot_turn::Column::Status.eq(STORED_QUEUED))
+        .filter(
+            Condition::any()
+                .add(bot_turn::Column::HostId.is_null())
+                .add(bot_turn::Column::HostId.eq(host_id)),
+        )
+        .filter(bot_turn::Column::LeaseUntil.gt(now))
+        .exec(db)
+        .await?;
+    if done.rows_affected > 0 {
+        super::recovery::clear_finished_in(db, turn_id).await?;
+    }
+    Ok(done.rows_affected > 0)
+}
+
 /// What [`release_for_retry_in`] did with the held turn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RetryRelease {

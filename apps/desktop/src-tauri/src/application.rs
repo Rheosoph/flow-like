@@ -1592,6 +1592,7 @@ pub fn run() {
             functions::ai::native_specialist_tools::flowpilot_get_home_proposal,
             functions::ai::native_specialist_tools::flowpilot_resolve_home_proposal,
             functions::ai::copilot::global_chat_resume,
+            functions::ai::copilot::bot_warm_turn,
             functions::ai::copilot::global_chat_steer,
             functions::ai::copilot::global_chat_take_unconsumed_steering,
             functions::ai::copilot::global_chat_memory_status,

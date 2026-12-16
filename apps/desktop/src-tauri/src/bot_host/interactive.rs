@@ -118,6 +118,16 @@ impl Drop for HoldLoop {
 
 const HOLD_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// What the cheap decision before a short 1:1 message chose.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum QuickOutcome {
+    Answer,
+    /// The reaction is stored and the turn is done; no model ran.
+    Reacted(String),
+    /// The turn is done without a reply or a reaction.
+    Silent,
+}
+
 /// The message an interactive run answers, as the window names it.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -178,8 +188,35 @@ impl InteractiveRun {
         &self.args.conversation_id
     }
 
+    pub fn trigger_message_id(&self) -> &str {
+        &self.args.trigger_message_id
+    }
+
+    /// The conversation's newest message: where a warm-up reads the position the next turn will
+    /// answer after, before that message exists.
+    pub async fn newest_message_id(&self) -> Option<String> {
+        let entries = match &self.home {
+            Home::Local(store) => store.newest(&self.args.conversation_id).await.ok()?,
+            Home::Account(hub) => hub
+                .entries(&self.bot_id, &self.args.conversation_id)
+                .await
+                .ok()?,
+        };
+        entries
+            .into_iter()
+            .filter(|entry| entry.seq.is_some())
+            .max_by_key(|entry| entry.seq)
+            .map(|entry| entry.message_id)
+    }
+
+    /// The run as if it answered `message_id`.
+    pub fn answering(mut self, message_id: String) -> Self {
+        self.args.trigger_message_id = message_id;
+        self
+    }
+
     /// The conversation's newest entries around the trigger, newest first.
-    async fn entries(&self) -> Result<Vec<InboxEntry>, String> {
+    pub async fn entries(&self) -> Result<Vec<InboxEntry>, String> {
         match &self.home {
             Home::Local(store) => store.newest(&self.args.conversation_id).await,
             Home::Account(hub) => hub
@@ -194,26 +231,20 @@ impl InteractiveRun {
     }
 
     /// Read the stored trigger rather than accepting a memory policy from the window.
-    pub async fn ephemeral_user_context(&self) -> Result<bool, String> {
-        let entries = self.entries().await?;
-        Ok(
-            trigger_of(entries, &self.args.trigger_message_id).is_some_and(|entry| {
-                entry.envelope.get("body").is_some_and(|body| {
-                    flow_like_types::bot_user_context::response_for(
-                        body,
-                        &entry.sender_id,
-                        &self.bot_id,
-                    )
-                })
-            }),
-        )
+    pub fn ephemeral_user_context(&self, entries: &[InboxEntry]) -> bool {
+        trigger_of(entries, &self.args.trigger_message_id).is_some_and(|entry| {
+            entry.envelope.get("body").is_some_and(|body| {
+                flow_like_types::bot_user_context::response_for(
+                    body,
+                    &entry.sender_id,
+                    &self.bot_id,
+                )
+            })
+        })
     }
 
     /// The files the stored trigger carries that were uploaded to this conversation.
-    pub async fn trigger_files(&self) -> Vec<AttachmentPart> {
-        let Ok(entries) = self.entries().await else {
-            return Vec::new();
-        };
+    pub fn trigger_files(&self, entries: &[InboxEntry]) -> Vec<AttachmentPart> {
         trigger_of(entries, &self.args.trigger_message_id)
             .and_then(|entry| super::rule::parse_body(&entry))
             .map(|body| {
@@ -225,17 +256,15 @@ impl InteractiveRun {
     }
 
     /// Whether the stored trigger is a spoken transcript: the run is a turn of a live call.
-    pub async fn live_call(&self) -> Result<bool, String> {
-        let entries = self.entries().await?;
-        Ok(trigger_of(entries, &self.args.trigger_message_id)
-            .is_some_and(|entry| entry.kind == InboxEntryKind::Transcript))
+    pub fn live_call(&self, entries: &[InboxEntry]) -> bool {
+        trigger_of(entries, &self.args.trigger_message_id)
+            .is_some_and(|entry| entry.kind == InboxEntryKind::Transcript)
     }
 
     /// Session snapshots of user context still usable up to the trigger, for a turn whose
     /// history comes from memory.
-    pub async fn shared_context(&self) -> Option<String> {
-        let mut entries = self.entries().await.ok()?;
-        entries.reverse();
+    pub fn shared_context(&self, entries: &[InboxEntry]) -> Option<String> {
+        let entries: Vec<_> = entries.iter().rev().cloned().collect();
         super::transcript::shared_context(&entries, &self.args.trigger_message_id, &self.bot_id)
     }
 
@@ -294,7 +323,7 @@ impl InteractiveRun {
                     )
                     .await
                     .ok()?;
-                let trigger = trigger_of(entries.clone(), &self.args.trigger_message_id)?;
+                let trigger = trigger_of(&entries, &self.args.trigger_message_id)?;
                 if flow_like_bot_host::e2e::is_sealed(&trigger) {
                     return None;
                 }
@@ -313,9 +342,8 @@ impl InteractiveRun {
 
     /// The run's tool trail: the bot's earlier calls in this direct conversation for the prompt,
     /// and this run's calls for the reply. Sealed replies stay out of the section.
-    pub async fn trail(&mut self) -> Option<ToolTrail> {
-        let mut entries = self.entries().await.ok()?;
-        entries.reverse();
+    pub fn trail(&mut self, entries: &[InboxEntry]) -> ToolTrail {
+        let entries: Vec<_> = entries.iter().rev().cloned().collect();
         let upto = entries
             .iter()
             .position(|entry| entry.message_id == self.args.trigger_message_id)
@@ -325,7 +353,7 @@ impl InteractiveRun {
             &entries[..upto],
         ));
         self.trail = Some(trail.clone());
-        Some(trail)
+        trail
     }
 
     /// The files the run attaches to its reply.
@@ -466,7 +494,7 @@ impl InteractiveRun {
                     .await
                     .ok()??;
                 let trigger = trigger_of(
-                    store.newest(&self.args.conversation_id).await.ok()?,
+                    &store.newest(&self.args.conversation_id).await.ok()?,
                     &self.args.trigger_message_id,
                 );
                 source_for(store, &conversation, &self.bot_id, trigger.as_ref()).await
@@ -480,7 +508,7 @@ impl InteractiveRun {
                     )
                     .await
                     .ok()?;
-                let seq = trigger_of(entries, &self.args.trigger_message_id)?.seq;
+                let seq = trigger_of(&entries, &self.args.trigger_message_id)?.seq;
                 hub_source_for(
                     hub,
                     hub,
@@ -534,6 +562,184 @@ impl InteractiveRun {
         }
         self.usage.attach(&mut body);
         body
+    }
+
+    /// The cheap decision before a short 1:1 message reaches the main model. A reaction or a
+    /// silence ends the turn here, a timeout or an error answers. An encrypted conversation
+    /// never reacts: its trigger is not plain.
+    pub async fn quick_reply(
+        &self,
+        app: &AppHandle,
+        entries: &[InboxEntry],
+        extra_attachments: bool,
+    ) -> QuickOutcome {
+        use flow_like::flow::copilot::decision::{
+            self, QUICK_TIMEOUT_MS, QuickReply, parse_quick, quick_reply_candidate,
+        };
+        let Some(at) = entries
+            .iter()
+            .position(|entry| entry.message_id == self.args.trigger_message_id)
+        else {
+            return QuickOutcome::Answer;
+        };
+        let trigger = &entries[at];
+        let Some(body) = super::rule::is_plain(trigger)
+            .then(|| super::rule::parse_body(trigger))
+            .flatten()
+        else {
+            return QuickOutcome::Answer;
+        };
+        let attachments =
+            extra_attachments || !body.parts.is_empty() || !self.trigger_files(entries).is_empty();
+        if !quick_reply_candidate(&body.text, attachments) {
+            return QuickOutcome::Answer;
+        }
+        let Some(last) = entries[at + 1..].iter().find(|entry| {
+            entry.kind == InboxEntryKind::Message
+                && !flow_like_types::inbox::is_tombstone(&entry.envelope)
+        }) else {
+            return QuickOutcome::Answer;
+        };
+        if last.sender_id != self.bot_id || !super::rule::is_plain(last) {
+            return QuickOutcome::Answer;
+        }
+        let last_text = super::rule::parse_body(last)
+            .map(|body| body.text)
+            .unwrap_or_default();
+        if decision::bot_awaits_answer(&last_text) {
+            return QuickOutcome::Answer;
+        }
+        let started = std::time::Instant::now();
+        let request = match decision::quick_request(json!({
+            "bot_id": self.bot_id,
+            "context": {
+                "bot_last_message": decision::excerpt(&last_text, 1_000),
+                "message": decision::excerpt(body.text.trim(), 200),
+            },
+        })) {
+            Ok(request) => request,
+            Err(error) => {
+                tracing::warn!(%error, bot_id = %self.bot_id, "Interactive chat: the quick reply request is invalid");
+                return QuickOutcome::Answer;
+            }
+        };
+        let asked = tokio::time::timeout(
+            std::time::Duration::from_millis(QUICK_TIMEOUT_MS),
+            super::runner::classify_for(
+                app,
+                &self.bot_id,
+                None,
+                None,
+                &self.args.client_run_id,
+                &request,
+            ),
+        )
+        .await;
+        let chosen = match asked {
+            Err(_) => Err("timeout".to_owned()),
+            Ok(Err(error)) => Err(format!("{error:?}")),
+            Ok(Ok(None)) => Ok(QuickReply::Answer),
+            Ok(Ok(Some(response))) => {
+                parse_quick(&request, &response).map_err(|error| error.to_string())
+            }
+        };
+        let (label, outcome) = match chosen {
+            Ok(QuickReply::React(emoji)) => match self.store_reaction(&emoji).await {
+                Ok(true) => ("react", QuickOutcome::Reacted(emoji)),
+                Ok(false) => ("answer", QuickOutcome::Answer),
+                Err(error) => {
+                    tracing::warn!(%error, bot_id = %self.bot_id, "Interactive chat: the reaction was refused; the bot answers instead");
+                    ("answer", QuickOutcome::Answer)
+                }
+            },
+            Ok(QuickReply::NoResponse) => match self.end_silently().await {
+                Ok(()) => ("no_response", QuickOutcome::Silent),
+                Err(error) => {
+                    tracing::warn!(%error, bot_id = %self.bot_id, "Interactive chat: the silent outcome was not recorded; the bot answers");
+                    ("answer", QuickOutcome::Answer)
+                }
+            },
+            Ok(QuickReply::Answer) => ("answer", QuickOutcome::Answer),
+            Err(reason) if reason == "timeout" => ("timeout", QuickOutcome::Answer),
+            Err(error) => {
+                tracing::warn!(%error, bot_id = %self.bot_id, "Interactive chat: the quick reply decision failed; the bot answers");
+                ("error", QuickOutcome::Answer)
+            }
+        };
+        tracing::info!(
+            target: "bot_quick_reply",
+            bot_id = %self.bot_id,
+            trigger = %self.args.trigger_message_id,
+            outcome = label,
+            decision_ms = started.elapsed().as_millis() as u64,
+            "gated 1:1 message"
+        );
+        outcome
+    }
+
+    /// Settles the trigger as handled and ends its turn without a reply.
+    async fn end_silently(&self) -> Result<(), String> {
+        match &self.home {
+            Home::Local(store) => store
+                .settle_room_decision(
+                    &self.bot_id,
+                    &self.args.conversation_id,
+                    &self.args.trigger_message_id,
+                    None,
+                )
+                .await
+                .map(|_| ()),
+            Home::Account(_) => self.cancel().await,
+        }
+    }
+
+    /// Stores `emoji` as the bot's reaction on the trigger and ends its turn. `Ok(false)`: a
+    /// host answered first.
+    async fn store_reaction(&self, emoji: &str) -> Result<bool, String> {
+        let trigger = &self.args.trigger_message_id;
+        let message_id = flow_like_types::bot_turn::reaction_message_id(&self.bot_id, trigger);
+        let envelope = plain_envelope(flow_like_types::bot_turn::reaction_body(trigger, emoji));
+        match &self.home {
+            Home::Local(store) => {
+                store
+                    .send(
+                        &self.args.conversation_id,
+                        &self.bot_id,
+                        SendEntryRequest {
+                            message_id,
+                            kind: InboxEntryKind::Reaction,
+                            envelope: Some(envelope),
+                            envelopes: None,
+                        },
+                    )
+                    .await?;
+                store
+                    .settle_room_decision(&self.bot_id, &self.args.conversation_id, trigger, None)
+                    .await?;
+                Ok(true)
+            }
+            Home::Account(hub) => {
+                let message = json!({
+                    "message_id": message_id,
+                    "kind": "reaction",
+                    "envelope": envelope,
+                });
+                match hub
+                    .send(
+                        &self.bot_id,
+                        &self.args.conversation_id,
+                        message,
+                        &self.turn_id(),
+                        &self.host_id(),
+                    )
+                    .await
+                {
+                    Ok(()) => Ok(true),
+                    Err(failure) if failure.taken() || failure.lease_lost() => Ok(false),
+                    Err(failure) => Err(failure.to_string()),
+                }
+            }
+        }
     }
 
     /// Stores the run's answer as the bot. `Ok(false)`: a host answered first.
@@ -591,10 +797,11 @@ impl InteractiveRun {
     }
 }
 
-fn trigger_of(entries: Vec<InboxEntry>, message_id: &str) -> Option<InboxEntry> {
+fn trigger_of(entries: &[InboxEntry], message_id: &str) -> Option<InboxEntry> {
     entries
-        .into_iter()
+        .iter()
         .find(|entry| entry.message_id == message_id)
+        .cloned()
 }
 
 /// The interactive run of a window's message to `bot_id`, `None` when its conversation is
