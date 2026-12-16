@@ -1047,7 +1047,8 @@ impl FrontendToolBridge {
         approval: &FrontendToolApproval,
         options: &super::native_tool_bridge::NativeRunOptions,
     ) -> bool {
-        let requires_user = flow_like_bot_tools::configuration::requires_approval(tool_name);
+        let requires_user = flow_like_bot_tools::configuration::requires_approval(tool_name)
+            || flow_like_bot_tools::risk::is_per_action(tool_name, arguments);
         if requires_user {
             return true;
         }
