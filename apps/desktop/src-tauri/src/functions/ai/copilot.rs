@@ -105,11 +105,12 @@ pub use backend_commands::{
     __tauri_command_name_flowpilot_agent_backend_list_models,
     __tauri_command_name_flowpilot_agent_backend_start,
     __tauri_command_name_flowpilot_agent_backend_status,
-    __tauri_command_name_flowpilot_agent_backend_stop, copilot_sdk_create_agent_session, copilot_sdk_get_auth_status, copilot_sdk_is_running,
-    copilot_sdk_list_models, copilot_sdk_start, copilot_sdk_stop,
-    flowpilot_agent_backend_get_auth_status, flowpilot_agent_backend_is_running,
-    flowpilot_agent_backend_list, flowpilot_agent_backend_list_models,
-    flowpilot_agent_backend_start, flowpilot_agent_backend_status, flowpilot_agent_backend_stop,
+    __tauri_command_name_flowpilot_agent_backend_stop, copilot_sdk_create_agent_session,
+    copilot_sdk_get_auth_status, copilot_sdk_is_running, copilot_sdk_list_models,
+    copilot_sdk_start, copilot_sdk_stop, flowpilot_agent_backend_get_auth_status,
+    flowpilot_agent_backend_is_running, flowpilot_agent_backend_list,
+    flowpilot_agent_backend_list_models, flowpilot_agent_backend_start,
+    flowpilot_agent_backend_status, flowpilot_agent_backend_stop,
 };
 #[cfg(debug_assertions)]
 pub use backend_types::CopilotModelInfo;
@@ -147,9 +148,10 @@ pub use global_chat::{
     __tauri_command_name_global_chat_delete_memory, __tauri_command_name_global_chat_list_memories,
     __tauri_command_name_global_chat_memory_status, __tauri_command_name_global_chat_resume,
     __tauri_command_name_global_chat_steer,
-    __tauri_command_name_global_chat_take_unconsumed_steering, global_chat, global_chat_clear_memory, global_chat_delete_memory,
-    global_chat_list_memories, global_chat_memory_status, global_chat_native, global_chat_resume,
-    global_chat_steer, global_chat_take_unconsumed_steering,
+    __tauri_command_name_global_chat_take_unconsumed_steering, global_chat,
+    global_chat_clear_memory, global_chat_delete_memory, global_chat_list_memories,
+    global_chat_memory_status, global_chat_native, global_chat_resume, global_chat_steer,
+    global_chat_take_unconsumed_steering,
 };
 pub use runtime::{
     __cmd__cancel_copilot_chat, __tauri_command_name_cancel_copilot_chat, cancel_copilot_chat,

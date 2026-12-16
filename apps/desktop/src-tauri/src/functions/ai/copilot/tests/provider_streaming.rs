@@ -881,9 +881,8 @@ fn antigravity_auth_status_reads_the_model_catalog() {
     assert_eq!(ready.login, None);
     assert!(ready.detail.contains("2 models"));
 
-    let signed_out =
-        antigravity_auth_probe_from_success(b"", "Error: authentication required")
-            .expect("a known sign-in error is a signed-out status");
+    let signed_out = antigravity_auth_probe_from_success(b"", "Error: authentication required")
+        .expect("a known sign-in error is a signed-out status");
     assert!(!signed_out.authenticated);
     assert!(signed_out.detail.contains("authentication required"));
 
