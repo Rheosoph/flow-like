@@ -1,15 +1,61 @@
 use flow_like::flow::{
     board::Board,
-    execution::context::ExecutionContext,
+    cell::Cell,
+    execution::{
+        context::ExecutionContext,
+        inline::{Inline, InlineBinder, InlineIo, InlineOp, InlinePin},
+    },
     node::{Node, NodeLogic},
     pin::ValueType,
     variable::VariableType,
 };
 use flow_like_types::{Value, async_trait, json::json};
+use std::sync::Arc;
 
 #[crate::register_node]
 #[derive(Default)]
 pub struct GetArrayElementNode {}
+
+/// `run` reads a JSON array through the byte store, which expands byte handles; without one
+/// the value read is the stored one.
+struct InlineArrayGet {
+    array: InlinePin,
+    index: InlinePin,
+    element: InlinePin,
+    success: InlinePin,
+}
+
+impl InlineArrayGet {
+    fn apply(&self, io: &mut InlineIo<'_>) -> Option<()> {
+        if io.has_byte_store() {
+            return None;
+        }
+        let array = io.read_cell(self.array)?;
+        let index = usize::try_from(io.read_i64(self.index)?).ok();
+        let (element, missing) = match &array {
+            Cell::Json(array) => (
+                index
+                    .and_then(|index| array.as_array()?.get(index))
+                    .map(|element| Cell::Json(Arc::new(element.clone()))),
+                Cell::Json(Arc::new(Value::Null)),
+            ),
+            typed => (index.and_then(|index| typed.array_item(index)), Cell::Null),
+        };
+        let success = Arc::new(json!(element.is_some()));
+        let element = element.unwrap_or(missing);
+        (io.accepts_cell(self.element, &element) && io.accepts(self.success, &success))
+            .then_some(())?;
+        io.write_cell(self.element, element);
+        io.write(self.success, success);
+        Some(())
+    }
+}
+
+impl InlineOp for InlineArrayGet {
+    fn run(&self, io: &mut InlineIo<'_>) -> Inline {
+        self.apply(io).into()
+    }
+}
 
 impl GetArrayElementNode {
     pub fn new() -> Self {
@@ -58,8 +104,32 @@ impl NodeLogic for GetArrayElementNode {
         node
     }
 
+    fn inline(&self, pins: &InlineBinder<'_>) -> Option<Arc<dyn InlineOp>> {
+        Some(Arc::new(InlineArrayGet {
+            array: pins.input("array_in")?,
+            index: pins.input("index")?,
+            element: pins.output("element")?,
+            success: pins.output("success")?,
+        }))
+    }
+
     async fn run(&self, context: &mut ExecutionContext) -> flow_like_types::Result<()> {
-        let array_in = context.evaluate_pin_to_ref("array_in").await?;
+        if let Ok(cell) = context.evaluate_cell("array_in").await
+            && !matches!(cell, Cell::Json(_))
+        {
+            let index: i64 = context.evaluate_pin("index").await?;
+            let element = usize::try_from(index)
+                .ok()
+                .and_then(|index| cell.array_item(index));
+            let success = element.is_some();
+            context
+                .set_pin_cell("element", element.unwrap_or(Cell::Null))
+                .await?;
+            context.set_pin_value("success", json!(success)).await?;
+            return Ok(());
+        }
+
+        let array_in = context.evaluate_pin_to_ref_shared("array_in").await?;
         let index: i64 = context.evaluate_pin("index").await?;
 
         let mut success = false;

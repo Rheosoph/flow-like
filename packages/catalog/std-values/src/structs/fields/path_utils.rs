@@ -82,71 +82,80 @@ pub fn has_value_by_path(value: &Value, path: &str) -> bool {
 }
 
 pub fn set_value_by_path(value: &mut Value, path: &str, new_value: Value) -> Result<()> {
-    let segments = parse_path(path);
+    set_value_by_segments(value, &parse_path(path), new_value)
+}
 
-    if segments.is_empty() {
+/// Inserts an empty object for every missing parent field as it walks, so it can fail after
+/// changing `value`. Where that must not happen, ask [`can_set_by_segments`] first.
+pub fn set_value_by_segments(
+    value: &mut Value,
+    segments: &[PathSegment],
+    new_value: Value,
+) -> Result<()> {
+    let Some((last, parents)) = segments.split_last() else {
         *value = new_value;
         return Ok(());
-    }
+    };
 
     let mut current = value;
-    let last_index = segments.len() - 1;
-
-    for (i, segment) in segments.iter().enumerate() {
-        if i == last_index {
-            match segment {
-                PathSegment::Field(field_name) => {
-                    if let Some(obj) = current.as_object_mut() {
-                        obj.insert(field_name.clone(), new_value);
-                        return Ok(());
-                    } else {
-                        return Err(anyhow!("Cannot set field '{}' on non-object", field_name));
-                    }
-                }
-                PathSegment::ArrayIndex(index) => {
-                    if let Some(arr) = current.as_array_mut() {
-                        if *index < arr.len() {
-                            arr[*index] = new_value;
-                            return Ok(());
-                        } else {
-                            return Err(anyhow!("Array index {} out of bounds", index));
-                        }
-                    } else {
-                        return Err(anyhow!("Cannot index non-array"));
-                    }
-                }
-            }
-        } else {
-            match segment {
-                PathSegment::Field(field_name) => {
-                    if let Some(obj) = current.as_object_mut() {
-                        if !obj.contains_key(field_name) {
-                            obj.insert(field_name.clone(), Value::Object(Default::default()));
-                        }
-                        current = obj.get_mut(field_name).unwrap();
-                    } else {
-                        return Err(anyhow!(
-                            "Cannot traverse field '{}' on non-object",
-                            field_name
-                        ));
-                    }
-                }
-                PathSegment::ArrayIndex(index) => {
-                    if let Some(arr) = current.as_array_mut() {
-                        if *index < arr.len() {
-                            current = &mut arr[*index];
-                        } else {
-                            return Err(anyhow!("Array index {} out of bounds", index));
-                        }
-                    } else {
-                        return Err(anyhow!("Cannot index non-array"));
-                    }
-                }
-            }
-        }
+    for segment in parents {
+        current = match segment {
+            PathSegment::Field(field_name) => current
+                .as_object_mut()
+                .ok_or_else(|| anyhow!("Cannot traverse field '{}' on non-object", field_name))?
+                .entry(field_name.clone())
+                .or_insert_with(|| Value::Object(Default::default())),
+            PathSegment::ArrayIndex(index) => element_mut(current, *index)?,
+        };
     }
 
+    match last {
+        PathSegment::Field(field_name) => {
+            current
+                .as_object_mut()
+                .ok_or_else(|| anyhow!("Cannot set field '{}' on non-object", field_name))?
+                .insert(field_name.clone(), new_value);
+        }
+        PathSegment::ArrayIndex(index) => *element_mut(current, *index)? = new_value,
+    }
     Ok(())
+}
+
+/// Whether [`set_value_by_segments`] succeeds on `value`, decided without changing it.
+pub fn can_set_by_segments(value: &Value, segments: &[PathSegment]) -> bool {
+    let Some((last, parents)) = segments.split_last() else {
+        return true;
+    };
+
+    // `None` is the empty object the walk inserts for a missing field.
+    let mut current = Some(value);
+    for segment in parents {
+        current = match (segment, current) {
+            (PathSegment::Field(field_name), Some(Value::Object(fields))) => fields.get(field_name),
+            (PathSegment::Field(_), None) => None,
+            (PathSegment::ArrayIndex(index), Some(Value::Array(items))) => {
+                match items.get(*index) {
+                    Some(item) => Some(item),
+                    None => return false,
+                }
+            }
+            _ => return false,
+        };
+    }
+
+    match (last, current) {
+        (PathSegment::Field(_), None | Some(Value::Object(_))) => true,
+        (PathSegment::ArrayIndex(index), Some(Value::Array(items))) => *index < items.len(),
+        _ => false,
+    }
+}
+
+fn element_mut(value: &mut Value, index: usize) -> Result<&mut Value> {
+    value
+        .as_array_mut()
+        .ok_or_else(|| anyhow!("Cannot index non-array"))?
+        .get_mut(index)
+        .ok_or_else(|| anyhow!("Array index {} out of bounds", index))
 }
 
 pub fn remove_value_by_path(value: &mut Value, path: &str) -> Result<Option<Value>> {
@@ -321,6 +330,60 @@ mod tests {
 
         set_value_by_path(&mut data, "items[1]", json!(99)).unwrap();
         assert_eq!(data["items"][1], json!(99));
+    }
+
+    #[test]
+    fn can_set_predicts_set_without_changing_the_value() {
+        let data = json!({
+            "a": {"b": [1, {"c": 2}]},
+            "n": null,
+            "s": "text",
+            "list": [1]
+        });
+        for path in [
+            "",
+            "a",
+            "a.b",
+            "a.b[0]",
+            "a.b[1].c",
+            "a.b[1].d.e",
+            "a.b[0].c",
+            "a.b[2]",
+            "a.b[5].c",
+            "a.x.y",
+            "a.x[0]",
+            "a.x.y[0]",
+            "n.x",
+            "n[0]",
+            "s.x",
+            "s[0]",
+            "list[0]",
+            "list[1]",
+            "list.x",
+            "missing",
+            "missing.deep.path",
+            "missing[0]",
+        ] {
+            let segments = parse_path(path);
+            let mut changed = data.clone();
+            let set = set_value_by_segments(&mut changed, &segments, json!("new")).is_ok();
+            assert_eq!(can_set_by_segments(&data, &segments), set, "{path}");
+        }
+    }
+
+    #[test]
+    fn set_errors_keep_their_messages() {
+        let mut data = json!({"s": "text", "list": [1]});
+        for (path, message) in [
+            ("s.x", "Cannot set field 'x' on non-object"),
+            ("s.x.y", "Cannot traverse field 'x' on non-object"),
+            ("list[3]", "Array index 3 out of bounds"),
+            ("list[3].x", "Array index 3 out of bounds"),
+            ("s[0]", "Cannot index non-array"),
+        ] {
+            let error = set_value_by_path(&mut data, path, json!(1)).unwrap_err();
+            assert_eq!(error.to_string(), message, "{path}");
+        }
     }
 
     #[test]

@@ -1,6 +1,11 @@
 use flow_like::flow::{
     board::Board,
-    execution::{LogLevel, context::ExecutionContext, internal_node::InternalNode},
+    cell::ArrayItems,
+    execution::{
+        LogLevel,
+        context::ExecutionContext,
+        drive::{self, Drive, DriveEvent, DriveState, Driving},
+    },
     node::{Node, NodeLogic},
     pin::{PinOptions, ValueType},
     variable::VariableType,
@@ -14,6 +19,103 @@ pub struct LoopNode {}
 impl LoopNode {
     pub fn new() -> Self {
         LoopNode {}
+    }
+}
+
+pub(super) async fn read_items(
+    context: &mut ExecutionContext,
+) -> flow_like_types::Result<ArrayItems> {
+    context
+        .evaluate_array_items("array")
+        .await?
+        .ok_or(flow_like_types::anyhow!("Array value is not an array"))
+}
+
+pub(super) async fn finish_loop(context: &mut ExecutionContext) -> flow_like_types::Result<Drive> {
+    context.deactivate_exec_pin("exec_out").await?;
+    context.activate_exec_pin("done").await?;
+    Ok(Drive::Done)
+}
+
+/// Publishes the item at `state.step` on the `value` and `index` pins and asks for the body,
+/// or finishes the loop past the last item.
+pub(super) async fn next_item(
+    context: &mut ExecutionContext,
+    state: &mut DriveState,
+    breakable: bool,
+) -> flow_like_types::Result<Drive> {
+    let index = state.step as usize;
+    if index >= state.items()?.len() {
+        return finish_loop(context).await;
+    }
+    if context.is_cancelled() {
+        context.log_message(
+            &format!("Execution cancelled, stopping loop at iteration {}", index),
+            LogLevel::Warn,
+        );
+        context.deactivate_exec_pin("exec_out").await?;
+        return Err(flow_like_types::anyhow!("Execution was cancelled"));
+    }
+    let item = state.items()?.take(index).unwrap_or(Value::Null);
+    let index_value = Value::from(index);
+    let value = state.pin(context, "value").await?;
+    let index_pin = state.pin(context, "index").await?;
+    context.override_pin_value_if_active(&value.id, &item);
+    context.override_pin_value_if_active(&index_pin.id, &index_value);
+    value.set_value(item).await;
+    index_pin.set_value(index_value).await;
+    body(context, state, breakable).await
+}
+
+/// The loop body's chains: found on the first iteration, repeated on the later ones. A
+/// breakable loop runs them guarded and hears every chain's end, to check its break pin.
+pub(super) async fn body(
+    context: &ExecutionContext,
+    state: &DriveState,
+    breakable: bool,
+) -> flow_like_types::Result<Drive> {
+    if state.step > 0 {
+        return Ok(Drive::Repeat);
+    }
+    let roots = context
+        .get_pin_by_name("exec_out")
+        .await?
+        .get_connected_nodes();
+    Ok(Drive::Chains {
+        roots,
+        guarded: breakable,
+        ok_ends: breakable,
+    })
+}
+
+impl Driving for LoopNode {
+    async fn drive(
+        &self,
+        context: &mut ExecutionContext,
+        state: &mut DriveState,
+        event: DriveEvent,
+    ) -> flow_like_types::Result<Drive> {
+        match event {
+            DriveEvent::Start => {
+                context.deactivate_exec_pin("done").await?;
+                state.items = Some(read_items(context).await?);
+                context.activate_exec_pin("exec_out").await?;
+                next_item(context, state, false).await
+            }
+            DriveEvent::Chain(Err(error)) => {
+                context.deactivate_exec_pin("exec_out").await?;
+                Err(flow_like_types::anyhow!(
+                    "For Each failed at iteration {}: {:?}",
+                    state.step,
+                    error
+                ))
+            }
+            DriveEvent::Chain(Ok(())) => Ok(Drive::Continue),
+            DriveEvent::ChainsDone => {
+                state.step += 1;
+                next_item(context, state, false).await
+            }
+        }
     }
 }
 
@@ -68,64 +170,16 @@ impl NodeLogic for LoopNode {
     }
 
     async fn run(&self, context: &mut ExecutionContext) -> flow_like_types::Result<()> {
-        let done = context.get_pin_by_name("done").await?;
-        context.deactivate_exec_pin_ref(&done).await?;
+        drive::run(self, context).await
+    }
 
-        let array = context.get_pin_by_name("array").await?;
-        let value = context.get_pin_by_name("value").await?;
-        let exec_item = context.get_pin_by_name("exec_out").await?;
-        let connected = exec_item.get_connected_nodes();
-        let index = context.get_pin_by_name("index").await?;
-
-        let array_value: Value = context.evaluate_pin_ref(array).await?;
-        let array_value = array_value
-            .as_array()
-            .ok_or(flow_like_types::anyhow!("Array value is not an array"))?;
-
-        let mut cancelled = false;
-        context.activate_exec_pin_ref(&exec_item).await?;
-        for (i, item) in array_value.iter().enumerate() {
-            if context.is_cancelled() {
-                context.log_message(
-                    &format!("Execution cancelled, stopping loop at iteration {}", i),
-                    LogLevel::Warn,
-                );
-                cancelled = true;
-                break;
-            }
-
-            let item = item.to_owned();
-            let index_value = flow_like_types::Value::from(i);
-            context.override_pin_value_if_active(&value.id, &item);
-            context.override_pin_value_if_active(&index.id, &index_value);
-            value.set_value(item).await;
-            index.set_value(index_value).await;
-            for node in connected.iter() {
-                let mut sub_context = context.create_sub_context(node).await;
-                let run = InternalNode::trigger(&mut sub_context, &mut None, true).await;
-                sub_context.end_trace();
-                context.push_sub_context(&mut sub_context);
-
-                if let Err(error) = run {
-                    context.deactivate_exec_pin_ref(&exec_item).await?;
-                    return Err(flow_like_types::anyhow!(
-                        "For Each failed at iteration {}: {:?}",
-                        i,
-                        error
-                    ));
-                }
-            }
-        }
-
-        context.deactivate_exec_pin_ref(&exec_item).await?;
-
-        if cancelled {
-            return Err(flow_like_types::anyhow!("Execution was cancelled"));
-        }
-
-        context.activate_exec_pin_ref(&done).await?;
-
-        return Ok(());
+    async fn drive(
+        &self,
+        context: &mut ExecutionContext,
+        state: &mut DriveState,
+        event: DriveEvent,
+    ) -> flow_like_types::Result<Drive> {
+        Driving::drive(self, context, state, event).await
     }
 
     async fn on_update(&self, node: &mut Node, board: &Board) {

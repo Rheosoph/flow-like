@@ -1,15 +1,76 @@
 use flow_like::flow::{
     board::Board,
-    execution::context::ExecutionContext,
+    execution::{
+        context::ExecutionContext,
+        inline::{Inline, InlineBinder, InlineIo, InlineOp, InlinePin, InlineRole, InlineUpdate},
+    },
     node::{Node, NodeLogic},
     pin::{PinOptions, ValueType},
     variable::VariableType,
 };
 use flow_like_types::{Value, async_trait};
+use std::sync::Arc;
 
 #[crate::register_node]
 #[derive(Default)]
 pub struct PushArrayNode {}
+
+/// `run` copies the array and pushes onto the copy. Without a byte store neither read
+/// materializes anything, so the pushed value is the stored one.
+struct InlinePush {
+    array_in: InlinePin,
+    value: InlinePin,
+    array_out: InlinePin,
+    exec_out: InlinePin,
+}
+
+impl InlinePush {
+    fn apply(&self, io: &mut InlineIo<'_>) -> Option<()> {
+        if io.has_byte_store() {
+            return None;
+        }
+        let array_in = io.read(self.array_in)?;
+        let Value::Array(items) = array_in.as_ref() else {
+            return None;
+        };
+        let value = io.read(self.value)?;
+        let mut pushed = Vec::with_capacity(items.len() + 1);
+        pushed.extend_from_slice(items);
+        pushed.push(Arc::unwrap_or_clone(value));
+        let array_out = Arc::new(Value::Array(pushed));
+        io.accepts(self.array_out, &array_out).then_some(())?;
+        io.write(self.array_out, array_out);
+        io.fire(self.exec_out, true);
+        Some(())
+    }
+}
+
+impl InlineOp for InlinePush {
+    fn run(&self, io: &mut InlineIo<'_>) -> Inline {
+        self.apply(io).into()
+    }
+}
+
+/// The push applied to the array where it lives, for a fused `items = array::push(items, x)`.
+struct PushInPlace {
+    value: InlinePin,
+}
+
+impl InlineUpdate for PushInPlace {
+    fn update(&self, io: &mut InlineIo<'_>, subject: &mut Value) -> Inline {
+        if io.has_byte_store() {
+            return Inline::Fallback;
+        }
+        let Value::Array(items) = subject else {
+            return Inline::Fallback;
+        };
+        let Some(value) = io.read(self.value) else {
+            return Inline::Fallback;
+        };
+        items.push(Arc::unwrap_or_clone(value));
+        Inline::Done
+    }
+}
 
 impl PushArrayNode {
     pub fn new() -> Self {
@@ -60,14 +121,31 @@ impl NodeLogic for PushArrayNode {
         node
     }
 
+    fn inline(&self, pins: &InlineBinder<'_>) -> Option<Arc<dyn InlineOp>> {
+        Some(Arc::new(InlinePush {
+            array_in: pins.input("array_in")?,
+            value: pins.input("value")?,
+            array_out: pins.output("array_out")?,
+            exec_out: pins.exec_output("exec_out")?,
+        }))
+    }
+
+    fn inline_role(&self, pins: &InlineBinder<'_>) -> Option<InlineRole> {
+        Some(InlineRole::Update {
+            subject_in: pins.input("array_in")?,
+            subject_out: pins.output("array_out")?,
+            exec_out: pins.exec_output("exec_out")?,
+            update: Arc::new(PushInPlace {
+                value: pins.input("value")?,
+            }),
+        })
+    }
+
     async fn run(&self, context: &mut ExecutionContext) -> flow_like_types::Result<()> {
         context.deactivate_exec_pin("exec_out").await?;
 
-        let mut array_in = match context.evaluate_pin_to_ref("array_in").await? {
-            Value::Array(values) => values,
-            // Preserve the existing type error for non-array inputs.
-            other => flow_like_types::json::from_value::<Vec<Value>>(other)?,
-        };
+        let array_in = context.evaluate_pin_to_ref_shared("array_in").await?;
+        let mut array_in = super::owned_array_with_room(array_in, 1)?;
         let value = context.evaluate_pin_to_ref("value").await?;
         array_in.push(value);
         context

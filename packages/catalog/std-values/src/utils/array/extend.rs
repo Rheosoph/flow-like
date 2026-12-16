@@ -5,7 +5,7 @@ use flow_like::flow::{
     pin::{PinOptions, ValueType},
     variable::VariableType,
 };
-use flow_like_types::{Value, async_trait, json::json};
+use flow_like_types::{Value, async_trait};
 
 #[crate::register_node]
 #[derive(Default)]
@@ -64,11 +64,12 @@ impl NodeLogic for ExtendArrayNode {
     async fn run(&self, context: &mut ExecutionContext) -> flow_like_types::Result<()> {
         context.deactivate_exec_pin("exec_out").await?;
 
-        let array_in: Vec<Value> = context.evaluate_pin("array_in").await?;
+        let mut array_out: Vec<Value> = context.evaluate_pin("array_in").await?;
         let value: Vec<Value> = context.evaluate_pin("values").await?;
-        let mut array_out = array_in.clone();
         array_out.extend(value);
-        context.set_pin_value("array_out", json!(array_out)).await?;
+        context
+            .set_pin_value("array_out", Value::Array(array_out))
+            .await?;
         context.activate_exec_pin("exec_out").await?;
         Ok(())
     }

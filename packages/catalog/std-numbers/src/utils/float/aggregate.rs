@@ -26,7 +26,7 @@ fn aggregate_node(id: &str, label: &str, description: &str) -> Node {
 }
 
 async fn floats(context: &mut ExecutionContext) -> flow_like_types::Result<Vec<f64>> {
-    let values: Vec<f64> = context.evaluate_pin("floats").await?;
+    let values = context.evaluate_f64s("floats").await?;
     context
         .set_pin_value("empty", json!(values.is_empty()))
         .await?;

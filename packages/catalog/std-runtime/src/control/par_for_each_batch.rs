@@ -1,7 +1,8 @@
 use flow_like::flow::{
     board::Board,
+    cell::ArrayItems,
     execution::{LogLevel, context::ExecutionContext, internal_node::InternalNode},
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::{PinOptions, ValueType},
     variable::VariableType,
 };
@@ -36,16 +37,6 @@ impl NodeLogic for ParBatchLoopNode {
         );
         node.set_flowscript_name("control", "parallelForEachBatch");
         node.add_icon("/flow/icons/for-each.svg");
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(10)
-                .set_security(10)
-                .set_performance(9)
-                .set_governance(10)
-                .set_reliability(8)
-                .set_cost(10)
-                .build(),
-        );
 
         node.add_input_pin("exec_in", "Input", "Trigger Pin", VariableType::Execution);
         node.add_input_pin("array", "Array", "Array to Loop", VariableType::Generic)
@@ -136,9 +127,9 @@ impl NodeLogic for ParBatchLoopNode {
             usize::MAX
         };
 
-        let array_value = context.evaluate_pin_to_ref("array").await?;
-        let array_value = array_value
-            .as_array()
+        let items = context
+            .evaluate_array_items("array")
+            .await?
             .ok_or_else(|| flow_like_types::anyhow!("Array value is not an array"))?;
 
         context.activate_exec_pin_ref(&exec_item).await?;
@@ -146,7 +137,7 @@ impl NodeLogic for ParBatchLoopNode {
         let (results, cancelled) = self
             .run_batches(
                 context,
-                array_value,
+                items,
                 batch_size,
                 &connected,
                 &pins,
@@ -201,7 +192,7 @@ impl ParBatchLoopNode {
     async fn run_batches(
         &self,
         context: &ExecutionContext,
-        array_value: &[Value],
+        mut items: ArrayItems,
         batch_size: usize,
         connected: &[Arc<InternalNode>],
         pins: &BatchPins,
@@ -214,13 +205,13 @@ impl ParBatchLoopNode {
         let mut results = Vec::new();
         let mut cancelled = None;
 
-        'batches: for (i, chunk) in array_value.chunks(batch_size).enumerate() {
+        'batches: for i in 0..items.len().div_ceil(batch_size) {
             if context.is_cancelled() {
                 cancelled = Some(i);
                 break 'batches;
             }
 
-            let batch = Value::Array(chunk.to_vec());
+            let batch = Value::Array(items.take_chunk(i * batch_size, batch_size));
             let start_index = Value::from(i * batch_size);
 
             for node in connected.iter() {

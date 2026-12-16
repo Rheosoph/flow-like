@@ -11,6 +11,7 @@ pub mod equal;
 pub mod gcd;
 pub mod gt;
 pub mod gte;
+mod inline;
 pub mod limits;
 pub mod lt;
 pub mod lte;

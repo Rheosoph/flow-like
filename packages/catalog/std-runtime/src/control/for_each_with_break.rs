@@ -1,7 +1,12 @@
-use ahash::AHashSet;
+use super::for_each::{finish_loop, next_item, read_items};
 use flow_like::flow::{
     board::Board,
-    execution::{LogLevel, context::ExecutionContext, internal_node::InternalNode},
+    execution::{
+        LogLevel,
+        context::ExecutionContext,
+        drive::{self, Drive, DriveEvent, DriveState, Driving},
+        internal_node::InternalNode,
+    },
     node::{Node, NodeLogic},
     pin::{PinOptions, ValueType},
     variable::VariableType,
@@ -16,6 +21,70 @@ impl ForEachWithBreakNode {
     pub fn new() -> Self {
         Self {}
     }
+}
+
+impl Driving for ForEachWithBreakNode {
+    async fn drive(
+        &self,
+        context: &mut ExecutionContext,
+        state: &mut DriveState,
+        event: DriveEvent,
+    ) -> flow_like_types::Result<Drive> {
+        match event {
+            DriveEvent::Start => {
+                let break_pin = state.pin(context, "break").await?;
+                if context.evaluate_pin_ref::<bool>(break_pin).await? {
+                    context.log_message("ForEach(Break): breaking early", LogLevel::Debug);
+                    return finish_loop(context).await;
+                }
+                context.deactivate_exec_pin("done").await?;
+                context.deactivate_exec_pin("exec_out").await?;
+                state.items = Some(read_items(context).await?);
+                context.activate_exec_pin("exec_out").await?;
+                next_item(context, state, true).await
+            }
+            DriveEvent::Chain(result) => {
+                if let Err(error) = result {
+                    context.log_message(
+                        &format!("Error: {:?} in iteration {}", error, state.step),
+                        LogLevel::Error,
+                    );
+                }
+                match should_break(context, state).await {
+                    Ok(true) => {
+                        context.log_message(
+                            &format!("ForEach(Break): breaking at index {}", state.step),
+                            LogLevel::Debug,
+                        );
+                        finish_loop(context).await
+                    }
+                    Ok(false) => Ok(Drive::Continue),
+                    Err(error) => {
+                        context.log_message(
+                            &format!("Error checking Break pin: {:?}", error),
+                            LogLevel::Error,
+                        );
+                        Ok(Drive::Continue)
+                    }
+                }
+            }
+            DriveEvent::ChainsDone => {
+                state.step += 1;
+                next_item(context, state, true).await
+            }
+        }
+    }
+}
+
+/// The break pin after a chain ended: the pure nodes it reads run again first, so a condition
+/// over values the body changed sees them.
+async fn should_break(
+    context: &mut ExecutionContext,
+    state: &mut DriveState,
+) -> flow_like_types::Result<bool> {
+    let break_pin = state.pin(context, "break").await?;
+    InternalNode::refresh_pin_dependencies(context, &break_pin).await?;
+    context.evaluate_pin_ref::<bool>(break_pin).await
 }
 
 #[async_trait]
@@ -80,107 +149,16 @@ impl NodeLogic for ForEachWithBreakNode {
     }
 
     async fn run(&self, context: &mut ExecutionContext) -> flow_like_types::Result<()> {
-        let break_pin = context.get_pin_by_name("break").await?;
+        drive::run(self, context).await
+    }
 
-        let already_break = context.evaluate_pin_ref(break_pin.clone()).await?;
-
-        if already_break {
-            context.log_message("ForEach(Break): breaking early", LogLevel::Debug);
-            context.deactivate_exec_pin("exec_out").await?;
-            context.activate_exec_pin("done").await?;
-            return Ok(());
-        }
-
-        // Gather pins
-        let done = context.get_pin_by_name("done").await?;
-        let exec_item = context.get_pin_by_name("exec_out").await?;
-        let value = context.get_pin_by_name("value").await?;
-        let index = context.get_pin_by_name("index").await?;
-        let array = context.get_pin_by_name("array").await?;
-
-        let id = context.read_node().await.id.clone();
-        let recursion_guard = AHashSet::from_iter(vec![id]);
-
-        // Ensure proper exec pin state
-        context.deactivate_exec_pin_ref(&done).await?;
-        context.deactivate_exec_pin_ref(&exec_item).await?;
-
-        // Read and validate the array
-        let array_value: Value = context.evaluate_pin_ref(array).await?;
-        let array = array_value
-            .as_array()
-            .ok_or(flow_like_types::anyhow!("Array value is not an array"))?;
-
-        context.activate_exec_pin_ref(&exec_item).await?;
-
-        let mut cancelled = false;
-        'outer: for (i, item) in array.iter().enumerate() {
-            if context.is_cancelled() {
-                context.log_message(
-                    &format!("Execution cancelled, stopping loop at iteration {}", i),
-                    LogLevel::Warn,
-                );
-                cancelled = true;
-                break;
-            }
-
-            // Publish per-iteration values
-            let item = item.to_owned();
-            let index_value = Value::from(i);
-            context.override_pin_value_if_active(&value.id, &item);
-            context.override_pin_value_if_active(&index.id, &index_value);
-            value.set_value(item).await;
-            index.set_value(index_value).await;
-
-            // Trigger connected body nodes sequentially
-            let connected = exec_item.get_connected_nodes();
-            for node in connected.iter() {
-                let mut sub_context = context.create_sub_context(node).await;
-                let run = InternalNode::trigger(
-                    &mut sub_context,
-                    &mut Some(recursion_guard.clone()),
-                    true,
-                )
-                .await;
-                sub_context.end_trace();
-                context.push_sub_context(&mut sub_context);
-
-                if let Err(error) = run {
-                    context.log_message(
-                        &format!("Error: {:?} in iteration {}", error, i),
-                        LogLevel::Error,
-                    );
-                }
-
-                // Check if a Break was requested during the body execution
-                match context.evaluate_pin_ref(break_pin.clone()).await {
-                    Ok(should_break) => {
-                        if should_break {
-                            context.log_message(
-                                &format!("ForEach(Break): breaking at index {}", i),
-                                LogLevel::Debug,
-                            );
-                            break 'outer;
-                        }
-                    }
-                    Err(err) => {
-                        context.log_message(
-                            &format!("Error checking Break pin: {:?}", err),
-                            LogLevel::Error,
-                        );
-                    }
-                }
-            }
-        }
-
-        context.deactivate_exec_pin_ref(&exec_item).await?;
-
-        if cancelled {
-            return Err(flow_like_types::anyhow!("Execution was cancelled"));
-        }
-
-        context.activate_exec_pin_ref(&done).await?;
-        Ok(())
+    async fn drive(
+        &self,
+        context: &mut ExecutionContext,
+        state: &mut DriveState,
+        event: DriveEvent,
+    ) -> flow_like_types::Result<Drive> {
+        Driving::drive(self, context, state, event).await
     }
 
     async fn on_update(&self, node: &mut Node, board: &Board) {

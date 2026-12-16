@@ -1,6 +1,9 @@
 use flow_like::flow::{
     board::Board,
-    execution::context::ExecutionContext,
+    execution::{
+        context::ExecutionContext,
+        inline::{Inline, InlineBinder, InlineIo, InlineOp, InlinePin, InlineRole, InlineVariable},
+    },
     node::{Node, NodeLogic},
     variable::VariableType,
 };
@@ -12,6 +15,36 @@ use super::wire_survives_retype;
 #[crate::register_node]
 #[derive(Default)]
 pub struct SetVariable {}
+
+struct InlineSetVariable {
+    var_ref: InlinePin,
+    value_in: InlinePin,
+    value_ref: InlinePin,
+    exec_out: InlinePin,
+    variable: Option<InlineVariable>,
+}
+
+impl InlineSetVariable {
+    fn apply(&self, io: &mut InlineIo<'_>) -> Option<()> {
+        let reference = io.read(self.var_ref)?;
+        let cell = io.read_cell(self.value_in)?;
+        let variable = io.variable(self.variable.as_ref(), reference.as_str()?)?;
+        let mut stored = variable.try_lock().ok()?;
+        stored.declared()?.admits(&cell).then_some(())?;
+        io.accepts_cell(self.value_ref, &cell).then_some(())?;
+        stored.set_cell(cell.clone());
+        drop(stored);
+        io.write_cell(self.value_ref, cell);
+        io.fire(self.exec_out, true);
+        Some(())
+    }
+}
+
+impl InlineOp for InlineSetVariable {
+    fn run(&self, io: &mut InlineIo<'_>) -> Inline {
+        self.apply(io).into()
+    }
+}
 
 impl SetVariable {
     pub fn new() -> Self {
@@ -71,15 +104,38 @@ impl NodeLogic for SetVariable {
         node
     }
 
+    fn inline(&self, pins: &InlineBinder<'_>) -> Option<Arc<dyn InlineOp>> {
+        let var_ref = pins.input("var_ref")?;
+        Some(Arc::new(InlineSetVariable {
+            var_ref,
+            value_in: pins.input("value_in")?,
+            value_ref: pins.output("value_ref")?,
+            exec_out: pins.exec_output("exec_out")?,
+            variable: pins.variable(var_ref),
+        }))
+    }
+
+    fn inline_role(&self, pins: &InlineBinder<'_>) -> Option<InlineRole> {
+        Some(InlineRole::WriteVariable {
+            reference: pins.input("var_ref")?,
+            value_in: pins.input("value_in")?,
+            value_out: pins.output("value_ref")?,
+            exec_out: pins.exec_output("exec_out")?,
+        })
+    }
+
     async fn run(&self, context: &mut ExecutionContext) -> flow_like_types::Result<()> {
         let exec_out = context.get_pin_by_name("exec_out").await?;
         context.deactivate_exec_pin_ref(&exec_out).await?;
 
         let var_ref: String = context.evaluate_pin("var_ref").await?;
-        let value = context.evaluate_pin_raw("value_in").await?;
+        let value = context.evaluate_pin_shared("value_in").await?;
 
-        context.set_variable_value(&var_ref, value.clone()).await?;
-        context.set_pin_value("value_ref", value).await?;
+        context
+            .set_variable_shared(&var_ref, value.clone())
+            .await?;
+        let value_ref = context.get_pin_by_name("value_ref").await?;
+        context.set_pin_ref_shared_value(&value_ref, value).await?;
         context.activate_exec_pin_ref(&exec_out).await?;
         Ok(())
     }

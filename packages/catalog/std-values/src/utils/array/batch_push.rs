@@ -5,7 +5,7 @@ use flow_like::flow::{
     pin::{PinOptions, ValueType},
     variable::VariableType,
 };
-use flow_like_types::{Value, async_trait, json::json};
+use flow_like_types::{Value, async_trait};
 
 #[crate::register_node]
 #[derive(Default)]
@@ -74,7 +74,9 @@ impl NodeLogic for BatchPushArrayNode {
 
         array_in.extend(items);
 
-        context.set_pin_value("array_out", json!(array_in)).await?;
+        context
+            .set_pin_value("array_out", Value::Array(array_in))
+            .await?;
         context.activate_exec_pin("exec_out").await?;
         Ok(())
     }

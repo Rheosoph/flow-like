@@ -6,6 +6,7 @@ pub mod ends_with;
 pub mod equal;
 pub mod escape;
 pub mod format;
+mod inline;
 pub mod join;
 pub mod length;
 pub mod pad;

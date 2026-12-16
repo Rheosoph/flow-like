@@ -3,6 +3,7 @@ pub mod and;
 pub mod convert;
 pub mod equal;
 pub mod gates;
+mod inline;
 pub mod not;
 pub mod or;
 pub mod random;

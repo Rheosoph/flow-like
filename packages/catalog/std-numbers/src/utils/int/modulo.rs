@@ -1,9 +1,12 @@
+use flow_like::flow::cell::Cell;
+use flow_like::flow::execution::inline::{InlineBinder, InlineOp};
 use flow_like::flow::{
     execution::{LogLevel, context::ExecutionContext},
     node::{Node, NodeLogic},
     variable::VariableType,
 };
 use flow_like_types::{async_trait, json::json};
+use std::sync::Arc;
 
 #[crate::register_node]
 #[derive(Default)]
@@ -39,6 +42,10 @@ impl NodeLogic for ModuloIntegerNode {
         );
 
         node
+    }
+
+    fn inline(&self, pins: &InlineBinder<'_>) -> Option<Arc<dyn InlineOp>> {
+        super::inline::IntBinary::bind(pins, "remainder", |a, b| (b != 0).then(|| Cell::I64(a % b)))
     }
 
     async fn run(&self, context: &mut ExecutionContext) -> flow_like_types::Result<()> {

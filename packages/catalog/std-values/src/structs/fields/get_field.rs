@@ -1,15 +1,49 @@
 use super::path_utils::get_value_by_path;
 use flow_like::flow::{
     board::Board,
-    execution::{LogLevel, context::ExecutionContext},
+    cell::Cell,
+    execution::{
+        LogLevel,
+        context::ExecutionContext,
+        inline::{Inline, InlineBinder, InlineIo, InlineOp, InlinePin},
+    },
     node::{Node, NodeLogic},
     variable::VariableType,
 };
 use flow_like_types::async_trait;
+use std::sync::Arc;
 
 #[crate::register_node]
 #[derive(Default)]
 pub struct GetStructFieldNode {}
+
+struct InlineGetField {
+    struct_in: InlinePin,
+    field: InlinePin,
+    found: InlinePin,
+    value: InlinePin,
+}
+
+impl InlineGetField {
+    fn apply(&self, io: &mut InlineIo<'_>) -> Option<()> {
+        let struct_value = io.read(self.struct_in)?;
+        let field = io.read_cell(self.field)?;
+        let value = get_value_by_path(&struct_value, field.as_str()?);
+        let found = Cell::Bool(value.is_some());
+        let value = value.map_or(Cell::Null, Cell::from_json_scalar);
+        (io.accepts_cell(self.found, &found) && io.accepts_cell(self.value, &value))
+            .then_some(())?;
+        io.write_cell(self.found, found);
+        io.write_cell(self.value, value);
+        Some(())
+    }
+}
+
+impl InlineOp for InlineGetField {
+    fn run(&self, io: &mut InlineIo<'_>) -> Inline {
+        self.apply(io).into()
+    }
+}
 
 impl GetStructFieldNode {
     pub fn new() -> Self {
@@ -56,8 +90,17 @@ impl NodeLogic for GetStructFieldNode {
         node
     }
 
+    fn inline(&self, pins: &InlineBinder<'_>) -> Option<Arc<dyn InlineOp>> {
+        Some(Arc::new(InlineGetField {
+            struct_in: pins.input("struct")?,
+            field: pins.input("field")?,
+            found: pins.output("found")?,
+            value: pins.output("value")?,
+        }))
+    }
+
     async fn run(&self, context: &mut ExecutionContext) -> flow_like_types::Result<()> {
-        let struct_value = context.evaluate_pin_raw("struct").await?;
+        let struct_value = context.evaluate_pin_shared("struct").await?;
         if context.log_level <= LogLevel::Debug {
             context.log_message(&format!("Got Value: {:?}", struct_value), LogLevel::Debug);
         }

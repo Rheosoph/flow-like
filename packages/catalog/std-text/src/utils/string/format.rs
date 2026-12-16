@@ -1,13 +1,17 @@
 use flow_like::flow::{
     board::Board,
-    execution::context::ExecutionContext,
+    execution::{
+        context::ExecutionContext,
+        inline::{Inline, InlineBinder, InlineIo, InlineOp, InlinePin},
+    },
     node::{Node, NodeLogic, dynamic_pin_source_literal, remove_unwired_pins},
     pin::{Pin, PinType},
     variable::VariableType,
 };
-use flow_like_types::{async_trait, json::json};
+use flow_like_types::{Value, async_trait, json::json};
 use regex::Regex;
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 #[crate::register_node]
 pub struct FormatStringNode {
@@ -33,6 +37,39 @@ impl FormatStringNode {
             .filter_map(|capture| capture.get(1).map(|value| value.as_str().to_string()))
             .filter(|placeholder| seen.insert(placeholder.clone()))
             .collect()
+    }
+}
+
+/// The node bound to the format string its pin holds when the board was compiled. A run that
+/// reads another format string, or a placeholder value `run` would expand, goes through `run`.
+struct InlineFormat {
+    format_string: InlinePin,
+    template: String,
+    placeholders: Vec<(String, InlinePin)>,
+    formatted_string: InlinePin,
+}
+
+impl InlineFormat {
+    fn apply(&self, io: &mut InlineIo<'_>) -> Option<()> {
+        if io.read_cell(self.format_string)?.as_str()? != self.template {
+            return None;
+        }
+        let mut formatted = self.template.clone();
+        for (token, pin) in &self.placeholders {
+            let value = io.read_cell(*pin)?;
+            formatted = formatted.replace(token, &value.scalar_text()?);
+        }
+        let formatted = Arc::new(Value::String(formatted));
+        io.accepts(self.formatted_string, &formatted)
+            .then_some(())?;
+        io.write(self.formatted_string, formatted);
+        Some(())
+    }
+}
+
+impl InlineOp for InlineFormat {
+    fn run(&self, io: &mut InlineIo<'_>) -> Inline {
+        self.apply(io).into()
     }
 }
 
@@ -69,6 +106,22 @@ impl NodeLogic for FormatStringNode {
         );
 
         node
+    }
+
+    fn inline(&self, pins: &InlineBinder<'_>) -> Option<Arc<dyn InlineOp>> {
+        let format_string = pins.input("format_string")?;
+        let template = pins.default_value(format_string)?.as_str()?.to_string();
+        let placeholders = self
+            .placeholders(&template)
+            .into_iter()
+            .map(|placeholder| Some((format!("{{{placeholder}}}"), pins.input(&placeholder)?)))
+            .collect::<Option<_>>()?;
+        Some(Arc::new(InlineFormat {
+            format_string,
+            template,
+            placeholders,
+            formatted_string: pins.output("formatted_string")?,
+        }))
     }
 
     async fn run(&self, context: &mut ExecutionContext) -> flow_like_types::Result<()> {
