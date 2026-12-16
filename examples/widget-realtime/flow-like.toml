@@ -1,0 +1,16 @@
+manifest_version = 2
+id = "com.flowlike.example.widget-realtime"
+name = "Realtime widgets"
+version = "0.1.0"
+description = "Track orders published by a workflow and draw together on a shared whiteboard."
+license = "MIT"
+keywords = ["example", "widgets", "realtime"]
+repository = "https://github.com/Rheosoph/flow-like"
+widget_bundle_path = "widgets.flwb"
+
+[[authors]]
+name = "Flow-Like"
+
+[permissions]
+memory = "standard"
+timeout = "standard"
