@@ -140,6 +140,7 @@ pub use board_jobs::{
 };
 pub(crate) use chat::copilot_chat_native;
 pub use chat::{__cmd__copilot_chat, __tauri_command_name_copilot_chat, copilot_chat};
+pub(crate) use global_chat::local_triage_context;
 pub use global_chat::{
     __cmd__global_chat, __cmd__global_chat_clear_memory, __cmd__global_chat_delete_memory,
     __cmd__global_chat_list_memories, __cmd__global_chat_memory_status, __cmd__global_chat_resume,

@@ -18,10 +18,12 @@ use flow_like::{
     bit::Bit,
     flow::copilot::{
         BotRunContext, BotToolHost, BotToolset, ChatMessage, HostTools, PlatformContextInput,
-        bot_platform_context, bot_thinking,
+        bot_platform_context,
+        bot_run::run_bot_chat_with_triage,
+        bot_thinking,
+        decision::TriageOffer,
         memory_open::{MemoryModels, open_headless_memory},
         platform::{PlatformToolBridge, RoomUpdatesBridge},
-        run_bot_chat_with_talk,
     },
     models::llm::ModelUsageContext,
     profile::{Profile, ProfileCustomBit},
@@ -242,10 +244,14 @@ fn shell_dir(state_dir: &Path, bot_id: &str) -> PathBuf {
 }
 
 pub fn host_tools(machine: &MachineBackends) -> HostTools {
+    tools_for(machine.browser.is_some() || machine.computer.is_some())
+}
+
+fn tools_for(local_machine: bool) -> HostTools {
     let mut tools = HostTools::linked()
         .with_code_languages(&code_languages())
         .with_shell(true);
-    if machine.browser.is_some() || machine.computer.is_some() {
+    if local_machine {
         tools = tools.with_local_machine();
     }
     TOOLS_NEEDING_UNLINKED_SERVICES
@@ -352,6 +358,26 @@ fn context_of(grant: &DeviceTurnGrant, job: &TurnJob, tools: HostTools) -> BotRu
     }
 }
 
+/// The run's context before its memory opens; `local_machine` when the turn's machine has a
+/// browser or a computer.
+fn turn_context(grant: &DeviceTurnGrant, job: &TurnJob, local_machine: bool) -> BotRunContext {
+    let mut tools = tools_for(local_machine);
+    if grant.models.image.is_none() {
+        tools = tools.without(IMAGE_GENERATE);
+    }
+    if let Some(trail) = &job.trail {
+        tools = tools.with_trail(trail.clone());
+    }
+    if let Some(files) = &job.reply_files {
+        tools = tools.with_reply_files(files.clone());
+    }
+    if let Some(proposals) = &job.discussion {
+        tools = tools.with_discussion(proposals.clone());
+    }
+    tools = tools.with_conversation_key(grant.conversation.id.clone());
+    context_of(grant, job, tools)
+}
+
 impl DeviceRunner {
     pub fn new(
         state: Arc<FlowLikeState>,
@@ -400,6 +426,14 @@ impl DeviceRunner {
             has(BotCapability::BrowserUse),
             has(BotCapability::ComputerUse),
         )
+    }
+
+    /// Whether [`Self::machine_for`] would hand the turn a browser or a computer, without
+    /// opening either.
+    fn drives_a_machine(&self, grant: &DeviceTurnGrant) -> bool {
+        let has = |capability| grant.bot.capabilities.contains(&capability);
+        self.machines.is_some()
+            && (has(BotCapability::BrowserUse) || has(BotCapability::ComputerUse))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -606,6 +640,14 @@ impl TurnRunner for DeviceRunner {
         Ok(Some(response))
     }
 
+    async fn triage_offer(&self, job: &TurnJob) -> Option<TriageOffer> {
+        let spec = job.claim_as::<DeviceRunSpec>()?;
+        let grant = &spec.grant;
+        let (profile, _, _) = profile_of(grant).ok()?;
+        let context = turn_context(grant, job, self.drives_a_machine(grant));
+        flow_like_bot_host::triage::offer(&context, &profile.id)
+    }
+
     async fn run(&self, mut job: TurnJob) -> Result<String, RunError> {
         let spec = job
             .claim_as::<DeviceRunSpec>()
@@ -628,21 +670,11 @@ impl TurnRunner for DeviceRunner {
         let (profile, completion, embedding) = profile_of(grant)?;
         let profile = Arc::new(profile);
         let machine = self.machine_for(grant);
-        let mut tools = host_tools(&machine);
-        if grant.models.image.is_none() {
-            tools = tools.without(IMAGE_GENERATE);
-        }
-        if let Some(trail) = &job.trail {
-            tools = tools.with_trail(trail.clone());
-        }
-        if let Some(files) = &job.reply_files {
-            tools = tools.with_reply_files(files.clone());
-        }
-        if let Some(proposals) = &job.discussion {
-            tools = tools.with_discussion(proposals.clone());
-        }
-        tools = tools.with_conversation_key(grant.conversation.id.clone());
-        let mut context = context_of(grant, &job, tools);
+        let mut context = turn_context(
+            grant,
+            &job,
+            machine.browser.is_some() || machine.computer.is_some(),
+        );
         let access = Arc::new(PresignedAccess::new(
             reqwest::Client::new(),
             self.base_url.clone(),
@@ -718,7 +750,9 @@ impl TurnRunner for DeviceRunner {
         };
         let usage = job.usage.clone();
         let reply_sink = job.reply_stream.clone();
-        let chat = run_bot_chat_with_talk(
+        let triage =
+            flow_like_bot_host::triage::accept(&mut context, &profile.id, job.triage.take());
+        let chat = run_bot_chat_with_triage(
             self.state.clone(),
             Some(profile),
             Arc::new(context),
@@ -738,6 +772,7 @@ impl TurnRunner for DeviceRunner {
                 }
             }),
             None,
+            triage,
         );
         tokio::pin!(chat);
         let mut poll = tokio::time::interval(SESSION_POLL);

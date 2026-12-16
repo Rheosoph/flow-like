@@ -27,6 +27,7 @@ pub fn decision_label<E>(
         Ok(Ok(Decision::NoAnswer)) => "no_answer",
         Ok(Ok(Decision::WaitFor(_))) => "wait_for",
         Ok(Ok(Decision::Acknowledge)) => "acknowledge",
+        Ok(Ok(Decision::React(_))) => "react",
         Ok(Err(_)) => "error",
         Err(_) => "timeout",
     }

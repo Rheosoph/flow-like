@@ -483,6 +483,16 @@ pub fn reply_message_id(bot_id: &str, trigger_message_id: &str) -> String {
     digest("re-", bot_id, trigger_message_id)
 }
 
+/// The message id of the bot's emoji reaction to `trigger_message_id`, sent instead of a reply.
+pub fn reaction_message_id(bot_id: &str, trigger_message_id: &str) -> String {
+    digest("rx-", bot_id, trigger_message_id)
+}
+
+/// The plain body of a bot's reaction on `trigger_message_id`.
+pub fn reaction_body(trigger_message_id: &str, emoji: &str) -> serde_json::Value {
+    serde_json::json!({ "target": trigger_message_id, "emoji": emoji, "op": "add" })
+}
+
 /// The message id of the bot's report that its turn for `trigger_message_id` failed.
 pub fn failure_message_id(bot_id: &str, trigger_message_id: &str) -> String {
     digest("rf-", bot_id, trigger_message_id)
@@ -690,9 +700,14 @@ mod tests {
         for id in [
             reply_message_id("bot_a", "m1"),
             failure_message_id("bot_a", "m1"),
+            reaction_message_id("bot_a", "m1"),
         ] {
             assert!(is_valid_message_id(&id), "{id}");
         }
+        assert_ne!(
+            reply_message_id("bot_a", "m1"),
+            reaction_message_id("bot_a", "m1")
+        );
         assert_ne!(
             reply_message_id("bot_a", "m1"),
             failure_message_id("bot_a", "m1")

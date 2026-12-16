@@ -124,7 +124,7 @@ async fn bot_system(
 }
 
 /// The run identity of `profile_id`'s signed-in session; `None` signed out.
-async fn profile_identity(
+pub(super) async fn profile_identity(
     app: &AppHandle,
     profile_id: &str,
 ) -> Result<Option<NativeRunIdentity>, String> {
@@ -514,7 +514,7 @@ pub(super) async fn load_bot(
         BTreeSet::new()
     };
     let skills = if record.capabilities().contains(&BotCapability::Skills) {
-        active_skills(app, signed_in, &record.id).await
+        active_skills(app, signed_in, &record.id, account).await
     } else {
         Vec::new()
     };
@@ -535,6 +535,45 @@ pub(super) async fn load_bot(
     ))
 }
 
+/// The context a headless turn of local bot `bot_id` starts its triage from: the bot as
+/// [`load_bot`] reads it, with its skills, from this device's store alone. Nothing is made: a bot
+/// that wants a workspace counts as having one, as its run makes it. `None` for an account bot,
+/// whose record and skills are hub reads that would delay the room's participation decision (its
+/// run triages alongside its preparation instead), for FlowPilot, Flux and Assistant, which
+/// triage themselves, and for a bot the store can't read.
+pub(crate) async fn local_triage_context(app: &AppHandle, bot_id: &str) -> Option<BotRunContext> {
+    let BotRequest::Bot(bot_id) = bot_request(Some(bot_id)) else {
+        return None;
+    };
+    let bots = app.try_state::<LocalBots>()?;
+    let lookup = bot_id.to_string();
+    crate::functions::local_bots::on_store(&bots, move |store| local_bot_context(store, &lookup))
+        .await
+        .ok()
+        .flatten()
+}
+
+fn local_bot_context(
+    store: &flow_like_local_bots::LocalBotStore,
+    bot_id: &str,
+) -> flow_like_local_bots::Result<Option<BotRunContext>> {
+    let Some(bot) = store.get_bot(bot_id)? else {
+        return Ok(None);
+    };
+    let record = BotRecord::from(bot);
+    let skills = if record.capabilities().contains(&BotCapability::Skills) {
+        store.active_skill_index(bot_id)?
+    } else {
+        Vec::new()
+    };
+    let workspace = wants_workspace(&record).then(String::new);
+    let bot = desktop_bot(record, Vec::new(), BTreeSet::new(), BotToolHost::Native)
+        .with_account(false)
+        .with_workspace(workspace)
+        .with_skills(skills);
+    Ok(Some(Arc::unwrap_or_clone(bot.context)))
+}
+
 #[derive(Deserialize)]
 struct HubSkills {
     #[serde(default)]
@@ -549,29 +588,26 @@ struct HubSkill {
 }
 
 /// The names and descriptions of the bot's active skills: this device's store for a local bot,
-/// else the account's. Where they can't be read the bot runs without skills.
+/// the account's for an account bot. Where they can't be read the bot runs without skills.
 async fn active_skills(
     app: &AppHandle,
     identity: Option<&NativeRunIdentity>,
     bot_id: &str,
+    account: bool,
 ) -> Vec<flow_like_types::bot_skill::SkillIndexEntry> {
-    if let Some(store) = app.try_state::<LocalBots>() {
+    if !account {
+        let Some(store) = app.try_state::<LocalBots>() else {
+            return Vec::new();
+        };
         let lookup = bot_id.to_string();
-        let local = crate::functions::local_bots::on_store(&store, move |store| {
-            store
-                .get_bot(&lookup)?
-                .map(|_| store.active_skill_index(&lookup))
-                .transpose()
+        return crate::functions::local_bots::on_store(&store, move |store| {
+            store.active_skill_index(&lookup)
         })
-        .await;
-        match local {
-            Ok(Some(skills)) => return skills,
-            Ok(None) => {}
-            Err(error) => {
-                tracing::warn!(%error, bot_id, "A local bot's skills are unavailable");
-                return Vec::new();
-            }
-        }
+        .await
+        .unwrap_or_else(|error| {
+            tracing::warn!(%error, bot_id, "A local bot's skills are unavailable");
+            Vec::new()
+        });
     }
     let Some(identity) = identity else {
         return Vec::new();
@@ -1153,6 +1189,18 @@ impl PlatformToolBridge for BotDesktopBridge {
 
     async fn bot_secret(&self, name: &str) -> Option<String> {
         self.0.bot_secret(name).await
+    }
+
+    async fn prewarm(&self, tool_name: &str) {
+        self.0.prewarm(tool_name).await
+    }
+
+    async fn prewarm_call(&self, tool_name: &str, arguments: &serde_json::Value) {
+        self.0.prewarm_call(tool_name, arguments).await
+    }
+
+    async fn drain_surface_events(&self) -> Vec<String> {
+        self.0.drain_surface_events().await
     }
 }
 
@@ -1886,5 +1934,100 @@ mod tests {
         let refusal = unavailable_result("knowledge_drop");
         assert_eq!(refusal["approved"], false);
         assert_eq!(refusal["status"], "unavailable");
+    }
+
+    mod local_triage {
+        use super::*;
+        use flow_like_local_bots::{
+            ChangeNotifier, KeyError, LocalBotStore, SecretKeyProvider, SkillOrigin,
+        };
+        use flow_like_types::bot_skill::{CreateBotSkill, SkillIndexEntry};
+        use serde_json::json;
+        use std::sync::Arc;
+        use zeroize::Zeroizing;
+
+        struct NoKey;
+
+        impl SecretKeyProvider for NoKey {
+            fn key(&self, _create: bool) -> Result<Zeroizing<[u8; 32]>, KeyError> {
+                Err(KeyError::Missing("no key in these tests".into()))
+            }
+        }
+
+        struct Quiet;
+
+        impl ChangeNotifier for Quiet {
+            fn bots_changed(&self, _bot_id: Option<&str>) {}
+            fn inbox_changed(&self, _conversation_id: Option<&str>) {}
+        }
+
+        struct Scratch(std::path::PathBuf);
+
+        impl Drop for Scratch {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+
+        fn store() -> (LocalBotStore, Scratch) {
+            let dir = std::env::temp_dir()
+                .join(format!("flow-like-local-triage-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let store =
+                LocalBotStore::open(dir.join("local_bots.db"), Arc::new(NoKey), Arc::new(Quiet))
+                    .unwrap();
+            (store, Scratch(dir))
+        }
+
+        #[test]
+        fn a_local_bot_is_read_from_this_devices_store_with_its_skills() {
+            let (store, _scratch) = store();
+            let bot = store
+                .create_bot(
+                    serde_json::from_value(json!({
+                        "name": "Ada",
+                        "appearance": { "kind": "pip" },
+                        "capabilities": ["skills"],
+                        "model": { "primary": "chat-a", "decision": "fast-a" },
+                    }))
+                    .unwrap(),
+                )
+                .unwrap();
+            store
+                .create_skill(
+                    &bot.id,
+                    CreateBotSkill {
+                        name: "weekly".into(),
+                        description: "About weekly".into(),
+                        body: "1. Do it".into(),
+                        tools: Vec::new(),
+                    },
+                    SkillOrigin::owner(),
+                )
+                .unwrap();
+
+            let context = local_bot_context(&store, &bot.id)
+                .unwrap()
+                .expect("a bot in this device's store has a triage context");
+            assert_eq!(
+                context.skills,
+                vec![SkillIndexEntry {
+                    name: "weekly".into(),
+                    description: "About weekly".into(),
+                }]
+            );
+            assert_eq!(context.decision_model.as_deref(), Some("fast-a"));
+            assert!(flow_like_bot_host::triage::offer(&context, "profile").is_some());
+        }
+
+        #[test]
+        fn an_account_bot_has_no_triage_context_on_this_device() {
+            let (store, _scratch) = store();
+            assert!(
+                local_bot_context(&store, "bot_on_the_account")
+                    .unwrap()
+                    .is_none()
+            );
+        }
     }
 }

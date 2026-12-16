@@ -460,6 +460,86 @@ async fn a_reply_completes_the_turn_once_and_a_repeat_returns_the_first_copy() {
 }
 
 #[tokio::test]
+async fn a_reaction_ends_the_turn_with_one_entry_and_wakes_no_bot() {
+    use super::worker::reaction_request;
+    use flow_like_types::{bot_turn::reaction_message_id, inbox::InboxEntryKind};
+    use sea_orm::{ColumnTrait, PaginatorTrait, QueryFilter};
+    let db = fleet().await;
+    let turn = claimed(&db, "bot_a").await;
+    let request = reaction_request("bot_a", "m1", "\u{1f44d}");
+    let first = commit_reply_in(&db, &turn, HOST, request.clone(), None)
+        .await
+        .unwrap();
+    assert!(first.bots.is_empty());
+    assert_eq!(
+        InboxEntryKind::parse(&first.entry.kind),
+        Some(InboxEntryKind::Reaction)
+    );
+    let repeat = commit_reply_in(&db, &turn, HOST, request, None)
+        .await
+        .unwrap();
+    assert_eq!(repeat.entry.message_id, first.entry.message_id);
+    let reactions = crate::entity::inbox_entry::Entity::find()
+        .filter(crate::entity::inbox_entry::Column::ConversationId.eq("c_a"))
+        .filter(crate::entity::inbox_entry::Column::InboxId.eq("bot_a"))
+        .all(&db)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|entry| InboxEntryKind::parse(&entry.kind) == Some(InboxEntryKind::Reaction))
+        .count();
+    assert_eq!(reactions, 1);
+    let queued = bot_turn::Entity::find()
+        .filter(bot_turn::Column::ConversationId.eq("c_a"))
+        .count(&db)
+        .await
+        .unwrap();
+    assert_eq!(queued, 1);
+    let done = bot_turn::Entity::find_by_id(&turn.id)
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (done.status.as_str(), done.reply_message_id),
+        (STORED_DONE, Some(reaction_message_id("bot_a", "m1")))
+    );
+}
+
+#[test]
+fn a_bots_reaction_wakes_no_bot() {
+    use super::ledger::queues_turn;
+    use flow_like_types::inbox::InboxEntryKind;
+    for kind in [ConversationKind::Direct, ConversationKind::Group] {
+        let mut reaction = delivery(kind, Vec::new());
+        reaction.kind = InboxEntryKind::Reaction;
+        reaction.sender_id = "bot_a".into();
+        let mut other = recipient("bot_b", OWNER, BotLocation::Server);
+        other.read_along = true;
+        other.mentioned = true;
+        other.replied_to = true;
+        assert!(!queues_turn(&reaction, &other), "{kind:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_reaction_must_name_the_turns_trigger_under_the_reaction_id() {
+    use super::worker::reaction_request;
+    let db = fleet().await;
+    let turn = claimed(&db, "bot_a").await;
+    let mut elsewhere = reaction_request("bot_a", "m1", "\u{1f44d}");
+    elsewhere.envelope.as_mut().unwrap()["body"]["target"] = json!("m-other");
+    let mut forged = reaction_request("bot_a", "m1", "\u{1f44d}");
+    forged.message_id = "m-forged".into();
+    for bad in [elsewhere, forged] {
+        let error = commit_reply_in(&db, &turn, HOST, bad, None)
+            .await
+            .unwrap_err();
+        assert_eq!(error.status(), StatusCode::BAD_REQUEST);
+    }
+}
+
+#[tokio::test]
 async fn a_reply_without_the_lease_is_refused() {
     let db = fleet().await;
     let turn = claimed(&db, "bot_a").await;

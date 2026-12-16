@@ -9,7 +9,7 @@ use crate::{
 use flow_like::flow::copilot::{ChatMessage, ChatRole, ReactionNote};
 use flow_like_types::{
     bot_message::{MessageBody, MessagePart},
-    bot_tool_trail::{TrailEntry, TrailSection, trail_of},
+    bot_tool_trail::{LastTurn, TrailEntry, TrailSection, last_turn_of, trail_of},
     bot_turn::{RoomLine, clip_keeping_tail, room_message},
     bot_user_context::{ContextHistory, ContextLine},
     inbox::{
@@ -44,6 +44,9 @@ pub(crate) struct Transcript {
     pub topic_at: Option<i64>,
     /// The tool calls of the bot's replies in the entries read, as the trail section shows them.
     pub trail: Option<TrailSection>,
+    /// When the bot's newest reply in the entries read made its last model request, and at what
+    /// thinking level.
+    pub last_turn: Option<LastTurn>,
     /// What the entries read put into the turn's taint.
     pub reads: flow_like::flow::copilot::TurnReads,
     /// In a group, the member the answered message's sender is talking with.
@@ -426,27 +429,31 @@ pub(crate) async fn sender_names_by_kind<C: ConnectionTrait>(
     Ok((names, bot_owners))
 }
 
-/// The display names of the room's active bot members other than `bot_id`, the way a bot
-/// @mentions them; a bot without a name is left out, since nothing could name it.
-pub(crate) async fn room_bot_names<C: ConnectionTrait>(
+/// The room's active bot members as (id, display name), the way a bot @mentions them; a bot
+/// without a name is left out, since nothing could name it.
+pub(crate) async fn room_bot_members<C: ConnectionTrait>(
     db: &C,
     conversation_id: &str,
-    bot_id: &str,
-) -> Result<Vec<String>, DbErr> {
+) -> Result<Vec<(String, String)>, DbErr> {
     let ids: Vec<String> = conversation_member::Entity::find()
         .select_only()
         .column(conversation_member::Column::PrincipalId)
         .filter(conversation_member::Column::ConversationId.eq(conversation_id))
         .filter(conversation_member::Column::PrincipalKind.eq("BOT"))
-        .filter(conversation_member::Column::PrincipalId.ne(bot_id))
         .filter(crate::routes::inbox::active_member())
         .order_by_asc(conversation_member::Column::PrincipalId)
         .into_tuple()
         .all(db)
         .await?;
     let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
-    let names = sender_names(db, &refs).await?;
-    Ok(ids.iter().filter_map(|id| names.get(id).cloned()).collect())
+    let mut names = sender_names(db, &refs).await?;
+    Ok(ids
+        .into_iter()
+        .filter_map(|id| {
+            let name = names.remove(&id)?;
+            Some((id, name))
+        })
+        .collect())
 }
 
 /// A bot's name as rooms show it: its own, else its built-in kind's.
@@ -621,9 +628,25 @@ pub(crate) async fn transcript<C: ConnectionTrait>(
             || addressed_to(&lines, bot_id),
         topic_at: topic_at_of(&window),
         trail: tool_trail(bot_id, &window),
+        last_turn: last_turn(bot_id, &window),
         reads: super::taint::reads_of(db, &window, bot_id).await?,
         talking_with,
     })
+}
+
+/// The [`LastTurn`] of `bot_id`'s replies among `window` (oldest first).
+fn last_turn(bot_id: &str, window: &[inbox_entry::Model]) -> Option<LastTurn> {
+    last_turn_of(
+        bot_id,
+        window.iter().filter_map(|entry| {
+            Some(TrailEntry {
+                message_id: &entry.message_id,
+                sender_id: &entry.sender_id,
+                kind: InboxEntryKind::parse(&entry.kind)?,
+                envelope: &entry.envelope,
+            })
+        }),
+    )
 }
 
 /// The trail section of `bot_id`'s replies among `window` (oldest first).
@@ -857,6 +880,7 @@ pub(crate) async fn reaction_turn<C: ConnectionTrait>(
             addressed,
             topic_at: topic_at_of(&window),
             trail: None,
+            last_turn: None,
             reads: super::taint::reads_of(db, &window, bot_id).await?,
             talking_with: None,
         },

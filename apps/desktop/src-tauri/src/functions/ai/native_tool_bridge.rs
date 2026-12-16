@@ -107,6 +107,9 @@ pub struct NativeRunOptions {
     pub reply_stream: Option<flow_like::flow::copilot::reply_stream::ReplySink>,
     /// The person asked to compact the conversation before this reply.
     pub compaction_requested: bool,
+    /// What a headless room turn's participation decision learned about it; the run takes it
+    /// only where it answers what the run's own triage would ask.
+    pub triage: Option<flow_like::flow::copilot::decision::Triage>,
 }
 
 impl NativeRunOptions {

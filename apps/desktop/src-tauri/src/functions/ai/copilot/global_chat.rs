@@ -3,6 +3,8 @@
 mod bot_chat;
 mod bot_talk;
 
+pub(crate) use bot_chat::local_triage_context;
+
 use super::attachments::{resolve_attachment_images, with_chat_file_handles};
 use super::backend_types::{
     FlowPilotAgentBackendKind, FlowPilotChatBackend, FlowPilotModelSelection,
@@ -31,9 +33,10 @@ use flow_like::{
     flow::copilot::{
         AttachmentManifestEntry, BotToolHost, GlobalDataStudioContext, GlobalOpenBoardContext,
         GlobalPointedAt, PlatformContextInput, bot_platform_context,
+        bot_run::run_bot_chat_with_triage,
         memory::{AssistantMemory, MemoryEntry, MemoryScope, MemoryStatus},
         platform::{PlatformToolBridge, RoomUpdatesBridge},
-        run_bot_chat_with_talk, run_platform_chat,
+        run_platform_chat,
     },
     models::llm::ModelUsageContext,
 };
@@ -735,6 +738,7 @@ pub async fn global_chat_native(
     let shared_context = options.shared_context.take();
     let suppress_owner_notifications = options.suppress_owner_notifications;
     let compaction_requested = options.compaction_requested;
+    let host_triage = options.triage.take();
     let legacy_memory_allowed = allows_legacy_owner_memory(
         options.legacy_memory_allowed,
         bot_memory.as_ref().map(|source| source.use_owner_memory),
@@ -1375,8 +1379,15 @@ pub async fn global_chat_native(
                 // Model and tool state must not inflate the enclosing native run's future.
                 let platform_chat = async {
                     match bot {
-                        Some(bot) => {
-                            Box::pin(run_bot_chat_with_talk(
+                        Some(mut bot) => {
+                            let triage = host_triage.and_then(|triage| {
+                                flow_like_bot_host::triage::accept(
+                                    std::sync::Arc::make_mut(&mut bot.context),
+                                    profile.as_deref().map_or("", |profile| profile.id.as_str()),
+                                    Some(triage),
+                                )
+                            });
+                            Box::pin(run_bot_chat_with_triage(
                                 model_state.clone(),
                                 profile,
                                 bot.context,
@@ -1391,6 +1402,7 @@ pub async fn global_chat_native(
                                 memory,
                                 Some(on_token),
                                 talk,
+                                triage,
                             ))
                             .await
                         }

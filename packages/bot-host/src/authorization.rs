@@ -519,6 +519,7 @@ mod tests {
             reply_files: None,
             discussion: None,
             reply_stream: None,
+            triage: None,
         };
         RunnerInference::new(
             Arc::new(DecisionRunner {
@@ -613,6 +614,7 @@ mod tests {
             reply_files: None,
             discussion: None,
             reply_stream: None,
+            triage: None,
         };
         let source = Arc::new(CountingAuthority(Default::default()));
         let inference =

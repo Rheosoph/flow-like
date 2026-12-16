@@ -79,6 +79,9 @@ pub struct TurnJob {
     /// Takes the reply while the model writes it, for a live call on this computer
     /// ([`crate::live_reply`]); a runner given one hands text on as it comes.
     pub reply_stream: Option<flow_like::flow::copilot::reply_stream::ReplySink>,
+    /// What the room's participation decision learned about the turn ([`crate::triage`]); the
+    /// run triages itself without one.
+    pub triage: Option<flow_like::flow::copilot::decision::Triage>,
 }
 
 impl TurnJob {
@@ -159,6 +162,14 @@ pub trait TurnRunner: Send + Sync + 'static {
             None => Ok(Decision::AnswerNow),
         }
     }
+    /// What the run's own triage would ask ([`crate::triage::offer`]), for a host that asks it
+    /// with the participation decision; `None` when the run would not triage.
+    async fn triage_offer(
+        &self,
+        _job: &TurnJob,
+    ) -> Option<flow_like::flow::copilot::decision::TriageOffer> {
+        None
+    }
     async fn run(&self, job: TurnJob) -> Result<String, RunError>;
     fn cancel(&self, run_id: &str);
 }
@@ -211,6 +222,7 @@ pub fn participation_request(
                 .and_then(|requester| requester.talking_with.as_ref())
                 .map(|partner| partner.decision_context()),
             "interaction": if call { "call" } else { "chat" },
+            "can_react": !call,
             "recent_messages": recent,
         }),
         participants,

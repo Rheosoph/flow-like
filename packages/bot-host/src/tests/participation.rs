@@ -522,3 +522,180 @@ fn history_cuts_an_interrupted_reply_at_the_heard_share() {
     );
     assert!(heard.contains("cut off"), "{heard}");
 }
+
+mod triaged_room {
+    use super::*;
+    use crate::host::CODE_SETUP;
+    use flow_like::flow::copilot::{
+        decision::{EFFORT_QUESTION, Triage, TriageOffer},
+        turn_hints::TurnEffort,
+    };
+    use flow_like::flow_like_model_provider::systemone::{SystemOneAnswer, SystemOneResponse};
+    use std::collections::BTreeMap;
+
+    struct TriagingRunner {
+        combined_fails: bool,
+        asked: Mutex<Vec<bool>>,
+        triage: Mutex<Option<Option<Triage>>>,
+    }
+
+    fn choice(question: &SystemOneQuestion, chosen: &str) -> SystemOneAnswer {
+        let SystemOneQuestion::Choice { criteria, .. } = question else {
+            panic!("expected a choice")
+        };
+        SystemOneAnswer::Choice {
+            choice: chosen.into(),
+            confidence: 1.0,
+            probabilities: criteria
+                .keys()
+                .map(|id| (id.clone(), if id == chosen { 1.0 } else { 0.0 }))
+                .collect(),
+        }
+    }
+
+    #[async_trait]
+    impl TurnRunner for TriagingRunner {
+        async fn classify(
+            &self,
+            _: &TurnJob,
+            request: &SystemOneRequest,
+        ) -> Result<Option<SystemOneResponse>, RunError> {
+            let triaged = request.questions.contains_key(EFFORT_QUESTION);
+            self.asked.lock().unwrap().push(triaged);
+            if triaged && self.combined_fails {
+                return Err(RunError::Failed {
+                    code: CODE_SETUP.into(),
+                    message: "The proxy rejected the answer".into(),
+                });
+            }
+            Ok(Some(SystemOneResponse {
+                model: "decision".into(),
+                usage: None,
+                extra: BTreeMap::new(),
+                answers: request
+                    .questions
+                    .iter()
+                    .map(|(id, question)| {
+                        let answer = match id.as_str() {
+                            QUESTION => choice(question, "answer_now"),
+                            EFFORT_QUESTION => choice(question, TurnEffort::High.as_str()),
+                            _ => SystemOneAnswer::Noul { noul: 0.5 },
+                        };
+                        (id.clone(), answer)
+                    })
+                    .collect(),
+            }))
+        }
+
+        async fn triage_offer(&self, _: &TurnJob) -> Option<TriageOffer> {
+            Some(TriageOffer {
+                skills: Vec::new(),
+                topic: false,
+                tools: vec![("web_search".into(), "Search the web".into())],
+            })
+        }
+
+        async fn run(&self, job: TurnJob) -> Result<String, RunError> {
+            *self.triage.lock().unwrap() = Some(job.triage);
+            Ok("The primary model answered.".into())
+        }
+
+        fn cancel(&self, _: &str) {}
+    }
+
+    async fn room_turn(combined_fails: bool) -> (Arc<DeviceHub>, Arc<TriagingRunner>, TurnStatus) {
+        let hub = Arc::new(DeviceHub {
+            room: true,
+            memory_ready: true,
+            ..Default::default()
+        });
+        *hub.entries.lock().unwrap() = vec![plain("What should we do?")];
+        hub.turns.lock().unwrap().push(turn("bt_triaged"));
+        let runner = Arc::new(TriagingRunner {
+            combined_fails,
+            asked: Mutex::new(Vec::new()),
+            triage: Mutex::new(None),
+        });
+        let host = AccountHost::new(
+            hub.clone(),
+            runner.clone(),
+            Arc::new(Quiet),
+            Arc::new(Semaphore::new(1)),
+            config(),
+        );
+        let task = tokio::spawn(host.clone().run());
+        let status = tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                if let Some(turn) = host
+                    .turns()
+                    .into_iter()
+                    .find(|turn| turn.finished_at.is_some())
+                {
+                    break turn.status;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the room turn finishes");
+        task.abort();
+        (hub, runner, status)
+    }
+
+    #[tokio::test]
+    async fn a_room_turn_is_triaged_by_its_participation_decision() {
+        let (hub, runner, status) = room_turn(false).await;
+        assert_eq!(status, TurnStatus::Done);
+        assert_eq!(*runner.asked.lock().unwrap(), vec![true]);
+        let triage = runner.triage.lock().unwrap().clone().expect("the bot ran");
+        assert_eq!(triage.unwrap().effort, Some(TurnEffort::High));
+        assert!(hub.has(|call| matches!(call, Call::Send(_))));
+    }
+
+    #[tokio::test]
+    async fn a_failed_combined_decision_still_decides_and_the_run_triages_itself() {
+        let (hub, runner, status) = room_turn(true).await;
+        assert_eq!(status, TurnStatus::Done);
+        assert_eq!(*runner.asked.lock().unwrap(), vec![true, false]);
+        let triage = runner.triage.lock().unwrap().clone().expect("the bot ran");
+        assert_eq!(triage, None);
+        assert!(hub.has(|call| matches!(call, Call::Send(_))));
+    }
+}
+
+#[tokio::test]
+async fn a_reaction_posts_one_entry_and_runs_no_model_even_when_addressed() {
+    let mut entry = plain("thanks!");
+    entry.envelope["body"]["mentions"] = json!(["bot"]);
+    let trigger = entry.message_id.clone();
+    let (hub, runner, status) =
+        classified_entry(true, Some(Decision::React("\u{1f44d}".into())), None, entry).await;
+    assert_eq!(status, TurnStatus::Done);
+    assert_eq!(runner.classified.load(Ordering::SeqCst), 1);
+    assert_eq!(runner.ran.load(Ordering::SeqCst), 0);
+    let sends = hub
+        .calls()
+        .iter()
+        .filter(|call| matches!(call, Call::Send(_)))
+        .count();
+    assert_eq!(sends, 1);
+    assert!(hub.has(|call| matches!(call, Call::Send(message)
+        if message["kind"] == "reaction"
+            && message["envelope"]["body"]["target"] == trigger.as_str()
+            && message["envelope"]["body"]["emoji"] == "\u{1f44d}")));
+    assert!(!hub.has(|call| *call == Call::Silent));
+}
+
+#[tokio::test]
+async fn a_reaction_in_a_call_answers_instead() {
+    let (hub, runner, status) = classified_entry(
+        false,
+        Some(Decision::React("\u{1f44d}".into())),
+        None,
+        spoken(&[]),
+    )
+    .await;
+    assert_eq!(status, TurnStatus::Done);
+    assert_eq!(runner.ran.load(Ordering::SeqCst), 1);
+    assert!(!hub.has(|call| matches!(call, Call::Send(message) if message["kind"] == "reaction")));
+}

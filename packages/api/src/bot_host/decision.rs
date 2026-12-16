@@ -4,7 +4,7 @@
 use axum::{Extension, Json, body::to_bytes, extract::State, http::HeaderMap};
 use flow_like::flow::copilot::{
     BotRunContext,
-    decision::{self, Decision, DecisionParticipant},
+    decision::{self, Decision, DecisionParticipant, Triage, TriageOffer},
 };
 use flow_like::flow_like_model_provider::systemone::{SystemOneRequest, SystemOneResponse};
 use flow_like_types::inbox::InboxEntryKind;
@@ -53,6 +53,21 @@ pub(super) async fn evaluate(
     transcript: &Transcript,
     addressed: bool,
 ) -> Result<Decision, ApiError> {
+    evaluate_with_triage(state, turn, bot, bit_id, transcript, addressed, None)
+        .await
+        .map(|(decided, _)| decided)
+}
+
+/// The participation decision, and with `offer` the turn's triage in the same model call.
+pub(super) async fn evaluate_with_triage(
+    state: &AppState,
+    turn: &bot_turn::Model,
+    bot: &BotRunContext,
+    bit_id: &str,
+    transcript: &Transcript,
+    addressed: bool,
+    offer: Option<&TriageOffer>,
+) -> Result<(Decision, Option<Triage>), ApiError> {
     let participants = participants(&state.db, &turn.conversation_id).await?;
     let trigger_kind = history::entry_kind(
         &state.db,
@@ -85,6 +100,7 @@ pub(super) async fn evaluate(
         "instructions": decision::excerpt(bot.instructions.as_deref().unwrap_or_default(), 2_000),
         "description": bot.description,
         "addressed": addressed,
+        "can_react": trigger_kind != Some(InboxEntryKind::Transcript),
         "interaction": if trigger_kind == Some(InboxEntryKind::Transcript) { "call" } else { "chat" },
         "history": history,
         "reactions": reactions,
@@ -95,10 +111,47 @@ pub(super) async fn evaluate(
             .map(|partner| partner.decision_context()),
         "message": decision::excerpt(&transcript.prompt, 4_000),
     }), &participants).map_err(|e| ApiError::bad_request(e.to_string()))?;
-    let response = invoke(state, turn, bit_id, &request).await?;
+    let (request, response, offer) = match with_triage(&request, offer, &turn.bot_id) {
+        Some((triaged, offer)) => match invoke(state, turn, bit_id, &triaged).await {
+            Ok(response) => (triaged, response, Some(offer)),
+            Err(error) => {
+                tracing::warn!(%error, bot_id = turn.bot_id, "The participation decision is asked again without the turn's triage");
+                let response = invoke(state, turn, bit_id, &request).await?;
+                (request, response, None)
+            }
+        },
+        None => {
+            let response = invoke(state, turn, bit_id, &request).await?;
+            (request, response, None)
+        }
+    };
     let decided =
         decision::parse(&request, &response).map_err(|e| ApiError::internal(e.to_string()))?;
-    Ok(decided.answering_addressed(addressed, trigger_kind == Some(InboxEntryKind::Transcript)))
+    let triage =
+        offer.map(|offer| decision::parse_triage(&request, &response, offer, &transcript.prompt));
+    Ok((
+        decided.answering_addressed(addressed, trigger_kind == Some(InboxEntryKind::Transcript)),
+        triage,
+    ))
+}
+
+/// The participation request with the triage's questions added; `None` when there is no triage
+/// or it cannot be asked. A provider validates the whole answer, so a failed call with the triage
+/// is asked again without it.
+fn with_triage<'a>(
+    request: &SystemOneRequest,
+    offer: Option<&'a TriageOffer>,
+    bot_id: &str,
+) -> Option<(SystemOneRequest, &'a TriageOffer)> {
+    let offer = offer?;
+    let mut triaged = request.clone();
+    match decision::add_triage(&mut triaged, offer) {
+        Ok(()) => Some((triaged, offer)),
+        Err(error) => {
+            tracing::warn!(%error, bot_id, "The participation decision runs without the turn's triage");
+            None
+        }
+    }
 }
 
 pub(super) async fn invoke(
