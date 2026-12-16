@@ -26,6 +26,11 @@ use std::collections::HashMap;
 #[cfg(feature = "execute")]
 use super::helpers::{AgentStreamState, StreamHandler, execute_agent_streaming};
 
+#[cfg(feature = "execute")]
+const DEFAULT_EARLY_DONE_THRESHOLD: f64 = flow_like_model_provider::step_done::DEFAULT_THRESHOLD;
+#[cfg(not(feature = "execute"))]
+const DEFAULT_EARLY_DONE_THRESHOLD: f64 = 0.8;
+
 #[crate::register_node]
 #[derive(Default)]
 pub struct SimpleAgentNode {}
@@ -78,6 +83,18 @@ impl SimpleAgentNode {
         }
 
         agent.generative_ui = interactive_ui;
+        let early_done_check: bool = context
+            .evaluate_pin("early_done_check")
+            .await
+            .unwrap_or(false);
+        if early_done_check {
+            agent.early_done_threshold = Some(
+                context
+                    .evaluate_pin("early_done_threshold")
+                    .await
+                    .unwrap_or(DEFAULT_EARLY_DONE_THRESHOLD),
+            );
+        }
 
         // Store function references - tools will be generated at execution time
         for referenced_node in referenced_functions {
@@ -208,6 +225,22 @@ impl NodeLogic for SimpleAgentNode {
             VariableType::Boolean,
         )
         .set_default_value(Some(json::json!(false)));
+
+        node.add_input_pin(
+            "early_done_check",
+            "Early Done Check",
+            "After a step that changed something, a decision model from the profile judges whether the task is already done while the next step starts. If it is, the next step's tool calls are skipped, so verification actions after the change do not run, and the run ends. The final answer is then the last text the model wrote, or a fixed line saying the task was verified complete. Needs a decision model in the active profile; without one the check never runs",
+            VariableType::Boolean,
+        )
+        .set_default_value(Some(json::json!(false)));
+
+        node.add_input_pin(
+            "early_done_threshold",
+            "Early Done Threshold",
+            "Probability from 0 to 1 at which the early done check ends the run. Only used when Early Done Check is on",
+            VariableType::Float,
+        )
+        .set_default_value(Some(json::json!(DEFAULT_EARLY_DONE_THRESHOLD)));
 
         node.add_output_pin(
             "on_stream",
