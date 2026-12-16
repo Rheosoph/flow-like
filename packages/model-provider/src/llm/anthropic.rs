@@ -239,6 +239,7 @@ impl Claude {
             (Opus | Sonnet, version) if version >= (4, 6) => ClaudeThinking::Adaptive,
             (Opus | Sonnet, version) if version >= (4, 0) => ClaudeThinking::Budget,
             (Sonnet, (3, 7)) => ClaudeThinking::Budget,
+            (Haiku, version) if version >= (5, 0) => ClaudeThinking::Adaptive,
             (Haiku, version) if version >= (4, 5) => ClaudeThinking::Budget,
             _ => ClaudeThinking::Unsupported,
         }
@@ -250,8 +251,8 @@ impl Claude {
         match self.family {
             Fable => self.version >= (5, 1),
             Mythos => self.version >= (5, 1) || self.version == (0, 0),
-            Opus => self.version >= (5, 5),
-            Sonnet | Haiku => false,
+            Opus | Sonnet => self.version >= (5, 5),
+            Haiku => false,
         }
     }
 
@@ -277,8 +278,7 @@ impl Claude {
         match self.family {
             Fable | Mythos => true,
             Opus => self.version >= (4, 7),
-            Sonnet => self.version >= (5, 0),
-            Haiku => false,
+            Sonnet | Haiku => self.version >= (5, 0),
         }
     }
 }
@@ -595,6 +595,7 @@ mod tests {
             ("claude-sonnet-5-5", ClaudeThinking::AdaptiveBetweenTools),
             ("claude-opus-4-8", ClaudeThinking::Adaptive),
             ("claude-sonnet-4-6", ClaudeThinking::Adaptive),
+            ("claude-haiku-5-5", ClaudeThinking::Adaptive),
             ("claude-opus-4-5", ClaudeThinking::Budget),
             ("claude-haiku-4-5", ClaudeThinking::Budget),
             ("claude-3-7-sonnet-latest", ClaudeThinking::Budget),
@@ -665,13 +666,32 @@ mod tests {
 
     #[test]
     fn current_models_drop_rejected_sampling() {
-        let fixed = enforce_model_constraints(
-            "claude-opus-4-7",
-            request(json!({"top_p": 0.9, "output_config": {"effort": "high"}})),
-        );
+        for model in ["claude-opus-4-7", "claude-haiku-5-5"] {
+            let fixed = enforce_model_constraints(
+                model,
+                request(json!({"top_p": 0.9, "output_config": {"effort": "high"}})),
+            );
 
-        assert_eq!(fixed.temperature, None);
-        assert!(fixed.additional_params.unwrap().get("top_p").is_none());
+            assert_eq!(fixed.temperature, None, "{model}");
+            assert!(
+                fixed.additional_params.unwrap().get("top_p").is_none(),
+                "{model}"
+            );
+        }
+    }
+
+    #[test]
+    fn haiku_5_5_thinks_adaptively_and_never_with_a_budget() {
+        let mut history = history("claude-haiku-5-5");
+        history.thinking = Some(HistoryThinking::Mid);
+        let params = messages_params(&history, Claude::parse("claude-haiku-5-5"));
+        assert_eq!(params["thinking"], json!({"type": "adaptive"}));
+        assert_eq!(params["output_config"]["effort"], "medium");
+
+        history.thinking = Some(HistoryThinking::Off);
+        let params = messages_params(&history, Claude::parse("claude-haiku-5-5"));
+        assert_eq!(params["thinking"], json!({"type": "disabled"}));
+        assert!(params.get("output_config").is_none());
     }
 
     #[test]
@@ -713,6 +733,7 @@ mod tests {
 
         for model in [
             "claude-opus-5-5",
+            "claude-sonnet-5-5",
             "claude-fable-5-1",
             "claude-mythos-preview",
         ] {
@@ -727,7 +748,13 @@ mod tests {
                 "{model}"
             );
         }
-        for model in ["claude-opus-5", "claude-fable-5", "claude-sonnet-4-6"] {
+        for model in [
+            "claude-opus-5",
+            "claude-fable-5",
+            "claude-sonnet-5",
+            "claude-sonnet-4-6",
+            "claude-haiku-5-5",
+        ] {
             assert!(
                 matches!(forced(model).tool_choice, Some(ToolChoice::Specific { .. })),
                 "{model} still accepts forced tool use"
