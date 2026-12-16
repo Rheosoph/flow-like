@@ -29,10 +29,6 @@ bundled-python = [
     "flow-like-catalog-build-helper/code-interpreter-build",
 ]
 
-[[example]]
-name = "precompile_ios"
-required-features = ["execute"]
-
 [dependencies]
 flow-like-catalog-core.workspace = true
 flow-like-runtime = { workspace = true, features = ["flow-metadata"] }

@@ -93,6 +93,9 @@ pub struct RuntimeConfig {
     pub aot_cache_dir: Option<PathBuf>,
     /// Compile the engine with fuel metering so runs can carry a fuel budget.
     pub fuel_metering: bool,
+    /// Build the engine iOS runs (Pulley bytecode, iOS memory reservations) on any host. iOS
+    /// gets it either way: it may not map executable memory.
+    pub pulley: bool,
 }
 
 // ─── Workspace info ───────────────────────────────────────────────────────────
@@ -535,6 +538,9 @@ impl PyodideRuntime {
             fuel_metering: config.fuel_metering,
             ..WasmConfig::production()
         };
+        if config.pulley {
+            wasm_config = wasm_config.with_target("pulley64").with_ios_memory_layout();
+        }
         if let Some(dir) = &config.aot_cache_dir {
             wasm_config.cache_dir = Some(dir.clone());
         }

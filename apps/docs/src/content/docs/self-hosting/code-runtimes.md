@@ -106,15 +106,22 @@ language it cannot run with a clear error.
 
 ## iOS
 
-iOS forbids generating native code, so the sandbox needs interpreters precompiled to
-Pulley bytecode. Until the app ships and loads those, iOS reports no languages and
-bots are not offered `code_run`. The release step builds one `.cwasm` per runtime:
+iOS forbids generating native code, so on an iPhone or iPad the sandbox compiles each
+runtime to Pulley bytecode, which Wasmtime interprets. It downloads the same files as
+every other platform and compiles them on the device on first use (about 3 seconds for
+Python and 12 for the `packages` build on an Apple-silicon Mac; a phone may take
+longer). The result is cached until iOS clears the app's caches.
 
-```bash
-cargo run -p flow-like-catalog-code-interpreter --features execute \
-  --example precompile_ios -- python.wasm python-ios.cwasm
-```
+Interpreted code is slow. Measured on an Apple-silicon Mac running the iOS engine,
+Python runs 40–60 times slower than with Wasmtime's compiler (second run, interpreter
+already compiled):
 
-The example uses the engine settings the on-device sandbox must use (fuel metering,
-iOS memory layout, Wasmtime 48). Publish the output next to the matching `.wasm`; the
-cache key is the hash of the `.wasm` plus `ios-pulley64-wt48`.
+| Run | Compiled (macOS) | Pulley (iOS engine) |
+|---|---|---|
+| Small Python program | 0.3 s | 11 s |
+| numpy and matplotlib, one plot saved as PNG | 1 s | 55 s |
+| JavaScript one-liner | under 0.01 s | under 0.03 s |
+
+A bot run on iOS therefore gets up to 5 minutes instead of 2. iOS does not meter fuel,
+because fuel checks cost Pulley a quarter of its speed; the time limit still stops a
+run.

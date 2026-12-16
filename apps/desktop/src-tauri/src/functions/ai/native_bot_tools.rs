@@ -106,8 +106,7 @@ fn code_languages() -> Vec<String> {
     Vec::new()
 }
 
-/// The bot-tools tools this build links and this platform can run: no code where there is no
-/// interpreter (iOS).
+/// The bot-tools tools this build links and this platform can run: no shell on mobile.
 pub(crate) fn host_tools() -> HostTools {
     let tools = HostTools::linked()
         .with_code_languages(&code_languages())
@@ -594,11 +593,18 @@ fn pinned_vision(bot: &BotRunContext) -> Option<&str> {
         .filter(|id| !id.is_empty())
 }
 
+/// iOS interprets bot code (Pulley), 40–60× slower than a JIT, so a run gets more time there.
 fn desktop_limits() -> Limits {
+    let defaults = Limits::default();
     Limits {
         data_memory_bytes: 1024 * 1024 * 1024,
         code_memory_bytes: 1024 * 1024 * 1024,
-        ..Limits::default()
+        code_wall_time_secs: if cfg!(target_os = "ios") {
+            300
+        } else {
+            defaults.code_wall_time_secs
+        },
+        ..defaults
     }
 }
 
