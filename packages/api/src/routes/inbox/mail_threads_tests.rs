@@ -315,6 +315,7 @@ async fn a_sent_mail_is_recorded_for_the_owner_and_wakes_no_turn() {
         .unwrap();
     let item = mail_item(&owner_copy).unwrap();
     assert_eq!(item.direction, "out");
+    assert!(item.recipient.is_none() && item.recipient_tag.is_none());
     assert_eq!(item.text, "Thanks, paid.");
     assert_eq!(item.subject, "Re: Invoice");
     assert!(item.authenticated);
@@ -334,9 +335,36 @@ async fn the_thread_view_reads_inbound_triggers_and_ignores_other_chatter() {
         .unwrap();
     let item = mail_item(&owner_copy).unwrap();
     assert_eq!(item.direction, "in");
+    assert!(item.recipient.is_none() && item.recipient_tag.is_none());
     assert_eq!(item.subject, "Invoice");
     assert!(item.authenticated);
     assert_eq!(item.attachments.as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn project_tags_reach_the_bot_and_its_owner_independently_of_the_to_header() {
+    let db = setup().await;
+    let id = mail_conversation(&db, &thread(&db).await).await;
+    let mut body = trigger("m1");
+    let payload = body.payload.as_mut().unwrap();
+    payload["recipient"] = json!("felix+ERP-A7b@flow-like.me");
+    payload["recipient_tag"] = json!("ERP-A7b");
+    write_trigger_in(&db, &id, "user-a", "mail-1", &body, at(2))
+        .await
+        .unwrap();
+    let entries = copies(&db, "mail-1").await;
+    let owner = entries.iter().find(|e| e.inbox_id == "user-a").unwrap();
+    let mail = mail_item(owner).unwrap();
+    assert_eq!(
+        mail.recipient.as_deref(),
+        Some("felix+ERP-A7b@flow-like.me")
+    );
+    assert_eq!(mail.recipient_tag.as_deref(), Some("ERP-A7b"));
+    assert_eq!(mail.to, json!([]));
+    let bot = entries.iter().find(|e| e.inbox_id == "bot_m").unwrap();
+    let trigger = TriggerBody::parse(&bot.envelope["body"]).unwrap();
+    assert!(trigger.render().contains("felix+ERP-A7b@flow-like.me"));
+    assert_eq!(trigger.payload.unwrap()["recipient_tag"], "ERP-A7b");
 }
 
 #[tokio::test]

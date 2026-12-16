@@ -146,6 +146,16 @@ pub struct InboundEmail {
     pub automated: bool,
 }
 
+impl InboundEmail {
+    /// Only the first plus separates the registered name from the sender's tag.
+    pub fn split_recipient_local(local: &str) -> (&str, Option<&str>) {
+        match local.split_once('+') {
+            Some((base, tag)) => (base, (!tag.is_empty()).then_some(tag)),
+            None => (local, None),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

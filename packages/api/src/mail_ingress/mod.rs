@@ -203,6 +203,7 @@ pub(crate) fn run_as_binding(sink: &event_sink::Model) -> String {
 /// An active event that a recipient address reaches, and who its sink runs as.
 struct Target {
     address: address::Address,
+    recipient: String,
     event: Event,
     run_as: String,
 }
@@ -210,25 +211,9 @@ struct Target {
 async fn resolve(
     state: &AppState,
     claims: &SinkTriggerClaims,
-    raw: &str,
+    recipient: &address::Recipient,
 ) -> Result<Option<Target>, ApiError> {
-    let Some(domain) = address::domain(state) else {
-        return Ok(None);
-    };
-    let normalized = raw.trim().to_ascii_lowercase();
-    let Some((local, actual_domain)) = normalized.split_once('@') else {
-        return Ok(None);
-    };
-    if actual_domain != domain || local.is_empty() || normalized.len() > 320 {
-        return Ok(None);
-    }
-    let address = address::Address::find_by_statement(statement(
-        r#"SELECT * FROM "InboundMailAddress" WHERE "address"=$1 AND "active"=TRUE"#,
-        vec![normalized.into()],
-    ))
-    .one(&state.db)
-    .await?;
-    let Some(address) = address else {
+    let Some(address) = recipient.event_address(&state.db).await? else {
         return Ok(None);
     };
     if !allowed(claims, &address.app_id) {
@@ -239,6 +224,7 @@ async fn resolve(
     };
     Ok(Some(Target {
         run_as: run_as_binding(&sink),
+        recipient: recipient.full.clone(),
         address,
         event,
     }))
@@ -246,7 +232,7 @@ async fn resolve(
 
 #[derive(Serialize, ToSchema)]
 pub struct RecipientResponse {
-    /// Whether mail for this address reaches an active event.
+    /// Whether mail for this address reaches an active event or bot.
     accepted: bool,
 }
 
@@ -268,8 +254,17 @@ pub(crate) async fn recipient(
     IngressAuth(claims): IngressAuth,
     Path(address): Path<String>,
 ) -> Result<Json<RecipientResponse>, ApiError> {
-    let accepted = resolve(&state, &claims, &address).await?.is_some()
-        || bot::resolve(&state, &claims, &address).await?.is_some();
+    let accepted = match state
+        .mail_automation
+        .domain()
+        .and_then(|domain| address::Recipient::parse(domain, &address))
+    {
+        Some(recipient) => {
+            resolve(&state, &claims, &recipient).await?.is_some()
+                || bot::resolve(&state, &claims, recipient).await?.is_some()
+        }
+        None => false,
+    };
     Ok(Json(RecipientResponse { accepted }))
 }
 
@@ -515,13 +510,13 @@ async fn reject(
     targets: Targets,
 ) -> Result<(), ApiError> {
     let timestamp = now();
-    for ((app, event), Target { address, .. }) in targets {
+    for ((app, event), Target { recipient, .. }) in targets {
         let id = digest(&[&input.source, &input.delivery_id, &app, &event]);
         let envelope = Envelope {
             source: input.source.clone(),
             delivery_id: input.delivery_id.clone(),
             envelope_from: input.envelope_from.clone(),
-            recipient: address.address,
+            recipient,
             s3: input.s3.clone(),
             raw_object: None,
             authentication: input.authentication.clone(),
@@ -579,18 +574,21 @@ pub(crate) async fn ingest(
     let message_id = digest(&[&input.source, &input.delivery_id]);
     log_reserved(&state, &input);
     let mut targets = Targets::new();
-    for recipient in &input.recipients {
-        if let Some(target) = resolve(&state, &claims, recipient).await? {
+    let mut bot_targets = std::collections::BTreeMap::new();
+    let Some(domain) = state.mail_automation.domain() else {
+        return Ok(ingest_response(message_id, "ignored"));
+    };
+    for raw in &input.recipients {
+        let Some(recipient) = address::Recipient::parse(domain, raw) else {
+            continue;
+        };
+        if let Some(target) = resolve(&state, &claims, &recipient).await? {
             let key = (
                 target.address.app_id.clone(),
                 target.address.event_id.clone(),
             );
             targets.entry(key).or_insert(target);
-        }
-    }
-    let mut bot_targets = std::collections::BTreeMap::new();
-    for recipient in &input.recipients {
-        if let Some(target) = bot::resolve(&state, &claims, recipient).await? {
+        } else if let Some(target) = bot::resolve(&state, &claims, recipient).await? {
             bot_targets.entry(target.bot.id.clone()).or_insert(target);
         }
     }
@@ -639,7 +637,7 @@ pub(crate) async fn ingest(
             source: input.source.clone(),
             delivery_id: input.delivery_id.clone(),
             envelope_from: input.envelope_from.clone(),
-            recipient: target.address.address,
+            recipient: target.recipient,
             s3: input.s3.clone(),
             raw_object: raw_object.clone(),
             authentication: input.authentication.clone(),

@@ -291,14 +291,14 @@ asynchronous executor. Repeated receipt notifications use the same delivery ID.
 
 ### Use the event outputs
 
-The [Inbound Email Event](/nodes/events/events-inbound-email/) (version 4) has
+The [Inbound Email Event](/nodes/events/events-inbound-email/) (version 5) has
 these outputs besides its execution pin:
 
 | Output | Type | Contents |
 | --- | --- | --- |
 | Message | `MailMessageRef` | The stored delivery, for Reply Platform Email |
 | Mail Session | `MailSession` | The app and event that own the address, for Send Platform Email |
-| Addresses | Struct | `sender`, `from`, `to`, `cc`, `reply_to`, the SMTP `envelope_from`, and the receiving `recipient` |
+| Addresses | Struct | `sender`, `from`, `to`, `cc`, `reply_to`, the SMTP `envelope_from`, the full `recipient`, and the optional [plus tag](/apps/events/#route-incoming-mail-by-plus-tag) in `recipient_tag` |
 | Content | Struct | `subject`, `text` and `html` previews, `text_truncated`, `html_truncated`, and the complete bodies as `text_path` and `html_path` files |
 | Attachments | `InboundEmailAttachment[]` | Per attachment: `filename`, `content_type`, `size`, `path` (FlowPath), `content_id`, `disposition`, `charset`, and `embedded` |
 | Delivery | Struct | `automated`, `expires_at`, `raw_path` (the original MIME message), `omitted_attachments`, `received_at`, `message_id`, `provider_delivery_id`, `headers`, and `authentication` |

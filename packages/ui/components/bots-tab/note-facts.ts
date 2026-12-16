@@ -17,6 +17,7 @@ export interface MailFacts {
 	readonly from: readonly MailAddress[];
 	readonly to: readonly MailAddress[];
 	readonly cc: readonly MailAddress[];
+	readonly taggedRecipient?: string;
 	readonly subject: string;
 	readonly body: string;
 	/** The sender's domain passed SPF/DKIM; anything else may be spoofed. */
@@ -68,10 +69,14 @@ export function addressLabel(address: MailAddress): string {
 export function mailFacts(trigger: ConversationTrigger): MailFacts | null {
 	if (trigger.source !== "email" || !isRecord(trigger.payload)) return null;
 	const mail = trigger.payload;
+	const recipient = stringField(mail.recipient);
 	return {
 		from: addresses(mail.from),
 		to: addresses(mail.to),
 		cc: addresses(mail.cc),
+		...(recipient && stringField(mail.recipient_tag)
+			? { taggedRecipient: recipient }
+			: {}),
 		subject: stringField(mail.subject) ?? trigger.title,
 		body: typeof mail.text === "string" ? mail.text : "",
 		authenticated: mail.authenticated === true,
@@ -127,7 +132,7 @@ export function payloadText(value: unknown): string {
 /** What the hover card previews: the mail body, the webhook body, or the bot's instruction. */
 export function triggerPreview(trigger: ConversationTrigger): string {
 	const mail = mailFacts(trigger);
-	if (mail?.body.trim()) return mail.body;
+	if (mail?.taggedRecipient || mail?.body.trim()) return mail.body;
 	const hook = webhookFacts(trigger);
 	if (hook) return payloadText(hook.body);
 	return trigger.text;

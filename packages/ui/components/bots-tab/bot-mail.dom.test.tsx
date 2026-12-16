@@ -59,6 +59,12 @@ const received: IBotMail = {
 	],
 };
 
+const tagged: IBotMail = {
+	...received,
+	recipient: "bot+ERP-ABC123@flow-like.me",
+	recipient_tag: "ERP-ABC123",
+};
+
 let container: HTMLElement;
 let root: ReturnType<typeof createRoot>;
 
@@ -115,6 +121,7 @@ describe("the Mail tab", () => {
 	test("a received mail flags an unverified sender and links attachments to Files", async () => {
 		await show(createElement(MailBubble, { mail: received }));
 		expect(container.textContent).toContain("could not be verified");
+		expect(container.textContent).not.toContain("Delivered to");
 		const link = container.querySelector("a");
 		expect(link?.textContent).toContain("invoice.pdf");
 		expect(link?.getAttribute("href")).toContain("/library/config/storage");
@@ -122,11 +129,47 @@ describe("the Mail tab", () => {
 		await hide();
 	});
 
+	test("a forwarded mail shows the exact delivery tag alongside the original To header", async () => {
+		await show(
+			createElement(MailBubble, {
+				mail: { ...tagged, to: ["bot+erp-abc123@flow-like.me"] },
+			}),
+		);
+		const header = container.querySelector("header")?.textContent;
+		expect(header).toContain("bot+erp-abc123@flow-like.me");
+		expect(header).toContain("Delivered to bot+ERP-ABC123@flow-like.me");
+		await hide();
+	});
+
+	test("a Bcc delivery shows the tagged address even without a To header", async () => {
+		await show(createElement(MailBubble, { mail: { ...tagged, to: [] } }));
+		const header = container.querySelector("header")?.textContent;
+		expect(header).toContain("Delivered to bot+ERP-ABC123@flow-like.me");
+		expect(header).not.toContain(" -> ");
+		await hide();
+	});
+
+	test("a tagged address already in To appears once", async () => {
+		await show(
+			createElement(MailBubble, {
+				mail: {
+					...tagged,
+					to: [{ name: "Accounts", email: tagged.recipient }],
+				},
+			}),
+		);
+		expect(container.textContent).toContain(
+			"Accounts <bot+ERP-ABC123@flow-like.me>",
+		);
+		expect(container.textContent).not.toContain("Delivered to");
+		await hide();
+	});
+
 	test("a sent mail is marked as sent and never as unverified", async () => {
 		await show(
 			createElement(MailBubble, {
 				mail: {
-					...received,
+					...tagged,
 					direction: "out",
 					authenticated: true,
 					from: "bot@flow-like.me",
@@ -136,6 +179,8 @@ describe("the Mail tab", () => {
 		);
 		expect(container.textContent).toContain("Sent");
 		expect(container.textContent).not.toContain("could not be verified");
+		expect(container.textContent).not.toContain("Delivered to");
+		expect(container.textContent).not.toContain("ERP-ABC123");
 		await hide();
 	});
 });

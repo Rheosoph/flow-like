@@ -4,7 +4,7 @@
 //! event's, and only the same bot may take it back until the quarantine ends.
 
 use super::{
-    address::{domain, normalize_alias},
+    address::{domain, normalize_alias, reject_tagged_alias},
     digest,
     limits::{self, Counter, Window},
     now, statement,
@@ -354,6 +354,7 @@ pub(crate) async fn claim_in<C: ConnectionTrait>(
     bot_id: &str,
     address: &str,
 ) -> Result<(), ApiError> {
+    reject_tagged_alias(address)?;
     release_in(db, bot_id).await?;
     let timestamp = now();
     let result = db

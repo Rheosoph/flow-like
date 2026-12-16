@@ -350,6 +350,16 @@ function AttachmentChip({
 export function MailBubble({ mail }: Readonly<{ mail: IBotMail }>) {
 	const { t } = useTranslation("bots");
 	const outgoing = mail.direction === "out";
+	const to = addressList(mail.to);
+	const taggedRecipient =
+		!outgoing && mail.recipient_tag ? mail.recipient : null;
+	const shownInTo =
+		taggedRecipient &&
+		mail.to?.some(
+			(address) =>
+				(typeof address === "string" ? address : address.email) ===
+				taggedRecipient,
+		);
 	return (
 		<article
 			data-slot="bot-mail-item"
@@ -362,14 +372,21 @@ export function MailBubble({ mail }: Readonly<{ mail: IBotMail }>) {
 						? t("panel.mail.sent", "Sent")
 						: t("panel.mail.received", "Received")}
 				</Badge>
-				<span className="min-w-0 truncate">
+				<span
+					className={shownInTo ? "min-w-0 wrap-anywhere" : "min-w-0 truncate"}
+				>
 					{addressList(mail.from)}
-					{" -> "}
-					{addressList(mail.to)}
+					{to && ` -> ${to}`}
 				</span>
 				<time className="ml-auto" dateTime={mail.at}>
 					{formatRelativeTime(new Date(mail.at))}
 				</time>
+				{taggedRecipient && !shownInTo && (
+					<span className="basis-full wrap-anywhere">
+						{t("panel.mail.deliveredTo", "Delivered to")}{" "}
+						<bdi className="font-mono">{taggedRecipient}</bdi>
+					</span>
+				)}
 			</header>
 			{!outgoing && !mail.authenticated && (
 				<p className="flex items-center gap-1.5 rounded-md bg-destructive/10 px-2 py-1 text-xs text-destructive">

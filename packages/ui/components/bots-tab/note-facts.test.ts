@@ -65,6 +65,22 @@ describe("mail facts", () => {
 		expect(mailFacts(trigger({}))).toBeNull();
 		expect(mailFacts(trigger({ source: "email" }))).toBeNull();
 	});
+
+	test("a tagged delivery keeps its project ID in the bot input and out of an empty body preview", () => {
+		const mail = trigger({
+			source: "email",
+			text: "Delivered to bot+ERP-A7b@example.com",
+			payload: {
+				recipient: "bot+ERP-A7b@example.com",
+				recipient_tag: "ERP-A7b",
+				to: [],
+				text: "",
+			},
+		});
+		expect(mailFacts(mail)?.taggedRecipient).toBe("bot+ERP-A7b@example.com");
+		expect(triggerModelText(mail)).toContain('"recipient_tag":"ERP-A7b"');
+		expect(triggerPreview(mail)).toBe("");
+	});
 });
 
 describe("webhook facts", () => {

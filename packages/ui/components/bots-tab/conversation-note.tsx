@@ -310,6 +310,16 @@ function MailSection({ mail }: Readonly<{ mail: MailFacts }>) {
 		{ term: t("crew.note.mail.to", "To"), list: mail.to },
 		{ term: t("crew.note.mail.cc", "Cc"), list: mail.cc },
 	].filter((row) => row.list.length > 0);
+	const recipient = mail.taggedRecipient;
+	if (
+		recipient &&
+		![...mail.to, ...mail.cc].some((a) => a.email === recipient)
+	) {
+		rows.push({
+			term: t("panel.mail.deliveredTo", "Delivered to"),
+			list: [{ email: recipient }],
+		});
+	}
 	const ShieldIcon = mail.authenticated ? ShieldCheckIcon : ShieldAlertIcon;
 	return (
 		<div className="flex flex-col gap-4">

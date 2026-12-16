@@ -912,6 +912,9 @@ export interface IBotMail {
 	from: IMailAddress[] | string;
 	to: IMailAddress[] | string[];
 	cc: IMailAddress[] | string[];
+	/** The SMTP delivery address can differ from the visible To header. */
+	recipient?: string | null;
+	recipient_tag?: string | null;
 	subject: string;
 	text: string;
 	/** False when the sender could not be verified. */

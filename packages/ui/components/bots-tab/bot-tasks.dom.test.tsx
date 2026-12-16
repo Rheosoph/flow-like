@@ -340,6 +340,8 @@ describe("TriggerPill", () => {
 						payload: {
 							from: [{ name: "Anna", email: "anna@example.com" }],
 							to: [{ name: "", email: "bot@example.com" }],
+							recipient: "bot+ERP-A7b@example.com",
+							recipient_tag: "ERP-A7b",
 							subject: "Invoice 42",
 							text: "Please pay by Friday.",
 							authenticated: false,
@@ -356,6 +358,8 @@ describe("TriggerPill", () => {
 			'[data-slot="trigger-details"]',
 		);
 		expect(details?.textContent).toContain("anna@example.com");
+		expect(details?.textContent).toContain("Delivered to");
+		expect(details?.textContent).toContain("bot+ERP-A7b@example.com");
 		expect(details?.textContent).toContain("Please pay by Friday.");
 		expect(details?.textContent).toContain("invoice.pdf");
 		expect(details?.textContent).toContain("not verified");
