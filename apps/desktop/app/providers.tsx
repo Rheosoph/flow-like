@@ -17,6 +17,7 @@ import { Toaster } from "@flow-like/flow-like-ui/components/ui/sonner";
 import { TooltipProvider } from "@flow-like/flow-like-ui/components/ui/tooltip";
 import { GlobalUpgradeDialog } from "@flow-like/flow-like-ui/components/upgrade/upgrade-dialog";
 import { useNetworkStatus } from "@flow-like/flow-like-ui/hooks/use-network-status";
+import { shareQueryData } from "@flow-like/flow-like-ui/lib/board-sync/query";
 import { applyCatalogQueryDefaults } from "@flow-like/flow-like-ui/lib/catalog-query";
 import { purgeLegacyPageSurfaceCache } from "@flow-like/flow-like-ui/lib/page-surface-cache";
 import { isWebkitLite } from "@flow-like/flow-like-ui/lib/platform";
@@ -110,6 +111,7 @@ const queryClient = new QueryClient({
 			refetchOnWindowFocus: false,
 			refetchOnReconnect: false,
 			refetchOnMount: true,
+			structuralSharing: shareQueryData,
 			retry: 1,
 			retryDelay: (attemptIndex) => Math.min(1000 * 2 ** attemptIndex, 30000),
 			persister: queryPersister.persisterFn,

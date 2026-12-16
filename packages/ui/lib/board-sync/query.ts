@@ -3,11 +3,19 @@ import {
 	type QueryKey,
 	replaceEqualDeep,
 } from "@tanstack/react-query";
+import { stabilizeDisplayMedia } from "../stable-asset-url";
 import { isBoardSnapshot } from "./identity";
 
-/** Keep sync identities; persisted and legacy responses still use normal cache merging. */
-export function shareBoardSnapshot(previous: unknown, next: unknown): unknown {
-	return isBoardSnapshot(next) ? next : replaceEqualDeep(previous, next);
+/**
+ * Structural sharing for every query. Board snapshots keep their sync identity.
+ * Everything else merges normally after re-signed artwork URLs collapse onto the
+ * ones already shown, so a refetch that only re-signed an avatar is a no-op
+ * instead of a re-render that drops every image to its placeholder.
+ */
+export function shareQueryData(previous: unknown, next: unknown): unknown {
+	return isBoardSnapshot(next)
+		? next
+		: replaceEqualDeep(previous, stabilizeDisplayMedia(next));
 }
 
 export function setSnapshotQueryData<T>(
@@ -20,7 +28,7 @@ export function setSnapshotQueryData<T>(
 		const query = client.getQueryCache().build(client, { queryKey });
 		query.setOptions({
 			...query.options,
-			structuralSharing: shareBoardSnapshot,
+			structuralSharing: shareQueryData,
 		});
 	}
 	client.setQueryData(queryKey, data);

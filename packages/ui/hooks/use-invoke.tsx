@@ -9,10 +9,7 @@ import {
 import { isEqual } from "lodash-es";
 import { useCallback } from "react";
 import { isBoardSnapshot } from "../lib/board-sync/identity";
-import {
-	setSnapshotQueryData,
-	shareBoardSnapshot,
-} from "../lib/board-sync/query";
+import { setSnapshotQueryData, shareQueryData } from "../lib/board-sync/query";
 import { isRecord } from "../lib/response-shape";
 import { useBackend } from "../state/backend-state";
 
@@ -61,7 +58,7 @@ export function useInvoke<T, Args extends any[]>(
 ): UseQueryResult<T, Error> {
 	const backend = useBackend();
 	const query = useQuery<T, Error>({
-		structuralSharing: shareBoardSnapshot,
+		structuralSharing: shareQueryData,
 		queryKey: toQueryKey([
 			backendFn.name || "backendFn",
 			...args,
