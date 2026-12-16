@@ -25,20 +25,11 @@ impl NodeLogic for ComputerWaitNode {
             "Waits for the specified number of milliseconds",
             "Automation/Computer/Wait",
         );
+        node.set_effects(&[]);
         node.set_version(1);
         node.set_flowscript_name("computer", "wait");
         node.add_icon("/flow/icons/computer.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(5)
-                .set_security(5)
-                .set_performance(9)
-                .set_governance(5)
-                .set_reliability(9)
-                .set_cost(10)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);

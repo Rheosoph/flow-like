@@ -1,7 +1,8 @@
 use super::provider::{GOOGLE_PROVIDER_ID, GoogleProvider};
+use super::{READ_EFFECTS, WRITE_EFFECTS};
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic},
+    node::{Node, NodeEffect, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -45,6 +46,11 @@ impl NodeLogic for CreateGoogleMeetNode {
             "Data/Google/Meet",
         );
         node.set_flowscript_name("google.meet", "create");
+        node.set_effects(&[
+            NodeEffect::WritesData,
+            NodeEffect::SendsMessage,
+            NodeEffect::UsesCredentials,
+        ]);
         node.add_icon("/flow/icons/google.svg");
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
@@ -306,6 +312,7 @@ impl NodeLogic for CreateInstantMeetNode {
             "Data/Google/Meet",
         );
         node.set_flowscript_name("google.meet", "instant");
+        node.set_effects(WRITE_EFFECTS);
         node.add_icon("/flow/icons/google.svg");
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
@@ -457,6 +464,7 @@ impl NodeLogic for GetGoogleMeetDetailsNode {
             "Data/Google/Meet",
         );
         node.set_flowscript_name("google.meet", "get");
+        node.set_effects(READ_EFFECTS);
         node.add_icon("/flow/icons/google.svg");
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
@@ -631,6 +639,7 @@ impl NodeLogic for AddMeetToEventNode {
             "Data/Google/Meet",
         );
         node.set_flowscript_name("google.meet", "addToEvent");
+        node.set_effects(WRITE_EFFECTS);
         node.add_icon("/flow/icons/google.svg");
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);

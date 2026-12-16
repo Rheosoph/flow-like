@@ -6,7 +6,7 @@ use flow_like::flow::execution::LogLevel;
 /// Similar to simple agent's streaming behavior but using the built Agent object.
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -47,17 +47,6 @@ impl NodeLogic for StreamInvokeAgentNode {
         node.set_receiver("agent");
         node.add_icon("/flow/icons/bot-invoke.svg");
         node.set_version(5);
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(3)
-                .set_security(4)
-                .set_performance(6)
-                .set_governance(4)
-                .set_reliability(5)
-                .set_cost(4)
-                .build(),
-        );
 
         node.add_input_pin(
             "exec_in",

@@ -5,7 +5,7 @@ use super::session::TelegramSession;
 use super::session::get_telegram_bot;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic},
+    node::{Node, NodeEffect, NodeLogic},
     pin::{PinOptions, ValueType},
     variable::VariableType,
 };
@@ -125,6 +125,7 @@ impl NodeLogic for SendStickerNode {
             "Telegram/Stickers",
         );
         node.add_icon("/flow/icons/telegram.svg");
+        node.set_effects(&[NodeEffect::SendsMessage, NodeEffect::UsesCredentials]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 
@@ -294,6 +295,11 @@ impl NodeLogic for GetStickerSetNode {
             "Telegram/Stickers",
         );
         node.add_icon("/flow/icons/telegram.svg");
+        node.set_effects(&[
+            NodeEffect::ReadsData,
+            NodeEffect::UntrustedInput,
+            NodeEffect::UsesCredentials,
+        ]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 
@@ -391,6 +397,11 @@ impl NodeLogic for GetCustomEmojiStickersNode {
             "Telegram/Stickers",
         );
         node.add_icon("/flow/icons/telegram.svg");
+        node.set_effects(&[
+            NodeEffect::ReadsData,
+            NodeEffect::UntrustedInput,
+            NodeEffect::UsesCredentials,
+        ]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 
@@ -492,6 +503,7 @@ impl NodeLogic for SetStickerSetThumbnailNode {
             "Telegram/Stickers",
         );
         node.add_icon("/flow/icons/telegram.svg");
+        node.set_effects(&[NodeEffect::WritesData, NodeEffect::UsesCredentials]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 
@@ -632,6 +644,7 @@ impl NodeLogic for SetStickerEmojiListNode {
             "Telegram/Stickers",
         );
         node.add_icon("/flow/icons/telegram.svg");
+        node.set_effects(&[NodeEffect::WritesData, NodeEffect::UsesCredentials]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 
@@ -733,6 +746,7 @@ impl NodeLogic for SetStickerKeywordsNode {
             "Telegram/Stickers",
         );
         node.add_icon("/flow/icons/telegram.svg");
+        node.set_effects(&[NodeEffect::WritesData, NodeEffect::UsesCredentials]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 
@@ -843,6 +857,7 @@ impl NodeLogic for SetStickerMaskPositionNode {
             "Telegram/Stickers",
         );
         node.add_icon("/flow/icons/telegram.svg");
+        node.set_effects(&[NodeEffect::WritesData, NodeEffect::UsesCredentials]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 
@@ -952,6 +967,7 @@ impl NodeLogic for DeleteStickerFromSetNode {
             "Telegram/Stickers",
         );
         node.add_icon("/flow/icons/telegram.svg");
+        node.set_effects(&[NodeEffect::WritesData, NodeEffect::UsesCredentials]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 
@@ -1040,6 +1056,7 @@ impl NodeLogic for SetStickerSetTitleNode {
             "Telegram/Stickers",
         );
         node.add_icon("/flow/icons/telegram.svg");
+        node.set_effects(&[NodeEffect::WritesData, NodeEffect::UsesCredentials]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 
@@ -1131,6 +1148,7 @@ impl NodeLogic for DeleteStickerSetNode {
             "Telegram/Stickers",
         );
         node.add_icon("/flow/icons/telegram.svg");
+        node.set_effects(&[NodeEffect::WritesData, NodeEffect::UsesCredentials]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 
@@ -1214,6 +1232,7 @@ impl NodeLogic for UploadStickerFileNode {
             "Telegram/Stickers",
         );
         node.add_icon("/flow/icons/telegram.svg");
+        node.set_effects(&[NodeEffect::WritesData, NodeEffect::UsesCredentials]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 
@@ -1338,6 +1357,7 @@ impl NodeLogic for CreateNewStickerSetNode {
             "Telegram/Stickers",
         );
         node.add_icon("/flow/icons/telegram.svg");
+        node.set_effects(&[NodeEffect::WritesData, NodeEffect::UsesCredentials]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 
@@ -1521,6 +1541,7 @@ impl NodeLogic for AddStickerToSetNode {
             "Telegram/Stickers",
         );
         node.add_icon("/flow/icons/telegram.svg");
+        node.set_effects(&[NodeEffect::WritesData, NodeEffect::UsesCredentials]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 
@@ -1653,6 +1674,7 @@ impl NodeLogic for SetStickerPositionInSetNode {
             "Telegram/Stickers",
         );
         node.add_icon("/flow/icons/telegram.svg");
+        node.set_effects(&[NodeEffect::WritesData, NodeEffect::UsesCredentials]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 
@@ -1753,6 +1775,7 @@ impl NodeLogic for ReplaceStickerInSetNode {
             "Telegram/Stickers",
         );
         node.add_icon("/flow/icons/telegram.svg");
+        node.set_effects(&[NodeEffect::WritesData, NodeEffect::UsesCredentials]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 
@@ -1893,6 +1916,7 @@ impl NodeLogic for SetCustomEmojiStickerSetThumbnailNode {
             "Telegram/Stickers",
         );
         node.add_icon("/flow/icons/telegram.svg");
+        node.set_effects(&[NodeEffect::WritesData, NodeEffect::UsesCredentials]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 

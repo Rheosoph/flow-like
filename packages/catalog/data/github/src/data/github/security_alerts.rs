@@ -2,7 +2,7 @@ use super::provider::{GITHUB_API_VERSION, GITHUB_PROVIDER_ID, GitHubProvider};
 use flow_like::flow::execution::egress::GuardedHttpClient;
 use flow_like::flow::{
     execution::{LogLevel, context::ExecutionContext},
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::{PinOptions, ValueType},
     variable::VariableType,
 };
@@ -408,16 +408,7 @@ fn alert_node<T: JsonSchema + Serialize>(spec: &AlertNodeSpec) -> Node {
     );
 
     node.add_required_oauth_scopes(GITHUB_PROVIDER_ID, vec!["repo", "security_events"]);
-    node.set_scores(
-        NodeScores::new()
-            .set_privacy(5)
-            .set_security(8)
-            .set_performance(7)
-            .set_governance(8)
-            .set_reliability(8)
-            .set_cost(8)
-            .build(),
-    );
+    node.set_effects(super::READ_EFFECTS);
 
     node
 }

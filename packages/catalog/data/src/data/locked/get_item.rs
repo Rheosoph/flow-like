@@ -30,7 +30,7 @@ impl NodeLogic for LockedGetItemNode {
             "Get Locked File",
             "Looks up a write-once, revision-safe file by its ID, or by scope, folder and name, with every version and its lock details",
             "get",
-            5,
+            super::READS,
         );
         add_item_id_pin(
             &mut node,

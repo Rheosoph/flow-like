@@ -8,7 +8,7 @@ use super::{
 use flow_like::flow::execution::egress::GuardedHttpClient;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::{PinOptions, ValueType},
     variable::VariableType,
 };
@@ -207,7 +207,7 @@ impl NodeLogic for SearchSharePointSitesNode {
         node.add_output_pin("error_message", "Error Message", "", VariableType::String);
 
         node.set_long_running(true);
-        node.set_scores(NodeScores::new().set_privacy(5).set_security(7).build());
+        node.set_effects(super::READ_EFFECTS);
         node.add_required_oauth_scopes(MICROSOFT_PROVIDER_ID, vec!["Sites.Read.All"]);
 
         node
@@ -267,6 +267,7 @@ impl NodeLogic for GetSharePointSiteNode {
             "Data/Microsoft/SharePoint",
         );
         node.set_flowscript_name("microsoft.sharepoint", "getSite");
+        node.set_effects(super::READ_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/sharepoint.svg");
 
@@ -397,6 +398,7 @@ impl NodeLogic for ListSharePointDrivesNode {
             "Data/Microsoft/SharePoint",
         );
         node.set_flowscript_name("microsoft.sharepoint", "listDrives");
+        node.set_effects(super::READ_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/sharepoint.svg");
 
@@ -489,6 +491,7 @@ impl NodeLogic for ListSharePointDriveItemsNode {
             "Data/Microsoft/SharePoint",
         );
         node.set_flowscript_name("microsoft.sharepoint", "listDriveItems");
+        node.set_effects(super::READ_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/sharepoint.svg");
 
@@ -746,6 +749,7 @@ impl NodeLogic for GetSharePointDriveItemNode {
             "Data/Microsoft/SharePoint",
         );
         node.set_flowscript_name("microsoft.sharepoint", "getDriveItem");
+        node.set_effects(super::READ_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/sharepoint.svg");
 
@@ -1192,6 +1196,7 @@ impl NodeLogic for DeleteSharePointDriveItemNode {
             "Data/Microsoft/SharePoint",
         );
         node.set_flowscript_name("microsoft.sharepoint", "deleteDriveItem");
+        node.set_effects(super::WRITE_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/sharepoint.svg");
 
@@ -1416,6 +1421,7 @@ impl NodeLogic for CopySharePointDriveItemNode {
             "Data/Microsoft/SharePoint",
         );
         node.set_flowscript_name("microsoft.sharepoint", "copyDriveItem");
+        node.set_effects(super::WRITE_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/sharepoint.svg");
 
@@ -1608,6 +1614,7 @@ impl NodeLogic for SearchSharePointDriveItemsNode {
             "Data/Microsoft/SharePoint",
         );
         node.set_flowscript_name("microsoft.sharepoint", "searchDriveItems");
+        node.set_effects(super::READ_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/sharepoint.svg");
 
@@ -1698,6 +1705,7 @@ impl NodeLogic for ListSharePointListsNode {
             "Data/Microsoft/SharePoint",
         );
         node.set_flowscript_name("microsoft.sharepoint", "listLists");
+        node.set_effects(super::READ_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/sharepoint.svg");
 
@@ -1790,6 +1798,7 @@ impl NodeLogic for GetSharePointListItemsNode {
             "Data/Microsoft/SharePoint",
         );
         node.set_flowscript_name("microsoft.sharepoint", "getListItems");
+        node.set_effects(super::READ_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/sharepoint.svg");
 
@@ -1898,6 +1907,7 @@ impl NodeLogic for GetSharePointListItemNode {
             "Data/Microsoft/SharePoint",
         );
         node.set_flowscript_name("microsoft.sharepoint", "getListItem");
+        node.set_effects(super::READ_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/sharepoint.svg");
 
@@ -2128,6 +2138,7 @@ impl NodeLogic for UpdateSharePointListItemFieldsNode {
             "Data/Microsoft/SharePoint",
         );
         node.set_flowscript_name("microsoft.sharepoint", "updateListItemFields");
+        node.set_effects(super::WRITE_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/sharepoint.svg");
 
@@ -2249,6 +2260,7 @@ impl NodeLogic for DeleteSharePointListItemNode {
             "Data/Microsoft/SharePoint",
         );
         node.set_flowscript_name("microsoft.sharepoint", "deleteListItem");
+        node.set_effects(super::WRITE_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/sharepoint.svg");
 

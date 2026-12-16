@@ -8,7 +8,7 @@ use super::{
 };
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -29,17 +29,6 @@ impl NodeLogic for CopilotInfiniteSessionNode {
         );
         node.set_flowscript_name("github.copilot", "infiniteSession");
         node.add_icon("/flow/icons/github.svg");
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(10)
-                .set_security(10)
-                .set_performance(8)
-                .set_governance(10)
-                .set_reliability(9)
-                .set_cost(7)
-                .build(),
-        );
 
         node.add_input_pin(
             "enabled",
@@ -115,17 +104,6 @@ impl NodeLogic for CopilotSystemMessageNode {
         node.set_flowscript_name("github.copilot", "systemMessage");
         node.add_icon("/flow/icons/github.svg");
 
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(8)
-                .set_security(9)
-                .set_performance(10)
-                .set_governance(9)
-                .set_reliability(10)
-                .set_cost(10)
-                .build(),
-        );
-
         node.add_input_pin(
             "content",
             "Content",
@@ -193,17 +171,6 @@ impl NodeLogic for CopilotCustomAgentNode {
         node.set_flowscript_name("github.copilot", "customAgent");
         node.set_version(1);
         node.add_icon("/flow/icons/github.svg");
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(8)
-                .set_security(8)
-                .set_performance(10)
-                .set_governance(8)
-                .set_reliability(10)
-                .set_cost(10)
-                .build(),
-        );
 
         node.add_input_pin("name", "Name", "Agent identifier", VariableType::String);
 
@@ -291,17 +258,6 @@ impl NodeLogic for CopilotProviderConfigNode {
         );
         node.set_flowscript_name("github.copilot", "providerConfig");
         node.add_icon("/flow/icons/github.svg");
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(4)
-                .set_security(5)
-                .set_performance(10)
-                .set_governance(6)
-                .set_reliability(9)
-                .set_cost(8)
-                .build(),
-        );
 
         node.add_input_pin(
             "base_url",

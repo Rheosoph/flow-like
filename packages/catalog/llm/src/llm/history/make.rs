@@ -1,6 +1,6 @@
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -31,16 +31,6 @@ impl NodeLogic for MakeHistoryNode {
         node.set_version(1);
 
         // Pure helper to allocate an empty History; fully local and cheap.
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(10)
-                .set_security(10)
-                .set_performance(9)
-                .set_governance(9)
-                .set_reliability(10)
-                .set_cost(10)
-                .build(),
-        );
         node.add_input_pin(
             "model_name",
             "Model Name",

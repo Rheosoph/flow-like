@@ -4,7 +4,7 @@ use flow_like::{
     bit::Bit,
     flow::{
         execution::context::ExecutionContext,
-        node::{Node, NodeLogic, NodeScores},
+        node::{Node, NodeLogic},
         pin::PinOptions,
         variable::VariableType,
     },
@@ -43,16 +43,7 @@ impl NodeLogic for AddModelHeadersNode {
         node.add_icon("/flow/icons/settings.svg");
         node.set_version(4);
 
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(5)
-                .set_security(5)
-                .set_performance(9)
-                .set_governance(5)
-                .set_reliability(9)
-                .set_cost(10)
-                .build(),
-        );
+        node.set_effects(&[]);
 
         node.add_input_pin(
             "exec_in",

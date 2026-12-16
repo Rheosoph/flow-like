@@ -6,7 +6,7 @@ use super::{
 use flow_like::{
     flow::{
         execution::context::ExecutionContext,
-        node::{Node, NodeLogic, NodeScores},
+        node::{Node, NodeEffect, NodeLogic},
         pin::{PinOptions, ValueType},
         variable::VariableType,
     },
@@ -33,20 +33,12 @@ const LOOKUP_RETRY: HubRetry = HubRetry {
 };
 
 fn lookup_node(name: &str, label: &str, description: &str, alias: &str, action: &str) -> Node {
-    let mut node = teams_node(
-        name,
-        label,
-        description,
-        alias,
-        NodeScores::new()
-            .set_privacy(4)
-            .set_security(6)
-            .set_performance(6)
-            .set_governance(6)
-            .set_reliability(6)
-            .set_cost(8)
-            .build(),
-    );
+    let mut node = teams_node(name, label, description, alias);
+    node.set_effects(&[
+        NodeEffect::ReadsData,
+        NodeEffect::UntrustedInput,
+        NodeEffect::UsesCredentials,
+    ]);
     node.set_version(1);
     node.add_input_pin("exec_in", "In", action, VariableType::Execution);
     add_session_pin(&mut node, ANY_SESSION);

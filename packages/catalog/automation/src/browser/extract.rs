@@ -1,7 +1,7 @@
 use crate::types::handles::AutomationSession;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic},
+    node::{Node, NodeEffect, NodeLogic},
     variable::VariableType,
 };
 use flow_like_types::{Value, async_trait, json::json};
@@ -25,19 +25,10 @@ impl NodeLogic for BrowserGetTextNode {
             "Gets the text content of an element",
             "Automation/Browser/Extract",
         );
+        node.set_effects(&[NodeEffect::UntrustedInput]);
         node.set_flowscript_name("browser", "getText");
         node.add_icon("/flow/icons/browser.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(4)
-                .set_security(5)
-                .set_performance(9)
-                .set_governance(6)
-                .set_reliability(8)
-                .set_cost(10)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
@@ -134,19 +125,10 @@ impl NodeLogic for BrowserGetAttributeNode {
             "Gets an attribute value of an element",
             "Automation/Browser/Extract",
         );
+        node.set_effects(&[NodeEffect::UntrustedInput]);
         node.set_flowscript_name("browser", "getAttribute");
         node.add_icon("/flow/icons/browser.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(4)
-                .set_security(5)
-                .set_performance(9)
-                .set_governance(6)
-                .set_reliability(8)
-                .set_cost(10)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
@@ -253,19 +235,10 @@ impl NodeLogic for BrowserGetHtmlNode {
             "Gets the HTML content of an element or the entire page",
             "Automation/Browser/Extract",
         );
+        node.set_effects(&[NodeEffect::UntrustedInput]);
         node.set_flowscript_name("browser", "getHtml");
         node.add_icon("/flow/icons/browser.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(3)
-                .set_security(4)
-                .set_performance(8)
-                .set_governance(5)
-                .set_reliability(8)
-                .set_cost(10)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
@@ -380,19 +353,14 @@ impl NodeLogic for BrowserExecuteJsNode {
             "Executes JavaScript code in the browser and returns the result",
             "Automation/Browser/Extract",
         );
+        node.set_effects(&[
+            NodeEffect::ControlsSystem,
+            NodeEffect::ExecutesCode,
+            NodeEffect::UntrustedInput,
+        ]);
         node.set_flowscript_name("browser", "executeJs");
         node.add_icon("/flow/icons/browser.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(2)
-                .set_security(3)
-                .set_performance(8)
-                .set_governance(4)
-                .set_reliability(7)
-                .set_cost(10)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);

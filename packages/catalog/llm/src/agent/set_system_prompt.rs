@@ -3,7 +3,7 @@
 /// The thinking tool allows the agent to reason about complex problems before responding.
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -36,17 +36,6 @@ impl NodeLogic for SetAgentSystemPromptNode {
         node.set_receiver("agent_in");
         node.set_version(2);
         node.add_icon("/flow/icons/bot-invoke.svg");
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(10)
-                .set_security(10)
-                .set_performance(10)
-                .set_governance(10)
-                .set_reliability(10)
-                .set_cost(10)
-                .build(),
-        );
 
         node.add_input_pin(
             "agent_in",

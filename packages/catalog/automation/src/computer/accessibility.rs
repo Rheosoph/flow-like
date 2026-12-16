@@ -3,7 +3,7 @@
 use crate::types::handles::AutomationSession;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic},
+    node::{Node, NodeEffect, NodeLogic},
     variable::VariableType,
 };
 use flow_like_types::{async_trait, json::json};
@@ -63,20 +63,11 @@ impl NodeLogic for ComputerGetAccessibilityTreeNode {
             "Retrieves the accessibility tree for a window (requires platform-specific accessibility APIs)",
             "Automation/Computer/Accessibility",
         );
+        node.set_effects(&[NodeEffect::UntrustedInput]);
         node.set_version(2);
         node.set_flowscript_name("computer", "getAccessibilityTree");
         node.add_icon("/flow/icons/computer.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(5)
-                .set_security(5)
-                .set_performance(6)
-                .set_governance(6)
-                .set_reliability(6)
-                .set_cost(9)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
@@ -222,20 +213,11 @@ impl NodeLogic for ComputerFindAccessibilityElementNode {
             "Finds an element in the accessibility tree by role, name, or other attributes",
             "Automation/Computer/Accessibility",
         );
+        node.set_effects(&[NodeEffect::UntrustedInput]);
         node.set_version(1);
         node.set_flowscript_name("computer", "findAccessibilityElement");
         node.add_icon("/flow/icons/computer.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(5)
-                .set_security(5)
-                .set_performance(6)
-                .set_governance(6)
-                .set_reliability(6)
-                .set_cost(9)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
@@ -718,6 +700,7 @@ impl NodeLogic for ComputerAccessibilityActionNode {
             "Invokes, focuses, selects, expands, collapses, or edits a native accessible element",
             "Automation/Computer/Accessibility",
         );
+        node.set_effects(&[NodeEffect::ControlsSystem]);
         node.set_version(1);
         node.set_flowscript_name("computer", "accessibilityAction");
         node.add_icon("/flow/icons/computer.svg");

@@ -2,7 +2,7 @@ use crate::data::datafusion::session::DataFusionSession;
 use crate::data::path::FlowPath;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::{PinOptions, ValueType},
     variable::VariableType,
 };
@@ -222,15 +222,6 @@ impl NodeLogic for RegisterExcelNode {
             VariableType::String,
         )
         .set_value_type(ValueType::Array);
-
-        node.scores = Some(NodeScores {
-            privacy: 10,
-            security: 10,
-            performance: 8,
-            governance: 9,
-            reliability: 9,
-            cost: 10,
-        });
 
         node
     }

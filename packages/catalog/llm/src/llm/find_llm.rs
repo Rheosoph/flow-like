@@ -2,7 +2,7 @@ use flow_like::{
     bit::{Bit, BitModelPreference},
     flow::{
         execution::{LogLevel, context::ExecutionContext},
-        node::{Node, NodeLogic, NodeScores},
+        node::{Node, NodeLogic},
         pin::PinOptions,
         variable::VariableType,
     },
@@ -33,16 +33,7 @@ impl NodeLogic for FindLLMNode {
         node.set_flowscript_name("ai", "findModel");
         node.add_icon("/flow/icons/find_model.svg");
         node.set_version(4);
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(9)
-                .set_security(9)
-                .set_performance(8)
-                .set_reliability(8)
-                .set_governance(8)
-                .set_cost(9)
-                .build(),
-        );
+        node.set_effects(&[]);
 
         node.add_input_pin("exec_in", "Input", "Trigger pin", VariableType::Execution);
         node.add_input_pin(

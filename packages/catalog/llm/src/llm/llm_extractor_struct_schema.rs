@@ -4,7 +4,7 @@ use flow_like::{
     flow::{
         board::Board,
         execution::context::ExecutionContext,
-        node::{Node, NodeLogic, NodeScores},
+        node::{Node, NodeLogic},
         pin::{PinOptions, ValueType, is_open_object_schema, resolve_schema},
         variable::VariableType,
     },
@@ -104,17 +104,6 @@ impl NodeLogic for LLMExtractWithStructSchemaNode {
         node.set_flowscript_name("ai", "extractWithStructSchema");
         node.add_icon("/flow/icons/bot-invoke.svg");
         node.set_version(3);
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(4)
-                .set_security(4)
-                .set_performance(6)
-                .set_governance(5)
-                .set_reliability(6)
-                .set_cost(4)
-                .build(),
-        );
 
         node.add_input_pin(
             "exec_in",

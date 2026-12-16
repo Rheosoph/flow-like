@@ -1,6 +1,6 @@
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     variable::VariableType,
 };
 #[cfg(feature = "execute")]
@@ -127,14 +127,7 @@ impl NodeLogic for CreateDataFusionSessionNode {
         )
         .set_schema::<DataFusionSession>();
 
-        node.scores = Some(NodeScores {
-            privacy: 10,
-            security: 10,
-            performance: 9,
-            governance: 9,
-            reliability: 9,
-            cost: 10,
-        });
+        node.set_effects(&[]);
 
         node
     }
@@ -314,11 +307,7 @@ mod tests {
         let node_logic = CreateDataFusionSessionNode::new();
         let node = node_logic.get_node();
 
-        assert!(node.scores.is_some());
-        let scores = node.scores.unwrap();
-        assert!(scores.privacy > 0);
-        assert!(scores.security > 0);
-        assert!(scores.performance > 0);
+        assert_eq!(node.effects, Some(vec![]));
     }
 
     #[cfg(feature = "execute")]

@@ -29,7 +29,7 @@ impl NodeLogic for LockedStorageStatusNode {
             "Locked Storage Status",
             "Reads whether this server offers write-once, revision-safe storage and its retention limits",
             "status",
-            5,
+            super::READS,
         );
         add_exec_out(&mut node, "The status was read");
         node.add_output_pin(

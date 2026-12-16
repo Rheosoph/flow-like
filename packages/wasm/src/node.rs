@@ -9,18 +9,18 @@ use crate::host_functions::storage::StorageStore;
 use crate::host_functions::{ExecutionMetadata, HostState, ModelContext, StorageContext};
 use crate::limits::{WasmCapabilities, WasmSecurityConfig};
 use crate::module::WasmModule;
-use crate::package_runtime::{package_runtime_key, PackageRuntime};
+use crate::package_runtime::{PackageRuntime, package_runtime_key};
 use crate::unified::LoadedWasm;
 use async_trait::async_trait;
-use flow_like::flow::execution::context::{ExecutionContext, ExecutionContextCache};
 use flow_like::flow::execution::LogLevel;
-use flow_like::flow::node::{Node, NodeLogic, NodeScores, NodeWasm};
+use flow_like::flow::execution::context::{ExecutionContext, ExecutionContextCache};
+use flow_like::flow::node::{Node, NodeLogic, NodeWasm};
 use flow_like::flow::pin::{Pin, PinOptions, PinType, ValueType};
 use flow_like::flow::variable::VariableType;
 use flow_like_storage::files::store::FlowLikeStore;
 use flow_like_storage::normalize_object_path;
 use flow_like_storage::object_store::path::Path;
-use flow_like_types::{tokio::sync::RwLock, Cacheable, Value};
+use flow_like_types::{Cacheable, Value, tokio::sync::RwLock};
 use parking_lot::RwLock as ParkingRwLock;
 use std::collections::BTreeSet;
 use std::collections::HashMap;
@@ -379,15 +379,6 @@ pub fn definition_to_package_entry(
         pins.insert(pin.name.clone(), pin);
     }
 
-    let scores = definition.scores.as_ref().map(|s| NodeScores {
-        privacy: s.privacy,
-        security: s.security,
-        performance: s.performance,
-        governance: s.governance,
-        reliability: s.reliability,
-        cost: s.cost,
-    });
-
     crate::manifest::PackageNodeEntry {
         id: definition.name.clone(),
         name: definition.name.clone(),
@@ -395,7 +386,7 @@ pub fn definition_to_package_entry(
         description: definition.description.clone(),
         category: definition.category.clone(),
         icon: definition.icon.clone(),
-        scores,
+        scores: None,
         pins,
         start: None,
         long_running: definition.long_running,
@@ -434,17 +425,6 @@ pub fn build_node_from_definition(definition: &WasmNodeDefinition) -> Node {
 
     if let Some(icon) = &definition.icon {
         node.icon = Some(icon.clone());
-    }
-
-    if let Some(scores) = &definition.scores {
-        node.scores = Some(NodeScores {
-            privacy: scores.privacy,
-            security: scores.security,
-            performance: scores.performance,
-            governance: scores.governance,
-            reliability: scores.reliability,
-            cost: scores.cost,
-        });
     }
 
     if definition.long_running.unwrap_or(false) {

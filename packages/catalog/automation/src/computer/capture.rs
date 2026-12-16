@@ -5,7 +5,7 @@ use crate::types::handles::AutomationSession;
 use crate::types::screen_frame::ScreenFrame;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic},
+    node::{Node, NodeEffect, NodeLogic},
     variable::VariableType,
 };
 #[cfg(feature = "execute")]
@@ -36,20 +36,11 @@ impl NodeLogic for ComputerScreenshotNode {
             "Takes a screenshot of the primary display, a chosen display, or a region of one display. Frame maps image pixels back to the desktop coordinates the mouse nodes use",
             "Automation/Computer/Capture",
         );
+        node.set_effects(&[NodeEffect::UntrustedInput]);
         node.set_version(2);
         node.set_flowscript_name("computer", "screenshot");
         node.add_icon("/flow/icons/computer.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(3)
-                .set_security(4)
-                .set_performance(7)
-                .set_governance(5)
-                .set_reliability(8)
-                .set_cost(9)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);

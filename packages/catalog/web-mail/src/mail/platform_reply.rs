@@ -8,8 +8,8 @@ use flow_like_catalog_core::{MailMessageRef, MailSession};
 use flow_like_types::{Value, anyhow, async_trait, json::json};
 
 use super::platform_send::{
-    add_attachments_pin, add_result_pins, add_sender_name_pin, attach_files, finish, mail_scores,
-    name_sender, optional_text, submit,
+    add_attachments_pin, add_result_pins, add_sender_name_pin, attach_files, finish, name_sender,
+    optional_text, submit,
 };
 
 #[crate::register_node]
@@ -47,7 +47,6 @@ impl NodeLogic for PlatformReplyMailNode {
         node.set_flowscript_name("email", "replyPlatform");
         node.set_receiver("session");
         node.add_icon("/flow/icons/mail.svg");
-        node.set_scores(mail_scores());
         node.add_input_pin(
             "exec_in",
             "In",
@@ -142,7 +141,6 @@ mod tests {
         assert!(node.get_pin_by_name("attachments").is_some());
         assert!(node.get_pin_by_name("sender_name").is_some());
         assert_eq!(node.version, Some(3));
-        assert!(node.scores.is_some());
     }
 
     #[test]

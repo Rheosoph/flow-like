@@ -1,4 +1,3 @@
-use crate::utils::pure_scores;
 use flow_like::flow::{
     execution::{
         byte_store::{handle_hash, handle_len},
@@ -23,7 +22,6 @@ pub fn bytes_output(node: &mut Node, name: &str, label: &str, description: &str)
 pub fn bytes_node(id: &str, label: &str, description: &str) -> Node {
     let mut node = Node::new(id, label, description, "Utils/Bytes");
     node.add_icon("/flow/icons/box.svg");
-    node.set_scores(pure_scores());
     node
 }
 

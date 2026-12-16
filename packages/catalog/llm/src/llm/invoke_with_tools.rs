@@ -3,7 +3,7 @@ use flow_like::{
     flow::{
         board::Board,
         execution::{LogLevel, context::ExecutionContext, internal_node::InternalNode},
-        node::{Node, NodeLogic, NodeScores, remove_unwired_pins},
+        node::{Node, NodeLogic, remove_unwired_pins},
         pin::{PinOptions, PinType},
         variable::VariableType,
     },
@@ -104,17 +104,6 @@ impl NodeLogic for InvokeLLMWithToolsNode {
         node.set_flowscript_name("ai", "invokeWithTools");
         node.add_icon("/flow/icons/bot-invoke.svg");
         node.set_version(5);
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(4)
-                .set_security(5)
-                .set_performance(7)
-                .set_governance(5)
-                .set_reliability(6)
-                .set_cost(4)
-                .build(),
-        );
 
         node.add_input_pin(
             "exec_in",

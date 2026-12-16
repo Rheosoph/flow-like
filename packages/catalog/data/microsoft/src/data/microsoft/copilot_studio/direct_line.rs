@@ -6,7 +6,7 @@ use super::{
     CATEGORY, FLOWSCRIPT_NAMESPACE,
     agent::{D2E_API_VERSION, validate_environment_host},
     chat::{add_locale_pin, evaluate_locale},
-    http_failure, scores,
+    http_failure,
     turn::{Turn, add_turn_output_pins},
 };
 use flow_like::flow::{
@@ -673,7 +673,7 @@ impl NodeLogic for CopilotStudioDirectLineChatNode {
         .set_options(PinOptions::new().set_enforce_schema(true).build());
 
         node.set_long_running(true);
-        node.set_scores(scores(5, 4, 3));
+        node.set_effects(crate::data::microsoft::AGENT_EFFECTS);
         node
     }
 

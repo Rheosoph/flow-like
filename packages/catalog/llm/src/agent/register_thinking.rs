@@ -4,7 +4,7 @@ use crate::generative::agent::Agent;
 /// The thinking tool allows the agent to reason about complex problems before responding.
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -32,17 +32,6 @@ impl NodeLogic for RegisterThinkingToolNode {
         node.set_receiver("agent_in");
         node.set_version(3);
         node.add_icon("/flow/icons/bot-invoke.svg");
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(5)
-                .set_security(5)
-                .set_performance(8)
-                .set_governance(6)
-                .set_reliability(7)
-                .set_cost(2)
-                .build(),
-        );
 
         node.add_input_pin(
             "agent_in",

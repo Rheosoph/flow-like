@@ -1,5 +1,4 @@
 use super::util::read_date;
-use crate::utils::pure_scores;
 use flow_like::flow::{
     execution::context::ExecutionContext,
     node::{Node, NodeLogic},
@@ -11,8 +10,6 @@ use flow_like_types::{async_trait, json::json};
 fn pair_node(id: &str, label: &str, description: &str) -> Node {
     let mut node = Node::new(id, label, description, "Utils/DateTime/Comparison");
     node.add_icon("/flow/icons/calendar.svg");
-    node.set_scores(pure_scores());
-
     node.add_input_pin("date", "Date", "Date to test", VariableType::Date);
     node.add_input_pin(
         "other",
@@ -163,8 +160,6 @@ impl NodeLogic for DateBetweenNode {
         node.set_flowscript_name("datetime", "isBetween");
         node.set_receiver("date");
         node.add_icon("/flow/icons/calendar.svg");
-        node.set_scores(pure_scores());
-
         node.add_input_pin("date", "Date", "Date to test", VariableType::Date);
         node.add_input_pin("start", "Start", "Start of the range", VariableType::Date);
         node.add_input_pin("end", "End", "End of the range", VariableType::Date);

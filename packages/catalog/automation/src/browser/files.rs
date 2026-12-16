@@ -5,7 +5,7 @@ use crate::types::handles::AutomationSession;
 use crate::types::handles::{DownloadArm, locked};
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic},
+    node::{Node, NodeEffect, NodeLogic},
     variable::VariableType,
 };
 #[cfg(feature = "execute")]
@@ -116,19 +116,10 @@ impl NodeLogic for BrowserUploadFileNode {
             "Uploads a file to an input element using its selector",
             "Automation/Browser/Files",
         );
+        node.set_effects(&[NodeEffect::ControlsSystem, NodeEffect::ReadsData]);
         node.set_flowscript_name("browser", "uploadFile");
         node.add_icon("/flow/icons/browser.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(3)
-                .set_security(4)
-                .set_performance(6)
-                .set_governance(5)
-                .set_reliability(7)
-                .set_cost(9)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
@@ -235,19 +226,10 @@ impl NodeLogic for BrowserUploadMultipleFilesNode {
             "Uploads multiple files to a file input that accepts multiple",
             "Automation/Browser/Files",
         );
+        node.set_effects(&[NodeEffect::ControlsSystem, NodeEffect::ReadsData]);
         node.set_flowscript_name("browser", "uploadMultipleFiles");
         node.add_icon("/flow/icons/browser.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(3)
-                .set_security(4)
-                .set_performance(5)
-                .set_governance(5)
-                .set_reliability(7)
-                .set_cost(9)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
@@ -367,19 +349,10 @@ impl NodeLogic for BrowserSetDownloadDirNode {
             "Sets the default download directory for the browser (must be called before downloads). When attached to a debugging Chrome, this changes that Chrome's download handling until it restarts. Fails when attached to your everyday Chrome, whose downloads stay in its own download folder; there, use Trigger Download and point Wait For Download at that folder.",
             "Automation/Browser/Files",
         );
+        node.set_effects(&[NodeEffect::ControlsSystem]);
         node.set_flowscript_name("browser", "setDownloadDir");
         node.add_icon("/flow/icons/browser.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(5)
-                .set_security(5)
-                .set_performance(9)
-                .set_governance(6)
-                .set_reliability(7)
-                .set_cost(10)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
@@ -484,19 +457,10 @@ impl NodeLogic for BrowserWaitForDownloadNode {
             "Waits for the next download started after Set Download Directory or Trigger Download to finish, using browser download events. Downloads from popup windows count, except when attached to your everyday Chrome.",
             "Automation/Browser/Files",
         );
+        node.set_effects(&[NodeEffect::UntrustedInput, NodeEffect::WritesData]);
         node.set_flowscript_name("browser", "waitForDownload");
         node.add_icon("/flow/icons/browser.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(5)
-                .set_security(5)
-                .set_performance(4)
-                .set_governance(6)
-                .set_reliability(6)
-                .set_cost(8)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
@@ -640,19 +604,14 @@ impl NodeLogic for BrowserTriggerDownloadNode {
             "Clicks an element to trigger a download",
             "Automation/Browser/Files",
         );
+        node.set_effects(&[
+            NodeEffect::ControlsSystem,
+            NodeEffect::WritesData,
+            NodeEffect::UntrustedInput,
+        ]);
         node.set_flowscript_name("browser", "triggerDownload");
         node.add_icon("/flow/icons/browser.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(4)
-                .set_security(4)
-                .set_performance(7)
-                .set_governance(5)
-                .set_reliability(7)
-                .set_cost(9)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);

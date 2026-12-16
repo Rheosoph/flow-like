@@ -30,7 +30,7 @@ impl NodeLogic for LockedUploadVersionNode {
             "Upload Locked File Version",
             "Adds a new write-once version to an existing locked file; earlier versions stay unchanged. Fails when storage is full",
             "uploadVersion",
-            6,
+            super::READS_WRITES,
         );
         node.set_long_running(true);
         add_item_id_pin(&mut node, "ID of the locked file to add a version to");

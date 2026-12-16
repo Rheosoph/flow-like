@@ -1,7 +1,7 @@
 use crate::types::handles::AutomationSession;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeEffect, NodeLogic},
     variable::VariableType,
 };
 use flow_like_catalog_core::NodeImage;
@@ -47,20 +47,11 @@ impl NodeLogic for ListWindowsNode {
             "Lists all visible windows on the desktop",
             "Automation/Computer/Window",
         );
+        node.set_effects(&[NodeEffect::UntrustedInput]);
         node.set_version(2);
         node.set_flowscript_name("computer", "listWindows");
         node.add_icon("/flow/icons/computer.svg");
 
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(3)
-                .set_security(4)
-                .set_performance(7)
-                .set_governance(5)
-                .set_reliability(8)
-                .set_cost(10)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
@@ -137,20 +128,11 @@ impl NodeLogic for GetActiveWindowNode {
             "Gets the focused window of another application (Flow-Like's own windows are skipped), falling back to the front-most visible window",
             "Automation/Computer/Window",
         );
+        node.set_effects(&[NodeEffect::UntrustedInput]);
         node.set_version(2);
         node.set_flowscript_name("computer", "getActiveWindow");
         node.add_icon("/flow/icons/computer.svg");
 
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(3)
-                .set_security(4)
-                .set_performance(8)
-                .set_governance(5)
-                .set_reliability(8)
-                .set_cost(10)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
@@ -241,20 +223,11 @@ impl NodeLogic for FindWindowByTitleNode {
             "Finds a window by its title (partial match supported)",
             "Automation/Computer/Window",
         );
+        node.set_effects(&[NodeEffect::UntrustedInput]);
         node.set_version(2);
         node.set_flowscript_name("computer", "findWindowByTitle");
         node.add_icon("/flow/icons/computer.svg");
 
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(3)
-                .set_security(4)
-                .set_performance(7)
-                .set_governance(5)
-                .set_reliability(7)
-                .set_cost(10)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
@@ -368,20 +341,11 @@ impl NodeLogic for LaunchAppNode {
             "Launches an application by path or name",
             "Automation/Computer/Window",
         );
+        node.set_effects(&[NodeEffect::ControlsSystem]);
         node.set_version(1);
         node.set_flowscript_name("computer", "launchApp");
         node.add_icon("/flow/icons/computer.svg");
 
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(2)
-                .set_security(2)
-                .set_performance(6)
-                .set_governance(4)
-                .set_reliability(7)
-                .set_cost(10)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
@@ -518,20 +482,11 @@ impl NodeLogic for CaptureWindowNode {
             "Captures a screenshot of a specific window. Frame maps image pixels to the desktop coordinates the mouse nodes use",
             "Automation/Computer/Window",
         );
+        node.set_effects(&[NodeEffect::UntrustedInput]);
         node.set_version(2);
         node.set_flowscript_name("computer", "captureWindow");
         node.add_icon("/flow/icons/computer.svg");
 
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(2)
-                .set_security(3)
-                .set_performance(6)
-                .set_governance(4)
-                .set_reliability(7)
-                .set_cost(10)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
@@ -655,20 +610,11 @@ impl NodeLogic for FocusWindowNode {
             "Brings a window to the front and gives it focus",
             "Automation/Computer/Window",
         );
+        node.set_effects(&[NodeEffect::ControlsSystem]);
         node.set_version(3);
         node.set_flowscript_name("computer", "focusWindow");
         node.add_icon("/flow/icons/computer.svg");
 
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(3)
-                .set_security(4)
-                .set_performance(7)
-                .set_governance(5)
-                .set_reliability(7)
-                .set_cost(10)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
@@ -1055,6 +1001,7 @@ impl NodeLogic for ComputerWindowOperationNode {
             "Restores, minimizes, maximizes, moves, resizes, or closes a window by native ID",
             "Automation/Computer/Window",
         );
+        node.set_effects(&[NodeEffect::ControlsSystem]);
         node.set_version(1);
         node.set_flowscript_name("computer", "manageWindow");
         node.add_icon("/flow/icons/computer.svg");
@@ -1166,6 +1113,7 @@ impl NodeLogic for ComputerWaitForWindowNode {
             "Waits until a window matches the title and application, or the timeout passes. When several windows match, the focused one is returned, otherwise the first in the operating system's window order (front to back)",
             "Automation/Computer/Window",
         );
+        node.set_effects(&[]);
         node.set_version(2);
         node.set_flowscript_name("computer", "waitForWindow");
         node.add_icon("/flow/icons/computer.svg");

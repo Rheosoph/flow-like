@@ -10,7 +10,7 @@ use crate::data::query_params as params;
 use flow_like::flow::{
     board::Board,
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeEffect, NodeLogic},
     pin::{PinOptions, ValueType},
     variable::VariableType,
 };
@@ -187,14 +187,7 @@ impl NodeLogic for CachedSqlQueryNode {
             VariableType::Boolean,
         );
 
-        node.scores = Some(NodeScores {
-            privacy: 8,
-            security: 8,
-            performance: 9,
-            governance: 8,
-            reliability: 8,
-            cost: 9,
-        });
+        node.set_effects(&[NodeEffect::ReadsData, NodeEffect::ExecutesCode]);
 
         node
     }

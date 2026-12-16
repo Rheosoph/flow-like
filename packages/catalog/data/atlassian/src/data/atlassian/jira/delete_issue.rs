@@ -29,6 +29,7 @@ impl NodeLogic for DeleteJiraIssueNode {
             "Data/Atlassian/Jira",
         );
         node.set_flowscript_name("jira", "deleteIssue");
+        node.set_effects(crate::data::atlassian::WRITE_EFFECTS);
         node.add_icon("/flow/icons/jira.svg");
 
         node.add_input_pin(

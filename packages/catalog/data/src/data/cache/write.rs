@@ -1,6 +1,6 @@
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -77,17 +77,6 @@ impl NodeLogic for WriteCacheNode {
             "Expires At",
             "Unix timestamp in milliseconds when the entry expires, or 0 when it never does",
             VariableType::Integer,
-        );
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(7)
-                .set_security(8)
-                .set_performance(9)
-                .set_governance(7)
-                .set_reliability(8)
-                .set_cost(9)
-                .build(),
         );
 
         node

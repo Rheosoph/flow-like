@@ -7,7 +7,7 @@ use flow_like::{
     bit::Bit,
     flow::{
         execution::context::ExecutionContext,
-        node::{Node, NodeLogic, NodeScores},
+        node::{Node, NodeLogic},
         pin::PinOptions,
         variable::VariableType,
     },
@@ -142,17 +142,6 @@ impl NodeLogic for LLMResolveElementNode {
         node.set_only_offline(true);
         node.add_icon("/flow/icons/bot-search.svg");
         node.set_version(6);
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(3)
-                .set_security(4)
-                .set_performance(4)
-                .set_governance(5)
-                .set_reliability(6)
-                .set_cost(5)
-                .build(),
-        );
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
 

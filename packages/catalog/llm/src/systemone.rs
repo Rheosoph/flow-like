@@ -4,7 +4,7 @@ use flow_like::bit::Bit;
 use flow_like::flow::{
     board::Board,
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic},
+    node::{Node, NodeEffect, NodeLogic},
     pin::{PinOptions, PinType, ValueType},
     variable::VariableType,
 };
@@ -22,6 +22,7 @@ fn base_node(name: &str, label: &str, description: &str, method: &str) -> Node {
     node.add_icon("/flow/icons/bot-invoke.svg");
     node.set_version(2);
     node.set_long_running(true);
+    node.set_effects(&[NodeEffect::ModelCall]);
     node.add_input_pin(
         "exec_in",
         "Input",

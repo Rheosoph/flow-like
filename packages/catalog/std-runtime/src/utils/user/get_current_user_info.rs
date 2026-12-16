@@ -1,7 +1,7 @@
 use super::{project_users::api_base_url, run_user_route};
 use flow_like::flow::{
     execution::{LogLevel, context::ExecutionContext},
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -76,17 +76,6 @@ impl NodeLogic for GetCurrentUserInfoNode {
             "Error",
             "Error message when user info could not be fetched",
             VariableType::String,
-        );
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(7)
-                .set_security(8)
-                .set_performance(6)
-                .set_governance(8)
-                .set_reliability(8)
-                .set_cost(9)
-                .build(),
         );
 
         node

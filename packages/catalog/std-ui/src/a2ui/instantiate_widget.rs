@@ -9,7 +9,7 @@ use flow_like::a2ui::widget::{CustomizationType, ExposedPropType, Widget};
 use flow_like::flow::{
     board::Board,
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores, pin_is_wired, remove_unwired_pins},
+    node::{Node, NodeLogic, pin_is_wired, remove_unwired_pins},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -455,16 +455,6 @@ impl NodeLogic for InstantiateWidget {
         );
         node.set_flowscript_name("ui", "instantiateWidget");
         node.add_icon("/flow/icons/a2ui.svg");
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(8)
-                .set_security(8)
-                .set_performance(8)
-                .set_governance(7)
-                .set_reliability(8)
-                .set_cost(9)
-                .build(),
-        );
 
         node.add_input_pin("exec_in", "▶", "Execution input", VariableType::Execution);
 

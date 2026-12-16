@@ -86,6 +86,7 @@ impl NodeLogic for ListTaskListsNode {
             "Data/Microsoft/To Do",
         );
         node.set_flowscript_name("microsoft.todo", "listLists");
+        node.set_effects(super::READ_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/microsoft.svg");
 
@@ -270,6 +271,7 @@ impl NodeLogic for ListTasksNode {
             "Data/Microsoft/To Do",
         );
         node.set_flowscript_name("microsoft.todo", "listTasks");
+        node.set_effects(super::READ_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/microsoft.svg");
 
@@ -776,6 +778,7 @@ impl NodeLogic for DeleteTaskNode {
             "Data/Microsoft/To Do",
         );
         node.set_flowscript_name("microsoft.todo", "deleteTask");
+        node.set_effects(super::WRITE_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/microsoft.svg");
 

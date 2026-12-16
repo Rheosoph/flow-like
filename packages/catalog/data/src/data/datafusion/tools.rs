@@ -8,7 +8,7 @@ use flow_like::flow::execution::LogLevel;
 use flow_like::flow::{
     board::Board,
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeEffect, NodeLogic},
     pin::ValueType,
     variable::VariableType,
 };
@@ -99,14 +99,7 @@ impl NodeLogic for ListTablesNode {
             VariableType::String,
         );
 
-        node.scores = Some(NodeScores {
-            privacy: 10,
-            security: 10,
-            performance: 10,
-            governance: 9,
-            reliability: 10,
-            cost: 10,
-        });
+        node.set_effects(&[]);
 
         node
     }
@@ -228,14 +221,7 @@ impl NodeLogic for DescribeTableNode {
             VariableType::String,
         );
 
-        node.scores = Some(NodeScores {
-            privacy: 10,
-            security: 10,
-            performance: 10,
-            governance: 9,
-            reliability: 9,
-            cost: 10,
-        });
+        node.set_effects(&[NodeEffect::ReadsData]);
 
         node
     }
@@ -365,14 +351,7 @@ impl NodeLogic for ExecuteSqlNode {
             VariableType::Integer,
         );
 
-        node.scores = Some(NodeScores {
-            privacy: 10,
-            security: 8,
-            performance: 7,
-            governance: 8,
-            reliability: 8,
-            cost: 10,
-        });
+        node.set_effects(&[NodeEffect::ReadsData, NodeEffect::ExecutesCode]);
 
         node
     }

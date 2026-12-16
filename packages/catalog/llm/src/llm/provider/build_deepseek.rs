@@ -4,7 +4,7 @@ use flow_like::{
     bit::{Bit, BitModelClassification, VLMParameters},
     flow::{
         execution::context::ExecutionContext,
-        node::{Node, NodeLogic, NodeScores},
+        node::{Node, NodeLogic},
         pin::PinOptions,
         variable::VariableType,
     },
@@ -37,17 +37,6 @@ impl NodeLogic for BuildDeepseekNode {
         node.set_flowscript_name("ai.provider", "deepseek");
         node.add_icon("/flow/icons/find_model.svg");
         node.set_version(4);
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(4)
-                .set_security(5)
-                .set_performance(7)
-                .set_governance(5)
-                .set_reliability(7)
-                .set_cost(4)
-                .build(),
-        );
 
         node.add_input_pin(
             "exec_in",

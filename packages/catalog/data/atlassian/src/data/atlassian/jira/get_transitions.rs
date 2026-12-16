@@ -31,6 +31,7 @@ impl NodeLogic for GetJiraTransitionsNode {
             "Data/Atlassian/Jira",
         );
         node.set_flowscript_name("jira", "getTransitions");
+        node.set_effects(crate::data::atlassian::READ_EFFECTS);
         node.add_icon("/flow/icons/jira.svg");
 
         node.add_input_pin(

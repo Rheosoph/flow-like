@@ -12,7 +12,7 @@ use flow_like::{
         execution::{
             ExecutionEnvironment, LogLevel, context::ExecutionContext, egress::GuardedHttpClient,
         },
-        node::{Node, NodeLogic, NodeScores},
+        node::{Node, NodeEffect, NodeLogic},
         pin::{PinOptions, ValueType},
         variable::VariableType,
     },
@@ -22,7 +22,7 @@ use flow_like_catalog_core::FlowPath;
 use flow_like_catalog_media_support::{
     pins::{
         add_negative_prompt_pin, add_select_pin, eval_optional_text_pin, eval_positive_u32_pin,
-        eval_string_pin, option_node_scores, optional_clean,
+        eval_string_pin, optional_clean,
     },
     provider::{
         get_bool_param, get_param, get_required_param, google_authorization_header,
@@ -1345,17 +1345,6 @@ fn build_provider_bit(
     }
 }
 
-fn media_scores() -> NodeScores {
-    NodeScores::new()
-        .set_privacy(4)
-        .set_security(5)
-        .set_performance(4)
-        .set_governance(6)
-        .set_reliability(5)
-        .set_cost(2)
-        .build()
-}
-
 fn add_exec_input(node: &mut Node) {
     node.add_input_pin(
         "exec_in",
@@ -1529,7 +1518,6 @@ impl NodeLogic for MakeOpenAiSoraVideoOptionsNode {
         node.set_flowscript_name("ai.video.options", "openaiSora");
         node.add_icon("/flow/icons/struct.svg");
         node.set_version(1);
-        node.set_scores(option_node_scores());
 
         add_select_pin(
             &mut node,
@@ -1580,7 +1568,6 @@ impl NodeLogic for MakeVertexVeoVideoOptionsNode {
         node.set_flowscript_name("ai.video.options", "vertexVeo");
         node.add_icon("/flow/icons/struct.svg");
         node.set_version(1);
-        node.set_scores(option_node_scores());
 
         add_negative_prompt_pin(&mut node);
         add_select_pin(
@@ -1655,7 +1642,6 @@ impl NodeLogic for MakeRunwayVideoOptionsNode {
         node.set_flowscript_name("ai.video.options", "runway");
         node.add_icon("/flow/icons/struct.svg");
         node.set_version(1);
-        node.set_scores(option_node_scores());
 
         add_select_pin(
             &mut node,
@@ -1718,7 +1704,6 @@ impl NodeLogic for MakeFalVideoOptionsNode {
         node.set_flowscript_name("ai.video.options", "fal");
         node.add_icon("/flow/icons/struct.svg");
         node.set_version(1);
-        node.set_scores(option_node_scores());
 
         add_negative_prompt_pin(&mut node);
         add_select_pin(
@@ -1786,7 +1771,6 @@ impl NodeLogic for MakeReplicateVideoOptionsNode {
         node.set_flowscript_name("ai.video.options", "replicate");
         node.add_icon("/flow/icons/struct.svg");
         node.set_version(1);
-        node.set_scores(option_node_scores());
 
         add_negative_prompt_pin(&mut node);
         add_select_pin(
@@ -1854,7 +1838,6 @@ impl NodeLogic for BuildRunwayVideoProviderNode {
         node.set_flowscript_name("ai.video.provider", "runway");
         node.add_icon("/flow/icons/find_model.svg");
         node.set_version(4);
-        node.set_scores(media_scores());
         add_exec_input(&mut node);
 
         add_sensitive_string_pin(&mut node, "api_key", "API Key", "Runway API key");
@@ -1931,7 +1914,6 @@ impl NodeLogic for BuildFalVideoProviderNode {
         node.set_flowscript_name("ai.video.provider", "fal");
         node.add_icon("/flow/icons/find_model.svg");
         node.set_version(4);
-        node.set_scores(media_scores());
         add_exec_input(&mut node);
 
         add_sensitive_string_pin(&mut node, "api_key", "API Key", "fal API key");
@@ -1992,7 +1974,6 @@ impl NodeLogic for BuildReplicateVideoProviderNode {
         node.set_flowscript_name("ai.video.provider", "replicate");
         node.add_icon("/flow/icons/find_model.svg");
         node.set_version(4);
-        node.set_scores(media_scores());
         add_exec_input(&mut node);
 
         add_sensitive_string_pin(&mut node, "api_key", "API Token", "Replicate API token");
@@ -2068,7 +2049,11 @@ impl NodeLogic for GenerateVideoNode {
         node.set_flowscript_name("ai.video", "generate");
         node.add_icon("/flow/icons/video.svg");
         node.set_version(5);
-        node.set_scores(media_scores());
+        node.set_effects(&[
+            NodeEffect::ModelCall,
+            NodeEffect::ReadsData,
+            NodeEffect::WritesData,
+        ]);
 
         node.add_input_pin(
             "exec_in",

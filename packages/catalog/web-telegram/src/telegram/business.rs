@@ -5,7 +5,7 @@ use super::session::TelegramSession;
 use super::session::get_telegram_bot;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic},
+    node::{Node, NodeEffect, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -57,6 +57,11 @@ impl NodeLogic for GetBusinessConnectionNode {
             "Telegram/Business",
         );
         node.add_icon("/flow/icons/telegram.svg");
+        node.set_effects(&[
+            NodeEffect::ReadsData,
+            NodeEffect::UntrustedInput,
+            NodeEffect::UsesCredentials,
+        ]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 
@@ -158,6 +163,7 @@ impl NodeLogic for SendBusinessMessageNode {
             "Telegram/Business",
         );
         node.add_icon("/flow/icons/telegram.svg");
+        node.set_effects(&[NodeEffect::SendsMessage, NodeEffect::UsesCredentials]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 
@@ -282,6 +288,7 @@ impl NodeLogic for ForwardBusinessMessageNode {
             "Telegram/Business",
         );
         node.add_icon("/flow/icons/telegram.svg");
+        node.set_effects(&[NodeEffect::SendsMessage, NodeEffect::UsesCredentials]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 
@@ -419,6 +426,7 @@ impl NodeLogic for EditBusinessMessageTextNode {
             "Telegram/Business",
         );
         node.add_icon("/flow/icons/telegram.svg");
+        node.set_effects(&[NodeEffect::SendsMessage, NodeEffect::UsesCredentials]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 
@@ -539,6 +547,7 @@ impl NodeLogic for StopBusinessPollNode {
             "Telegram/Business",
         );
         node.add_icon("/flow/icons/telegram.svg");
+        node.set_effects(&[NodeEffect::WritesData, NodeEffect::UsesCredentials]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 
@@ -650,6 +659,7 @@ impl NodeLogic for DeleteBusinessMessageNode {
             "Telegram/Business",
         );
         node.add_icon("/flow/icons/telegram.svg");
+        node.set_effects(&[NodeEffect::WritesData, NodeEffect::UsesCredentials]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 
@@ -752,6 +762,7 @@ impl NodeLogic for SendBusinessPhotoNode {
             "Telegram/Business",
         );
         node.add_icon("/flow/icons/telegram.svg");
+        node.set_effects(&[NodeEffect::SendsMessage, NodeEffect::UsesCredentials]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 
@@ -894,6 +905,7 @@ impl NodeLogic for SendBusinessDocumentNode {
             "Telegram/Business",
         );
         node.add_icon("/flow/icons/telegram.svg");
+        node.set_effects(&[NodeEffect::SendsMessage, NodeEffect::UsesCredentials]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 

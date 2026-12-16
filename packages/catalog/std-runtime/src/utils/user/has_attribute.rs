@@ -1,6 +1,6 @@
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     variable::VariableType,
 };
 use flow_like_types::{async_trait, json::json};
@@ -42,17 +42,6 @@ impl NodeLogic for HasAttributeNode {
             "Has Attribute",
             "True if the user's role has the specified attribute",
             VariableType::Boolean,
-        );
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(8) // Only checks attributes, doesn't expose user data
-                .set_security(9) // Important for access control
-                .set_performance(10) // Very fast, just array search
-                .set_governance(9) // Useful for custom authorization
-                .set_reliability(10) // Always succeeds
-                .set_cost(10) // No external calls
-                .build(),
         );
 
         node

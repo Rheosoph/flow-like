@@ -1,4 +1,3 @@
-use crate::utils::pure_scores;
 use flow_like::flow::{
     execution::{LogLevel, context::ExecutionContext},
     node::{Node, NodeLogic},
@@ -28,8 +27,6 @@ impl NodeLogic for FloatModuloNode {
         node.set_flowscript_name("float", "modulo");
         node.set_receiver("float1");
         node.add_icon("/flow/icons/sigma.svg");
-        node.set_scores(pure_scores());
-
         node.add_input_pin("float1", "Float 1", "Dividend", VariableType::Float);
         node.add_input_pin("float2", "Float 2", "Divisor", VariableType::Float);
         node.add_input_pin(

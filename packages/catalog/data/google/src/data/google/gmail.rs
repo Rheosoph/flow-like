@@ -1,7 +1,7 @@
 use super::provider::{GOOGLE_PROVIDER_ID, GoogleProvider};
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic},
+    node::{Node, NodeEffect, NodeLogic},
     pin::{PinOptions, ValueType},
     variable::VariableType,
 };
@@ -50,6 +50,7 @@ impl NodeLogic for SendGmailNode {
             "Data/Google/Gmail",
         );
         node.set_flowscript_name("google.gmail", "send");
+        node.set_effects(&[NodeEffect::SendsMessage, NodeEffect::UsesCredentials]);
         node.add_icon("/flow/icons/google.svg");
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
@@ -201,6 +202,7 @@ impl NodeLogic for CreateGmailDraftNode {
             "Data/Google/Gmail",
         );
         node.set_flowscript_name("google.gmail", "createDraft");
+        node.set_effects(&[NodeEffect::SendsMessage, NodeEffect::UsesCredentials]);
         node.add_icon("/flow/icons/google.svg");
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
@@ -352,6 +354,7 @@ impl NodeLogic for ListGmailLabelsNode {
             "Data/Google/Gmail",
         );
         node.set_flowscript_name("google.gmail", "listLabels");
+        node.set_effects(&[NodeEffect::ReadsData, NodeEffect::UsesCredentials]);
         node.add_icon("/flow/icons/google.svg");
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);

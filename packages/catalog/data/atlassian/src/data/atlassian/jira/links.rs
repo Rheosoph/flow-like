@@ -2,7 +2,7 @@ use crate::data::atlassian::provider::{ATLASSIAN_PROVIDER_ID, AtlassianProvider}
 use flow_like::flow::execution::egress::GuardedHttpClient;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::{PinOptions, ValueType},
     variable::VariableType,
 };
@@ -115,16 +115,7 @@ impl NodeLogic for GetLinkTypesNode {
         .set_options(PinOptions::new().set_enforce_schema(true).build());
 
         node.add_required_oauth_scopes(ATLASSIAN_PROVIDER_ID, vec!["read:jira-work"]);
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(7)
-                .set_security(8)
-                .set_performance(8)
-                .set_governance(7)
-                .set_reliability(8)
-                .set_cost(9)
-                .build(),
-        );
+        node.set_effects(crate::data::atlassian::READ_EFFECTS);
 
         node
     }
@@ -227,16 +218,7 @@ impl NodeLogic for GetIssueLinksNode {
         node.add_output_pin("count", "Count", "Number of links", VariableType::Integer);
 
         node.add_required_oauth_scopes(ATLASSIAN_PROVIDER_ID, vec!["read:jira-work"]);
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(7)
-                .set_security(8)
-                .set_performance(7)
-                .set_governance(7)
-                .set_reliability(8)
-                .set_cost(9)
-                .build(),
-        );
+        node.set_effects(crate::data::atlassian::READ_EFFECTS);
 
         node
     }
@@ -366,16 +348,7 @@ impl NodeLogic for CreateIssueLinkNode {
         );
 
         node.add_required_oauth_scopes(ATLASSIAN_PROVIDER_ID, vec!["write:jira-work"]);
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(6)
-                .set_security(8)
-                .set_performance(8)
-                .set_governance(7)
-                .set_reliability(8)
-                .set_cost(8)
-                .build(),
-        );
+        node.set_effects(crate::data::atlassian::WRITE_EFFECTS);
 
         node
     }
@@ -522,16 +495,7 @@ impl NodeLogic for RemoveIssueLinkNode {
         );
 
         node.add_required_oauth_scopes(ATLASSIAN_PROVIDER_ID, vec!["write:jira-work"]);
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(6)
-                .set_security(8)
-                .set_performance(8)
-                .set_governance(7)
-                .set_reliability(8)
-                .set_cost(8)
-                .build(),
-        );
+        node.set_effects(crate::data::atlassian::WRITE_EFFECTS);
 
         node
     }

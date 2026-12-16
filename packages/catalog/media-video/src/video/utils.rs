@@ -2,7 +2,7 @@
 use bytes::Bytes;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::{PinOptions, ValueType},
     variable::VariableType,
 };
@@ -352,16 +352,6 @@ fn add_flow_path_output(node: &mut Node, id: &str, name: &str, description: &str
 
 fn add_video_icon_and_scores(node: &mut Node) {
     node.add_icon("/flow/icons/video.svg");
-    node.set_scores(
-        NodeScores::new()
-            .set_privacy(8)
-            .set_security(7)
-            .set_performance(7)
-            .set_governance(8)
-            .set_reliability(7)
-            .set_cost(10)
-            .build(),
-    );
 }
 
 #[cfg(not(feature = "execute"))]

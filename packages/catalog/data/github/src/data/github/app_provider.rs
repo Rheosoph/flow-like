@@ -5,7 +5,7 @@ use super::provider::{GITHUB_API_VERSION, GITHUB_PROVIDER_ID};
 use flow_like::flow::execution::LogLevel;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -198,16 +198,7 @@ impl NodeLogic for GitHubAppKeyProviderNode {
             VariableType::Integer,
         );
 
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(6)
-                .set_security(9)
-                .set_performance(8)
-                .set_governance(8)
-                .set_reliability(8)
-                .set_cost(10)
-                .build(),
-        );
+        node.set_effects(super::PROVIDER_EFFECTS);
 
         node
     }

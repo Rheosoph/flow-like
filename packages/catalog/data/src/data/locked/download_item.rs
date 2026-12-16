@@ -33,7 +33,7 @@ impl NodeLogic for LockedDownloadItemNode {
             "Download Locked File",
             "Downloads one version of a write-once, revision-safe file into the run's cache and checks its size and SHA-256 against the record",
             "download",
-            6,
+            super::READS_WRITES,
         );
         node.set_long_running(true);
         add_item_id_pin(&mut node, "ID of the locked file to download");

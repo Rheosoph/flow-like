@@ -9,7 +9,7 @@ use flow_like::a2ui::micro_widget::{
 use flow_like::flow::{
     board::Board,
     execution::{LogLevel, context::ExecutionContext},
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::{Pin, PinOptions, ValueType, resolve_schema},
     variable::VariableType,
 };
@@ -427,16 +427,6 @@ impl NodeLogic for WidgetQuery {
         );
         node.set_flowscript_name("ui", "widgetQuery");
         node.add_icon("/flow/icons/a2ui.svg");
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(8)
-                .set_security(8)
-                .set_performance(7)
-                .set_governance(7)
-                .set_reliability(6)
-                .set_cost(9)
-                .build(),
-        );
 
         node.add_input_pin("exec_in", "▶", "Execution input", VariableType::Execution);
 

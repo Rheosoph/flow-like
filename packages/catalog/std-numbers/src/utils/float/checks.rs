@@ -1,4 +1,3 @@
-use crate::utils::pure_scores;
 use flow_like::flow::{
     execution::context::ExecutionContext,
     node::{Node, NodeLogic},
@@ -9,8 +8,6 @@ use flow_like_types::{Value, async_trait, json::json};
 fn check_node(id: &str, label: &str, description: &str) -> Node {
     let mut node = Node::new(id, label, description, "Math/Float/Comparison");
     node.add_icon("/flow/icons/sigma.svg");
-    node.set_scores(pure_scores());
-
     node.add_input_pin("float", "Float", "Input Float", VariableType::Float);
     node.add_output_pin("result", "Result", description, VariableType::Boolean);
 

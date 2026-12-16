@@ -430,16 +430,6 @@ impl NodeLogic for BrowserSetNavigationPolicyNode {
         );
         node.category = "Automation/Browser/Navigation".to_string();
         node.set_flowscript_name("browser", "setNavigationPolicy");
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(7)
-                .set_security(9)
-                .set_performance(9)
-                .set_governance(9)
-                .set_reliability(8)
-                .set_cost(10)
-                .build(),
-        );
         node.add_input_pin(
             "enabled",
             "Enabled",

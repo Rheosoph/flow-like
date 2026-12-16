@@ -4,6 +4,7 @@ use crate::web::message_handler::trigger_connected_exec;
 use flow_like::flow::execution::context::ExecutionContext;
 #[cfg(feature = "execute")]
 use flow_like::flow::execution::{LogLevel, context::ExecutionContext};
+use flow_like::flow::node::NodeEffect;
 #[cfg(all(feature = "execute", not(feature = "remote")))]
 use flow_like::flow::pin::{Pin, PinType, ValueType};
 use flow_like::flow::{
@@ -192,6 +193,7 @@ impl NodeLogic for CreateRestServerConfigNode {
             "Creates a REST server config that route, file, auth, and server nodes can compose.",
             "Web/REST",
         );
+        node.set_effects(&[]);
         node.set_flowscript_name("rest", "serverConfig");
         node.set_version(REST_CONFIG_NODE_VERSION);
         node.add_icon("/flow/icons/web.svg");
@@ -539,6 +541,7 @@ impl NodeLogic for RegisterRestOpenApiNode {
             "Registers OpenAPI JSON and browser UI endpoints generated from the REST server config.",
             "Web/REST",
         );
+        node.set_effects(&[]);
         node.set_flowscript_name("rest", "registerOpenApi");
         node.set_receiver("config_in");
         node.set_version(REST_CONFIG_NODE_VERSION);
@@ -866,6 +869,7 @@ impl NodeLogic for CreateOidcDiscoveryAuthNode {
             "Creates OAuth bearer auth by discovering the JWKS URI from an OpenID Connect issuer.",
             "Web/Auth",
         );
+        node.set_effects(&[NodeEffect::NetworkEgress, NodeEffect::UsesCredentials]);
         node.set_flowscript_name("auth", "oidcDiscovery");
         node.set_version(REST_CONFIG_NODE_VERSION);
         node.add_icon("/flow/icons/web.svg");
@@ -940,6 +944,7 @@ impl NodeLogic for CreateOAuthJwksUrlAuthNode {
             "Creates OAuth bearer auth that fetches a JWKS endpoint once when the server starts.",
             "Web/Auth",
         );
+        node.set_effects(&[NodeEffect::NetworkEgress, NodeEffect::UsesCredentials]);
         node.set_flowscript_name("auth", "oauthJwksUrl");
         node.set_version(REST_CONFIG_NODE_VERSION);
         node.add_icon("/flow/icons/web.svg");
@@ -1106,6 +1111,7 @@ impl NodeLogic for RegisterRestAuthNode {
             "Registers REST server authentication settings.",
             "Web/REST",
         );
+        node.set_effects(&[NodeEffect::UsesCredentials]);
         node.set_flowscript_name("rest", "registerAuth");
         node.set_receiver("config_in");
         node.set_version(REST_CONFIG_NODE_VERSION);

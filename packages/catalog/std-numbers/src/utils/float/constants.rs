@@ -1,4 +1,3 @@
-use crate::utils::pure_scores;
 use flow_like::flow::{
     execution::context::ExecutionContext,
     node::{Node, NodeLogic},
@@ -39,8 +38,6 @@ impl NodeLogic for FloatConstantNode {
         );
         node.set_flowscript_name("float", "constant");
         node.add_icon("/flow/icons/sigma.svg");
-        node.set_scores(pure_scores());
-
         node.add_input_pin(
             "constant",
             "Constant",

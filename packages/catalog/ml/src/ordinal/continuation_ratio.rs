@@ -20,7 +20,7 @@ use flow_like::flow::board::Board;
 use flow_like::flow::execution::LogLevel;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::{PinOptions, ValueType},
     variable::VariableType,
 };
@@ -72,17 +72,6 @@ impl NodeLogic for FitOrdinalContinuationRatioNode {
         node.set_flowscript_name("ml", "fitOrdinalContinuationRatio");
         node.set_version(1);
         node.add_icon("/flow/icons/chart-network.svg");
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(6)
-                .set_security(6)
-                .set_performance(6) // K-1 separate Adam fits instead of one
-                .set_governance(7) // Readable coefficients, but one vector per level rather than one shared
-                .set_reliability(6) // The high levels are fitted on the fewest rows, by construction
-                .set_cost(6)
-                .build(),
-        );
 
         node.add_input_pin(
             "exec_in",

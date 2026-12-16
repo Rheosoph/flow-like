@@ -1,4 +1,3 @@
-use crate::utils::pure_scores;
 use flow_like::flow::{
     execution::{
         context::ExecutionContext,
@@ -33,8 +32,6 @@ impl NodeLogic for StringIsEmptyNode {
         node.set_flowscript_name("string", "isEmpty");
         node.set_receiver("string");
         node.add_icon("/flow/icons/string.svg");
-        node.set_scores(pure_scores());
-
         node.add_input_pin("string", "String", "Input String", VariableType::String);
         node.add_input_pin(
             "ignore_whitespace",
@@ -91,8 +88,6 @@ impl NodeLogic for StringToCharsNode {
         node.set_flowscript_name("string", "toChars");
         node.set_receiver("string");
         node.add_icon("/flow/icons/split.svg");
-        node.set_scores(pure_scores());
-
         node.add_input_pin("string", "String", "Input String", VariableType::String);
         node.add_output_pin(
             "characters",
@@ -137,8 +132,6 @@ impl NodeLogic for StringCharAtNode {
         node.set_flowscript_name("string", "charAt");
         node.set_receiver("string");
         node.add_icon("/flow/icons/string.svg");
-        node.set_scores(pure_scores());
-
         node.add_input_pin("string", "String", "Input String", VariableType::String);
         node.add_input_pin(
             "index",
@@ -213,8 +206,6 @@ impl NodeLogic for StringReverseNode {
         node.set_flowscript_name("string", "reverse");
         node.set_receiver("string");
         node.add_icon("/flow/icons/string.svg");
-        node.set_scores(pure_scores());
-
         node.add_input_pin("string", "String", "Input String", VariableType::String);
         node.add_output_pin(
             "reversed",
@@ -256,8 +247,6 @@ impl NodeLogic for StringRepeatNode {
         node.set_flowscript_name("string", "repeat");
         node.set_receiver("string");
         node.add_icon("/flow/icons/string.svg");
-        node.set_scores(pure_scores());
-
         node.add_input_pin("string", "String", "Input String", VariableType::String);
         node.add_input_pin(
             "count",
@@ -319,8 +308,6 @@ impl NodeLogic for StringLinesNode {
         node.set_flowscript_name("string", "lines");
         node.set_receiver("string");
         node.add_icon("/flow/icons/split.svg");
-        node.set_scores(pure_scores());
-
         node.add_input_pin("string", "String", "Input String", VariableType::String);
         node.add_input_pin(
             "skip_empty",
@@ -373,8 +360,6 @@ impl NodeLogic for StringConcatNode {
         node.set_flowscript_name("string", "concat");
         node.set_receiver("string");
         node.add_icon("/flow/icons/string.svg");
-        node.set_scores(pure_scores());
-
         node.add_input_pin("string", "String", "Part to append", VariableType::String)
             .set_default_value(Some(json!("")));
         node.add_input_pin("string", "String", "Part to append", VariableType::String)

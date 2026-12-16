@@ -1,8 +1,9 @@
 use super::provider::{GOOGLE_PROVIDER_ID, GoogleProvider};
+use super::{READ_EFFECTS, WRITE_EFFECTS};
 use chrono::{DateTime, Utc};
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic},
+    node::{Node, NodeEffect, NodeLogic},
     pin::{PinOptions, ValueType},
     variable::VariableType,
 };
@@ -123,6 +124,7 @@ impl NodeLogic for ListGoogleCalendarsNode {
             "Data/Google/Calendar",
         );
         node.set_flowscript_name("google.calendar", "list");
+        node.set_effects(READ_EFFECTS);
         node.add_icon("/flow/icons/google.svg");
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
@@ -247,6 +249,7 @@ impl NodeLogic for ListGoogleCalendarEventsNode {
             "Data/Google/Calendar",
         );
         node.set_flowscript_name("google.calendar", "listEvents");
+        node.set_effects(READ_EFFECTS);
         node.add_icon("/flow/icons/google.svg");
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
@@ -416,6 +419,7 @@ impl NodeLogic for GetGoogleCalendarEventNode {
             "Data/Google/Calendar",
         );
         node.set_flowscript_name("google.calendar", "getEvent");
+        node.set_effects(READ_EFFECTS);
         node.add_icon("/flow/icons/google.svg");
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
@@ -528,6 +532,7 @@ impl NodeLogic for CreateGoogleCalendarEventNode {
             "Data/Google/Calendar",
         );
         node.set_flowscript_name("google.calendar", "createEvent");
+        node.set_effects(WRITE_EFFECTS);
         node.add_icon("/flow/icons/google.svg");
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
@@ -753,6 +758,7 @@ impl NodeLogic for UpdateGoogleCalendarEventNode {
             "Data/Google/Calendar",
         );
         node.set_flowscript_name("google.calendar", "updateEvent");
+        node.set_effects(WRITE_EFFECTS);
         node.add_icon("/flow/icons/google.svg");
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
@@ -933,6 +939,11 @@ impl NodeLogic for DeleteGoogleCalendarEventNode {
             "Data/Google/Calendar",
         );
         node.set_flowscript_name("google.calendar", "deleteEvent");
+        node.set_effects(&[
+            NodeEffect::WritesData,
+            NodeEffect::SendsMessage,
+            NodeEffect::UsesCredentials,
+        ]);
         node.add_icon("/flow/icons/google.svg");
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
@@ -1052,6 +1063,7 @@ impl NodeLogic for QuickAddGoogleCalendarEventNode {
             "Data/Google/Calendar",
         );
         node.set_flowscript_name("google.calendar", "quickAdd");
+        node.set_effects(WRITE_EFFECTS);
         node.add_icon("/flow/icons/google.svg");
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
@@ -1166,6 +1178,7 @@ impl NodeLogic for QueryFreeBusyNode {
             "Data/Google/Calendar",
         );
         node.set_flowscript_name("google.calendar", "freeBusy");
+        node.set_effects(READ_EFFECTS);
         node.add_icon("/flow/icons/google.svg");
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);

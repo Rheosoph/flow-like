@@ -11,7 +11,7 @@ use crate::generative::{agent::Agent, embedding::CachedEmbeddingModel};
 use flow_like::flow::execution::LogLevel;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeEffect, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -73,16 +73,7 @@ impl NodeLogic for LazyRegisterFunctionToolsNode {
         node.set_can_reference_fns(true);
         node.set_long_running(true);
 
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(5)
-                .set_security(5)
-                .set_performance(6)
-                .set_governance(6)
-                .set_reliability(7)
-                .set_cost(3)
-                .build(),
-        );
+        node.set_effects(&[NodeEffect::ModelCall, NodeEffect::WritesData]);
 
         node.add_input_pin(
             "exec_in",

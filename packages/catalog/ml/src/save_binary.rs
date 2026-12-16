@@ -6,7 +6,7 @@
 use crate::ml::NodeMLModel;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeEffect, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -32,20 +32,10 @@ impl NodeLogic for SaveMLModelBinaryNode {
             "Save Trained ML Model to Path using fast binary format (Fory)",
             "AI/ML",
         );
+        node.set_effects(&[NodeEffect::WritesData]);
         node.set_flowscript_name("ml", "saveBinary");
         node.set_receiver("model");
         node.add_icon("/flow/icons/chart-network.svg");
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(8)
-                .set_security(7)
-                .set_performance(9) // Higher performance than JSON
-                .set_governance(7)
-                .set_reliability(8)
-                .set_cost(8)
-                .build(),
-        );
 
         node.add_input_pin(
             "exec_in",

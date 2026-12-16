@@ -3,7 +3,7 @@ use super::config::MemoryConfig;
 use crate::generative::embedding::CachedEmbeddingModelObject;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeEffect, NodeLogic},
     pin::{PinOptions, ValueType},
     variable::VariableType,
 };
@@ -53,16 +53,11 @@ impl NodeLogic for CompressMemoryNode {
         node.add_icon("/flow/icons/bot-invoke.svg");
         node.set_long_running(true);
 
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(5)
-                .set_security(7)
-                .set_performance(5)
-                .set_governance(6)
-                .set_reliability(7)
-                .set_cost(3)
-                .build(),
-        );
+        node.set_effects(&[
+            NodeEffect::ModelCall,
+            NodeEffect::ReadsData,
+            NodeEffect::WritesData,
+        ]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 

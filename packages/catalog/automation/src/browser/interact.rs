@@ -1,7 +1,7 @@
 use crate::types::handles::AutomationSession;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic},
+    node::{Node, NodeEffect, NodeLogic},
     variable::VariableType,
 };
 use flow_like_types::{async_trait, json::json};
@@ -25,19 +25,10 @@ impl NodeLogic for BrowserClickNode {
             "Clicks on an element matching the selector",
             "Automation/Browser/Interact",
         );
+        node.set_effects(&[NodeEffect::ControlsSystem]);
         node.set_flowscript_name("browser", "click");
         node.add_icon("/flow/icons/browser.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(4)
-                .set_security(5)
-                .set_performance(8)
-                .set_governance(6)
-                .set_reliability(7)
-                .set_cost(10)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
@@ -142,19 +133,10 @@ impl NodeLogic for BrowserDoubleClickNode {
             "Double-clicks on an element matching the selector",
             "Automation/Browser/Interact",
         );
+        node.set_effects(&[NodeEffect::ControlsSystem]);
         node.set_flowscript_name("browser", "doubleClick");
         node.add_icon("/flow/icons/browser.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(4)
-                .set_security(5)
-                .set_performance(8)
-                .set_governance(6)
-                .set_reliability(7)
-                .set_cost(10)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
@@ -259,19 +241,10 @@ impl NodeLogic for BrowserHoverNode {
             "Hovers over an element matching the selector",
             "Automation/Browser/Interact",
         );
+        node.set_effects(&[NodeEffect::ControlsSystem]);
         node.set_flowscript_name("browser", "hover");
         node.add_icon("/flow/icons/browser.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(4)
-                .set_security(5)
-                .set_performance(8)
-                .set_governance(6)
-                .set_reliability(7)
-                .set_cost(10)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
@@ -360,19 +333,10 @@ impl NodeLogic for BrowserScrollIntoViewNode {
             "Scrolls element into the visible area",
             "Automation/Browser/Interact",
         );
+        node.set_effects(&[NodeEffect::ControlsSystem]);
         node.set_flowscript_name("browser", "scrollIntoView");
         node.add_icon("/flow/icons/browser.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(4)
-                .set_security(5)
-                .set_performance(9)
-                .set_governance(6)
-                .set_reliability(8)
-                .set_cost(10)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);

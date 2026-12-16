@@ -5,7 +5,7 @@ use super::session::DiscordSession;
 use super::session::get_discord_client;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic},
+    node::{Node, NodeEffect, NodeLogic},
     pin::{PinOptions, ValueType},
     variable::VariableType,
 };
@@ -89,6 +89,11 @@ impl NodeLogic for SendAndWaitNode {
             "Discord/Interaction",
         );
         node.add_icon("/flow/icons/discord.svg");
+        node.set_effects(&[
+            NodeEffect::SendsMessage,
+            NodeEffect::UntrustedInput,
+            NodeEffect::UsesCredentials,
+        ]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 
@@ -312,6 +317,7 @@ impl NodeLogic for WaitForMessageNode {
             "Discord/Interaction",
         );
         node.add_icon("/flow/icons/discord.svg");
+        node.set_effects(&[NodeEffect::UntrustedInput, NodeEffect::UsesCredentials]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 
@@ -522,6 +528,7 @@ impl NodeLogic for SendButtonsNode {
             "Discord/Interaction",
         );
         node.add_icon("/flow/icons/discord.svg");
+        node.set_effects(&[NodeEffect::SendsMessage, NodeEffect::UsesCredentials]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 
@@ -656,6 +663,7 @@ impl NodeLogic for SendSelectMenuNode {
             "Discord/Interaction",
         );
         node.add_icon("/flow/icons/discord.svg");
+        node.set_effects(&[NodeEffect::SendsMessage, NodeEffect::UsesCredentials]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 
@@ -819,6 +827,7 @@ impl NodeLogic for DisableComponentsNode {
             "Discord/Interaction",
         );
         node.add_icon("/flow/icons/discord.svg");
+        node.set_effects(&[NodeEffect::WritesData, NodeEffect::UsesCredentials]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 

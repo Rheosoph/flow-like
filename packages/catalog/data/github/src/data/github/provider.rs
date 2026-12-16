@@ -1,6 +1,6 @@
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -113,16 +113,7 @@ impl NodeLogic for GitHubPatProviderNode {
         .set_schema::<GitHubProvider>()
         .set_options(PinOptions::new().set_enforce_schema(true).build());
 
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(6)
-                .set_security(7)
-                .set_performance(9)
-                .set_governance(6)
-                .set_reliability(9)
-                .set_cost(10)
-                .build(),
-        );
+        node.set_effects(super::PROVIDER_EFFECTS);
 
         node
     }
@@ -199,16 +190,7 @@ impl NodeLogic for GitHubOAuthProviderNode {
         node.add_oauth_provider(GITHUB_PROVIDER_ID);
         node.add_required_oauth_scopes(GITHUB_PROVIDER_ID, vec!["repo", "read:user", "read:org"]);
 
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(6)
-                .set_security(8)
-                .set_performance(8)
-                .set_governance(7)
-                .set_reliability(9)
-                .set_cost(7)
-                .build(),
-        );
+        node.set_effects(super::PROVIDER_EFFECTS);
 
         node
     }
@@ -291,16 +273,7 @@ impl NodeLogic for GitHubAppProviderNode {
         .set_schema::<GitHubProvider>()
         .set_options(PinOptions::new().set_enforce_schema(true).build());
 
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(6)
-                .set_security(9)
-                .set_performance(9)
-                .set_governance(8)
-                .set_reliability(9)
-                .set_cost(10)
-                .build(),
-        );
+        node.set_effects(super::PROVIDER_EFFECTS);
 
         node
     }

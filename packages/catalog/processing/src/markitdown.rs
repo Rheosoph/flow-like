@@ -3,7 +3,7 @@ use flow_like::{
     flow::{
         board::Board,
         execution::context::ExecutionContext,
-        node::{Node, NodeLogic, NodeScores},
+        node::{Node, NodeEffect, NodeLogic},
         pin::PinOptions,
         variable::VariableType,
     },
@@ -532,19 +532,9 @@ impl NodeLogic for ExtractDocumentNode {
             "Extracts text and content from documents (PDF, DOCX, XLSX, images, etc.) and converts to markdown.",
             "AI/Processing",
         );
+        node.set_effects(&[NodeEffect::ReadsData, NodeEffect::UntrustedInput]);
         node.set_flowscript_name("ai.processing", "extractDocument");
         node.add_icon("/flow/icons/file-text.svg");
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(10)
-                .set_security(10)
-                .set_performance(8)
-                .set_governance(10)
-                .set_reliability(8)
-                .set_cost(10)
-                .build(),
-        );
 
         node.add_input_pin(
             "exec_in",
@@ -644,20 +634,10 @@ impl NodeLogic for ExtractDocumentAiNode {
             "Extracts text and content from documents using AI for enhanced image descriptions and OCR.",
             "AI/Processing",
         );
+        node.set_effects(&[NodeEffect::ModelCall, NodeEffect::ReadsData]);
         node.set_flowscript_name("ai.processing", "extractDocumentAi");
         node.add_icon("/flow/icons/bot-invoke.svg");
         node.set_version(5);
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(5)
-                .set_security(5)
-                .set_performance(6)
-                .set_governance(5)
-                .set_reliability(7)
-                .set_cost(4)
-                .build(),
-        );
 
         node.add_input_pin(
             "exec_in",
@@ -828,19 +808,9 @@ impl NodeLogic for ExtractDocumentsNode {
             "Extracts text and content from multiple documents in parallel.",
             "AI/Processing",
         );
+        node.set_effects(&[NodeEffect::ReadsData, NodeEffect::UntrustedInput]);
         node.set_flowscript_name("ai.processing", "extractDocuments");
         node.add_icon("/flow/icons/files.svg");
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(10)
-                .set_security(10)
-                .set_performance(9)
-                .set_governance(10)
-                .set_reliability(8)
-                .set_cost(10)
-                .build(),
-        );
 
         node.add_input_pin(
             "exec_in",
@@ -951,20 +921,10 @@ impl NodeLogic for ExtractDocumentsAiNode {
             "Extracts text and content from multiple documents using AI in parallel.",
             "AI/Processing",
         );
+        node.set_effects(&[NodeEffect::ModelCall, NodeEffect::ReadsData]);
         node.set_flowscript_name("ai.processing", "extractDocumentsAi");
         node.add_icon("/flow/icons/bot-invoke.svg");
         node.set_version(5);
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(5)
-                .set_security(5)
-                .set_performance(7)
-                .set_governance(5)
-                .set_reliability(7)
-                .set_cost(3)
-                .build(),
-        );
 
         node.add_input_pin(
             "exec_in",
@@ -1144,19 +1104,9 @@ impl NodeLogic for PagesToMarkdownNode {
             "Combines an array of document pages into a single markdown string.",
             "AI/Processing",
         );
+        node.set_effects(&[]);
         node.set_flowscript_name("ai.processing", "pagesToMarkdown");
         node.add_icon("/flow/icons/file-text.svg");
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(10)
-                .set_security(10)
-                .set_performance(10)
-                .set_governance(10)
-                .set_reliability(10)
-                .set_cost(10)
-                .build(),
-        );
 
         node.add_input_pin(
             "exec_in",
@@ -1291,20 +1241,10 @@ impl NodeLogic for SummarizeFileNode {
             "Summarizes a document (PDF, DOCX, PPTX, XLSX, HTML, images, etc.) straight from the file: the model reads every page (text, page images, figures) and writes a summary, key points with page citations and short notes per page. Pages are read, never transcribed, so it is much faster and cheaper than extracting the document first and summarizing the text afterwards.",
             "AI/Processing",
         );
+        node.set_effects(&[NodeEffect::ModelCall, NodeEffect::ReadsData]);
         node.set_flowscript_name("ai.processing", "summarizeFile");
         node.add_icon("/flow/icons/book-key.svg");
         node.set_version(1);
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(5)
-                .set_security(5)
-                .set_performance(7)
-                .set_governance(5)
-                .set_reliability(7)
-                .set_cost(6)
-                .build(),
-        );
 
         node.add_input_pin(
             "exec_in",
@@ -1718,17 +1658,6 @@ impl NodeLogic for SummarizeDocumentNode {
         node.add_icon("/flow/icons/bot-invoke.svg");
         node.set_version(5);
 
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(5)
-                .set_security(5)
-                .set_performance(6)
-                .set_governance(5)
-                .set_reliability(7)
-                .set_cost(4)
-                .build(),
-        );
-
         node.add_input_pin(
             "exec_in",
             "Input",
@@ -2084,17 +2013,6 @@ impl NodeLogic for ExtractContentSectionsNode {
         node.set_flowscript_name("ai.processing", "extractContentSections");
         node.add_icon("/flow/icons/bot-invoke.svg");
         node.set_version(3);
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(5)
-                .set_security(5)
-                .set_performance(5)
-                .set_governance(5)
-                .set_reliability(7)
-                .set_cost(3)
-                .build(),
-        );
 
         node.add_input_pin(
             "exec_in",

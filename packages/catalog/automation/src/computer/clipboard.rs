@@ -1,7 +1,7 @@
 use crate::types::handles::AutomationSession;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeEffect, NodeLogic},
     variable::VariableType,
 };
 use flow_like_catalog_core::NodeImage;
@@ -29,20 +29,11 @@ impl NodeLogic for ClipboardGetTextNode {
             "Gets the current text content from the system clipboard",
             "Automation/Computer/Clipboard",
         );
+        node.set_effects(&[NodeEffect::UntrustedInput]);
         node.set_version(1);
         node.set_flowscript_name("computer", "clipboardGetText");
         node.add_icon("/flow/icons/computer.svg");
 
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(2)
-                .set_security(3)
-                .set_performance(9)
-                .set_governance(4)
-                .set_reliability(8)
-                .set_cost(10)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
@@ -143,20 +134,11 @@ impl NodeLogic for ClipboardGetImageNode {
             "Gets an image from the system clipboard if available",
             "Automation/Computer/Clipboard",
         );
+        node.set_effects(&[NodeEffect::UntrustedInput]);
         node.set_version(1);
         node.set_flowscript_name("computer", "clipboardGetImage");
         node.add_icon("/flow/icons/computer.svg");
 
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(2)
-                .set_security(3)
-                .set_performance(7)
-                .set_governance(4)
-                .set_reliability(7)
-                .set_cost(10)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);

@@ -67,7 +67,7 @@ pub struct BoardSummaryMetrics {
 const OPEN_DATABASE_NODE: &str = "open_local_db";
 const OPEN_DATABASE_TABLE_PIN: &str = "name";
 
-fn literal_table_ref(node: &super::Node) -> Option<String> {
+pub(crate) fn literal_table_ref(node: &super::Node) -> Option<String> {
     if node.name != OPEN_DATABASE_NODE {
         return None;
     }

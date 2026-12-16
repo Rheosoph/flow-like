@@ -1,5 +1,4 @@
 use super::util::read_date;
-use crate::utils::pure_scores;
 use chrono::{DateTime, Datelike, Duration, Utc, Weekday};
 use flow_like::flow::{
     execution::context::ExecutionContext,
@@ -34,8 +33,6 @@ impl NodeLogic for DateBusinessDaysBetweenNode {
         node.set_flowscript_name("datetime", "businessDaysBetween");
         node.set_receiver("start");
         node.add_icon("/flow/icons/calendar.svg");
-        node.set_scores(pure_scores());
-
         node.add_input_pin("start", "Start", "Start of the range", VariableType::Date);
         node.add_input_pin("end", "End", "End of the range", VariableType::Date);
         node.add_input_pin(
@@ -115,8 +112,6 @@ impl NodeLogic for DateAddBusinessDaysNode {
         node.set_flowscript_name("datetime", "addBusinessDays");
         node.set_receiver("date");
         node.add_icon("/flow/icons/calendar.svg");
-        node.set_scores(pure_scores());
-
         node.add_input_pin("date", "Date", "Input Date", VariableType::Date);
         node.add_input_pin(
             "days",

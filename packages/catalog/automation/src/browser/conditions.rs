@@ -7,7 +7,7 @@ use crate::types::handles::AutomationSession;
 use crate::types::selectors::Selector;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -289,16 +289,6 @@ impl NodeLogic for BrowserWaitForConditionNode {
             "Wait",
         );
         node.set_flowscript_name("browser", "waitForCondition");
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(5)
-                .set_security(5)
-                .set_performance(7)
-                .set_governance(6)
-                .set_reliability(9)
-                .set_cost(10)
-                .build(),
-        );
         if let Some(pin) = node.get_pin_mut_by_name("exec_out") {
             pin.description = "Condition was met".into();
         }

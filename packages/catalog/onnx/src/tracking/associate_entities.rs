@@ -5,7 +5,7 @@ use super::{
 };
 use flow_like::flow::{
     execution::{LogLevel, context::ExecutionContext},
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::{PinOptions, ValueType},
     variable::VariableType,
 };
@@ -142,17 +142,6 @@ impl NodeLogic for AssociateEntitiesNode {
             "Entity Count",
             "Number of entities currently known to this task",
             VariableType::Integer,
-        );
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(4)
-                .set_security(7)
-                .set_performance(8)
-                .set_governance(4)
-                .set_reliability(7)
-                .set_cost(10)
-                .build(),
         );
 
         node

@@ -3,6 +3,7 @@ use crate::mail::imap::ImapConnection;
 use crate::mail::smtp::send_mail::{build_rfc5322_message_send, generate_message_id};
 #[cfg(feature = "execute")]
 use flow_like::flow::execution::LogLevel;
+use flow_like::flow::node::NodeEffect;
 use flow_like::flow::{
     execution::context::ExecutionContext,
     node::{Node, NodeLogic},
@@ -31,6 +32,7 @@ impl NodeLogic for ImapCreateDraftNode {
             "Appends a new draft message to a mailbox (defaults to 'Drafts')",
             "Email/IMAP",
         );
+        node.set_effects(&[NodeEffect::WritesData, NodeEffect::UsesCredentials]);
         node.set_flowscript_name("imap", "createDraft");
         node.set_receiver("connection");
         node.add_icon("/flow/icons/mail.svg");

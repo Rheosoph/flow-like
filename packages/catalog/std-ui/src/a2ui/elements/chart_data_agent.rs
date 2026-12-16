@@ -3,7 +3,7 @@ use flow_like::{
     bit::Bit,
     flow::{
         execution::context::ExecutionContext,
-        node::{Node, NodeLogic, NodeScores},
+        node::{Node, NodeEffect, NodeLogic},
         pin::PinOptions,
         variable::VariableType,
     },
@@ -125,16 +125,7 @@ impl NodeLogic for ChartDataAgent {
         node.set_version(6);
         node.add_icon("/flow/icons/a2ui.svg");
 
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(6)
-                .set_security(7)
-                .set_performance(5)
-                .set_governance(7)
-                .set_reliability(6)
-                .set_cost(4)
-                .build(),
-        );
+        node.set_effects(&[NodeEffect::ModelCall, NodeEffect::ReadsData]);
 
         node.add_input_pin(
             "exec_in",

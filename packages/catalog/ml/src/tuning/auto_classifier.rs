@@ -16,7 +16,7 @@ use flow_like::flow::board::Board;
 use flow_like::flow::execution::LogLevel;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -219,17 +219,6 @@ impl NodeLogic for AutoClassifierNode {
         node.set_flowscript_name("ml", "autoClassifier");
         node.add_icon("/flow/icons/chart-network.svg");
         node.set_version(2);
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(6)
-                .set_security(6)
-                .set_performance(4)
-                .set_governance(7)
-                .set_reliability(8)
-                .set_cost(4) // Trains multiple models
-                .build(),
-        );
 
         node.add_input_pin(
             "exec_in",

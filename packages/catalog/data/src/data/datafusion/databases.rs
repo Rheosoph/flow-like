@@ -1,7 +1,7 @@
 use crate::data::datafusion::session::DataFusionSession;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeEffect, NodeLogic},
     variable::VariableType,
 };
 use flow_like_types::{async_trait, json::json};
@@ -160,15 +160,6 @@ impl NodeLogic for RegisterPostgresNode {
             "Generated connection URL (without password)",
             VariableType::String,
         );
-
-        node.scores = Some(NodeScores {
-            privacy: 5,
-            security: 6,
-            performance: 7,
-            governance: 7,
-            reliability: 8,
-            cost: 7,
-        });
         node
     }
 
@@ -348,14 +339,6 @@ impl NodeLogic for RegisterMysqlNode {
             VariableType::String,
         );
 
-        node.scores = Some(NodeScores {
-            privacy: 5,
-            security: 6,
-            performance: 7,
-            governance: 7,
-            reliability: 8,
-            cost: 7,
-        });
         node
     }
 
@@ -501,14 +484,7 @@ impl NodeLogic for RegisterSqliteNode {
         )
         .set_schema::<DataFusionSession>();
 
-        node.scores = Some(NodeScores {
-            privacy: 8,
-            security: 8,
-            performance: 9,
-            governance: 8,
-            reliability: 9,
-            cost: 10,
-        });
+        node.set_effects(&[NodeEffect::ReadsData, NodeEffect::WritesData]);
         node
     }
 
@@ -639,14 +615,7 @@ impl NodeLogic for RegisterDuckdbNode {
         )
         .set_schema::<DataFusionSession>();
 
-        node.scores = Some(NodeScores {
-            privacy: 8,
-            security: 8,
-            performance: 10,
-            governance: 8,
-            reliability: 9,
-            cost: 10,
-        });
+        node.set_effects(&[NodeEffect::ReadsData, NodeEffect::WritesData]);
         node
     }
 
@@ -811,14 +780,6 @@ impl NodeLogic for RegisterClickhouseNode {
             VariableType::String,
         );
 
-        node.scores = Some(NodeScores {
-            privacy: 5,
-            security: 6,
-            performance: 10,
-            governance: 7,
-            reliability: 8,
-            cost: 7,
-        });
         node
     }
 
@@ -1010,14 +971,6 @@ impl NodeLogic for RegisterOracleNode {
             VariableType::String,
         );
 
-        node.scores = Some(NodeScores {
-            privacy: 5,
-            security: 6,
-            performance: 8,
-            governance: 8,
-            reliability: 9,
-            cost: 4,
-        });
         node
     }
 
@@ -1217,14 +1170,6 @@ impl NodeLogic for RegisterOdbcNode {
         )
         .set_schema::<DataFusionSession>();
 
-        node.scores = Some(NodeScores {
-            privacy: 5,
-            security: 6,
-            performance: 7,
-            governance: 7,
-            reliability: 7,
-            cost: 6,
-        });
         node
     }
 
@@ -1405,14 +1350,11 @@ impl NodeLogic for RegisterFlightSqlNode {
             VariableType::String,
         );
 
-        node.scores = Some(NodeScores {
-            privacy: 6,
-            security: 7,
-            performance: 10,
-            governance: 7,
-            reliability: 8,
-            cost: 8,
-        });
+        node.set_effects(&[
+            NodeEffect::ReadsData,
+            NodeEffect::UsesCredentials,
+            NodeEffect::ExecutesCode,
+        ]);
         node
     }
 
@@ -1619,14 +1561,6 @@ impl NodeLogic for RegisterAthenaNode {
             VariableType::String,
         );
 
-        node.scores = Some(NodeScores {
-            privacy: 5,
-            security: 6,
-            performance: 7,
-            governance: 8,
-            reliability: 7,
-            cost: 5,
-        });
         node
     }
 
@@ -1954,25 +1888,6 @@ mod tests {
                 "Node {} missing exec_out pin",
                 node.name
             );
-        }
-    }
-
-    #[test]
-    fn test_all_database_nodes_have_scores() {
-        let nodes: Vec<Box<dyn NodeLogic>> = vec![
-            Box::new(RegisterPostgresNode::new()),
-            Box::new(RegisterMysqlNode::new()),
-            Box::new(RegisterSqliteNode::new()),
-            Box::new(RegisterDuckdbNode::new()),
-            Box::new(RegisterClickhouseNode::new()),
-            Box::new(RegisterOracleNode::new()),
-            Box::new(RegisterFlightSqlNode::new()),
-            Box::new(RegisterOdbcNode::new()),
-        ];
-
-        for node_logic in nodes {
-            let node = node_logic.get_node();
-            assert!(node.scores.is_some(), "Node {} missing scores", node.name);
         }
     }
 

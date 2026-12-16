@@ -1,5 +1,5 @@
 use flow_like::flow::{
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     variable::VariableType,
 };
 use flow_like_types::{
@@ -98,15 +98,6 @@ impl NodeLogic for GetCurrentLocationNode {
         node.set_flowscript_name("geo", "getCurrentLocation");
         node.add_icon("/flow/icons/map.svg");
         node.set_long_running(true);
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(2)
-                .set_security(7)
-                .set_performance(7)
-                .set_reliability(6)
-                .set_cost(10)
-                .build(),
-        );
         node.add_input_pin(
             "exec_in",
             "Execute",

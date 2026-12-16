@@ -16,7 +16,6 @@ pub use discovery::{CopilotStudioAgentInfo, PowerPlatformEnvironment};
 pub use provider::CopilotStudioProvider;
 pub use turn::{BotActivity, CopilotStudioAttachment};
 
-use flow_like::flow::node::NodeScores;
 use flow_like_types::reqwest;
 
 pub(crate) const CATEGORY: &str = "Data/Microsoft/Copilot Studio";
@@ -34,17 +33,6 @@ pub const ENVIRONMENTS_READ_SCOPE: &str =
 /// refresh token is redeemed per environment for `https://{org}.crm.dynamics.com`.
 pub const DATAVERSE_PROVIDER_ID: &str = "microsoft_dataverse";
 pub const GLOBAL_DISCOVERY_SCOPE: &str = "https://globaldisco.crm.dynamics.com/user_impersonation";
-
-pub(crate) fn scores(privacy: u8, performance: u8, cost: u8) -> NodeScores {
-    NodeScores::new()
-        .set_privacy(privacy)
-        .set_security(8)
-        .set_performance(performance)
-        .set_governance(8)
-        .set_reliability(7)
-        .set_cost(cost)
-        .build()
-}
 
 const MAX_ERROR_BODY_CHARS: usize = 600;
 

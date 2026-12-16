@@ -1,4 +1,5 @@
 use super::provider::{GOOGLE_PROVIDER_ID, GoogleProvider};
+use super::{READ_EFFECTS, WRITE_EFFECTS};
 use flow_like::flow::{
     execution::context::ExecutionContext,
     node::{Node, NodeLogic},
@@ -130,6 +131,7 @@ impl NodeLogic for SearchYouTubeVideosNode {
             "Data/Google/YouTube",
         );
         node.set_flowscript_name("google.youtube", "search");
+        node.set_effects(READ_EFFECTS);
         node.add_icon("/flow/icons/google.svg");
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
@@ -293,6 +295,7 @@ impl NodeLogic for GetYouTubeVideoNode {
             "Data/Google/YouTube",
         );
         node.set_flowscript_name("google.youtube", "getVideo");
+        node.set_effects(READ_EFFECTS);
         node.add_icon("/flow/icons/google.svg");
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
@@ -406,6 +409,7 @@ impl NodeLogic for ListMyYouTubeVideosNode {
             "Data/Google/YouTube",
         );
         node.set_flowscript_name("google.youtube", "listMyVideos");
+        node.set_effects(READ_EFFECTS);
         node.add_icon("/flow/icons/google.svg");
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
@@ -540,6 +544,7 @@ impl NodeLogic for GetYouTubeChannelNode {
             "Data/Google/YouTube",
         );
         node.set_flowscript_name("google.youtube", "getChannel");
+        node.set_effects(READ_EFFECTS);
         node.add_icon("/flow/icons/google.svg");
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
@@ -672,6 +677,7 @@ impl NodeLogic for ListYouTubePlaylistsNode {
             "Data/Google/YouTube",
         );
         node.set_flowscript_name("google.youtube", "listPlaylists");
+        node.set_effects(READ_EFFECTS);
         node.add_icon("/flow/icons/google.svg");
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
@@ -842,6 +848,7 @@ impl NodeLogic for GetYouTubePlaylistItemsNode {
             "Data/Google/YouTube",
         );
         node.set_flowscript_name("google.youtube", "getPlaylistItems");
+        node.set_effects(READ_EFFECTS);
         node.add_icon("/flow/icons/google.svg");
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
@@ -1012,6 +1019,7 @@ impl NodeLogic for AddToYouTubePlaylistNode {
             "Data/Google/YouTube",
         );
         node.set_flowscript_name("google.youtube", "addToPlaylist");
+        node.set_effects(WRITE_EFFECTS);
         node.add_icon("/flow/icons/google.svg");
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
@@ -1144,6 +1152,7 @@ impl NodeLogic for RemoveFromYouTubePlaylistNode {
             "Data/Google/YouTube",
         );
         node.set_flowscript_name("google.youtube", "removeFromPlaylist");
+        node.set_effects(WRITE_EFFECTS);
         node.add_icon("/flow/icons/google.svg");
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);

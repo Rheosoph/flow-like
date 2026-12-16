@@ -2,7 +2,7 @@ use super::provider::{NOTION_PROVIDER_ID, NotionProvider};
 use super::utils::{NOTION_API_VERSION, auth_header, notion_error, plain_text_from_rich_text};
 use flow_like::flow::{
     execution::{LogLevel, context::ExecutionContext},
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeEffect, NodeLogic},
     pin::{PinOptions, ValueType},
     variable::VariableType,
 };
@@ -145,16 +145,11 @@ impl NodeLogic for ListNotionDatabasesNode {
         );
 
         node.add_required_oauth_scopes(NOTION_PROVIDER_ID, vec![]);
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(6)
-                .set_security(8)
-                .set_performance(7)
-                .set_governance(7)
-                .set_reliability(9)
-                .set_cost(7)
-                .build(),
-        );
+        node.set_effects(&[
+            NodeEffect::ReadsData,
+            NodeEffect::UntrustedInput,
+            NodeEffect::UsesCredentials,
+        ]);
 
         node
     }

@@ -1,6 +1,6 @@
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeEffect, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -59,16 +59,7 @@ impl NodeLogic for GoogleProviderNode {
         // Individual service nodes add their required scopes via add_required_oauth_scopes
         node.add_oauth_provider(GOOGLE_PROVIDER_ID);
 
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(5)
-                .set_security(8)
-                .set_performance(7)
-                .set_governance(6)
-                .set_reliability(9)
-                .set_cost(5)
-                .build(),
-        );
+        node.set_effects(&[NodeEffect::UsesCredentials]);
 
         node
     }

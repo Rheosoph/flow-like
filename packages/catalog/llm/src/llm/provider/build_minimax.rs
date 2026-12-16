@@ -4,7 +4,7 @@ use flow_like::{
     bit::{Bit, BitModelClassification, VLMParameters},
     flow::{
         execution::context::ExecutionContext,
-        node::{Node, NodeLogic, NodeScores},
+        node::{Node, NodeLogic},
         pin::PinOptions,
         variable::VariableType,
     },
@@ -62,17 +62,6 @@ impl NodeLogic for BuildMiniMaxNode {
         node.set_flowscript_name("ai.provider", "minimax");
         node.add_icon("/flow/icons/find_model.svg");
         node.set_version(4);
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(4)
-                .set_security(5)
-                .set_performance(7)
-                .set_governance(4)
-                .set_reliability(6)
-                .set_cost(6)
-                .build(),
-        );
 
         node.add_input_pin(
             "exec_in",

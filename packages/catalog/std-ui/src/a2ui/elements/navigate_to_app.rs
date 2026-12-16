@@ -1,7 +1,7 @@
 use super::navigate_to::query_pairs;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     variable::VariableType,
 };
 use flow_like_types::{Value, anyhow, async_trait, json::json};
@@ -30,16 +30,6 @@ impl NodeLogic for NavigateToApp {
         );
         node.set_flowscript_name("ui", "navigateToApp");
         node.add_icon("/flow/icons/a2ui.svg");
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(9)
-                .set_security(9)
-                .set_performance(10)
-                .set_governance(8)
-                .set_reliability(8)
-                .set_cost(10)
-                .build(),
-        );
 
         node.add_input_pin("exec_in", "▶", "Execution input", VariableType::Execution);
 

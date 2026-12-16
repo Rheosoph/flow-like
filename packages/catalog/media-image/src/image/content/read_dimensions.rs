@@ -1,6 +1,6 @@
 use flow_like::flow::{
     execution::{LogLevel, context::ExecutionContext},
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeEffect, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -29,16 +29,7 @@ impl NodeLogic for ReadImageDimensionsNode {
         node.set_flowscript_name("image", "readDimensions");
         node.set_receiver("path");
         node.add_icon("/flow/icons/image.svg");
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(9)
-                .set_security(9)
-                .set_performance(10)
-                .set_governance(9)
-                .set_reliability(9)
-                .set_cost(10)
-                .build(),
-        );
+        node.set_effects(&[NodeEffect::ReadsData]);
 
         node.add_input_pin(
             "exec_in",

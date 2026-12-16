@@ -4,7 +4,7 @@ use crate::types::handles::AutomationSession;
 use crate::types::screen_frame::ScreenFrame;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic},
+    node::{Node, NodeEffect, NodeLogic},
     pin::{PinOptions, ValueType},
     variable::VariableType,
 };
@@ -898,17 +898,6 @@ fn add_frame_out(node: &mut Node, description: &str) {
         .set_schema::<ScreenFrame>();
 }
 
-fn vision_scores() -> flow_like::flow::node::NodeScores {
-    flow_like::flow::node::NodeScores::new()
-        .set_privacy(4)
-        .set_security(5)
-        .set_performance(6)
-        .set_governance(6)
-        .set_reliability(7)
-        .set_cost(10)
-        .build()
-}
-
 /// Captures the scope, recognizes text and returns the matches in desktop coordinates.
 #[cfg(feature = "execute")]
 async fn locate_text(
@@ -968,10 +957,10 @@ impl NodeLogic for ComputerOcrNode {
             "Recognizes text in an image or on the screen with the operating system's OCR engine (Apple Vision, Windows OCR, Tesseract on Linux). Lines carry pixel boxes and, when the screen frame is known, desktop coordinates for the mouse nodes",
             "Automation/Computer/Vision",
         );
+        node.set_effects(&[NodeEffect::UntrustedInput]);
         node.set_version(1);
         node.set_flowscript_name("computer", "ocr");
         node.add_icon("/flow/icons/vision.svg");
-        node.set_scores(vision_scores());
         node.set_only_offline(true);
 
         add_session_pins(&mut node);
@@ -1122,10 +1111,10 @@ impl NodeLogic for ComputerFindTextNode {
             "Finds text on a display, region or window with OCR and returns its position in desktop coordinates",
             "Automation/Computer/Vision",
         );
+        node.set_effects(&[NodeEffect::UntrustedInput]);
         node.set_version(1);
         node.set_flowscript_name("computer", "findText");
         node.add_icon("/flow/icons/vision.svg");
-        node.set_scores(vision_scores());
         node.set_only_offline(true);
 
         add_session_pins(&mut node);
@@ -1248,16 +1237,6 @@ impl NodeLogic for ComputerClickTextNode {
         node.set_version(1);
         node.set_flowscript_name("computer", "clickText");
         node.add_icon("/flow/icons/vision.svg");
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(3)
-                .set_security(3)
-                .set_performance(6)
-                .set_governance(5)
-                .set_reliability(7)
-                .set_cost(10)
-                .build(),
-        );
         node.set_only_offline(true);
 
         add_session_pins(&mut node);

@@ -5,7 +5,7 @@ use super::{
 };
 use flow_like::flow::{
     execution::{LogLevel, context::ExecutionContext},
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::{PinOptions, ValueType},
     variable::VariableType,
 };
@@ -173,17 +173,6 @@ impl NodeLogic for TrackDetectionsNode {
             "Skipped",
             "True when the frame was older than the last processed one and was ignored",
             VariableType::Boolean,
-        );
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(8)
-                .set_security(8)
-                .set_performance(9)
-                .set_governance(7)
-                .set_reliability(7)
-                .set_cost(10)
-                .build(),
         );
 
         node

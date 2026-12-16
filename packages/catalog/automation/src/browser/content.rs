@@ -4,7 +4,7 @@ use super::driver::PageContext;
 use crate::types::{handles::AutomationSession, selectors::Selector};
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::{PinOptions, ValueType},
     variable::VariableType,
 };
@@ -95,16 +95,6 @@ impl NodeLogic for BrowserGetPageTextNode {
             "Extract",
         );
         node.set_flowscript_name("browser", "getPageText");
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(4)
-                .set_security(6)
-                .set_performance(7)
-                .set_governance(6)
-                .set_reliability(8)
-                .set_cost(10)
-                .build(),
-        );
         node.add_input_pin(
             "scope",
             "Scope",
@@ -258,16 +248,6 @@ impl NodeLogic for BrowserZoomScreenshotNode {
             "Capture",
         );
         node.set_flowscript_name("browser", "zoomScreenshot");
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(3)
-                .set_security(5)
-                .set_performance(7)
-                .set_governance(5)
-                .set_reliability(8)
-                .set_cost(9)
-                .build(),
-        );
         for (name, title, description, default) in [
             (
                 "x",
@@ -430,16 +410,6 @@ impl NodeLogic for BrowserPrintPdfNode {
             "Capture",
         );
         node.set_flowscript_name("browser", "printPdf");
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(4)
-                .set_security(6)
-                .set_performance(6)
-                .set_governance(6)
-                .set_reliability(7)
-                .set_cost(9)
-                .build(),
-        );
         node.add_input_pin(
             "file_path",
             "File Path",
@@ -650,16 +620,6 @@ impl NodeLogic for BrowserClickAtPointNode {
             "Interact",
         );
         node.set_flowscript_name("browser", "clickAtPoint");
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(5)
-                .set_security(5)
-                .set_performance(9)
-                .set_governance(5)
-                .set_reliability(6)
-                .set_cost(10)
-                .build(),
-        );
         node.add_input_pin(
             "x",
             "X",
@@ -766,16 +726,6 @@ impl NodeLogic for BrowserScrollPageNode {
             "Interact",
         );
         node.set_flowscript_name("browser", "scrollPage");
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(8)
-                .set_security(8)
-                .set_performance(9)
-                .set_governance(7)
-                .set_reliability(8)
-                .set_cost(10)
-                .build(),
-        );
         node.add_input_pin(
             "mode",
             "Mode",

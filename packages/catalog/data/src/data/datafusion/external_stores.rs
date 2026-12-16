@@ -7,7 +7,7 @@ use crate::data::providers::util::{ensure_host_fragment, get_pin_string_value};
 use flow_like::flow::{
     board::Board,
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores, remove_pin_by_name},
+    node::{Node, NodeLogic, remove_pin_by_name},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -92,14 +92,6 @@ impl NodeLogic for S3StoreNode {
         )
         .set_schema::<FlowPath>();
 
-        node.scores = Some(NodeScores {
-            privacy: 6,
-            security: 7,
-            performance: 8,
-            governance: 7,
-            reliability: 9,
-            cost: 5,
-        });
         node
     }
 
@@ -215,14 +207,6 @@ impl NodeLogic for S3ExpressStoreNode {
         )
         .set_schema::<FlowPath>();
 
-        node.scores = Some(NodeScores {
-            privacy: 6,
-            security: 7,
-            performance: 10,
-            governance: 7,
-            reliability: 9,
-            cost: 4,
-        });
         node
     }
 
@@ -329,14 +313,6 @@ impl NodeLogic for AzureBlobStoreNode {
         )
         .set_schema::<FlowPath>();
 
-        node.scores = Some(NodeScores {
-            privacy: 6,
-            security: 7,
-            performance: 8,
-            governance: 7,
-            reliability: 9,
-            cost: 5,
-        });
         node
     }
 
@@ -433,14 +409,6 @@ impl NodeLogic for GcpStorageStoreNode {
         )
         .set_schema::<FlowPath>();
 
-        node.scores = Some(NodeScores {
-            privacy: 6,
-            security: 7,
-            performance: 8,
-            governance: 7,
-            reliability: 9,
-            cost: 5,
-        });
         node
     }
 
@@ -538,14 +506,6 @@ impl NodeLogic for CloudflareR2StoreNode {
         )
         .set_schema::<FlowPath>();
 
-        node.scores = Some(NodeScores {
-            privacy: 7,
-            security: 7,
-            performance: 8,
-            governance: 7,
-            reliability: 9,
-            cost: 7,
-        });
         node
     }
 
@@ -669,14 +629,6 @@ impl NodeLogic for SmbStoreNode {
         )
         .set_schema::<FlowPath>();
 
-        node.scores = Some(NodeScores {
-            privacy: 5,
-            security: 5,
-            performance: 6,
-            governance: 5,
-            reliability: 6,
-            cost: 8,
-        });
         node
     }
 

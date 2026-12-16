@@ -1,6 +1,6 @@
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     variable::VariableType,
 };
 use flow_like_types::{async_trait, json::json};
@@ -59,15 +59,6 @@ impl NodeLogic for GridPathNode {
         );
 
         node.set_long_running(false);
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(10)
-                .set_security(10)
-                .set_performance(9)
-                .set_reliability(10)
-                .set_cost(10)
-                .build(),
-        );
 
         node
     }

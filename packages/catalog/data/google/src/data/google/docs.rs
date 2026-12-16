@@ -1,8 +1,9 @@
 use super::provider::{GOOGLE_PROVIDER_ID, GoogleProvider};
+use super::{READ_EFFECTS, WRITE_EFFECTS};
 use crate::data::path::FlowPath;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic},
+    node::{Node, NodeEffect, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -44,6 +45,7 @@ impl NodeLogic for CreateGoogleDocNode {
             "Data/Google/Docs",
         );
         node.set_flowscript_name("google.docs", "create");
+        node.set_effects(WRITE_EFFECTS);
         node.add_icon("/flow/icons/google.svg");
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
@@ -144,6 +146,7 @@ impl NodeLogic for GetGoogleDocNode {
             "Data/Google/Docs",
         );
         node.set_flowscript_name("google.docs", "get");
+        node.set_effects(READ_EFFECTS);
         node.add_icon("/flow/icons/google.svg");
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
@@ -267,6 +270,7 @@ impl NodeLogic for GetGoogleDocTextNode {
             "Data/Google/Docs",
         );
         node.set_flowscript_name("google.docs", "getText");
+        node.set_effects(READ_EFFECTS);
         node.add_icon("/flow/icons/google.svg");
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
@@ -358,6 +362,7 @@ impl NodeLogic for InsertGoogleDocTextNode {
             "Data/Google/Docs",
         );
         node.set_flowscript_name("google.docs", "insertText");
+        node.set_effects(WRITE_EFFECTS);
         node.add_icon("/flow/icons/google.svg");
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
@@ -466,6 +471,7 @@ impl NodeLogic for DeleteGoogleDocTextNode {
             "Data/Google/Docs",
         );
         node.set_flowscript_name("google.docs", "deleteText");
+        node.set_effects(WRITE_EFFECTS);
         node.add_icon("/flow/icons/google.svg");
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
@@ -580,6 +586,7 @@ impl NodeLogic for ReplaceGoogleDocTextNode {
             "Data/Google/Docs",
         );
         node.set_flowscript_name("google.docs", "replaceText");
+        node.set_effects(WRITE_EFFECTS);
         node.add_icon("/flow/icons/google.svg");
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
@@ -716,6 +723,12 @@ impl NodeLogic for ExportGoogleDocNode {
             "Data/Google/Docs",
         );
         node.set_flowscript_name("google.docs", "export");
+        node.set_effects(&[
+            NodeEffect::ReadsData,
+            NodeEffect::UntrustedInput,
+            NodeEffect::WritesData,
+            NodeEffect::UsesCredentials,
+        ]);
         node.add_icon("/flow/icons/google.svg");
         node.set_version(2);
 

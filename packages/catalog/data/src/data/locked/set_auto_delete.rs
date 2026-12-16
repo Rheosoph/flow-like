@@ -29,7 +29,7 @@ impl NodeLogic for LockedSetAutoDeleteNode {
             "Set Locked File Auto Delete",
             "Chooses whether a locked version is deleted automatically once its retention ends and no legal hold remains. The retention itself does not change; project files need app admin rights",
             "setAutoDelete",
-            5,
+            super::WRITES,
         );
         add_item_id_pin(&mut node, "ID of the locked file");
         add_text_pin(

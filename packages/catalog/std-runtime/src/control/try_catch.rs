@@ -33,17 +33,6 @@ impl NodeLogic for TryCatchNode {
         node.set_flowscript_name("rpa", "tryCatch");
         node.add_icon("/flow/icons/split.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(10)
-                .set_security(10)
-                .set_performance(8)
-                .set_governance(10)
-                .set_reliability(10)
-                .set_cost(10)
-                .build(),
-        );
-
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
 
         node.add_input_pin(

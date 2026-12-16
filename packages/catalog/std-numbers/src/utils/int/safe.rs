@@ -1,4 +1,3 @@
-use crate::utils::pure_scores;
 use flow_like::flow::{
     execution::context::ExecutionContext,
     node::{Node, NodeLogic},
@@ -12,8 +11,6 @@ const OPERATIONS: [&str; 4] = ["Add", "Subtract", "Multiply", "Divide"];
 fn operation_node(id: &str, label: &str, description: &str) -> Node {
     let mut node = Node::new(id, label, description, "Math/Int/Overflow");
     node.add_icon("/flow/icons/sigma.svg");
-    node.set_scores(pure_scores());
-
     node.add_input_pin(
         "integer1",
         "Integer 1",

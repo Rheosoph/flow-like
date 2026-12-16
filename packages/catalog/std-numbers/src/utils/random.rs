@@ -1,4 +1,3 @@
-use crate::utils::pure_scores;
 use flow_like::flow::{
     board::Board,
     execution::context::ExecutionContext,
@@ -45,8 +44,6 @@ impl NodeLogic for RandomStringNode {
         );
         node.set_flowscript_name("random", "string");
         node.add_icon("/flow/icons/random.svg");
-        node.set_scores(pure_scores());
-
         node.add_input_pin("exec_in", "In", "Trigger Pin", VariableType::Execution);
         node.add_input_pin(
             "length",
@@ -153,8 +150,6 @@ impl NodeLogic for RandomChoiceNode {
         );
         node.set_flowscript_name("random", "choice");
         node.add_icon("/flow/icons/random.svg");
-        node.set_scores(pure_scores());
-
         node.add_input_pin("exec_in", "In", "Trigger Pin", VariableType::Execution);
         node.add_input_pin("array_in", "Array", "Your Array", VariableType::Generic)
             .set_value_type(ValueType::Array)

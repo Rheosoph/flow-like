@@ -1,6 +1,6 @@
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -89,17 +89,6 @@ impl NodeLogic for GetOrWriteCacheNode {
             "Written",
             "True when this run is the one that stored the fallback. Branch on this to do expensive work only once.",
             VariableType::Boolean,
-        );
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(7)
-                .set_security(8)
-                .set_performance(9)
-                .set_governance(8)
-                .set_reliability(9)
-                .set_cost(9)
-                .build(),
         );
 
         node

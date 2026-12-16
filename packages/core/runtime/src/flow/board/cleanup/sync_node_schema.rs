@@ -308,7 +308,7 @@ pub fn sync_node_with_catalog(placed_node: &mut Node, catalog_node: &Node) {
     placed_node.category = catalog_node.category.clone();
     placed_node.icon = catalog_node.icon.clone();
     placed_node.docs = catalog_node.docs.clone();
-    placed_node.scores = catalog_node.scores.clone();
+    placed_node.effects = catalog_node.effects.clone();
     placed_node.long_running = catalog_node.long_running;
     placed_node.only_offline = catalog_node.only_offline;
     placed_node.oauth_providers = catalog_node.oauth_providers.clone();
@@ -381,9 +381,9 @@ fn sync_flowscript_names(placed_node: &mut Node, catalog_node: &Node) {
 /// Refreshes the descriptive, catalog-owned metadata of a placed node from the current catalog
 /// definition at the same schema version.
 ///
-/// Until this existed a placed node froze its description, category, icon, docs and scores at
-/// placement time, so a wording fix or a re-tuned quality score in the catalog never reached
-/// existing boards. `on_update` runs after this and re-applies anything it derives dynamically
+/// Until this existed a placed node froze its description, category, icon, docs and effects at
+/// placement time, so a wording fix or a corrected effect in the catalog never reached existing
+/// boards. `on_update` runs after this and re-applies anything it derives dynamically
 /// (call-function names, typed pins), so nothing dynamic is lost.
 ///
 /// Deliberately untouched: `friendly_name` (users rename nodes), pin types and schemas (owned by
@@ -397,7 +397,7 @@ fn refresh_catalog_metadata(placed_node: &mut Node, catalog_node: &Node) {
     placed_node.category = catalog_node.category.clone();
     placed_node.icon = catalog_node.icon.clone();
     placed_node.docs = catalog_node.docs.clone();
-    placed_node.scores = catalog_node.scores.clone();
+    placed_node.effects = catalog_node.effects.clone();
     placed_node.long_running = catalog_node.long_running;
     placed_node.event_callback = catalog_node.event_callback;
     placed_node.only_offline = catalog_node.only_offline;

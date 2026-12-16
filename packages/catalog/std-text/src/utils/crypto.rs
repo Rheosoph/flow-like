@@ -5,7 +5,7 @@ use aes_gcm::{
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::{PinOptions, ValueType},
     variable::VariableType,
 };
@@ -62,7 +62,6 @@ impl NodeLogic for GenerateEncryptionKeyNode {
         );
         node.set_flowscript_name("crypto", "generateKey");
         node.add_icon("/flow/icons/key.svg");
-        set_crypto_scores(&mut node);
 
         node.add_input_pin(
             "exec_in",
@@ -316,7 +315,6 @@ impl NodeLogic for XChaCha20DecryptValueNode {
 fn encrypt_node(name: &str, friendly_name: &str, description: &str) -> Node {
     let mut node = Node::new(name, friendly_name, description, "Utils/Crypto");
     node.add_icon("/flow/icons/lock.svg");
-    set_crypto_scores(&mut node);
 
     node.add_input_pin(
         "exec_in",
@@ -365,7 +363,6 @@ fn encrypt_node(name: &str, friendly_name: &str, description: &str) -> Node {
 fn encrypt_struct_node(name: &str, friendly_name: &str, description: &str) -> Node {
     let mut node = Node::new(name, friendly_name, description, "Utils/Crypto");
     node.add_icon("/flow/icons/lock.svg");
-    set_crypto_scores(&mut node);
 
     node.add_input_pin(
         "exec_in",
@@ -409,7 +406,6 @@ fn encrypt_struct_node(name: &str, friendly_name: &str, description: &str) -> No
 fn decrypt_node(name: &str, friendly_name: &str, description: &str) -> Node {
     let mut node = Node::new(name, friendly_name, description, "Utils/Crypto");
     node.add_icon("/flow/icons/unlock.svg");
-    set_crypto_scores(&mut node);
 
     node.add_input_pin(
         "exec_in",
@@ -450,7 +446,6 @@ fn decrypt_node(name: &str, friendly_name: &str, description: &str) -> Node {
 fn decrypt_struct_node(name: &str, friendly_name: &str, description: &str) -> Node {
     let mut node = Node::new(name, friendly_name, description, "Utils/Crypto");
     node.add_icon("/flow/icons/unlock.svg");
-    set_crypto_scores(&mut node);
 
     node.add_input_pin(
         "exec_in",
@@ -826,19 +821,6 @@ fn random_vec(len: usize) -> flow_like_types::Result<Vec<u8>> {
     let mut rng = OsRng;
     rng.try_fill_bytes(&mut bytes)?;
     Ok(bytes)
-}
-
-fn set_crypto_scores(node: &mut Node) {
-    node.set_scores(
-        NodeScores::new()
-            .set_privacy(10)
-            .set_security(10)
-            .set_performance(8)
-            .set_governance(8)
-            .set_reliability(9)
-            .set_cost(10)
-            .build(),
-    );
 }
 
 #[cfg(test)]

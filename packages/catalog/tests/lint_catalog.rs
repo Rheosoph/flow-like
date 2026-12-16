@@ -713,25 +713,6 @@ fn warn_generic_pins() {
 }
 
 #[test]
-fn warn_missing_scores() {
-    let violations = collect_violations(|node| {
-        if node.scores.is_none() {
-            vec!["No scores defined".to_string()]
-        } else {
-            vec![]
-        }
-    });
-
-    if !violations.is_empty() {
-        eprintln!(
-            "\n⚠ {} node(s) without scores:\n{}",
-            violations.len(),
-            format_violations(&violations)
-        );
-    }
-}
-
-#[test]
 fn warn_pathbuf_pins() {
     let violations = collect_violations(|node| {
         node.pins

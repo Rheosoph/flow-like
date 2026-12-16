@@ -1,6 +1,6 @@
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -30,16 +30,6 @@ impl NodeLogic for SetHistoryMaxTokensNode {
         node.set_receiver("history");
         node.add_icon("/flow/icons/history.svg");
         node.set_version(1);
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(10)
-                .set_security(10)
-                .set_performance(9)
-                .set_reliability(10)
-                .set_governance(9)
-                .set_cost(10)
-                .build(),
-        );
 
         node.add_input_pin(
             "exec_in",

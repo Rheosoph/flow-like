@@ -5,7 +5,7 @@ use super::config::RecallStrategy;
 use crate::generative::embedding::CachedEmbeddingModelObject;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeEffect, NodeLogic},
     pin::{PinOptions, ValueType},
     variable::VariableType,
 };
@@ -40,16 +40,7 @@ impl NodeLogic for SearchMemoryNode {
         node.add_icon("/flow/icons/bot-invoke.svg");
         node.set_long_running(true);
 
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(6)
-                .set_security(7)
-                .set_performance(6)
-                .set_governance(7)
-                .set_reliability(8)
-                .set_cost(5)
-                .build(),
-        );
+        node.set_effects(&[NodeEffect::ModelCall, NodeEffect::ReadsData]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 

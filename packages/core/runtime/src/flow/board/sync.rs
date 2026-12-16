@@ -72,7 +72,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{Board, Comment, ExecutionMode, ExecutionStage, Layer};
 use crate::flow::execution::LogLevel;
-use crate::flow::node::{FnRefs, Node, NodeScores, NodeWasm};
+use crate::flow::node::{FnRefs, Node, NodeEffect, NodeWasm};
 use crate::flow::pin::{Pin, PinOptions, PinType, ValueType};
 use crate::flow::variable::{Variable, VariableType};
 
@@ -317,7 +317,7 @@ pub struct SyncNode {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub docs: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub scores: Option<NodeScores>,
+    pub effects: Option<Vec<NodeEffect>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub long_running: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -365,7 +365,7 @@ impl SyncNode {
             category: Some(node.category.clone()),
             icon: node.icon.clone(),
             docs: node.docs.clone(),
-            scores: node.scores.clone(),
+            effects: node.effects.clone(),
             long_running: node.long_running,
             event_callback: node.event_callback,
             only_offline: Some(node.only_offline),
@@ -398,7 +398,7 @@ impl SyncNode {
         self.category = None;
         self.icon = None;
         self.docs = None;
-        self.scores = None;
+        self.effects = None;
         self.long_running = None;
         self.event_callback = None;
         self.only_offline = None;
@@ -427,7 +427,7 @@ impl SyncNode {
             || node.category != catalog.category
             || node.icon != catalog.icon
             || node.docs != catalog.docs
-            || node.scores != catalog.scores
+            || node.effects != catalog.effects
             || node.long_running != catalog.long_running
             || node.event_callback != catalog.event_callback
             || node.only_offline != catalog.only_offline

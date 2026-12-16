@@ -3,7 +3,7 @@ use crate::document::openxml::write_zip;
 
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeEffect, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -33,16 +33,7 @@ impl NodeLogic for PptxCreateNode {
         );
         node.set_flowscript_name("pptx", "create");
         node.add_icon("/flow/icons/file.svg");
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(9)
-                .set_security(8)
-                .set_performance(7)
-                .set_governance(8)
-                .set_reliability(8)
-                .set_cost(10)
-                .build(),
-        );
+        node.set_effects(&[NodeEffect::WritesData]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
         node.add_input_pin("output", "Output Path", "Save path", VariableType::Struct)

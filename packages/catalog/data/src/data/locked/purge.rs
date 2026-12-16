@@ -28,7 +28,7 @@ impl NodeLogic for LockedPurgeNode {
             "Delete Expired Locked File",
             "Deletes the stored bytes of a locked file and frees its storage quota. Only works after the retention period ended and without a legal hold; the server refuses while any selected version is still retained. The record itself, including its SHA-256, is kept as evidence",
             "purge",
-            5,
+            super::WRITES,
         );
         add_item_id_pin(&mut node, "ID of the locked file");
         add_text_pin(

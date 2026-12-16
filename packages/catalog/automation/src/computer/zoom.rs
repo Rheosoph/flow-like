@@ -5,7 +5,7 @@ use crate::types::handles::AutomationSession;
 use crate::types::screen_frame::ScreenFrame;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic},
+    node::{Node, NodeEffect, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -181,19 +181,10 @@ impl NodeLogic for ComputerZoomNode {
             "Captures a desktop rectangle at the display's full pixel density, optionally enlarged, to read small text or inspect details. Coordinates found in the image map back to the desktop through the frame",
             "Automation/Computer/Capture",
         );
+        node.set_effects(&[NodeEffect::UntrustedInput]);
         node.set_version(1);
         node.set_flowscript_name("computer", "zoom");
         node.add_icon("/flow/icons/computer.svg");
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(3)
-                .set_security(5)
-                .set_performance(8)
-                .set_governance(5)
-                .set_reliability(8)
-                .set_cost(10)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);

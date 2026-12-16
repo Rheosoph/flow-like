@@ -4,7 +4,7 @@ use crate::data::providers::util::get_pin_string_value;
 use flow_like::flow::{
     board::Board,
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores, remove_pin_by_name},
+    node::{Node, NodeEffect, NodeLogic, remove_pin_by_name},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -155,14 +155,11 @@ impl NodeLogic for RegisterBigQueryNode {
         )
         .set_schema::<BigQueryJobStats>();
 
-        node.scores = Some(NodeScores {
-            privacy: 5,
-            security: 6,
-            performance: 7,
-            governance: 8,
-            reliability: 8,
-            cost: 6,
-        });
+        node.set_effects(&[
+            NodeEffect::ReadsData,
+            NodeEffect::UsesCredentials,
+            NodeEffect::ExecutesCode,
+        ]);
         node
     }
 

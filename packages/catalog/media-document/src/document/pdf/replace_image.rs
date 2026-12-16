@@ -5,7 +5,7 @@ use std::io::Cursor;
 
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -35,17 +35,6 @@ impl NodeLogic for PdfReplaceImageNode {
         );
         node.set_flowscript_name("pdf", "replaceImage");
         node.add_icon("/flow/icons/image.svg");
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(8)
-                .set_security(6)
-                .set_performance(6)
-                .set_governance(7)
-                .set_reliability(6)
-                .set_cost(10)
-                .build(),
-        );
 
         node.add_input_pin(
             "exec_in",

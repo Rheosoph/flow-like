@@ -306,16 +306,6 @@ impl NodeLogic for BrowserSaveStorageStateNode {
         );
         node.category = "Automation/Browser/Auth".to_string();
         node.set_flowscript_name("browser", "saveStorageState");
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(2)
-                .set_security(3)
-                .set_performance(8)
-                .set_governance(4)
-                .set_reliability(8)
-                .set_cost(10)
-                .build(),
-        );
         node.add_input_pin(
             "file_path",
             "File Path",
@@ -418,16 +408,6 @@ impl NodeLogic for BrowserLoadStorageStateNode {
         );
         node.category = "Automation/Browser/Auth".to_string();
         node.set_flowscript_name("browser", "loadStorageState");
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(2)
-                .set_security(3)
-                .set_performance(8)
-                .set_governance(4)
-                .set_reliability(8)
-                .set_cost(10)
-                .build(),
-        );
         node.add_input_pin(
             "file_path",
             "File Path",

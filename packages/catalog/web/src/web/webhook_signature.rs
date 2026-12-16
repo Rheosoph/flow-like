@@ -1,6 +1,6 @@
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -199,17 +199,6 @@ impl NodeLogic for VerifyWebhookSignatureNode {
             "Valid",
             "True when the signature matches the body and secret",
             VariableType::Boolean,
-        );
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(9)
-                .set_security(9)
-                .set_performance(10)
-                .set_governance(8)
-                .set_reliability(10)
-                .set_cost(10)
-                .build(),
         );
 
         node

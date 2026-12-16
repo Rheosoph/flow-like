@@ -4,7 +4,7 @@ use crate::data::providers::util::ensure_host_fragment;
 use flow_like::flow::{
     board::Board,
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -154,15 +154,6 @@ impl NodeLogic for RegisterAthenaNode {
             VariableType::Struct,
         )
         .set_schema::<DataFusionSession>();
-
-        node.scores = Some(NodeScores {
-            privacy: 5,
-            security: 6,
-            performance: 6,
-            governance: 7,
-            reliability: 8,
-            cost: 4,
-        });
 
         node
     }
@@ -440,15 +431,6 @@ impl NodeLogic for MountAthenaQueryNode {
             VariableType::Struct,
         )
         .set_schema::<DataFusionSession>();
-
-        node.scores = Some(NodeScores {
-            privacy: 5,
-            security: 6,
-            performance: 8,
-            governance: 7,
-            reliability: 9,
-            cost: 5,
-        });
 
         node
     }

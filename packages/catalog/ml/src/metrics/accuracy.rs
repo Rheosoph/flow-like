@@ -6,7 +6,7 @@
 use crate::ml::AccuracyMetrics;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -39,17 +39,6 @@ impl NodeLogic for AccuracyNode {
         );
         node.set_flowscript_name("ml", "evalAccuracy");
         node.add_icon("/flow/icons/chart-network.svg");
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(8)
-                .set_security(8)
-                .set_performance(8)
-                .set_governance(7)
-                .set_reliability(9)
-                .set_cost(9)
-                .build(),
-        );
 
         node.add_input_pin(
             "exec_in",

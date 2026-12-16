@@ -301,6 +301,7 @@ impl FlowNodeRegistryInner {
 
     pub fn insert(&mut self, mut node: Node, logic: Arc<dyn NodeLogic>) {
         node.ensure_flowscript_names();
+        node.effects = crate::flow::assessment::catalog_effects(&node);
         self.registry.insert(node.name.clone(), (node, logic));
         self.fingerprint_cell = std::sync::OnceLock::new();
         self.nodes_cell = std::sync::OnceLock::new();

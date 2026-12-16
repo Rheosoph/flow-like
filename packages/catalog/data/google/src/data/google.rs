@@ -10,3 +10,13 @@ pub mod read_file;
 pub mod sheets;
 pub mod slides;
 pub mod youtube;
+
+use flow_like::flow::node::NodeEffect;
+
+pub(crate) const READ_EFFECTS: &[NodeEffect] = &[
+    NodeEffect::ReadsData,
+    NodeEffect::UntrustedInput,
+    NodeEffect::UsesCredentials,
+];
+pub(crate) const WRITE_EFFECTS: &[NodeEffect] =
+    &[NodeEffect::WritesData, NodeEffect::UsesCredentials];

@@ -1,7 +1,7 @@
 use flow_like::{
     flow::{
         execution::{ExecutionEnvironment, context::ExecutionContext},
-        node::{Node, NodeLogic, NodeScores},
+        node::{Node, NodeLogic},
         variable::VariableType,
     },
     hub::{hub_api_url, hub_response_error},
@@ -97,16 +97,6 @@ impl NodeLogic for AskBotNode {
         node.set_flowscript_name("bots", "askBot");
         node.set_version(1);
         node.add_icon("/flow/icons/bot.svg");
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(5)
-                .set_security(6)
-                .set_performance(4)
-                .set_governance(6)
-                .set_reliability(5)
-                .set_cost(4)
-                .build(),
-        );
 
         node.add_input_pin("exec_in", "In", "Ask the bot", VariableType::Execution);
         node.add_input_pin(

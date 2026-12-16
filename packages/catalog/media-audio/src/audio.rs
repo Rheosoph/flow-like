@@ -11,7 +11,7 @@ use flow_like::{
         execution::{
             ExecutionEnvironment, LogLevel, context::ExecutionContext, egress::GuardedHttpClient,
         },
-        node::{Node, NodeLogic, NodeScores},
+        node::{Node, NodeEffect, NodeLogic},
         pin::PinOptions,
         variable::VariableType,
     },
@@ -21,7 +21,7 @@ use flow_like_catalog_core::FlowPath;
 use flow_like_catalog_media_support::{
     pins::{
         add_select_pin, eval_optional_text_pin, eval_positive_u32_pin, eval_string_pin,
-        option_node_scores, optional_clean,
+        optional_clean,
     },
     provider::{
         get_bool_param, get_param, get_required_param, google_authorization_header,
@@ -368,17 +368,6 @@ struct MultipartFile {
     file_name: String,
     mime_type: String,
     bytes: Vec<u8>,
-}
-
-fn media_scores() -> NodeScores {
-    NodeScores::new()
-        .set_privacy(4)
-        .set_security(5)
-        .set_performance(5)
-        .set_governance(6)
-        .set_reliability(6)
-        .set_cost(3)
-        .build()
 }
 
 fn get_provider_model(provider: &ModelProvider, default_model: &str) -> String {
@@ -1798,7 +1787,6 @@ impl NodeLogic for MakeOpenAiCompatibleTextToSpeechOptionsNode {
         node.set_flowscript_name("ai.audio.options", "ttsOpenaiCompatible");
         node.add_icon("/flow/icons/struct.svg");
         node.set_version(1);
-        node.set_scores(option_node_scores());
 
         add_text_input_pin(
             &mut node,
@@ -1863,7 +1851,6 @@ impl NodeLogic for MakeXaiTextToSpeechOptionsNode {
         node.set_flowscript_name("ai.audio.options", "ttsXai");
         node.add_icon("/flow/icons/struct.svg");
         node.set_version(1);
-        node.set_scores(option_node_scores());
 
         add_text_input_pin(&mut node, "voice", "Voice", "xAI voice identifier", "auto");
         add_text_input_pin(
@@ -1935,7 +1922,6 @@ impl NodeLogic for MakeGoogleTextToSpeechOptionsNode {
         node.set_flowscript_name("ai.audio.options", "ttsGoogle");
         node.add_icon("/flow/icons/struct.svg");
         node.set_version(1);
-        node.set_scores(option_node_scores());
 
         add_text_input_pin(
             &mut node,
@@ -2005,7 +1991,6 @@ impl NodeLogic for MakeHuggingFaceTextToSpeechOptionsNode {
         node.set_flowscript_name("ai.audio.options", "ttsHuggingface");
         node.add_icon("/flow/icons/struct.svg");
         node.set_version(1);
-        node.set_scores(option_node_scores());
 
         add_text_input_pin(
             &mut node,
@@ -2061,7 +2046,6 @@ impl NodeLogic for MakeMistralTextToSpeechOptionsNode {
         node.set_flowscript_name("ai.audio.options", "ttsMistral");
         node.add_icon("/flow/icons/struct.svg");
         node.set_version(1);
-        node.set_scores(option_node_scores());
 
         add_text_input_pin(
             &mut node,
@@ -2115,7 +2099,6 @@ impl NodeLogic for MakeOpenAiCompatibleSpeechToTextOptionsNode {
         node.set_flowscript_name("ai.audio.options", "sttOpenaiCompatible");
         node.add_icon("/flow/icons/struct.svg");
         node.set_version(1);
-        node.set_scores(option_node_scores());
 
         add_text_input_pin(
             &mut node,
@@ -2187,7 +2170,6 @@ impl NodeLogic for MakeXaiSpeechToTextOptionsNode {
         node.set_flowscript_name("ai.audio.options", "sttXai");
         node.add_icon("/flow/icons/struct.svg");
         node.set_version(1);
-        node.set_scores(option_node_scores());
 
         add_text_input_pin(
             &mut node,
@@ -2239,7 +2221,6 @@ impl NodeLogic for MakeGoogleSpeechToTextOptionsNode {
         node.set_flowscript_name("ai.audio.options", "sttGoogle");
         node.add_icon("/flow/icons/struct.svg");
         node.set_version(1);
-        node.set_scores(option_node_scores());
 
         add_text_input_pin(
             &mut node,
@@ -2283,7 +2264,7 @@ impl NodeLogic for TextToSpeechNode {
         node.set_flowscript_name("ai.audio", "textToSpeech");
         node.add_icon("/flow/icons/audio.svg");
         node.set_version(4);
-        node.set_scores(media_scores());
+        node.set_effects(&[NodeEffect::ModelCall, NodeEffect::WritesData]);
 
         node.add_input_pin(
             "exec_in",
@@ -2429,7 +2410,11 @@ impl NodeLogic for LocalTextToSpeechNode {
         node.set_flowscript_name("ai.audio", "localTextToSpeech");
         node.add_icon("/flow/icons/audio.svg");
         node.set_version(5);
-        node.set_scores(media_scores());
+        node.set_effects(&[
+            NodeEffect::ModelCall,
+            NodeEffect::ReadsData,
+            NodeEffect::WritesData,
+        ]);
         node.set_long_running(true);
 
         node.add_input_pin(
@@ -2620,7 +2605,7 @@ impl NodeLogic for SpeechToTextNode {
         node.set_flowscript_name("ai.audio", "speechToText");
         node.add_icon("/flow/icons/audio.svg");
         node.set_version(4);
-        node.set_scores(media_scores());
+        node.set_effects(&[NodeEffect::ModelCall, NodeEffect::ReadsData]);
 
         node.add_input_pin(
             "exec_in",
@@ -2775,7 +2760,7 @@ impl NodeLogic for LocalSpeechToTextNode {
         node.set_flowscript_name("ai.audio", "localSpeechToText");
         node.add_icon("/flow/icons/audio.svg");
         node.set_version(2);
-        node.set_scores(media_scores());
+        node.set_effects(&[NodeEffect::ModelCall, NodeEffect::ReadsData]);
         node.set_long_running(true);
 
         node.add_input_pin(

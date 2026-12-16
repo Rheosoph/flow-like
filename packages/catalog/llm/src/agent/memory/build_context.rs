@@ -1,7 +1,7 @@
 use super::config::MemoryConfig;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::{PinOptions, ValueType},
     variable::VariableType,
 };
@@ -36,16 +36,7 @@ impl NodeLogic for BuildMemoryContextNode {
         node.set_version(2);
         node.add_icon("/flow/icons/bot-invoke.svg");
 
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(7)
-                .set_security(9)
-                .set_performance(9)
-                .set_governance(8)
-                .set_reliability(9)
-                .set_cost(10)
-                .build(),
-        );
+        node.set_effects(&[]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 

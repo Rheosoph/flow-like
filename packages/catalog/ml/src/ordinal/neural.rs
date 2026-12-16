@@ -22,7 +22,7 @@ use flow_like::flow::board::Board;
 use flow_like::flow::execution::LogLevel;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -101,17 +101,6 @@ impl NodeLogic for FitOrdinalNeuralNode {
         node.set_flowscript_name("ml", "fitOrdinalNeural");
         node.set_version(1);
         node.add_icon("/flow/icons/chart-network.svg");
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(6)
-                .set_security(6)
-                .set_performance(4) // Full-batch training over a hand-written MLP, one row at a time
-                .set_governance(3) // Weights explain nothing; a linear ordinal fit exposes coefficients
-                .set_reliability(5) // Non-convex, so the seed genuinely changes the fitted model
-                .set_cost(4)
-                .build(),
-        );
 
         node.add_input_pin(
             "exec_in",

@@ -47,7 +47,7 @@ Every compatible package provides:
 - JSON-compatible inputs and outputs;
 - declared node permissions for any protected host capability.
 
-Definitions can include typed pins, defaults, schemas, documentation, icons, quality scores, and permission labels.
+Definitions can include typed pins, defaults, schemas, documentation, icons, and permission labels. Governance reads a WASM node's effects from its permissions (network access counts as sending data out and taking untrusted input, model access as a model call); quality scores in older definitions are accepted and ignored.
 
 ### Pin data types
 

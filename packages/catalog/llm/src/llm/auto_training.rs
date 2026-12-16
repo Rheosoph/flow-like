@@ -3,7 +3,7 @@ use flow_like::{
     flow::{
         board::Board,
         execution::context::ExecutionContext,
-        node::{Node, NodeLogic},
+        node::{Node, NodeEffect, NodeLogic},
         pin::PinOptions,
         variable::VariableType,
     },
@@ -95,6 +95,11 @@ impl NodeLogic for AutoTrainAgentNode {
             "AI/ML/Auto Training",
         );
         node.set_version(1);
+        node.set_effects(&[
+            NodeEffect::ModelCall,
+            NodeEffect::ReadsData,
+            NodeEffect::WritesData,
+        ]);
         node.set_flowscript_name("inspection", "autoTrainAgent");
         node.add_icon("/flow/icons/bot-invoke.svg");
         node.set_long_running(true);

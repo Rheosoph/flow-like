@@ -1,7 +1,7 @@
 use crate::types::handles::AutomationSession;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic},
+    node::{Node, NodeEffect, NodeLogic},
     pin::ValueType,
     variable::VariableType,
 };
@@ -50,20 +50,11 @@ impl NodeLogic for BrowserGetConsoleLogsNode {
             "Retrieves captured console messages, uncaught page exceptions, and browser log entries such as failed resource loads. Requires a running console or network observer.",
             "Automation/Browser/Observe",
         );
+        node.set_effects(&[NodeEffect::UntrustedInput]);
         node.set_version(1);
         node.set_flowscript_name("browser", "getConsoleLogs");
         node.add_icon("/flow/icons/browser.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(5)
-                .set_security(5)
-                .set_performance(8)
-                .set_governance(6)
-                .set_reliability(7)
-                .set_cost(10)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
@@ -193,20 +184,11 @@ impl NodeLogic for BrowserClearConsoleLogsNode {
             "Clears the captured console log buffer",
             "Automation/Browser/Observe",
         );
+        node.set_effects(&[]);
         node.set_version(1);
         node.set_flowscript_name("browser", "clearConsoleLogs");
         node.add_icon("/flow/icons/browser.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(8)
-                .set_security(8)
-                .set_performance(10)
-                .set_governance(8)
-                .set_reliability(9)
-                .set_cost(10)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
@@ -274,20 +256,11 @@ impl NodeLogic for BrowserStartNetworkObserverNode {
             "Starts observing network requests and console output (including uncaught exceptions) through the Chrome DevTools Protocol. Chrome and Edge only.",
             "Automation/Browser/Observe",
         );
+        node.set_effects(&[]);
         node.set_version(1);
         node.set_flowscript_name("browser", "startNetworkObserver");
         node.add_icon("/flow/icons/browser.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(4)
-                .set_security(5)
-                .set_performance(7)
-                .set_governance(5)
-                .set_reliability(7)
-                .set_cost(9)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
@@ -375,20 +348,11 @@ impl NodeLogic for BrowserGetNetworkRequestsNode {
             "Retrieves captured network requests from the observer",
             "Automation/Browser/Observe",
         );
+        node.set_effects(&[NodeEffect::UntrustedInput]);
         node.set_version(1);
         node.set_flowscript_name("browser", "getNetworkRequests");
         node.add_icon("/flow/icons/browser.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(4)
-                .set_security(5)
-                .set_performance(8)
-                .set_governance(5)
-                .set_reliability(8)
-                .set_cost(10)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
@@ -496,20 +460,11 @@ impl NodeLogic for BrowserWaitForNetworkIdleNode {
             "Waits until no network requests are in progress for a specified duration",
             "Automation/Browser/Observe",
         );
+        node.set_effects(&[]);
         node.set_version(1);
         node.set_flowscript_name("browser", "waitForNetworkIdle");
         node.add_icon("/flow/icons/browser.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(8)
-                .set_security(8)
-                .set_performance(5)
-                .set_governance(7)
-                .set_reliability(7)
-                .set_cost(8)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);

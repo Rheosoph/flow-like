@@ -8,7 +8,7 @@ use flow_like::{
             internal_node::InternalNode,
             log::{LogMessage, LogStat},
         },
-        node::{Node, NodeLogic, NodeScores},
+        node::{Node, NodeLogic},
         pin::PinOptions,
         variable::VariableType,
     },
@@ -55,16 +55,6 @@ impl NodeLogic for InvokeLLM {
 
         // Generic model invocation node. The actual provider can be local or cloud,
         // so we assign balanced default scores.
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(5)
-                .set_security(5)
-                .set_performance(7)
-                .set_governance(5)
-                .set_reliability(6)
-                .set_cost(5)
-                .build(),
-        );
 
         node.add_input_pin("exec_in", "Input", "Trigger Pin", VariableType::Execution);
 

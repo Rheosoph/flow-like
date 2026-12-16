@@ -1,4 +1,5 @@
 use super::provider::{GOOGLE_PROVIDER_ID, GoogleProvider};
+use super::{READ_EFFECTS, WRITE_EFFECTS};
 use flow_like::flow::{
     execution::context::ExecutionContext,
     node::{Node, NodeLogic},
@@ -163,6 +164,7 @@ impl NodeLogic for GetGoogleFormNode {
             "Data/Google/Forms",
         );
         node.set_flowscript_name("google.forms", "get");
+        node.set_effects(READ_EFFECTS);
         node.add_icon("/flow/icons/google.svg");
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
@@ -274,6 +276,7 @@ impl NodeLogic for ListGoogleFormResponsesNode {
             "Data/Google/Forms",
         );
         node.set_flowscript_name("google.forms", "listResponses");
+        node.set_effects(READ_EFFECTS);
         node.add_icon("/flow/icons/google.svg");
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
@@ -410,6 +413,7 @@ impl NodeLogic for GetGoogleFormResponseNode {
             "Data/Google/Forms",
         );
         node.set_flowscript_name("google.forms", "getResponse");
+        node.set_effects(READ_EFFECTS);
         node.add_icon("/flow/icons/google.svg");
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
@@ -523,6 +527,7 @@ impl NodeLogic for CreateGoogleFormNode {
             "Data/Google/Forms",
         );
         node.set_flowscript_name("google.forms", "create");
+        node.set_effects(WRITE_EFFECTS);
         node.add_icon("/flow/icons/google.svg");
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
@@ -643,6 +648,7 @@ impl NodeLogic for UpdateGoogleFormInfoNode {
             "Data/Google/Forms",
         );
         node.set_flowscript_name("google.forms", "updateInfo");
+        node.set_effects(WRITE_EFFECTS);
         node.add_icon("/flow/icons/google.svg");
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);

@@ -11,7 +11,7 @@ use super::COPILOT_CLIENT_PREFIX;
 use super::{CopilotClientHandle, CopilotLogLevel};
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeEffect, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -56,17 +56,6 @@ impl NodeLogic for CopilotLocalClientBuilderNode {
         );
         node.set_flowscript_name("github.copilot", "localClientConfig");
         node.add_icon("/flow/icons/github.svg");
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(7)
-                .set_security(8)
-                .set_performance(9)
-                .set_governance(7)
-                .set_reliability(8)
-                .set_cost(10)
-                .build(),
-        );
 
         node.add_input_pin(
             "log_level",
@@ -154,17 +143,6 @@ impl NodeLogic for CopilotServerClientBuilderNode {
         node.set_flowscript_name("github.copilot", "serverClientConfig");
         node.add_icon("/flow/icons/github.svg");
 
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(5)
-                .set_security(6)
-                .set_performance(8)
-                .set_governance(6)
-                .set_reliability(7)
-                .set_cost(8)
-                .build(),
-        );
-
         node.add_input_pin(
             "url",
             "URL",
@@ -241,17 +219,6 @@ impl NodeLogic for CopilotLocalClientStartNode {
         );
         node.set_flowscript_name("github.copilot", "startLocalClient");
         node.add_icon("/flow/icons/github.svg");
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(7)
-                .set_security(8)
-                .set_performance(7)
-                .set_governance(7)
-                .set_reliability(7)
-                .set_cost(9)
-                .build(),
-        );
 
         node.add_input_pin("exec_in", "Input", "Trigger Pin", VariableType::Execution);
 
@@ -405,16 +372,7 @@ impl NodeLogic for CopilotServerClientStartNode {
         node.set_flowscript_name("github.copilot", "startServerClient");
         node.add_icon("/flow/icons/github.svg");
 
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(5)
-                .set_security(6)
-                .set_performance(7)
-                .set_governance(6)
-                .set_reliability(7)
-                .set_cost(7)
-                .build(),
-        );
+        node.set_effects(&[NodeEffect::NetworkEgress, NodeEffect::UsesCredentials]);
 
         node.add_input_pin("exec_in", "Input", "Trigger Pin", VariableType::Execution);
 
@@ -620,16 +578,7 @@ impl NodeLogic for CopilotClientStopNode {
         node.set_receiver("client");
         node.add_icon("/flow/icons/github.svg");
 
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(10)
-                .set_security(10)
-                .set_performance(9)
-                .set_governance(10)
-                .set_reliability(9)
-                .set_cost(10)
-                .build(),
-        );
+        node.set_effects(&[]);
 
         node.add_input_pin("exec_in", "Input", "Trigger Pin", VariableType::Execution);
 

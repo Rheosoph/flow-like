@@ -25,19 +25,10 @@ impl NodeLogic for ErrorRecoveryNode {
             "Defines recovery actions for specific error types",
             "Automation/RPA",
         );
+        node.set_effects(&[]);
         node.set_flowscript_name("rpa", "errorRecovery");
         node.add_icon("/flow/icons/rpa.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(6)
-                .set_security(6)
-                .set_performance(7)
-                .set_governance(5)
-                .set_reliability(7)
-                .set_cost(8)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);

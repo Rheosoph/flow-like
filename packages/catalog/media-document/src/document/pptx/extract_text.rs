@@ -1,6 +1,6 @@
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeEffect, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -40,16 +40,7 @@ impl NodeLogic for PptxExtractTextNode {
         node.set_flowscript_name("pptx", "extractText");
         node.add_icon("/flow/icons/text.svg");
 
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(8)
-                .set_security(7)
-                .set_performance(7)
-                .set_governance(8)
-                .set_reliability(8)
-                .set_cost(10)
-                .build(),
-        );
+        node.set_effects(&[NodeEffect::ReadsData, NodeEffect::UntrustedInput]);
 
         node.add_input_pin(
             "exec_in",

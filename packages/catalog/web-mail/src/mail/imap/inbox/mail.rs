@@ -1,4 +1,5 @@
 use crate::mail::imap::inbox::list::{Attachment, Email, EmailRef, MailAddress};
+use flow_like::flow::node::NodeEffect;
 use flow_like::flow::{
     execution::context::ExecutionContext,
     node::{Node, NodeLogic},
@@ -43,6 +44,11 @@ impl NodeLogic for FetchMailNode {
             "Fetches the full email content",
             "Email/IMAP",
         );
+        node.set_effects(&[
+            NodeEffect::ReadsData,
+            NodeEffect::UntrustedInput,
+            NodeEffect::UsesCredentials,
+        ]);
         node.set_flowscript_name("imap", "fetchMail");
         node.set_receiver("email_ref");
         node.add_icon("/flow/icons/mail.svg");

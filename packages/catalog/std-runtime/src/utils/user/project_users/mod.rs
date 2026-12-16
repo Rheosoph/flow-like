@@ -1,7 +1,7 @@
 use super::has_permission::PERMISSION_OPTIONS;
 use flow_like::flow::{
     execution::{LogLevel, context::ExecutionContext},
-    node::{Node, NodeScores},
+    node::Node,
     pin::{PinOptions, ValueType},
     variable::VariableType,
 };
@@ -740,16 +740,6 @@ async fn set_common_outputs(
 fn base_node(id: &str, name: &str, description: &str) -> Node {
     let mut node = Node::new(id, name, description, "Utils/User");
     node.add_icon("/flow/icons/user.svg");
-    node.set_scores(
-        NodeScores::new()
-            .set_privacy(6)
-            .set_security(8)
-            .set_performance(6)
-            .set_governance(8)
-            .set_reliability(7)
-            .set_cost(9)
-            .build(),
-    );
     node
 }
 

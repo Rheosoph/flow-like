@@ -2,7 +2,7 @@ use super::list_paths::list_files;
 use crate::data::path::FlowPath;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeEffect, NodeLogic},
     pin::{PinOptions, ValueType},
     variable::VariableType,
 };
@@ -395,16 +395,7 @@ impl NodeLogic for SearchFilesNode {
             VariableType::Integer,
         );
 
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(8)
-                .set_security(8)
-                .set_performance(6)
-                .set_governance(8)
-                .set_reliability(9)
-                .set_cost(9)
-                .build(),
-        );
+        node.set_effects(&[NodeEffect::ReadsData]);
 
         node
     }

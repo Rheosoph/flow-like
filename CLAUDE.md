@@ -151,7 +151,8 @@ node.add_output_pin("output_log", "Log", …);
 - Add `NodePermission` declarations for WASM nodes (native catalog nodes are trusted by default).
 - Use `NodeImage` for images, `FlowPath` for files.
 - Add `Success`/`Error` pins only at true system boundaries (external APIs, DBs). For most nodes, just `return Err(…)`.
-- Add node/pin descriptions and quality scores (`privacy`, `security`, `performance`, `governance`, `reliability`, `cost` — 0–10).
+- Add node/pin descriptions.
+- Effects: governance derives board findings from what nodes do, never from per-node grades. Impure nodes get their category's default effects ([assessment/effects.rs](packages/core/runtime/src/flow/assessment/effects.rs) `CATEGORY_DEFAULTS`); call `node.set_effects(&[…])` only where the default is wrong (`&[]` = no outside effects). Pure nodes have none. `cargo test -p flow-like-catalog --test effects_coverage` fails on an impure node with unknown effects.
 - When updating a node's pins, **bump the node version**.
 - Multiple pins with the same name within one direction let the user add more pins of that type.
 

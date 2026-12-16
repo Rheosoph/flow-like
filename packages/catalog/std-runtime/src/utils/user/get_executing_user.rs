@@ -1,6 +1,6 @@
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -46,17 +46,6 @@ impl NodeLogic for GetExecutingUserNode {
             "Has User",
             "True if user context is available",
             VariableType::Boolean,
-        );
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(6) // Returns user data
-                .set_security(8) // Read-only, no modification
-                .set_performance(10) // Very fast, just reads context
-                .set_governance(8) // Good for audit trails
-                .set_reliability(10) // Always succeeds
-                .set_cost(10) // No external calls
-                .build(),
         );
 
         node

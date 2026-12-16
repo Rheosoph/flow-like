@@ -1,4 +1,4 @@
-use super::{CATEGORY, FLOWSCRIPT_NAMESPACE, INVOKE_SCOPE, POWER_PLATFORM_PROVIDER_ID, scores};
+use super::{CATEGORY, FLOWSCRIPT_NAMESPACE, INVOKE_SCOPE, POWER_PLATFORM_PROVIDER_ID};
 use flow_like::flow::{
     execution::context::ExecutionContext,
     node::{Node, NodeLogic},
@@ -58,7 +58,6 @@ impl NodeLogic for CopilotStudioOAuthProviderNode {
 
         node.add_oauth_provider(POWER_PLATFORM_PROVIDER_ID);
         node.add_required_oauth_scopes(POWER_PLATFORM_PROVIDER_ID, vec![INVOKE_SCOPE]);
-        node.set_scores(scores(6, 8, 7));
         node
     }
 
@@ -108,7 +107,6 @@ impl NodeLogic for CopilotStudioTokenProviderNode {
 
         add_provider_output_pin(&mut node);
 
-        node.set_scores(scores(6, 9, 7));
         node
     }
 

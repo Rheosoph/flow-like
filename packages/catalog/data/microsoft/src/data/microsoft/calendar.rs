@@ -149,6 +149,7 @@ impl NodeLogic for ListCalendarsNode {
             "Data/Microsoft/Calendar",
         );
         node.set_flowscript_name("microsoft.calendar", "listCalendars");
+        node.set_effects(super::READ_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/outlook.svg");
 
@@ -350,6 +351,7 @@ impl NodeLogic for ListEventsNode {
             "Data/Microsoft/Calendar",
         );
         node.set_flowscript_name("microsoft.calendar", "listEvents");
+        node.set_effects(super::READ_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/outlook.svg");
 
@@ -464,6 +466,7 @@ impl NodeLogic for CreateEventNode {
             "Data/Microsoft/Calendar",
         );
         node.set_flowscript_name("microsoft.calendar", "createEvent");
+        node.set_effects(super::EVENT_INVITE_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/outlook.svg");
 
@@ -661,6 +664,7 @@ impl NodeLogic for DeleteEventNode {
             "Data/Microsoft/Calendar",
         );
         node.set_flowscript_name("microsoft.calendar", "deleteEvent");
+        node.set_effects(super::WRITE_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/outlook.svg");
 
@@ -748,6 +752,7 @@ impl NodeLogic for FindMeetingTimesNode {
             "Data/Microsoft/Calendar",
         );
         node.set_flowscript_name("microsoft.calendar", "findMeetingTimes");
+        node.set_effects(super::READ_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/outlook.svg");
 
@@ -913,6 +918,7 @@ impl NodeLogic for GetScheduleNode {
             "Data/Microsoft/Calendar",
         );
         node.set_flowscript_name("microsoft.calendar", "getSchedule");
+        node.set_effects(super::READ_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/outlook.svg");
 
@@ -1058,6 +1064,7 @@ impl NodeLogic for UpdateEventNode {
             "Data/Microsoft/Calendar",
         );
         node.set_flowscript_name("microsoft.calendar", "updateEvent");
+        node.set_effects(super::EVENT_INVITE_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/outlook.svg");
 

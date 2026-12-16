@@ -1,7 +1,7 @@
 use crate::types::handles::AutomationSession;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic},
+    node::{Node, NodeEffect, NodeLogic},
     variable::VariableType,
 };
 use flow_like_types::{async_trait, json::json};
@@ -25,20 +25,11 @@ impl NodeLogic for AssertTemplateExistsNode {
             "Asserts that a template image exists on screen",
             "Automation/RPA",
         );
+        node.set_effects(&[NodeEffect::UntrustedInput]);
         node.set_version(1);
         node.set_flowscript_name("rpa", "assertTemplateExists");
         node.add_icon("/flow/icons/rpa.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(2)
-                .set_security(4)
-                .set_performance(6)
-                .set_governance(5)
-                .set_reliability(8)
-                .set_cost(8)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
@@ -151,20 +142,11 @@ impl NodeLogic for AssertColorAtPositionNode {
             "Asserts that a specific color exists at a position",
             "Automation/RPA",
         );
+        node.set_effects(&[NodeEffect::UntrustedInput]);
         node.set_version(1);
         node.set_flowscript_name("rpa", "assertColor");
         node.add_icon("/flow/icons/rpa.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(3)
-                .set_security(5)
-                .set_performance(8)
-                .set_governance(5)
-                .set_reliability(7)
-                .set_cost(9)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);

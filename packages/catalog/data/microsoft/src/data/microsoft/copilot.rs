@@ -316,6 +316,7 @@ impl NodeLogic for GetCopilotInteractionsNode {
             "Data/Microsoft/Copilot",
         );
         node.set_flowscript_name("microsoft.copilot", "getInteractions");
+        node.set_effects(super::READ_EFFECTS);
         node.set_version(2);
         node.add_icon("/flow/icons/copilot.svg");
 
@@ -448,6 +449,7 @@ impl NodeLogic for ListMeetingInsightsNode {
             "Data/Microsoft/Copilot",
         );
         node.set_flowscript_name("microsoft.copilot", "listMeetingInsights");
+        node.set_effects(super::READ_EFFECTS);
         node.set_version(2);
         node.add_icon("/flow/icons/copilot.svg");
 
@@ -550,6 +552,7 @@ impl NodeLogic for GetMeetingInsightNode {
             "Data/Microsoft/Copilot",
         );
         node.set_flowscript_name("microsoft.copilot", "getMeetingInsight");
+        node.set_effects(super::READ_EFFECTS);
         node.set_version(2);
         node.add_icon("/flow/icons/copilot.svg");
 
@@ -897,6 +900,7 @@ impl NodeLogic for GraphSearchNode {
             "Data/Microsoft/Search",
         );
         node.set_flowscript_name("microsoft.search", "query");
+        node.set_effects(super::READ_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/microsoft.svg");
 
@@ -1791,6 +1795,7 @@ impl NodeLogic for CopilotChatNode {
             "Data/Microsoft/Copilot",
         );
         node.set_flowscript_name("microsoft.copilot", "chat");
+        node.set_effects(super::MODEL_READ_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/copilot.svg");
 
@@ -2398,6 +2403,7 @@ impl NodeLogic for CopilotSemanticSearchNode {
             "Data/Microsoft/Copilot",
         );
         node.set_flowscript_name("microsoft.copilot", "semanticSearch");
+        node.set_effects(super::MODEL_READ_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/copilot.svg");
 
@@ -2582,6 +2588,7 @@ impl NodeLogic for SubscribeCopilotNotificationsNode {
             "Data/Microsoft/Copilot",
         );
         node.set_flowscript_name("microsoft.copilot", "subscribeNotifications");
+        node.set_effects(super::WRITE_EFFECTS);
         node.set_version(2);
         node.add_icon("/flow/icons/copilot.svg");
 
@@ -2746,6 +2753,7 @@ impl NodeLogic for GetUserCopilotSettingsNode {
             "Data/Microsoft/Copilot",
         );
         node.set_flowscript_name("microsoft.copilot", "getUserSettings");
+        node.set_effects(super::READ_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/copilot.svg");
 
@@ -2829,6 +2837,7 @@ impl NodeLogic for FilterCopilotInteractionsByTypeNode {
             "Data/Microsoft/Copilot",
         );
         node.set_flowscript_name("microsoft.copilot", "filterInteractions");
+        node.set_effects(&[]);
         node.set_version(1);
         node.add_icon("/flow/icons/copilot.svg");
 

@@ -8,7 +8,7 @@
 
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -47,17 +47,6 @@ impl NodeLogic for SilhouetteScoreNode {
         );
         node.set_flowscript_name("ml", "silhouetteScore");
         node.add_icon("/flow/icons/chart-network.svg");
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(8)
-                .set_security(8)
-                .set_performance(4)
-                .set_governance(7)
-                .set_reliability(8)
-                .set_cost(5)
-                .build(),
-        );
 
         node.add_input_pin(
             "exec_in",

@@ -1,5 +1,4 @@
 use super::util::{from_value, read_date};
-use crate::utils::pure_scores;
 use chrono::{DateTime, Utc};
 use flow_like::flow::{
     execution::context::ExecutionContext,
@@ -12,8 +11,6 @@ use flow_like_types::{Value, async_trait, json::json};
 fn pair_node(id: &str, label: &str, description: &str) -> Node {
     let mut node = Node::new(id, label, description, "Utils/DateTime");
     node.add_icon("/flow/icons/calendar.svg");
-    node.set_scores(pure_scores());
-
     node.add_input_pin("date", "Date", "Input Date", VariableType::Date);
     node.add_input_pin("other", "Other", "Input Date", VariableType::Date);
     node.add_output_pin("result", "Result", description, VariableType::Date);
@@ -24,8 +21,6 @@ fn pair_node(id: &str, label: &str, description: &str) -> Node {
 fn array_node(id: &str, label: &str, description: &str) -> Node {
     let mut node = Node::new(id, label, description, "Utils/DateTime");
     node.add_icon("/flow/icons/calendar.svg");
-    node.set_scores(pure_scores());
-
     node.add_input_pin("dates", "Dates", "Input Dates", VariableType::Date)
         .set_value_type(ValueType::Array);
     node.add_output_pin("result", "Result", description, VariableType::Date);
@@ -204,8 +199,6 @@ impl NodeLogic for DateClampNode {
         node.set_flowscript_name("datetime", "clamp");
         node.set_receiver("date");
         node.add_icon("/flow/icons/calendar.svg");
-        node.set_scores(pure_scores());
-
         node.add_input_pin("date", "Date", "Input Date", VariableType::Date);
         node.add_input_pin(
             "start",

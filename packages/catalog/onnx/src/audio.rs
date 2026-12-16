@@ -3,7 +3,7 @@
 use crate::onnx::NodeOnnxSession;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic},
+    node::{Node, NodeEffect, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -137,6 +137,7 @@ impl NodeLogic for LoadAudioNode {
             "Load audio file for processing",
             "AI/ML/ONNX/Audio",
         );
+        node.set_effects(&[NodeEffect::ReadsData]);
         node.set_flowscript_name("onnx", "loadAudio");
 
         node.add_icon("/flow/icons/audio.svg");

@@ -9,7 +9,7 @@ use flow_like::{
     bit::Bit,
     flow::{
         execution::context::ExecutionContext,
-        node::{Node, NodeLogic, NodeScores},
+        node::{Node, NodeLogic},
         pin::PinOptions,
         variable::VariableType,
     },
@@ -148,18 +148,7 @@ impl NodeLogic for SimpleAgentNode {
         node.set_flowscript_name("agent", "simple");
         node.add_icon("/flow/icons/for-each.svg");
         node.set_can_reference_fns(true);
-        node.set_version(7);
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(3)
-                .set_security(4)
-                .set_performance(6)
-                .set_governance(4)
-                .set_reliability(5)
-                .set_cost(4)
-                .build(),
-        );
+        node.set_version(8);
 
         node.add_input_pin(
             "exec_in",

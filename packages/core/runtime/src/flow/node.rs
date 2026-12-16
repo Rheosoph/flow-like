@@ -23,74 +23,6 @@ pub enum NodeState {
     Error,
 }
 
-/// Represents quality metrics for a node, with scores ranging from 0 to 10 (low - high).
-/// Higher values indicate higher risk/impact in the given category. Use 0 for "none/low"
-/// and 10 for "very high".
-///
-/// # Score Categories
-/// * `privacy` - Measures data protection and confidentiality (0 low - 10 high).
-/// * `security` - Assesses resistance against potential attacks and exposure (0 low - 10 high).
-/// * `performance` - Evaluates computational efficiency and speed. Higher means worse performance.
-/// * `governance` - Indicates compliance and auditability with policies and regulations.
-/// * `reliability` - Measures stability, error rates and recoverability.
-/// * `cost` - Represents resource/cost impact for running this node.
-#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq)]
-pub struct NodeScores {
-    pub privacy: u8,
-    pub security: u8,
-    pub performance: u8,
-    pub governance: u8,
-    pub reliability: u8,
-    pub cost: u8,
-}
-
-impl Default for NodeScores {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl NodeScores {
-    pub fn new() -> Self {
-        NodeScores {
-            privacy: 0,
-            security: 0,
-            performance: 0,
-            governance: 0,
-            reliability: 0,
-            cost: 0,
-        }
-    }
-
-    pub fn set_privacy(&mut self, score: u8) -> &mut Self {
-        self.privacy = score;
-        self
-    }
-    pub fn set_security(&mut self, score: u8) -> &mut Self {
-        self.security = score;
-        self
-    }
-    pub fn set_performance(&mut self, score: u8) -> &mut Self {
-        self.performance = score;
-        self
-    }
-    pub fn set_governance(&mut self, score: u8) -> &mut Self {
-        self.governance = score;
-        self
-    }
-    pub fn set_reliability(&mut self, score: u8) -> &mut Self {
-        self.reliability = score;
-        self
-    }
-    pub fn set_cost(&mut self, score: u8) -> &mut Self {
-        self.cost = score;
-        self
-    }
-    pub fn build(&self) -> Self {
-        self.clone()
-    }
-}
-
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 pub struct FnRefs {
     pub fn_refs: Vec<String>,
@@ -154,6 +86,82 @@ pub enum NodePermission {
     Functions,
 }
 
+/// What a node does to data or the outside world when it runs. Declared once per node type in
+/// `get_node()`; governance derives every board finding from these facts plus context (which
+/// model, which data, which controls), never from per-node grades.
+#[derive(
+    Serialize, Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord,
+)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum NodeEffect {
+    /// Sends its inputs to an AI model.
+    ModelCall,
+    /// Sends data to an external system: HTTP, sockets, SaaS APIs, cloud storage.
+    NetworkEgress,
+    /// Delivers a message to people: mail, chat, Teams, Telegram, Discord, notifications.
+    SendsMessage,
+    /// Brings content the organization does not control into the flow: web pages, inbound mail,
+    /// chat or HTTP requests, uploaded files, third-party API responses.
+    UntrustedInput,
+    /// Reads stored business data: tables, databases, files, SaaS records.
+    ReadsData,
+    /// Creates, changes or deletes stored data or external records.
+    WritesData,
+    /// Runs code that is generated or supplied at run time.
+    ExecutesCode,
+    /// Operates the computer, a browser or a device.
+    ControlsSystem,
+    /// Uses credentials, tokens or OAuth grants.
+    UsesCredentials,
+    /// Hands an agent tools whose behaviour is defined outside the board (MCP servers).
+    ExternalTools,
+    /// Removes personal data from what it outputs.
+    MasksPersonalData,
+    /// Waits for a person to decide before the flow continues.
+    HumanApproval,
+}
+
+impl NodeEffect {
+    pub const ALL: [NodeEffect; 12] = [
+        NodeEffect::ModelCall,
+        NodeEffect::NetworkEgress,
+        NodeEffect::SendsMessage,
+        NodeEffect::UntrustedInput,
+        NodeEffect::ReadsData,
+        NodeEffect::WritesData,
+        NodeEffect::ExecutesCode,
+        NodeEffect::ControlsSystem,
+        NodeEffect::UsesCredentials,
+        NodeEffect::ExternalTools,
+        NodeEffect::MasksPersonalData,
+        NodeEffect::HumanApproval,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            NodeEffect::ModelCall => "model_call",
+            NodeEffect::NetworkEgress => "network_egress",
+            NodeEffect::SendsMessage => "sends_message",
+            NodeEffect::UntrustedInput => "untrusted_input",
+            NodeEffect::ReadsData => "reads_data",
+            NodeEffect::WritesData => "writes_data",
+            NodeEffect::ExecutesCode => "executes_code",
+            NodeEffect::ControlsSystem => "controls_system",
+            NodeEffect::UsesCredentials => "uses_credentials",
+            NodeEffect::ExternalTools => "external_tools",
+            NodeEffect::MasksPersonalData => "masks_personal_data",
+            NodeEffect::HumanApproval => "human_approval",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|effect| effect.as_str() == value)
+    }
+}
+
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 pub struct NodeWasm {
     pub package_id: String,
@@ -169,7 +177,11 @@ pub struct Node {
     pub description: String,
     pub coordinates: Option<(f32, f32, f32)>,
     pub category: String,
-    pub scores: Option<NodeScores>,
+    /// Declared by the catalog node, or filled from its category default when it enters the
+    /// registry; `Some(vec![])` declares none. Governance reads the catalog's entry by `name`,
+    /// never a placed copy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effects: Option<Vec<NodeEffect>>,
     pub pins: HashMap<String, Pin>,
     pub start: Option<bool>,
     pub icon: Option<String>,
@@ -232,7 +244,7 @@ impl Node {
             coordinates: None,
             category: category.to_string(),
             pins: HashMap::new(),
-            scores: None,
+            effects: None,
             start: None,
             icon: None,
             comment: None,
@@ -569,12 +581,13 @@ impl Node {
         self.long_running = Some(long_running);
     }
 
-    pub fn mut_scores(&mut self) -> &mut NodeScores {
-        self.scores.as_mut().unwrap()
-    }
-
-    pub fn set_scores(&mut self, scores: NodeScores) {
-        self.scores = Some(scores);
+    /// Declare what this node does when it runs. `&[]` declares that it has no outside effect,
+    /// which overrides its category's default.
+    pub fn set_effects(&mut self, effects: &[NodeEffect]) {
+        let mut effects = effects.to_vec();
+        effects.sort();
+        effects.dedup();
+        self.effects = Some(effects);
     }
 
     /// The schema the listed pins should agree on, scanned in the caller's pin order.
@@ -756,15 +769,11 @@ impl Node {
             hasher.append(&coords.2.to_le_bytes());
         }
 
-        if let Some(scores) = &self.scores {
-            hasher.append(&[
-                scores.privacy,
-                scores.security,
-                scores.performance,
-                scores.governance,
-                scores.reliability,
-                scores.cost,
-            ]);
+        if let Some(effects) = &self.effects {
+            hasher.append(&[effects.len() as u8]);
+            for effect in effects {
+                hasher.append(effect.as_str().as_bytes());
+            }
         }
 
         let mut pin_keys: Vec<_> = self.pins.keys().collect();
@@ -1360,30 +1369,28 @@ mod tests {
     }
 
     #[test]
-    fn node_hash_changes_with_scores() {
-        use super::NodeScores;
+    fn node_hash_changes_with_effects() {
+        use super::NodeEffect;
 
         let mut node = super::Node::new("test_node", "Test", "desc", "Cat");
-        node.scores = Some(NodeScores {
-            privacy: 0,
-            security: 0,
-            performance: 0,
-            governance: 0,
-            reliability: 0,
-            cost: 0,
-        });
         node.hash();
-        let first = node.hash.unwrap();
+        let undeclared = node.hash.unwrap();
 
-        // change reliability and cost only
-        if let Some(scores) = &mut node.scores {
-            scores.reliability = 9;
-            scores.cost = 3;
-        }
+        node.set_effects(&[]);
         node.hash();
-        let second = node.hash.unwrap();
+        let none = node.hash.unwrap();
 
-        assert_ne!(first, second, "Node hash should change when scores change");
+        node.set_effects(&[NodeEffect::ModelCall]);
+        node.hash();
+        let model = node.hash.unwrap();
+
+        node.set_effects(&[NodeEffect::NetworkEgress]);
+        node.hash();
+        let egress = node.hash.unwrap();
+
+        assert_ne!(undeclared, none);
+        assert_ne!(none, model);
+        assert_ne!(model, egress);
     }
 
     #[test]

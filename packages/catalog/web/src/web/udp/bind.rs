@@ -1,3 +1,4 @@
+use flow_like::flow::node::NodeEffect;
 use flow_like::flow::{
     node::{Node, NodeLogic},
     pin::PinOptions,
@@ -41,18 +42,9 @@ impl NodeLogic for UdpBindNode {
             "Binds a UDP socket to a local address and port",
             "Web/UDP",
         );
+        node.set_effects(&[NodeEffect::UntrustedInput]);
         node.set_flowscript_name("udp", "bind");
         node.add_icon("/flow/icons/web.svg");
-        node.scores = Some(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(7)
-                .set_security(6)
-                .set_performance(8)
-                .set_governance(5)
-                .set_reliability(7)
-                .set_cost(9)
-                .build(),
-        );
 
         node.add_input_pin(
             "exec_in",

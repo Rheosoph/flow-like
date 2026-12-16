@@ -1,6 +1,6 @@
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -99,16 +99,6 @@ impl NodeLogic for OsrmTileNode {
             "Content Type",
             "Content type returned by the server",
             VariableType::String,
-        );
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(7)
-                .set_security(9)
-                .set_performance(7)
-                .set_reliability(8)
-                .set_cost(10)
-                .build(),
         );
 
         node

@@ -111,6 +111,7 @@ impl NodeLogic for ListNotebooksNode {
             "Data/Microsoft/OneNote",
         );
         node.set_flowscript_name("microsoft.onenote", "listNotebooks");
+        node.set_effects(super::READ_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/onenote.svg");
 
@@ -300,6 +301,7 @@ impl NodeLogic for ListSectionsNode {
             "Data/Microsoft/OneNote",
         );
         node.set_flowscript_name("microsoft.onenote", "listSections");
+        node.set_effects(super::READ_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/onenote.svg");
 
@@ -503,6 +505,7 @@ impl NodeLogic for ListPagesNode {
             "Data/Microsoft/OneNote",
         );
         node.set_flowscript_name("microsoft.onenote", "listPages");
+        node.set_effects(super::READ_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/onenote.svg");
 
@@ -717,6 +720,7 @@ impl NodeLogic for GetPageContentNode {
             "Data/Microsoft/OneNote",
         );
         node.set_flowscript_name("microsoft.onenote", "getPageContent");
+        node.set_effects(super::READ_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/onenote.svg");
 
@@ -808,6 +812,7 @@ impl NodeLogic for DeletePageNode {
             "Data/Microsoft/OneNote",
         );
         node.set_flowscript_name("microsoft.onenote", "deletePage");
+        node.set_effects(super::WRITE_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/onenote.svg");
 

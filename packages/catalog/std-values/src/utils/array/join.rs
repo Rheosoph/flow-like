@@ -1,6 +1,5 @@
 use super::key::resolve_path;
 use super::sort::generic_array_pin;
-use crate::utils::pure_scores;
 use flow_like::flow::{
     board::Board,
     execution::context::ExecutionContext,
@@ -40,8 +39,6 @@ impl NodeLogic for JoinArraysNode {
         node.set_flowscript_name("array", "joinBy");
         node.set_receiver("array_left");
         node.add_icon("/flow/icons/grip.svg");
-        node.set_scores(pure_scores());
-
         generic_array_pin(&mut node, "array_left", "Left", "Left Array", false);
         generic_array_pin(&mut node, "array_right", "Right", "Right Array", false);
         node.add_input_pin(

@@ -1,7 +1,7 @@
 use crate::types::handles::AutomationSession;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic},
+    node::{Node, NodeEffect, NodeLogic},
     variable::VariableType,
 };
 use flow_like_types::{async_trait, json::json};
@@ -48,19 +48,10 @@ impl NodeLogic for BrowserGetDomSnapshotNode {
             "Captures the current DOM state including HTML, title, URL, and viewport info",
             "Automation/Browser/Snapshot",
         );
+        node.set_effects(&[NodeEffect::UntrustedInput]);
         node.set_flowscript_name("browser", "getDomSnapshot");
         node.add_icon("/flow/icons/browser.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(4)
-                .set_security(5)
-                .set_performance(6)
-                .set_governance(5)
-                .set_reliability(8)
-                .set_cost(9)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
@@ -182,19 +173,10 @@ impl NodeLogic for BrowserGetAccessibilitySnapshotNode {
             "Captures the accessibility tree of the current page for screen reader analysis",
             "Automation/Browser/Snapshot",
         );
+        node.set_effects(&[NodeEffect::UntrustedInput]);
         node.set_flowscript_name("browser", "getAccessibilitySnapshot");
         node.add_icon("/flow/icons/browser.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(5)
-                .set_security(5)
-                .set_performance(5)
-                .set_governance(6)
-                .set_reliability(7)
-                .set_cost(9)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
@@ -348,19 +330,10 @@ impl NodeLogic for BrowserGetElementSnapshotNode {
             "Gets detailed information about a specific element by selector",
             "Automation/Browser/Snapshot",
         );
+        node.set_effects(&[NodeEffect::UntrustedInput]);
         node.set_flowscript_name("browser", "getElementSnapshot");
         node.add_icon("/flow/icons/browser.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(5)
-                .set_security(5)
-                .set_performance(8)
-                .set_governance(5)
-                .set_reliability(8)
-                .set_cost(10)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);

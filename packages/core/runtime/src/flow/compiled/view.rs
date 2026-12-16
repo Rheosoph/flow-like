@@ -3,7 +3,7 @@
 //! Runtime consumers (`context.get_board()`, `read_node()`, call_function's
 //! layer lookups, agent tool generation) receive this view instead of the
 //! editor board. Every execution-relevant field round-trips; editor-only
-//! fields (coordinates, comments, icons, docs, scores, viewport, colors)
+//! fields (coordinates, comments, icons, docs, effects, viewport, colors)
 //! stay at their defaults.
 
 use super::codes;
@@ -199,7 +199,7 @@ fn reconstruct_node(
             default_node.map(|d| d.category.as_str()),
             "node category",
         )?,
-        scores: None,
+        effects: None,
         pins,
         start: cn.start.then_some(true),
         icon: None,

@@ -4,7 +4,7 @@ use crate::data::query_params as params;
 use flow_like::flow::{
     board::Board,
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeEffect, NodeLogic},
     pin::ValueType,
     variable::VariableType,
 };
@@ -248,14 +248,7 @@ impl NodeLogic for RegisterDeltaTableNode {
             VariableType::Integer,
         );
 
-        node.scores = Some(NodeScores {
-            privacy: 8,
-            security: 8,
-            performance: 9,
-            governance: 9,
-            reliability: 9,
-            cost: 9,
-        });
+        node.set_effects(&[NodeEffect::ReadsData]);
 
         node
     }
@@ -414,14 +407,7 @@ impl NodeLogic for DeltaTimeTravelNode {
             VariableType::Integer,
         );
 
-        node.scores = Some(NodeScores {
-            privacy: 8,
-            security: 8,
-            performance: 8,
-            governance: 10,
-            reliability: 9,
-            cost: 8,
-        });
+        node.set_effects(&[NodeEffect::ReadsData]);
 
         node
     }
@@ -579,14 +565,7 @@ impl NodeLogic for DeltaTableInfoNode {
         )
         .set_value_type(ValueType::Array);
 
-        node.scores = Some(NodeScores {
-            privacy: 10,
-            security: 10,
-            performance: 10,
-            governance: 10,
-            reliability: 10,
-            cost: 10,
-        });
+        node.set_effects(&[NodeEffect::ReadsData]);
 
         node
     }
@@ -741,14 +720,7 @@ impl NodeLogic for RegisterHivePartitionedParquetNode {
         )
         .set_schema::<DataFusionSession>();
 
-        node.scores = Some(NodeScores {
-            privacy: 9,
-            security: 9,
-            performance: 9,
-            governance: 8,
-            reliability: 9,
-            cost: 10,
-        });
+        node.set_effects(&[NodeEffect::ReadsData]);
 
         node
     }
@@ -882,14 +854,7 @@ impl NodeLogic for RegisterPartitionedJsonNode {
         )
         .set_schema::<DataFusionSession>();
 
-        node.scores = Some(NodeScores {
-            privacy: 9,
-            security: 9,
-            performance: 7,
-            governance: 8,
-            reliability: 9,
-            cost: 10,
-        });
+        node.set_effects(&[NodeEffect::ReadsData]);
 
         node
     }
@@ -975,6 +940,7 @@ impl NodeLogic for WriteDeltaTableNode {
         );
         node.set_flowscript_name("df", "writeDelta");
         node.set_receiver("session");
+        node.set_effects(&[NodeEffect::ReadsData, NodeEffect::WritesData]);
         node.add_icon("/flow/icons/database.svg");
 
         node.add_input_pin(
@@ -1053,15 +1019,6 @@ impl NodeLogic for WriteDeltaTableNode {
             "Version number after write",
             VariableType::Integer,
         );
-
-        node.scores = Some(NodeScores {
-            privacy: 7,
-            security: 7,
-            performance: 8,
-            governance: 9,
-            reliability: 9,
-            cost: 8,
-        });
 
         node
     }
@@ -1263,14 +1220,7 @@ impl NodeLogic for RegisterIcebergTableNode {
             VariableType::Integer,
         );
 
-        node.scores = Some(NodeScores {
-            privacy: 8,
-            security: 8,
-            performance: 9,
-            governance: 10,
-            reliability: 9,
-            cost: 8,
-        });
+        node.set_effects(&[NodeEffect::ReadsData]);
         node
     }
 
@@ -1429,14 +1379,7 @@ impl NodeLogic for IcebergTableInfoNode {
         )
         .set_open_schema();
 
-        node.scores = Some(NodeScores {
-            privacy: 9,
-            security: 9,
-            performance: 10,
-            governance: 10,
-            reliability: 10,
-            cost: 10,
-        });
+        node.set_effects(&[NodeEffect::ReadsData]);
         node
     }
 
@@ -1620,14 +1563,7 @@ impl NodeLogic for IcebergTimeTravelNode {
             VariableType::String,
         );
 
-        node.scores = Some(NodeScores {
-            privacy: 8,
-            security: 8,
-            performance: 8,
-            governance: 10,
-            reliability: 9,
-            cost: 8,
-        });
+        node.set_effects(&[NodeEffect::ReadsData]);
         node
     }
 
@@ -1954,12 +1890,12 @@ mod tests {
         let hive_node = RegisterHivePartitionedParquetNode::new().get_node();
         let json_node = RegisterPartitionedJsonNode::new().get_node();
 
-        assert!(register_node.scores.is_some());
-        assert!(time_travel_node.scores.is_some());
-        assert!(info_node.scores.is_some());
-        assert!(write_node.scores.is_some());
-        assert!(hive_node.scores.is_some());
-        assert!(json_node.scores.is_some());
+        assert!(register_node.effects.is_some());
+        assert!(time_travel_node.effects.is_some());
+        assert!(info_node.effects.is_some());
+        assert!(write_node.effects.is_none());
+        assert!(hive_node.effects.is_some());
+        assert!(json_node.effects.is_some());
     }
 
     #[test]
@@ -2102,9 +2038,9 @@ mod tests {
         let info_node = IcebergTableInfoNode::new().get_node();
         let time_travel_node = IcebergTimeTravelNode::new().get_node();
 
-        assert!(register_node.scores.is_some());
-        assert!(info_node.scores.is_some());
-        assert!(time_travel_node.scores.is_some());
+        assert!(register_node.effects.is_some());
+        assert!(info_node.effects.is_some());
+        assert!(time_travel_node.effects.is_some());
     }
 
     #[test]

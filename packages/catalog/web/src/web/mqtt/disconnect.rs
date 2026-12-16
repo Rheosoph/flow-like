@@ -31,19 +31,10 @@ impl NodeLogic for MqttDisconnectNode {
             "Disconnects from an MQTT broker and cleans up the session",
             "Web/MQTT",
         );
+        node.set_effects(&[]);
         node.set_flowscript_name("mqtt", "disconnect");
         node.set_receiver("session");
         node.add_icon("/flow/icons/web.svg");
-        node.scores = Some(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(8)
-                .set_security(7)
-                .set_performance(9)
-                .set_governance(6)
-                .set_reliability(8)
-                .set_cost(10)
-                .build(),
-        );
 
         node.add_input_pin(
             "exec_in",

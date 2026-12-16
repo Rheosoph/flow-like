@@ -56,6 +56,7 @@ impl NodeLogic for ListExcelWorksheetsNode {
             "Data/Microsoft/Excel",
         );
         node.set_flowscript_name("microsoft.excel", "listWorksheets");
+        node.set_effects(super::READ_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/microsoft.svg");
 
@@ -150,6 +151,7 @@ impl NodeLogic for ReadExcelRangeNode {
             "Data/Microsoft/Excel",
         );
         node.set_flowscript_name("microsoft.excel", "readRange");
+        node.set_effects(super::READ_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/microsoft.svg");
 
@@ -251,6 +253,7 @@ impl NodeLogic for WriteExcelRangeNode {
             "Data/Microsoft/Excel",
         );
         node.set_flowscript_name("microsoft.excel", "writeRange");
+        node.set_effects(super::WRITE_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/microsoft.svg");
 
@@ -362,6 +365,7 @@ impl NodeLogic for GetExcelUsedRangeNode {
             "Data/Microsoft/Excel",
         );
         node.set_flowscript_name("microsoft.excel", "usedRange");
+        node.set_effects(super::READ_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/microsoft.svg");
 
@@ -465,6 +469,7 @@ impl NodeLogic for GetExcelTableNode {
             "Data/Microsoft/Excel",
         );
         node.set_flowscript_name("microsoft.excel", "getTable");
+        node.set_effects(super::READ_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/microsoft.svg");
 
@@ -595,6 +600,7 @@ impl NodeLogic for AddExcelTableRowNode {
             "Data/Microsoft/Excel",
         );
         node.set_flowscript_name("microsoft.excel", "addTableRow");
+        node.set_effects(super::WRITE_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/microsoft.svg");
 

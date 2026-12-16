@@ -9,7 +9,7 @@ use super::session::{
 };
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic},
+    node::{Node, NodeEffect, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -226,6 +226,7 @@ impl NodeLogic for WaitForReplyNode {
             "Telegram/Interaction",
         );
         node.add_icon("/flow/icons/telegram.svg");
+        node.set_effects(&[NodeEffect::UntrustedInput, NodeEffect::UsesCredentials]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 
@@ -389,6 +390,11 @@ impl NodeLogic for SendAndWaitNode {
             "Telegram/Interaction",
         );
         node.add_icon("/flow/icons/telegram.svg");
+        node.set_effects(&[
+            NodeEffect::SendsMessage,
+            NodeEffect::UntrustedInput,
+            NodeEffect::UsesCredentials,
+        ]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 
@@ -558,6 +564,7 @@ impl NodeLogic for WaitForCallbackNode {
             "Telegram/Interaction",
         );
         node.add_icon("/flow/icons/telegram.svg");
+        node.set_effects(&[NodeEffect::UntrustedInput, NodeEffect::UsesCredentials]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 
@@ -730,6 +737,7 @@ impl NodeLogic for AnswerCallbackQueryNode {
             "Telegram/Interaction",
         );
         node.add_icon("/flow/icons/telegram.svg");
+        node.set_effects(&[NodeEffect::SendsMessage, NodeEffect::UsesCredentials]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 
@@ -842,6 +850,11 @@ impl NodeLogic for ConfirmationDialogNode {
             "Telegram/Interaction",
         );
         node.add_icon("/flow/icons/telegram.svg");
+        node.set_effects(&[
+            NodeEffect::SendsMessage,
+            NodeEffect::HumanApproval,
+            NodeEffect::UsesCredentials,
+        ]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 

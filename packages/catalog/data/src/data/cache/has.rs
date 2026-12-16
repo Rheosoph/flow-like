@@ -1,6 +1,6 @@
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -62,17 +62,6 @@ impl NodeLogic for HasCacheNode {
             "Found",
             "True when a live entry exists for this key",
             VariableType::Boolean,
-        );
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(9)
-                .set_security(8)
-                .set_performance(10)
-                .set_governance(7)
-                .set_reliability(8)
-                .set_cost(10)
-                .build(),
         );
 
         node

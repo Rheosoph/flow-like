@@ -5,7 +5,7 @@
 use super::{McpHttpServerConfig, McpLocalServerConfig};
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::{PinOptions, ValueType},
     variable::VariableType,
 };
@@ -27,17 +27,6 @@ impl NodeLogic for CopilotMcpLocalServerNode {
         );
         node.set_flowscript_name("github.copilot", "mcpLocalServer");
         node.add_icon("/flow/icons/github.svg");
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(8)
-                .set_security(7)
-                .set_performance(9)
-                .set_governance(8)
-                .set_reliability(8)
-                .set_cost(10)
-                .build(),
-        );
 
         node.add_input_pin(
             "command",
@@ -129,17 +118,6 @@ impl NodeLogic for CopilotMcpHttpServerNode {
         );
         node.set_flowscript_name("github.copilot", "mcpHttpServer");
         node.add_icon("/flow/icons/github.svg");
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(6)
-                .set_security(6)
-                .set_performance(8)
-                .set_governance(7)
-                .set_reliability(7)
-                .set_cost(9)
-                .build(),
-        );
 
         node.add_input_pin("url", "URL", "HTTP endpoint URL", VariableType::String);
 

@@ -1,7 +1,7 @@
 use crate::types::handles::AutomationSession;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic},
+    node::{Node, NodeEffect, NodeLogic},
     variable::VariableType,
 };
 use flow_like_types::{async_trait, json::json};
@@ -25,20 +25,11 @@ impl NodeLogic for BrowserGotoNode {
             "Navigates the page to a URL. file:, javascript:, chrome:, edge:, devtools: and view-source: URLs are blocked unless Set Navigation Policy allows them; a session navigation policy is enforced before loading and again on the final URL after redirects.",
             "Automation/Browser/Navigation",
         );
+        node.set_effects(&[NodeEffect::ControlsSystem]);
         node.set_version(2);
         node.set_flowscript_name("browser", "goto");
         node.add_icon("/flow/icons/browser.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(4)
-                .set_security(5)
-                .set_performance(7)
-                .set_governance(6)
-                .set_reliability(8)
-                .set_cost(9)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
@@ -132,19 +123,10 @@ impl NodeLogic for BrowserBackNode {
             "Navigates back in browser history",
             "Automation/Browser/Navigation",
         );
+        node.set_effects(&[NodeEffect::ControlsSystem]);
         node.set_flowscript_name("browser", "back");
         node.add_icon("/flow/icons/browser.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(4)
-                .set_security(5)
-                .set_performance(8)
-                .set_governance(6)
-                .set_reliability(8)
-                .set_cost(10)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
@@ -216,19 +198,10 @@ impl NodeLogic for BrowserForwardNode {
             "Navigates forward in browser history",
             "Automation/Browser/Navigation",
         );
+        node.set_effects(&[NodeEffect::ControlsSystem]);
         node.set_flowscript_name("browser", "forward");
         node.add_icon("/flow/icons/browser.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(4)
-                .set_security(5)
-                .set_performance(8)
-                .set_governance(6)
-                .set_reliability(8)
-                .set_cost(10)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
@@ -300,19 +273,10 @@ impl NodeLogic for BrowserReloadNode {
             "Reloads the current page",
             "Automation/Browser/Navigation",
         );
+        node.set_effects(&[NodeEffect::ControlsSystem]);
         node.set_flowscript_name("browser", "reload");
         node.add_icon("/flow/icons/browser.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(4)
-                .set_security(5)
-                .set_performance(8)
-                .set_governance(6)
-                .set_reliability(8)
-                .set_cost(10)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);

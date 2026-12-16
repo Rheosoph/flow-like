@@ -33,16 +33,6 @@ impl NodeLogic for MatchFingerprintNode {
         node.set_flowscript_name("automation.fingerprint", "match");
         node.add_icon("/flow/icons/fingerprint.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(3)
-                .set_security(5)
-                .set_performance(6)
-                .set_governance(5)
-                .set_reliability(7)
-                .set_cost(8)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);

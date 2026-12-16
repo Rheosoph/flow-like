@@ -1,4 +1,3 @@
-use crate::utils::pure_scores;
 use flow_like::flow::{
     execution::context::ExecutionContext,
     node::{Node, NodeLogic},
@@ -40,8 +39,6 @@ impl NodeLogic for StringRegexMatchNode {
         node.set_flowscript_name("string", "regexMatch");
         node.set_receiver("string");
         node.add_icon("/flow/icons/text-search.svg");
-        node.set_scores(pure_scores());
-
         pattern_pin(&mut node);
 
         node.add_output_pin(
@@ -99,8 +96,6 @@ impl NodeLogic for StringRegexFindAllNode {
         node.set_flowscript_name("string", "regexFindAll");
         node.set_receiver("string");
         node.add_icon("/flow/icons/text-search.svg");
-        node.set_scores(pure_scores());
-
         pattern_pin(&mut node);
 
         node.add_output_pin(
@@ -155,8 +150,6 @@ impl NodeLogic for StringRegexCapturesNode {
         node.set_flowscript_name("string", "regexCaptures");
         node.set_receiver("string");
         node.add_icon("/flow/icons/text-search.svg");
-        node.set_scores(pure_scores());
-
         pattern_pin(&mut node);
 
         node.add_output_pin(

@@ -1,4 +1,3 @@
-use crate::utils::pure_scores;
 use flow_like::flow::{
     execution::context::ExecutionContext,
     node::{Node, NodeLogic},
@@ -29,8 +28,6 @@ impl NodeLogic for FloatToIntNode {
         node.set_flowscript_name("float", "toInt");
         node.set_receiver("float");
         node.add_icon("/flow/icons/convert.svg");
-        node.set_scores(pure_scores());
-
         node.add_input_pin("float", "Float", "Input Float", VariableType::Float);
         node.add_input_pin(
             "rounding",

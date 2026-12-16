@@ -4,7 +4,6 @@ use super::{
     agent::CopilotStudioAgent,
     http_failure,
     provider::{CopilotStudioProvider, add_provider_input_pin},
-    scores,
 };
 use flow_like::flow::{
     execution::{LogLevel, context::ExecutionContext},
@@ -239,7 +238,7 @@ impl NodeLogic for CopilotStudioListEnvironmentsNode {
 
         node.add_required_oauth_scopes(POWER_PLATFORM_PROVIDER_ID, vec![ENVIRONMENTS_READ_SCOPE]);
         node.set_long_running(true);
-        node.set_scores(scores(7, 7, 10));
+        node.set_effects(crate::data::microsoft::READ_EFFECTS);
         node
     }
 
@@ -640,7 +639,7 @@ impl NodeLogic for CopilotStudioListAgentsNode {
         node.add_oauth_provider(DATAVERSE_PROVIDER_ID);
         node.add_required_oauth_scopes(DATAVERSE_PROVIDER_ID, vec![GLOBAL_DISCOVERY_SCOPE]);
         node.set_long_running(true);
-        node.set_scores(scores(7, 5, 10));
+        node.set_effects(crate::data::microsoft::READ_EFFECTS);
         node
     }
 

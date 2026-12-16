@@ -3,7 +3,7 @@ use crate::data::datafusion::query::batches_to_rows;
 use crate::data::datafusion::session::DataFusionSession;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::ValueType,
     variable::VariableType,
 };
@@ -257,15 +257,6 @@ impl NodeLogic for TimeBinAggregationNode {
             VariableType::Integer,
         );
 
-        node.scores = Some(NodeScores {
-            privacy: 8,
-            security: 8,
-            performance: 9,
-            governance: 8,
-            reliability: 8,
-            cost: 9,
-        });
-
         node
     }
 
@@ -504,15 +495,6 @@ impl NodeLogic for DateTruncAggregationNode {
 
         node.add_output_pin("sql", "SQL", "Generated SQL", VariableType::String);
 
-        node.scores = Some(NodeScores {
-            privacy: 8,
-            security: 8,
-            performance: 9,
-            governance: 8,
-            reliability: 8,
-            cost: 9,
-        });
-
         node
     }
 
@@ -689,15 +671,6 @@ impl NodeLogic for WindowAggregationNode {
 
         node.add_output_pin("sql", "SQL", "Generated SQL", VariableType::String);
 
-        node.scores = Some(NodeScores {
-            privacy: 8,
-            security: 8,
-            performance: 8,
-            governance: 8,
-            reliability: 8,
-            cost: 9,
-        });
-
         node
     }
 
@@ -852,15 +825,6 @@ impl NodeLogic for DateTimeToTimestampNode {
             VariableType::Integer,
         );
 
-        node.scores = Some(NodeScores {
-            privacy: 10,
-            security: 10,
-            performance: 10,
-            governance: 10,
-            reliability: 10,
-            cost: 10,
-        });
-
         node
     }
 
@@ -945,15 +909,6 @@ impl NodeLogic for TimeRangeFilterNode {
             "Resolved end timestamp literal",
             VariableType::String,
         );
-
-        node.scores = Some(NodeScores {
-            privacy: 10,
-            security: 10,
-            performance: 10,
-            governance: 10,
-            reliability: 10,
-            cost: 10,
-        });
 
         node
     }

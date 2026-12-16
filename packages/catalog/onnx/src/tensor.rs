@@ -5,7 +5,9 @@ use flow_like::flow::{
     pin::{PinOptions, ValueType},
     variable::VariableType,
 };
-use flow_like_types::{Result, anyhow, async_trait, json::json};
+#[cfg(feature = "execute")]
+use flow_like_types::json::json;
+use flow_like_types::{Result, anyhow, async_trait};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 

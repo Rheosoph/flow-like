@@ -1,5 +1,4 @@
 use super::util::read_date;
-use crate::utils::pure_scores;
 use chrono::TimeZone;
 use chrono_tz::Tz;
 use flow_like::flow::{
@@ -31,8 +30,6 @@ impl NodeLogic for DateToTimezoneNode {
         node.set_flowscript_name("datetime", "toTimezone");
         node.set_receiver("date");
         node.add_icon("/flow/icons/clock.svg");
-        node.set_scores(pure_scores());
-
         node.add_input_pin("date", "Date", "Input Date", VariableType::Date);
         node.add_input_pin(
             "timezone",

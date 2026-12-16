@@ -2,7 +2,7 @@ use crate::data::atlassian::provider::{ATLASSIAN_PROVIDER_ID, AtlassianProvider}
 use flow_like::flow::execution::egress::GuardedHttpClient;
 use flow_like::flow::{
     execution::{LogLevel, context::ExecutionContext},
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::{PinOptions, ValueType},
     variable::VariableType,
 };
@@ -61,16 +61,7 @@ impl NodeLogic for GetCurrentUserNode {
             .set_options(PinOptions::new().set_enforce_schema(true).build());
 
         node.add_required_oauth_scopes(ATLASSIAN_PROVIDER_ID, vec!["read:me", "read:jira-user"]);
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(7)
-                .set_security(8)
-                .set_performance(8)
-                .set_governance(7)
-                .set_reliability(9)
-                .set_cost(9)
-                .build(),
-        );
+        node.set_effects(crate::data::atlassian::READ_EFFECTS);
 
         node
     }
@@ -264,16 +255,7 @@ impl NodeLogic for GetChangelogNode {
         );
 
         node.add_required_oauth_scopes(ATLASSIAN_PROVIDER_ID, vec!["read:jira-work"]);
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(7)
-                .set_security(8)
-                .set_performance(6)
-                .set_governance(7)
-                .set_reliability(8)
-                .set_cost(9)
-                .build(),
-        );
+        node.set_effects(crate::data::atlassian::READ_EFFECTS);
 
         node
     }
@@ -392,16 +374,7 @@ impl NodeLogic for BatchGetChangelogsNode {
         .set_options(PinOptions::new().set_enforce_schema(true).build());
 
         node.add_required_oauth_scopes(ATLASSIAN_PROVIDER_ID, vec!["read:jira-work"]);
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(7)
-                .set_security(8)
-                .set_performance(4)
-                .set_governance(7)
-                .set_reliability(7)
-                .set_cost(8)
-                .build(),
-        );
+        node.set_effects(crate::data::atlassian::READ_EFFECTS);
 
         node
     }

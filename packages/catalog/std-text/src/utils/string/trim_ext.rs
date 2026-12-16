@@ -1,4 +1,3 @@
-use crate::utils::pure_scores;
 use flow_like::flow::{
     execution::context::ExecutionContext,
     node::{Node, NodeLogic},
@@ -28,8 +27,6 @@ impl NodeLogic for StringTrimStartNode {
         node.set_flowscript_name("string", "trimStart");
         node.set_receiver("string");
         node.add_icon("/flow/icons/string.svg");
-        node.set_scores(pure_scores());
-
         node.add_input_pin("string", "String", "Input String", VariableType::String);
         node.add_output_pin(
             "trimmed_string",
@@ -72,8 +69,6 @@ impl NodeLogic for StringTrimEndNode {
         node.set_flowscript_name("string", "trimEnd");
         node.set_receiver("string");
         node.add_icon("/flow/icons/string.svg");
-        node.set_scores(pure_scores());
-
         node.add_input_pin("string", "String", "Input String", VariableType::String);
         node.add_output_pin(
             "trimmed_string",
@@ -116,8 +111,6 @@ impl NodeLogic for StringTrimMatchesNode {
         node.set_flowscript_name("string", "trimMatches");
         node.set_receiver("string");
         node.add_icon("/flow/icons/string.svg");
-        node.set_scores(pure_scores());
-
         node.add_input_pin("string", "String", "Input String", VariableType::String);
         node.add_input_pin(
             "characters",
@@ -189,8 +182,6 @@ impl NodeLogic for StringStripPrefixNode {
         node.set_flowscript_name("string", "stripPrefix");
         node.set_receiver("string");
         node.add_icon("/flow/icons/string.svg");
-        node.set_scores(pure_scores());
-
         node.add_input_pin("string", "String", "Input String", VariableType::String);
         node.add_input_pin("prefix", "Prefix", "Prefix to remove", VariableType::String);
 
@@ -247,8 +238,6 @@ impl NodeLogic for StringStripSuffixNode {
         node.set_flowscript_name("string", "stripSuffix");
         node.set_receiver("string");
         node.add_icon("/flow/icons/string.svg");
-        node.set_scores(pure_scores());
-
         node.add_input_pin("string", "String", "Input String", VariableType::String);
         node.add_input_pin("suffix", "Suffix", "Suffix to remove", VariableType::String);
 

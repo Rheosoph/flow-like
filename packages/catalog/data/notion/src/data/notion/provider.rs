@@ -1,6 +1,6 @@
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeEffect, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -62,16 +62,7 @@ impl NodeLogic for NotionApiKeyProviderNode {
         .set_schema::<NotionProvider>()
         .set_options(PinOptions::new().set_enforce_schema(true).build());
 
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(6)
-                .set_security(7)
-                .set_performance(7)
-                .set_governance(7)
-                .set_reliability(9)
-                .set_cost(10)
-                .build(),
-        );
+        node.set_effects(&[NodeEffect::UsesCredentials]);
 
         node
     }
@@ -137,16 +128,7 @@ impl NodeLogic for NotionOAuthProviderNode {
         // Add OAuth provider reference - full config comes from Hub
         node.add_oauth_provider(NOTION_PROVIDER_ID);
 
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(6)
-                .set_security(8)
-                .set_performance(7)
-                .set_governance(7)
-                .set_reliability(9)
-                .set_cost(7)
-                .build(),
-        );
+        node.set_effects(&[NodeEffect::UsesCredentials]);
 
         node
     }

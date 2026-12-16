@@ -82,6 +82,7 @@ impl NodeLogic for ListOneDriveItemsNode {
             "Data/Microsoft/OneDrive",
         );
         node.set_flowscript_name("microsoft.onedrive", "listItems");
+        node.set_effects(super::READ_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/onedrive.svg");
 
@@ -182,6 +183,7 @@ impl NodeLogic for GetOneDriveItemNode {
             "Data/Microsoft/OneDrive",
         );
         node.set_flowscript_name("microsoft.onedrive", "getItem");
+        node.set_effects(super::READ_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/onedrive.svg");
 
@@ -669,6 +671,7 @@ impl NodeLogic for DeleteOneDriveItemNode {
             "Data/Microsoft/OneDrive",
         );
         node.set_flowscript_name("microsoft.onedrive", "delete");
+        node.set_effects(super::WRITE_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/onedrive.svg");
 
@@ -913,6 +916,7 @@ impl NodeLogic for CopyOneDriveItemNode {
             "Data/Microsoft/OneDrive",
         );
         node.set_flowscript_name("microsoft.onedrive", "copy");
+        node.set_effects(super::WRITE_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/onedrive.svg");
 
@@ -1069,6 +1073,7 @@ impl NodeLogic for SearchOneDriveNode {
             "Data/Microsoft/OneDrive",
         );
         node.set_flowscript_name("microsoft.onedrive", "search");
+        node.set_effects(super::READ_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/onedrive.svg");
 

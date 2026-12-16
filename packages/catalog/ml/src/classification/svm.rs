@@ -14,7 +14,7 @@ use flow_like::flow::board::Board;
 use flow_like::flow::execution::LogLevel;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -67,17 +67,6 @@ impl NodeLogic for FitSVMMultiClassNode {
         node.set_flowscript_name("ml", "fitSvmMultiClass");
         node.set_version(1);
         node.add_icon("/flow/icons/chart-network.svg");
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(6)
-                .set_security(6)
-                .set_performance(6)
-                .set_governance(6)
-                .set_reliability(7)
-                .set_cost(7)
-                .build(),
-        );
 
         node.add_input_pin(
             "exec_in",
