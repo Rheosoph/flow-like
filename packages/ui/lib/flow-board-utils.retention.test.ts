@@ -1,12 +1,7 @@
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
-import { describe, expect, test, vi } from "vitest";
+import { describe, expect, test } from "vitest";
 import { parseBoard } from "./flow-board-utils";
-
-// The component module drags in the editor (and its CSS), which Node cannot load.
-vi.mock("../components/flow/layer-inner-node", () => ({
-	InnerLayerNodeType: { INPUT: 0, RETURN: 1 },
-}));
 import { type IBoard, ILayerType } from "./schema/flow/board";
 import type { INode } from "./schema/flow/node";
 
