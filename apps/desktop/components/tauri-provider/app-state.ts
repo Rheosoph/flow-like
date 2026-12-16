@@ -463,7 +463,7 @@ export class AppState implements IAppState {
 			createId(),
 			template?.name ?? "Initial Board",
 			template?.description ?? "A blank canvas ready for your ideas",
-			template?.log_level ?? ILogLevel.Debug,
+			ILogLevel.Info,
 			IExecutionStage.Dev,
 			template?.execution_mode,
 			template,

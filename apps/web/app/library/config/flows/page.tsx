@@ -74,7 +74,7 @@ export default function Page() {
 			boardId,
 			boardCreation.name,
 			boardCreation.description,
-			ILogLevel.Debug,
+			ILogLevel.Info,
 			IExecutionStage.Dev,
 		);
 		await Promise.allSettled([await boards.refetch(), await app.refetch()]);

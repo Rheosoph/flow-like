@@ -105,7 +105,7 @@ export function createEmptyBoard(name: string, description: string): IBoard {
 		version: [0, 0, 1],
 		stage: IExecutionStage.Dev,
 		execution_mode: IExecutionMode.Hybrid,
-		log_level: ILogLevel.Debug,
+		log_level: ILogLevel.Info,
 		page_ids: [],
 		created_at: ts,
 		updated_at: ts,
@@ -140,7 +140,6 @@ export function createNode(opts: {
 		event_callback: null,
 		hash: null,
 		long_running: null,
-		scores: null,
 		version: null,
 		wasm: null,
 	};

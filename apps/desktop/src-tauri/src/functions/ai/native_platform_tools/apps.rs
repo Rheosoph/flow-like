@@ -444,11 +444,11 @@ async fn create_app(session: &NativePlatformSession, args: &Value) -> Result<Val
         session.assert_current_profile().await?;
         if created.online {
             session.request(Method::PUT,&format!("apps/{}/board/{}",segment(&created.id),segment(&created.board_id)),Some(&json!({
-"name":"Initial Board","description":"A blank canvas ready for your ideas","log_level":"Debug","stage":"Dev"}
+"name":"Initial Board","description":"A blank canvas ready for your ideas","log_level":"Info","stage":"Dev"}
 ))).await?;
 
         }
-        app::upsert_board(session.app_handle.clone(),created.id.clone(),Some(created.board_id.clone()),"Initial Board".into(),"A blank canvas ready for your ideas".into(),Some(LogLevel::Debug),Some(ExecutionStage::Dev),None,None,None,None).await.map_err(err)
+        app::upsert_board(session.app_handle.clone(),created.id.clone(),Some(created.board_id.clone()),"Initial Board".into(),"A blank canvas ready for your ideas".into(),Some(LogLevel::Info),Some(ExecutionStage::Dev),None,None,None,None).await.map_err(err)
     }.await;
     if board_result.is_ok() {
         created.board_initialized = true;

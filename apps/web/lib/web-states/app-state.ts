@@ -132,7 +132,7 @@ export class WebAppState implements IAppState {
 				name: template?.name ?? "Initial Board",
 				description:
 					template?.description ?? "A blank canvas ready for your ideas",
-				log_level: template?.log_level ?? ILogLevel.Debug,
+				log_level: ILogLevel.Info,
 				stage: IExecutionStage.Dev,
 				execution_mode: template?.execution_mode,
 				template,

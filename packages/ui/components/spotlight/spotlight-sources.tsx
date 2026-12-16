@@ -629,7 +629,7 @@ function useAppScopeItems(
 									boardId,
 									text,
 									"",
-									ILogLevel.Debug,
+									ILogLevel.Info,
 									IExecutionStage.Dev,
 								);
 								navigate(boardHref(appId, boardId));

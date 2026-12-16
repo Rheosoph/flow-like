@@ -5160,7 +5160,7 @@ export function GlobalToolBridge() {
 										argString(args, "board_name") ||
 											(createNewBoard ? "Workflow Board" : "Main Board"),
 										instruction.slice(0, 140),
-										ILogLevel.Debug,
+										ILogLevel.Info,
 										IExecutionStage.Dev,
 									);
 									boardTargetsByRequestRef.current.set(request, {
@@ -7347,7 +7347,7 @@ Completion contract: build complete helper logic first and add the Event entry l
 										boardId,
 										argString(args, "board_name") || "Main Board",
 										instruction.slice(0, 140),
-										ILogLevel.Debug,
+										ILogLevel.Info,
 										IExecutionStage.Dev,
 									);
 									createdBoard = true;
@@ -7367,7 +7367,7 @@ Completion contract: build complete helper logic first and add the Event entry l
 										boardId,
 										argString(args, "board_name") || "Main Board",
 										instruction.slice(0, 140),
-										ILogLevel.Debug,
+										ILogLevel.Info,
 										IExecutionStage.Dev,
 									);
 									createdBoard = true;

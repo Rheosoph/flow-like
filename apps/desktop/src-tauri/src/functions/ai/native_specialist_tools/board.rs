@@ -66,7 +66,7 @@ pub(crate) async fn ensure_board(
 ) -> Result<(), String> {
     session.assert_current_profile().await?;
     if !session.is_local(app_id).await? {
-        session.request(Method::PUT, &format!("apps/{}/board/{}", segment(app_id), segment(board_id)), Some(&json!({"name":name,"description":description,"log_level":"Debug","stage":"Dev"}))).await?;
+        session.request(Method::PUT, &format!("apps/{}/board/{}", segment(app_id), segment(board_id)), Some(&json!({"name":name,"description":description,"log_level":"Info","stage":"Dev"}))).await?;
         load_app(session, app_id).await?;
     }
     app::upsert_board(
