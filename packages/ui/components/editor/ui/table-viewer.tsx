@@ -418,6 +418,31 @@ function SortableHeaderCell({
 	);
 }
 
+function useOverflowEdges(
+	ref: React.RefObject<HTMLElement | null>,
+	enabled: boolean,
+) {
+	React.useEffect(() => {
+		const el = ref.current;
+		if (!enabled || !el) return;
+		const update = () => {
+			const hiddenRight = el.scrollWidth - el.clientWidth - el.scrollLeft;
+			el.toggleAttribute("data-overflow-start", el.scrollLeft > 1);
+			el.toggleAttribute("data-overflow-end", hiddenRight > 1);
+		};
+		update();
+		el.addEventListener("scroll", update, { passive: true });
+		const resize =
+			typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update);
+		resize?.observe(el);
+		for (const child of el.children) resize?.observe(child);
+		return () => {
+			el.removeEventListener("scroll", update);
+			resize?.disconnect();
+		};
+	}, [ref, enabled]);
+}
+
 export function TableViewer({
 	data,
 	children,
@@ -427,6 +452,8 @@ export function TableViewer({
 }: TableViewerProps) {
 	const { t } = useTranslation("common");
 	const isChat = appearance === "chat";
+	const scrollRef = React.useRef<HTMLDivElement>(null);
+	useOverflowEdges(scrollRef, isChat);
 	const [copied, setCopied] = React.useState(false);
 	const [searchQuery, setSearchQuery] = React.useState("");
 	const [sortColumn, setSortColumn] = React.useState<number | null>(null);
@@ -942,6 +969,7 @@ export function TableViewer({
 
 			{/* Table container with scroll and max height */}
 			<div
+				ref={scrollRef}
 				data-slot={isChat ? "table-scroll" : undefined}
 				role={isChat ? "region" : undefined}
 				tabIndex={isChat ? 0 : undefined}
