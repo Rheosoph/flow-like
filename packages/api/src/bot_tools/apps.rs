@@ -6,6 +6,9 @@
 mod chat;
 mod data;
 mod mcp;
+mod warm;
+
+pub(crate) use warm::warm_executor;
 
 use std::{sync::Arc, time::Duration};
 

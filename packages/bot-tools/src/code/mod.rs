@@ -5,7 +5,7 @@ mod catalog;
 mod wasix;
 
 use std::net::{IpAddr, ToSocketAddrs};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use flow_like_types::bot_message::WorkspaceHandle;
@@ -21,6 +21,7 @@ use crate::files::{FileRef, handle_for, resolve};
 use crate::layout::{CODE_DIR, normalize_path, sanitize_name};
 use crate::outcome::{ToolImage, ToolOutput, shrink_string};
 use crate::spec::{Approval, ToolSpec, schema_of};
+use crate::warm::WarmLedger;
 
 pub use backend::{LanguageSupport, RunRequest, RunResponse, RunStatus, SandboxBackend};
 #[cfg(feature = "code")]
@@ -32,8 +33,35 @@ pub const CODE_RUN: &str = "code_run";
 
 const MAX_RESULT_IMAGES: usize = 4;
 const MAX_RESULT_IMAGE_BYTES: usize = 4 * 1024 * 1024;
+const PREWARM_LIMIT: Duration = Duration::from_secs(120);
 
-pub(crate) fn default_backend() -> Option<Arc<dyn SandboxBackend>> {
+static PREWARMS: LazyLock<WarmLedger> = LazyLock::new(|| WarmLedger::new(PREWARM_LIMIT));
+
+/// Readies `sandbox` for the `code_run` call whose `arguments` the model is writing, Python
+/// while they are not complete yet, so the call starts warm. Detached and bounded; one warm-up
+/// per language at a time. `false` when none was started.
+pub fn prewarm(sandbox: Option<Arc<dyn SandboxBackend>>, arguments: Option<&Value>) -> bool {
+    let Some(sandbox) = sandbox else {
+        return false;
+    };
+    let language = arguments
+        .and_then(|arguments| arguments.get("language"))
+        .and_then(Value::as_str)
+        .map_or_else(|| "python".to_string(), language_id);
+    let packages = arguments
+        .and_then(|arguments| arguments.get("packages"))
+        .and_then(Value::as_array)
+        .is_some_and(|packages| !packages.is_empty());
+    let key = format!("{language}:{packages}");
+    PREWARMS.spawn(&key, PREWARM_LIMIT, async move {
+        if let Err(error) = sandbox.prewarm(&language, packages).await {
+            tracing::debug!(%error, language, packages, "code_run warm-up failed");
+        }
+    })
+}
+
+/// The sandbox `code_run` uses on a host that supplies none of its own.
+pub fn default_backend() -> Option<Arc<dyn SandboxBackend>> {
     #[cfg(feature = "wasix")]
     return Some(Arc::new(wasix::WasixCodeSandbox::shared()));
     #[cfg(all(feature = "code", not(feature = "wasix")))]
@@ -422,5 +450,32 @@ fn extension_of(language: &str) -> &'static str {
         "python" => "py",
         "javascript" => "js",
         _ => "txt",
+    }
+}
+
+#[cfg(test)]
+mod prewarm_tests {
+    use super::*;
+    use crate::testing::FakeSandbox;
+
+    #[tokio::test]
+    async fn a_warm_up_readies_the_named_language_once_and_runs_no_code() {
+        let sandbox = Arc::new(FakeSandbox::default());
+        let arguments = json!({ "language": "js", "code": "1", "packages": ["x"] });
+        let backend = || Some(sandbox.clone() as Arc<dyn SandboxBackend>);
+        assert!(prewarm(backend(), Some(&arguments)));
+        assert!(!prewarm(backend(), Some(&arguments)));
+        assert!(!prewarm(None, None));
+        for _ in 0..100 {
+            if !sandbox.prewarms.lock().unwrap().is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(
+            *sandbox.prewarms.lock().unwrap(),
+            [("javascript".to_string(), true)]
+        );
+        assert!(sandbox.requests.lock().unwrap().is_empty());
     }
 }

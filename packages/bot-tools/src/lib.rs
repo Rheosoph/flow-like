@@ -43,6 +43,7 @@ pub mod skills;
 pub mod spec;
 pub mod tables;
 pub mod user_context;
+pub mod warm;
 pub mod web;
 
 #[cfg(test)]

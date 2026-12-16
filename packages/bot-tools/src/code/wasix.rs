@@ -55,4 +55,13 @@ impl SandboxBackend for WasixCodeSandbox {
             None => unknown_language(PYTHON),
         }
     }
+
+    /// Python is left cold: hosts that run the bot loop serve WASIX from worker processes, each of
+    /// which loads its own sandbox, so nothing in this process would get warm.
+    async fn prewarm(&self, language: &str, packages: bool) -> Result<(), String> {
+        if language == PYTHON {
+            return Ok(());
+        }
+        self.javascript.prewarm(language, packages).await
+    }
 }
