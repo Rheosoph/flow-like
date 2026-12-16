@@ -20,7 +20,7 @@ use crate::{
     error::ApiError,
     middleware::jwt::AppUser,
     permission::global_permission::GlobalPermission,
-    routes::app::{ai_act::signals::Signals, board::scoring::FlaggedPattern},
+    routes::app::ai_act::signals::Signals,
     state::AppState,
     utils::stats_period::StatsPeriod,
 };
@@ -29,6 +29,7 @@ use axum::{
     extract::{Path, State},
 };
 use chrono::{DateTime, Duration, FixedOffset, Utc};
+use flow_like::flow::assessment::{FindingCounts, Grade};
 use sea_orm::{
     ColumnTrait, DatabaseConnection, EntityTrait, FromQueryResult, QueryFilter, QueryOrder,
     QuerySelect,
@@ -40,7 +41,6 @@ use utoipa::ToSchema;
 
 const MAX_HISTORY: usize = 20;
 const MAX_SPEND_ROWS: usize = 20;
-const MAX_FLAGGED: usize = 8;
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -59,37 +59,16 @@ pub struct ProjectModel {
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
-#[schema(as = GovBoardScores)]
-pub struct BoardScores {
-    pub security: i32,
-    pub privacy: i32,
-    pub performance: i32,
-    pub governance: i32,
-    pub reliability: i32,
-    pub cost: i32,
-}
-
-#[derive(Clone, Debug, Serialize, ToSchema)]
-#[schema(as = GovFlaggedNode)]
-pub struct FlaggedNode {
-    pub node: String,
-    pub category: String,
-    pub score: u8,
-    pub count: u32,
-}
-
-#[derive(Clone, Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectBoard {
     pub board_id: String,
     pub name: Option<String>,
     pub stage: Option<String>,
-    pub worst_score: i32,
-    pub worst_dimension: String,
-    pub scores: BoardScores,
+    /// `None` until the board's facts are extracted (its next save or a recompute).
+    pub grade: Option<Grade>,
+    pub counts: Option<FindingCounts>,
     pub node_count: i32,
     pub computed_at: String,
-    pub flagged: Vec<FlaggedNode>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -242,6 +221,7 @@ pub struct ProjectCompliance {
 #[serde(rename_all = "camelCase")]
 pub struct ProjectDetail {
     pub project: ProjectRow,
+    pub interface_approved: bool,
     pub description: Option<String>,
     pub version: Option<String>,
     pub created_at: String,
@@ -361,62 +341,46 @@ fn preferred_meta(rows: Vec<meta::Model>) -> Option<meta::Model> {
     }
 }
 
-fn board(row: app_board_score::Model) -> ProjectBoard {
-    let scores = BoardScores {
-        security: row.security,
-        privacy: row.privacy,
-        performance: row.performance,
-        governance: row.governance,
-        reliability: row.reliability,
-        cost: row.cost,
-    };
-    let worst_dimension = [
-        ("security", scores.security),
-        ("privacy", scores.privacy),
-        ("performance", scores.performance),
-        ("governance", scores.governance),
-        ("reliability", scores.reliability),
-        ("cost", scores.cost),
-    ]
-    .into_iter()
-    .min_by_key(|(_, score)| *score)
-    .map_or("security", |(name, _)| name)
-    .to_string();
-    let mut flagged: Vec<FlaggedNode> = row
-        .flagged_patterns
-        .clone()
-        .and_then(|value| serde_json::from_value::<Vec<FlaggedPattern>>(value).ok())
-        .unwrap_or_default()
+#[derive(FromQueryResult)]
+struct BoardRow {
+    board_id: String,
+    summary: Option<serde_json::Value>,
+    node_count: i32,
+    computed_at: DateTime<FixedOffset>,
+}
+
+/// The project's boards, worst grade first, each with its assessment from the register.
+fn project_boards(rows: Vec<BoardRow>, entry: &ProjectEntry) -> Vec<ProjectBoard> {
+    let mut boards: Vec<ProjectBoard> = rows
         .into_iter()
-        .map(|p| FlaggedNode {
-            node: if p.friendly_name.is_empty() {
-                p.node
-            } else {
-                p.friendly_name
-            },
-            category: p.category,
-            score: p.score,
-            count: p.count,
+        .map(|row| {
+            let assessed = entry
+                .boards
+                .iter()
+                .find(|board| board.board_id == row.board_id);
+            ProjectBoard {
+                name: board_name(row.summary.as_ref()),
+                stage: row
+                    .summary
+                    .as_ref()
+                    .and_then(|s| s.get("stage"))
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_string),
+                grade: assessed.map(|board| board.grade),
+                counts: assessed.map(|board| board.counts.clone()),
+                board_id: row.board_id,
+                node_count: row.node_count,
+                computed_at: utc(row.computed_at).to_rfc3339(),
+            }
         })
         .collect();
-    flagged.sort_by(|a, b| a.score.cmp(&b.score).then(b.count.cmp(&a.count)));
-    flagged.truncate(MAX_FLAGGED);
-    ProjectBoard {
-        name: board_name(row.summary.as_ref()),
-        stage: row
-            .summary
-            .as_ref()
-            .and_then(|s| s.get("stage"))
-            .and_then(serde_json::Value::as_str)
-            .map(str::to_string),
-        board_id: row.board_id,
-        worst_score: row.worst_score,
-        worst_dimension,
-        scores,
-        node_count: row.node_count,
-        computed_at: utc(row.computed_at).to_rfc3339(),
-        flagged,
-    }
+    boards.sort_by(|a, b| {
+        b.grade
+            .cmp(&a.grade)
+            .then_with(|| a.name.cmp(&b.name))
+            .then_with(|| a.board_id.cmp(&b.board_id))
+    });
+    boards
 }
 
 fn project_models(
@@ -689,8 +653,13 @@ pub async fn get_project(
         load_usage(db, Some(id), now),
         Registry::load(db),
         app_board_score::Entity::find()
+            .select_only()
+            .column_as(app_board_score::Column::BoardId, "board_id")
+            .column_as(app_board_score::Column::Summary, "summary")
+            .column_as(app_board_score::Column::NodeCount, "node_count")
+            .column_as(app_board_score::Column::ComputedAt, "computed_at")
             .filter(app_board_score::Column::AppId.eq(id))
-            .order_by_asc(app_board_score::Column::WorstScore)
+            .into_model::<BoardRow>()
             .all(db),
         app_data_source::Entity::find()
             .select_only()
@@ -900,6 +869,7 @@ pub async fn get_project(
     let (_, period_end) = crate::quota::monthly_period(now, None);
 
     Ok(Json(ProjectDetail {
+        interface_approved: app_row.interface_approved.unwrap_or(false),
         description: preferred_meta(metas?).and_then(|m| m.description),
         version: entry.version.clone(),
         created_at: utc(app_row.created_at).to_rfc3339(),
@@ -907,7 +877,7 @@ pub async fn get_project(
         issues: entry.issues.clone(),
         uses: ProjectUses {
             models: project_models(entry, &observations, &usage, &registry),
-            boards: boards.into_iter().map(board).collect(),
+            boards: project_boards(boards, entry),
             data_sources: data_sources
                 .into_iter()
                 .map(|row| ProjectDataSource {

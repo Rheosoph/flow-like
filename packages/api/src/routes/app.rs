@@ -30,6 +30,7 @@ pub mod flowpilot_builds;
 pub mod fork;
 pub mod graph;
 pub mod groups;
+pub mod interface_approval;
 pub mod invoke;
 pub mod locked;
 pub mod mail;
@@ -83,6 +84,10 @@ pub fn routes() -> Router<AppState> {
                 .delete(crate::instances::schedules::give_back),
         )
         .route("/{app_id}/detail", get(internal::get_detail::get_detail))
+        .route(
+            "/{app_id}/interface-approval",
+            get(interface_approval::get_interface_approval),
+        )
         .route(
             "/{app_id}/visibility",
             patch(internal::change_visibility::change_visibility),

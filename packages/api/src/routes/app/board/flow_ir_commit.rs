@@ -1167,7 +1167,8 @@ pub async fn apply_flow_ir_commit(
 
     super::sink_rebind::try_rebind_latest_sinks(&state, &app_id, &board_id, &user).await?;
     mutation_guard.ensure_held()?;
-    let saved = match super::scoring::save_board_and_refresh_summary(&state, &app_id, &board).await
+    let saved = match super::summary_row::save_board_and_refresh_summary(&state, &app_id, &board)
+        .await
     {
         Ok(saved) => saved,
         Err(error) => {

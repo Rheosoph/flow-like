@@ -7,9 +7,13 @@ use crate::entity::{
     app, app_board_score, app_data_source, app_package, bit, event, execution_usage_daily, meta,
     page, template, wasm_package, widget,
 };
-use crate::routes::app::board::scoring::BoardSummaryMeta;
+use crate::routes::app::board::{
+    assessment::{assess_boards, stored_facts},
+    summary_row::BoardSummaryMeta,
+};
 use crate::routes::app::events::db as event_db;
 use crate::state::AppState;
+use flow_like::flow::assessment::{FlowFacts, Grade};
 use flow_like::flow::board::summary::BoardSummaryMetrics;
 use flow_like::flow::event::EventExposure;
 use flow_like_storage::databases::showcase::{ShowcaseData, ShowcaseTableOptions, showcase_tables};
@@ -29,7 +33,7 @@ pub struct BoardFacts {
     pub id: String,
     pub meta: BoardSummaryMeta,
     pub node_count: u32,
-    pub scores: Option<ShowcaseScores>,
+    pub grade: Option<Grade>,
 }
 
 impl BoardFacts {
@@ -38,9 +42,25 @@ impl BoardFacts {
     }
 }
 
+type BoardRow = (
+    String,
+    i32,
+    Option<serde_json::Value>,
+    Option<serde_json::Value>,
+    Option<i32>,
+);
+
+/// The cached summaries, assessed from their stored facts only: a public page never loads boards.
 pub async fn board_facts(state: &AppState, app_id: &str) -> Vec<BoardFacts> {
-    let rows = match app_board_score::Entity::find()
+    let rows: Vec<BoardRow> = match app_board_score::Entity::find()
+        .select_only()
+        .column(app_board_score::Column::BoardId)
+        .column(app_board_score::Column::NodeCount)
+        .column(app_board_score::Column::Summary)
+        .column(app_board_score::Column::Facts)
+        .column(app_board_score::Column::FactsVersion)
         .filter(app_board_score::Column::AppId.eq(app_id))
+        .into_tuple()
         .all(&state.db)
         .await
     {
@@ -50,23 +70,30 @@ pub async fn board_facts(state: &AppState, app_id: &str) -> Vec<BoardFacts> {
             return Vec::new();
         }
     };
+    let stored: HashMap<String, FlowFacts> = rows
+        .iter()
+        .filter_map(|(board_id, _, _, facts, version)| {
+            Some((board_id.clone(), stored_facts(facts.as_ref(), *version)?))
+        })
+        .collect();
+    let mut assessments = assess_boards(state, app_id, &stored)
+        .await
+        .unwrap_or_else(|error| {
+            tracing::warn!(%app_id, ?error, "showcase: board assessment unavailable");
+            HashMap::new()
+        });
     let mut facts: Vec<BoardFacts> = rows
         .into_iter()
-        .filter_map(|row| {
-            let meta: BoardSummaryMeta = serde_json::from_value(row.summary.clone()?).ok()?;
-            let scores = (row.scored_node_count > 0).then(|| ShowcaseScores {
-                security: Ord::clamp(row.security, 0, 10) as u8,
-                privacy: Ord::clamp(row.privacy, 0, 10) as u8,
-                performance: Ord::clamp(row.performance, 0, 10) as u8,
-                governance: Ord::clamp(row.governance, 0, 10) as u8,
-                reliability: Ord::clamp(row.reliability, 0, 10) as u8,
-                cost: Ord::clamp(row.cost, 0, 10) as u8,
-            });
+        .filter_map(|(board_id, node_count, summary, _, _)| {
+            let meta: BoardSummaryMeta = serde_json::from_value(summary?).ok()?;
+            let grade = assessments
+                .remove(&board_id)
+                .map(|assessment| assessment.grade);
             Some(BoardFacts {
-                id: row.board_id,
+                id: board_id,
                 meta,
-                node_count: Ord::max(row.node_count, 0) as u32,
-                scores,
+                node_count: Ord::max(node_count, 0) as u32,
+                grade,
             })
         })
         .collect();
@@ -201,7 +228,7 @@ pub fn flows(
             name: board.meta.name.clone(),
             description: board.meta.description.clone(),
             node_count: board.node_count,
-            scores: board.scores.clone(),
+            grade: board.grade,
             tables: board
                 .metrics()
                 .map(|metrics| {

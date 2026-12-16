@@ -667,6 +667,7 @@ fn hidden_app_shell(
         bot_id: Set(None),
         refuse_bots: Set(None),
         showcase: Set(None),
+        interface_approved: Set(None),
     }
 }
 
@@ -1325,6 +1326,12 @@ async fn claim(state: &AppState, job: &fork_job::Model) -> Result<bool, ApiError
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_fork_starts_without_interface_approval() {
+        let row = hidden_app_shell("fork", Some("source".into()), now());
+        assert_eq!(row.interface_approved, Set(None));
+    }
 
     /// M3: the claim body is a compare-and-set on the job's own `updatedAt`.
     /// Re-running it after an ambiguous commit reads back the bump it just

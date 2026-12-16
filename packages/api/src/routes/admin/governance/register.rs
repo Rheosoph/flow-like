@@ -3,25 +3,32 @@
 
 use super::{
     duties::{Duty, duties, needs_transparency, obligation_ids},
-    issues::{AssessmentFacts, BoardFacts, BudgetFacts, IssueInput, LOW_SCORE, ModelUse, compute},
+    issues::{AssessmentFacts, BoardFacts, BudgetFacts, IssueInput, ModelUse, compute},
     model::{AssessmentState, Issue, ModelApproval, Risk, model_key, visibility_str},
 };
 use crate::{
     entity::{
         ai_act_assessment, ai_act_model_observation, ai_act_model_registry, app, app_board_score,
-        embedding_usage_tracking, llm_usage_tracking, membership, meta, publication_request,
+        embedding_usage_tracking, governance_finding_acceptance, llm_usage_tracking, membership,
+        meta, publication_request,
         sea_orm_active_enums::{AiActAssessmentStatus, PublicationRequestStatus},
         user,
     },
     error::ApiError,
-    routes::app::ai_act::questionnaire::{answer_yes, keys},
+    routes::app::{
+        ai_act::questionnaire::{answer_yes, keys},
+        board::assessment::{
+            AppContext, Assessor, load_acceptances, load_policy, load_run_stats, stored_facts,
+        },
+    },
     scoped_usage::{BudgetPolicy, MonthlyUsageLimits, effective_limits},
     state::AppState,
 };
 use chrono::{DateTime, Duration, Utc};
+use flow_like::flow::assessment::RunStats;
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, FromQueryResult, QueryFilter,
-    QueryOrder, QuerySelect, Statement,
+    ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, EntityTrait, FromQueryResult,
+    QueryFilter, QueryOrder, QuerySelect, Statement,
     sea_query::{Alias, Expr, ExprTrait, Func, SimpleExpr},
 };
 use serde::{Deserialize, Serialize};
@@ -60,6 +67,9 @@ pub struct ProjectEntry {
     pub models: Vec<ModelUse>,
     pub dynamic_model: bool,
     pub board_count: usize,
+    /// Boards whose facts are current, with their assessment against this project's context.
+    #[serde(default)]
+    pub boards: Vec<BoardFacts>,
     pub people: u64,
     pub calls_30d: i64,
     pub spend_30d_micros: i64,
@@ -178,37 +188,94 @@ struct OwnerRow {
 struct BoardRow {
     app_id: String,
     board_id: String,
-    worst_score: i32,
-    security: i32,
-    privacy: i32,
-    performance: i32,
-    governance: i32,
-    reliability: i32,
-    cost: i32,
+    summary: Option<serde_json::Value>,
+    facts: Option<serde_json::Value>,
+    facts_version: Option<i32>,
     computed_at: DateTime<chrono::FixedOffset>,
 }
 
-impl BoardRow {
-    fn worst_dimension(&self) -> &'static str {
-        [
-            ("security", self.security),
-            ("privacy", self.privacy),
-            ("performance", self.performance),
-            ("governance", self.governance),
-            ("reliability", self.reliability),
-            ("cost", self.cost),
-        ]
-        .into_iter()
-        .min_by_key(|(_, score)| *score)
-        .map(|(name, _)| name)
-        .unwrap_or("security")
+/// Summary rows read per page, so the facts of every board never sit in memory at once.
+const BOARD_PAGE: u64 = 200;
+
+/// Every board's stored facts assessed against its project's context, plus the number of summary
+/// rows per project. Boards whose facts are missing or outdated are counted but not assessed;
+/// saving the board or the recompute endpoint extracts them.
+async fn assess_all_boards(
+    db: &DatabaseConnection,
+    mut assessor: Assessor<'_>,
+    mut context: impl FnMut(&str) -> AppContext,
+) -> Result<(HashMap<String, Vec<BoardFacts>>, HashMap<String, usize>), ApiError> {
+    let mut boards: HashMap<String, Vec<BoardFacts>> = HashMap::new();
+    let mut rows_per_app: HashMap<String, usize> = HashMap::new();
+    let mut current_app: Option<String> = None;
+    let mut after: Option<(String, String)> = None;
+    loop {
+        let mut query = app_board_score::Entity::find()
+            .select_only()
+            .column_as(app_board_score::Column::AppId, "app_id")
+            .column_as(app_board_score::Column::BoardId, "board_id")
+            .column_as(app_board_score::Column::Summary, "summary")
+            .column_as(app_board_score::Column::Facts, "facts")
+            .column_as(app_board_score::Column::FactsVersion, "facts_version")
+            .column_as(app_board_score::Column::ComputedAt, "computed_at")
+            .order_by_asc(app_board_score::Column::AppId)
+            .order_by_asc(app_board_score::Column::BoardId)
+            .limit(BOARD_PAGE);
+        if let Some((app_id, board_id)) = after.take() {
+            query = query.filter(
+                Condition::any()
+                    .add(app_board_score::Column::AppId.gt(app_id.clone()))
+                    .add(
+                        Condition::all()
+                            .add(app_board_score::Column::AppId.eq(app_id))
+                            .add(app_board_score::Column::BoardId.gt(board_id)),
+                    ),
+            );
+        }
+        let page = query.into_model::<BoardRow>().all(db).await?;
+        let last_page = (page.len() as u64) < BOARD_PAGE;
+        for row in page {
+            *rows_per_app.entry(row.app_id.clone()).or_default() += 1;
+            if current_app.as_deref() != Some(row.app_id.as_str()) {
+                assessor.set_app(context(&row.app_id));
+                current_app = Some(row.app_id.clone());
+            }
+            after = Some((row.app_id.clone(), row.board_id.clone()));
+            let Some(facts) = stored_facts(row.facts.as_ref(), row.facts_version) else {
+                continue;
+            };
+            let assessment = assessor.assess(&facts);
+            boards.entry(row.app_id).or_default().push(BoardFacts::new(
+                row.board_id,
+                board_name(row.summary.as_ref()),
+                utc(row.computed_at),
+                &assessment,
+            ));
+        }
+        if last_page {
+            break;
+        }
     }
+    Ok((boards, rows_per_app))
 }
 
-#[derive(FromQueryResult)]
-struct BoardNameRow {
-    board_id: String,
-    summary: Option<serde_json::Value>,
+/// Runs per board grouped by app; the register degrades to no run findings when they fail.
+async fn load_runs_by_app(
+    db: &DatabaseConnection,
+    now: DateTime<Utc>,
+) -> HashMap<String, HashMap<String, RunStats>> {
+    let stats = match load_run_stats(db, None, now).await {
+        Ok(stats) => stats,
+        Err(error) => {
+            tracing::warn!(?error, "Governance register: run statistics unavailable");
+            return HashMap::new();
+        }
+    };
+    let mut by_app: HashMap<String, HashMap<String, RunStats>> = HashMap::new();
+    for ((app_id, board_id), stats) in stats {
+        by_app.entry(app_id).or_default().insert(board_id, stats);
+    }
+    by_app
 }
 
 #[derive(Clone, Debug, FromQueryResult)]
@@ -410,7 +477,29 @@ pub struct Registry {
 
 impl Registry {
     pub async fn load(db: &DatabaseConnection) -> Result<Self, ApiError> {
-        let rows = ai_act_model_registry::Entity::find().all(db).await?;
+        Ok(Self::from_rows(
+            ai_act_model_registry::Entity::find().all(db).await?,
+        ))
+    }
+
+    /// Only the rows of these model ids, under every provider, so [`Registry::find`] resolves
+    /// them exactly as the full registry would.
+    pub async fn load_models(
+        db: &DatabaseConnection,
+        model_ids: HashSet<String>,
+    ) -> Result<Self, ApiError> {
+        if model_ids.is_empty() {
+            return Ok(Self::from_rows(Vec::new()));
+        }
+        Ok(Self::from_rows(
+            ai_act_model_registry::Entity::find()
+                .filter(ai_act_model_registry::Column::ModelId.is_in(model_ids))
+                .all(db)
+                .await?,
+        ))
+    }
+
+    fn from_rows(rows: Vec<ai_act_model_registry::Model>) -> Self {
         let mut by_key = HashMap::new();
         let mut providers_by_model: HashMap<String, Vec<String>> = HashMap::new();
         for row in rows {
@@ -421,10 +510,10 @@ impl Registry {
                 .push(key.0.clone());
             by_key.insert(key, row);
         }
-        Ok(Self {
+        Self {
             by_key,
             providers_by_model,
-        })
+        }
     }
 
     /// Exact provider match first; a model id registered under exactly one provider also matches.
@@ -706,27 +795,6 @@ async fn build(state: &AppState) -> Result<Register, ApiError> {
         .column_as(app::Column::UpdatedAt, "updated_at")
         .into_model::<AppRow>()
         .all(db);
-    let boards_query = app_board_score::Entity::find()
-        .select_only()
-        .column_as(app_board_score::Column::AppId, "app_id")
-        .column_as(app_board_score::Column::BoardId, "board_id")
-        .column_as(app_board_score::Column::WorstScore, "worst_score")
-        .column_as(app_board_score::Column::Security, "security")
-        .column_as(app_board_score::Column::Privacy, "privacy")
-        .column_as(app_board_score::Column::Performance, "performance")
-        .column_as(app_board_score::Column::Governance, "governance")
-        .column_as(app_board_score::Column::Reliability, "reliability")
-        .column_as(app_board_score::Column::Cost, "cost")
-        .column_as(app_board_score::Column::ComputedAt, "computed_at")
-        .into_model::<BoardRow>()
-        .all(db);
-    let low_board_names = app_board_score::Entity::find()
-        .select_only()
-        .column_as(app_board_score::Column::BoardId, "board_id")
-        .column_as(app_board_score::Column::Summary, "summary")
-        .filter(app_board_score::Column::WorstScore.lt(LOW_SCORE))
-        .into_model::<BoardNameRow>()
-        .all(db);
     let requests_query = publication_request::Entity::find()
         .select_only()
         .column_as(publication_request::Column::Id, "id")
@@ -745,8 +813,9 @@ async fn build(state: &AppState) -> Result<Register, ApiError> {
         assessments,
         observations,
         registry,
-        boards,
-        board_names,
+        acceptances,
+        policy,
+        mut runs,
         usage,
         budgets,
         requests,
@@ -757,8 +826,9 @@ async fn build(state: &AppState) -> Result<Register, ApiError> {
         load_assessments(db, None),
         load_observations(db, None),
         Registry::load(db),
-        boards_query,
-        low_board_names,
+        load_acceptances(db, None),
+        load_policy(state),
+        load_runs_by_app(db, now),
         load_usage(db, None, now),
         load_budgets(db, now),
         requests_query,
@@ -769,14 +839,32 @@ async fn build(state: &AppState) -> Result<Register, ApiError> {
     let assessments = assessments?;
     let observations = observations?;
     let registry = registry?;
-    let boards = boards?;
     let usage = usage?;
     let budgets = budgets?;
     let requests = requests?;
-    let board_names: HashMap<String, String> = board_names?
-        .into_iter()
-        .filter_map(|row| Some((row.board_id, board_name(row.summary.as_ref())?)))
-        .collect();
+    let mut acceptances_by_app: HashMap<String, Vec<governance_finding_acceptance::Model>> =
+        HashMap::new();
+    for acceptance in acceptances? {
+        acceptances_by_app
+            .entry(acceptance.app_id.clone())
+            .or_default()
+            .push(acceptance);
+    }
+    let (mut boards_by_app, rows_per_app) = assess_all_boards(
+        db,
+        Assessor::new(&registry, policy?.policy, now),
+        |app_id| {
+            AppContext::new(
+                assessments.get(app_id),
+                acceptances_by_app
+                    .get(app_id)
+                    .map(Vec::as_slice)
+                    .unwrap_or_default(),
+                runs.remove(app_id).unwrap_or_default(),
+            )
+        },
+    )
+    .await?;
     let owners = load_owner_names(db, &apps).await?;
 
     let mut observations_by_app: HashMap<&str, Vec<&ai_act_model_observation::Model>> =
@@ -792,19 +880,6 @@ async fn build(state: &AppState) -> Result<Register, ApiError> {
         if let Some(app_id) = row.app_id.as_deref() {
             usage_by_app.entry(app_id).or_default().push(row);
         }
-    }
-    let mut boards_by_app: HashMap<&str, Vec<BoardFacts>> = HashMap::new();
-    for board in &boards {
-        boards_by_app
-            .entry(board.app_id.as_str())
-            .or_default()
-            .push(BoardFacts {
-                board_id: board.board_id.clone(),
-                name: board_names.get(&board.board_id).cloned(),
-                worst_score: board.worst_score,
-                worst_dimension: board.worst_dimension().to_string(),
-                computed_at: utc(board.computed_at),
-            });
     }
     let mut pending: HashMap<&str, PendingRequest> = HashMap::new();
     let mut last_decided: HashMap<&str, DateTime<Utc>> = HashMap::new();
@@ -889,7 +964,8 @@ async fn build(state: &AppState) -> Result<Register, ApiError> {
             duties: assessment.map(assessment_duties).unwrap_or_default(),
             assessment: facts,
             dynamic_model,
-            board_count: app_boards.len(),
+            board_count: rows_per_app.get(id).copied().unwrap_or_default(),
+            boards: app_boards,
             people: people.get(id).copied().unwrap_or_default(),
             calls_30d,
             spend_30d_micros,
@@ -940,6 +1016,21 @@ fn blocking_reason(issue: &Issue) -> String {
         super::model::IssueKind::ModelBlocked => format!("uses the blocked model {model}"),
         super::model::IssueKind::ModelDataNotAllowed => {
             format!("sends personal data to {model}, which may not receive it")
+        }
+        super::model::IssueKind::BoardFindings => {
+            let param = |key: &str| {
+                issue
+                    .params
+                    .get(key)
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_default()
+                    .to_string()
+            };
+            format!(
+                "has a blocking board check ({}) in the flow {}",
+                param("rule").replace('_', " "),
+                param("board")
+            )
         }
         other => other.as_str().replace('_', " "),
     }

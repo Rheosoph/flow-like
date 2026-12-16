@@ -4,7 +4,7 @@ use crate::{
     middleware::jwt::AppUser,
     permission::global_permission::GlobalPermission,
     routes::app::{
-        board::scoring::compute_board_score,
+        board::assessment::{app_wasm_nodes, assess_boards, facts_with},
         board::summaries::BoardSummary,
         events::db::{filter_event_list_execution, filter_event_secrets, get_events_for_app},
         page::get_pages::PageInfo,
@@ -93,39 +93,23 @@ pub async fn get_app_content(
         }
     }
 
-    // Build board summaries
+    let wasm_nodes = app_wasm_nodes(&state, &app_id).await;
     let mut boards = Vec::with_capacity(app.boards.len());
+    let mut facts = HashMap::with_capacity(app.boards.len());
     for board_id in app.boards.iter() {
         let board = match app.open_board(board_id.clone(), Some(false), None).await {
             Ok(b) => b,
             Err(_) => continue,
         };
         let board = board.snapshot();
-
-        let computation = compute_board_score(&board);
-
-        boards.push(BoardSummary {
-            id: board.id.clone(),
-            name: board.name.clone(),
-            description: board.description.clone(),
-            stage: board.stage.clone(),
-            execution_mode: board.execution_mode.clone(),
-            log_level: board.log_level,
-            version: board.version,
-            node_count: computation.node_count,
-            connection_count: computation.connection_count,
-            variable_count: board.variables.len() as u32,
-            layer_count: board.layers.len() as u32,
-            comment_count: board.comments.len() as u32,
-            scores: computation.scores,
-            pages: pages_by_board.remove(&board.id).unwrap_or_default(),
-            node_types: None,
-            entry_nodes: None,
-            updated_at: Some(board.updated_at),
-            scored_node_count: None,
-            flagged_patterns: None,
-            metrics: None,
-        });
+        let board_facts = facts_with(&state, &wasm_nodes, &board);
+        let pages = pages_by_board.remove(&board.id).unwrap_or_default();
+        boards.push(BoardSummary::from_board(&board, &board_facts, pages));
+        facts.insert(board.id.clone(), board_facts);
+    }
+    let mut assessments = assess_boards(&state, &app_id, &facts).await?;
+    for board in &mut boards {
+        board.assessment = assessments.remove(&board.id);
     }
 
     // Fetch events and strip secrets

@@ -29,6 +29,7 @@ pub mod bot_team_person;
 pub mod bot_team_thread;
 pub mod bot_turn_checkpoint;
 pub mod caller_apps;
+pub mod governance_finding_acceptance;
 pub mod json_types;
 mod relations;
 pub mod sea_orm_active_enums;

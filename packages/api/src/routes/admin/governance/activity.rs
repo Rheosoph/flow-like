@@ -18,7 +18,10 @@ const PAGE_SIZE: u64 = 50;
 const DECISION: &str = "admin.governance.decision";
 const PUBLICATION_REVIEW: &str = "admin.publication.review";
 const MODEL_ACTIONS: [&str; 2] = ["admin.model.approval", "admin.model.upsert"];
-const OTHER_ACTIONS: [&str; 1] = ["admin.package.review"];
+const OTHER_ACTIONS: [&str; 2] = [
+    "admin.package.review",
+    super::interface_approval::AUDIT_ACTION,
+];
 /// A publication review written by the same decision lands within this many milliseconds.
 const SAME_DECISION_MS: i64 = 60_000;
 

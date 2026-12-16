@@ -1,11 +1,10 @@
 pub mod activity;
+pub mod assessment_policy;
 pub mod compliance;
 pub mod duties;
-pub mod get_app_scores;
-pub mod get_scores_summary;
+pub mod findings;
+pub mod interface_approval;
 pub mod issues;
-pub mod list_patterns;
-pub mod list_scores;
 pub mod model;
 pub mod models;
 pub mod overview;

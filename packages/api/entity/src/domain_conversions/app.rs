@@ -249,6 +249,8 @@ impl From<App> for app::Model {
             refuse_bots: None,
             // Changed only through `PUT /apps/{app_id}/settings/showcase`.
             showcase: None,
+            // A manifest cannot grant a platform approval.
+            interface_approved: None,
         }
     }
 }

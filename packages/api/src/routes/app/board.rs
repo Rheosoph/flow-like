@@ -1,4 +1,5 @@
 pub mod apply_flowscript;
+pub mod assessment;
 pub mod board_cleanup;
 pub mod capabilities;
 pub mod delete_board;
@@ -23,11 +24,11 @@ pub mod realtime;
 pub mod render_flowscript;
 pub mod report_run;
 pub mod run_logs;
-pub mod scoring;
 pub mod sealed_commands;
 pub mod secrets;
 pub mod sink_rebind;
 pub mod summaries;
+pub mod summary_row;
 pub mod sync_board;
 pub mod undo_redo_board;
 pub mod upload_run_logs;
@@ -83,6 +84,10 @@ pub fn routes() -> Router<AppState> {
                 .layer(DefaultBodyLimit::max(BOARD_COMMAND_BODY_LIMIT_BYTES)),
         )
         .route("/{board_id}/sync", post(sync_board::sync_board))
+        .route(
+            "/{board_id}/assessment",
+            get(assessment::get_board_assessment),
+        )
         .route(
             "/{board_id}/version",
             get(get_board_versions::get_board_versions),

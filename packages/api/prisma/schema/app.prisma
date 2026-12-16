@@ -71,6 +71,10 @@ model App {
   /// (`ShowcaseSettings`). NULL = nothing; the owner opts sections in.
   showcase     Json?
 
+  /// Only a platform admin can waive interface permission prompts for this app.
+  /// A missing approval keeps the prompts enabled.
+  interfaceApproved Boolean?
+
   technicalUsers TechnicalUser[]
   botApps        BotApp[]
   teamPins       BotTeamApp[]
@@ -91,6 +95,7 @@ model App {
 
   syncs       BoardSync[]
   boardScores AppBoardScore[]
+  findingAcceptances GovernanceFindingAcceptance[]
   bits        Json?           @default("[]")
   events      Event[]
   sinks       EventSink[]
@@ -356,15 +361,14 @@ model AppBoardScore {
 
   boardId String
 
-  security    Int
-  privacy     Int
-  performance Int
-  governance  Int
-  reliability Int
-  cost        Int
-
-  /// Minimum across all six categories - single sortable "how bad" value.
-  worstScore Int
+  /// Retired node-score columns, no longer written: grades come from `facts`.
+  security    Int?
+  privacy     Int?
+  performance Int?
+  governance  Int?
+  reliability Int?
+  cost        Int?
+  worstScore  Int?
 
   nodeCount       Int @default(0)
   scoredNodeCount Int @default(0)
@@ -376,6 +380,11 @@ model AppBoardScore {
   /// Cached lightweight board summary metadata (name, stage, counts, ...) used
   /// to serve board summaries without reading every board from object storage.
   summary Json?
+
+  /// What the board does with data, extracted on save (`FlowFacts`); assessed on read.
+  facts        Json?
+  /// `FACTS_VERSION` the facts were extracted with; older rows are re-extracted.
+  factsVersion Int?
 
   computedAt DateTime @default(now()) @db.Timestamptz(3)
   updatedAt  DateTime @updatedAt @db.Timestamptz(3)

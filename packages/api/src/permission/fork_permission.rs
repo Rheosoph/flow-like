@@ -407,6 +407,7 @@ mod tests {
             bot_id: None,
             refuse_bots: None,
             showcase: None,
+            interface_approved: None,
         }
     }
 

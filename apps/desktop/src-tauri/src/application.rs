@@ -1380,6 +1380,7 @@ pub fn run() {
             functions::app::get_app_board,
             functions::app::get_app_boards,
             functions::app::get_app_board_summaries,
+            functions::app::assess_board,
             functions::app::get_app_board_variables,
             functions::app::set_app_config,
             functions::app::get_apps,

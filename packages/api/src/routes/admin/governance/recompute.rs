@@ -1,7 +1,13 @@
 use crate::{
-    entity::app, error::ApiError, middleware::jwt::AppUser,
+    entity::app,
+    error::ApiError,
+    middleware::jwt::AppUser,
     permission::global_permission::GlobalPermission,
-    routes::app::board::scoring::persist_board_score, state::AppState,
+    routes::app::board::{
+        assessment::{app_wasm_nodes, facts_with},
+        summary_row::persist_board_summary_with,
+    },
+    state::AppState,
 };
 use axum::{Extension, Json, extract::State};
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect, Select};
@@ -35,7 +41,7 @@ pub struct RecomputeScoresResponse {
     post,
     path = "/admin/governance/scores/recompute",
     tag = "admin",
-    description = "Recompute and persist board governance scores for a single app or the entire platform (admin only).",
+    description = "Re-extract and store what every flow does with data, for a single app or the entire platform, so governance checks use current facts (admin only).",
     request_body = RecomputeScoresRequest,
     responses(
         (status = 200, description = "Recompute summary", body = RecomputeScoresResponse),
@@ -71,6 +77,7 @@ pub async fn recompute_scores(
             }
         };
         apps_processed += 1;
+        let wasm_nodes = app_wasm_nodes(&state, &app_id).await;
 
         for board_id in app.boards.iter() {
             let board = match app.open_board(board_id.clone(), Some(false), None).await {
@@ -82,8 +89,9 @@ pub async fn recompute_scores(
                 }
             };
             let board = board.snapshot();
-            if let Err(err) = persist_board_score(&state.db, &app_id, &board).await {
-                tracing::warn!("failed to persist score for {app_id}/{board_id}: {err:?}");
+            let facts = facts_with(&state, &wasm_nodes, &board);
+            if let Err(err) = persist_board_summary_with(&state.db, &app_id, &board, &facts).await {
+                tracing::warn!("failed to persist facts for {app_id}/{board_id}: {err:?}");
                 failures += 1;
                 continue;
             }
@@ -91,7 +99,7 @@ pub async fn recompute_scores(
         }
     }
 
-    state.invalidate_cache(super::list_patterns::PATTERNS_CACHE_KEY);
+    super::register::invalidate(&state).await;
 
     Ok(Json(RecomputeScoresResponse {
         apps_processed,

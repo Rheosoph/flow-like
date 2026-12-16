@@ -1,3 +1,4 @@
+use flow_like::flow::assessment::Grade;
 use flow_like_storage::databases::showcase::{ShowcaseObjectLink, ShowcaseTable};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -156,23 +157,14 @@ pub struct ShowcaseEvent {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
-pub struct ShowcaseScores {
-    pub security: u8,
-    pub privacy: u8,
-    pub performance: u8,
-    pub governance: u8,
-    pub reliability: u8,
-    pub cost: u8,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct ShowcaseFlow {
     pub id: String,
     pub name: String,
     pub description: String,
     pub node_count: u32,
+    /// The flow's governance grade; present once its facts were extracted.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub scores: Option<ShowcaseScores>,
+    pub grade: Option<Grade>,
     /// Shown tables this flow opens by name.
     pub tables: Vec<String>,
     /// Shown pages that belong to this flow.

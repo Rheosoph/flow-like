@@ -21,14 +21,14 @@ pub struct Model {
         unique_key = "AppBoardScore_appId_boardId_key"
     )]
     pub board_id: String,
-    pub security: i32,
-    pub privacy: i32,
-    pub performance: i32,
-    pub governance: i32,
-    pub reliability: i32,
-    pub cost: i32,
+    pub security: Option<i32>,
+    pub privacy: Option<i32>,
+    pub performance: Option<i32>,
+    pub governance: Option<i32>,
+    pub reliability: Option<i32>,
+    pub cost: Option<i32>,
     #[sea_orm(column_name = "worstScore")]
-    pub worst_score: i32,
+    pub worst_score: Option<i32>,
     #[sea_orm(column_name = "nodeCount")]
     pub node_count: i32,
     #[sea_orm(column_name = "scoredNodeCount")]
@@ -39,6 +39,10 @@ pub struct Model {
     pub flagged_patterns: Option<Json>,
     #[sea_orm(column_type = "JsonBinary", nullable)]
     pub summary: Option<Json>,
+    #[sea_orm(column_type = "JsonBinary", nullable)]
+    pub facts: Option<Json>,
+    #[sea_orm(column_name = "factsVersion")]
+    pub facts_version: Option<i32>,
     #[sea_orm(column_name = "computedAt")]
     pub computed_at: DateTimeWithTimeZone,
     #[sea_orm(column_name = "updatedAt")]

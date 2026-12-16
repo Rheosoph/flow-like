@@ -10,9 +10,9 @@ use crate::{
     permission::role_permission::RolePermissions,
     routes::app::{
         board::{
-            scoring::save_board_and_refresh_summary,
             sealed_commands::{CommandSeal, SealedCommand},
             sink_rebind::{rebind_latest_sinks, try_rebind_latest_sinks},
+            summary_row::save_board_and_refresh_summary,
             sync_board::{board_sync_tail, seed_board_revision},
         },
         wasm_catalog::{

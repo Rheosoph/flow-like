@@ -54,3 +54,36 @@ model PublicationLog {
 
   @@index([authorId])
 }
+
+/// A reviewer's decision on one board finding. Revoking sets `revokedAt` and keeps the row.
+model GovernanceFindingAcceptance {
+  id String @id
+
+  app   App    @relation(fields: [appId], references: [id], onDelete: Cascade)
+  appId String
+
+  boardId     String
+  /// The finding's stable fingerprint (rule, board, node, discriminator).
+  fingerprint String
+  rule        String
+  /// accepted_risk | false_positive
+  kind        String
+  reason      String
+  acceptedBy  String
+
+  createdAt DateTime  @default(now()) @db.Timestamptz(3)
+  expiresAt DateTime? @db.Timestamptz(3)
+  revokedAt DateTime? @db.Timestamptz(3)
+
+  @@index([appId])
+  @@index([appId, fingerprint])
+}
+
+/// Platform board-check policy (`AssessmentPolicy`): rule switches, severity overrides and
+/// thresholds. One row, id `default`.
+model GovernanceAssessmentPolicy {
+  id        String   @id
+  policy    Json
+  updatedAt DateTime @db.Timestamptz(3)
+  updatedBy String?
+}

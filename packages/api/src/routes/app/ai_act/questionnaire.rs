@@ -424,7 +424,7 @@ fn conformity_score(
     let board_min = sec.min(gov).clamp(0, 10) as f32;
     let board = board_min / 10.0 * 25.0;
     if signals.min_security.is_none() || signals.min_governance.is_none() {
-        rationale.push("Board not fully scored; assumed neutral board posture".to_string());
+        rationale.push("Board not fully assessed; assumed neutral board posture".to_string());
     }
 
     // Human oversight (20): only weighted when high-risk; otherwise auto-granted.
@@ -606,7 +606,7 @@ pub fn recommendations(
             id: "scan-board".to_string(),
             title: "Run a full board security scan".to_string(),
             detail:
-                "Board security and governance are not fully scored, so a neutral posture is assumed. Run the static analysis on every board to score this component on real data."
+                "Board security and governance are not assessed yet, so a neutral posture is assumed. Run the static analysis on every board to grade this component on real data."
                     .to_string(),
             category: "Board".to_string(),
             potential_points: board_gap.max(0),
@@ -619,7 +619,7 @@ pub fn recommendations(
             id: "improve-board".to_string(),
             title: format!("Raise the board {weakest} score (now {board_min}/10)"),
             detail:
-                "The conformity score scales with the lowest of your security and governance board scores. Fix the flagged low-score nodes to lift this component."
+                "The conformity score scales with the weakest security and governance grade of your flows. Fix their open security and governance findings to lift this component."
                     .to_string(),
             category: "Board".to_string(),
             potential_points: board_gap,

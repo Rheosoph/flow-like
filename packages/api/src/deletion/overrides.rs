@@ -252,6 +252,16 @@ pub fn overrides_for(root: DeletionRoot) -> RootOverrides {
                     "attribution only; the bot's membership outlives the inviter",
                 ),
                 keep(
+                    "GovernanceFindingAcceptance",
+                    "acceptedBy",
+                    "attribution only; the review decision belongs to the project and outlives the reviewer",
+                ),
+                keep(
+                    "GovernanceAssessmentPolicy",
+                    "updatedBy",
+                    "attribution only; the platform policy outlives the admin who last changed it",
+                ),
+                keep(
                     "LockedItem",
                     "ownerId",
                     "retention obligations outlive the account that uploaded the file",

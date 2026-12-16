@@ -91,7 +91,7 @@ async fn inspect_app(session: &NativePlatformSession, args: &Value) -> Result<Va
             let value = if local {
                 match section {
                     "boards" => serde_json::to_value(app::get_app_board_summaries(
-                        session.app_handle.clone(), app_id.clone(), Some(true), None,
+                        session.app_handle.clone(), app_id.clone(), Some(true), None, None,
                     ).await.map_err(err)?).map_err(err)?,
                     "events" => json!(events(session, &app_id).await?),
                     "tables" => serde_json::to_value(app::tables::db_table_names(
