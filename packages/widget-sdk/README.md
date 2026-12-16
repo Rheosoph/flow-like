@@ -274,9 +274,13 @@ Declare that query `@mutation` so each call needs a live acknowledgement.
 
 `bridge.captureAudio({ maxDurationMs, signal })` records through the host and
 returns audio bytes and a MIME type. `bridge.stopAudioCapture()` finishes early.
-A host-owned stop button stays visible during capture. The recording lasts at
-most 60 seconds and ends on teardown. Send its result to an appropriate workflow
-audio node; this API does not create a WebRTC session.
+A host-owned stop button stays visible during capture. `maxDurationMs` defaults
+to 30 seconds and is clamped to 1 second through 30 minutes
+(`MAX_WIDGET_AUDIO_DURATION_MS`). The host records at about 64 kbit/s and also
+stops at `MAX_WIDGET_AUDIO_BYTES` (25 MB, the hosted transcription limit), returning
+what it has so far, so a recording always fits one `uploadFile` call. Capture ends on
+teardown. Send its result to an appropriate workflow audio node; this API does
+not create a WebRTC session.
 
 
 For public radio streams, expose `publicMediaGrants: [{ id, url }]` alongside the

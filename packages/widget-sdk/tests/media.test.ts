@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
-import { createWidgetMediaClient } from "../src/media";
-import { createEnvelope } from "../src/protocol";
+import { type MediaPlayPayload, createWidgetMediaClient } from "../src/media";
 import { filterPropsPatch } from "../src/mount";
+import { type FlwMessageType, createEnvelope } from "../src/protocol";
+
 test("media bridge sends only granted ids and receives safe status", async () => {
-	const sent: any[] = [];
+	const sent: { type: FlwMessageType; payload: unknown }[] = [];
 	const media = createWidgetMediaClient(
 		(type, payload) => sent.push({ type, payload }),
 		() => ({ media: true, mediaIds: ["radio"] }),
@@ -13,7 +14,7 @@ test("media bridge sends only granted ids and receives safe status", async () =>
 	);
 	expect(sent).toHaveLength(0);
 	const promise = media.playMedia("radio");
-	const request = sent[0].payload;
+	const request = sent[0]?.payload as MediaPlayPayload;
 	expect(request.mediaId).toBe("radio");
 	media.handle(
 		createEnvelope(

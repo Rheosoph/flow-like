@@ -1,10 +1,15 @@
-import type {
-	AudioRequestPayload,
-	FlwEnvelope,
-	MicrophoneResultPayload,
+import {
+	type AudioRequestPayload,
+	type FlwEnvelope,
+	MAX_WIDGET_AUDIO_BYTES,
+	type MicrophoneResultPayload,
+	clampWidgetAudioDuration,
 } from "@flow-like/widget-sdk";
 
-const MAX_AUDIO_BYTES = 8 * 1024 * 1024;
+const AUDIO_BITS_PER_SECOND = 64_000;
+function stopTracks(stream: MediaStream | undefined) {
+	for (const track of stream?.getTracks() ?? []) track.stop();
+}
 export function createMicroWidgetMicrophone(options: {
 	enabled: () => boolean;
 	result: (payload: MicrophoneResultPayload, transfer?: Transferable[]) => void;
@@ -37,7 +42,7 @@ export function createMicroWidgetMicrophone(options: {
 		previous.cancelled = true;
 		clearTimeout(previous.timer);
 		if (previous.recorder?.state === "recording") previous.recorder.stop();
-		previous.stream?.getTracks().forEach((track) => track.stop());
+		stopTracks(previous.stream);
 		options.recording(false);
 		if (report && !disposed) fail(previous.requestId);
 	}
@@ -62,27 +67,33 @@ export function createMicroWidgetMicrophone(options: {
 			const stream = await (options.getUserMedia?.() ??
 				navigator.mediaDevices.getUserMedia({ audio: true }));
 			if (disposed || owner !== generation || capture.cancelled) {
-				stream.getTracks().forEach((track) => track.stop());
+				stopTracks(stream);
 				return;
 			}
 			capture.stream = stream;
 			const recorder =
-				options.createRecorder?.(stream) ?? new MediaRecorder(stream);
+				options.createRecorder?.(stream) ??
+				new MediaRecorder(stream, {
+					audioBitsPerSecond: AUDIO_BITS_PER_SECOND,
+				});
 			capture.recorder = recorder;
 			const chunks: Blob[] = [];
 			let bytes = 0;
+			let full = false;
 			recorder.ondataavailable = (event) => {
-				bytes += event.data.size;
-				if (bytes > MAX_AUDIO_BYTES) {
-					cancel(true);
+				if (capture.cancelled || full) return;
+				if (bytes + event.data.size > MAX_WIDGET_AUDIO_BYTES) {
+					full = true;
+					if (recorder.state === "recording") recorder.stop();
 					return;
 				}
-				if (!capture.cancelled) chunks.push(event.data);
+				bytes += event.data.size;
+				chunks.push(event.data);
 			};
 			recorder.onerror = () => cancel(true);
 			recorder.onstop = () => {
 				clearTimeout(capture.timer);
-				stream.getTracks().forEach((track) => track.stop());
+				stopTracks(stream);
 				if (active === capture) active = undefined;
 				options.recording(false);
 				if (disposed || capture.cancelled || owner !== generation) return;
@@ -107,12 +118,9 @@ export function createMicroWidgetMicrophone(options: {
 			};
 			recorder.start(250);
 			options.recording(true);
-			capture.timer = setTimeout(
-				() => {
-					if (recorder.state === "recording") recorder.stop();
-				},
-				Math.max(1000, Math.min(60_000, payload.maxDurationMs)),
-			);
+			capture.timer = setTimeout(() => {
+				if (recorder.state === "recording") recorder.stop();
+			}, clampWidgetAudioDuration(payload.maxDurationMs));
 		} catch {
 			if (owner === generation) cancel(true);
 		}
