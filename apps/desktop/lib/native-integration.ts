@@ -218,6 +218,7 @@ export async function loadNativeSnapshot(
 	eventCatalog?: NativeEventCatalog,
 	onBotTurnsRead?: Parameters<typeof loadNativeBotCatalog>[1],
 	conversationCache?: NativeConversationCache,
+	catalogReads?: Parameters<typeof loadNativeBotCatalog>[4],
 ): Promise<NativeSnapshot> {
 	const userId = scopeUserId(scope);
 	const [
@@ -243,7 +244,13 @@ export async function loadNativeSnapshot(
 		authenticated && backend.usageState
 			? backend.usageState.getUsageSummary()
 			: Promise.resolve(undefined),
-		loadNativeBotCatalog(backend, onBotTurnsRead, userId, conversationCache),
+		loadNativeBotCatalog(
+			backend,
+			onBotTurnsRead,
+			userId,
+			conversationCache,
+			catalogReads,
+		),
 	]);
 	const reads = {
 		apps: libraryResult,

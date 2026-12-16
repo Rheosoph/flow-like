@@ -88,7 +88,7 @@ async fn room(db: &DatabaseConnection) {
 async fn summaries_follow_sends_reads_clears_and_rejoins() {
     let db = database().await;
     room(&db).await;
-    assert_eq!(member(&db, "user-a").await.unread_count, None);
+    assert_eq!(member(&db, "user-a").await.unread_count, Some(0));
 
     send_in(&db, "room", "user-b", &text("b_1"), at(10))
         .await
@@ -131,7 +131,7 @@ async fn summaries_follow_sends_reads_clears_and_rejoins() {
     add_in(&db, "room", "user-a", &[user("user-c")], at(16))
         .await
         .unwrap();
-    assert_eq!(member(&db, "user-c").await.unread_count, None);
+    assert_eq!(member(&db, "user-c").await.unread_count, Some(0));
     assert_eq!(listed(&db, "user-c").await, (0, None));
 
     send_in(&db, "room", "user-b", &text("b_3"), at(17))
@@ -176,4 +176,31 @@ async fn the_list_reads_stored_summaries_and_counts_unsummarized_rows_live() {
 
     set(None, Some(first.id)).await.unwrap();
     assert_eq!(listed(&db, "user-a").await, (2, Some("b_2".into())));
+    assert_eq!(super::summary::backfill(&db).await.unwrap(), 1);
+    assert_eq!(super::summary::backfill(&db).await.unwrap(), 0);
+    assert_summaries_match(&db).await;
+    assert_eq!(listed(&db, "user-a").await, (2, Some("b_2".into())));
+}
+
+#[tokio::test]
+async fn badge_counts_missing_summaries_and_excludes_watching_hidden_and_bot_only_chats() {
+    use super::view::person_unread_total;
+    let db = database().await;
+    room(&db).await;
+    send_in(&db, "room", "user-b", &text("b_1"), at(10))
+        .await
+        .unwrap();
+    assert_eq!(person_unread_total(&db, "user-a").await.unwrap(), 1);
+    db.execute_unprepared(
+        r#"UPDATE "ConversationMember" SET "unreadCount" = NULL WHERE "principalId" = 'user-a'"#,
+    )
+    .await
+    .unwrap();
+    assert_eq!(person_unread_total(&db, "user-a").await.unwrap(), 1);
+    db.execute_unprepared(r#"UPDATE "ConversationMember" SET limits = '{"watching":true}' WHERE "principalId" = 'user-a'"#).await.unwrap();
+    assert_eq!(person_unread_total(&db, "user-a").await.unwrap(), 0);
+    db.execute_unprepared(r#"UPDATE "ConversationMember" SET limits = NULL, "hiddenAt" = "joinedAt" WHERE "principalId" = 'user-a'"#).await.unwrap();
+    assert_eq!(person_unread_total(&db, "user-a").await.unwrap(), 0);
+    db.execute_unprepared(r#"UPDATE "ConversationMember" SET "hiddenAt" = NULL; UPDATE "ConversationMember" SET "principalKind" = 'BOT' WHERE "principalId" != 'user-a'"#).await.unwrap();
+    assert_eq!(person_unread_total(&db, "user-a").await.unwrap(), 0);
 }

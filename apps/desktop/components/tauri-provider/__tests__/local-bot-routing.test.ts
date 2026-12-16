@@ -998,3 +998,41 @@ describe("inbox signed in", () => {
 		expect(mocks.post).not.toHaveBeenCalled();
 	});
 });
+
+test("task summaries keep local ids off the hub and local tasks available offline", async () => {
+	const state = new BotState(signedIn());
+	mocks.get.mockResolvedValue({ bots: [bot("first"), bot("second")] });
+	localStore({
+		local_bots_list: () => [bot("local", true)],
+		local_bot_tasks: () => [
+			{
+				id: "private",
+				title: "Local",
+				kind: "once",
+				enabled: true,
+				instruction: "private input",
+			},
+			{ id: "place", kind: "place" },
+		],
+	});
+	await state.listBots();
+	mocks.post.mockResolvedValueOnce([
+		{ id: "job", bot_id: "first", title: "Remote", enabled: true },
+	]);
+	const summaries = await state.listTaskSummaries(["local", "first", "second"]);
+	expect(mocks.post).toHaveBeenCalledExactlyOnceWith(
+		profile,
+		"bots/task-summaries",
+		{ bot_ids: ["first", "second"] },
+		signedInAuth,
+	);
+	expect(summaries.get("first")?.[0].id).toBe("job");
+	expect(summaries.get("second")).toEqual([]);
+	expect(summaries.get("local")).toEqual([
+		{ id: "private", bot_id: "local", title: "Local", enabled: true },
+	]);
+	mocks.post.mockRejectedValueOnce({ status: 503 });
+	const offline = await state.listTaskSummaries(["local", "first"]);
+	expect(offline.has("first")).toBe(false);
+	expect(offline.get("local")).toEqual(summaries.get("local"));
+});

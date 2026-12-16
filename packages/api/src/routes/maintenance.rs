@@ -178,6 +178,9 @@ async fn run_maintenance_job(
             // rides the cache job. They are swept before the state store is
             // resolved so a store that cannot be built cannot skip them.
             let deleted_tombstones = sweep_accounting_tombstones(&state).await;
+            if let Err(error) = crate::routes::inbox::summary::backfill(&state.db).await {
+                tracing::warn!(%error, "Inbox summary backfill failed");
+            }
 
             let store = crate::routes::execution::progress::get_state_store(&state).await?;
 

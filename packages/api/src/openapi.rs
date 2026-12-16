@@ -282,6 +282,7 @@ fn device_docs() -> [utoipa::openapi::OpenApi; 4] {
         crate::routes::bots::skills::bot_skill_package,
         crate::routes::bots::image_credential::bot_image_credential,
         crate::routes::bots::tasks::list_bot_tasks,
+        crate::routes::bots::tasks::list_task_summaries,
         crate::routes::bots::tasks::create_bot_task,
         crate::routes::bots::tasks::update_bot_task,
         crate::routes::bots::tasks::delete_bot_task,
@@ -387,6 +388,7 @@ fn device_docs() -> [utoipa::openapi::OpenApi; 4] {
         crate::routes::bots::presence::get_presence,
         // Inbox routes
         crate::routes::inbox::conversations::list_conversations,
+        crate::routes::inbox::conversations::unread_total,
         crate::routes::inbox::memory::get_memory_policy,
         crate::routes::inbox::conversations::create_conversation,
         crate::routes::inbox::conversations::get_conversation,

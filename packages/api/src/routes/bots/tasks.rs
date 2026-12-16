@@ -1127,6 +1127,76 @@ pub(crate) fn turn_of_call<'a>(user: &'a AppUser, named_turn: Option<&'a str>) -
     }
 }
 
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct TaskSummaryRequest {
+    pub bot_ids: Vec<String>,
+}
+
+#[derive(Debug, Serialize, ToSchema, sea_orm::FromQueryResult)]
+pub struct BotTaskSummary {
+    pub id: String,
+    pub bot_id: String,
+    pub title: String,
+    pub enabled: bool,
+}
+
+/// The native task picker needs only display fields and the ids for the action.
+/// Running a task still checks the caller and the current task on the server.
+pub(crate) async fn task_summaries<C: ConnectionTrait>(
+    db: &C,
+    owner: &str,
+    ids: Vec<String>,
+) -> Result<Vec<BotTaskSummary>, ApiError> {
+    use sea_orm::{FromQueryResult, Statement, Value};
+    if ids.len() > 100 {
+        return Err(ApiError::bad_request("Request at most 100 bots"));
+    }
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let slots = crate::rolling_usage::placeholders(2, ids.len());
+    let mut values = vec![Value::from(owner)];
+    values.extend(ids.into_iter().map(Value::from));
+    let sql = format!(
+        r#"SELECT t.id, t."botId" AS bot_id, t.title, t.enabled
+        FROM "BotTask" t JOIN "Bot" b ON b.id = t."botId"
+        WHERE b."ownerId" = $1 AND b."deletedAt" IS NULL AND t."ownerId" = $1
+          AND t."botId" IN ({slots}) AND t.kind NOT IN ('PLACE','EVENT')
+        ORDER BY t."botId", t."nextRunAt", t."createdAt", t.id"#
+    );
+    let mut tasks = BotTaskSummary::find_by_statement(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        sql,
+        values,
+    ))
+    .all(db)
+    .await?;
+    let mut counts = HashMap::new();
+    tasks.retain(|task| {
+        let count = counts.entry(task.bot_id.clone()).or_insert(0);
+        *count += 1;
+        *count <= 20
+    });
+    Ok(tasks)
+}
+
+#[utoipa::path(
+    post, path = "/bots/task-summaries", tag = "Bots",
+    request_body = TaskSummaryRequest,
+    responses((status = 200, description = "Up to 20 scheduled tasks per owned bot", body = [BotTaskSummary])),
+    security(("bearer_auth" = []))
+)]
+pub async fn list_task_summaries(
+    State(state): State<AppState>,
+    Extension(user): Extension<AppUser>,
+    Json(request): Json<TaskSummaryRequest>,
+) -> Result<Json<Vec<BotTaskSummary>>, ApiError> {
+    let owner = user.sub()?;
+    Ok(Json(
+        task_summaries(&state.db, &owner, request.bot_ids).await?,
+    ))
+}
+
 #[utoipa::path(
     get,
     path = "/bots/{bot_id}/tasks",

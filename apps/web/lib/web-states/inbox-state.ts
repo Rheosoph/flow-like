@@ -70,6 +70,10 @@ function expectRecord<T>(response: unknown, operation: string): T {
 export class WebInboxState implements IInboxState {
 	constructor(private readonly backend: WebBackendRef) {}
 
+	async getPersonUnreadTotal(): Promise<number> {
+		return apiGet<number>("inbox/unread-total", this.backend.auth);
+	}
+
 	async listConversations(as?: string): Promise<IConversation[]> {
 		const response = await apiGet<{ conversations?: IConversation[] }>(
 			withQuery("inbox/conversations", { as }),

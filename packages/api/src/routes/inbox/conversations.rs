@@ -165,7 +165,7 @@ pub(super) fn member_row(
         cleared_at: Set(None),
         cleared_legacy_at: Set(None),
         cleared_seq: Set(None),
-        unread_count: Set(None),
+        unread_count: Set(Some(0)),
         last_entry_id: Set(None),
     }
 }
@@ -407,6 +407,21 @@ pub(super) async fn start_group<C: ConnectionTrait>(
     )
     .await?;
     Ok(people_to_wake(db, &everyone).await?)
+}
+
+#[utoipa::path(
+    get, path = "/inbox/unread-total", tag = "Inbox",
+    responses((status = 200, description = "Unread messages in active person chats", body = u64)),
+    security(("bearer_auth" = []))
+)]
+pub async fn unread_total(
+    State(state): State<AppState>,
+    Extension(user): Extension<AppUser>,
+) -> Result<Json<u64>, ApiError> {
+    let sub = user.sub()?;
+    Ok(Json(
+        super::view::person_unread_total(&state.db, &sub).await?,
+    ))
 }
 
 #[utoipa::path(

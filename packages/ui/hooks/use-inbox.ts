@@ -208,8 +208,44 @@ export function useConversations(
 
 /** Unread messages across your person chats; pending requests and bot chats don't count. */
 export function usePersonUnreadTotal(): number {
-	const { data } = useConversations();
-	return useMemo(() => personUnreadTotal(data ?? []), [data]);
+	const state = useBackend().inboxState;
+	const client = useQueryClient();
+	const listKey = inboxKeys.conversations();
+	// Observe an already open inbox without starting another full-list poll.
+	const list = useQuery<IConversation[]>({
+		queryKey: listKey,
+		queryFn: () => requireInboxState(state).listConversations(),
+		enabled: false,
+	});
+	const badge = useQuery({
+		queryKey: [...listKey, "unread-total"],
+		enabled: Boolean(state),
+		queryFn: async () => {
+			const inbox = requireInboxState(state);
+			const cached = client.getQueryState<IConversation[]>(listKey);
+			if (
+				cached?.data &&
+				!cached.isInvalidated &&
+				Date.now() - cached.dataUpdatedAt < INBOX_POLL_MS.conversations
+			)
+				return personUnreadTotal(cached.data);
+			if (inbox.getPersonUnreadTotal) {
+				try {
+					return await inbox.getPersonUnreadTotal();
+				} catch (error) {
+					// Older hubs still serve the conversation list.
+					if ((error as { status?: number } | null)?.status !== 404)
+						throw error;
+				}
+			}
+			return personUnreadTotal(await inbox.listConversations());
+		},
+		refetchInterval: INBOX_LIST_POLL,
+		refetchIntervalInBackground: false,
+	});
+	return list.data && list.dataUpdatedAt >= badge.dataUpdatedAt
+		? personUnreadTotal(list.data)
+		: (badge.data ?? 0);
 }
 
 export function useConversation(conversationId?: string | null, as?: string) {
@@ -519,10 +555,7 @@ async function clearPersonalConversationCache(
 				})),
 			},
 	);
-	void queryClient.invalidateQueries({
-		queryKey: inboxKeys.conversations(),
-		exact: true,
-	});
+	void queryClient.invalidateQueries({ queryKey: inboxKeys.conversations() });
 	void queryClient.invalidateQueries({
 		queryKey: [...inboxKeys.all, "stars", "all"],
 		exact: true,

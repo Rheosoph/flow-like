@@ -43,6 +43,54 @@ struct ConversationRow {
     last_entry_id: Option<String>,
 }
 
+/// Match the navigation badge's pinned list window and active human membership
+/// without loading message envelopes, names, images or bot permissions.
+pub(super) async fn person_unread_total<C: ConnectionTrait>(
+    db: &C,
+    reader: &str,
+) -> Result<u64, DbErr> {
+    #[derive(FromQueryResult)]
+    struct BadgeRow {
+        unread: i64,
+        limits: Option<serde_json::Value>,
+    }
+    let unread =
+        super::summary::unread_sql("$1", r#"p."conversationId""#, "$2", r#"p."lastReadAt""#);
+    let sql = format!(
+        r#"SELECT p.limits,
+        CASE WHEN p."unreadCount" IS NULL THEN {unread} ELSE p."unreadCount" END AS unread
+        FROM (
+            SELECT m."conversationId", m."unreadCount", m."lastReadAt", m.limits
+            FROM "ConversationMember" m
+            JOIN "Conversation" c ON c.id = m."conversationId"
+            LEFT JOIN "PinnedConversation" pc ON pc."principalId" = $1 AND pc."conversationId" = c.id
+            WHERE m."principalId" = $1 AND m."leftAt" IS NULL AND m.status = 'ACTIVE' AND m."hiddenAt" IS NULL
+            ORDER BY (pc."pinnedAt" IS NULL), pc."pinnedAt" DESC, c."lastActivityAt" DESC, c.id DESC
+            LIMIT {MAX_LISTED_CONVERSATIONS}
+        ) p
+        WHERE (p."unreadCount" IS NULL OR p."unreadCount" > 0) AND EXISTS (
+            SELECT 1 FROM "ConversationMember" other
+            WHERE other."conversationId" = p."conversationId" AND other."principalId" <> $1
+              AND other."principalKind" = 'USER' AND other.status = 'ACTIVE' AND other."leftAt" IS NULL
+        )"#
+    );
+    let rows = BadgeRow::find_by_statement(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        sql,
+        [
+            reader.into(),
+            stored(InboxEntryKind::Message.as_str()).into(),
+        ],
+    ))
+    .all(db)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .filter(|row| !super::person_push::is_watching(row.limits.as_ref()))
+        .map(|row| row.unread.max(0) as u64)
+        .sum())
+}
+
 /// The reader's conversations: pinned ones first, newest pin first, then newest activity first,
 /// so a pinned conversation never falls off the limit; with `only`, just that one if the reader
 /// is an active member. Only people pin, so a bot's inbox lists no pins. Unread counts and newest

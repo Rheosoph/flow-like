@@ -866,3 +866,58 @@ test("focus and interval refreshes reuse a recent snapshot and one scope-bound e
 	expect(catalogs[0]).toBeInstanceOf(Map);
 	expect(new Set(catalogs).size).toBe(1);
 });
+
+test("inbox changes and task reads update native shortcuts without refreshing the library", async () => {
+	mocks.loadSnapshot.mockResolvedValue(botSnapshot());
+	const listTasks = vi.fn(async () => []);
+	mocks.backend.botState = {
+		listTasks,
+		getMobileStatus: async () => [],
+	} as unknown as IBotState;
+	await render();
+	vi.useFakeTimers();
+	try {
+		await act(async () => {
+			queryClient.setQueryData(
+				["bots", "list"],
+				[{ id: "bot", name: "Scout", capabilities: ["scheduling"] }],
+			);
+			queryClient.setQueryData(
+				["bots", "tasks", "bot"],
+				[
+					{
+						id: "task",
+						bot_id: "bot",
+						title: "Reminder",
+						kind: "once",
+						enabled: true,
+					},
+				],
+			);
+			queryClient.setQueryData(["inbox", "conversations", "me"], []);
+			await vi.advanceTimersByTimeAsync(11000);
+		});
+		expect(mocks.loadSnapshot).toHaveBeenCalledOnce();
+		expect(listTasks).not.toHaveBeenCalled();
+		expect(latestBotItems()?.some((item) => item.title === "Reminder")).toBe(
+			true,
+		);
+		const publishes = () =>
+			mocks.invoke.mock.calls.filter(
+				([name]) => name === "native_publish_snapshot",
+			).length;
+		const before = publishes();
+		await act(async () => {
+			queryClient.setQueryData(
+				["inbox", "conversations", "me", "unread-total"],
+				2,
+			);
+			queryClient.setQueryData(["inbox", "conversations", "me"], []);
+			queryClient.setQueryData(["bots", "avatar", "bot"], { url: "avatar" });
+			await vi.advanceTimersByTimeAsync(11000);
+		});
+		expect(publishes()).toBe(before);
+	} finally {
+		vi.useRealTimers();
+	}
+});

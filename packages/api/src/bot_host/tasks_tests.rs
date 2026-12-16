@@ -1900,3 +1900,34 @@ async fn changing_the_calendar_settings_works_every_event_out_again() {
     assert!(reload(&db, &plain.id).await.enabled);
     assert!(!reload(&db, &all_day.id).await.enabled);
 }
+
+#[tokio::test]
+async fn native_summaries_require_the_live_bot_owner_and_bound_the_request() {
+    use crate::routes::bots::tasks::task_summaries;
+    let db = database().await;
+    let task = make(&db, TaskKind::Once).await;
+    let ids = vec![BOT.to_string(), "unknown".into()];
+    assert!(
+        task_summaries(&db, "someone-else", ids.clone())
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let rows = task_summaries(&db, OWNER, ids.clone()).await.unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].id, task.id);
+    assert!(
+        task_summaries(&db, OWNER, vec![BOT.into(); 101])
+            .await
+            .is_err()
+    );
+    bot::ActiveModel {
+        id: Set(BOT.into()),
+        deleted_at: Set(Some(now())),
+        ..Default::default()
+    }
+    .update(&db)
+    .await
+    .unwrap();
+    assert!(task_summaries(&db, OWNER, ids).await.unwrap().is_empty());
+}

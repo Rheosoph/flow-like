@@ -186,6 +186,12 @@ export class InboxState implements IInboxState {
 		return session;
 	}
 
+	async getPersonUnreadTotal(): Promise<number> {
+		const session = accountSession(this.backend);
+		if (!session) return 0;
+		return get<number>(session.profile, "inbox/unread-total", session.auth);
+	}
+
 	async listConversations(as?: string): Promise<IConversation[]> {
 		const session = accountSession(this.backend);
 		if (!session) {

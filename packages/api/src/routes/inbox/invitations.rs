@@ -228,7 +228,7 @@ pub(super) fn pending_row(
         cleared_at: Set(None),
         cleared_legacy_at: Set(None),
         cleared_seq: Set(None),
-        unread_count: Set(None),
+        unread_count: Set(Some(0)),
         last_entry_id: Set(None),
     }
 }
@@ -383,8 +383,8 @@ pub(crate) async fn invite_in<C: ConnectionTrait>(
             conversation_member::Column::InvitedAt,
             conversation_member::Column::AcceptedAt,
             conversation_member::Column::InviteReason,
-            conversation_member::Column::UnreadCount,
-            conversation_member::Column::LastEntryId,
+            // A rejoining member may still have visible history. Keep their
+            // existing summary or let the backfill compute a missing one.
         ])
         .to_owned(),
     )

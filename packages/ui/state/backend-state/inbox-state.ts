@@ -667,6 +667,7 @@ export interface IConversationTurn {
 export interface IInboxState {
 	/** Newest activity first. `as` reads one of your bots' inboxes. */
 	listConversations(as?: string): Promise<IConversation[]>;
+	getPersonUnreadTotal?(): Promise<number>;
 	getConversation(conversationId: string, as?: string): Promise<IConversation>;
 	/** Clears your visible history and removes the conversation from your list. In groups, you and your bots also leave. */
 	deleteConversation(conversationId: string): Promise<void>;

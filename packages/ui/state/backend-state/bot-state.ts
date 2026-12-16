@@ -929,6 +929,11 @@ export interface IBotMailThreadView {
 
 export type BotTaskKind = "once" | "cron" | "place" | "event";
 
+export type IBotTaskSummary = Pick<
+	IBotTask,
+	"id" | "bot_id" | "title" | "enabled"
+>;
+
 /** A task a bot runs for its owner at a time: once or on a cron schedule in a time zone. */
 export interface IBotTask {
 	monitoring?: boolean;
@@ -1222,6 +1227,8 @@ export interface IBotState {
 	): Promise<void>;
 	/** Scheduled tasks of a bot with the scheduling capability, soonest first. */
 	listTasks?(botId: string): Promise<IBotTask[]>;
+	/** Missing keys are unavailable. An empty list means the bot has no scheduled tasks. */
+	listTaskSummaries?(botIds: string[]): Promise<Map<string, IBotTaskSummary[]>>;
 	createTask?(botId: string, request: ICreateBotTaskRequest): Promise<IBotTask>;
 	updateTask?(
 		botId: string,

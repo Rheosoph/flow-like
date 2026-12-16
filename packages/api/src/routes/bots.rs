@@ -124,6 +124,7 @@ pub fn routes() -> Router<AppState> {
             post(webhooks::call_bot_webhook)
                 .layer(DefaultBodyLimit::max(webhooks::MAX_PAYLOAD_BYTES + 1)),
         )
+        .route("/task-summaries", post(tasks::list_task_summaries))
         .route("/turns", get(turns::list_turns))
         .route("/turns/{turn_id}/claim", post(turns::claim_turn))
         .route(

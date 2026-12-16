@@ -23,7 +23,10 @@ import {
 	useBackend,
 	useBackendReady,
 } from "@flow-like/flow-like-ui/state/backend-state";
-import type { IBotTurn } from "@flow-like/flow-like-ui/state/backend-state/bot-state";
+import type {
+	IBotTask,
+	IBotTurn,
+} from "@flow-like/flow-like-ui/state/backend-state/bot-state";
 import { useExecutionEngine } from "@flow-like/flow-like-ui/state/execution-engine-context";
 import { useGlobalChatStore } from "@flow-like/flow-like-ui/state/global-chat/global-chat-store";
 import { cancelGlobalChatRun } from "@flow-like/flow-like-ui/state/global-chat/global-chat-stream";
@@ -38,8 +41,10 @@ import { useNativeComposerCapture } from "../hooks/use-native-composer-capture";
 import { createNativeAppIconPublisher } from "../lib/native-app-icons";
 import {
 	type NativeBotIconCache,
+	type NativeCatalogReads,
 	type NativeConversationCache,
 	isNativeDeliveryRetryable,
+	loadNativeBotCatalog,
 	nativeBotUrl,
 	refreshNativeBotIcons,
 	withNativeBotIcons,
@@ -341,6 +346,8 @@ export function NativeIntegrationProvider() {
 		let lastRefreshAt = 0;
 		const eventCatalog: NativeEventCatalog = new Map();
 		const conversationCache: NativeConversationCache = new Map();
+		let catalogReads: NativeCatalogReads = {};
+		let lastCatalogAt = 0;
 		const refresh = (maxAgeMs = 0): Promise<void> => {
 			if (refreshPromise) return refreshPromise;
 			if (
@@ -350,6 +357,8 @@ export function NativeIntegrationProvider() {
 			)
 				return Promise.resolve();
 			lastRefreshAt = Date.now();
+			lastCatalogAt = lastRefreshAt;
+			catalogReads = {};
 			const statusRevision = ++botStatusRevision;
 			refreshPromise = (async () => {
 				try {
@@ -366,6 +375,7 @@ export function NativeIntegrationProvider() {
 						eventCatalog,
 						(turns) => acceptBotStatus(turns, statusRevision),
 						conversationCache,
+						catalogReads,
 					);
 					if (current()) {
 						const revision = ++snapshotRevision;
@@ -728,6 +738,7 @@ export function NativeIntegrationProvider() {
 			// Native entry points stay usable while hub/widget refreshes are slow or offline.
 			void drain();
 			void refresh(FOCUS_REFRESH_MS);
+			if (catalogPending) scheduleCatalog();
 		};
 		const onRecentApps = () => {
 			void refresh();
@@ -841,27 +852,141 @@ export function NativeIntegrationProvider() {
 			})
 			.catch(() => {});
 		let botRefreshTimer: ReturnType<typeof setTimeout> | undefined;
-		// Bot and inbox queries settle every few seconds while a chat is open. A full snapshot reads
-		// the whole library, so new data refreshes it at most every QUERY_REFRESH_GAP_MS, with the
-		// last change still landing after the gap.
+		// A change in the chat list should not reload apps, events, usage or notifications.
+		// Reuse successful React Query reads and refresh only the affected catalog inputs.
+		let catalogPending = false;
+		let catalogLoading = false;
+		const changedTasks = new Set<string>();
+		const refreshCatalog = async () => {
+			catalogLoading = true;
+			if (refreshPromise) await refreshPromise;
+			if (
+				!current() ||
+				!baseSnapshot ||
+				document.visibilityState !== "visible"
+			) {
+				catalogLoading = false;
+				return;
+			}
+			catalogPending = false;
+			lastCatalogAt = Date.now();
+			const reads: NativeCatalogReads = {
+				...catalogReads,
+				tasks: new Map(catalogReads.tasks),
+				turns: botStatusKnown ? Array.from(botTurns.values()) : undefined,
+			};
+			for (const id of changedTasks) {
+				const state = queryClient.getQueryState<IBotTask[]>([
+					"bots",
+					"tasks",
+					id,
+				]);
+				if (!state?.data || state.isInvalidated) reads.tasks?.delete(id);
+				else
+					reads.tasks?.set(
+						id,
+						state.data
+							.filter((task) => task.kind !== "place" && task.kind !== "event")
+							.map(({ id, bot_id, title, enabled }) => ({
+								id,
+								bot_id,
+								title,
+								enabled,
+							})),
+					);
+			}
+			changedTasks.clear();
+			const previous = catalogReads;
+			try {
+				const catalog = await loadNativeBotCatalog(
+					backend,
+					undefined,
+					baseSnapshot.userId,
+					conversationCache,
+					reads,
+				);
+				if (!current() || previous !== catalogReads) return;
+				// Preserve query updates that arrived while this read was in flight.
+				catalogReads.tasks = reads.tasks;
+				if (!catalogPending) {
+					catalogReads.conversations ??= reads.conversations;
+					catalogReads.bots ??= reads.bots;
+				}
+				const kinds = new Set(catalog.sections.map((section) => section.kind));
+				baseSnapshot = withNativeBotIcons(
+					{
+						...baseSnapshot,
+						...catalog,
+						sections: [
+							...baseSnapshot.sections.filter(
+								(section) => !kinds.has(section.kind),
+							),
+							...catalog.sections,
+						],
+					},
+					botIcons,
+				);
+				await publish();
+			} catch (error) {
+				console.warn("Native bot catalog:", error);
+			} finally {
+				catalogLoading = false;
+				if (catalogPending) scheduleCatalog();
+			}
+		};
+		const scheduleCatalog = () => {
+			catalogPending = true;
+			if (botRefreshTimer || catalogLoading) return;
+			const wait = Math.max(
+				QUERY_REFRESH_DELAY_MS,
+				lastCatalogAt + QUERY_REFRESH_GAP_MS - Date.now(),
+			);
+			botRefreshTimer = setTimeout(() => {
+				botRefreshTimer = undefined;
+				void refreshCatalog();
+			}, wait);
+		};
 		const unsubscribeQueries = queryClient
 			.getQueryCache()
 			.subscribe((event) => {
+				if (!current() || event.type !== "updated") return;
+				const key = event.query.queryKey;
+				const [group, type, id] = key;
 				if (
-					event.type !== "updated" ||
-					event.action.type !== "success" ||
-					!["bots", "inbox"].includes(String(event.query.queryKey[0]))
-				)
-					return;
-				if (botRefreshTimer) return;
-				const wait = Math.max(
-					QUERY_REFRESH_DELAY_MS,
-					lastRefreshAt + QUERY_REFRESH_GAP_MS - Date.now(),
-				);
-				botRefreshTimer = setTimeout(() => {
-					botRefreshTimer = undefined;
-					void refresh();
-				}, wait);
+					group === "bots" &&
+					type === "tasks" &&
+					typeof id === "string" &&
+					(event.action.type === "invalidate" ||
+						event.action.type === "success")
+				) {
+					changedTasks.add(id);
+				} else if (
+					event.action.type === "invalidate" &&
+					group === "inbox" &&
+					type === "conversations" &&
+					id === "me" &&
+					key.length === 3 &&
+					!event.query.isActive()
+				) {
+					// With only the badge mounted, realtime invalidation has no full-list observer.
+					catalogReads.conversations = undefined;
+				} else if (event.action.type === "success") {
+					const data = event.query.state.data;
+					if (!Array.isArray(data)) return;
+					if (group === "bots" && type === "list" && key.length === 2) {
+						if (catalogReads.bots === data) return;
+						catalogReads.bots = data;
+					} else if (
+						group === "inbox" &&
+						type === "conversations" &&
+						id === "me" &&
+						key.length === 3
+					) {
+						if (catalogReads.conversations === data) return;
+						catalogReads.conversations = data;
+					} else return;
+				} else return;
+				scheduleCatalog();
 			});
 		window.addEventListener("native-bot-input", onBotInput);
 		window.addEventListener("flow-like-native-action", onFocus);
