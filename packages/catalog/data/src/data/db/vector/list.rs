@@ -4,8 +4,6 @@ use flow_like::flow::{
     pin::{PinOptions, ValueType},
     variable::VariableType,
 };
-#[cfg(feature = "execute")]
-use flow_like_storage::databases::vector::VectorStore;
 use flow_like_types::{async_trait, json::json};
 
 use super::NodeDBConnection;
@@ -72,8 +70,8 @@ impl NodeLogic for ListLocalDatabaseNode {
         let offset = super::non_negative("offset", context.evaluate_pin("offset").await?)?;
         let cached_db = database.load(context).await?;
         let database = cached_db.flushed_read().await?;
-        let results = database.list(None, limit, offset).await?;
-        context.set_pin_value("values", json!(results)).await?;
+        let results = database.readable()?.list_rows(None, limit, offset).await?;
+        super::rows::write_rows(context, "values", results).await?;
         context.activate_exec_pin("exec_out").await?;
         Ok(())
     }

@@ -392,7 +392,7 @@ impl NodeLogic for MLPredictNode {
             }
             "Vector" => {
                 // load vector as dataset
-                let vector: Vec<f64> = context.evaluate_pin("vector").await?;
+                let vector = context.evaluate_f64s("vector").await?;
 
                 let t0 = std::time::Instant::now();
                 let prediction = {

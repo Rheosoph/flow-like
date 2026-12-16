@@ -11,7 +11,7 @@ use flow_like::{
 use flow_like_types::{async_trait, json::json};
 
 #[cfg(feature = "execute")]
-use flow_like_catalog_data_support::data::datafusion::query::batches_to_rows;
+use flow_like_catalog_data_support::data::datafusion::query::batches_to_row_values;
 use flow_like_catalog_data_support::data::datafusion::session::DataFusionSession;
 #[cfg(feature = "execute")]
 use flow_like_model_provider::history::{History, HistoryMessage, Role};
@@ -317,9 +317,9 @@ impl NodeLogic for ChartDataAgent {
 
         let data_df = cached_session.ctx.sql(&sql).await?;
         let data_batches = data_df.collect().await?;
-        let rows = batches_to_rows(&data_batches)?;
+        let rows = batches_to_row_values(&data_batches)?;
 
-        context.set_pin_value("data", json!(rows)).await?;
+        context.set_pin_value("data", rows).await?;
         context.set_pin_value("sql", json!(sql)).await?;
         context
             .set_pin_value("explanation", json!(explanation))

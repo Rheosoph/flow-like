@@ -6,8 +6,6 @@ use flow_like::flow::{
     pin::{PinOptions, ValueType},
     variable::VariableType,
 };
-#[cfg(feature = "execute")]
-use flow_like_storage::databases::vector::VectorStore;
 use flow_like_types::{async_trait, json::json};
 
 use super::NodeDBConnection;
@@ -120,9 +118,10 @@ impl NodeLogic for FTSLocalDatabaseNode {
         let cached_db = database.load(context).await?;
         let database = cached_db.flushed_read().await?;
         let results = database
-            .fts_search(&search, filter, None, fields, limit, offset)
+            .readable()?
+            .fts_search_rows(&search, filter, None, fields, limit, offset)
             .await?;
-        context.set_pin_value("values", json!(results)).await?;
+        super::rows::write_rows(context, "values", results).await?;
         context.activate_exec_pin("exec_out").await?;
         Ok(())
     }

@@ -324,6 +324,13 @@ impl CSVTable {
             .collect()
     }
 
+    /// Row `index` as [`Self::rows_as_values`] renders it.
+    pub fn row_as_values(&self, index: usize) -> Option<Vec<JsonValue>> {
+        self.rows
+            .get(index)
+            .map(|row| row.iter().map(cell_to_json).collect())
+    }
+
     /// Rows as typed JSON values (dates as their ISO string form).
     pub fn rows_as_values(&self) -> Vec<Vec<JsonValue>> {
         self.rows

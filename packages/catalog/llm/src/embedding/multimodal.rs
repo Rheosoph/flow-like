@@ -277,7 +277,7 @@ impl NodeLogic for EmbedContentNode {
                 "Model must return one vector for one content item",
             )?;
             context
-                .set_pin_value("vector", json!(result.embeddings[0]))
+                .set_pin_cell("vector", result.embeddings[0].clone())
                 .await?;
             context.set_pin_value("result", json!(result)).await?;
             context.activate_exec_pin("exec_out").await?;
