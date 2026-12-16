@@ -1311,6 +1311,15 @@ pub struct WidgetPolicy {
     pub media: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub microphone: bool,
+    /// Device tilt and acceleration relayed by the host.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub motion: bool,
+    /// The viewer's position relayed by the host.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub location: bool,
+    /// Photos taken in the host's camera view.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub camera: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub downloads: bool,
     /// Opening http(s) links in a new tab (popups that escape the sandbox).
@@ -1325,14 +1334,20 @@ pub struct WidgetPolicy {
     /// for `SharedArrayBuffer` and shared-memory WebAssembly threads.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub threads: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub realtime: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub realtime_publish: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub realtime_peers: bool,
     #[serde(default, skip_serializing_if = "WidgetCsp::is_empty")]
     pub csp: WidgetCsp,
 }
 
 impl WidgetPolicy {
     /// Declared policy of a contract with every purpose flattened. Previews
-    /// never get network sources, media, microphone, uploads, storage or
-    /// threads.
+    /// never get network sources, media, microphone, motion, location,
+    /// camera, uploads, storage, threads or realtime access.
     pub fn from_contract(contract: &WidgetContract, preview: bool) -> Self {
         let capabilities = contract.capabilities.clone().unwrap_or_default();
         let enabled = |flag: Option<bool>| flag == Some(true);
@@ -1341,11 +1356,17 @@ impl WidgetPolicy {
             wasm: enabled(capabilities.wasm),
             media: !preview && enabled(capabilities.media),
             microphone: !preview && enabled(capabilities.microphone),
+            motion: !preview && enabled(capabilities.motion),
+            location: !preview && enabled(capabilities.location),
+            camera: !preview && enabled(capabilities.camera),
             downloads: enabled(capabilities.downloads),
             links: enabled(capabilities.links),
             uploads: !preview && enabled(capabilities.uploads),
             storage: !preview && enabled(capabilities.storage),
             threads: !preview && enabled(capabilities.threads),
+            realtime: !preview && enabled(capabilities.realtime),
+            realtime_publish: !preview && enabled(capabilities.realtime_publish),
+            realtime_peers: !preview && enabled(capabilities.realtime_peers),
             csp: if preview {
                 WidgetCsp::default()
             } else {
@@ -1359,11 +1380,17 @@ impl WidgetPolicy {
             && !self.wasm
             && !self.media
             && !self.microphone
+            && !self.motion
+            && !self.location
+            && !self.camera
             && !self.downloads
             && !self.links
             && !self.uploads
             && !self.storage
             && !self.threads
+            && !self.realtime
+            && !self.realtime_publish
+            && !self.realtime_peers
             && self.csp.is_empty()
     }
 
@@ -2677,12 +2704,18 @@ mod tests {
             workers: Some(true),
             media: Some(true),
             microphone: Some(true),
+            motion: Some(true),
+            location: Some(true),
+            camera: Some(true),
             wasm: Some(true),
             downloads: Some(true),
             links: Some(true),
             uploads: Some(true),
             storage: Some(true),
             threads: Some(true),
+            realtime: Some(true),
+            realtime_publish: Some(true),
+            realtime_peers: Some(true),
         }
     }
 
@@ -3479,7 +3512,7 @@ mod tests {
     }
 
     #[test]
-    fn from_contract_flattens_purposes_and_preview_strips_network_media_microphone_and_uploads() {
+    fn from_contract_flattens_purposes_and_preview_strips_network_media_sensors_and_uploads() {
         let contract = contract_with(
             Some(full_capabilities()),
             vec![
@@ -3497,11 +3530,17 @@ mod tests {
                 && live.wasm
                 && live.media
                 && live.microphone
+                && live.motion
+                && live.location
+                && live.camera
                 && live.downloads
                 && live.links
                 && live.uploads
                 && live.storage
                 && live.threads
+                && live.realtime
+                && live.realtime_publish
+                && live.realtime_peers
         );
         assert_eq!(
             live.csp.connect_src,
@@ -3511,8 +3550,11 @@ mod tests {
 
         let preview = WidgetPolicy::from_contract(&contract, true);
         assert!(preview.workers && preview.wasm && preview.downloads && preview.links);
-        assert!(!preview.media && !preview.microphone && !preview.uploads && !preview.storage);
+        assert!(!preview.media && !preview.microphone && !preview.motion);
+        assert!(!preview.location && !preview.camera);
+        assert!(!preview.uploads && !preview.storage);
         assert!(!preview.threads);
+        assert!(!preview.realtime && !preview.realtime_publish && !preview.realtime_peers);
         assert!(preview.csp.is_empty());
 
         let partial = contract_with(
@@ -3604,14 +3646,20 @@ mod tests {
         moved.csp.img_src = std::mem::take(&mut moved.csp.connect_src);
         assert_ne!(base.digest(), moved.digest());
 
-        let toggles: [fn(&mut WidgetPolicy); 8] = [
+        let toggles: [fn(&mut WidgetPolicy); 14] = [
             |p| p.wasm = true,
             |p| p.media = true,
             |p| p.microphone = true,
+            |p| p.motion = true,
+            |p| p.location = true,
+            |p| p.camera = true,
             |p| p.downloads = true,
             |p| p.uploads = true,
             |p| p.storage = true,
             |p| p.threads = true,
+            |p| p.realtime = true,
+            |p| p.realtime_publish = true,
+            |p| p.realtime_peers = true,
             |p| p.workers = false,
         ];
         for toggle in toggles {

@@ -182,6 +182,24 @@ bridge.onQuery("getSelection", () => ({ rows: currentSelection() }));
 bridge.setValues({ value: currentSelection() });
 ```
 
+## App channels and peer rooms
+
+Declare `realtime` to subscribe to a channel, `realtimePublish` alongside it
+to publish, or `realtimePeers` to join a WebRTC data room. The app admin
+binds each name to a widget version and audience in **Project settings →
+Realtime**. Wait for the grant in `bridge.$capabilities` in a signed-in app.
+The host owns the connections and credentials.
+
+```ts
+const feed = await bridge.realtime.subscribe("orders", (event) => {
+  if (event.type === "message") console.log(event.sender, event.data)
+})
+window.addEventListener("pagehide", () => feed.close(), { once: true })
+```
+
+See the [channel and room examples](https://docs.flow-like.com/dev/package-widgets/contract/#realtime-channels-and-rooms)
+for publishing from a workflow, presence, replay limits and reconnects.
+
 ## Standalone mode
 
 When no host answers within 300 ms (or the widget is opened top-level, e.g.
@@ -226,8 +244,8 @@ runtime and is treated as valid.
 ## Host media and microphone
 
 Widgets can declare `capabilities` in `defineWidget`: `workers`, `wasm`,
-`media`, `microphone`, `downloads`, `links`, `uploads`, `storage` and `threads`
-(see [Host uploads](#host-uploads) and [Host storage](#host-storage)). Each is opt-in. Workers, media, and
+`media`, `microphone`, `motion`, `location`, `camera`, `downloads`, `links`, `uploads`, `storage` and `threads`
+(see [Device motion](#device-motion), [Location and camera](#location-and-camera), [Host uploads](#host-uploads) and [Host storage](#host-storage)). Each is opt-in. Workers, media, and
 WebAssembly access stay restricted to bundled assets and local Blob URLs. The
 iframe retains its opaque origin. Downloads add only `allow-downloads` to its
 sandbox policy.
@@ -274,6 +292,79 @@ credential query fields. Broadcaster DNS and redirects must also be vetted by
 the source workflow. Native HTML audio uses anonymous CORS; MP3/AAC broadcasts
 are supported when the broadcaster permits it. Widget teardown and grant
 revocation stop playback.
+
+## Device motion
+
+The sandboxed frame never receives `deviceorientation` or `devicemotion`
+events. Declare `motion: true` and listen through the host:
+
+```ts
+const stop = bridge.motion.listen(
+	({ alpha, beta, gamma, accelerationIncludingGravity, screenAngle }) => {},
+	{ rateHz: 60 },
+);
+bridge.motion.$state; // idle | starting | permission | active | paused | unavailable | denied
+```
+
+The first listener starts the host's sensors and the last unsubscribe stops
+them. The host forwards each new reading as the sensor reports it, no more
+often than the highest `rateHz` any listener asked for (1–60, default 20), with
+values rounded to 0.1° and 0.1 m/s². Angles use the device's
+axes; `screenAngle` tells you how to remap them in landscape. Readings pause
+while the widget is off screen, its page is parked, the app is hidden, or the
+viewer types in a host field. `permission` means iOS accepts the request only
+from a tap: the host shows an Allow button over the widget. Devices without
+sensors report `unavailable` after about three seconds.
+
+## Location and camera
+
+Both need their capability and the widget on screen. Failures reject with a
+`WidgetRequestError` whose `code` says why (`not-granted`, `paused`, `busy`,
+`needs-tap`, `denied`, `cancelled`, `timeout`, `unavailable`, …).
+
+```ts
+const position = await bridge.location.current({
+	highAccuracy: false,
+	maximumAgeMs: 60_000,
+	timeoutMs: 10_000,
+	signal,
+});
+
+// From a click handler in the widget:
+const photo = await bridge.camera.capturePhoto({
+	facing: "environment",
+	maxSize: 1600,
+	quality: 0.85,
+});
+```
+
+`location.current()` reads one position through the host; the viewer always
+grants `location` themselves, also when an app owner approved the app's
+interface. `camera.capturePhoto()` opens the host's camera view and resolves
+with the JPEG the viewer took (`bytes`, `mimeType`, `width`, `height`); the
+widget never sees the live picture. It needs a tap in the widget first
+(`needs-tap`), and closing the view rejects with `cancelled`.
+
+## Device actions
+
+`bridge.device` runs tap-only browser actions through the host. They need no
+capability; `$capabilities.device` says which this host supports.
+
+```ts
+await bridge.device.copyText("ABC-123");
+await bridge.device.share({ title: "Score", url: "https://example.com/42" });
+await bridge.device.setFullscreen(true);
+await bridge.device.keepAwake(true);
+bridge.device.haptic("success"); // selection | light | medium | heavy | success | warning | error
+bridge.device.$state; // { fullscreen, awake }
+```
+
+Each call except `haptic` must come right after a tap (`needs-tap`), and
+`copyText` and `share` need that tap in this widget. Where the platform has no
+full screen, the widget fills the app window and the host shows an exit button.
+Full screen ends and the wake lock pauses while the widget is off screen; the
+wake lock comes back when it returns. `haptic()` needs one earlier tap on the
+page and does nothing where the platform cannot vibrate (iOS).
 
 ## Host uploads
 

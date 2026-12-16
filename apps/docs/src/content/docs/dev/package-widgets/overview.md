@@ -155,6 +155,6 @@ The repository also has React, Preact, Vue, Svelte, Solid, and Lit templates.
 Each framework group builds separately before the package is packed. Keep
 widget IDs unique across groups and use host theme variables for colors.
 
-Network destinations require purpose declarations and viewer approval. Follow
+Declare a purpose for each network destination. By default, viewers approve access. Follow
 [Network access and consent](/dev/package-widgets/network/) and test the
 declined-permission state as well as the successful request.

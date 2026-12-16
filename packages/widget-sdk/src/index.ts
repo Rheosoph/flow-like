@@ -37,7 +37,13 @@ export type {
 export { isLlmKind, llmSchema } from "./llm";
 export * from "./mount";
 export * from "./protocol";
+export * from "./realtime";
 export * from "./microphone";
+export * from "./motion";
+export * from "./location";
+export * from "./camera";
+export * from "./device";
+export * from "./request";
 export * from "./upload";
 export * from "./resource";
 export * from "./storage";

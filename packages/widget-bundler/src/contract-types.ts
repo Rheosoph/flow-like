@@ -67,12 +67,18 @@ export const WIDGET_CAPABILITY_KEYS = [
 	"workers",
 	"media",
 	"microphone",
+	"motion",
+	"location",
+	"camera",
 	"wasm",
 	"downloads",
 	"links",
 	"uploads",
 	"storage",
 	"threads",
+	"realtime",
+	"realtimePublish",
+	"realtimePeers",
 ] as const satisfies readonly (keyof WidgetCapabilities)[];
 
 export type ContractInputType =
@@ -187,6 +193,15 @@ export function validateContract(contract: WidgetContract): string[] {
 	) {
 		errors.push(
 			`Widget '${contract.id}' declares threads and must also declare workers`,
+		);
+	}
+
+	if (
+		contract.capabilities?.realtimePublish === true &&
+		contract.capabilities.realtime !== true
+	) {
+		errors.push(
+			`Widget '${contract.id}' declares realtimePublish and must also declare realtime`,
 		);
 	}
 

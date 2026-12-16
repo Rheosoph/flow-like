@@ -157,7 +157,10 @@ keep transport values finite and serializable.
 ## Capabilities and contract versions
 
 The `capabilities` object opts into `workers`, `wasm`, `threads`, `media`,
-`microphone`, `downloads`, `links`, `uploads`, and `storage`. Every capability is
+`microphone`, [`motion`](#device-motion-and-tilt),
+[`location`](#location), [`camera`](#camera), `downloads`, `links`,
+`uploads`, `storage`, and
+[realtime channels and rooms](#realtime-channels-and-rooms). Every capability is
 off unless the contract declares it and the viewer grants it. `storage` lets the widget keep
 data with `bridge.storage`: the host stores it on the viewer's device for each
 app, package and user, and the viewer can delete it in Settings › Storage
@@ -169,6 +172,203 @@ tab (`<a href="https://…" target="_blank" rel="noopener noreferrer">` or
 granted. These declarations affect the host sandbox and
 user consent. They do not grant network destinations. Declare those in `csp`
 purpose groups as described in [Network access](/dev/package-widgets/network/).
+
+### Device motion and tilt
+
+A widget runs in a sandboxed frame, so the browser does not send it
+`deviceorientation` or `devicemotion` events. Declare `motion: true` and read
+the sensors through `bridge.motion`. Flow-Like reads them on the host and sends
+the widget rounded values.
+
+```ts
+const stop = bridge.motion.listen(
+  ({ beta, gamma, accelerationIncludingGravity, screenAngle }) => {
+    // beta: front-to-back tilt, gamma: left-to-right tilt, in degrees
+  },
+  { rateHz: 60 },
+);
+bridge.motion.$state.subscribe(({ status }) => {
+  // idle, starting, permission, active, paused, unavailable or denied
+});
+```
+
+- Flow-Like sends each new reading as the sensor reports it, at most `rateHz`
+  times a second (1 to 60, 20 by default). Ask for 60 for games that steer by
+  tilt. Values are rounded to 0.1° and 0.1 m/s². Rotation rate is not
+  available.
+- Readings stop while the widget is off screen, its page is in the background
+  or the app is hidden (`paused`), and while the viewer types in a field
+  outside the widget.
+- `beta` and `gamma` use the device's axes. Use `screenAngle` to adjust them
+  when the screen is in landscape.
+- iOS asks the viewer for motion access once. If the system only accepts the
+  request from a tap, the status is `permission` and Flow-Like shows an
+  **Allow** button over the widget.
+- Desktops and devices without sensors report `unavailable` after about three
+  seconds. Offer another control, such as dragging or arrow keys.
+- When the last listener unsubscribes, the host stops reading the sensors.
+
+### Location
+
+Declare `location: true` and ask for one position at a time:
+
+```ts
+try {
+  const { latitude, longitude, accuracy } = await bridge.location.current({
+    highAccuracy: false, // true asks for GPS-level accuracy
+    maximumAgeMs: 60_000, // accept a cached fix up to a minute old
+    timeoutMs: 10_000,
+  });
+} catch (error) {
+  // error.code: not-granted, paused, busy, denied, timeout, unavailable, ...
+}
+```
+
+- The viewer always grants `location` themselves. An app owner's approval of
+  the app's interface does not cover it.
+- The system also asks once whether Flow-Like may use the location.
+- One request runs at a time, and only while the widget is on screen.
+  Leaving the screen ends it with `paused`.
+- Pass `signal` to cancel a request. There is no continuous tracking; call
+  `current()` again when you need a new position.
+
+### Camera
+
+Declare `camera: true` and call `capturePhoto()` from a tap in the widget.
+Flow-Like opens its own camera view; the widget never sees the live picture,
+only the photo the viewer takes.
+
+```ts
+button.addEventListener("click", async () => {
+  const photo = await bridge.camera.capturePhoto({
+    facing: "environment", // or "user"; the viewer can switch
+    maxSize: 1600, // longest edge in pixels, 160 to 4096
+    quality: 0.85, // JPEG quality, 0.5 to 0.95
+  });
+  const blob = new Blob([photo.bytes], { type: photo.mimeType });
+});
+```
+
+- A call that does not follow a tap in this widget fails with `needs-tap`, so
+  a widget cannot reopen the view after the viewer closed it.
+- Closing the view rejects with `cancelled`. A refused system permission
+  rejects with `denied`.
+- Photos are JPEG, at most 16 MiB.
+
+### Copy, share, full screen and other tap actions
+
+`bridge.device` runs things any web page may do after a tap. They need no
+capability, so the consent dialog does not list them. Check
+`bridge.$capabilities.get().device` to see what this host supports.
+
+```ts
+copyButton.addEventListener("click", () => bridge.device.copyText(code));
+shareButton.addEventListener("click", () =>
+  bridge.device.share({ title: "My score", url: "https://example.com/42" }),
+);
+playButton.addEventListener("click", async () => {
+  await bridge.device.setFullscreen(true);
+  await bridge.device.keepAwake(true);
+});
+bridge.device.haptic("success");
+bridge.device.$state.subscribe(({ fullscreen, awake }) => {});
+```
+
+- Each call except `haptic` must come right after a tap, or it fails with
+  `needs-tap`. Make the call in the click handler, before any slow work.
+  `copyText` and `share` also need the tap to land in this widget.
+- `share` accepts a title, text and an `http(s)` address, up to 4096
+  characters each. Closing the share sheet rejects with `cancelled`.
+- Full screen uses the system's full screen where the app may. Elsewhere, for
+  example in the iOS app, the widget fills the app window and Flow-Like shows
+  an exit button in the corner. Full screen ends when the widget leaves the
+  screen.
+- `keepAwake(true)` keeps the screen on while the widget is on screen. The
+  host lets go when the widget leaves the screen and takes the lock again when
+  it returns.
+- `haptic()` vibrates briefly after the viewer has tapped the page once.
+  iOS has no web vibration, so `haptics` is `false` there and calls do
+  nothing.
+- Turning full screen or the wake lock off never needs a tap.
+
+### Realtime channels and rooms
+
+Use a **channel** to update a dashboard when a workflow finishes. Use a
+**room** to exchange live data between viewers, such as pen strokes and cursor
+positions. The host manages the connections. Neither option needs a widget CSP
+entry for the hub or signaling server.
+
+1. Declare the capabilities your widget uses in `widget.config.ts`. Set
+   `realtime: true` to subscribe, add `realtimePublish: true` to send channel
+   messages, or set `realtimePeers: true` to join WebRTC data rooms.
+2. Publish the package and add it to an online app. In **Project settings →
+   Realtime**, an owner or admin creates a channel or room and selects the
+   widget and exact package version. Names accept 1–64 ASCII letters, digits,
+   hyphens or underscores. The same name in another app identifies a separate
+   resource, even for the same viewer.
+3. Choose an audience. A personal resource is separate for each member.
+   Shared resources can include all members, a role, or selected member IDs.
+   The viewer also needs permission to execute Events. For a channel, select
+   the Events that may publish. Allow a widget to publish only if you want
+   viewers to be able to send messages themselves.
+4. Open the app as a signed-in member and approve the widget permissions.
+   Wait for the corresponding flag in `bridge.$capabilities` before connecting.
+   Standalone mode, previews and offline apps cannot open platform sessions.
+
+The [realtime example package](https://github.com/Rheosoph/flow-like/tree/dev/examples/widget-realtime)
+contains two widgets. To try **Live Orders**, bind `live-orders` to an
+`orders` channel. Add **Publish Realtime Message** to an allowed server Event,
+set **Channel** to `orders`, and pass
+`{"orderId":"A-1042","amount":64.5,"status":"paid"}` as **Data**.
+Leave **User** empty for shared channels. A personal channel defaults to the
+run's user. A run without a user must name an app member.
+
+```ts
+const orders = await bridge.realtime.subscribe("orders", (event) => {
+  if (event.type === "reset") console.info("Reload the order list")
+  if (event.type === "message" && event.sender.type === "workflow") {
+    console.log(event.id, event.sender.id, event.data)
+  }
+})
+window.addEventListener("pagehide", () => orders.close(), { once: true })
+```
+
+For a writable subscription pass `{ publish: true }` as the third argument
+and call `await orders.publish(data)`. The host supplies the sender separately
+from the payload. A workflow sender ID identifies the Event. A widget sender
+ID is the viewer's pseudonym for that channel. Treat payload fields as
+untrusted input, including any field named `sender`.
+
+The first subscription receives up to 32 recent messages. During a connection
+loss the host resumes from its last cursor. Each member's channel retains up
+to 256 messages for one hour. On `reset`, refresh the underlying app data
+because the retained messages may no longer cover the gap. A publication
+can reach at most 128 members. Success confirms storage. Viewers may
+process the update later.
+
+For **Whiteboard**, bind `whiteboard` to a shared room named `whiteboard`.
+Open it in two supported browsers. Each peer can connect to eight other peers.
+WebRTC may reveal network addresses to participants. Rooms carry live JSON
+and presence without a stored history.
+
+```ts
+const room = await bridge.realtime.join("whiteboard", (event) => {
+  if (event.type === "message" || event.type === "presence") {
+    console.log(event.peerId, event.data)
+  }
+})
+await room.setPresence({ cursor: { x: 8, y: 12 } })
+await room.broadcast({ stroke: [[8, 12], [12, 14]] })
+// Use room.send(peerId, data) to reach one connected peer.
+window.addEventListener("pagehide", () => room.close(), { once: true })
+```
+
+Listen for `joined`, `left` and `closed` to keep participant lists current.
+Each widget document can open eight sessions. Messages accept up to 16 KiB
+of UTF-8 JSON and presence accepts 1 KiB. Close unused handles. The host
+closes sessions when the page is parked, permissions change or the account
+changes. Open a new handle when access returns. Saving the app's realtime
+settings rotates all its channel and room IDs and starts new message histories.
 
 ### Threads and shared memory
 

@@ -44,6 +44,16 @@ export interface WidgetCapabilities {
 	workers?: boolean;
 	media?: boolean;
 	microphone?: boolean;
+	/**
+	 * Device tilt and acceleration through `bridge.motion`. The host reads the
+	 * sensors (asking for the system permission where the platform needs it)
+	 * and sends rounded readings while the widget is on screen.
+	 */
+	motion?: boolean;
+	/** The viewer's position through `bridge.location`, read by the host while the widget is on screen. */
+	location?: boolean;
+	/** Photos through `bridge.camera`: the host shows the camera and the viewer takes the photo. */
+	camera?: boolean;
 	wasm?: boolean;
 	downloads?: boolean;
 	/**
@@ -68,6 +78,12 @@ export interface WidgetCapabilities {
 	 * thread. Other sites' images and fonts load without cookies.
 	 */
 	threads?: boolean;
+	/** Receive updates from channels this app makes available to the widget. */
+	realtime?: boolean;
+	/** Publish messages to app channels that allow this widget to write. */
+	realtimePublish?: boolean;
+	/** Share data and presence with participants in the app's WebRTC rooms. */
+	realtimePeers?: boolean;
 }
 
 /** CSP fetch directives a widget may extend, in canonical order. */

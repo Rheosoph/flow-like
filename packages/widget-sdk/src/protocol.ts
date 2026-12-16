@@ -1,3 +1,11 @@
+import type { CameraRequestPayload, CameraResultPayload } from "./camera";
+import type {
+	DeviceRequestPayload,
+	DeviceResultPayload,
+	WidgetDeviceState,
+	WidgetDeviceSupport,
+} from "./device";
+import type { LocationRequestPayload, LocationResultPayload } from "./location";
 import type {
 	MediaPlayPayload,
 	MediaResultPayload,
@@ -8,6 +16,16 @@ import type {
 	MicrophoneResultPayload,
 	RequestIdPayload,
 } from "./microphone";
+import type {
+	MotionStartPayload,
+	WidgetMotionSample,
+	WidgetMotionState,
+} from "./motion";
+import type {
+	RealtimeEventPayload,
+	RealtimeRequestPayload,
+	RealtimeResultPayload,
+} from "./realtime";
 import type { ResourceRequestPayload, ResourceResultPayload } from "./resource";
 import type { StorageRequestPayload, StorageResultPayload } from "./storage";
 import type { FileResultPayload, FileUploadPayload } from "./upload";
@@ -24,6 +42,14 @@ export interface ThemeState {
 export interface InitCapabilities {
 	preview?: boolean;
 	microphone?: boolean;
+	/** `bridge.motion` delivers readings (the `motion` capability was granted). */
+	motion?: boolean;
+	/** `bridge.location` works (the `location` capability was granted). */
+	location?: boolean;
+	/** `bridge.camera` works (the `camera` capability was granted). */
+	camera?: boolean;
+	/** Which `bridge.device` calls this host supports. */
+	device?: WidgetDeviceSupport;
 	media?: boolean;
 	mediaIds?: string[];
 	uploads?: boolean;
@@ -32,6 +58,9 @@ export interface InitCapabilities {
 	links?: boolean;
 	/** `bridge.storage` works (the `storage` capability was granted in an app). */
 	storage?: boolean;
+	realtime?: boolean;
+	realtimePublish?: boolean;
+	realtimePeers?: boolean;
 }
 
 export interface InitPayload {
@@ -88,6 +117,19 @@ export interface FlwPayloadMap {
 	"microphone:result": MicrophoneResultPayload;
 	"microphone:stop": RequestIdPayload;
 	"microphone:cancel": RequestIdPayload;
+	"motion:start": MotionStartPayload;
+	"motion:stop": Record<string, never>;
+	"motion:state": WidgetMotionState;
+	"motion:sample": WidgetMotionSample;
+	"location:request": LocationRequestPayload;
+	"location:result": LocationResultPayload;
+	"location:cancel": RequestIdPayload;
+	"camera:request": CameraRequestPayload;
+	"camera:result": CameraResultPayload;
+	"camera:cancel": RequestIdPayload;
+	"device:request": DeviceRequestPayload;
+	"device:result": DeviceResultPayload;
+	"device:state": WidgetDeviceState;
 	"file:upload": FileUploadPayload;
 	"file:result": FileResultPayload;
 	"file:cancel": RequestIdPayload;
@@ -96,6 +138,9 @@ export interface FlwPayloadMap {
 	"resource:cancel": RequestIdPayload;
 	"storage:request": StorageRequestPayload;
 	"storage:result": StorageResultPayload;
+	"realtime:request": RealtimeRequestPayload;
+	"realtime:result": RealtimeResultPayload;
+	"realtime:event": RealtimeEventPayload;
 	"capabilities:update": InitCapabilities;
 	init: InitPayload;
 	"props:update": PropsUpdatePayload;
@@ -113,9 +158,17 @@ export type HostToWidgetMessageType =
 	| "media:result"
 	| "media:state"
 	| "microphone:result"
+	| "motion:state"
+	| "motion:sample"
+	| "location:result"
+	| "camera:result"
+	| "device:result"
+	| "device:state"
 	| "file:result"
 	| "resource:result"
 	| "storage:result"
+	| "realtime:result"
+	| "realtime:event"
 	| "capabilities:update"
 	| "init"
 	| "props:update"
@@ -129,11 +182,19 @@ export type WidgetToHostMessageType =
 	| "microphone:request"
 	| "microphone:stop"
 	| "microphone:cancel"
+	| "motion:start"
+	| "motion:stop"
+	| "location:request"
+	| "location:cancel"
+	| "camera:request"
+	| "camera:cancel"
+	| "device:request"
 	| "file:upload"
 	| "file:cancel"
 	| "resource:request"
 	| "resource:cancel"
 	| "storage:request"
+	| "realtime:request"
 	| "hello"
 	| "ready"
 	| "event"
@@ -161,6 +222,19 @@ const FLW_MESSAGE_TYPES: ReadonlySet<string> = new Set([
 	"microphone:result",
 	"microphone:stop",
 	"microphone:cancel",
+	"motion:start",
+	"motion:stop",
+	"motion:state",
+	"motion:sample",
+	"location:request",
+	"location:result",
+	"location:cancel",
+	"camera:request",
+	"camera:result",
+	"camera:cancel",
+	"device:request",
+	"device:result",
+	"device:state",
 	"file:upload",
 	"file:result",
 	"file:cancel",
@@ -169,6 +243,9 @@ const FLW_MESSAGE_TYPES: ReadonlySet<string> = new Set([
 	"resource:cancel",
 	"storage:request",
 	"storage:result",
+	"realtime:request",
+	"realtime:result",
+	"realtime:event",
 	"capabilities:update",
 	"init",
 	"props:update",
