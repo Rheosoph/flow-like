@@ -11163,6 +11163,7 @@ dependencies = [
  "flow-like-local-bots",
  "flow-like-types",
  "iana-time-zone",
+ "rig-core",
  "serde",
  "serde_json",
  "tokio",
