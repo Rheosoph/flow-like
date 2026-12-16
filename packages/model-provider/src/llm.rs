@@ -1191,8 +1191,7 @@ async fn invoke_without_stream<'a>(
 
     let mut response = Response::from_rig_message(message)?;
     response.model = Some(model_name.to_string());
-    response.usage = ResponseUsage::from_rig(completion.usage);
-    response.usage.cost = meter.take();
+    response.usage = meter.settle(completion.usage);
     if let Some(finish_reason) = completion.raw_response.finish_reason
         && let Some(choice) = response.choices.first_mut()
     {
@@ -1347,16 +1346,20 @@ async fn invoke_with_stream<'a>(
     }
 
     let cost = meter.take();
+    let cache = meter.take_cache_report();
     let mut finish_chunk =
         ResponseChunk::finish(model_name, final_usage.as_ref(), finish_reason.as_deref());
-    if let Some(usage) = &mut finish_chunk.usage {
-        usage.cost = cost;
+    if let Some(usage) = finish_chunk.usage.take() {
+        finish_chunk.usage = Some(ResponseUsage {
+            cost,
+            ..usage.with_cache_report(cache)
+        });
     }
     response.push_chunk(finish_chunk.clone());
     callback(finish_chunk).await?;
 
     if let Some(usage) = final_usage {
-        response.usage = ResponseUsage::from_rig(usage);
+        response.usage = ResponseUsage::from_rig(usage).with_cache_report(cache);
         response.usage.cost = cost;
     }
 

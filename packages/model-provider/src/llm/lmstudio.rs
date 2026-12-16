@@ -33,7 +33,8 @@ impl LMStudioModel {
         let client = LlamaCppClient::new(endpoint)
             .with_egress(egress)?
             .with_request_params(provider)?
-            .inline_media_only("LM Studio");
+            .inline_media_only("LM Studio")
+            .without_prompt_cache();
 
         Ok(LMStudioModel {
             client,

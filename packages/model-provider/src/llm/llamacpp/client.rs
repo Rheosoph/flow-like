@@ -167,6 +167,8 @@ pub struct LlamaCppClient {
     bearer_token: Option<String>,
     /// The name of a server that never downloads media links, such as LM Studio.
     inline_media_only: Option<&'static str>,
+    /// Asks llama-server to reuse the KV cache of the previous request's common prefix.
+    prompt_cache: bool,
     request_params: crate::request_params::RequestParams,
     // Some in-process transports (notably iOS MLX) own the loopback server
     // behind this client. Keep that runtime alive for every cloned completion
@@ -185,26 +187,33 @@ impl std::fmt::Debug for LlamaCppClient {
 }
 
 impl LlamaCppClient {
+    /// A client for llama-server.
     pub fn new(base_url: &str) -> Self {
         Self {
             base_url: base_url.to_string(),
             http_client: reqwest::Client::new(),
             bearer_token: None,
             inline_media_only: None,
+            prompt_cache: true,
             request_params: crate::request_params::RequestParams::default(),
             _keepalive: None,
         }
     }
 
+    /// A client for the MLX bridge, which speaks the same protocol without llama-server's
+    /// cache options.
     pub fn new_with_bearer_token(base_url: &str, bearer_token: impl Into<String>) -> Self {
         Self {
-            base_url: base_url.to_string(),
-            http_client: reqwest::Client::new(),
             bearer_token: Some(bearer_token.into()),
-            inline_media_only: None,
-            request_params: crate::request_params::RequestParams::default(),
-            _keepalive: None,
+            prompt_cache: false,
+            ..Self::new(base_url)
         }
+    }
+
+    /// For an OpenAI-compatible server other than llama-server, which has no `cache_prompt`.
+    pub fn without_prompt_cache(mut self) -> Self {
+        self.prompt_cache = false;
+        self
     }
 
     pub fn with_keepalive(mut self, keepalive: Arc<dyn Send + Sync>) -> Self {
@@ -266,6 +275,43 @@ pub struct CompletionResponse {
     pub model: String,
     pub choices: Vec<Choice>,
     pub usage: ApiUsage,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timings: Option<Timings>,
+}
+
+/// llama-server's own timing report; only the cache figure is read.
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub struct Timings {
+    /// Prompt tokens reused from the KV cache.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_n: Option<u64>,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub struct PromptTokensDetails {
+    #[serde(default)]
+    pub cached_tokens: u64,
+}
+
+/// Prompt tokens served from llama-server's KV cache: the OpenAI-style usage detail, else
+/// `timings.cache_n`. Never more than the prompt itself.
+fn cached_prompt_tokens(usage: &ApiUsage, timings: Option<&Timings>) -> u64 {
+    usage
+        .prompt_tokens_details
+        .as_ref()
+        .map(|details| details.cached_tokens)
+        .or_else(|| timings.and_then(|timings| timings.cache_n))
+        .unwrap_or(0)
+        .min(usage.prompt_tokens)
+}
+
+fn note_cache_reported(usage: &ApiUsage, timings: Option<&Timings>) {
+    if usage.prompt_tokens_details.is_some() || timings.is_some_and(|t| t.cache_n.is_some()) {
+        crate::cost_meter::note_reported(crate::response::CacheReport {
+            read: true,
+            write: false,
+        });
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -308,6 +354,8 @@ pub struct ApiUsage {
     pub prompt_tokens: u64,
     pub completion_tokens: u64,
     pub total_tokens: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_tokens_details: Option<PromptTokensDetails>,
 }
 
 impl TryFrom<CompletionResponse> for completion::CompletionResponse<CompletionResponse> {
@@ -357,6 +405,7 @@ impl TryFrom<CompletionResponse> for completion::CompletionResponse<CompletionRe
         let choice = OneOrMany::many(assistant_contents)
             .map_err(|_| CompletionError::ResponseError("No content provided".to_owned()))?;
 
+        note_cache_reported(&resp.usage, resp.timings.as_ref());
         Ok(completion::CompletionResponse {
             choice,
             message_id: None,
@@ -365,7 +414,7 @@ impl TryFrom<CompletionResponse> for completion::CompletionResponse<CompletionRe
                 output_tokens: resp.usage.completion_tokens,
                 total_tokens: resp.usage.total_tokens,
                 cache_creation_input_tokens: 0,
-                cached_input_tokens: 0,
+                cached_input_tokens: cached_prompt_tokens(&resp.usage, resp.timings.as_ref()),
                 tool_use_prompt_tokens: 0,
                 reasoning_tokens: 0,
             },
@@ -415,6 +464,8 @@ pub struct StreamingChoice {
 pub struct StreamingChunk {
     pub choices: Vec<StreamingChoice>,
     pub usage: Option<ApiUsage>,
+    #[serde(default)]
+    pub timings: Option<Timings>,
 }
 
 #[derive(Clone)]
@@ -1448,6 +1499,10 @@ impl CompletionModel {
             request_payload["max_tokens"] = json!(max_tokens);
         }
 
+        if self.client.prompt_cache {
+            request_payload["cache_prompt"] = json!(true);
+        }
+
         if !completion_request.tools.is_empty() {
             request_payload["tools"] = json!(
                 completion_request
@@ -1889,6 +1944,8 @@ pub struct StreamingCompletionResponse {
     pub prompt_tokens: u64,
     pub completion_tokens: u64,
     pub total_tokens: u64,
+    #[serde(default)]
+    pub cached_tokens: u64,
 }
 
 impl GetTokenUsage for StreamingCompletionResponse {
@@ -1898,7 +1955,7 @@ impl GetTokenUsage for StreamingCompletionResponse {
             output_tokens: self.completion_tokens,
             total_tokens: self.total_tokens,
             cache_creation_input_tokens: 0,
-            cached_input_tokens: 0,
+            cached_input_tokens: self.cached_tokens,
             tool_use_prompt_tokens: 0,
             reasoning_tokens: 0,
         })
@@ -2011,6 +2068,7 @@ impl completion::CompletionModel for CompletionModel {
         let stream = Box::pin(stream! {
             let mut tool_calls: BTreeMap<usize, AccumulatedToolCall> = BTreeMap::new();
             let mut final_usage: Option<ApiUsage> = None;
+            let mut final_timings: Option<Timings> = None;
             let mut streamed_text = String::new();
             let mut buffered_text_chunks = Vec::new();
             let mut think_tag_parser = ThinkTagParser::default();
@@ -2095,6 +2153,9 @@ impl completion::CompletionModel for CompletionModel {
                         if let Some(usage) = chunk.usage {
                             final_usage = Some(usage);
                         }
+                        if let Some(timings) = chunk.timings {
+                            final_timings = Some(timings);
+                        }
                     }
                     Err(e) => {
                         let error_str = e.to_string();
@@ -2170,11 +2231,13 @@ impl completion::CompletionModel for CompletionModel {
             }
 
             if let Some(usage) = final_usage {
+                note_cache_reported(&usage, final_timings.as_ref());
                 yield Ok(streaming::RawStreamingChoice::FinalResponse(
                     StreamingCompletionResponse {
                         prompt_tokens: usage.prompt_tokens,
                         completion_tokens: usage.completion_tokens,
                         total_tokens: usage.total_tokens,
+                        cached_tokens: cached_prompt_tokens(&usage, final_timings.as_ref()),
                     }
                 ));
             }
@@ -2863,7 +2926,9 @@ mod tests {
                 prompt_tokens: 1,
                 completion_tokens: 2,
                 total_tokens: 3,
+                prompt_tokens_details: None,
             },
+            timings: None,
         };
 
         let converted: completion::CompletionResponse<CompletionResponse> =
@@ -2897,6 +2962,122 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(alias.reasoning_content.as_deref(), Some("aliased plan"));
+    }
+
+    fn hello_request(additional_params: Option<Value>) -> CompletionRequest {
+        CompletionRequest {
+            model: None,
+            preamble: None,
+            chat_history: OneOrMany::one(message::Message::user("Say hello")),
+            documents: Vec::new(),
+            tools: Vec::new(),
+            temperature: None,
+            max_tokens: None,
+            tool_choice: None,
+            additional_params,
+            output_schema: None,
+        }
+    }
+
+    #[test]
+    fn only_llama_server_is_asked_to_reuse_its_prompt_cache() {
+        let payload = |client: LlamaCppClient, params: Option<Value>| {
+            CompletionModel::new(client, "model")
+                .create_completion_request(hello_request(params))
+                .unwrap()
+        };
+        assert_eq!(
+            payload(LlamaCppClient::new(DEFAULT_BASE_URL), None)["cache_prompt"],
+            true
+        );
+        assert_eq!(
+            payload(
+                LlamaCppClient::new(DEFAULT_BASE_URL),
+                Some(json!({"cache_prompt": false}))
+            )["cache_prompt"],
+            false
+        );
+        for client in [
+            LlamaCppClient::new_with_bearer_token(DEFAULT_BASE_URL, "token"),
+            LlamaCppClient::new(DEFAULT_BASE_URL).without_prompt_cache(),
+        ] {
+            assert!(payload(client, None).get("cache_prompt").is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn completions_report_the_prompt_tokens_served_from_cache() {
+        use crate::llm::test_support::{json_response, serve_once};
+        let answer = |usage: Value, timings: Option<Value>| {
+            let mut body = json!({
+                "id": "chatcmpl-1",
+                "object": "chat.completion",
+                "created": 1,
+                "model": "model",
+                "choices": [{"index": 0, "message": {"role": "assistant", "content": "hi"}, "finish_reason": "stop"}],
+                "usage": usage,
+            });
+            if let Some(timings) = timings {
+                body["timings"] = timings;
+            }
+            json_response(body)
+        };
+        for (response, cached) in [
+            (
+                answer(
+                    json!({"prompt_tokens": 100, "completion_tokens": 2, "total_tokens": 102, "prompt_tokens_details": {"cached_tokens": 80}}),
+                    Some(json!({"cache_n": 80, "prompt_n": 20, "predicted_n": 2})),
+                ),
+                80,
+            ),
+            (
+                answer(
+                    json!({"prompt_tokens": 100, "completion_tokens": 2, "total_tokens": 102}),
+                    Some(json!({"cache_n": 64, "prompt_n": 36})),
+                ),
+                64,
+            ),
+            (
+                answer(
+                    json!({"prompt_tokens": 100, "completion_tokens": 2, "total_tokens": 102}),
+                    None,
+                ),
+                0,
+            ),
+        ] {
+            let (endpoint, server) = serve_once(response).await;
+            let response = CompletionModel::new(LlamaCppClient::new(&endpoint), "model")
+                .completion(hello_request(None))
+                .await
+                .unwrap();
+            let body: Value = serde_json::from_str(&server.await.unwrap()).unwrap();
+            assert_eq!(body["cache_prompt"], true);
+            assert_eq!(response.usage.input_tokens, 100);
+            assert_eq!(response.usage.cached_input_tokens, cached);
+        }
+    }
+
+    #[tokio::test]
+    async fn streams_report_the_prompt_tokens_served_from_cache() {
+        use crate::llm::test_support::{serve_once, sse_response};
+        use futures::StreamExt;
+        let (endpoint, server) = serve_once(sse_response(&[
+            json!({"choices": [{"index": 0, "delta": {"content": "hi"}}]}),
+            json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}], "timings": {"cache_n": 90, "prompt_n": 10}}),
+            json!({"choices": [], "usage": {"prompt_tokens": 100, "completion_tokens": 1, "total_tokens": 101}}),
+        ]))
+        .await;
+        let mut stream = CompletionModel::new(LlamaCppClient::new(&endpoint), "model")
+            .stream(hello_request(None))
+            .await
+            .unwrap();
+        while let Some(item) = stream.next().await {
+            item.unwrap();
+        }
+        let body: Value = serde_json::from_str(&server.await.unwrap()).unwrap();
+        assert_eq!(body["cache_prompt"], true);
+        let usage = stream.response.unwrap().token_usage().unwrap();
+        assert_eq!((usage.input_tokens, usage.cached_input_tokens), (100, 90));
     }
 
     #[test]
