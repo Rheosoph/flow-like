@@ -22,6 +22,10 @@ pub use computer::{
     BotTextMethod,
 };
 #[cfg(feature = "execute")]
+pub use flow_like_browser::surface::{
+    SurfaceEvent as BotSurfaceEvent, SurfaceKind as BotSurfaceKind,
+};
+#[cfg(feature = "execute")]
 pub use permission::MissingPermission;
 #[cfg(feature = "execute")]
 pub use windows::{BotInput, BotWindowOp};

@@ -9,9 +9,16 @@
 //! `browser_open` can also ask for a tab in the owner's own browser ([`BrowserChoice::Owner`]).
 //! That is approved apart from the bot's browser: its grants are `owner_browser:<site>`, and a
 //! site approved for one browser is not approved for the other.
+//!
+//! `browser_act` answers with what changed since the bot's last look ([`delta`]), and what the
+//! page did between calls waits in the session's surface queue ([`surface`]).
 
+mod act;
 mod backend;
+mod delta;
+mod risk;
 mod solver;
+pub mod surface;
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -28,16 +35,20 @@ use serde_json::{Value, json};
 use crate::env::ToolEnv;
 use crate::error::{ToolError, ToolResult, code};
 use crate::files::handle_for;
+use crate::frame_gate::{Picture, PictureWish, gate_picture, push_part};
 use crate::layout::sanitize_name;
-use crate::outcome::{ToolImage, ToolOutput, shrink_string};
-use crate::secret_text::{Scrubber, fill_secrets};
+use crate::outcome::{ToolImage, ToolOutput};
+use crate::secret_text::Scrubber;
 use crate::spec::{Approval, ToolSpec, schema_of};
+use delta::{Look, cut_lines};
 
+pub use act::{BrowserActArgs, BrowserActStep, BrowserActionKind, MAX_ACT_STEPS, browser_act};
 pub use backend::{
     BrowserBackend, BrowserMode, BrowserScreen, BrowserStep, Challenge, Download, OpenOptions,
     PageState, ScrollTo, SnapshotRequest, SnapshotView, no_challenges, no_owner_browser,
 };
 pub use solver::{SOLVER_KEY_SECRET, SOLVER_SECRET};
+pub use surface::{SurfaceEvent, SurfaceKind, SurfaceQueue, drain_surface_events};
 
 pub const BROWSER_OPEN: &str = "browser_open";
 pub const BROWSER_SNAPSHOT: &str = "browser_snapshot";
@@ -124,34 +135,17 @@ pub struct BrowserSnapshotArgs {
     pub interactive_only: Option<bool>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum BrowserActionKind {
-    Click,
-    Type,
-    Select,
-    Press,
-    Scroll,
-}
-
 #[derive(Debug, Deserialize, JsonSchema)]
-pub struct BrowserActArgs {
-    /// What to do. `press` sends a key chord (`text`: Enter, Tab, Control+a); `scroll` takes
-    /// `text` up, down, top or bottom, or scrolls `ref` into view when `text` is empty.
-    pub action: BrowserActionKind,
-    /// An element reference from the latest `browser_snapshot`, such as `e12`. Optional for
-    /// `press` and for `scroll` of the page.
-    #[serde(default, rename = "ref")]
-    pub reference: Option<String>,
-    /// The text to type, the option to select, the key, or the scroll direction. To type a
-    /// password or token, write `{{secret:NAME}}` with the secret's name: the value is filled
-    /// in for you and never shown.
+pub struct BrowserScreenshotArgs {
+    /// Set when your last screenshot of this page is still visible to you: no picture comes
+    /// back if nothing changed since it. Leave it out for a whole picture.
     #[serde(default)]
-    pub text: Option<String>,
+    pub since_last: bool,
+    /// With `since_last`: only the part that changed, with a margin. The result's `crop` gives
+    /// where it sits in the full picture.
+    #[serde(default)]
+    pub crop: bool,
 }
-
-#[derive(Debug, Deserialize, JsonSchema)]
-pub struct BrowserScreenshotArgs {}
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct BrowserChallengeArgs {
@@ -187,18 +181,21 @@ pub fn specs() -> Vec<ToolSpec> {
         ),
         browser(
             BROWSER_SNAPSHOT,
-            "Read the current page as an accessibility tree. Interactive elements carry references such as e12 that browser_act takes.",
+            "Read the current page as an accessibility tree. Interactive elements carry references such as e12 that browser_act takes; a reference keeps its meaning as long as its element stays on the page.",
             Approval::None,
             false,
             schema_of::<BrowserSnapshotArgs>(),
         ),
-        browser(
-            BROWSER_ACT,
-            "Click, type into, select in, press a key on or scroll the current page. Take a fresh browser_snapshot after the page changes. Write {{secret:NAME}} to type a stored secret.",
-            Approval::None,
-            true,
-            schema_of::<BrowserActArgs>(),
-        ),
+        ToolSpec {
+            approval_args: &[crate::risk::CONFIRM],
+            ..browser(
+                BROWSER_ACT,
+                "Click, type into, select in, press a key on or scroll the current page; several steps at once with 'actions' (in order, stopping at the first that fails). The result shows only what changed since your last look: 'changes' lists new (+), changed (~) and removed (-) elements, plus the url, title or focus when they changed and 'events' such as dialogs and new tabs. References you hold stay valid unless listed as removed, so you need no browser_snapshot after an action. When the page loaded a new document or too much changed, the result has the whole page as 'snapshot' instead. Write {{secret:NAME}} to type a stored secret. A click, Enter or typing that cannot be undone (sending, deleting, buying, paying, entering credentials) is refused with confirmation_required before any step runs; repeat the call with the confirm values it names and the owner approves that exact call.",
+                Approval::None,
+                true,
+                schema_of::<BrowserActArgs>(),
+            )
+        },
         browser(
             BROWSER_SCREENSHOT,
             "Take a picture of the current page and look at it.",
@@ -241,6 +238,8 @@ struct StateInner {
     current: BrowserChoice,
     mode: BrowserMode,
     secrets: BTreeSet<String>,
+    /// The page as the bot last saw it: what the next action's changes are measured against.
+    look: Option<Look>,
 }
 
 impl StateInner {
@@ -291,6 +290,18 @@ impl BrowserState {
 
     fn secret_names(&self) -> BTreeSet<String> {
         self.lock().secrets.clone()
+    }
+
+    fn look(&self) -> Option<Look> {
+        self.lock().look.clone()
+    }
+
+    fn remember_look(&self, look: Look) {
+        self.lock().look = Some(look);
+    }
+
+    fn forget_look(&self) {
+        self.lock().look = None;
     }
 }
 
@@ -494,11 +505,14 @@ pub async fn browser_open(env: &dyn ToolEnv, args: BrowserOpenArgs) -> ToolResul
     };
     let options = OpenOptions { mode, proxy };
     state.approve(browser, &site);
+    surface::absorb(&surface::queue_of(env), backend.as_ref()).await;
+    state.forget_look();
     let mut page = match browser {
         BrowserChoice::Own => backend.open(url.as_str(), &options).await,
         BrowserChoice::Owner => backend.open_in_owner_browser(url.as_str(), &options).await,
     }
     .map_err(ToolError::from)?;
+    surface::take_lines(backend.as_ref()).await;
     state.enter(browser);
     state.set_mode(mode);
     let challenge = match backend.challenge().await.ok().flatten() {
@@ -542,29 +556,28 @@ pub async fn browser_snapshot(
         if backend.current().await.map_err(ToolError::from)?.is_none() {
             return Err(no_page());
         }
+        let interactive_only = args.interactive_only.unwrap_or(false);
         let view = backend
             .snapshot(SnapshotRequest {
-                max_chars,
-                interactive_only: args.interactive_only.unwrap_or(false),
+                max_chars: MAX_SNAPSHOT_CHARS,
+                interactive_only,
             })
             .await
             .map_err(ToolError::from)?;
         enforce_site(backend.as_ref(), &state, &view.page).await?;
-        let cut = view.text.len() > max_chars;
-        let text = if cut {
-            shrink_string(&view.text, max_chars)
-        } else {
-            view.text
-        };
+        let look = Look::of(view, interactive_only, max_chars);
+        let (text, cut) = cut_lines(&look.text, max_chars);
         let mut result = json!({
-            "url": view.page.url,
-            "title": view.page.title,
+            "url": look.url,
+            "title": look.title,
             "snapshot": text,
             "observation": backend.observation().await.ok().flatten(),
         });
+        let truncated = look.truncated || cut;
+        state.remember_look(look);
         let challenge = backend.challenge().await.ok().flatten();
         report_challenge(&mut result, challenge, state.mode());
-        Ok(ToolOutput::new(result).truncated(view.truncated || cut))
+        Ok(ToolOutput::new(result).truncated(truncated))
     }
     .await;
     finish(result, &scrubber)
@@ -574,125 +587,9 @@ fn no_page() -> ToolError {
     ToolError::not_found("No page is open; call browser_open first")
 }
 
-fn require_ref(args: &BrowserActArgs) -> ToolResult<String> {
-    args.reference
-        .as_deref()
-        .map(str::trim)
-        .filter(|reference| !reference.is_empty())
-        .map(str::to_string)
-        .ok_or_else(|| {
-            ToolError::invalid(
-                "This action needs 'ref', an element reference from browser_snapshot",
-            )
-        })
-}
-
-fn require_text(args: &BrowserActArgs, what: &str) -> ToolResult<String> {
-    args.text
-        .clone()
-        .filter(|text| !text.is_empty())
-        .ok_or_else(|| ToolError::invalid(format!("This action needs 'text': {what}")))
-}
-
-fn scroll_target(text: Option<&str>) -> ToolResult<ScrollTo> {
-    match text.map(|t| t.trim().to_ascii_lowercase()).as_deref() {
-        None | Some("") => Ok(ScrollTo::IntoView),
-        Some("up") => Ok(ScrollTo::Up),
-        Some("down") => Ok(ScrollTo::Down),
-        Some("top") => Ok(ScrollTo::Top),
-        Some("bottom") => Ok(ScrollTo::Bottom),
-        Some(other) => Err(ToolError::invalid(format!(
-            "Scroll 'text' is up, down, top or bottom, not '{other}'"
-        ))),
-    }
-}
-
-pub async fn browser_act(env: &dyn ToolEnv, args: BrowserActArgs) -> ToolResult<ToolOutput> {
-    let backend = backend_of(env)?;
-    let state = state_of(env);
-    let mut scrubber = Scrubber::load(env, &state.secret_names()).await;
-    let mut used = BTreeSet::new();
-    let result = act_inner(
-        env,
-        backend.as_ref(),
-        &state,
-        &args,
-        &mut scrubber,
-        &mut used,
-    )
-    .await;
-    state.remember_secrets(&used);
-    finish(result, &scrubber)
-}
-
-async fn act_inner(
-    env: &dyn ToolEnv,
-    backend: &dyn BrowserBackend,
-    state: &BrowserState,
-    args: &BrowserActArgs,
-    scrubber: &mut Scrubber,
-    used: &mut BTreeSet<String>,
-) -> ToolResult<ToolOutput> {
-    if backend.current().await.map_err(ToolError::from)?.is_none() {
-        return Err(no_page());
-    }
-    let step = match args.action {
-        BrowserActionKind::Click => BrowserStep::Click {
-            reference: require_ref(args)?,
-        },
-        BrowserActionKind::Type => {
-            let text = require_text(args, "what to type")?;
-            BrowserStep::Type {
-                reference: require_ref(args)?,
-                text: fill_secrets(env, &text, scrubber, used).await?,
-            }
-        }
-        BrowserActionKind::Select => {
-            let value = require_text(args, "the option to select")?;
-            BrowserStep::Select {
-                reference: require_ref(args)?,
-                value: fill_secrets(env, &value, scrubber, used).await?,
-            }
-        }
-        BrowserActionKind::Press => BrowserStep::Press {
-            reference: args.reference.clone().filter(|r| !r.trim().is_empty()),
-            key: require_text(args, "the key, such as Enter or Control+a")?,
-        },
-        BrowserActionKind::Scroll => {
-            let direction = scroll_target(args.text.as_deref())?;
-            let reference = args.reference.clone().filter(|r| !r.trim().is_empty());
-            if direction == ScrollTo::IntoView && reference.is_none() {
-                return Err(ToolError::invalid(
-                    "Scroll needs 'ref' or 'text' (up, down, top, bottom)",
-                ));
-            }
-            BrowserStep::Scroll {
-                reference,
-                direction,
-            }
-        }
-    };
-    let page = backend.act(&step).await.map_err(ToolError::from)?;
-    enforce_site(backend, state, &page).await?;
-    let mut result = page_json(&page);
-    if let Some(object) = result.as_object_mut() {
-        if let Ok(Some(observation)) = backend.observation().await {
-            object.insert("observation".into(), json!(observation));
-        }
-        object.insert("action".into(), json!(args.action));
-        object.insert(
-            "note".into(),
-            json!("Take a new browser_snapshot before using more references"),
-        );
-    }
-    let challenge = backend.challenge().await.ok().flatten();
-    report_challenge(&mut result, challenge, state.mode());
-    save_downloads(env, backend, ToolOutput::new(result)).await
-}
-
 pub async fn browser_screenshot(
     env: &dyn ToolEnv,
-    _args: BrowserScreenshotArgs,
+    args: BrowserScreenshotArgs,
 ) -> ToolResult<ToolOutput> {
     let backend = backend_of(env)?;
     let state = state_of(env);
@@ -710,12 +607,27 @@ pub async fn browser_screenshot(
         "bytes": png.len(),
         "observation": &capture.observation,
     }));
+    let wish = PictureWish {
+        since_last: args.since_last,
+        crop: args.crop,
+    };
+    let label = format!("Screenshot of {}", page.url);
+    match gate_picture(env, "browser", &page.url, &png, wish) {
+        Picture::Skip(message) => {
+            output.result["bytes"] = json!(0);
+            output.result["unchanged"] = json!(true);
+            output.result["message"] = json!(message);
+            return Ok(output);
+        }
+        Picture::Part(rect) if push_part(&mut output, &label, &png, rect) => return Ok(output),
+        Picture::Part(_) | Picture::Whole => {}
+    }
     let mut annotated = ToolOutput::new(json!({}));
     if crate::interaction_image::append(&mut annotated, &png, capture.observation.as_ref()) {
         output.result["feedback_legend"] = json!(crate::interaction_image::LEGEND);
     }
     output.images.push(ToolImage {
-        label: format!("Screenshot of {}", page.url),
+        label,
         mime: "image/png".into(),
         data: Bytes::from(png),
     });

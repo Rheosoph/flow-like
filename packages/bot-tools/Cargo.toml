@@ -63,6 +63,7 @@ flow-like-catalog-llm = { workspace = true, optional = true }
 flow-like-catalog-media-document = { workspace = true, optional = true }
 flow-like-catalog-media-image = { workspace = true, optional = true }
 flow-like-catalog-processing = { workspace = true, optional = true }
+flow-like-frame-gate.workspace = true
 flow-like-model-provider.workspace = true
 flow-like-runtime = { workspace = true, optional = true }
 flow-like-storage = { workspace = true, features = ["database-runtime"] }
@@ -76,6 +77,8 @@ schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+tracing.workspace = true
+urlencoding.workspace = true
 zip.workspace = true
 
 [target.'cfg(unix)'.dependencies]

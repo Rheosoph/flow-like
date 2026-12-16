@@ -10,17 +10,21 @@ use async_trait::async_trait;
 use dashmap::DashMap;
 use flow_like_bot_tools::browser::{
     BrowserBackend, BrowserMode, BrowserScreen, BrowserStep, Challenge, Download, OpenOptions,
-    PageState, ScrollTo, SnapshotRequest, SnapshotView, no_owner_browser,
+    PageState, ScrollTo, SnapshotRequest, SnapshotView, SurfaceEvent, SurfaceKind,
+    no_owner_browser,
 };
 use flow_like_bot_tools::computer::{
-    ComputerAction, ComputerBackend, DisplaySummary, PointerButton, ReadText, Screen,
-    ScrollDirection, TextMethod, TextSource, WindowBounds, WindowOp, WindowSummary,
+    ComputerAction, ComputerBackend, DisplaySummary, ElementOp, PointerButton, ReadText, Screen,
+    ScrollDirection, TextMethod, TextSource, UiBounds, UiNode, WindowBounds, WindowOp,
+    WindowSummary,
 };
 use flow_like_bot_tools::error::{ToolError, code};
 use flow_like_catalog_automation::bot_driver::{
     BotBrowser, BotBrowserOptions, BotChallenge, BotComputer, BotInput, BotPointerButton, BotProxy,
-    BotScroll, BotScrollDirection, BotStep, BotTextMethod, BotWindowOp, MissingPermission,
+    BotScroll, BotScrollDirection, BotStep, BotSurfaceEvent, BotSurfaceKind, BotTextMethod,
+    BotWindowOp, MissingPermission,
 };
+use flow_like_catalog_automation::computer::accessibility::AccessibilityNode;
 use flow_like_catalog_automation::computer::window::WindowInfo;
 use flow_like_types::interaction_observation::InteractionObservation;
 use flow_like_types::{Bytes, Result, anyhow};
@@ -439,7 +443,19 @@ impl BrowserBackend for LocalBrowser {
             },
             text: snapshot.text,
             truncated: snapshot.truncated,
+            document: snapshot.document,
         })
+    }
+
+    async fn surface_events(&self) -> Result<Vec<SurfaceEvent>> {
+        let Some(browser) = self.running().await else {
+            return Ok(Vec::new());
+        };
+        Ok(browser
+            .take_surface_events()
+            .into_iter()
+            .map(surface_event)
+            .collect())
     }
 
     async fn act(&self, step: &BrowserStep) -> Result<PageState> {
@@ -554,6 +570,53 @@ fn window_op(op: WindowOp) -> BotWindowOp {
         WindowOp::Maximize => BotWindowOp::Maximize,
         WindowOp::Move => BotWindowOp::Move,
         WindowOp::Resize => BotWindowOp::Resize,
+    }
+}
+
+fn surface_event(event: BotSurfaceEvent) -> SurfaceEvent {
+    let kind = match event.kind {
+        BotSurfaceKind::Navigated => SurfaceKind::Navigated,
+        BotSurfaceKind::DialogOpened => SurfaceKind::DialogOpened,
+        BotSurfaceKind::DialogClosed => SurfaceKind::DialogClosed,
+        BotSurfaceKind::DownloadStarted => SurfaceKind::DownloadStarted,
+        BotSurfaceKind::DownloadFinished => SurfaceKind::DownloadFinished,
+        BotSurfaceKind::DownloadFailed => SurfaceKind::DownloadFailed,
+        BotSurfaceKind::TabOpened => SurfaceKind::TabOpened,
+        BotSurfaceKind::TabClosed => SurfaceKind::TabClosed,
+        BotSurfaceKind::Dropped => SurfaceKind::Dropped,
+    };
+    SurfaceEvent::new(kind, event.detail)
+}
+
+/// An element of no known role keeps the platform's own role when it shows something, so the
+/// bot still sees what kind of thing it is; an empty one stays `other` and is left out.
+fn ui_node(node: AccessibilityNode) -> UiNode {
+    let shows = |text: &Option<String>| text.as_deref().is_some_and(|t| !t.trim().is_empty());
+    let secure = {
+        let native = node.role.to_ascii_lowercase();
+        native.contains("secure") || native.contains("password")
+    };
+    let role = match node.normalized_role.as_str() {
+        "" | "other" if shows(&node.name) || shows(&node.value) => node.role,
+        "" => "other".to_string(),
+        normalized => normalized.to_string(),
+    };
+    UiNode {
+        role,
+        name: node.name.unwrap_or_default(),
+        value: node.value,
+        states: node.normalized_states,
+        children: node.children.into_iter().map(ui_node).collect(),
+        id: node.native_id,
+        bounds: node.bounds.map(|bounds| UiBounds {
+            x: bounds.x,
+            y: bounds.y,
+            width: bounds.width,
+            height: bounds.height,
+        }),
+        description: node.description.filter(|text| !text.trim().is_empty()),
+        actions: node.normalized_actions,
+        secure,
     }
 }
 
@@ -723,6 +786,67 @@ impl ComputerBackend for LocalComputer {
                 BotTextMethod::Clipboard => TextMethod::Clipboard,
             },
         })
+    }
+
+    async fn frontmost(&self) -> Result<Option<WindowSummary>> {
+        Ok(self.inner.frontmost().await.map_err(typed)?.map(summary))
+    }
+
+    async fn ui_tree(&self, window: Option<&str>, depth: usize) -> Result<UiNode> {
+        self.touch();
+        Ok(ui_node(
+            self.inner.ui_tree(window, depth).await.map_err(typed)?,
+        ))
+    }
+
+    async fn act_element(&self, element: &UiNode, op: &ElementOp) -> Result<String> {
+        self.touch();
+        let accessibility = |action: &'static str, value: String| async move {
+            let id = element.id.as_deref().ok_or_else(|| {
+                anyhow!("The element has no accessibility handle; click its position instead")
+            })?;
+            self.inner
+                .accessibility_action(id, action, &value)
+                .await
+                .map_err(typed)
+        };
+        let click_centre = |button: PointerButton, count: u32| async move {
+            let centre = element
+                .bounds
+                .filter(|bounds| bounds.width > 0 && bounds.height > 0)
+                .map(|bounds| bounds.centre())
+                .ok_or_else(|| anyhow!("The element has no position to click"))?;
+            self.inner
+                .click_desktop(centre, pointer(button), count)
+                .await
+                .map_err(typed)
+        };
+        match op {
+            ElementOp::Press { button, count } => {
+                let invokable = *button == PointerButton::Left
+                    && *count == 1
+                    && element.actions.iter().any(|action| action == "invoke");
+                if invokable && accessibility("invoke", String::new()).await.is_ok() {
+                    return Ok(format!("Pressed {} {:?}", element.role, element.name));
+                }
+                click_centre(*button, *count).await
+            }
+            ElementOp::Focus => {
+                accessibility("focus", String::new()).await?;
+                Ok(format!("Focused {} {:?}", element.role, element.name))
+            }
+            ElementOp::SetValue { text } => {
+                accessibility("set_value", text.clone()).await?;
+                Ok(format!(
+                    "Set the value of {} {:?}",
+                    element.role, element.name
+                ))
+            }
+        }
+    }
+
+    async fn desktop_point(&self, x: f64, y: f64) -> Result<Option<(i32, i32)>> {
+        Ok(self.inner.desktop_point(x, y).ok())
     }
 }
 

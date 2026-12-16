@@ -68,6 +68,7 @@ impl BrowserBackend for FakeBrowser {
             page: page("https://a.example/"),
             text: format!("limit {}", request.max_chars),
             truncated: request.interactive_only,
+            document: None,
         })
     }
     async fn act(&self, step: &BrowserStep) -> Result<PageState> {

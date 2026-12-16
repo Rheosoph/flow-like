@@ -9,11 +9,11 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use flow_like_bot_tools::browser::{
     BrowserBackend, BrowserScreen, BrowserStep, Challenge, Download, OpenOptions, PageState,
-    SnapshotRequest, SnapshotView,
+    SnapshotRequest, SnapshotView, SurfaceEvent,
 };
 use flow_like_bot_tools::computer::{
-    ComputerAction, ComputerBackend, ReadText, Screen, TextSource, WindowBounds, WindowOp,
-    WindowSummary,
+    ComputerAction, ComputerBackend, ElementOp, ReadText, Screen, TextSource, UiNode, WindowBounds,
+    WindowOp, WindowSummary,
 };
 use flow_like_types::{Bytes, Result, anyhow};
 use serde::Deserialize;
@@ -99,6 +99,25 @@ struct ReadTextParams {
 }
 
 #[derive(Deserialize)]
+struct UiTreeParams {
+    #[serde(default)]
+    window: Option<String>,
+    depth: usize,
+}
+
+#[derive(Deserialize)]
+struct ActElementParams {
+    element: UiNode,
+    op: ElementOp,
+}
+
+#[derive(Deserialize)]
+struct PixelParams {
+    x: f64,
+    y: f64,
+}
+
+#[derive(Deserialize)]
 struct InjectParams {
     event: InputEvent,
     width: u32,
@@ -130,7 +149,12 @@ async fn dispatch(playground: &dyn Playground, method: &str, value: Value) -> Re
                     interactive_only: p.interactive_only,
                 })
                 .await?;
-            json!({ "page": WirePage::from(view.page), "text": view.text, "truncated": view.truncated })
+            json!({ "page": WirePage::from(view.page), "text": view.text, "truncated": view.truncated,
+                "document": view.document })
+        }
+        "browser.surface" => {
+            let p: ConvParams = params(method, value)?;
+            json!(browser(p.conv).surface_events().await?)
         }
         "browser.act" => {
             let p: StepParams = params(method, value)?;
@@ -211,6 +235,24 @@ async fn dispatch(playground: &dyn Playground, method: &str, value: Value) -> Re
         "computer.read_text" => {
             let p: ReadTextParams = params(method, value)?;
             json!(playground.computer().read_text(p.source, p.at).await?)
+        }
+        "computer.frontmost" => json!(playground.computer().frontmost().await?),
+        "computer.ui_tree" => {
+            let p: UiTreeParams = params(method, value)?;
+            json!(
+                playground
+                    .computer()
+                    .ui_tree(p.window.as_deref(), p.depth)
+                    .await?
+            )
+        }
+        "computer.act_element" => {
+            let p: ActElementParams = params(method, value)?;
+            json!(playground.computer().act_element(&p.element, &p.op).await?)
+        }
+        "computer.desktop_point" => {
+            let p: PixelParams = params(method, value)?;
+            json!(playground.computer().desktop_point(p.x, p.y).await?)
         }
         "capture" => match playground.capture().await? {
             Some(shot) => {
@@ -599,8 +641,23 @@ impl BrowserBackend for RemoteBrowser {
         Ok(SnapshotView {
             page: page_of(value.get("page").cloned().unwrap_or(Value::Null))?,
             text: field(value.clone(), "text")?,
-            truncated: field(value, "truncated")?,
+            truncated: field(value.clone(), "truncated")?,
+            document: value
+                .get("document")
+                .and_then(Value::as_str)
+                .map(str::to_string),
         })
+    }
+
+    async fn surface_events(&self) -> Result<Vec<SurfaceEvent>> {
+        let Some(value) = self
+            .remote
+            .call_if_running("browser.surface", json!({ "conv": self.conv }))
+            .await?
+        else {
+            return Ok(Vec::new());
+        };
+        serde_json::from_value(value).map_err(|e| anyhow!("Bad surface event list: {e}"))
     }
 
     async fn act(&self, step: &BrowserStep) -> Result<PageState> {
@@ -734,5 +791,51 @@ impl ComputerBackend for RemoteComputer {
             .call("computer.read_text", json!({ "source": source, "at": at }))
             .await?;
         serde_json::from_value(value).map_err(|e| anyhow!("Bad answer to computer.read_text: {e}"))
+    }
+
+    async fn frontmost(&self) -> Result<Option<WindowSummary>> {
+        let Some(value) = self
+            .remote
+            .call_if_running("computer.frontmost", json!({}))
+            .await?
+        else {
+            return Ok(None);
+        };
+        serde_json::from_value(value).map_err(|e| anyhow!("Bad answer to computer.frontmost: {e}"))
+    }
+
+    async fn ui_tree(&self, window: Option<&str>, depth: usize) -> Result<UiNode> {
+        let value = self
+            .remote
+            .call(
+                "computer.ui_tree",
+                json!({ "window": window, "depth": depth }),
+            )
+            .await?;
+        serde_json::from_value(value).map_err(|e| anyhow!("Bad answer to computer.ui_tree: {e}"))
+    }
+
+    async fn act_element(&self, element: &UiNode, op: &ElementOp) -> Result<String> {
+        let value = self
+            .remote
+            .call(
+                "computer.act_element",
+                json!({ "element": element, "op": op }),
+            )
+            .await?;
+        serde_json::from_value(value)
+            .map_err(|e| anyhow!("Bad answer to computer.act_element: {e}"))
+    }
+
+    async fn desktop_point(&self, x: f64, y: f64) -> Result<Option<(i32, i32)>> {
+        let Some(value) = self
+            .remote
+            .call_if_running("computer.desktop_point", json!({ "x": x, "y": y }))
+            .await?
+        else {
+            return Ok(None);
+        };
+        serde_json::from_value(value)
+            .map_err(|e| anyhow!("Bad answer to computer.desktop_point: {e}"))
     }
 }

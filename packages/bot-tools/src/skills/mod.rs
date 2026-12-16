@@ -11,7 +11,8 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use flow_like_types::Result;
 use flow_like_types::bot_skill::{
-    BotSkill, CreateBotSkill, SkillStatus, check_fields, check_tools, framed_body, skill_dir,
+    APP_NOTES_SKILL, BotSkill, CreateBotSkill, SkillStatus, check_fields, check_tools, framed_body,
+    skill_dir,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -167,6 +168,11 @@ async fn active(host: &dyn SkillHost, name: &str) -> ToolResult<BotSkill> {
 }
 
 pub async fn skill_load(env: &dyn ToolEnv, args: SkillLoadArgs) -> ToolResult<ToolOutput> {
+    if args.name.trim() == APP_NOTES_SKILL {
+        return Err(ToolError::not_found(format!(
+            "You have no active skill named '{APP_NOTES_SKILL}'"
+        )));
+    }
     let host = host(env)?;
     let skill = active(host.as_ref(), &args.name).await?;
     let workspace = env.scope().workspace.clone();

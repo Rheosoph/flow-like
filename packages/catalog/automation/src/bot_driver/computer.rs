@@ -610,6 +610,68 @@ impl BotComputer {
         Ok(format!("Clicked {button:?} x{count} at ({x}, {y})"))
     }
 
+    /// Where a pixel of the latest screenshot lies on the desktop, in input coordinates.
+    pub fn desktop_point(&self, x: f64, y: f64) -> flow_like_types::Result<(i32, i32)> {
+        self.latest_capture()?.frame.pixel_to_input(x, y)
+    }
+
+    /// Clicks at a desktop position (input coordinates), as an accessible element's centre.
+    pub async fn click_desktop(
+        &self,
+        point: (i32, i32),
+        button: BotPointerButton,
+        count: u32,
+    ) -> flow_like_types::Result<String> {
+        let _operation = self.operation.lock().await;
+        self.begin_action("click", Some(point));
+        let enigo_button = match button {
+            BotPointerButton::Left => enigo::Button::Left,
+            BotPointerButton::Right => enigo::Button::Right,
+            BotPointerButton::Middle => enigo::Button::Middle,
+        };
+        let result = self
+            .with_input(move |input, cancel| {
+                gestures::click(
+                    input,
+                    point,
+                    enigo_button,
+                    count,
+                    "",
+                    CLICK_DELAY_MS,
+                    cancel,
+                )
+            })
+            .await;
+        self.finish_action(&result);
+        result?;
+        Ok(format!(
+            "Clicked {button:?} x{count} at the element's centre ({}, {})",
+            point.0, point.1
+        ))
+    }
+
+    /// Runs an accessibility action (invoke, focus, select, expand, collapse, set_value) on the
+    /// element `native_id` names, without moving the pointer.
+    pub async fn accessibility_action(
+        &self,
+        native_id: &str,
+        action: &str,
+        value: &str,
+    ) -> flow_like_types::Result<()> {
+        permission::require(AutomationCapability::Accessibility).await?;
+        let _operation = self.operation.lock().await;
+        let cancellation = self
+            .cancellation
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let element = crate::computer::accessibility::AccessibilityNode {
+            native_id: Some(native_id.to_owned()),
+            ..Default::default()
+        };
+        native::accessibility_action(&element, action, value, Some(cancellation)).await
+    }
+
     pub async fn move_to(&self, x: f64, y: f64) -> flow_like_types::Result<String> {
         let _operation = self.operation.lock().await;
         let (captured, point) = self.prepare_action("move", Some((x, y)))?;

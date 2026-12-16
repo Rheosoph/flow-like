@@ -109,6 +109,11 @@ fn connector_ask_message(tool: &str, args: &Value) -> String {
 }
 
 fn ask_message(tool: &str, args: &Value) -> String {
+    if tools::risk::is_per_action(tool, args)
+        && let Some(message) = tools::risk::ask_message(args)
+    {
+        return message;
+    }
     if let Some(message) = tools::crew::ask_message(tool, args) {
         return message;
     }

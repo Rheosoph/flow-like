@@ -4,10 +4,16 @@
 
 mod backend;
 #[cfg(test)]
+mod element_tests;
+mod elements;
+mod target;
+#[cfg(test)]
 mod tests;
+mod ui;
 
 use std::collections::BTreeSet;
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use flow_like_types::Bytes;
 use flow_like_types::bot_message::WorkspaceHandle;
@@ -16,17 +22,20 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::browser::surface::{describe_window, note_frontmost};
 use crate::env::ToolEnv;
 use crate::error::{ToolError, ToolResult, code};
 use crate::files::{handle_for, sha256_hex, workspace_of};
+use crate::frame_gate::{Picture, PictureWish, Rect, forget, gate_picture, push_part};
 use crate::layout::SCREENSHOTS_DIR;
 use crate::outcome::{ToolImage, ToolOutput};
 use crate::secret_text::{Scrubber, fill_secrets};
 use crate::spec::{Approval, ToolSpec, schema_of};
 
 pub use backend::{
-    ComputerAction, ComputerBackend, DisplaySummary, PointerButton, ReadText, Screen,
-    ScrollDirection, TextMethod, TextSource, WindowBounds, WindowOp, WindowSummary, not_supported,
+    ComputerAction, ComputerBackend, DisplaySummary, ElementOp, PointerButton, ReadText, Screen,
+    ScrollDirection, TextMethod, TextSource, UiBounds, UiNode, WindowBounds, WindowOp,
+    WindowSummary, not_supported,
 };
 
 pub const COMPUTER_SCREENSHOT: &str = "computer_screenshot";
@@ -46,6 +55,13 @@ const DEFAULT_READ_CHARS: usize = 20_000;
 const MAX_READ_CHARS: usize = 100_000;
 const MAX_LAUNCH_ARGS: usize = 32;
 const MAX_LAUNCH_CHARS: usize = 2_000;
+/// How often `computer_wait` looks at the focused window; a slow accessibility read is repeated
+/// no sooner than twice its own duration.
+const WAIT_POLL: Duration = Duration::from_millis(250);
+/// After a change `computer_wait` gives the window this long to finish drawing.
+const WAIT_SETTLE: Duration = Duration::from_millis(300);
+const UI_KEY: &str = "computer:ui";
+const UI_TTL: Duration = Duration::from_secs(60 * 60);
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ComputerScreenshotArgs {
@@ -61,6 +77,15 @@ pub struct ComputerScreenshotArgs {
     /// your reply with file_attach. Default false.
     #[serde(default)]
     pub keep: bool,
+    /// Set when your last screenshot of this screen is still visible to you: no picture comes
+    /// back if nothing changed since it. Leave it out for a whole picture. Ignored with 'keep'.
+    #[serde(default)]
+    pub since_last: bool,
+    /// With `since_last`: only the part that changed, with a margin. The result's `crop` gives
+    /// where it sits: computer_act coordinates stay pixels of the whole screen, so add its x
+    /// and y to what you see in the part.
+    #[serde(default)]
+    pub crop: bool,
     /// Set by the host, never by the model: see [`show_in_room_args`].
     #[serde(default)]
     #[schemars(skip)]
@@ -161,9 +186,44 @@ pub enum ComputerActionKind {
     Move,
 }
 
+impl ComputerActionKind {
+    fn key(self) -> &'static str {
+        match self {
+            Self::Click => "click",
+            Self::DoubleClick => "double_click",
+            Self::TripleClick => "triple_click",
+            Self::Type => "type",
+            Self::Paste => "paste",
+            Self::SelectAll => "select_all",
+            Self::Drag => "drag",
+            Self::Key => "key",
+            Self::Scroll => "scroll",
+            Self::Move => "move",
+        }
+    }
+}
+
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ComputerActArgs {
     pub action: ComputerActionKind,
+    /// An element number from your latest computer_read_text with source ui, instead of 'x' and
+    /// 'y' (click, double_click, triple_click, type, paste, select_all). Preferred: it presses
+    /// the control through accessibility where the app allows, without moving the owner's
+    /// pointer. Refused as stale_target when the element changed since you read it.
+    #[serde(default)]
+    pub element: Option<u32>,
+    /// With 'element': the number of the read it came from (the result of computer_read_text
+    /// names it); the latest read when left out.
+    #[serde(default)]
+    pub table: Option<u32>,
+    /// Set only when a refused call (confirmation_required) tells you to: the exact value it
+    /// gave. Irreversible actions (sending, deleting, paying, entering credentials) run only
+    /// after the owner approves that exact action.
+    #[serde(default)]
+    pub confirm: Option<String>,
+    /// Set with 'confirm': the exact description the refused call gave.
+    #[serde(default, alias = "confirmWhat")]
+    pub confirm_what: Option<String>,
     /// Horizontal pixel of the latest screenshot (click, double_click, triple_click, move,
     /// scroll, the start of a drag; optional for select_all).
     #[serde(default)]
@@ -193,11 +253,30 @@ pub struct ComputerActArgs {
     pub amount: Option<u32>,
 }
 
+/// What `computer_read_text` reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ReadSource {
+    #[default]
+    Field,
+    Selection,
+    Ui,
+}
+
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ComputerReadTextArgs {
     /// field (default): the focused text field's whole text. selection: only the selected text.
+    /// ui: the controls and text of a window from its accessibility tree (role, name, value,
+    /// states), without a picture.
     #[serde(default)]
-    pub source: TextSource,
+    pub source: ReadSource,
+    /// ui: a window id or part of a title from computer_windows; the focused window when left out.
+    #[serde(default)]
+    pub window: Option<String>,
+    /// ui: only what changed since your last ui read of the same window: new (+), changed (~)
+    /// and removed (-) elements. The whole window when there is no earlier read or too much changed.
+    #[serde(default)]
+    pub changes: bool,
     /// Click here first to focus the field: a horizontal pixel of the latest screenshot.
     #[serde(default)]
     pub x: Option<f64>,
@@ -211,8 +290,16 @@ pub struct ComputerReadTextArgs {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ComputerWaitArgs {
-    /// Milliseconds to wait, at most 10000.
+    /// The longest wait in milliseconds, at most 10000.
     pub ms: u64,
+    /// Return as soon as an element whose name or value contains this text shows in the focused
+    /// window, such as a button's label or a status message.
+    #[serde(default)]
+    pub until: Option<String>,
+    /// Return early once the focused window or its controls change (default true). false waits
+    /// the whole time unless 'until' shows.
+    #[serde(default)]
+    pub on_change: Option<bool>,
 }
 
 pub fn specs() -> Vec<ToolSpec> {
@@ -236,14 +323,14 @@ pub fn specs() -> Vec<ToolSpec> {
         ),
         computer(
             COMPUTER_ACT,
-            "Click, double- or triple-click, drag, move the pointer, type, paste, select all, press a key or scroll on the computer, then see the result. Use the latest screenshot's pixels. Paste long text instead of typing it. The owner approves unless they gave you the session.",
+            "Click, double- or triple-click, drag, move the pointer, type, paste, select all, press a key or scroll on the computer, then see the result. Prefer an element number from computer_read_text with source ui ('element') over screenshot pixels: it presses the control through accessibility without moving the owner's pointer, and is refused as stale_target if the control changed since you read it. Pixels ('x', 'y') are those of the latest screenshot. Paste long text instead of typing it. The owner approves unless they gave you the session, but never an irreversible action (sending, deleting, buying, paying, entering credentials): that is refused with confirmation_required, and you repeat the call with the confirm values it names so the owner approves that exact action.",
             Approval::Ask,
             true,
             schema_of::<ComputerActArgs>(),
         ),
         computer(
             COMPUTER_WAIT,
-            "Wait for the screen to change, then take a screenshot.",
+            "Wait for the screen to change, then take a screenshot. Returns as soon as the focused window or its controls change, or with 'until' as soon as an element with that text shows; 'ms' is the longest wait.",
             Approval::None,
             false,
             schema_of::<ComputerWaitArgs>(),
@@ -271,7 +358,7 @@ pub fn specs() -> Vec<ToolSpec> {
         ),
         computer(
             COMPUTER_READ_TEXT,
-            "Read the text of the focused text field, or the selected text, as text instead of from a screenshot: exact, and complete even where the field scrolls. Give 'x'/'y' to click into the field first. Reads through the app's accessibility where it can, else copies the text and restores the clipboard; copying a whole field selects its text. The owner approves unless they gave you the session.",
+            "Read the text of the focused text field, or the selected text, as text instead of from a screenshot: exact, and complete even where the field scrolls. Give 'x'/'y' to click into the field first. Reads through the app's accessibility where it can, else copies the text and restores the clipboard; copying a whole field selects its text. source: ui reads a window's controls and text instead (no click, no picture); elements you can act on are numbered, and computer_act takes the number as 'element'. With changes: true only what changed since your last ui read, which is far shorter than a new screenshot, and the numbers of that read stay valid. The owner approves unless they gave you the session.",
             Approval::Ask,
             false,
             schema_of::<ComputerReadTextArgs>(),
@@ -313,6 +400,15 @@ fn size_json(screen: &Screen) -> serde_json::Value {
     json!({ "width": screen.width, "height": screen.height })
 }
 
+const SCREEN_SURFACE: &str = "computer";
+
+fn pushed_part(output: &mut ToolOutput, label: &str, screen: &Screen, rect: Rect) -> bool {
+    if let Some(observation) = &screen.observation {
+        output.result["observation"] = json!(observation);
+    }
+    push_part(output, label, &screen.png, rect)
+}
+
 pub async fn computer_screenshot(
     env: &dyn ToolEnv,
     args: ComputerScreenshotArgs,
@@ -337,6 +433,7 @@ pub async fn computer_screenshot(
         ),
     };
     let screen = screen.map_err(ToolError::from)?;
+    note_frontmost(env, backend.as_ref()).await;
     let size = size_json(&screen);
     let mut result = json!({ "screen": size });
     if window.is_none() {
@@ -351,7 +448,29 @@ pub async fn computer_screenshot(
     } else {
         None
     };
-    let mut output = screen_output(screen, label, result);
+    let tag = match window {
+        Some(window) => format!("window:{window}"),
+        None => format!("display:{}", args.display.unwrap_or(0)),
+    };
+    let wish = PictureWish {
+        since_last: args.since_last && !args.keep,
+        crop: args.crop,
+    };
+    let mut output = match gate_picture(env, SCREEN_SURFACE, &tag, &screen.png, wish) {
+        Picture::Skip(message) => {
+            result["unchanged"] = json!(true);
+            result["message"] = json!(message);
+            return Ok(ToolOutput::new(result));
+        }
+        Picture::Part(rect) => {
+            let mut output = ToolOutput::new(result);
+            match pushed_part(&mut output, label, &screen, rect) {
+                true => output,
+                false => screen_output(screen, label, output.result),
+            }
+        }
+        Picture::Whole => screen_output(screen, label, result),
+    };
     match kept {
         Some(Ok(handle)) => {
             output.result["file"] = json!(handle);
@@ -452,7 +571,24 @@ pub async fn computer_window(
         .window(window, args.action, bounds)
         .await
         .map_err(ToolError::from)?;
-    Ok(ToolOutput::new(json!({ "did": done })))
+    Ok(with_frontmost(
+        env,
+        backend.as_ref(),
+        ToolOutput::new(json!({ "did": done })),
+    )
+    .await)
+}
+
+/// Adds the frontmost window to `output` when the call changed it.
+async fn with_frontmost(
+    env: &dyn ToolEnv,
+    backend: &dyn ComputerBackend,
+    mut output: ToolOutput,
+) -> ToolOutput {
+    if let Some(frontmost) = note_frontmost(env, backend).await {
+        output.result["frontmost"] = json!(frontmost);
+    }
+    output
 }
 
 /// The program's file name, lowercased: what a standing launch grant names.
@@ -496,7 +632,12 @@ pub async fn computer_launch(
         .launch(args.program.trim(), &args.args)
         .await
         .map_err(ToolError::from)?;
-    Ok(ToolOutput::new(json!({ "did": done })))
+    Ok(with_frontmost(
+        env,
+        backend.as_ref(),
+        ToolOutput::new(json!({ "did": done })),
+    )
+    .await)
 }
 
 fn pixel(x: Option<f64>, y: Option<f64>) -> Option<(f64, f64)> {
@@ -630,15 +771,33 @@ pub async fn computer_act(env: &dyn ToolEnv, args: ComputerActArgs) -> ToolResul
     let mut scrubber = Scrubber::default();
     let mut used = BTreeSet::new();
     let result = async {
-        let action = build_action(env, &args, &mut scrubber, &mut used).await?;
-        let done = backend.act(&action).await.map_err(ToolError::from)?;
-        let screen = backend.screenshot().await.map_err(ToolError::from)?;
+        let (plan, table) = target::plan(env, &args, &mut scrubber, &mut used).await?;
+        let act = target::risk_act(&args, &plan);
+        let inspection = target::inspect(backend.as_ref(), &plan, table.as_ref(), act).await?;
+        target::check_risk(&args, act, &inspection, !used.is_empty())?;
+        let done = target::run(backend.as_ref(), &plan).await?;
+        let (screen, reaction) = target::watched(
+            backend.as_ref(),
+            inspection.baseline,
+            Instant::now(),
+            backend.screenshot(),
+        )
+        .await;
+        let screen = screen.map_err(ToolError::from)?;
+        forget(env, SCREEN_SURFACE);
         let size = size_json(&screen);
-        Ok(screen_output(
-            screen,
-            "The computer after the action",
-            json!({ "did": done, "screen": size }),
-        ))
+        let mut result = json!({ "did": done, "screen": size });
+        if inspection.baseline.is_some() {
+            let reaction_ms = reaction.map(|elapsed| elapsed.as_millis() as u64);
+            result["app_response_ms"] = json!(reaction_ms);
+            tracing::debug!(
+                ?reaction_ms,
+                action = args.action.key(),
+                "App response to computer_act"
+            );
+        }
+        let output = screen_output(screen, "The computer after the action", result);
+        Ok(with_frontmost(env, backend.as_ref(), output).await)
     }
     .await;
     match result {
@@ -658,18 +817,42 @@ fn cut(text: &str, max: usize) -> (String, bool) {
     }
 }
 
+impl ReadSource {
+    fn text(self) -> Option<TextSource> {
+        match self {
+            Self::Field => Some(TextSource::Field),
+            Self::Selection => Some(TextSource::Selection),
+            Self::Ui => None,
+        }
+    }
+}
+
+fn cut_note(max: usize, chars: usize) -> String {
+    format!(
+        "Only the first {max} of {chars} characters; raise 'max_chars' (at most {MAX_READ_CHARS}) for more"
+    )
+}
+
 pub async fn computer_read_text(
     env: &dyn ToolEnv,
     args: ComputerReadTextArgs,
 ) -> ToolResult<ToolOutput> {
     let backend = backend_of(env)?;
-    let at = optional_point(args.x, args.y)?;
     let max = args
         .max_chars
         .unwrap_or(DEFAULT_READ_CHARS)
         .clamp(1, MAX_READ_CHARS);
+    let Some(source) = args.source.text() else {
+        return read_ui(env, backend.as_ref(), &args, max).await;
+    };
+    if args.window.is_some() || args.changes {
+        return Err(ToolError::invalid(
+            "'window' and 'changes' belong to source ui; a field or selection is read where the focus is",
+        ));
+    }
+    let at = optional_point(args.x, args.y)?;
     let read = backend
-        .read_text(args.source, at)
+        .read_text(source, at)
         .await
         .map_err(ToolError::from)?;
     let chars = read.text.chars().count();
@@ -682,15 +865,123 @@ pub async fn computer_read_text(
     });
     if truncated {
         result["truncated"] = json!(true);
-        result["note"] = json!(format!(
-            "Only the first {max} of {chars} characters; raise 'max_chars' (at most {MAX_READ_CHARS}) for more"
-        ));
+        result["note"] = json!(cut_note(max, chars));
     }
     if chars == 0 {
-        result["note"] = json!(match args.source {
+        result["note"] = json!(match source {
             TextSource::Selection => "Nothing is selected",
             TextSource::Field => "The focused field is empty, or no text field has focus",
         });
+    }
+    Ok(ToolOutput::new(result))
+}
+
+/// The latest ui reads of a session, one per window, for `changes`.
+#[derive(Default)]
+struct UiMemory {
+    reads: Mutex<std::collections::VecDeque<(String, Vec<ui::UiLine>)>>,
+}
+
+const UI_REMEMBERED: usize = 4;
+
+impl UiMemory {
+    fn of(env: &dyn ToolEnv) -> Option<Arc<Self>> {
+        let sessions = env.sessions()?;
+        let memory = sessions
+            .get(UI_KEY)
+            .and_then(|value| value.downcast::<Self>().ok())
+            .unwrap_or_default();
+        sessions.put(UI_KEY, memory.clone(), UI_TTL);
+        Some(memory)
+    }
+
+    /// Keeps `lines` as the latest read of `key`; the read it replaces.
+    fn swap(&self, key: String, lines: Vec<ui::UiLine>) -> Option<Vec<ui::UiLine>> {
+        let mut reads = self.reads.lock().unwrap_or_else(|e| e.into_inner());
+        let before = reads
+            .iter()
+            .position(|(known, _)| *known == key)
+            .and_then(|index| reads.remove(index))
+            .map(|(_, lines)| lines);
+        reads.push_back((key, lines));
+        while reads.len() > UI_REMEMBERED {
+            reads.pop_front();
+        }
+        before
+    }
+}
+
+fn requested_window(window: Option<&str>) -> Option<&str> {
+    window.map(str::trim).filter(|window| !window.is_empty())
+}
+
+async fn read_ui(
+    env: &dyn ToolEnv,
+    backend: &dyn ComputerBackend,
+    args: &ComputerReadTextArgs,
+    max: usize,
+) -> ToolResult<ToolOutput> {
+    if args.x.is_some() || args.y.is_some() {
+        return Err(ToolError::invalid(
+            "source ui reads a window without clicking: leave out 'x' and 'y', name it with 'window'",
+        ));
+    }
+    let window = requested_window(args.window.as_deref());
+    let tree = backend
+        .ui_tree(window, ui::UI_DEPTH)
+        .await
+        .map_err(ToolError::from)?;
+    let table = target::number_read(env, &tree, args.changes);
+    let numbers = table
+        .as_ref()
+        .map(|(table, renumbered)| elements::numbers_by_path(table, (!renumbered).then_some(&tree)))
+        .unwrap_or_default();
+    let lines = ui::numbered(&tree, &numbers);
+    let key = format!("{}|{}", window.unwrap_or_default(), ui::window_key(&lines));
+    let before = UiMemory::of(env).and_then(|memory| memory.swap(key, lines.clone()));
+    let mut result = json!({ "source": ReadSource::Ui, "elements": lines.len() });
+    if let Some((table, _)) = &table {
+        result["table"] = json!(table.id);
+        result["numbered"] = json!(table.entries.len());
+    }
+    if let Some(window) = window {
+        result["window"] = json!(window);
+    }
+    let mut notes = Vec::new();
+    if args.changes {
+        match before {
+            Some(before) => {
+                let changes = ui::diff(&before, &lines);
+                if changes.is_empty() {
+                    result["unchanged"] = json!(true);
+                    return Ok(ToolOutput::new(result));
+                }
+                if ui::changes_chars(&changes) <= ui::UI_DELTA_LIMIT.min(max) {
+                    result["changes"] = json!(changes.join("\n"));
+                    return Ok(ToolOutput::new(result));
+                }
+                notes.push("Too much changed to list; this is the whole window".to_string());
+            }
+            None => notes.push(
+                "No earlier ui read of this window to compare with; this is the whole window"
+                    .to_string(),
+            ),
+        }
+    }
+    let text = ui::render(&lines);
+    let chars = text.chars().count();
+    let (text, truncated) = cut(&text, max);
+    result["chars"] = json!(chars);
+    result["text"] = json!(text);
+    if truncated {
+        result["truncated"] = json!(true);
+        notes.push(cut_note(max, chars));
+    }
+    if lines.is_empty() {
+        notes.push("The window shows no controls or text its accessibility exposes".to_string());
+    }
+    if !notes.is_empty() {
+        result["note"] = json!(notes.join(". "));
     }
     Ok(ToolOutput::new(result))
 }
@@ -720,10 +1011,22 @@ pub fn ask_message(tool: &str, args: &serde_json::Value) -> Option<String> {
     match tool {
         COMPUTER_READ_TEXT => Some(
             match args.get("source").and_then(serde_json::Value::as_str) {
-                Some("selection") => "The bot wants to read the selected text on your screen.",
-                _ => "The bot wants to read the text of the focused field on your screen.",
-            }
-            .to_string(),
+                Some("selection") => {
+                    "The bot wants to read the selected text on your screen.".to_string()
+                }
+                Some("ui") => {
+                    let window =
+                        requested_window(args.get("window").and_then(serde_json::Value::as_str))
+                            .map_or("the focused window".to_string(), |window| {
+                                format!("the window “{}”", preview(window))
+                            });
+                    format!(
+                        "The bot wants to read the controls and text of {window} on your screen."
+                    )
+                }
+                _ => "The bot wants to read the text of the focused field on your screen."
+                    .to_string(),
+            },
         ),
         COMPUTER_ACT if args.get("action").and_then(serde_json::Value::as_str) == Some("paste") => {
             let text = args
@@ -746,32 +1049,159 @@ pub fn ask_message(tool: &str, args: &serde_json::Value) -> Option<String> {
     }
 }
 
+/// Why `computer_wait` returned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Woke {
+    Timeout,
+    WindowChanged,
+    ControlsChanged,
+    Appeared,
+}
+
+/// What `computer_wait` watches: the focused window, and its controls while they can be read.
+struct ScreenWatch<'a> {
+    backend: &'a dyn ComputerBackend,
+    until: Option<&'a str>,
+    on_change: bool,
+    window: Option<String>,
+    controls: Option<u64>,
+    reads_controls: bool,
+    next_read: Instant,
+}
+
+impl<'a> ScreenWatch<'a> {
+    async fn start(
+        backend: &'a dyn ComputerBackend,
+        until: Option<&'a str>,
+        on_change: bool,
+    ) -> (Self, Option<Woke>) {
+        let mut watch = Self {
+            backend,
+            until,
+            on_change,
+            window: None,
+            controls: None,
+            reads_controls: on_change || until.is_some(),
+            next_read: Instant::now(),
+        };
+        if on_change {
+            watch.window = watch.frontmost().await;
+        }
+        let woke = watch.read_controls().await;
+        (watch, woke)
+    }
+
+    async fn frontmost(&self) -> Option<String> {
+        let window = self.backend.frontmost().await.ok().flatten()?;
+        Some(describe_window(&window))
+    }
+
+    /// Reads the focused window's controls when due; a slow read waits twice its duration
+    /// before the next. A window whose controls cannot be read is not read again.
+    async fn read_controls(&mut self) -> Option<Woke> {
+        if !self.reads_controls || Instant::now() < self.next_read {
+            return None;
+        }
+        let started = Instant::now();
+        let Ok(tree) = self.backend.ui_tree(None, ui::UI_DEPTH).await else {
+            self.reads_controls = false;
+            return None;
+        };
+        self.next_read = Instant::now() + WAIT_POLL.max(started.elapsed() * 2);
+        let lines = ui::lines(&tree);
+        if self.until.is_some_and(|needle| ui::shows(&lines, needle)) {
+            return Some(Woke::Appeared);
+        }
+        let signature = ui::signature(&lines);
+        match self.controls.replace(signature) {
+            Some(before) if self.on_change && before != signature => Some(Woke::ControlsChanged),
+            _ => None,
+        }
+    }
+
+    async fn look(&mut self) -> Option<Woke> {
+        if self.on_change
+            && let Some(now) = self.frontmost().await
+        {
+            match self.window.replace(now.clone()) {
+                Some(before) if before != now => return Some(Woke::WindowChanged),
+                _ => {}
+            }
+        }
+        self.read_controls().await
+    }
+}
+
+fn remaining(deadline: Instant) -> Duration {
+    deadline.saturating_duration_since(Instant::now())
+}
+
+async fn watch_screen(
+    env: &dyn ToolEnv,
+    backend: &dyn ComputerBackend,
+    args: &ComputerWaitArgs,
+    deadline: Instant,
+) -> ToolResult<Woke> {
+    let cancelled = || {
+        env.is_cancelled()
+            .then(|| ToolError::new(code::CANCELLED, "The wait was cancelled"))
+    };
+    if let Some(error) = cancelled() {
+        return Err(error);
+    }
+    let until = args
+        .until
+        .as_deref()
+        .map(str::trim)
+        .filter(|needle| !needle.is_empty());
+    let (mut watch, mut woke) =
+        ScreenWatch::start(backend, until, args.on_change.unwrap_or(true)).await;
+    while woke.is_none() && !remaining(deadline).is_zero() {
+        if let Some(error) = cancelled() {
+            return Err(error);
+        }
+        tokio::time::sleep(WAIT_POLL.min(remaining(deadline))).await;
+        if remaining(deadline).is_zero() {
+            break;
+        }
+        woke = watch.look().await;
+    }
+    match woke {
+        Some(woke) => {
+            tokio::time::sleep(WAIT_SETTLE.min(remaining(deadline))).await;
+            Ok(woke)
+        }
+        None => Ok(Woke::Timeout),
+    }
+}
+
 pub async fn computer_wait(env: &dyn ToolEnv, args: ComputerWaitArgs) -> ToolResult<ToolOutput> {
     let backend = backend_of(env)?;
-    let ms = args.ms.min(MAX_WAIT_MS);
-    let mut waited = 0;
-    while waited < ms {
-        if env.is_cancelled() {
-            return Err(ToolError::new(code::CANCELLED, "The wait was cancelled"));
-        }
-        let step = (ms - waited).min(250);
-        tokio::time::sleep(Duration::from_millis(step)).await;
-        waited += step;
-    }
-    match backend.screenshot().await.map_err(ToolError::from) {
+    let started = Instant::now();
+    let deadline = started + Duration::from_millis(args.ms.min(MAX_WAIT_MS));
+    let woke = watch_screen(env, backend.as_ref(), &args, deadline).await?;
+    let waited_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let frontmost = note_frontmost(env, backend.as_ref()).await;
+    let mut result = match backend.screenshot().await.map_err(ToolError::from) {
         Ok(screen) => {
+            forget(env, SCREEN_SURFACE);
             let size = size_json(&screen);
-            Ok(screen_output(
+            screen_output(
                 screen,
                 "The computer after waiting",
-                json!({ "waited_ms": ms, "screen": size }),
-            ))
+                json!({ "waited_ms": waited_ms, "woke": woke, "screen": size }),
+            )
         }
-        Err(error) if error.code == code::TAKEN_OVER => Ok(ToolOutput::new(json!({
-            "waited_ms": ms,
+        Err(error) if error.code == code::TAKEN_OVER => ToolOutput::new(json!({
+            "waited_ms": waited_ms,
             "taken_over": true,
             "message": error.message,
-        }))),
-        Err(error) => Err(error),
+        })),
+        Err(error) => return Err(error),
+    };
+    if let Some(frontmost) = frontmost {
+        result.result["frontmost"] = json!(frontmost);
     }
+    Ok(result)
 }

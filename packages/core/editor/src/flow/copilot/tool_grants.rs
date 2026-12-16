@@ -21,6 +21,7 @@
 //! | `web_request` | `web:<site>:read` or `web:<site>:write`, plus `web:<site>:secret:<NAME>` per secret sent |
 //! | `file_save` with `url` | `web:<site>:read` |
 //! | `browser_open` | `browser:<site>`; in the owner's own browser `owner_browser:<site>` |
+//! | `computer_act`, `browser_act` with `confirm` (one irreversible action, see `bot-tools` `risk`) | none: no grant, auto approval, "rest of the run" or inferred authorization covers it; only the owner's one-time answer for exactly those arguments runs it |
 //! | `http_request`, `forecast_tool`, `flowpilot_board_review`, `app_build`, `apply_home_layout`, `bot_update_configuration`, `create_bot`, `update_bot`, `delete_bot`, `secret_request`, `room_invite` | none: asked every time |
 //! | every other tool that asks | `*` |
 //!
@@ -181,7 +182,10 @@ fn connection_scope(args: &Value) -> Option<String> {
 /// The grant scopes that cover one call of `tool`, or `None` when the call is never remembered.
 /// A call is covered when every scope is granted (or the tool is granted for `*`).
 pub fn grant_scopes(tool: &str, args: &Value, context_app: Option<&str>) -> Option<Vec<String>> {
-    if NOT_GRANTABLE.contains(&tool) || tools::computer::room_show(tool, args).is_some() {
+    if NOT_GRANTABLE.contains(&tool)
+        || tools::computer::room_show(tool, args).is_some()
+        || tools::risk::is_per_action(tool, args)
+    {
         return None;
     }
     let one = |scope: Option<String>| scope.map(|scope| vec![scope]);
@@ -587,10 +591,13 @@ pub async fn headless_answer(
     headless_answer_with_inference(store, turn_id, tool, args, context_app, description, None).await
 }
 
-/// Irreversible deletion and explicit review boundaries always require an owner's answer.
-/// Document cost approvals use their separate gate and never reach inference.
+/// Irreversible deletion, irreversible screen and browser actions (whose target the decision
+/// model would judge from untrusted page or screen text) and explicit review boundaries always
+/// require an owner's answer. Document cost approvals use their separate gate and never reach
+/// inference.
 pub fn permits_authorization_inference(tool: &str, args: &Value) -> bool {
     !NOT_GRANTABLE.contains(&tool)
+        && !tools::risk::is_per_action(tool, args)
         && tools::computer::room_show(tool, args).is_none()
         && tool != DOCUMENTS_TOOL
         && tool != "knowledge_drop"
@@ -2861,6 +2868,90 @@ mod tests {
         assert!(permits_authorization_inference(
             "computer_screenshot",
             &look
+        ));
+    }
+
+    #[tokio::test]
+    async fn an_irreversible_action_is_covered_by_no_grant_and_one_answer_covers_only_it() {
+        let store = Memory::default();
+        let plain = json!({ "action": "click", "element": 3 });
+        let HeadlessAnswer::Park(card) =
+            headless_answer(&store, "bt_1", "computer_act", &plain, None, "Click").await
+        else {
+            panic!("expected a park");
+        };
+        record_card_answer(&store, &card, ApprovalDecision::Always)
+            .await
+            .unwrap();
+        for tool in ["computer_act", "browser_act"] {
+            let confirmed = json!({
+                "action": "click", "element": 3, "confirm": "a".repeat(32),
+                "confirm_what": "send a message, email or post - button \"Send\" in Mail",
+            });
+            assert_eq!(grant_scopes(tool, &confirmed, None), None, "{tool}");
+        }
+        assert_eq!(
+            headless_answer(&store, "bt_2", "computer_act", &plain, None, "Click").await,
+            HeadlessAnswer::Run
+        );
+
+        let send = json!({
+            "action": "click", "element": 3, "confirm": "a".repeat(32),
+            "confirm_what": "send a message, email or post - button \"Send\" in Mail",
+        });
+        let HeadlessAnswer::Park(card) =
+            headless_answer(&store, "bt_3", "computer_act", &send, None, "Send").await
+        else {
+            panic!("a session grant covered an irreversible action");
+        };
+        assert_eq!(card.scope, "");
+        record_card_answer(&store, &card, ApprovalDecision::Always)
+            .await
+            .unwrap();
+        assert_eq!(
+            headless_answer(&store, "bt_4", "computer_act", &send, None, "Send").await,
+            HeadlessAnswer::Run
+        );
+        assert!(matches!(
+            headless_answer(&store, "bt_5", "computer_act", &send, None, "Send").await,
+            HeadlessAnswer::Park(_)
+        ));
+
+        let mut other = send.clone();
+        other["confirm"] = json!("b".repeat(32));
+        assert!(matches!(
+            headless_answer(&store, "bt_6", "computer_act", &other, None, "Send").await,
+            HeadlessAnswer::Park(_)
+        ));
+        assert!(!permits_authorization_inference("computer_act", &send));
+        assert!(!permits_authorization_inference("browser_act", &send));
+        assert!(permits_authorization_inference("computer_act", &plain));
+    }
+
+    #[tokio::test]
+    async fn the_rest_of_the_run_does_not_cover_an_irreversible_action() {
+        let store = Memory::default();
+        let batch = ParkedBatch::new("turn-a");
+        let send = json!({
+            "action": "click", "element": 3, "confirm": "a".repeat(32),
+            "confirm_what": "delete files or data - button \"Delete\" in Finder",
+        });
+        let other = json!({ "action": "click", "element": 4 });
+        store
+            .put(AUTO_APPROVE_TOOL, &token_scope(RUN_PREFIX, "turn-a"))
+            .await
+            .unwrap();
+        assert_eq!(
+            batch
+                .clearance(&store, "computer_act", &other, None, "Click", None)
+                .await,
+            HeadlessAnswer::Run
+        );
+        assert!(matches!(
+            batch
+                .clearance(&store, "computer_act", &send, None, "Delete", None)
+                .await,
+            HeadlessAnswer::Park(_)
         ));
     }
 

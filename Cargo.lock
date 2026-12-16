@@ -11224,6 +11224,7 @@ dependencies = [
  "flow-like-catalog-media-document",
  "flow-like-catalog-media-image",
  "flow-like-catalog-processing",
+ "flow-like-frame-gate",
  "flow-like-model-provider",
  "flow-like-runtime",
  "flow-like-storage",
@@ -11242,6 +11243,8 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "tokio",
+ "tracing",
+ "urlencoding",
  "zip",
 ]
 
@@ -12644,6 +12647,14 @@ dependencies = [
  "flow-like-db",
  "sea-orm",
  "tokio",
+]
+
+[[package]]
+name = "flow-like-frame-gate"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "serde",
 ]
 
 [[package]]

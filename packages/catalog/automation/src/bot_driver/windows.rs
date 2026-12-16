@@ -8,6 +8,7 @@ use super::computer::{
 };
 use super::permission;
 use crate::capabilities::AutomationCapability;
+use crate::computer::accessibility::{AccessibilityNode, load_tree, load_window_tree};
 use crate::computer::keyboard::parse_key_chord;
 use crate::computer::native::{self, gestures};
 use crate::computer::window::{WindowInfo, capture_window, launch_application, pick_window};
@@ -94,6 +95,28 @@ impl BotComputer {
     pub async fn windows(&self) -> flow_like_types::Result<Vec<WindowInfo>> {
         permission::require(AutomationCapability::Accessibility).await?;
         native::windows_async().await
+    }
+
+    /// The focused window; `None` when no window has focus.
+    pub async fn frontmost(&self) -> flow_like_types::Result<Option<WindowInfo>> {
+        Ok(self.windows().await?.into_iter().find(|w| w.is_focused))
+    }
+
+    /// The accessibility tree of the window `query` names (an id or part of a title), or of the
+    /// focused window outside Flow-Like, at most `depth` levels deep.
+    pub async fn ui_tree(
+        &self,
+        query: Option<&str>,
+        depth: usize,
+    ) -> flow_like_types::Result<AccessibilityNode> {
+        permission::require(AutomationCapability::Accessibility).await?;
+        match query.map(str::trim).filter(|query| !query.is_empty()) {
+            Some(query) => {
+                let window = resolve(native::windows_async().await?, query)?;
+                load_window_tree(&window.id, depth).await
+            }
+            None => load_tree("", depth).await,
+        }
     }
 
     /// The windows a model should see: no ghosts, and without `include_offscreen` only those

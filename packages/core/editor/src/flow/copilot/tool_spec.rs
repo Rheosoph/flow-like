@@ -356,6 +356,9 @@ fn network_hosts(args: &Value) -> Vec<String> {
 }
 
 fn outside_access_message(args: &Value) -> String {
+    if let Some(message) = flow_like_bot_tools::risk::ask_message(args) {
+        return message;
+    }
     if let Some(site) = download_site(args) {
         return format!("The bot wants to download a file from {site} into its workspace.");
     }
@@ -405,6 +408,7 @@ pub fn bot_connector_approval(message: Option<fn(&Value) -> String>) -> ToolAppr
 fn approval_session_key(spec: &PlatformToolSpec, args: &Value) -> String {
     if flow_like_bot_tools::configuration::requires_approval(spec.name)
         || flow_like_bot_tools::computer::room_show(spec.name, args).is_some()
+        || flow_like_bot_tools::risk::is_per_action(spec.name, args)
     {
         return format!(
             "{}:{}",

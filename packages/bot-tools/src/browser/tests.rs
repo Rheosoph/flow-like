@@ -64,6 +64,10 @@ impl ToolEnv for CapEnv {
         self.browser.clone()
     }
 
+    fn skills(&self) -> Option<Arc<dyn crate::skills::SkillHost>> {
+        self.inner.skills()
+    }
+
     fn computer(&self) -> Option<Arc<dyn ComputerBackend>> {
         self.computer.clone()
     }
@@ -134,6 +138,10 @@ pub(crate) struct FakeBrowser {
     pub challenges: Mutex<Vec<Option<Challenge>>>,
     pub pressed: Mutex<u32>,
     pub tokens: Mutex<Vec<String>>,
+    /// Surface changes not reported yet.
+    pub surface: Mutex<Vec<SurfaceEvent>>,
+    /// Surface changes the next action causes.
+    pub act_surface: Mutex<Vec<SurfaceEvent>>,
 }
 
 impl FakeBrowser {
@@ -210,11 +218,14 @@ impl BrowserBackend for FakeBrowser {
             page: self.state(url),
             text,
             truncated,
+            document: None,
         })
     }
 
     async fn act(&self, step: &BrowserStep) -> Result<PageState> {
         self.steps.lock().unwrap().push(step.clone());
+        let caused = std::mem::take(&mut *self.act_surface.lock().unwrap());
+        self.surface.lock().unwrap().extend(caused);
         let url = self.here().ok_or_else(|| anyhow!("no page"))?;
         match step {
             BrowserStep::Click { reference } if reference == "e1" => {
@@ -266,6 +277,10 @@ impl BrowserBackend for FakeBrowser {
 
     async fn take_downloads(&self) -> Result<Vec<Download>> {
         Ok(std::mem::take(&mut *self.downloads.lock().unwrap()))
+    }
+
+    async fn surface_events(&self) -> Result<Vec<SurfaceEvent>> {
+        Ok(std::mem::take(&mut *self.surface.lock().unwrap()))
     }
 
     async fn close(&self) -> Result<()> {
@@ -949,4 +964,313 @@ async fn a_solving_service_answer_goes_into_the_page() {
     assert!(requests[0].contains("\"type\":\"TurnstileTaskProxyless\""));
     assert!(requests[0].contains("\"websiteKey\":\"0x4AAAAAAAkey\""));
     assert!(!solved.result.to_string().contains("service-key"));
+}
+
+async fn opened_shop() -> (Arc<FakeBrowser>, CapEnv) {
+    let (browser, env) = shop().await;
+    ok(&call(
+        &env,
+        "browser_open",
+        json!({ "url": "https://shop.example/" }),
+    )
+    .await);
+    (browser, env)
+}
+
+#[tokio::test]
+async fn an_action_after_a_snapshot_returns_only_what_changed() {
+    let (_, env) = opened_shop().await;
+    ok(&call(&env, "browser_snapshot", json!({})).await);
+    let typed = call(
+        &env,
+        "browser_act",
+        json!({ "action": "type", "ref": "e2", "text": "hello" }),
+    )
+    .await;
+    let result = &ok(&typed).result;
+    assert_eq!(result["changes"], "+ field value \"hello\"");
+    assert!(result.get("snapshot").is_none());
+    assert!(result.get("url").is_none());
+    assert_eq!(result["action"], "type");
+
+    let pressed = call(
+        &env,
+        "browser_act",
+        json!({ "action": "press", "text": "Tab" }),
+    )
+    .await;
+    assert_eq!(ok(&pressed).result["unchanged"], true);
+}
+
+#[tokio::test]
+async fn without_a_baseline_or_on_a_new_document_the_whole_page_comes_back() {
+    let (_, env) = shop().await;
+    ok(&call(
+        &env,
+        "browser_open",
+        json!({ "url": "https://partner.example/" }),
+    )
+    .await);
+    ok(&call(
+        &env,
+        "browser_open",
+        json!({ "url": "https://shop.example/" }),
+    )
+    .await);
+    let first = call(
+        &env,
+        "browser_act",
+        json!({ "action": "press", "text": "Tab" }),
+    )
+    .await;
+    let first = &ok(&first).result;
+    assert!(first["snapshot"].as_str().unwrap().contains("[ref=e2]"));
+    assert!(
+        first["snapshot_reason"]
+            .as_str()
+            .unwrap()
+            .contains("no earlier snapshot")
+    );
+
+    let clicked = call(
+        &env,
+        "browser_act",
+        json!({ "action": "click", "ref": "e1" }),
+    )
+    .await;
+    let clicked = &ok(&clicked).result;
+    assert_eq!(clicked["url"], "https://partner.example/");
+    assert_eq!(clicked["snapshot"], "heading \"Partner site\"");
+    assert!(
+        clicked["snapshot_reason"]
+            .as_str()
+            .unwrap()
+            .contains("new document")
+    );
+}
+
+#[tokio::test]
+async fn a_batch_runs_in_order_and_returns_one_combined_change() {
+    let (browser, env) = opened_shop().await;
+    ok(&call(&env, "browser_snapshot", json!({})).await);
+    let outcome = call(
+        &env,
+        "browser_act",
+        json!({ "actions": [
+            { "action": "type", "ref": "e2", "text": "hello" },
+            { "action": "press", "ref": "e2", "text": "Enter" },
+        ] }),
+    )
+    .await;
+    let result = &ok(&outcome).result;
+    assert_eq!(result["completed"], 2);
+    assert_eq!(result["changes"], "+ field value \"hello\"");
+    assert!(result.get("action").is_none());
+    let steps = browser.steps.lock().unwrap();
+    assert!(matches!(steps[0], BrowserStep::Type { .. }));
+    assert!(matches!(steps[1], BrowserStep::Press { .. }));
+}
+
+#[tokio::test]
+async fn a_batch_stops_at_the_first_failure_and_still_shows_what_changed() {
+    let (browser, env) = opened_shop().await;
+    ok(&call(&env, "browser_snapshot", json!({})).await);
+    let outcome = call(
+        &env,
+        "browser_act",
+        json!({ "actions": [
+            { "action": "type", "ref": "e2", "text": "hello" },
+            { "action": "click", "ref": "boom" },
+            { "action": "press", "text": "Enter" },
+        ] }),
+    )
+    .await;
+    let error = outcome.error.clone().expect("the second step fails");
+    assert!(
+        error
+            .message
+            .starts_with("Step 2 of 3 (click) failed: the field kept hello"),
+        "{}",
+        error.message
+    );
+    let details = error.details.unwrap();
+    assert_eq!(details["failed_step"], 1);
+    assert_eq!(details["completed"], 1);
+    assert_eq!(details["changes"], "+ field value \"hello\"");
+    assert_eq!(browser.steps.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn a_malformed_step_stops_the_batch_before_anything_runs() {
+    let (browser, env) = opened_shop().await;
+    let outcome = call(
+        &env,
+        "browser_act",
+        json!({ "actions": [
+            { "action": "type", "ref": "e2", "text": "hello" },
+            { "action": "click" },
+        ] }),
+    )
+    .await;
+    let error = outcome.error.expect("the batch is refused");
+    assert_eq!(error.code, crate::error::code::INVALID_ARGS);
+    assert!(
+        error.message.starts_with("Step 2 of 2 (click) failed"),
+        "{}",
+        error.message
+    );
+    assert!(browser.steps.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn surface_changes_are_drained_once_and_an_actions_own_come_with_it() {
+    let (browser, env) = opened_shop().await;
+    browser
+        .surface
+        .lock()
+        .unwrap()
+        .push(SurfaceEvent::new(SurfaceKind::DialogOpened, "alert: Saved"));
+    browser.act_surface.lock().unwrap().push(SurfaceEvent::new(
+        SurfaceKind::TabOpened,
+        "https://pay.example/",
+    ));
+    let pressed = call(
+        &env,
+        "browser_act",
+        json!({ "action": "press", "text": "Enter" }),
+    )
+    .await;
+    assert_eq!(
+        ok(&pressed).result["events"],
+        json!(["browser: the page opened a new tab at https://pay.example/"])
+    );
+    browser.surface.lock().unwrap().push(SurfaceEvent::new(
+        SurfaceKind::Navigated,
+        "https://shop.example/cart",
+    ));
+    assert_eq!(
+        drain_surface_events(&env).await,
+        [
+            "browser: the page opened a dialog (alert: Saved)",
+            "browser: the page navigated to https://shop.example/cart",
+        ]
+    );
+    assert!(drain_surface_events(&env).await.is_empty());
+}
+
+async fn shop_with_partner_approved() -> (Arc<FakeBrowser>, CapEnv) {
+    let (browser, env) = shop().await;
+    for url in ["https://partner.example/", "https://shop.example/"] {
+        ok(&call(&env, "browser_open", json!({ "url": url })).await);
+    }
+    (browser, env)
+}
+
+fn three_steps(first: Value) -> Value {
+    json!({ "actions": [
+        first,
+        { "action": "type", "ref": "e2", "text": "hello" },
+        { "action": "press", "text": "Enter" },
+    ] })
+}
+
+#[tokio::test]
+async fn a_batch_stops_after_a_step_that_opened_a_dialog() {
+    let (browser, env) = opened_shop().await;
+    ok(&call(&env, "browser_snapshot", json!({})).await);
+    browser.act_surface.lock().unwrap().push(SurfaceEvent::new(
+        SurfaceKind::DialogOpened,
+        "confirm: Delete?",
+    ));
+    let outcome = call(
+        &env,
+        "browser_act",
+        three_steps(json!({ "action": "press", "text": "Tab" })),
+    )
+    .await;
+    let result = &ok(&outcome).result;
+    assert_eq!(result["completed"], 1);
+    assert_eq!(result["stopped"]["after_step"], 1);
+    assert_eq!(result["stopped"]["remaining"], 2);
+    assert_eq!(result["stopped"]["reason"], "the step opened a dialog");
+    assert_eq!(
+        result["events"],
+        json!(["browser: the page opened a dialog (confirm: Delete?)"])
+    );
+    assert!(result["response_ms"].is_u64());
+    assert_eq!(browser.steps.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_batch_stops_after_a_step_that_opened_a_tab() {
+    let (browser, env) = opened_shop().await;
+    ok(&call(&env, "browser_snapshot", json!({})).await);
+    browser.act_surface.lock().unwrap().push(SurfaceEvent::new(
+        SurfaceKind::TabOpened,
+        "https://pay.example/",
+    ));
+    let outcome = call(
+        &env,
+        "browser_act",
+        three_steps(json!({ "action": "press", "text": "Tab" })),
+    )
+    .await;
+    let result = &ok(&outcome).result;
+    assert_eq!(result["completed"], 1);
+    assert_eq!(result["stopped"]["reason"], "the step opened a new tab");
+    assert_eq!(browser.steps.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_batch_stops_after_a_step_that_loaded_a_new_document() {
+    let (browser, env) = shop_with_partner_approved().await;
+    ok(&call(&env, "browser_snapshot", json!({})).await);
+    let outcome = call(
+        &env,
+        "browser_act",
+        three_steps(json!({ "action": "click", "ref": "e1" })),
+    )
+    .await;
+    let result = &ok(&outcome).result;
+    assert_eq!(result["completed"], 1);
+    assert_eq!(
+        result["stopped"]["reason"],
+        "the step loaded https://partner.example/"
+    );
+    assert_eq!(browser.steps.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_last_step_that_surprises_has_nothing_left_to_stop() {
+    let (browser, env) = shop_with_partner_approved().await;
+    ok(&call(&env, "browser_snapshot", json!({})).await);
+    let outcome = call(
+        &env,
+        "browser_act",
+        json!({ "actions": [
+            { "action": "type", "ref": "e2", "text": "hello" },
+            { "action": "click", "ref": "e1" },
+        ] }),
+    )
+    .await;
+    let result = &ok(&outcome).result;
+    assert_eq!(result["completed"], 2);
+    assert!(result.get("stopped").is_none());
+    assert_eq!(browser.steps.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn a_single_action_that_surprises_is_reported_as_before() {
+    let (_browser, env) = shop_with_partner_approved().await;
+    ok(&call(&env, "browser_snapshot", json!({})).await);
+    let outcome = call(
+        &env,
+        "browser_act",
+        json!({ "action": "click", "ref": "e1" }),
+    )
+    .await;
+    let result = &ok(&outcome).result;
+    assert_eq!(result["action"], "click");
+    assert!(result.get("stopped").is_none());
+    assert!(result.get("completed").is_none());
 }

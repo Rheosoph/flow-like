@@ -32,6 +32,12 @@ pub mod code {
     pub const NO_DISPLAY: &str = "no_display";
     pub const DISPLAY_BUSY: &str = "display_busy";
     pub const STALE_PAGE: &str = "stale_page";
+    /// The control a numbered element named changed (role, name, position or program) since the
+    /// read that numbered it.
+    pub const STALE_TARGET: &str = "stale_target";
+    /// An irreversible action (sending, deleting, paying, entering credentials) needs the owner's
+    /// answer to this exact action, which the call re-issues with the given `confirm`.
+    pub const CONFIRMATION_REQUIRED: &str = "confirmation_required";
     pub const PERMISSION_MISSING: &str = "permission_missing";
     /// A secret sealed to the bot's own key, asked for on a host that holds no key at all.
     pub const SECRET_SEALED: &str = "secret_sealed";
