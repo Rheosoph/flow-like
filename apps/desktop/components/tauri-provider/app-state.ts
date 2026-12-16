@@ -13,6 +13,7 @@ import {
 	type UpsertAppCommentResponse,
 	discardOfflineSyncForApp,
 	injectDataFunction,
+	offlineSyncDB,
 } from "@flow-like/flow-like-ui";
 import type { IGroup } from "@flow-like/flow-like-ui";
 import {
@@ -47,6 +48,9 @@ import type {
 	IForkSettings,
 	IOnlineForkBody,
 	IOnlineForkResponse,
+	ISignedFile,
+	IUpstreamRequest,
+	IUpstreamReview,
 } from "@flow-like/flow-like-ui/lib/schema/app/fork";
 import {
 	type IAppShowcase,
@@ -73,6 +77,7 @@ import { isMissingResourceError } from "../../lib/api-error";
 import { appsDB } from "../../lib/apps-db";
 import { HUB_REFRESH_TIMEOUT_MS } from "../../lib/request-deadline";
 import type { TauriBackend } from "../tauri-provider";
+import { commandSyncHasPendingMutation } from "./command-sync";
 
 /**
  * Orders app entries by id so the local listing and the remote-merged listing
@@ -1548,6 +1553,125 @@ export class AppState implements IAppState {
 				auth,
 			),
 		);
+	}
+
+	async mergeUpstream(
+		appId: string,
+		request: IUpstreamRequest,
+	): Promise<IUpstreamReview> {
+		const profile = this.backend.profile;
+		const auth = this.getRemoteAuth();
+		if (request.selected !== undefined) {
+			// A preview only reflects committed changes. Never overwrite an edit
+			// still waiting for delivery, including a native FlowPilot edit.
+			const [queued, jobs] = await Promise.all([
+				offlineSyncDB.commands
+					.where("appId")
+					.equals(appId)
+					.filter(commandSyncHasPendingMutation)
+					.first(),
+				this.backend.boardState.listBoardEditJobs?.(appId),
+			]);
+			if (
+				queued ||
+				jobs?.some(
+					({ phase }) =>
+						phase === "applying" ||
+						phase === "applied_pending_delivery" ||
+						phase === "failed",
+				)
+			) {
+				throw new Error(
+					"Finish syncing this project's board edits before applying upstream changes.",
+				);
+			}
+		}
+
+		if (await this.backend.isLocalOnly(appId)) {
+			const app = await invoke<IApp>("get_app", { appId });
+			const sourceId = app.forked_from;
+			if (!sourceId || app.visibility !== IAppVisibility.Offline) {
+				throw new Error("This project is not a local fork.");
+			}
+			if (!app.fork_id_seeds) {
+				throw new Error(
+					"This fork predates ID tracking. Its items cannot be matched safely.",
+				);
+			}
+			const current = await this.backend.userState.getProfile();
+			// A cloud project can have a local manifest too. Only an explicitly
+			// offline project in this profile can supply the original from disk.
+			const local = current.apps?.some((entry) => entry.app_id === sourceId)
+				? await invoke<IApp>("get_app", { appId: sourceId }).catch(
+						() => undefined,
+					)
+				: undefined;
+			let file: ISignedFile | undefined;
+			if (local?.visibility !== IAppVisibility.Offline) {
+				if (!profile)
+					throw new Error("Connect to the hub to check the original project.");
+				file = await fetcher<ISignedFile>(
+					profile,
+					`apps/${encodeURIComponent(sourceId)}/fork/upstream/snapshot`,
+					{
+						method: "POST",
+						body: JSON.stringify({
+							app_id: appId,
+							fork_id_seeds: app.fork_id_seeds,
+						}),
+					},
+					auth,
+				);
+				if (!file?.url)
+					throw new Error("The hub did not return an upstream snapshot.");
+			}
+			return invoke<IUpstreamReview>("merge_upstream", {
+				appId,
+				request,
+				file,
+			});
+		}
+
+		if (!profile || !auth)
+			throw new Error("Sign in to check for upstream changes.");
+		const review = await fetcher<IUpstreamReview>(
+			profile,
+			`apps/${encodeURIComponent(appId)}/fork/upstream`,
+			{ method: "POST", body: JSON.stringify(request) },
+			auth,
+		);
+		if (review?.applied && request.selected?.length) {
+			this.backend.backgroundTaskHandler(
+				this.refreshUpstreamCache(appId, request.selected),
+			);
+		}
+		return review;
+	}
+
+	/** Refresh the native copies after a hosted merge. A failed refresh can
+	 * retry on the next read without repeating the committed merge. */
+	private async refreshUpstreamCache(appId: string, selected: string[]) {
+		await this.fetchRemoteApp(appId).catch((error) =>
+			console.warn("Could not refresh the merged project", error),
+		);
+		// New pages need their owning boards on disk before they can be cached.
+		for (const kind of ["board", "page", "widget"]) {
+			for (const key of selected) {
+				if (!key.startsWith(`${kind}:`)) continue;
+				const id = key.slice(kind.length + 1);
+				try {
+					if (kind === "board") {
+						await this.backend.boardState.getBoard(appId, id, undefined, true);
+					} else if (kind === "page") {
+						await this.backend.pageState.getPage(appId, id);
+					} else {
+						await this.backend.widgetState.getWidget(appId, id);
+					}
+				} catch (error) {
+					console.warn(`Could not refresh merged ${kind} ${id}`, error);
+				}
+			}
+		}
 	}
 
 	async requestJoinApp(appId: string, comment?: string): Promise<void> {

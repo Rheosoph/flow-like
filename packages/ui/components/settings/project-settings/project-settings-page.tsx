@@ -344,7 +344,10 @@ export function ProjectSettingsPage({
 						"Copies of this project, and bots acting for its members.",
 					)}
 				>
-					<ForkLineageCard localApp={localApp} />
+					<ForkLineageCard
+						localApp={localApp}
+						canEdit={offline || (permissions.known && permissions.canWriteApp)}
+					/>
 					{!offline && (
 						<AllowForkingCard
 							localApp={localApp}

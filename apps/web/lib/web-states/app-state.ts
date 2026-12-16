@@ -45,6 +45,8 @@ import type {
 	IForkSettings,
 	IOnlineForkBody,
 	IOnlineForkResponse,
+	IUpstreamRequest,
+	IUpstreamReview,
 } from "@flow-like/flow-like-ui/lib/schema/app/fork";
 import {
 	type IAppShowcase,
@@ -423,6 +425,17 @@ export class WebAppState implements IAppState {
 		await apiPatch(
 			`apps/${appId}/settings/bots`,
 			{ refuse_bots: refuseBots },
+			this.backend.auth,
+		);
+	}
+
+	async mergeUpstream(
+		appId: string,
+		request: IUpstreamRequest,
+	): Promise<IUpstreamReview> {
+		return apiPost<IUpstreamReview>(
+			`apps/${appId}/fork/upstream`,
+			request,
 			this.backend.auth,
 		);
 	}

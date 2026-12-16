@@ -43,6 +43,7 @@ import {
 	BotWorkspaceBlock,
 	useWorkspaceBot,
 } from "@flow-like/flow-like-ui/components/identity/bot-workspace-brand";
+import { ForkNavBlock } from "@flow-like/flow-like-ui/components/settings/forking/fork-nav-block";
 import {
 	ConfigNavRow,
 	PermissionLockDialog,
@@ -634,6 +635,13 @@ export default function Id({
 							</div>
 						</SheetHeader>
 						<div className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y p-3 [-webkit-overflow-scrolling:touch]">
+							{!mobileNavFilter.trim() && (
+								<ForkNavBlock
+									app={app.data}
+									canEdit={permissions.canStrict(RolePermissions.Owner)}
+									onNavigate={() => setMobileNavOpen(false)}
+								/>
+							)}
 							<nav
 								className="flex flex-col gap-0.5"
 								key={id + (online?.visibility ?? "")}
@@ -739,6 +747,10 @@ export default function Id({
 											onNavigate={(href) => router.push(href)}
 										/>
 									)}
+									<ForkNavBlock
+										app={app.data}
+										canEdit={permissions.canStrict(RolePermissions.Owner)}
+									/>
 									<nav
 										className="flex flex-col gap-0.5 py-3"
 										key={id + (online?.visibility ?? "")}

@@ -41,6 +41,7 @@ import {
 	BotWorkspaceBlock,
 	useWorkspaceBot,
 } from "@flow-like/flow-like-ui/components/identity/bot-workspace-brand";
+import { ForkNavBlock } from "@flow-like/flow-like-ui/components/settings/forking/fork-nav-block";
 import {
 	ConfigNavRow,
 	PermissionLockDialog,
@@ -562,6 +563,11 @@ export default function Id({
 								className="flex flex-col gap-1 p-3"
 								key={id + (effectiveVisibility ?? "")}
 							>
+								<ForkNavBlock
+									app={app.data}
+									canEdit={permissions.canStrict(RolePermissions.Owner)}
+									onNavigate={() => setMobileNavOpen(false)}
+								/>
 								{visibleNavItems.map((item) => (
 									<ConfigNavRow
 										key={item.href}
@@ -627,6 +633,10 @@ export default function Id({
 											onNavigate={(href) => router.push(href)}
 										/>
 									)}
+									<ForkNavBlock
+										app={app.data}
+										canEdit={permissions.canStrict(RolePermissions.Owner)}
+									/>
 									<nav
 										className="flex flex-col gap-0.5 py-3"
 										key={id + (effectiveVisibility ?? "")}

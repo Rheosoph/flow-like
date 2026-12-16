@@ -55,6 +55,7 @@ pub async fn create_widget_version(
         return Err(ApiError::FORBIDDEN);
     }
 
+    let guard = super::widget_mutation_guard(&state, &widget_id).await?;
     let mut app = state
         .scoped_app(
             &user.sub()?,
@@ -64,6 +65,7 @@ pub async fn create_widget_version(
         )
         .await?;
 
+    guard.ensure_held()?;
     let version = app
         .create_widget_version(&widget_id, payload.version_type)
         .await?;
@@ -84,6 +86,7 @@ pub async fn create_widget_version(
         .exec(&state.db)
         .await?;
 
+    guard.release().await;
     audit_branch!(
         state,
         user,

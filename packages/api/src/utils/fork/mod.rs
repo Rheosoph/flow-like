@@ -2212,6 +2212,8 @@ pub(crate) async fn materialize_meta(
     .await
     .map_err(|e| ApiError::internal_error(anyhow!("write manifest: {e}")))?;
 
+    flow_like::app::upstream::record_staged_base(dst_meta_store.clone(), &src_app_proto).await?;
+
     // ---- 8. Destination rows -----------------------------------------
     // Excluding roles never means "no roles": an app is unusable without an
     // owner role (Membership.role_id is NOT NULL) and a NULL default role

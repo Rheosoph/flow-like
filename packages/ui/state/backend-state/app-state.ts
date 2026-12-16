@@ -22,6 +22,8 @@ import type {
 	IForkSettings,
 	IOnlineForkBody,
 	IOnlineForkResponse,
+	IUpstreamRequest,
+	IUpstreamReview,
 } from "../../lib/schema/app/fork";
 import type {
 	IAppShowcase,
@@ -199,6 +201,11 @@ export interface IAppState {
 	): Promise<IAppShowcaseSettings>;
 	/** What the store page shows (GET /apps/{app_id}/showcase), filtered by the server. */
 	getShowcase(appId: string): Promise<IAppShowcase>;
+	/** An empty request previews changes. Applying requires the reviewed revision and selection. */
+	mergeUpstream(
+		appId: string,
+		request: IUpstreamRequest,
+	): Promise<IUpstreamReview>;
 	/**
 	 * Pre-fork dry run — returns size totals, remote-token requirements, and
 	 * the permission verdict. Safe to call as a probe before committing to a

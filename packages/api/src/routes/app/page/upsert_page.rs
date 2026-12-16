@@ -85,6 +85,17 @@ pub async fn upsert_page(
     Path((app_id, page_id)): Path<(String, String)>,
     Json(page_data): Json<PageUpsert>,
 ) -> Result<Json<Page>, ApiError> {
+    save_page(state, user, app_id, page_id, page_data, None).await
+}
+
+pub(crate) async fn save_page(
+    state: AppState,
+    user: AppUser,
+    app_id: String,
+    page_id: String,
+    page_data: PageUpsert,
+    reviewed: Option<&flow_like::app::upstream::Snapshot>,
+) -> Result<Json<Page>, ApiError> {
     let permission = ensure_permission!(user, &app_id, &state, RolePermissions::WriteBoards);
     let sub = permission.sub()?;
 
@@ -150,6 +161,22 @@ pub async fn upsert_page(
                 existing_page.board_id.as_deref().unwrap_or_default()
             )));
         }
+    }
+
+    if let Some(before) = reviewed {
+        let expected = before.pages.get(&page_id);
+        if existing.is_some() != expected.is_some() {
+            return Err(ApiError::conflict("The page changed after review."));
+        }
+        let store = state
+            .master_credentials()
+            .await?
+            .to_store(true)
+            .await?
+            .as_generic();
+        flow_like::app::upstream::verify_page(store, &app_id, &board_id, &page_id, expected)
+            .await
+            .map_err(|_| ApiError::conflict("The page changed after review."))?;
     }
 
     // The lease above keeps every other board writer out, and the shared cache revalidates its

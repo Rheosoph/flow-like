@@ -37,6 +37,7 @@ pub async fn delete_widget(
 ) -> Result<Json<()>, ApiError> {
     ensure_permission!(user, &app_id, &state, RolePermissions::WriteWidgets);
 
+    let guard = super::widget_mutation_guard(&state, &widget_id).await?;
     let mut app = state
         .scoped_app(
             &user.sub()?,
@@ -46,6 +47,7 @@ pub async fn delete_widget(
         )
         .await?;
 
+    guard.ensure_held()?;
     // Delete from bucket storage
     app.delete_widget(&widget_id).await?;
 
@@ -62,6 +64,7 @@ pub async fn delete_widget(
         .exec(&state.db)
         .await?;
 
+    guard.release().await;
     audit_branch!(state, user, app_id, "widget.delete", "Widget", widget_id);
 
     Ok(Json(()))

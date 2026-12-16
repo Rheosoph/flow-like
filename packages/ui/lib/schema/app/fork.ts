@@ -216,6 +216,28 @@ export interface IOnlineForkResponse {
 	report: IForkReport;
 }
 
+/** An empty request previews. Applying requires the revision the user reviewed. */
+export interface IUpstreamRequest {
+	revision?: string;
+	selected?: string[];
+}
+
+export interface IUpstreamItem {
+	key: string;
+	kind: "board" | "page" | "widget";
+	name: string;
+	status: "add" | "update" | "conflict" | "untracked" | "removed";
+	details: string[];
+}
+
+export interface IUpstreamReview {
+	source_app_id: string;
+	revision: string;
+	has_base: boolean;
+	items: IUpstreamItem[];
+	applied?: number;
+}
+
 export interface IForkBundleSummary {
 	total_size_bytes: number;
 	total_object_count: number;

@@ -172,7 +172,14 @@ impl Duplication {
         self.copy_widgets(&manifest.widget_ids).await?;
         self.copy_templates(templates).await?;
         let copied = self.copy_files(&files, name.as_deref()).await?;
-        self.write_manifest(manifest).await?;
+        self.write_manifest(manifest.clone()).await?;
+        if let Err(error) =
+            super::upstream::duplicate_base(self.meta.clone(), &manifest, &self.maps).await
+        {
+            self.warn(format!(
+                "Could not preserve the upstream comparison point: {error}"
+            ));
+        }
         Ok(self.report(copied))
     }
 
@@ -948,7 +955,7 @@ fn is_rewritten_or_history(rel: &str) -> bool {
         return rel.starts_with("manifest.app") || ARTIFACTS.iter().any(|ext| rel.ends_with(ext));
     };
     head.starts_with('_')
-        || matches!(head, "events" | "versions")
+        || matches!(head, "events" | "versions" | "fork-base")
         || rel.starts_with("templates/versions/")
         || rel.starts_with("widgets/versions/")
 }

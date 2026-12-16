@@ -1405,6 +1405,7 @@ pub fn run() {
             functions::app::sharing::inspect_app_archive,
             functions::app::sharing::cancel_archive_operation,
             functions::app::fork::apply_fork_bundle,
+            functions::app::fork::merge_upstream,
             functions::app::fork::download_fork_files,
             functions::app::fork::summarize_local_app_bundle,
             functions::app::fork::list_local_app_content,

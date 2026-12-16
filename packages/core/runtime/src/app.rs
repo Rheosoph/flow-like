@@ -21,6 +21,7 @@ use std::{collections::HashMap, sync::Arc, time::SystemTime, vec};
 pub mod duplicate;
 pub mod remap;
 pub mod sharing;
+pub mod upstream;
 
 const WIDGET_READ_CONCURRENCY: usize = 8;
 

@@ -106,3 +106,16 @@ message Board {
   // Document compatibility version. Zero in legacy protobufs means version 1.
   uint32 format_version = 23;
 }
+
+// A comparison point in the fork's ID space. Only the working copies travel.
+// Widgets keep their JSON representation so fields survive schema upgrades.
+message ForkSnapshot {
+  string app_id = 1;
+  string source_app_id = 2;
+  repeated string seeds = 3;
+  map<string, Board> boards = 4;
+  map<string, Page> pages = 5;
+  map<string, bytes> widgets = 6;
+  // References that can be checked but whose contents never merge.
+  repeated string related_ids = 7;
+}

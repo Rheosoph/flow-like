@@ -22,6 +22,8 @@ import type {
 	IForkSettings,
 	IOnlineForkBody,
 	IOnlineForkResponse,
+	IUpstreamRequest,
+	IUpstreamReview,
 } from "@flow-like/flow-like-ui/lib/schema/app/fork";
 import {
 	type IAppShowcase,
@@ -168,6 +170,12 @@ export class EmptyAppState implements IAppState {
 	}
 	changeAppBotAccess(appId: string, refuseBots: boolean): Promise<void> {
 		throw new Error("Method not implemented.");
+	}
+	mergeUpstream(
+		appId: string,
+		request: IUpstreamRequest,
+	): Promise<IUpstreamReview> {
+		throw new Error("Upstream changes are unavailable.");
 	}
 	getForkPreview(
 		appId: string,

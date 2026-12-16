@@ -123,6 +123,16 @@ function isProtectedAppRoute(path: string, method: string): boolean {
 	if (segment === "fork" && parts[3] === "preview" && method === "GET") {
 		return false;
 	}
+	// The hub checks the original's offline fork policy for a signed snapshot.
+	if (
+		segment === "fork" &&
+		parts.length === 5 &&
+		parts[3] === "upstream" &&
+		parts[4] === "snapshot" &&
+		method === "POST"
+	) {
+		return false;
+	}
 	if (
 		segment === "fork" &&
 		parts[3] === "offline" &&
