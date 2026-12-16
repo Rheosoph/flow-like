@@ -295,6 +295,7 @@ impl Policy {
                                 | "teams/members"
                                 | "mail/send"
                                 | "mail/reply"
+                                | "realtime/publish"
                                 | "bots/ask"
                                 | "locked/list"
                                 | "locked/get"
@@ -880,6 +881,42 @@ mod tests {
             ),
             (Method::POST, "/api/v1/apps/app-1/mail/send", true, false),
             (
+                Method::POST,
+                "/api/v1/execution/apps/app-1/realtime/publish",
+                true,
+                true,
+            ),
+            (
+                Method::GET,
+                "/api/v1/execution/apps/app-1/realtime/publish",
+                true,
+                false,
+            ),
+            (
+                Method::POST,
+                "/api/v1/execution/apps/app-2/realtime/publish",
+                true,
+                false,
+            ),
+            (
+                Method::POST,
+                "/api/v1/execution/apps/app-1/realtime/publish",
+                false,
+                false,
+            ),
+            (
+                Method::POST,
+                "/api/v1/execution/apps/app-1/realtime/publish/extra",
+                true,
+                false,
+            ),
+            (
+                Method::POST,
+                "/api/v1/apps/app-1/realtime/channels/publish",
+                true,
+                false,
+            ),
+            (
                 Method::GET,
                 "/api/v1/execution/apps/app-1/locked/status",
                 true,
@@ -1184,6 +1221,7 @@ mod tests {
             (Method::POST, "teams/members"),
             (Method::POST, "mail/send"),
             (Method::POST, "mail/reply"),
+            (Method::POST, "realtime/publish"),
             (Method::GET, "locked/status"),
             (Method::POST, "locked/list"),
             (Method::POST, "locked/get"),

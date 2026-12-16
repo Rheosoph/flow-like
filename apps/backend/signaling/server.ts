@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import { randomUUID } from "node:crypto";
 import { type ServerWebSocket, serve } from "bun";
+import { type AppRoomPeer, peerInbox, relayAppSignal } from "./app-room";
 import {
 	REALTIME_PROTOCOL,
 	type RealtimeAuthorization,
@@ -332,6 +333,7 @@ function inc(topic: string, delta: 1 | -1) {
 
 // -------------------- WebSocket server ----------
 type WSData = {
+	appPeer?: AppRoomPeer;
 	management: DeviceTransportAdmission | null;
 	outbox: ManagementOutbox | null;
 	tunnelOutbox: ManagementOutbox | null;
@@ -368,7 +370,11 @@ function topicIsAuthorized(data: WSData, topic: unknown): topic is string {
 	if (typeof topic !== "string" || topic.startsWith(DEVICE_TOPIC_PREFIX))
 		return false;
 	if (data.allowedTopic !== null) return topic === data.allowedTopic;
-	return data.insecureLocalDev && LOCAL_TOPIC_PATTERN.test(topic);
+	return (
+		data.insecureLocalDev &&
+		!topic.startsWith("app-room:") &&
+		LOCAL_TOPIC_PATTERN.test(topic)
+	);
 }
 
 function noStoreResponse(body: string, status: number, extraHeaders = {}) {
@@ -685,6 +691,7 @@ const server = serve<WSData>({
 					senderShares: null,
 					subscribed: new Set<string>(),
 					allowedTopic: authorization.allowedTopic,
+					appPeer: authorization.appPeer,
 					slots: slotKeys,
 					insecureLocalDev: authorization.insecureLocalDev,
 					expiresAtMs: authorization.expiresAtMs,
@@ -902,6 +909,8 @@ const server = serve<WSData>({
 						if (typeof t !== "string") continue;
 						if (!ws.data.subscribed.has(t)) {
 							ws.subscribe(t);
+							if (ws.data.appPeer)
+								ws.subscribe(peerInbox(t, ws.data.appPeer.peerId));
 							ws.data.subscribed.add(t);
 							inc(t, 1);
 						}
@@ -922,6 +931,8 @@ const server = serve<WSData>({
 					for (const t of topics) {
 						if (ws.data.subscribed.delete(t)) {
 							ws.unsubscribe?.(t); // present in recent Bun builds
+							if (ws.data.appPeer)
+								ws.unsubscribe(peerInbox(t, ws.data.appPeer.peerId));
 							inc(t, -1);
 						}
 					}
@@ -937,17 +948,23 @@ const server = serve<WSData>({
 						return;
 					}
 					try {
-						const globalCount = await getGlobalSubscriberCount(topic);
-
-						// deliver to local subscribers of `topic` (excluding sender)
+						const relay = ws.data.appPeer
+							? relayAppSignal(ws.data.appPeer, msg.data)
+							: {
+									topic,
+									data: msg.data,
+									clients: await getGlobalSubscriberCount(topic),
+								};
+						if (!relay) {
+							closeForPolicy(ws);
+							return;
+						}
 						const outbound = JSON.stringify({
 							type: "publish",
-							topic,
-							data: msg.data,
-							clients: globalCount,
+							...relay,
 							_origin: NODE_ID,
 						});
-						ws.publish(topic, outbound);
+						ws.publish(relay.topic, outbound);
 
 						// fan out to other nodes via Redis
 						if (pub) await pub.publish(CHANNEL, outbound);

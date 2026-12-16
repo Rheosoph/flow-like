@@ -219,6 +219,7 @@ macro_rules! register_entities {
 // primary key and reference columns used by cleanup and retention overrides.
 const SQL_TABLES: &[(&str, &str, &[&str])] = &[
     ("AccountCapacity", "payerId", &[]),
+    ("AppRealtimePolicy", "appId", &[]),
     ("AppRollingContribution", "id", &["appId"]),
     ("AppRollingUsage", "id", &["appId"]),
     ("CloudDispatchIntent", "id", &["payerId"]),
@@ -413,6 +414,8 @@ fn build() -> FkGraph {
             Widget,
         ]
     );
+    graph.register::<crate::entity::app_realtime_message::Entity>();
+    graph.register::<crate::entity::app_realtime_usage::Entity>();
     graph.register::<crate::entity::bot_turn_checkpoint::Entity>();
     graph.register::<crate::entity::bot_decision_wait::Entity>();
     graph.register::<crate::entity::bot_note::Entity>();
@@ -541,6 +544,7 @@ mod tests {
             include_str!("../../prisma/schema/dispatch-intent.prisma"),
             include_str!("../../prisma/schema/quota.prisma"),
             include_str!("../../prisma/schema/quota-warning.prisma"),
+            include_str!("../../prisma/schema/realtime.prisma"),
             include_str!("../../prisma/schema/rolling-usage.prisma"),
         ]
         .join("\n");

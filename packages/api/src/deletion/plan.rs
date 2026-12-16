@@ -967,6 +967,9 @@ mod tests {
                 .collect::<Vec<_>>(),
             [
                 ("AppCacheEntry", "appId"),
+                ("AppRealtimePolicy", "appId"),
+                ("AppRealtimeMessage", "appId"),
+                ("AppRealtimeUsage", "appId"),
                 ("UsageInvocation", "appId"),
                 ("UsageAlert", "appId"),
                 ("UsageLimitAuditLog", "appId"),

@@ -80,6 +80,9 @@ pub fn overrides_for(root: DeletionRoot) -> RootOverrides {
             ],
             soft_sweeps: vec![
                 sweep("AppCacheEntry", "appId"),
+                sweep("AppRealtimePolicy", "appId"),
+                sweep("AppRealtimeMessage", "appId"),
+                sweep("AppRealtimeUsage", "appId"),
                 sweep("UsageInvocation", "appId"),
                 sweep("UsageAlert", "appId"),
                 sweep("UsageLimitAuditLog", "appId"),
@@ -220,6 +223,7 @@ pub fn overrides_for(root: DeletionRoot) -> RootOverrides {
                 sweep("PinnedConversation", "principalId"),
                 sweep("StarredMessage", "principalId"),
                 sweep("BotTeamApp", "pinnedBy"),
+                sweep("AppRealtimeMessage", "userId"),
                 sweep("QuotaWarningState", "payerId"),
             ],
             restrict_as_cascade: vec![

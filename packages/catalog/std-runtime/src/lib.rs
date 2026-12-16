@@ -10,6 +10,7 @@ pub mod control;
 pub mod logging;
 pub mod notifications;
 pub mod payments;
+pub mod publish_realtime_message;
 pub mod testing;
 pub mod utils;
 pub mod variables;

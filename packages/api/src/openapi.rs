@@ -761,6 +761,13 @@ fn device_docs() -> [utoipa::openapi::OpenApi; 4] {
         crate::routes::app::comments::remove_comment::remove_comment,
         // Notifications routes
         crate::routes::app::notifications::create_notification,
+        crate::routes::app::realtime::policy::get_policy,
+        crate::routes::app::realtime::policy::put_policy,
+        crate::routes::app::realtime::subscribe,
+        crate::routes::app::realtime::poll,
+        crate::routes::app::realtime::widget_publish,
+        crate::routes::app::realtime::join,
+        crate::routes::app::realtime::publish,
         crate::routes::app::mail::send_mail,
         crate::routes::app::mail::reply_mail,
         // Cache routes
@@ -1304,6 +1311,12 @@ fn device_docs() -> [utoipa::openapi::OpenApi; 4] {
         crate::routes::app::data::presign_data_access::PresignDataAccessResponse,
         // App notifications
         crate::routes::app::notifications::CreateNotificationParams,
+        crate::routes::app::realtime::policy::AppRealtimePolicy,
+        crate::routes::app::realtime::AppSubscription,
+        crate::routes::app::realtime::AppChannelPoll,
+        crate::routes::app::realtime::AppChannelPublish,
+        crate::routes::app::realtime::AppRoomJoin,
+        crate::routes::app::realtime::WorkflowPublication,
         crate::routes::app::mail::SendMailRequest,
         crate::routes::app::mail::ReplyMailRequest,
         crate::routes::app::mail::MailSessionSchema,

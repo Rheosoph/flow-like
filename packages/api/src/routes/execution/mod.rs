@@ -62,6 +62,10 @@ pub fn routes() -> Router<AppState> {
             )),
         )
         .route(
+            "/apps/{app_id}/realtime/publish",
+            post(crate::routes::app::realtime::publish).layer(DefaultBodyLimit::max(64 * 1024)),
+        )
+        .route(
             "/apps/{app_id}/bots/ask",
             post(crate::routes::bots::ask::executor_ask_bot),
         )

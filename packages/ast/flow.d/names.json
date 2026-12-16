@@ -17180,6 +17180,15 @@
     "class": null,
     "category": "Processing/Privacy"
   },
+  "publish_realtime_message": {
+    "qualified": "realtime::publish",
+    "namespace": "realtime",
+    "alias": "publish",
+    "flat": "publishRealtimeMessage",
+    "receiver": null,
+    "class": null,
+    "category": "Realtime"
+  },
   "purge_local_db": {
     "qualified": "db::purge",
     "namespace": "db",

@@ -14,6 +14,8 @@ mod generated;
 
 pub use generated::*;
 
+pub mod app_realtime_message;
+pub mod app_realtime_usage;
 pub mod bot_channel_link;
 pub mod bot_channel_sender;
 pub mod bot_decision_wait;

@@ -3,9 +3,9 @@ title: Realtime signaling
 description: Configure authenticated collaboration, Redis fanout and signaling rollouts
 ---
 
-The signaling server lets browser and desktop peers discover each other and
-exchange `y-webrtc` messages for realtime collaboration. Yjs document state lives
-in the peers; the server does not store it. Run one Bun process with local
+The signaling server lets web and desktop clients discover peers for
+collaboration and app data rooms. Yjs document state lives in the peers.
+Run one Bun process with local
 delivery, or use Redis pub/sub to relay messages between replicas.
 
 ## Choose fanout and configure identity
@@ -284,11 +284,12 @@ server returns only `flowlike.realtime.v1`. The server also accepts authenticate
 upgrades on `/`, `/ws` and `/ws/`.
 
 Before upgrading, the server checks the ES256 signature, issuer, audience,
-optional pinned key ID, time claims, token type, scope, subject, `app_id` and
-`board_id`. The only authorized topic is `<app_id>:<board_id>`. Topic changes
-outside that grant close the connection. Connections also close at token expiry.
+optional pinned key ID, time claims, token type, scope and subject. The grant
+selects one topic. Boards, conversations, bot screens and app rooms use
+separate claims. Connections close on unauthorized topic changes or expiry.
 
-Protocol messages use the authorized topic:
+For a board using format 1, the topic is `<app_id>:<board_id>`. Later formats
+append `:format-v<version>`. For example, a format 1 client sends
 
 ```json
 { "type": "subscribe", "topics": ["<app_id>:<board_id>"] }
@@ -303,6 +304,37 @@ up to 64 KiB, and send at most 10,000 messages per connection, subject to
 ten-second message/publish rate windows. Oversized messages close with code
 1009. Invalid JSON, unknown types, unauthorized topics and rate violations close
 the socket. Excess connections for a subject receive HTTP 429.
+
+### App channels and WebRTC rooms
+
+Apply the `20261213140000_app_realtime` migration before deploying the API.
+Upgrade the executor and the execution manager together so isolated Events
+can call `POST /api/v1/execution/apps/{app_id}/realtime/publish`. Upgrade
+all signaling replicas before enabling rooms in the clients. The hub
+must advertise its own signaling servers. Remote connections require `wss://`.
+All API replicas need the same encryption key to derive the same room and
+channel IDs. Keep unauthenticated development mode off for app rooms.
+
+For a [package widget](/dev/package-widgets/contract/#realtime-channels-and-rooms),
+the host submits a WebRTC certificate fingerprint to
+`POST /api/v1/apps/{app_id}/realtime/rooms/join`. The API authorizes the member
+and bound widget version and returns a five-minute `flow-like-app-room` grant.
+The signaling server stamps each peer ID and validates the certificate
+fingerprint on offers and answers. It routes negotiation messages to the
+addressed peer. The host renews access and closes peers when renewal fails or
+the grant expires. An established peer connection can continue until that
+check. Only peers exchange the application data.
+
+App channels use the hub's configured push provider and HTTP replay. They
+work without a signaling server. The provider sends a wakeup for one channel
+and account. The API checks current access again before returning messages.
+HTTP-only hosts poll every two seconds while active. Expired rows are removed
+by the channel sweeper or by the serverless cache cleanup job.
+
+The API limits each account to 60 channel or room grant requests per app
+per minute. Each app has 16,384 delivery units per minute. A delivery costs
+one unit per started KiB of JSON per recipient. For example, 2 KiB sent to
+20 members costs 40 units. Clients that exceed a limit receive HTTP 429.
 
 ## Upgrade an older signaling deployment
 

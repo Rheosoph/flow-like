@@ -39,6 +39,7 @@ pub mod packages;
 pub mod page;
 pub mod prerun_shared;
 pub mod publication;
+pub mod realtime;
 pub mod roles;
 pub mod route;
 pub mod sales;
@@ -168,6 +169,7 @@ pub fn routes() -> Router<AppState> {
         .merge(fork::root_routes())
         .nest("/{app_id}/comments", comments::routes())
         .nest("/{app_id}/publication", publication::routes())
+        .nest("/{app_id}/realtime", realtime::routes())
         .nest("/{app_id}/packages", packages::routes())
         .nest("/{app_id}/data", data::routes())
         .nest("/{app_id}/locked", locked::routes())
