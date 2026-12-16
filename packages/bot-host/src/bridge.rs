@@ -8,17 +8,62 @@ use async_trait::async_trait;
 use flow_like::flow::copilot::{
     AppOutput, BotToolHost, HostTools, REPLY_OUTPUT_FIELD, find_bot_tool_spec,
     platform::{Clearance, PlatformToolBridge},
+    tool_authorization::{AuthorizationInference, DECISION_TIMEOUT, GatedCall},
+    tool_grants::permits_authorization_inference,
     tool_outcome_output,
     tool_spec::{MEMORY_STORE_TOOL, ToolEffect, resolve_tool_approval},
 };
-use flow_like_bot_tools::ToolEnv;
+use flow_like_bot_tools::{ToolEnv, code::CODE_RUN, warm::WarmLedger};
+use flow_like_types::tool_grant::AUTO_APPROVE_TOOL;
 use serde_json::{Value, json};
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
+use std::{
+    future::Future,
+    sync::{
+        Arc, LazyLock,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
 };
 
 const MEMORY_WRITE_TOOLS: [&str; 3] = [MEMORY_STORE_TOOL, "memory_store", "memory_save"];
+const SURFACE_DRAIN_LIMIT: Duration = Duration::from_secs(5);
+
+static AUTHORIZATIONS: LazyLock<WarmLedger> = LazyLock::new(|| WarmLedger::new(DECISION_TIMEOUT));
+
+/// Runs `prefetch`, a host's way to its gate's inferred authorization of one call, detached: once
+/// per `key` at a time and within the decision timeout. `false` when it was not started.
+pub fn spawn_authorization_prefetch(
+    key: &str,
+    prefetch: impl Future<Output = ()> + Send + 'static,
+) -> bool {
+    AUTHORIZATIONS.spawn(key, DECISION_TIMEOUT, prefetch)
+}
+
+/// Asks `gate`'s inference about `call` before the call reaches the gate, so the gate's own
+/// inference reuses the verdict. Only when nothing the bot holds could answer it: no grant, token
+/// or run allowance for the tool. A verdict grants nothing.
+pub async fn prefetch_authorization(gate: &ApprovalGate, call: &GatedCall) {
+    if !permits_authorization_inference(&call.tool, &call.args) {
+        return;
+    }
+    match gate.grants().list().await {
+        Ok(keys)
+            if keys
+                .iter()
+                .all(|key| key.tool != call.tool && key.tool != AUTO_APPROVE_TOOL) =>
+        {
+            gate.prefetch(std::slice::from_ref(call)).await;
+        }
+        Ok(_) => {}
+        Err(error) => {
+            tracing::debug!(
+                %error,
+                tool = call.tool,
+                "Authorization not prefetched: grants unreadable"
+            );
+        }
+    }
+}
 
 /// Builds the tool environment of one call; the flag says the owner allowed documents above the
 /// cost limits for it.
@@ -53,6 +98,10 @@ fn changes_something(tool: &str) -> bool {
     MEMORY_WRITE_TOOLS.contains(&tool)
         || find_bot_tool_spec(tool)
             .is_some_and(|spec| spec.approval.effect() != ToolEffect::ReadOnly)
+}
+
+fn drives_a_surface(tool: &str) -> bool {
+    tool.starts_with("browser_") || tool.starts_with("computer_")
 }
 
 impl ToolEnvBridge {
@@ -123,6 +172,26 @@ impl ToolEnvBridge {
             _ => output,
         }
     }
+
+    /// Loads the code sandbox for a `code_run` this host runs; every other tool stays cold here.
+    fn prewarm_code(&self, tool: &str, arguments: Option<&Value>) {
+        if tool == CODE_RUN
+            && self.host_tools.runs(CODE_RUN)
+            && !self.stopped.load(Ordering::SeqCst)
+        {
+            flow_like_bot_tools::code::prewarm((self.env)(false).sandbox(), arguments);
+        }
+    }
+
+    /// What the gate asks the owner about a call this host runs, under the rule [`Self::call`]
+    /// applies; `None` when the call asks nothing.
+    fn asking(&self, tool: &str, arguments: &Value) -> Option<String> {
+        let runs_here =
+            (self.hub_apps.is_some() && is_hosted_app_tool(tool)) || self.host_tools.runs(tool);
+        let spec = find_bot_tool_spec(tool).filter(|_| runs_here)?;
+        let approval = resolve_tool_approval(&spec, arguments);
+        (approval.kind != "none").then_some(approval.description)
+    }
 }
 
 #[async_trait]
@@ -173,17 +242,11 @@ impl PlatformToolBridge for ToolEnvBridge {
     /// The gate's answer under the rule [`Self::call`] applies; a call this host refuses before
     /// any approval needs no question.
     async fn clearance(&self, tool_name: &str, arguments: &Value) -> Clearance {
-        let runs_here = (self.hub_apps.is_some() && is_hosted_app_tool(tool_name))
-            || self.host_tools.runs(tool_name);
-        let Some(spec) = find_bot_tool_spec(tool_name).filter(|_| runs_here) else {
+        let Some(description) = self.asking(tool_name, arguments) else {
             return Clearance::Clear;
         };
-        let approval = resolve_tool_approval(&spec, arguments);
-        if approval.kind == "none" {
-            return Clearance::Clear;
-        }
         self.gate
-            .clearance(tool_name, arguments, None, &approval.description)
+            .clearance(tool_name, arguments, None, &description)
             .await
     }
 
@@ -194,7 +257,49 @@ impl PlatformToolBridge for ToolEnvBridge {
     async fn bot_secret(&self, name: &str) -> Option<String> {
         (self.env)(false).secret(name).await.ok().flatten()
     }
+
+    async fn prewarm(&self, tool_name: &str) {
+        self.prewarm_code(tool_name, None);
+    }
+
+    /// Warms what the call runs on and starts the gate's inferred authorization of a call that
+    /// asks the owner, so its verdict waits at the gate.
+    async fn prewarm_call(&self, tool_name: &str, arguments: &Value) {
+        self.prewarm_code(tool_name, Some(arguments));
+        if !self.stopped.load(Ordering::SeqCst)
+            && let Some(description) = self.asking(tool_name, arguments)
+        {
+            let call = GatedCall::new(tool_name, arguments, None, &description);
+            let gate = self.gate.clone();
+            spawn_authorization_prefetch(
+                &format!("{}:{}", gate.turn_id(), call.key()),
+                async move { prefetch_authorization(&gate, &call).await },
+            );
+        }
+    }
+
+    /// What the bot's browser and computer did since the last round, read through an env of the
+    /// turn's factory: the same sessions, browser and computer its calls use.
+    async fn drain_surface_events(&self) -> Vec<String> {
+        if !self.host_tools.names().any(drives_a_surface) {
+            return Vec::new();
+        }
+        let env = (self.env)(false);
+        tokio::time::timeout(
+            SURFACE_DRAIN_LIMIT,
+            flow_like_bot_tools::browser::drain_surface_events(env.as_ref()),
+        )
+        .await
+        .unwrap_or_else(|_| {
+            tracing::debug!("The bot's surface changes were not read in time");
+            Vec::new()
+        })
+    }
 }
+
+#[cfg(test)]
+#[path = "bridge_tests.rs"]
+mod surface_tests;
 
 #[cfg(test)]
 mod tests {

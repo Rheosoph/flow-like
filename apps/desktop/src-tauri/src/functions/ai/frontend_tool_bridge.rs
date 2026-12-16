@@ -938,6 +938,14 @@ impl FrontendToolBridge {
         self
     }
 
+    pub(super) fn app_handle(&self) -> &AppHandle {
+        &self.app_handle
+    }
+
+    pub(super) fn tool_context(&self) -> Option<&FrontendToolContext> {
+        self.context.as_ref()
+    }
+
     pub(super) fn bot_context(&self) -> Option<&flow_like::flow::copilot::BotRunContext> {
         self.context
             .as_ref()
@@ -1079,37 +1087,94 @@ impl FrontendToolBridge {
         arguments: Value,
         approval: FrontendToolApproval,
     ) -> Clearance {
+        match self.gated(tool_name, arguments, approval).await {
+            Err(refused) => Clearance::Refused(refused.to_string()),
+            Ok(None) => Clearance::Clear,
+            Ok(Some((gate, arguments, approval))) => {
+                gate.clearance(
+                    tool_name,
+                    &arguments,
+                    self.context_app(),
+                    &approval.description,
+                )
+                .await
+            }
+        }
+    }
+
+    /// Starts, detached, the bot's headless gate deciding by inference a call it would ask the
+    /// owner about, so the verdict waits when the call arrives. Nothing runs, parks or is granted.
+    /// `false` when there is no such gate or the call is being decided already.
+    pub(crate) fn prefetch_authorization(
+        &self,
+        tool_name: &str,
+        arguments: &Value,
+        approval: FrontendToolApproval,
+    ) -> bool {
+        let Some(gate) =
+            super::native_tool_bridge::run_options(self.context.as_ref()).approval_gate
+        else {
+            return false;
+        };
+        let key = format!(
+            "{}:{}",
+            gate.turn_id(),
+            flow_like_types::tool_grant::args_hash(tool_name, arguments)
+        );
+        let (bridge, tool, arguments) = (self.clone(), tool_name.to_string(), arguments.clone());
+        flow_like_bot_host::bridge::spawn_authorization_prefetch(&key, async move {
+            if let Ok(Some((gate, arguments, approval))) =
+                bridge.gated(&tool, arguments, approval).await
+            {
+                let call = flow_like::flow::copilot::tool_authorization::GatedCall::new(
+                    &tool,
+                    &arguments,
+                    bridge.context_app(),
+                    &approval.description,
+                );
+                flow_like_bot_host::bridge::prefetch_authorization(&gate, &call).await;
+            }
+        })
+    }
+
+    /// The bot's headless gate with the call as it would ask the owner, under the rule
+    /// [`Self::dispatch`] applies; `None` when the gate would not see the call, `Err` its refusal
+    /// before any approval.
+    async fn gated(
+        &self,
+        tool_name: &str,
+        arguments: Value,
+        approval: FrontendToolApproval,
+    ) -> Result<
+        Option<(
+            Arc<crate::bot_host::ApprovalGate>,
+            Value,
+            FrontendToolApproval,
+        )>,
+        Value,
+    > {
         let options = super::native_tool_bridge::run_options(self.context.as_ref());
         let Some(gate) = options.approval_gate.clone() else {
-            return Clearance::Clear;
+            return Ok(None);
         };
         let Ok(arguments) = self.prepared_arguments(tool_name, arguments) else {
-            return Clearance::Clear;
+            return Ok(None);
         };
         if !super::native_tool_bridge::supports(tool_name, &arguments) {
-            return Clearance::Clear;
+            return Ok(None);
         }
         if let Some(refused) = self.refusal_before_approval(tool_name, &arguments).await {
-            return Clearance::Refused(refused.to_string());
+            return Err(refused);
         }
         let approval = match super::native_specialist_tools::approval(tool_name, &arguments) {
             Ok(Some(approval)) => approval,
             Ok(None) => approval,
-            Err(_) => return Clearance::Clear,
+            Err(_) => return Ok(None),
         };
-        if !self
+        Ok(self
             .asks_owner(tool_name, &arguments, &approval, &options)
             .await
-        {
-            return Clearance::Clear;
-        }
-        gate.clearance(
-            tool_name,
-            &arguments,
-            self.context_app(),
-            &approval.description,
-        )
-        .await
+            .then_some((gate, arguments, approval)))
     }
 
     async fn dispatch(
@@ -2724,7 +2789,10 @@ mod tests {
         for (name, mut arguments) in [
             ("bot_configuration", json!({})),
             ("bot_models", json!({})),
-            ("bot_update_configuration", json!({"changes":{"name":"Atlas"}})),
+            (
+                "bot_update_configuration",
+                json!({"changes":{"name":"Atlas"}}),
+            ),
         ] {
             let original = arguments.clone();
             apply_tool_context(name, &mut arguments, Some(&context));

@@ -1,20 +1,23 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
 use flow_like::bit::Bit;
 use flow_like::flow::copilot::platform::Clearance;
-use flow_like::flow::copilot::tool_authorization::AuthorizationInference;
+use flow_like::flow::copilot::tool_authorization::{
+    AuthorizationInference, DECISION_TIMEOUT, GatedCall,
+};
 use flow_like::flow::copilot::tool_grants::{
     GrantCheck, GrantStore, HeadlessAnswer, ParkedBatch, check_call, documents_expensive_granted,
-    expensive_documents_request, record_answer, take_once,
+    expensive_documents_request, permits_authorization_inference, record_answer, take_once,
 };
 use flow_like::flow::copilot::tool_spec::{ToolEffect, resolve_tool_approval, resolve_tool_effect};
 use flow_like::flow::copilot::{HostTools, find_bot_tool_spec, tool_outcome_output};
 use flow_like_bot_tools::MemorySessions;
 use flow_like_bot_tools::files::conversation_files;
+use flow_like_bot_tools::warm::WarmLedger;
 use flow_like_bot_tools_host::{
     AppAccess, ConversationFiles, HostEnv, JobConnector, JobFile, JobModels, JobScope, JobSecrets,
     ModelSource, SecretSource, ToolJob,
@@ -22,7 +25,7 @@ use flow_like_bot_tools_host::{
 #[cfg(test)]
 use flow_like_types::bot_message::ApprovalRequest;
 use flow_like_types::tokio::sync::OnceCell;
-use flow_like_types::tool_grant::ApprovalDecision;
+use flow_like_types::tool_grant::{AUTO_APPROVE_TOOL, ApprovalDecision};
 use serde_json::{Value, json};
 
 use crate::middleware::jwt::BotUser;
@@ -36,6 +39,8 @@ const MAX_EXECUTOR_JOBS_PER_TURN: usize = 30;
 const MAX_JOB_FILES: usize = 16;
 const IMAGE_TOOL: &str = "image_generate";
 const EXECUTOR_TIMEOUT: Duration = Duration::from_secs(300);
+
+static AUTHORIZATIONS: LazyLock<WarmLedger> = LazyLock::new(|| WarmLedger::new(DECISION_TIMEOUT));
 
 /// The conversation files a turn's tools may read: here through [`ConversationFiles`], on the
 /// executor through a link signed for one job.
@@ -324,6 +329,77 @@ impl BotToolsHost {
 
     pub(crate) fn handles(&self, tool: &str) -> bool {
         self.app_tools(tool).is_some() || (is_bot_tool(tool) && self.deps.host_tools.runs(tool))
+    }
+
+    /// Wakes what a call of `tool` will run on while the model is still writing it. Detached;
+    /// never runs the tool.
+    pub(crate) fn prewarm(&self, tool: &str) {
+        match self.app_tools(tool) {
+            Some(apps) => {
+                apps.prewarm(&self.deps.owner, tool);
+            }
+            None => self.prewarm_executor(tool, &Value::Null),
+        }
+    }
+
+    /// Readies a complete call of `tool` that runs once the model's answer ends, after the same
+    /// access checks the call makes, and starts its inferred authorization when it would ask the
+    /// owner. Detached; never runs the tool.
+    pub(crate) fn prewarm_call(&self, tool: &str, args: &Value) {
+        match self.app_tools(tool) {
+            Some(apps) => {
+                apps.prewarm_call(tool, args);
+            }
+            None => self.prewarm_executor(tool, args),
+        }
+        self.prefetch_authorization(tool, args);
+    }
+
+    /// Asks the turn's inference about a call [`Self::run_unattended`] would gate, before it gets
+    /// there, so the gate reuses the verdict. Only when nothing the bot holds could answer it: no
+    /// grant, token or run allowance for the tool. A verdict grants nothing.
+    fn prefetch_authorization(&self, tool: &str, args: &Value) {
+        let Some(inference) = self.inference() else {
+            return;
+        };
+        let Some(approval) = find_bot_tool_spec(tool)
+            .filter(|_| self.handles(tool) && permits_authorization_inference(tool, args))
+            .map(|spec| resolve_tool_approval(&spec, args))
+            .filter(|approval| approval.kind != "none")
+        else {
+            return;
+        };
+        let call = GatedCall::new(tool, args, None, &approval.description);
+        let grants = self.deps.grants.clone();
+        AUTHORIZATIONS.spawn(
+            &format!("{}:{}", self.deps.turn_id, call.key()),
+            DECISION_TIMEOUT,
+            async move {
+                match grants.list().await {
+                    Ok(keys)
+                        if keys
+                            .iter()
+                            .all(|key| key.tool != call.tool && key.tool != AUTO_APPROVE_TOOL) =>
+                    {
+                        inference.prefetch(std::slice::from_ref(&call)).await;
+                    }
+                    Ok(_) => {}
+                    Err(error) => {
+                        tracing::debug!(%error, tool = call.tool, "Authorization not prefetched");
+                    }
+                }
+            },
+        );
+    }
+
+    fn prewarm_executor(&self, tool: &str, args: &Value) {
+        if let Some(executor) = &self.deps.executor
+            && self.deps.host_tools.runs(tool)
+            && route(tool, args, true) == Some(Route::Executor)
+            && self.executor_jobs.load(Ordering::SeqCst) < MAX_EXECUTOR_JOBS_PER_TURN
+        {
+            executor.warm(&self.deps.owner);
+        }
     }
 
     /// A secret of the turn's bot for an integration the platform runs for it, such as its

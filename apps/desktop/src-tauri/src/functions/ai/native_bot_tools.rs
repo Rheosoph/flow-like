@@ -654,6 +654,20 @@ fn sessions_for(
     entry.0.clone()
 }
 
+/// The cache the bot's latest call in `conversation_id` used, while it is kept; a lookup does not
+/// keep it longer.
+pub(crate) fn latest_sessions(
+    bot_id: &str,
+    conversation_id: Option<&str>,
+) -> Option<Arc<MemorySessions>> {
+    let prefix = format!("{bot_id}\u{1f}{}\u{1f}", conversation_id.unwrap_or(""));
+    SESSIONS
+        .iter()
+        .filter(|entry| entry.key().starts_with(&prefix))
+        .max_by_key(|entry| entry.value().1)
+        .map(|entry| entry.value().0.clone())
+}
+
 /// Everything the env needs from this device, so the scope rules above it can be tested alone.
 #[async_trait]
 pub(crate) trait ToolHost: Send + Sync {
