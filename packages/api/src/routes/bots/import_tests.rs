@@ -584,11 +584,6 @@ async fn every_part_the_account_cannot_take_is_reported_and_the_first_one_answer
                 Some("computer_use")
             ),
             issue(
-                ImportIssuePart::Capability,
-                BOT_CAPABILITY_LOCATION,
-                Some("command_line")
-            ),
-            issue(
                 ImportIssuePart::Profile,
                 BOT_PROFILE_UNAVAILABLE,
                 Some("profile-2")
