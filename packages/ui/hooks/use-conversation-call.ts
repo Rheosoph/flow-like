@@ -51,6 +51,7 @@ import {
 import { useBackend } from "../state/backend-state";
 import type { IAudioState } from "../state/backend-state/audio-state";
 import type { IConversation } from "../state/backend-state/inbox-state";
+import { warmBotCall } from "../state/global-chat/bot-turn-warm";
 import { useGlobalChatStore } from "../state/global-chat/global-chat-store";
 import { cancelGlobalChatRun } from "../state/global-chat/global-chat-stream";
 import {
@@ -58,6 +59,7 @@ import {
 	type VoiceRunSource,
 	type VoiceTranscript,
 	type VoiceTurnRequest,
+	callHoldOf,
 	followVoiceReply,
 	voiceTurnSender,
 } from "../state/global-chat/voice-turn";
@@ -426,10 +428,12 @@ const voiceRunSource = (runId: string): VoiceRunSource => ({
 	subscribe: (listener) => useGlobalChatStore.subscribe(listener),
 	read: () => {
 		const message = useGlobalChatStore.getState().runs[runId]?.message;
+		const hold = callHoldOf(runId);
 		return message
 			? {
 					text: joinContentText(message.inner.content),
 					toolRunning: Boolean(message.current_step_id),
+					...(hold ? { hold } : {}),
 				}
 			: null;
 	},
@@ -531,7 +535,10 @@ export function useConversationCall(
 	options?: ConversationCallOptions,
 ): ConversationCallState {
 	const { mutateAsync: sendEntry } = useSendInboxEntry();
-	const audio = useBackend().audioState;
+	const backend = useBackend();
+	const audio = backend.audioState;
+	const botStateRef = useRef(backend.botState);
+	botStateRef.current = backend.botState;
 	const optionsRef = useRef(options);
 	optionsRef.current = options;
 	const listenRef = useRef<{
@@ -1293,7 +1300,10 @@ export function useConversationCall(
 					return result.text.trim();
 				},
 				onPartial: (text) => {
-					if (isCurrent()) setTranscriptDraft(text);
+					if (!isCurrent()) return;
+					setTranscriptDraft(text);
+					const botId = directBotRef.current;
+					if (botId) warmBotCall(botStateRef.current, botId);
 				},
 				onFinal: async (text, utterance) => {
 					if (!isCurrent()) return;

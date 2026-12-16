@@ -1,8 +1,13 @@
 import { createId } from "@paralleldrive/cuid2";
 import {
+	readBotReaction,
+	readCallHoldText,
+} from "../../components/flowpilot/copilot-stream-parser";
+import {
 	isAgentBackendProvider,
 	normalizeAIProvider,
 } from "../../components/flowpilot/types";
+import { applyMessageReaction } from "../../components/interfaces/chat-default/chat-message-interaction";
 import { joinContentText } from "../../components/interfaces/chat-default/inline-segments";
 import { copilotBackendConnectionCoordinator } from "../../hooks/copilot-backend-coordinator";
 import {
@@ -75,6 +80,7 @@ import {
 } from "./global-chat-store";
 import { createNativeAutoModeControl } from "./native-auto-mode";
 import { createNativeStreamPresentation } from "./native-stream-presentation";
+import { clearCallHold, noteCallHold } from "./voice-turn";
 
 type GlobalChatStoreState = ReturnType<typeof useGlobalChatStore.getState>;
 
@@ -557,6 +563,25 @@ export function tauriStart(
 	};
 }
 
+/** Shows the bot's reaction on the user's message it answered, without an assistant bubble. */
+async function applyBotReaction(
+	reaction: { emoji: string; target: string },
+	sessionId: string,
+) {
+	const store = useGlobalChatStore.getState();
+	const target =
+		store.messages.find((message) => message.id === reaction.target) ??
+		(await globalChatDb.messages.get(reaction.target));
+	if (!target || target.sessionId !== sessionId) return;
+	const next = {
+		...target,
+		reactions: applyMessageReaction(target.reactions, reaction.emoji, "add"),
+	};
+	if (await persistGlobalChatMessage(next)) {
+		useGlobalChatStore.getState().commitMessage(next);
+	}
+}
+
 /**
  * Drive one assistant turn: parse the streamed FlowPilot protocol into the message's content +
  * plan steps, mirror it into the store's per-run `streamingMessages` view (throttled checkpoints
@@ -578,6 +603,9 @@ export async function driveGlobalChatStream({
 	const acc = createStreamAccumulator();
 	let lastCheckpoint = 0;
 	let streamFailure: string | undefined;
+	const botReaction: { current: { emoji: string; target: string } | null } = {
+		current: null,
+	};
 	const turnSelection = beginGlobalChatTurnSelection(runId, agentSelection);
 	const runStartedAt = Date.now();
 	// Stamped BEFORE the first checkpoint, not at finalize: a turn that crashes, is cancelled, or
@@ -689,6 +717,11 @@ export async function driveGlobalChatStream({
 			} else if (event.type === "reply_widget") {
 				const widget = readReplyWidget(event.data);
 				if (widget) store.getState().addSubWidgets(runId, [widget]);
+			} else if (event.type === "call_hold") {
+				const hold = readCallHoldText(event.data);
+				if (hold) noteCallHold(runId, hold);
+			} else if (event.type === "reaction") {
+				botReaction.current = readBotReaction(event.data);
 			}
 		}
 		syncMessage();
@@ -845,7 +878,16 @@ export async function driveGlobalChatStream({
 			outputPreview: acc.content,
 		});
 
-		if (!resumeMissed) {
+		const reactionOnly =
+			!resumeMissed &&
+			botReaction.current !== null &&
+			acc.content.trim() === "" &&
+			acc.stepOrder.length === 0;
+		if (reactionOnly && botReaction.current) {
+			await applyBotReaction(botReaction.current, responseMessage.sessionId);
+		}
+
+		if (!resumeMissed && !reactionOnly) {
 			// A backend that returned final text without streaming any (older
 			// Claude CLI without partial messages, a lagged event bus) must not
 			// settle as an empty bubble — repair from the invoke result.
@@ -942,6 +984,7 @@ export async function driveGlobalChatStream({
 		// (and with it every per-run buffer), so no explicit clearSub* calls are needed.
 		store.getState().clearDebugReport(runId);
 		store.getState().endRun(runId);
+		clearCallHold(runId);
 		emitGuideEvent("bots:reply-finished");
 		unregisterGlobalChatRunControl(runId);
 		clearActiveRun(runId);

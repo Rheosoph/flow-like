@@ -65,6 +65,7 @@ import {
 	sendInteractiveMessage,
 	webInteractiveBody,
 } from "../../state/global-chat/bot-inbox";
+import { warmActiveBotChat } from "../../state/global-chat/bot-turn-warm";
 import { takeCompactionRequest } from "../../state/global-chat/compaction-request";
 import {
 	ASSISTANT_BOT_ID,
@@ -607,6 +608,15 @@ export function GlobalChatBody({
 	// Embedding models available in the current profile power profile-scoped memory (opt-in).
 	const backend = useBackend();
 	registerBotInbox(backend.inboxState ?? null);
+	const botsBackend = backend.botState;
+	const warmOnDraft = useCallback(
+		(draft: string) => {
+			onDraftChange?.(draft);
+			if (draft.trim() && answersHereRef.current)
+				warmActiveBotChat(botsBackend, activeConversationId);
+		},
+		[onDraftChange, botsBackend, activeConversationId],
+	);
 	const settingsProfile = useInvoke(
 		backend.userState.getSettingsProfile,
 		backend.userState,
@@ -1945,7 +1955,7 @@ export function GlobalChatBody({
 									sessionId={activeConversationId}
 									messages={messages}
 									onSendMessage={handleSendMessage}
-									onDraftChange={onDraftChange}
+									onDraftChange={warmOnDraft}
 									isStreamActive={isStreaming || preparingReplies.length > 0}
 									loadingText={preparingReplyText}
 									// Supplying this is what unlocks the composer: sends are never

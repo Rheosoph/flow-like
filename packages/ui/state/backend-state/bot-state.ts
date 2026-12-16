@@ -1215,6 +1215,14 @@ export interface IUpdateBotSkillRequest {
 	tools?: string[];
 }
 
+export interface IBotTurnWarmOptions {
+	/** The chat's selected model, as the turn will receive it. */
+	modelId?: string;
+	embeddingModelId?: string;
+	/** The turn will be a spoken one. */
+	liveCall?: boolean;
+}
+
 export interface IBotState {
 	/** Recent turns across this person's hosts, for mobile status surfaces. */
 	getMobileStatus?(): Promise<IBotTurn[]>;
@@ -1228,6 +1236,16 @@ export interface IBotState {
 	readonly computer?: IBotComputerHost;
 	/** Credentials to watch a bot's computer live; absent where the app has no account session. */
 	getScreenAccess?(): Promise<IBotScreenAccess>;
+	/**
+	 * Prepares the bot's next turn while the person types or speaks, at no model cost: caches only,
+	 * no model request, message or run. Present where the turn runs on this device (desktop);
+	 * failures are silent.
+	 */
+	warmTurn?(
+		botId: string,
+		conversationId: string,
+		options?: IBotTurnWarmOptions,
+	): Promise<void>;
 	/** Per bot id, for the account's bots. Absent where the hub has no presence. */
 	getPresence?(): Promise<Record<string, IBotPresence>>;
 	/** Standing grants of one bot: whom it may ask and who may ask it. */

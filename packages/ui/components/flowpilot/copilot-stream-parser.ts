@@ -25,7 +25,9 @@ export type CopilotStreamEventType =
 	| "ui_draft"
 	| "reply_attachment"
 	| "reply_widget"
-	| "draft_replaced";
+	| "draft_replaced"
+	| "call_hold"
+	| "reaction";
 
 export interface CopilotStreamEvent {
 	type: CopilotStreamEventType;
@@ -53,6 +55,8 @@ const TAG_TYPES: CopilotStreamEventType[] = [
 	"reply_attachment",
 	"reply_widget",
 	"draft_replaced",
+	"call_hold",
+	"reaction",
 ];
 const OPEN_TAGS = TAG_TYPES.map((type) => ({ type, tag: `<${type}>` }));
 
@@ -86,6 +90,23 @@ export const readUiDraftFrame = (data: unknown): UiDraftFrame | null => {
 		...(typeof rootComponentId === "string" ? { rootComponentId } : {}),
 		...(isPlainObject(canvasSettings) ? { canvasSettings } : {}),
 	};
+};
+
+/** The holding phrase of a `call_hold` frame: spoken in a call, never shown or stored. */
+export const readCallHoldText = (data: unknown): string | null => {
+	if (!isPlainObject(data)) return null;
+	const text = typeof data.text === "string" ? data.text.trim() : "";
+	return text || null;
+};
+
+/** The emoji a bot answered with instead of a reply, and the message it sits on. */
+export const readBotReaction = (
+	data: unknown,
+): { emoji: string; target: string } | null => {
+	if (!isPlainObject(data)) return null;
+	const emoji = typeof data.emoji === "string" ? data.emoji.trim() : "";
+	const target = typeof data.target === "string" ? data.target.trim() : "";
+	return emoji && target ? { emoji, target } : null;
 };
 
 function earliestOpeningTag(input: string, from: number) {

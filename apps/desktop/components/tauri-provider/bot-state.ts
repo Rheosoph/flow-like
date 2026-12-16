@@ -651,6 +651,20 @@ export class BotState implements IBotState {
 		return [...merged.values()];
 	}
 
+	async warmTurn(
+		botId: string,
+		conversationId: string,
+		options?: IBotTurnWarmOptions,
+	): Promise<void> {
+		await invoke("bot_warm_turn", {
+			botId,
+			conversationId,
+			modelId: options?.modelId || null,
+			embeddingModelId: options?.embeddingModelId || null,
+			liveCall: options?.liveCall ?? false,
+		});
+	}
+
 	async listPermissions(botId: string): Promise<IBotPermissions> {
 		const account = await this.accountFor(botId);
 		if (!account) {
