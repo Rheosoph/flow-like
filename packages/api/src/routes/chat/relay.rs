@@ -777,6 +777,51 @@ struct StreamingAccum {
     raw_usage: Option<JsonValue>,
     model: Option<String>,
     completed: bool,
+    /// Generated text, reasoning and tool arguments streamed so far, in UTF-8 bytes.
+    streamed_bytes: usize,
+}
+
+type SharedAccum = std::sync::Arc<std::sync::Mutex<StreamingAccum>>;
+
+/// Bytes of generated output in one stream event: Chat Completions deltas, or any Responses
+/// `*.delta` event (text, reasoning, refusal and function arguments).
+fn streamed_text_bytes(event: &JsonValue) -> usize {
+    let text = |value: Option<&JsonValue>| value.and_then(JsonValue::as_str).map_or(0, str::len);
+    if event
+        .get("type")
+        .and_then(JsonValue::as_str)
+        .is_some_and(|kind| kind.ends_with(".delta"))
+    {
+        return text(event.get("delta"));
+    }
+    let Some(choices) = event.get("choices").and_then(JsonValue::as_array) else {
+        return 0;
+    };
+    choices
+        .iter()
+        .filter_map(|choice| choice.get("delta"))
+        .map(|delta| {
+            ["content", "reasoning", "reasoning_content", "refusal"]
+                .into_iter()
+                .map(|field| text(delta.get(field)))
+                .sum::<usize>()
+                + delta
+                    .get("tool_calls")
+                    .and_then(JsonValue::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|call| call.get("function"))
+                    .map(|function| text(function.get("name")) + text(function.get("arguments")))
+                    .sum::<usize>()
+        })
+        .sum()
+}
+
+fn streamed_tokens(bytes: usize) -> i64 {
+    if bytes == 0 {
+        return 0;
+    }
+    i64::try_from(bytes / 4).unwrap_or(i64::MAX).max(1)
 }
 
 #[derive(Clone, Debug, Default)]
@@ -854,19 +899,19 @@ pub(super) fn extract_usage_and_cost_from_json(v: &JsonValue) -> Option<Provider
     }
 }
 
+/// The prompt tokens of a request body, estimated from its text.
+pub(super) fn estimate_prompt_tokens(body: &JsonValue) -> i64 {
+    match body {
+        JsonValue::String(text) => crate::usage_accounting::estimate_text_tokens(text),
+        JsonValue::Array(items) => items.iter().map(estimate_prompt_tokens).sum(),
+        JsonValue::Object(map) => map.values().map(estimate_prompt_tokens).sum(),
+        _ => 0,
+    }
+}
+
 #[cfg(test)]
 pub(super) fn estimate_payload_tokens(body: &JsonValue) -> i64 {
-    use crate::usage_accounting::estimate_text_tokens;
-    fn collect_string_tokens(value: &JsonValue) -> i64 {
-        match value {
-            JsonValue::String(text) => estimate_text_tokens(text),
-            JsonValue::Array(items) => items.iter().map(collect_string_tokens).sum(),
-            JsonValue::Object(map) => map.values().map(collect_string_tokens).sum(),
-            _ => 0,
-        }
-    }
-
-    let prompt_tokens = collect_string_tokens(body);
+    let prompt_tokens = estimate_prompt_tokens(body);
     let max_output_tokens = body
         .get("max_tokens")
         .or_else(|| body.get("max_completion_tokens"))
@@ -900,9 +945,11 @@ fn process_sse_line(accum: &std::sync::Arc<std::sync::Mutex<StreamingAccum>>, li
         accum.lock().unwrap().completed = true;
         return;
     }
-    if let Ok(json) = serde_json::from_str::<JsonValue>(data)
-        && let Some(snapshot) = extract_usage_and_cost_from_json(&json)
-    {
+    let Ok(json) = serde_json::from_str::<JsonValue>(data) else {
+        return;
+    };
+    accum.lock().unwrap().streamed_bytes += streamed_text_bytes(&json);
+    if let Some(snapshot) = extract_usage_and_cost_from_json(&json) {
         if json.get("type").and_then(JsonValue::as_str) == Some("response.completed") {
             accum.lock().unwrap().completed = true;
         }
@@ -935,19 +982,31 @@ fn parse_sse_bytes(
     }
 }
 
-async fn persist_stream_provider_id(
-    state: &AppState,
-    invocation_id: Option<&str>,
-    accum: &std::sync::Arc<std::sync::Mutex<StreamingAccum>>,
-    saved: &mut Option<String>,
-) {
-    let id = accum.lock().unwrap().provider_request_id.clone();
-    if id != *saved
-        && let Some(id) = id
-    {
-        match record_provider_request_id(state, invocation_id, &id).await {
-            Ok(()) => *saved = Some(id),
-            Err(error) => tracing::warn!(%error, "Unable to persist hosted provider request ID"),
+/// Runs after each upstream chunk is parsed and before it is forwarded.
+trait ChunkObserver: Send {
+    fn observe(&mut self, accum: &SharedAccum) -> impl std::future::Future<Output = ()> + Send;
+}
+
+/// Persists the provider's request ID as soon as the stream names it, so an interrupted
+/// response can still be reconciled with the provider.
+struct ProviderIdRecorder<'a> {
+    state: &'a AppState,
+    invocation_id: Option<&'a str>,
+    saved: Option<String>,
+}
+
+impl ChunkObserver for ProviderIdRecorder<'_> {
+    async fn observe(&mut self, accum: &SharedAccum) {
+        let id = accum.lock().unwrap().provider_request_id.clone();
+        if id != self.saved
+            && let Some(id) = id
+        {
+            match record_provider_request_id(self.state, self.invocation_id, &id).await {
+                Ok(()) => self.saved = Some(id),
+                Err(error) => {
+                    tracing::warn!(%error, "Unable to persist hosted provider request ID")
+                }
+            }
         }
     }
 }
@@ -1114,6 +1173,58 @@ impl CostStatement {
     }
 }
 
+#[derive(Debug, PartialEq)]
+struct StreamCharge {
+    input: i64,
+    output: i64,
+    cost_micro: i64,
+    raw_usage: Option<JsonValue>,
+}
+
+/// What a stream is settled on; `None` keeps the reservation for reconciliation.
+///
+/// `abandoned_prompt` is the request's prompt estimate when the caller left before the
+/// stream completed. Such a stream is charged the provider's figures where it reported them,
+/// else that estimate for input and the text streamed so far for output.
+fn stream_charge(
+    accum: &StreamingAccum,
+    rate: Option<&HostedRateSnapshot>,
+    abandoned_prompt: Option<i64>,
+) -> Option<StreamCharge> {
+    let (input, output, raw_usage) = match (accum.completed, abandoned_prompt) {
+        (true, _) => (accum.in_tok, accum.out_tok, accum.raw_usage.clone()),
+        (false, Some(prompt)) => (
+            Some(accum.in_tok.unwrap_or(prompt)),
+            Some(
+                accum
+                    .out_tok
+                    .unwrap_or_else(|| streamed_tokens(accum.streamed_bytes)),
+            ),
+            Some(serde_json::json!({
+                "clientDisconnected": true,
+                "inputTokensEstimated": accum.in_tok.is_none(),
+                "outputTokensEstimated": accum.out_tok.is_none(),
+                "streamedOutputBytes": accum.streamed_bytes,
+                "providerUsage": accum.raw_usage,
+            })),
+        ),
+        (false, None) => return None,
+    };
+    let cost_micro = resolved_provider_cost(
+        rate,
+        input,
+        output,
+        accum.cost_micro,
+        accum.model.as_deref(),
+    )?;
+    Some(StreamCharge {
+        input: input.unwrap_or(0),
+        output: output.unwrap_or(0),
+        cost_micro,
+        raw_usage,
+    })
+}
+
 async fn finalize_llm_usage(
     state: &AppState,
     user_sub: &str,
@@ -1123,40 +1234,27 @@ async fn finalize_llm_usage(
     endpoint: &str,
     invocation_id: Option<&str>,
     rate: Option<&HostedRateSnapshot>,
-    accum: &std::sync::Arc<std::sync::Mutex<StreamingAccum>>,
+    accum: &SharedAccum,
     latency_ms: f64,
+    abandoned_prompt: Option<i64>,
 ) {
-    let (in_tok, out_tok, cost_micro, provider_request_id, raw_usage, answering_model) = {
+    let (charge, provider_request_id) = {
         let a = accum.lock().unwrap();
         (
-            a.in_tok,
-            a.out_tok,
-            a.cost_micro,
+            stream_charge(&a, rate, abandoned_prompt),
             a.provider_request_id.clone(),
-            a.raw_usage.clone(),
-            a.model.clone(),
         )
     };
-
-    let completed = accum.lock().unwrap().completed;
-    let cost_micro = if completed {
-        resolved_provider_cost(
-            rate,
-            in_tok,
-            out_tok,
-            cost_micro,
-            answering_model.as_deref(),
-        )
-    } else {
-        None
-    };
-    if cost_micro.is_none() {
+    let Some(charge) = charge else {
         if let Err(e) = settle_hosted_usage_invocation(
             state,
             invocation_id,
             UsageInvocationSettlement {
                 status: crate::usage_accounting::STATUS_UNKNOWN_USAGE,
                 latency_ms: Some(latency_ms),
+                error: abandoned_prompt.map(|_| {
+                    "Client disconnected before the provider reported a priced usage".to_owned()
+                }),
                 ..Default::default()
             },
         )
@@ -1165,15 +1263,15 @@ async fn finalize_llm_usage(
             tracing::warn!(error=%e, "Failed to settle unknown LLM usage");
         }
         return;
-    }
+    };
 
     if let Err(e) = track_llm_usage(
         state,
         user_sub,
         model_id,
-        in_tok.unwrap_or(0),
-        out_tok.unwrap_or(0),
-        cost_micro.unwrap_or(0),
+        charge.input,
+        charge.output,
+        charge.cost_micro,
         latency_ms,
         usage_context.app_id.as_deref(),
         usage_context.technical_user_id.as_deref(),
@@ -1181,13 +1279,122 @@ async fn finalize_llm_usage(
         Some(endpoint),
         invocation_id,
         provider_request_id.as_deref(),
-        raw_usage,
+        charge.raw_usage,
         crate::usage_accounting::STATUS_COMPLETED,
     )
     .await
     {
         tracing::warn!(error=%e, "Failed to track LLM usage");
     }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum StreamEnd {
+    Finished,
+    Failed,
+    /// The caller hung up, or the worker was told its reader left.
+    Abandoned,
+}
+
+/// What ended a provider stream early, as its caller is told.
+trait UpstreamFailure: std::fmt::Display {
+    /// The request's own time limit ran out, so asking again would end the same way.
+    fn out_of_time(&self) -> bool;
+}
+
+impl UpstreamFailure for flow_like_types::reqwest::Error {
+    fn out_of_time(&self) -> bool {
+        self.is_timeout()
+    }
+}
+
+impl UpstreamFailure for std::io::Error {
+    fn out_of_time(&self) -> bool {
+        self.kind() == std::io::ErrorKind::TimedOut
+    }
+}
+
+/// The in-band error that ends a relayed stream. Its `type` tells the caller whether asking
+/// again can help: `upstream_stream_error` for a broken provider stream, `upstream_time_limit`
+/// for a reply still streaming when the request ran out of time.
+fn upstream_failure_frame(error: &impl UpstreamFailure) -> Bytes {
+    let (message, kind) = if error.out_of_time() {
+        (
+            "The model was still answering when this request reached its time limit".to_owned(),
+            "upstream_time_limit",
+        )
+    } else {
+        (
+            format!("Upstream stream failed mid-response: {error}"),
+            "upstream_stream_error",
+        )
+    };
+    Bytes::from(format!(
+        "data: {}\n\n",
+        flow_like_types::json::json!({ "error": { "message": message, "type": kind } })
+    ))
+}
+
+/// Forwards upstream chunks until the provider finishes, fails or the caller leaves. Returning
+/// drops `upstream`, which aborts the provider request if it is still generating.
+async fn pump_stream<S, E>(
+    upstream: S,
+    tx: &flow_like_types::tokio::sync::mpsc::Sender<Result<Bytes, Infallible>>,
+    accum: &SharedAccum,
+    statement: &mut CostStatement,
+    cancel: Option<&flow_like_types::tokio::sync::Notify>,
+    observer: &mut impl ChunkObserver,
+) -> StreamEnd
+where
+    S: futures_util::Stream<Item = Result<Bytes, E>> + Send,
+    E: UpstreamFailure,
+{
+    let mut upstream = std::pin::pin!(upstream);
+    let mut sse_buf: Vec<u8> = Vec::new();
+    let cancelled = || async {
+        match cancel {
+            Some(cancel) => cancel.notified().await,
+            None => std::future::pending().await,
+        }
+    };
+    let end = loop {
+        let chunk = flow_like_types::tokio::select! {
+            biased;
+            () = tx.closed() => break StreamEnd::Abandoned,
+            () = cancelled() => break StreamEnd::Abandoned,
+            chunk = upstream.next() => chunk,
+        };
+        match chunk {
+            None => break StreamEnd::Finished,
+            Some(Ok(chunk)) => {
+                parse_sse_bytes(accum, &mut sse_buf, &chunk, false);
+                observer.observe(accum).await;
+                if let Some(forwarded) = statement.forward(chunk)
+                    && tx.send(Ok(forwarded)).await.is_err()
+                {
+                    break StreamEnd::Abandoned;
+                }
+            }
+            Some(Err(error)) => {
+                // Ending the body silently here would make a truncated answer
+                // indistinguishable from a completed one — emit an in-band error frame
+                // the client can classify.
+                tracing::error!(error=%error, "Error reading upstream stream");
+                if let Some(held) = statement.finish() {
+                    let _ = tx.send(Ok(held)).await;
+                }
+                let _ = tx.send(Ok(upstream_failure_frame(&error))).await;
+                break StreamEnd::Failed;
+            }
+        }
+    };
+    if end == StreamEnd::Finished
+        && let Some(held) = statement.finish()
+    {
+        let _ = tx.send(Ok(held)).await;
+    }
+    parse_sse_bytes(accum, &mut sse_buf, &[], true);
+    end
 }
 
 fn upstream_error_response(
@@ -1258,6 +1465,8 @@ pub(super) async fn handle_streaming(
     provider: String,
     endpoint: String,
     invocation_id: Option<String>,
+    prompt_tokens: i64,
+    cancel: Option<std::sync::Arc<flow_like_types::tokio::sync::Notify>>,
 ) -> Result<AxumResponse, ApiError> {
     let started_at = std::time::Instant::now();
     let resp = match request_builder.send().await {
@@ -1321,137 +1530,38 @@ pub(super) async fn handle_streaming(
         builder = builder.header(axum::http::header::CONTENT_TYPE, "text/event-stream");
     }
 
-    let accum = std::sync::Arc::new(std::sync::Mutex::new(StreamingAccum::default()));
+    let accum = SharedAccum::default();
     let rate = invocation_rate(&state, invocation_id.as_deref()).await;
+    let prompt_tokens = rate
+        .as_ref()
+        .map_or(prompt_tokens, |rate| prompt_tokens.min(rate.context_tokens));
     let mut statement = CostStatement::new(rate.clone());
+    let (tx, mut rx) = flow_like_types::tokio::sync::mpsc::channel::<Result<Bytes, Infallible>>(16);
 
-    if llm_stream_background_drain_enabled() {
-        let (tx, mut rx) =
-            flow_like_types::tokio::sync::mpsc::channel::<Result<Bytes, Infallible>>(16);
-        let accum_task = accum.clone();
-        let invocation_id_task = invocation_id.clone();
-
-        flow_like_types::tokio::spawn(async move {
-            let mut upstream = resp.bytes_stream();
-            let mut client_disconnected = false;
-            let mut saved_provider_id = None;
-            let mut sse_buf: Vec<u8> = Vec::new();
-
-            while let Some(chunk) = upstream.next().await {
-                match chunk {
-                    Ok(chunk_bytes) => {
-                        parse_sse_bytes(&accum_task, &mut sse_buf, &chunk_bytes, false);
-                        persist_stream_provider_id(
-                            &state,
-                            invocation_id_task.as_deref(),
-                            &accum_task,
-                            &mut saved_provider_id,
-                        )
-                        .await;
-                        if let Some(forwarded) = statement.forward(chunk_bytes)
-                            && !client_disconnected
-                            && tx.send(Ok(forwarded)).await.is_err()
-                        {
-                            client_disconnected = true;
-                        }
-                    }
-                    Err(error) => {
-                        // Ending the body silently here would make a truncated
-                        // answer indistinguishable from a completed one — emit
-                        // an in-band error frame the client can classify.
-                        tracing::error!(error=%error, "Error reading upstream stream");
-                        if let Some(held) = statement.finish() {
-                            let _ = tx.send(Ok(held)).await;
-                        }
-                        let frame = format!(
-                            "data: {}\n\n",
-                            flow_like_types::json::json!({
-                                "error": {
-                                    "message": format!("Upstream stream failed mid-response: {error}"),
-                                    "type": "upstream_stream_error"
-                                }
-                            })
-                        );
-                        let _ = tx.send(Ok(Bytes::from(frame))).await;
-                        break;
-                    }
-                }
-            }
-            if let Some(held) = statement.finish()
-                && !client_disconnected
-            {
-                let _ = tx.send(Ok(held)).await;
-            }
-            parse_sse_bytes(&accum_task, &mut sse_buf, &[], true);
-
-            let latency_ms = started_at.elapsed().as_secs_f64() * 1000.0;
-            finalize_llm_usage(
-                &state,
-                &user_sub,
-                &model_id,
-                &usage_context,
-                &provider,
-                &endpoint,
-                invocation_id_task.as_deref(),
-                rate.as_ref(),
-                &accum_task,
-                latency_ms,
-            )
-            .await;
-        });
-
-        let body_stream = async_stream::stream! {
-            while let Some(item) = rx.recv().await {
-                yield item;
-            }
+    // The task holds `tx` until settlement finishes, so a worker that reads the body to its end
+    // never returns before the usage is recorded.
+    flow_like_types::tokio::spawn(async move {
+        let mut recorder = ProviderIdRecorder {
+            state: &state,
+            invocation_id: invocation_id.as_deref(),
+            saved: None,
         };
-        let body = passthrough_byte_stream(body_stream);
-        return Ok(builder.body(body).unwrap());
-    }
-
-    let accum_stream = accum.clone();
-    let body_stream = async_stream::stream! {
-        let mut upstream = resp.bytes_stream();
-        let mut sse_buf: Vec<u8> = Vec::new();
-        let mut saved_provider_id = None;
-
-        while let Some(chunk) = upstream.next().await {
-            match chunk {
-                Ok(chunk_bytes) => {
-                    parse_sse_bytes(&accum_stream, &mut sse_buf, &chunk_bytes, false);
-                    persist_stream_provider_id(&state, invocation_id.as_deref(), &accum_stream, &mut saved_provider_id).await;
-                    if let Some(forwarded) = statement.forward(chunk_bytes) {
-                        yield Ok(forwarded);
-                    }
-                }
-                Err(error) => {
-                    // Ending the body silently here would make a truncated
-                    // answer indistinguishable from a completed one — emit an
-                    // in-band error frame the client can classify.
-                    tracing::error!(error=%error, "Error reading upstream stream");
-                    if let Some(held) = statement.finish() {
-                        yield Ok(held);
-                    }
-                    let frame = format!(
-                        "data: {}\n\n",
-                        flow_like_types::json::json!({
-                            "error": {
-                                "message": format!("Upstream stream failed mid-response: {error}"),
-                                "type": "upstream_stream_error"
-                            }
-                        })
-                    );
-                    yield Ok(Bytes::from(frame));
-                    break;
-                }
-            }
+        let end = pump_stream(
+            resp.bytes_stream(),
+            &tx,
+            &accum,
+            &mut statement,
+            cancel.as_deref(),
+            &mut recorder,
+        )
+        .await;
+        if end == StreamEnd::Abandoned {
+            tracing::info!(
+                invocation_id = ?invocation_id,
+                model = %model_id,
+                "Hosted stream abandoned by its caller; provider request aborted"
+            );
         }
-        if let Some(held) = statement.finish() {
-            yield Ok(held);
-        }
-        parse_sse_bytes(&accum_stream, &mut sse_buf, &[], true);
-
-        let latency_ms = started_at.elapsed().as_secs_f64() * 1000.0;
         finalize_llm_usage(
             &state,
             &user_sub,
@@ -1461,17 +1571,20 @@ pub(super) async fn handle_streaming(
             &endpoint,
             invocation_id.as_deref(),
             rate.as_ref(),
-            &accum_stream,
-            latency_ms,
+            &accum,
+            started_at.elapsed().as_secs_f64() * 1000.0,
+            (end == StreamEnd::Abandoned).then_some(prompt_tokens),
         )
         .await;
-    };
-    let body = passthrough_byte_stream(body_stream);
-    Ok(builder.body(body).unwrap())
-}
+        drop(tx);
+    });
 
-fn llm_stream_background_drain_enabled() -> bool {
-    !super::hosted_worker::enabled()
+    let body_stream = async_stream::stream! {
+        while let Some(item) = rx.recv().await {
+            yield item;
+        }
+    };
+    Ok(builder.body(passthrough_byte_stream(body_stream)).unwrap())
 }
 
 pub(super) async fn handle_non_streaming(
@@ -1848,6 +1961,7 @@ async fn relay_authorized_request(
     }
 
     if stream {
+        let prompt_tokens = estimate_prompt_tokens(&upstream_body);
         handle_streaming(
             request_builder,
             state,
@@ -1857,6 +1971,8 @@ async fn relay_authorized_request(
             provider_label,
             url,
             invocation_id,
+            prompt_tokens,
+            None,
         )
         .await
     } else {
@@ -3012,6 +3128,35 @@ mod tests {
     }
 
     #[test]
+    fn cache_counts_pass_through_the_hosted_reply_and_do_not_change_the_charge() {
+        let rate = test_rate();
+        let plain = br#"data: {"model":"m","choices":[],"usage":{"prompt_tokens":1000,"completion_tokens":50}}
+"#;
+        let with_counts = br#"data: {"model":"m","choices":[],"usage":{"prompt_tokens":1000,"completion_tokens":50,"prompt_tokens_details":{"cached_tokens":0,"cache_write_tokens":0}}}
+"#;
+        let priced_plain = priced_usage_frame(plain, &rate).unwrap();
+        let priced = priced_usage_frame(with_counts, &rate).unwrap();
+        let frame: JsonValue =
+            serde_json::from_slice(&priced[b"data: ".len()..priced.len() - 1]).unwrap();
+        assert_eq!(
+            frame["usage"]["prompt_tokens_details"],
+            serde_json::json!({"cached_tokens": 0, "cache_write_tokens": 0})
+        );
+        let cost = |bytes: &[u8]| {
+            stated_costs(std::str::from_utf8(bytes).unwrap())
+                .first()
+                .copied()
+        };
+        assert!(cost(&priced).is_some());
+        assert_eq!(cost(&priced), cost(&priced_plain));
+        let usage = extract_usage_and_cost_from_json(&frame).unwrap();
+        assert_eq!(
+            usage.raw_usage.unwrap()["prompt_tokens_details"]["cached_tokens"],
+            0
+        );
+    }
+
+    #[test]
     fn test_deduplicate_tools() {
         let mut body = serde_json::json!({
             "tools": [
@@ -3076,5 +3221,399 @@ mod tests {
             assert_eq!(row.endpoint, Set(Some("models.example.com".to_owned())));
             assert_eq!(row.price, Set(0));
         }
+    }
+
+    impl ChunkObserver for () {
+        async fn observe(&mut self, _: &SharedAccum) {}
+    }
+
+    const TEXT_EVENT: &[u8] =
+        b"data: {\"id\":\"gen-1\",\"choices\":[{\"delta\":{\"content\":\"abcd\"}}]}\n\n";
+
+    /// An upstream that streams forever and records when it is dropped.
+    fn endless_upstream(
+        dropped: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) -> impl futures_util::Stream<Item = Result<Bytes, std::io::Error>> + Send {
+        struct Flag(std::sync::Arc<std::sync::atomic::AtomicBool>);
+        impl Drop for Flag {
+            fn drop(&mut self) {
+                self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+        futures_util::stream::unfold(Flag(dropped), |flag| async move {
+            flow_like_types::tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            Some((Ok(Bytes::from_static(TEXT_EVENT)), flag))
+        })
+    }
+
+    #[test]
+    fn streamed_output_counts_generated_text_reasoning_and_tool_arguments() {
+        for (event, bytes) in [
+            (
+                serde_json::json!({"choices":[{"delta":{"role":"assistant","content":"Hello","reasoning":"why"}}]}),
+                8,
+            ),
+            (
+                serde_json::json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"run","arguments":"{\"a\":1}"}}]}}]}),
+                10,
+            ),
+            (
+                serde_json::json!({"type":"response.output_text.delta","delta":"Hi there"}),
+                8,
+            ),
+            (
+                serde_json::json!({"type":"response.function_call_arguments.delta","delta":"{}"}),
+                2,
+            ),
+            (
+                serde_json::json!({"type":"response.completed","response":{"usage":{"input_tokens":3}}}),
+                0,
+            ),
+            (
+                serde_json::json!({"choices":[],"usage":{"prompt_tokens":3}}),
+                0,
+            ),
+        ] {
+            assert_eq!(streamed_text_bytes(&event), bytes, "{event}");
+        }
+        assert_eq!(streamed_tokens(0), 0);
+        assert_eq!(streamed_tokens(3), 1);
+        assert_eq!(streamed_tokens(400), 100);
+    }
+
+    #[test]
+    fn an_abandoned_stream_is_charged_its_prompt_estimate_and_streamed_output() {
+        let rate = test_rate();
+        let accum = StreamingAccum {
+            streamed_bytes: 400,
+            provider_request_id: Some("gen-1".into()),
+            ..Default::default()
+        };
+        let charge = stream_charge(&accum, Some(&rate), Some(1_000)).unwrap();
+        assert_eq!((charge.input, charge.output), (1_000, 100));
+        assert_eq!(
+            charge.cost_micro,
+            rate.known_provider_cost(None, 1_000, 100).unwrap()
+        );
+        let raw = charge.raw_usage.unwrap();
+        assert_eq!(raw["clientDisconnected"], true);
+        assert_eq!(raw["inputTokensEstimated"], true);
+        assert_eq!(raw["outputTokensEstimated"], true);
+        assert_eq!(raw["streamedOutputBytes"], 400);
+
+        let reported = StreamingAccum {
+            in_tok: Some(1_200),
+            streamed_bytes: 400,
+            ..Default::default()
+        };
+        let charge = stream_charge(&reported, Some(&rate), Some(1_000)).unwrap();
+        assert_eq!((charge.input, charge.output), (1_200, 100));
+        assert_eq!(charge.raw_usage.unwrap()["inputTokensEstimated"], false);
+
+        let nothing_streamed = StreamingAccum::default();
+        let charge = stream_charge(&nothing_streamed, Some(&rate), Some(10)).unwrap();
+        assert_eq!((charge.input, charge.output), (10, 0));
+    }
+
+    #[test]
+    fn completed_streams_keep_provider_figures_and_unknown_ones_keep_the_reservation() {
+        let rate = test_rate();
+        let completed = StreamingAccum {
+            in_tok: Some(30),
+            out_tok: Some(20),
+            raw_usage: Some(serde_json::json!({"prompt_tokens":30})),
+            completed: true,
+            streamed_bytes: 4_000,
+            ..Default::default()
+        };
+        for abandoned in [None, Some(5_000)] {
+            let charge = stream_charge(&completed, Some(&rate), abandoned).unwrap();
+            assert_eq!((charge.input, charge.output), (30, 20));
+            assert_eq!(
+                charge.raw_usage,
+                Some(serde_json::json!({"prompt_tokens":30}))
+            );
+        }
+        let incomplete = StreamingAccum {
+            streamed_bytes: 400,
+            ..Default::default()
+        };
+        assert_eq!(stream_charge(&incomplete, Some(&rate), None), None);
+        assert_eq!(stream_charge(&incomplete, None, Some(1_000)), None);
+        let mut unpriced = test_rate();
+        unpriced.provider_pricing_available = false;
+        assert_eq!(
+            stream_charge(&incomplete, Some(&unpriced), Some(1_000)),
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn a_caller_that_hangs_up_drops_the_upstream() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+        let (tx, mut rx) = flow_like_types::tokio::sync::mpsc::channel(16);
+        let accum = SharedAccum::default();
+        let dropped = Arc::new(AtomicBool::new(false));
+        let pump = flow_like_types::tokio::spawn({
+            let accum = accum.clone();
+            let dropped = dropped.clone();
+            async move {
+                let mut statement = CostStatement::new(None);
+                pump_stream(
+                    endless_upstream(dropped),
+                    &tx,
+                    &accum,
+                    &mut statement,
+                    None,
+                    &mut (),
+                )
+                .await
+            }
+        });
+        for _ in 0..2 {
+            assert_eq!(&rx.recv().await.unwrap().unwrap()[..], TEXT_EVENT);
+        }
+        drop(rx);
+        let end = flow_like_types::tokio::time::timeout(std::time::Duration::from_secs(5), pump)
+            .await
+            .expect("the pump stops once the caller is gone")
+            .unwrap();
+        assert_eq!(end, StreamEnd::Abandoned);
+        assert!(dropped.load(Ordering::SeqCst));
+        let accum = accum.lock().unwrap();
+        assert!(accum.streamed_bytes >= 8);
+        assert!(!accum.completed);
+    }
+
+    #[tokio::test]
+    async fn a_worker_cancel_drops_the_upstream_while_the_body_is_still_read() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+        let (tx, mut rx) = flow_like_types::tokio::sync::mpsc::channel(16);
+        let accum = SharedAccum::default();
+        let dropped = Arc::new(AtomicBool::new(false));
+        let cancel = Arc::new(flow_like_types::tokio::sync::Notify::new());
+        let pump = flow_like_types::tokio::spawn({
+            let dropped = dropped.clone();
+            let cancel = cancel.clone();
+            async move {
+                let mut statement = CostStatement::new(None);
+                let end = pump_stream(
+                    endless_upstream(dropped),
+                    &tx,
+                    &accum,
+                    &mut statement,
+                    Some(&cancel),
+                    &mut (),
+                )
+                .await;
+                drop(tx);
+                end
+            }
+        });
+        rx.recv().await.unwrap().unwrap();
+        cancel.notify_one();
+        while rx.recv().await.is_some() {}
+        let end = flow_like_types::tokio::time::timeout(std::time::Duration::from_secs(5), pump)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(end, StreamEnd::Abandoned);
+        assert!(dropped.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn finished_and_failed_streams_forward_everything_they_received() {
+        let finished = futures_util::stream::iter([
+            Ok::<_, std::io::Error>(Bytes::from_static(TEXT_EVENT)),
+            Ok(Bytes::from_static(
+                b"data: {\"choices\":[],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":1}}\n\ndata: [DONE]\n\n",
+            )),
+        ]);
+        let (tx, mut rx) = flow_like_types::tokio::sync::mpsc::channel(16);
+        let accum = SharedAccum::default();
+        let end = pump_stream(
+            finished,
+            &tx,
+            &accum,
+            &mut CostStatement::new(None),
+            None,
+            &mut (),
+        )
+        .await;
+        drop(tx);
+        assert_eq!(end, StreamEnd::Finished);
+        let mut body = Vec::new();
+        while let Some(chunk) = rx.recv().await {
+            body.extend_from_slice(&chunk.unwrap());
+        }
+        assert!(body.ends_with(b"data: [DONE]\n\n"));
+        {
+            let snapshot = accum.lock().unwrap();
+            assert!(snapshot.completed);
+            assert_eq!((snapshot.in_tok, snapshot.out_tok), (Some(3), Some(1)));
+        }
+
+        let failed = futures_util::stream::iter([
+            Ok(Bytes::from_static(TEXT_EVENT)),
+            Err(std::io::Error::other("reset")),
+        ]);
+        let (tx, mut rx) = flow_like_types::tokio::sync::mpsc::channel(16);
+        let end = pump_stream(
+            failed,
+            &tx,
+            &SharedAccum::default(),
+            &mut CostStatement::new(None),
+            None,
+            &mut (),
+        )
+        .await;
+        drop(tx);
+        assert_eq!(end, StreamEnd::Failed);
+        let mut body = Vec::new();
+        while let Some(chunk) = rx.recv().await {
+            body.extend_from_slice(&chunk.unwrap());
+        }
+        assert!(String::from_utf8_lossy(&body).contains("upstream_stream_error"));
+    }
+
+    /// reqwest reports a request timeout that elapses mid-body as "error decoding response
+    /// body"; the caller is told it was the time limit, which asking again would hit as well.
+    #[tokio::test]
+    async fn a_reply_cut_by_the_request_time_limit_says_so() {
+        use flow_like_types::tokio::{
+            io::{AsyncReadExt, AsyncWriteExt},
+            net::TcpListener,
+            time::{Duration, sleep},
+        };
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        flow_like_types::tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            let mut chunk = [0; 1024];
+            while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                let read = socket.read(&mut chunk).await.unwrap();
+                request.extend_from_slice(&chunk[..read]);
+            }
+            socket
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n")
+                .await
+                .unwrap();
+            let frame = format!(
+                "{:x}\r\n{}\r\n",
+                TEXT_EVENT.len(),
+                String::from_utf8_lossy(TEXT_EVENT)
+            );
+            socket.write_all(frame.as_bytes()).await.unwrap();
+            sleep(Duration::from_secs(10)).await;
+        });
+        let response = flow_like_types::reqwest::Client::new()
+            .post(format!("http://{address}/v1/chat/completions"))
+            .timeout(Duration::from_millis(500))
+            .body("{}")
+            .send()
+            .await
+            .unwrap();
+        let (tx, mut rx) = flow_like_types::tokio::sync::mpsc::channel(16);
+        let end = pump_stream(
+            response.bytes_stream(),
+            &tx,
+            &SharedAccum::default(),
+            &mut CostStatement::new(None),
+            None,
+            &mut (),
+        )
+        .await;
+        drop(tx);
+        assert_eq!(end, StreamEnd::Failed);
+        let mut body = Vec::new();
+        while let Some(chunk) = rx.recv().await {
+            body.extend_from_slice(&chunk.unwrap());
+        }
+        let body = String::from_utf8_lossy(&body);
+        assert!(body.starts_with(std::str::from_utf8(TEXT_EVENT).unwrap()));
+        assert!(body.contains("\"type\":\"upstream_time_limit\""), "{body}");
+    }
+
+    /// The provider side of an abandoned stream sees its connection closed, which is what
+    /// stops generation.
+    #[tokio::test]
+    async fn abandoning_a_relayed_stream_closes_the_provider_connection() {
+        use flow_like_types::tokio::{
+            io::{AsyncReadExt, AsyncWriteExt},
+            net::TcpListener,
+            time::{Duration, sleep, timeout},
+        };
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let provider = flow_like_types::tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            let mut chunk = [0; 1024];
+            while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                let read = socket.read(&mut chunk).await.unwrap();
+                request.extend_from_slice(&chunk[..read]);
+            }
+            let (mut reader, mut writer) = socket.into_split();
+            writer
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n")
+                .await
+                .unwrap();
+            let frame = format!(
+                "{:x}\r\n{}\r\n",
+                TEXT_EVENT.len(),
+                String::from_utf8_lossy(TEXT_EVENT)
+            );
+            let mut sent = 0usize;
+            loop {
+                flow_like_types::tokio::select! {
+                    read = reader.read(&mut chunk) => {
+                        if matches!(read, Ok(0) | Err(_)) {
+                            return sent;
+                        }
+                    }
+                    () = sleep(Duration::from_millis(10)) => {
+                        if writer.write_all(frame.as_bytes()).await.is_err() {
+                            return sent;
+                        }
+                        sent += 1;
+                    }
+                }
+            }
+        });
+        let response = flow_like_types::reqwest::Client::new()
+            .post(format!("http://{address}/v1/chat/completions"))
+            .body("{}")
+            .send()
+            .await
+            .unwrap();
+        let (tx, mut rx) = flow_like_types::tokio::sync::mpsc::channel(16);
+        let pump = flow_like_types::tokio::spawn(async move {
+            pump_stream(
+                response.bytes_stream(),
+                &tx,
+                &SharedAccum::default(),
+                &mut CostStatement::new(None),
+                None,
+                &mut (),
+            )
+            .await
+        });
+        for _ in 0..3 {
+            rx.recv().await.unwrap().unwrap();
+        }
+        drop(rx);
+        assert_eq!(pump.await.unwrap(), StreamEnd::Abandoned);
+        let sent = timeout(Duration::from_secs(5), provider)
+            .await
+            .expect("the provider sees its connection close")
+            .unwrap();
+        assert!(sent >= 3);
     }
 }

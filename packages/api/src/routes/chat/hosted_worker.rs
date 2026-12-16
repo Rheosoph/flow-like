@@ -1,5 +1,6 @@
 //! A separately invoked API Lambda owns hosted inference. The HTTP caller reads
-//! retained response chunks; dropping that reader does not stop usage settlement.
+//! retained response chunks. Dropping that reader stops a streaming chat job's provider
+//! request; usage is settled either way.
 
 use super::relay::{self, HostedProvider, UsageRequestContext};
 use crate::{
@@ -10,7 +11,7 @@ use crate::{
     },
 };
 use axum::{
-    Json,
+    Extension, Json,
     body::Body,
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
@@ -36,6 +37,10 @@ const FRESH_RECOVERY_WINDOW_SECS: i64 = 3_600;
 /// Older rows that still hold `pending`/`unknown_usage` rarely change on replay
 /// (`unknown_usage` keeps its applied receipt), so they are revisited this rarely.
 const STALE_RECOVERY_INTERVAL_SECS: i64 = 6 * 3_600;
+/// Written by a reader that left before its job finished.
+const ABANDONED_MARKER: &str = "abandoned";
+/// How often a streaming chat job checks whether its reader left.
+const ABANDON_POLL_INTERVAL: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct HostedAiJob {
@@ -57,6 +62,13 @@ pub(crate) enum JobPace {
 }
 
 impl JobPace {
+    /// A fast job's first data after a quiet interval goes out at once instead of at the next
+    /// tick, so a spoken reply's first words do not wait for the batching. A steady stream
+    /// still writes at most once per interval.
+    fn flushes_on_arrival(self, since_flush: Duration) -> bool {
+        self == Self::Fast && since_flush >= self.flush_interval()
+    }
+
     fn flush_interval(self) -> Duration {
         match self {
             Self::Fast => Duration::from_millis(250),
@@ -136,6 +148,96 @@ impl Drop for ReadLatency {
             "Hosted AI response read"
         );
     }
+}
+
+/// Marks the job abandoned when its reader leaves before the job finished, so a streaming
+/// chat job stops its provider request and settles on what it streamed.
+struct AbandonOnDrop {
+    bucket: Arc<FlowLikeStore>,
+    id: String,
+    finished: bool,
+}
+
+impl Drop for AbandonOnDrop {
+    fn drop(&mut self) {
+        if self.finished {
+            return;
+        }
+        let Ok(runtime) = flow_like_types::tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let bucket = self.bucket.clone();
+        let id = std::mem::take(&mut self.id);
+        runtime.spawn(async move {
+            if let Err(error) = mark_abandoned(&bucket, &id).await {
+                tracing::warn!(operation_id = %id, %error, "Could not mark an abandoned hosted AI job");
+            }
+        });
+    }
+}
+
+async fn mark_abandoned(bucket: &FlowLikeStore, id: &str) -> Result<(), ApiError> {
+    bucket
+        .put(&job_path(id, ABANDONED_MARKER)?, Bytes::new())
+        .await?;
+    Ok(())
+}
+
+async fn abandoned(bucket: &FlowLikeStore, id: &str) -> bool {
+    match job_path(id, ABANDONED_MARKER) {
+        Ok(path) => bucket.as_generic().head(&path).await.is_ok(),
+        Err(_) => false,
+    }
+}
+
+/// A Lambda never sees its caller's connection close, so a caller that stops reading a streamed
+/// reply says so here; the worker then stops the provider request within a poll.
+#[utoipa::path(
+    post,
+    path = "/chat/operations/{operation_id}/abandon",
+    tag = "chat",
+    params(("operation_id" = String, Path, description = "The operation named by the `x-flow-like-operation-id` header of a streamed model reply")),
+    description = "Stop a streamed model reply you no longer read. The model stops generating, and usage is settled on what it streamed.",
+    responses(
+        (status = 204, description = "The reply is stopping, or had already ended"),
+        (status = 404, description = "No streamed model reply of yours has this operation")
+    )
+)]
+pub(crate) async fn abandon(
+    State(state): State<AppState>,
+    Extension(user): Extension<crate::middleware::jwt::AppUser>,
+    headers: HeaderMap,
+    Path(operation_id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let caller = relay::resolve_usage_context(&state, &user, &headers).await?;
+    abandon_job(&state.meta_bucket, &operation_id, &caller).await
+}
+
+async fn abandon_job(
+    bucket: &FlowLikeStore,
+    operation_id: &str,
+    caller: &UsageRequestContext,
+) -> Result<StatusCode, ApiError> {
+    let Some(job) = read_stored_json::<HostedAiJob>(bucket, operation_id, "request.json").await?
+    else {
+        return Ok(StatusCode::NO_CONTENT);
+    };
+    let HostedWork::Chat {
+        stream: true,
+        context,
+        ..
+    } = &job.request
+    else {
+        return Err(ApiError::NOT_FOUND);
+    };
+    let same_caller = context.user_id == caller.user_id
+        && context.bot_id == caller.bot_id
+        && context.technical_user_id == caller.technical_user_id;
+    if job.operation_id != operation_id || !same_caller {
+        return Err(ApiError::NOT_FOUND);
+    }
+    mark_abandoned(bucket, operation_id).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -607,6 +709,11 @@ async fn read_response(
 ) -> Result<Response, ApiError> {
     let reader_deadline = deadline + chrono::Duration::seconds(30);
     let waited = Instant::now();
+    let abandon = AbandonOnDrop {
+        bucket: bucket.clone(),
+        id: id.clone(),
+        finished: false,
+    };
     let mut latency = ReadLatency {
         id: id.clone(),
         pace,
@@ -644,6 +751,9 @@ async fn read_response(
     let retry_after = head.retry_after.clone();
     let operation_header = id.clone();
     let stream = async_stream::stream! {
+        // Keep the drop guards with the body through completion or cancellation.
+        let mut latency = latency;
+        let mut abandon = abandon;
         let mut next = 0;
         let mut head = head;
         loop {
@@ -667,6 +777,7 @@ async fn read_response(
                 next += 1;
             }
             if head.done {
+                abandon.finished = true;
                 latency.completed = head.error.is_none();
                 if let Some(error) = &head.error { yield Err(std::io::Error::other(error.clone())); }
                 break;
@@ -694,7 +805,10 @@ async fn read_response(
     let mut response = Response::builder()
         .status(status)
         .header("content-type", content_type)
-        .header("x-flow-like-operation-id", operation_header);
+        .header(
+            flow_like::flow_like_model_provider::authorization::HOSTED_OPERATION_HEADER,
+            operation_header,
+        );
     if let Some(retry_after) = retry_after {
         response = response.header("retry-after", retry_after);
     }
@@ -884,6 +998,8 @@ async fn execute(
     provider_request_started: &mut bool,
 ) -> Result<(), ApiError> {
     let remaining = remaining_request_ms(job)?;
+    let abandon = matches!(job.request, HostedWork::Chat { stream: true, .. })
+        .then(|| Arc::new(flow_like_types::tokio::sync::Notify::new()));
     let response = match &job.request {
         HostedWork::Chat {
             bit_id,
@@ -930,6 +1046,8 @@ async fn execute(
                     provider.label().into(),
                     url,
                     Some(job.operation_id.clone()),
+                    relay::estimate_prompt_tokens(body),
+                    abandon.clone(),
                 )
                 .await?
             } else {
@@ -1055,8 +1173,23 @@ async fn execute(
     let mut flush_tick = flow_like_types::tokio::time::interval(job.pace.flush_interval());
     flush_tick.set_missed_tick_behavior(flow_like_types::tokio::time::MissedTickBehavior::Delay);
     flush_tick.tick().await;
+    let mut abandon_tick = flow_like_types::tokio::time::interval_at(
+        flow_like_types::tokio::time::Instant::now() + ABANDON_POLL_INTERVAL,
+        ABANDON_POLL_INTERVAL,
+    );
+    abandon_tick.set_missed_tick_behavior(flow_like_types::tokio::time::MissedTickBehavior::Delay);
+    let mut watching = abandon.as_deref();
+    let mut last_flush = Instant::now();
     loop {
         flow_like_types::tokio::select! {
+            _ = abandon_tick.tick(), if watching.is_some() => {
+                if abandoned(&state.meta_bucket, &job.operation_id).await
+                    && let Some(signal) = watching.take()
+                {
+                    tracing::info!(operation_id = %job.operation_id, "Hosted AI reader left; stopping the provider request");
+                    signal.notify_one();
+                }
+            },
             chunk = upstream.next() => {
                 let Some(chunk) = chunk else { break; };
                 let chunk = chunk.map_err(|error| ApiError::internal(error.to_string()))?;
@@ -1065,12 +1198,14 @@ async fn execute(
                     return Err(ApiError::bad_request("Hosted AI response exceeded the size limit"));
                 }
                 buffer.extend_from_slice(&chunk);
-                if head.chunks == 0 {
+                if head.chunks == 0 || job.pace.flushes_on_arrival(last_flush.elapsed()) {
                     flush(state, &job.operation_id, &mut head, &mut buffer).await?;
+                    last_flush = Instant::now();
                 }
             },
             _ = flush_tick.tick(), if !buffer.is_empty() => {
                 flush(state, &job.operation_id, &mut head, &mut buffer).await?;
+                last_flush = Instant::now();
             },
         }
     }
@@ -1179,6 +1314,9 @@ mod tests {
         assert_eq!(after(JobPace::Standard, 10_000), 1_000);
         assert_eq!(after(JobPace::Standard, 60_000), 1_000);
         assert_eq!(JobPace::Fast.flush_interval(), Duration::from_millis(250));
+        assert!(!JobPace::Fast.flushes_on_arrival(Duration::from_millis(249)));
+        assert!(JobPace::Fast.flushes_on_arrival(Duration::from_millis(250)));
+        assert!(!JobPace::Standard.flushes_on_arrival(Duration::from_secs(60)));
         assert_eq!(
             JobPace::Standard.flush_interval(),
             Duration::from_millis(750)
@@ -1228,6 +1366,195 @@ mod tests {
                 assert!(!body.to_string().contains("private-provider-token"));
             }
         }
+    }
+
+    #[tokio::test]
+    async fn hosted_latency_reports_the_consumed_body_when_the_stream_ends() {
+        use tracing_subscriber::prelude::*;
+        #[derive(Clone, Default)]
+        struct Capture(Arc<std::sync::Mutex<Vec<String>>>);
+        impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Capture {
+            fn on_event(
+                &self,
+                event: &tracing::Event<'_>,
+                _: tracing_subscriber::layer::Context<'_, S>,
+            ) {
+                if event.metadata().target() != "hosted_job_latency" {
+                    return;
+                }
+                let mut fields = self.0.lock().unwrap();
+                event.record(
+                    &mut |field: &tracing::field::Field, value: &dyn std::fmt::Debug| {
+                        fields.push(format!("{}={value:?}", field.name()));
+                    },
+                );
+            }
+        }
+        let capture = Capture::default();
+        let _guard =
+            tracing::subscriber::set_default(tracing_subscriber::registry().with(capture.clone()));
+        tracing::callsite::rebuild_interest_cache();
+        let bucket = Arc::new(FlowLikeStore::Memory(Arc::new(
+            flow_like_storage::object_store::memory::InMemory::new(),
+        )));
+        let id = "stream-metrics";
+        let head = StreamHead {
+            status: 200,
+            chunks: 1,
+            content_type: "text/plain".into(),
+            retry_after: None,
+            done: true,
+            error: None,
+        };
+        bucket
+            .put(
+                &job_path(id, "head.json").unwrap(),
+                Bytes::from(serde_json::to_vec(&head).unwrap()),
+            )
+            .await
+            .unwrap();
+        bucket
+            .put(
+                &job_path(id, "chunks/00000000").unwrap(),
+                Bytes::from_static(b"hello"),
+            )
+            .await
+            .unwrap();
+        let response = read_response(
+            bucket,
+            id.into(),
+            Utc::now() + chrono::Duration::seconds(5),
+            JobPace::Standard,
+        )
+        .await
+        .unwrap();
+        assert!(capture.0.lock().unwrap().is_empty());
+        let bytes = axum::body::to_bytes(response.into_body(), MAX_RESPONSE_BYTES)
+            .await
+            .unwrap();
+        assert_eq!(&bytes[..], b"hello");
+        let fields = capture.0.lock().unwrap();
+        for field in [
+            "head_gets=1",
+            "chunk_gets=1",
+            "response_bytes=5",
+            "completed=true",
+        ] {
+            assert!(fields.iter().any(|item| item == field), "{fields:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn only_the_caller_of_a_streamed_reply_can_abandon_it() {
+        let bucket = Arc::new(FlowLikeStore::Memory(Arc::new(
+            flow_like_storage::object_store::memory::InMemory::new(),
+        )));
+        let owner = UsageRequestContext {
+            user_id: "user-1".into(),
+            bot_id: Some("bot-1".into()),
+            ..Default::default()
+        };
+        let chat = |stream| HostedWork::Chat {
+            bit_id: Some("bit".into()),
+            body: serde_json::json!({}),
+            responses_api: false,
+            systemone_api: false,
+            stream,
+            provider: HostedProvider::OpenRouter,
+            model_id: "model".into(),
+            context: owner.clone(),
+        };
+        for (id, work) in [("streamed", chat(true)), ("whole", chat(false))] {
+            let job = HostedAiJob::new(id.into(), work, Utc::now() + chrono::Duration::minutes(5));
+            bucket
+                .put(
+                    &job_path(id, "request.json").unwrap(),
+                    Bytes::from(serde_json::to_vec(&job).unwrap()),
+                )
+                .await
+                .unwrap();
+        }
+        let same_user_without_the_bot = UsageRequestContext {
+            user_id: "user-1".into(),
+            ..Default::default()
+        };
+        let other_user = UsageRequestContext {
+            user_id: "user-2".into(),
+            bot_id: Some("bot-1".into()),
+            ..Default::default()
+        };
+        for caller in [&same_user_without_the_bot, &other_user] {
+            assert!(abandon_job(&bucket, "streamed", caller).await.is_err());
+        }
+        assert!(abandon_job(&bucket, "whole", &owner).await.is_err());
+        assert!(abandon_job(&bucket, "../streamed", &owner).await.is_err());
+        assert!(!abandoned(&bucket, "streamed").await);
+
+        assert_eq!(
+            abandon_job(&bucket, "streamed", &owner).await.unwrap(),
+            StatusCode::NO_CONTENT
+        );
+        assert!(abandoned(&bucket, "streamed").await);
+        assert_eq!(
+            abandon_job(&bucket, "already-finished", &owner)
+                .await
+                .unwrap(),
+            StatusCode::NO_CONTENT
+        );
+        assert!(!abandoned(&bucket, "already-finished").await);
+    }
+
+    #[tokio::test]
+    async fn only_a_reader_that_leaves_before_the_job_finishes_marks_it_abandoned() {
+        let bucket = Arc::new(FlowLikeStore::Memory(Arc::new(
+            flow_like_storage::object_store::memory::InMemory::new(),
+        )));
+        for (id, done) in [("left-early", false), ("read-to-end", true)] {
+            let head = StreamHead {
+                status: 200,
+                chunks: 1,
+                content_type: "text/event-stream".into(),
+                retry_after: None,
+                done,
+                error: None,
+            };
+            bucket
+                .put(
+                    &job_path(id, "head.json").unwrap(),
+                    Bytes::from(serde_json::to_vec(&head).unwrap()),
+                )
+                .await
+                .unwrap();
+            bucket
+                .put(
+                    &job_path(id, "chunks/00000000").unwrap(),
+                    Bytes::from_static(b"data: partial\n\n"),
+                )
+                .await
+                .unwrap();
+            let response = read_response(
+                bucket.clone(),
+                id.into(),
+                Utc::now() + chrono::Duration::seconds(5),
+                JobPace::Fast,
+            )
+            .await
+            .unwrap();
+            let mut body = response.into_body().into_data_stream();
+            body.next().await.unwrap().unwrap();
+            if done {
+                assert!(body.next().await.is_none());
+            }
+            drop(body);
+        }
+        let marked = flow_like_types::tokio::time::timeout(Duration::from_secs(5), async {
+            while !abandoned(&bucket, "left-early").await {
+                flow_like_types::tokio::task::yield_now().await;
+            }
+        })
+        .await;
+        assert!(marked.is_ok(), "the early reader marks its job");
+        assert!(!abandoned(&bucket, "read-to-end").await);
     }
 
     #[tokio::test]

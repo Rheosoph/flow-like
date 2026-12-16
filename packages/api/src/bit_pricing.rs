@@ -319,7 +319,8 @@ pub(crate) fn hosted_bit_rate(bit: &Bit) -> (HostedRateSnapshot, bool) {
             funding_basis_points: 550,
             api_micro_usd_per_million_ms: 20_001,
             serving_request_micro_usd: 1,
-            max_request_ms: 240_000,
+            // A long answer streams for minutes; a shorter cap cuts healthy replies mid-stream.
+            max_request_ms: crate::usage_accounting::MAX_HOSTED_REQUEST_MS,
             routed_models: pricing.routed_models,
         },
         pricing_available,
@@ -369,6 +370,10 @@ mod tests {
         assert_eq!(rate.request_micro_usd, 0);
         assert_eq!(rate.context_tokens, 200_000);
         assert!(rate.version.starts_with("bit:flowpilot-sonnet:pricing:v1:"));
+        assert_eq!(
+            rate.max_request_ms,
+            crate::usage_accounting::MAX_HOSTED_REQUEST_MS
+        );
         rate.validate().unwrap();
     }
 

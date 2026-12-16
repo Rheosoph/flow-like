@@ -1,5 +1,8 @@
 use super::{bedrock_auth, hosted_bit_policy, relay::HostedProvider};
-use crate::{error::ApiError, state::AppState};
+use crate::{
+    error::ApiError,
+    state::{AppState, HostedProviderClients},
+};
 use flow_like::flow_like_model_provider::provider::ModelApiSurface;
 use flow_like_secrets::{ExposeSecret, SecretError, SecretRef};
 use flow_like_types::reqwest::{Client, RequestBuilder, header::HeaderValue};
@@ -60,7 +63,7 @@ impl HostedConnection {
         self.authorize(state, bit_id, model_id, surface, body)
             .await?;
         let wire_body = systemone_wire_body(&self.provider, model_id, surface, body)?;
-        let client = provider_client(&self.provider, surface)?;
+        let client = provider_client(&state.hosted_provider_clients, &self.provider, surface);
         let mut request = match &self.auth {
             HostedAuth::ApiKey(api_key) => {
                 let (name, value) = api_key_header(&self.provider, api_key)?;
@@ -83,18 +86,17 @@ impl HostedConnection {
     }
 }
 
-fn provider_client(
+fn provider_client<'a>(
+    clients: &'a HostedProviderClients,
     provider: &HostedProvider,
     surface: ModelApiSurface,
-) -> Result<Client, ApiError> {
-    let mut builder = Client::builder();
+) -> &'a Client {
     // Redirect handling strips Authorization but does not strip Azure's api-key.
     if *provider == HostedProvider::Azure || surface == ModelApiSurface::SystemOne {
-        builder = builder.redirect(flow_like_types::reqwest::redirect::Policy::none());
+        &clients.non_redirecting
+    } else {
+        &clients.redirecting
     }
-    builder
-        .build()
-        .map_err(|_| ApiError::internal("Unable to build hosted provider client"))
 }
 
 fn api_key_header(
@@ -249,6 +251,7 @@ mod tests {
             net::TcpListener,
         };
 
+        let clients = HostedProviderClients::new().unwrap();
         for surface in [
             ModelApiSurface::ChatCompletions,
             ModelApiSurface::Responses,
@@ -269,8 +272,7 @@ mod tests {
                 socket.write_all(format!("HTTP/1.1 302 Found\r\nLocation: http://localhost:{}/other\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", address.port()).as_bytes()).await.unwrap();
             });
             let (name, value) = api_key_header(&HostedProvider::Azure, "resource-key").unwrap();
-            let response = provider_client(&HostedProvider::Azure, surface)
-                .unwrap()
+            let response = provider_client(&clients, &HostedProvider::Azure, surface)
                 .post(format!("http://{address}/models"))
                 .header(name, value)
                 .timeout(Duration::from_secs(5))
@@ -282,6 +284,123 @@ mod tests {
                 flow_like_types::reqwest::StatusCode::FOUND
             );
             server.await.unwrap();
+        }
+    }
+
+    /// Answers every request on a connection with `status` and `extra_headers`, counting the
+    /// connections it accepts.
+    async fn counting_server(
+        status: &'static str,
+        extra_headers: String,
+    ) -> (
+        std::net::SocketAddr,
+        std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    ) {
+        use std::sync::{Arc, atomic::AtomicUsize, atomic::Ordering};
+        use tokio::{
+            io::{AsyncReadExt, AsyncWriteExt},
+            net::TcpListener,
+        };
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let accepted = Arc::new(AtomicUsize::new(0));
+        let counter = accepted.clone();
+        tokio::spawn(async move {
+            loop {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                counter.fetch_add(1, Ordering::SeqCst);
+                let extra_headers = extra_headers.clone();
+                tokio::spawn(async move {
+                    let mut pending = Vec::new();
+                    let mut chunk = [0; 4096];
+                    loop {
+                        let Some(end) = pending.windows(4).position(|w| w == b"\r\n\r\n") else {
+                            match socket.read(&mut chunk).await {
+                                Ok(0) | Err(_) => return,
+                                Ok(read) => pending.extend_from_slice(&chunk[..read]),
+                            }
+                            continue;
+                        };
+                        let head = String::from_utf8_lossy(&pending[..end]).to_ascii_lowercase();
+                        let length = head
+                            .lines()
+                            .find_map(|line| line.strip_prefix("content-length:"))
+                            .map_or(0, |value| value.trim().parse::<usize>().unwrap());
+                        while pending.len() < end + 4 + length {
+                            match socket.read(&mut chunk).await {
+                                Ok(0) | Err(_) => return,
+                                Ok(read) => pending.extend_from_slice(&chunk[..read]),
+                            }
+                        }
+                        pending.drain(..end + 4 + length);
+                        let reply = format!(
+                            "HTTP/1.1 {status}\r\n{extra_headers}Content-Length: 2\r\n\r\nok"
+                        );
+                        if socket.write_all(reply.as_bytes()).await.is_err() {
+                            return;
+                        }
+                    }
+                });
+            }
+        });
+        (address, accepted)
+    }
+
+    #[tokio::test]
+    async fn proxied_requests_share_one_pooled_connection() {
+        let (address, accepted) = counting_server("200 OK", String::new()).await;
+        let clients = HostedProviderClients::new().unwrap();
+        for provider in [HostedProvider::OpenAI, HostedProvider::OpenRouter] {
+            for _ in 0..2 {
+                let response =
+                    provider_client(&clients, &provider, ModelApiSurface::ChatCompletions)
+                        .post(format!("http://{address}/v1/chat/completions"))
+                        .body("{}")
+                        .timeout(Duration::from_secs(5))
+                        .send()
+                        .await
+                        .unwrap();
+                assert_eq!(response.text().await.unwrap(), "ok");
+            }
+        }
+        assert_eq!(accepted.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn shared_clients_keep_each_providers_redirect_policy() {
+        let (target, _) = counting_server("200 OK", String::new()).await;
+        let (address, _) = counting_server(
+            "307 Temporary Redirect",
+            format!("Location: http://{target}/moved\r\n"),
+        )
+        .await;
+        let clients = HostedProviderClients::new().unwrap();
+        for (provider, surface, expected) in [
+            (
+                HostedProvider::OpenAI,
+                ModelApiSurface::ChatCompletions,
+                flow_like_types::reqwest::StatusCode::OK,
+            ),
+            (
+                HostedProvider::OpenRouter,
+                ModelApiSurface::SystemOne,
+                flow_like_types::reqwest::StatusCode::TEMPORARY_REDIRECT,
+            ),
+            (
+                HostedProvider::Azure,
+                ModelApiSurface::ChatCompletions,
+                flow_like_types::reqwest::StatusCode::TEMPORARY_REDIRECT,
+            ),
+        ] {
+            let response = provider_client(&clients, &provider, surface)
+                .post(format!("http://{address}/v1/chat/completions"))
+                .body("{}")
+                .timeout(Duration::from_secs(5))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(response.status(), expected, "{provider:?} on {surface:?}");
         }
     }
 

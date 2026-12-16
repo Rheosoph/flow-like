@@ -964,6 +964,7 @@ fn device_docs() -> [utoipa::openapi::OpenApi; 4] {
         crate::routes::chat::completions::invoke_llm,
         crate::routes::chat::responses::invoke_responses,
         crate::routes::chat::systemone::invoke_systemone,
+        crate::routes::chat::hosted_worker::abandon,
         crate::routes::audio::transcribe_audio,
         crate::routes::audio::synthesize_speech,
         crate::routes::images::generate_image,

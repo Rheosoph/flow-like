@@ -24,11 +24,10 @@
 use anyhow::{Result, anyhow, bail};
 use async_trait::async_trait;
 use bytes::Bytes;
-use futures::StreamExt;
 use rig::completion::{CompletionRequest, Message as RigMessage};
 use rig::http_client::{
     self, HttpClientExt, LazyBody, MultipartForm, Request, Response as HttpResponse,
-    StreamingResponse, sse::BoxedStream,
+    StreamingResponse,
 };
 use rig::message::{Document, DocumentSourceKind, ToolChoice as RigToolChoice, UserContent};
 use rig::providers::openai::completion::Message as WireMessage;
@@ -46,6 +45,7 @@ use crate::history::{
 };
 use crate::response::{Choice, Response, Usage};
 use crate::response_chunk::{ResponseChunk, ResponseChunkChoice};
+use crate::sse_in_band::{in_band_error, surface_stream_errors};
 
 /// Chat route of the relay, under the API's `/api/v1/execution` router. [`RelayModel`] posts
 /// here when its base URL is `{api}/api/v1/execution/apps/{app_id}/models`.
@@ -60,6 +60,9 @@ pub const MAX_REQUEST_BYTES: usize = 6_000_000;
 /// Prefix of the file id that carries a media part from the request fixup to
 /// [`RelayHttpClient`].
 const MEDIA_CARRIER: &str = "flow-like-relay-media:";
+
+/// Who failed, in the relay's in-band errors.
+const RELAY_SOURCE: &str = "Model relay";
 
 /// A private Bit that the API relay calls with its owner's key. The executor holds no provider
 /// secret; it authenticates with its run token.
@@ -425,7 +428,7 @@ impl HttpClientExt for RelayHttpClient {
             let (parts, body) = response.into_parts();
             let body: LazyBody<U> = Box::pin(async move {
                 let body = body.await?;
-                match in_band_error(body.trim_ascii_start()) {
+                match in_band_error(body.trim_ascii_start(), RELAY_SOURCE) {
                     Some(error) => Err(error),
                     None => Ok(U::from(body)),
                 }
@@ -455,88 +458,9 @@ impl HttpClientExt for RelayHttpClient {
         let client = self.0.clone();
         async move {
             let response = client.send_streaming(request?).await?;
-            Ok(response.map(surface_stream_errors))
+            Ok(response.map(|body| surface_stream_errors(body, RELAY_SOURCE, true)))
         }
     }
-}
-
-/// Passes the stream through until a complete `data: {"error":…}` line, which ends it with
-/// that error after the lines before it. A stream that ends without `data: [DONE]` fails too.
-fn surface_stream_errors(mut body: BoxedStream) -> BoxedStream {
-    Box::pin(async_stream::stream! {
-        let mut line = Vec::new();
-        let mut done = false;
-        while let Some(chunk) = body.next().await {
-            let chunk = match chunk {
-                Ok(chunk) => chunk,
-                Err(error) => {
-                    yield Err(error);
-                    return;
-                }
-            };
-            let mut start = 0;
-            let line_ends = chunk
-                .iter()
-                .enumerate()
-                .filter_map(|(index, byte)| (*byte == b'\n').then_some(index));
-            for end in line_ends {
-                line.extend_from_slice(&chunk[start..end]);
-                if let Some(error) = sse_data(&line).and_then(in_band_error) {
-                    if start > 0 {
-                        yield Ok(chunk.slice(..start));
-                    }
-                    yield Err(error);
-                    return;
-                }
-                done |= closes_stream(&line);
-                line.clear();
-                start = end + 1;
-            }
-            line.extend_from_slice(&chunk[start..]);
-            yield Ok(chunk);
-        }
-        if !done && !closes_stream(&line) {
-            yield Err(http_client::Error::Instance(Box::new(std::io::Error::other(
-                "Model relay failed: the stream ended before its closing data: [DONE], so the \
-                 answer is incomplete",
-            ))));
-        }
-    })
-}
-
-fn sse_data(line: &[u8]) -> Option<&[u8]> {
-    line.strip_prefix(b"data:").map(<[u8]>::trim_ascii)
-}
-
-fn closes_stream(line: &[u8]) -> bool {
-    sse_data(line).is_some_and(|data| data == b"[DONE]")
-}
-
-fn in_band_error(json: &[u8]) -> Option<http_client::Error> {
-    #[derive(Deserialize)]
-    struct Envelope {
-        error: Value,
-    }
-
-    let opens_with_error = json
-        .strip_prefix(b"{")
-        .is_some_and(|rest| rest.trim_ascii_start().starts_with(b"\"error\""));
-    if !opens_with_error {
-        return None;
-    }
-    let Envelope { error } = serde_json::from_slice(json).ok()?;
-    let message = error
-        .get("message")
-        .and_then(Value::as_str)
-        .or_else(|| error.as_str())
-        .unwrap_or("no message");
-    let message = match error.get("type").and_then(Value::as_str) {
-        Some(kind) => format!("Model relay failed ({kind}): {message}"),
-        None => format!("Model relay failed: {message}"),
-    };
-    Some(http_client::Error::Instance(Box::new(
-        std::io::Error::other(message),
-    )))
 }
 
 #[derive(Deserialize)]
@@ -954,11 +878,24 @@ pub fn relay_error(kind: &str, message: &str) -> Value {
 
 /// Rig reads completion tokens as `total - prompt`, so the total is exactly their sum.
 fn relay_usage(usage: &Usage) -> Value {
-    json!({
+    let mut frame = json!({
         "prompt_tokens": usage.prompt_tokens,
         "completion_tokens": usage.completion_tokens,
         "total_tokens": usage.prompt_tokens.saturating_add(usage.completion_tokens),
-    })
+    });
+    if let Some(details) = &usage.prompt_tokens_details {
+        let mut counts = Map::new();
+        if let Some(cached) = details.cached_tokens {
+            counts.insert("cached_tokens".into(), json!(cached));
+        }
+        if let Some(written) = details.cache_write_tokens {
+            counts.insert("cache_write_tokens".into(), json!(written));
+        }
+        if !counts.is_empty() {
+            frame["prompt_tokens_details"] = Value::Object(counts);
+        }
+    }
+    frame
 }
 
 #[cfg(test)]
@@ -966,6 +903,8 @@ mod tests {
     use super::*;
     use crate::history::{ToolCall, ToolCallFunction};
     use crate::llm::LLMCallback;
+    use crate::response::PromptTokenDetails;
+    use futures::StreamExt;
     use rig::OneOrMany;
     use rig::completion::Usage as RigUsage;
     use rig::message::AssistantContent;
@@ -1771,6 +1710,59 @@ mod tests {
 
         server.await.unwrap();
         assert_eq!(response.usage.cost, Some(0.0031));
+    }
+
+    #[test]
+    fn relayed_usage_keeps_the_cache_counts_it_has() {
+        let usage = |details| Usage {
+            prompt_tokens: 100,
+            completion_tokens: 5,
+            prompt_tokens_details: details,
+            ..Usage::default()
+        };
+        let counts = |cached_tokens, cache_write_tokens| {
+            relay_usage(&usage(Some(PromptTokenDetails {
+                cached_tokens,
+                cache_write_tokens,
+                audio_tokens: None,
+            })))
+        };
+        assert_eq!(
+            counts(Some(0), None)["prompt_tokens_details"],
+            json!({"cached_tokens": 0})
+        );
+        assert_eq!(
+            counts(Some(80), Some(0))["prompt_tokens_details"],
+            json!({"cached_tokens": 80, "cache_write_tokens": 0})
+        );
+        assert!(counts(None, None).get("prompt_tokens_details").is_none());
+        assert!(
+            relay_usage(&usage(None))
+                .get("prompt_tokens_details")
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_relayed_cache_miss_stays_a_zero_and_silence_stays_unknown() {
+        for (stated, expected) in [(Some(0), Some(0)), (Some(64), Some(64)), (None, None)] {
+            let mut frames = streamed_frames();
+            if let Some(cached) = stated {
+                frames.last_mut().unwrap()["usage"]["prompt_tokens_details"] =
+                    json!({"cached_tokens": cached});
+            }
+            let (model, server) = relay_endpoint(sse(&frames)).await;
+            let (callback, _) = recording_callback();
+
+            let response = model.invoke(&first_turn(), Some(callback)).await.unwrap();
+
+            server.await.unwrap();
+            let cached = response
+                .usage
+                .prompt_tokens_details
+                .and_then(|details| details.cached_tokens);
+            assert_eq!(cached, expected, "stated {stated:?}");
+        }
     }
 
     #[tokio::test]

@@ -697,6 +697,12 @@ mod tests {
         ("DELETE", "/api/v1/admin/bit/{bit_id}", Write, None),
         ("POST", "/api/v1/chat/completions", Ai, Some(140.885)),
         ("GET", "/api/v1/chat/usage", Read, None),
+        (
+            "POST",
+            "/api/v1/chat/operations/{operation_id}/abandon",
+            Write,
+            None,
+        ),
         ("POST", "/api/v1/responses", Ai, None),
         ("POST", "/api/v1/systemone", Ai, None),
         ("POST", "/api/v1/images/generations", Ai, None),

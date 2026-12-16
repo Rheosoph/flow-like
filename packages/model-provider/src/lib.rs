@@ -8,6 +8,7 @@ pub mod image_embedding;
 pub mod image_generation;
 pub mod llm;
 mod request_params;
+mod sse_in_band;
 pub mod response;
 pub mod response_chunk;
 pub mod rig_conversion;

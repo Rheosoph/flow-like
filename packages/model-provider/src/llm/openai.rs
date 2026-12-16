@@ -421,6 +421,12 @@ impl OpenAIModel {
                 None => AuthorizedHttpClient::for_provider(provider, egress)?,
             };
             let endpoint = endpoint.as_ref().and_then(Value::as_str);
+            let server = Server::of(&provider.provider_name, endpoint);
+            let http_client = if server == Server::HostedProxy {
+                http_client.hosted_relay()
+            } else {
+                http_client
+            };
             let mut builder = rig::providers::openai::Client::builder()
                 .api_key(api_key)
                 .http_client(InputFileHttpClient(http_client));
@@ -430,10 +436,7 @@ impl OpenAIModel {
             if !custom_headers.is_empty() {
                 builder = builder.http_headers(custom_headers);
             }
-            (
-                OpenAIClientType::OpenAI(builder.build()?),
-                Server::of(&provider.provider_name, endpoint),
-            )
+            (OpenAIClientType::OpenAI(builder.build()?), server)
         };
 
         Ok(OpenAIModel {

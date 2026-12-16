@@ -739,6 +739,24 @@ pub(crate) struct ValidatedOpenIdToken {
     pub(crate) expires_at: i64,
 }
 
+/// Pooled clients for hosted model providers, so proxied calls reuse connections and TLS
+/// sessions. They differ only in redirect handling; timeouts are set on each request.
+pub(crate) struct HostedProviderClients {
+    pub(crate) redirecting: reqwest::Client,
+    pub(crate) non_redirecting: reqwest::Client,
+}
+
+impl HostedProviderClients {
+    pub(crate) fn new() -> reqwest::Result<Self> {
+        Ok(Self {
+            redirecting: reqwest::Client::builder().build()?,
+            non_redirecting: reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .build()?,
+        })
+    }
+}
+
 pub struct State {
     pub platform_config: Hub,
     pub(crate) oauth_providers: HashMap<String, OAuthProviderConfig>,
@@ -750,6 +768,7 @@ pub struct State {
     pub client: Client<HttpConnector, Body>,
     pub(crate) oidc_jwks_client: reqwest::Client,
     pub(crate) oidc_user_info_client: reqwest::Client,
+    pub(crate) hosted_provider_clients: HostedProviderClients,
     pub stripe_client: Option<stripe::Client>,
     pub payments_gateway:
         flow_like_types::tokio::sync::OnceCell<Arc<crate::stripe_connect::HttpStripeGateway>>,
@@ -1693,6 +1712,9 @@ impl State {
             client,
             oidc_jwks_client: oidc_clients.jwks,
             oidc_user_info_client: oidc_clients.user_info,
+            hosted_provider_clients: HostedProviderClients::new().unwrap_or_else(|error| {
+                panic!("Hosted provider HTTP clients could not be built: {error}")
+            }),
             jwks: flow_like_types::tokio::sync::RwLock::new(jwks),
             jwks_refresh: flow_like_types::tokio::sync::Mutex::new(JwksRefreshState::default()),
             stripe_client,

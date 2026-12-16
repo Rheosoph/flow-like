@@ -118,6 +118,10 @@ fn default_request_timeout_ms() -> i64 {
     240_000
 }
 
+/// The longest one hosted model request may run: the AI deadline class (870 s) less the 30 s its
+/// reader waits after it, within the 900 s Lambda limit.
+pub(crate) const MAX_HOSTED_REQUEST_MS: i64 = 840_000;
+
 fn rounded_ratio(numerator: i128, denominator: i64) -> i64 {
     ((numerator.max(0) + i128::from(denominator.max(1)) - 1) / i128::from(denominator.max(1)))
         .min(i128::from(i64::MAX)) as i64
@@ -139,7 +143,7 @@ impl HostedRateSnapshot {
             || !(0..=10_000).contains(&self.funding_basis_points)
             || self.api_micro_usd_per_million_ms < 0
             || self.serving_request_micro_usd < 0
-            || !(1..=840_000).contains(&self.max_request_ms)
+            || !(1..=MAX_HOSTED_REQUEST_MS).contains(&self.max_request_ms)
             || self
                 .routed_models
                 .iter()
