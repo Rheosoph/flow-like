@@ -33,11 +33,15 @@ export function sanitizeReturnUrl(url: unknown): string | null {
 const ONBOARDING_ROUTE = "/onboarding";
 const ONBOARDING_NEXT_PARAM = "next";
 
+export function isOnboardingPath(pathname: string): boolean {
+	return pathname.replace(/\/$/, "") === ONBOARDING_ROUTE;
+}
+
 function onboardingDestination(url: unknown): string | null {
 	const sanitized = sanitizeReturnUrl(url);
 	if (!sanitized) return null;
 	const { pathname } = new URL(sanitized, "https://return.flow-like.invalid");
-	return pathname.replace(/\/$/, "") === ONBOARDING_ROUTE ? null : sanitized;
+	return isOnboardingPath(pathname) ? null : sanitized;
 }
 
 /** Onboarding that sends the user on to `destination` once they have a profile. */

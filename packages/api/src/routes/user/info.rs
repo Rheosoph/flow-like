@@ -213,21 +213,19 @@ pub async fn user_info(
         Err(err) => return Err(err.into()),
     };
 
-    // Create default profile only when the hub defines no starter templates;
-    // hubs with starter profiles let first-run onboarding instantiate one.
-    let template_count = template_profile::Entity::find()
-        .count(&state.db)
-        .await
-        .unwrap_or(0);
-    if template_count == 0
-        && let Err(e) = create_default_profile(&state, &sub).await
-    {
-        tracing::warn!(
-            "Failed to create default profile for new user {}: {}",
-            sub,
-            e
-        );
-        // Don't fail user creation if profile creation fails
+    // Leave the choice to onboarding unless the hub confirms there are no templates.
+    match template_profile::Entity::find().count(&state.db).await {
+        Ok(0) => {
+            if let Err(e) = create_default_profile(&state, &sub).await {
+                tracing::warn!(
+                    "Failed to create default profile for new user {}: {}",
+                    sub,
+                    e
+                );
+            }
+        }
+        Ok(_) => {}
+        Err(e) => tracing::warn!("Could not check for starter profiles: {}", e),
     }
 
     new_user = ensure_stripe_user(&state, new_user, email.clone()).await?;

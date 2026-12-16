@@ -11,6 +11,7 @@ import type {
 	IHomeDefaults,
 	IHomeLayout,
 } from "@flow-like/flow-like-ui/components/home/types";
+import { ApiResponseError } from "@flow-like/flow-like-ui/lib/api-error";
 import type {
 	AvailabilityUpdate,
 	CalendarLinkRequest,
@@ -593,19 +594,16 @@ export class WebUserState implements IUserState {
 			return this.prepareProfile(firstApiProfile);
 		}
 
-		// No profiles exist - defer to starter template onboarding when templates exist.
+		// A failed lookup must not permanently skip the user's first profile choice.
+		let templates: IProfile[];
 		try {
-			const templates = await this.getProfileTemplates();
-			if (templates.length > 0) {
-				throw new ProfileSetupRequiredError();
-			}
+			templates = await this.getProfileTemplates();
 		} catch (error) {
-			if (isProfileSetupRequiredError(error)) {
+			if (error instanceof ApiResponseError && error.status === 401)
 				throw error;
-			}
+			throw new ProfileSetupRequiredError();
 		}
-
-		// Fall back to creating a default profile when no hub templates are available.
+		if (templates.length > 0) throw new ProfileSetupRequiredError();
 		return this.createEmptyProfile();
 	}
 
@@ -971,7 +969,13 @@ export class WebUserState implements IUserState {
 			"info/profiles",
 			this.backend.auth,
 		);
-		return Array.isArray(templates) ? templates : [];
+		if (
+			!Array.isArray(templates) ||
+			(templates.length && !templates.some((item) => item?.id))
+		) {
+			throw new Error("The hub returned an invalid list of starter profiles.");
+		}
+		return templates.filter((item) => item?.id);
 	}
 
 	async instantiateProfileTemplate(

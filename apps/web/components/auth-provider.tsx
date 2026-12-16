@@ -12,7 +12,7 @@ import {
 	type TokenProvider,
 	decodeJWT,
 } from "aws-amplify/auth";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { UserManager, type UserManagerSettings } from "oidc-client-ts";
 import { createContext, useContext, useEffect, useState } from "react";
 import { AuthProvider, useAuth } from "react-oidc-context";
@@ -24,7 +24,13 @@ import {
 } from "../lib/oidc-configuration";
 import { getWebOidcSettings } from "../lib/oidc-settings";
 import { getPublicApiUrl, getPublicWebConfig } from "../lib/public-config";
-import { currentRelativeUrl, saveReturnUrl } from "../lib/return-url";
+import {
+	currentRelativeUrl,
+	isOnboardingPath,
+	onboardingHref,
+	saveReturnUrl,
+} from "../lib/return-url";
+import { isProfileSetupRequiredError } from "../lib/web-states/user-state";
 import { SignInRequired } from "./sign-in-required";
 import { useSessionRecovery } from "./use-session-recovery";
 import { WebBackend } from "./web-provider";
@@ -36,6 +42,14 @@ const PUBLIC_PATHS = [
 	"/thirdparty/callback",
 	"/store",
 	"/store/explore",
+];
+
+const SETUP_BYPASS_PATHS = [
+	"/callback",
+	"/logout",
+	"/join",
+	"/a",
+	"/thirdparty/callback",
 ];
 
 const OAuthCallbackReadyContext = createContext(false);
@@ -211,6 +225,11 @@ function AuthInner({ children }: Readonly<{ children: React.ReactNode }>) {
 	const backend = useBackend();
 	const queryClient = useQueryClient();
 	const pathname = usePathname();
+	const router = useRouter();
+	const onboarding = isOnboardingPath(pathname);
+	const bypassSetup = SETUP_BYPASS_PATHS.some(
+		(path) => pathname === path || pathname.startsWith(`${path}/`),
+	);
 	const account = JSON.stringify([
 		auth.user?.profile.iss,
 		auth.user?.profile.sub,
@@ -218,9 +237,12 @@ function AuthInner({ children }: Readonly<{ children: React.ReactNode }>) {
 	const [loadedProfile, setLoadedProfile] = useState<{
 		backend: typeof backend;
 		account: string;
+		setupOnly?: boolean;
 	} | null>(null);
 	const profileLoaded =
-		loadedProfile?.backend === backend && loadedProfile.account === account;
+		loadedProfile?.backend === backend &&
+		loadedProfile.account === account &&
+		(!loadedProfile.setupOnly || onboarding || bypassSetup);
 	const [authPushed, setAuthPushed] = useState(false);
 
 	const isPublicPath =
@@ -352,8 +374,8 @@ function AuthInner({ children }: Readonly<{ children: React.ReactNode }>) {
 				]);
 			// An existing account answers both reads at once. On a first sign-in the
 			// early read may race the account's creation; it is then read again below.
-			const earlyProfiles = readProfiles();
-			earlyProfiles.catch(() => {});
+			const earlyProfiles = onboarding ? null : readProfiles();
+			earlyProfiles?.catch(() => {});
 
 			for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
 				if (cancelled) return;
@@ -381,10 +403,20 @@ function AuthInner({ children }: Readonly<{ children: React.ReactNode }>) {
 
 			if (cancelled) return;
 
+			// The setup page loads the choices itself. Leaving it must bootstrap
+			// the workspace with the profile the user actually chose.
+			if (!earlyProfiles) {
+				setLoadedProfile({ backend, account, setupOnly: true });
+				return;
+			}
+
 			try {
 				const [settingsProfile, allProfiles] = await earlyProfiles.catch(
 					(error) => {
-						if (error instanceof ApiResponseError && error.status === 401)
+						if (
+							isProfileSetupRequiredError(error) ||
+							(error instanceof ApiResponseError && error.status === 401)
+						)
 							throw error;
 						return readProfiles();
 					},
@@ -453,6 +485,13 @@ function AuthInner({ children }: Readonly<{ children: React.ReactNode }>) {
 			} catch (error) {
 				if (cancelled) return;
 				if (error instanceof ApiResponseError && error.status === 401) return;
+				if (isProfileSetupRequiredError(error)) {
+					setLoadedProfile({ backend, account, setupOnly: true });
+					if (!bypassSetup) {
+						router.replace(onboardingHref(currentRelativeUrl()));
+					}
+					return;
+				}
 				console.error("Failed to fetch profile:", error);
 				if (backend instanceof WebBackend) {
 					backend.pushProfile(defaultProfile());
@@ -466,6 +505,9 @@ function AuthInner({ children }: Readonly<{ children: React.ReactNode }>) {
 		};
 	}, [
 		account,
+		onboarding,
+		bypassSetup,
+		router,
 		profileLoaded,
 		authPushed,
 		auth?.isAuthenticated,
@@ -552,7 +594,11 @@ function AuthInner({ children }: Readonly<{ children: React.ReactNode }>) {
 
 	return (
 		<OAuthCallbackReadyContext.Provider value={oauthCallbackReady}>
-			<WebRealtimeBridge enabled={auth.isAuthenticated && profileLoaded} />
+			<WebRealtimeBridge
+				enabled={
+					auth.isAuthenticated && profileLoaded && !loadedProfile?.setupOnly
+				}
+			/>
 			{children}
 		</OAuthCallbackReadyContext.Provider>
 	);

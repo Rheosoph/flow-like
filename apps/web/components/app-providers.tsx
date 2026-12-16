@@ -5,7 +5,6 @@ import {
 	QueryClient,
 	QueryClientProvider,
 } from "@flow-like/flow-like-ui";
-import { useBackend } from "@flow-like/flow-like-ui";
 import { GuideProvider } from "@flow-like/flow-like-ui/components/guide/guide-provider";
 import { UseKeepAliveHost } from "@flow-like/flow-like-ui/components/interfaces/use-keep-alive";
 import { ThemeProvider } from "@flow-like/flow-like-ui/components/theme-provider";
@@ -14,6 +13,7 @@ import { Toaster } from "@flow-like/flow-like-ui/components/ui/sonner";
 import { TooltipProvider } from "@flow-like/flow-like-ui/components/ui/tooltip";
 import { GlobalUpgradeDialog } from "@flow-like/flow-like-ui/components/upgrade/upgrade-dialog";
 import { useNetworkStatus } from "@flow-like/flow-like-ui/hooks/use-network-status";
+import { shareQueryData } from "@flow-like/flow-like-ui/lib/board-sync/query";
 import { applyCatalogQueryDefaults } from "@flow-like/flow-like-ui/lib/catalog-query";
 import { runIDBCleanup } from "@flow-like/flow-like-ui/lib/idb-cleanup";
 import {
@@ -23,9 +23,8 @@ import {
 import { trackTabActivity } from "@flow-like/flow-like-ui/lib/tab-dormancy";
 import { I18nProvider } from "@flow-like/locales";
 import dynamic from "next/dynamic";
-import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useRef } from "react";
-import { useAuth } from "react-oidc-context";
+import { usePathname } from "next/navigation";
+import { useEffect } from "react";
 import { AppSidebar } from "../components/app-sidebar";
 import { WebAuthProvider } from "../components/auth-provider";
 import { OAuthCallbackHandler } from "../components/oauth-callback-handler";
@@ -36,7 +35,7 @@ import { TelemetryProvider } from "../components/telemetry-provider";
 import { ThemeLoader } from "../components/theme-loader";
 import { WebProvider } from "../components/web-provider";
 import { getPlatformBranding } from "../lib/public-config";
-import { currentRelativeUrl, onboardingHref } from "../lib/return-url";
+import { isOnboardingPath } from "../lib/return-url";
 
 // Keep the always-mounted chat surfaces out of the synchronous root-layout chunk. The bridge is
 // still rendered unconditionally once its client chunk loads, so it keeps listening independently
@@ -83,6 +82,7 @@ const queryClient = new QueryClient({
 			refetchOnWindowFocus: false,
 			refetchOnReconnect: false,
 			refetchOnMount: true,
+			structuralSharing: shareQueryData,
 			retry: 1,
 			retryDelay: (attemptIndex) => Math.min(1000 * 2 ** attemptIndex, 30000),
 			persister: queryPersister.persisterFn,
@@ -122,63 +122,38 @@ function BrandDocumentSync() {
 	return null;
 }
 
-const ONBOARDING_GATE_SKIP_PREFIXES = [
-	"/onboarding",
-	"/callback",
-	"/logout",
-	"/join",
-	"/a",
-];
+function WorkspaceProviders({ children }: { children: React.ReactNode }) {
+	// Profile-bound queries start only after the user has chosen a workspace.
+	if (isOnboardingPath(usePathname())) return children;
 
-function WebOnboardingGate() {
-	const auth = useAuth();
-	const backend = useBackend();
-	const pathname = usePathname();
-	const router = useRouter();
-	const sub = auth.user?.profile?.sub;
-	const settledSubRef = useRef<string | null>(null);
-
-	useEffect(() => {
-		if (auth.isLoading || !auth.isAuthenticated || !sub) return;
-		if (settledSubRef.current === sub) return;
-		if (
-			pathname &&
-			ONBOARDING_GATE_SKIP_PREFIXES.some(
-				(prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
-			)
-		) {
-			return;
-		}
-		const getProfileTemplates = backend.userState.getProfileTemplates;
-		if (!getProfileTemplates) return;
-
-		let cancelled = false;
-		void (async () => {
-			try {
-				const profiles = await backend.userState.getProfiles();
-				if (cancelled) return;
-				if (profiles.length > 0) {
-					settledSubRef.current = sub;
-					return;
-				}
-				const templates = await getProfileTemplates();
-				if (cancelled) return;
-				if (templates.length === 0) {
-					settledSubRef.current = sub;
-					return;
-				}
-				router.replace(onboardingHref(currentRelativeUrl()));
-			} catch {
-				// Transient failure: the next navigation checks again.
-			}
-		})();
-
-		return () => {
-			cancelled = true;
-		};
-	}, [auth.isAuthenticated, auth.isLoading, sub, backend, pathname, router]);
-
-	return null;
+	return (
+		<>
+			<ThemeLoader />
+			<OAuthCallbackHandler>
+				<OAuthExecutionProvider>
+					<RuntimeVariablesProviderComponent>
+						<ExecutionServiceProvider>
+							<ExecutionEngineProviderComponent>
+								<SpotlightWrapper>
+									<TelemetryProvider>
+										<AppSidebar>
+											<UseKeepAliveHost>{children}</UseKeepAliveHost>
+										</AppSidebar>
+										<ChatActivityProvider />
+										<GlobalToolBridge />
+										<GlobalChatOverlay />
+										<BotDen />
+										<GlobalUpgradeDialog />
+										<GuideProvider />
+									</TelemetryProvider>
+								</SpotlightWrapper>
+							</ExecutionEngineProviderComponent>
+						</ExecutionServiceProvider>
+					</RuntimeVariablesProviderComponent>
+				</OAuthExecutionProvider>
+			</OAuthCallbackHandler>
+		</>
+	);
 }
 
 export function AppProviders({ children }: { children: React.ReactNode }) {
@@ -210,33 +185,7 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
 							<WebProvider>
 								<WebAuthProvider>
 									<BrandDocumentSync />
-									<WebOnboardingGate />
-									<ThemeLoader />
-									<OAuthCallbackHandler>
-										<OAuthExecutionProvider>
-											<RuntimeVariablesProviderComponent>
-												<ExecutionServiceProvider>
-													<ExecutionEngineProviderComponent>
-														<SpotlightWrapper>
-															<TelemetryProvider>
-																<AppSidebar>
-																	<UseKeepAliveHost>
-																		{children}
-																	</UseKeepAliveHost>
-																</AppSidebar>
-																<ChatActivityProvider />
-																<GlobalToolBridge />
-																<GlobalChatOverlay />
-																<BotDen />
-																<GlobalUpgradeDialog />
-																<GuideProvider />
-															</TelemetryProvider>
-														</SpotlightWrapper>
-													</ExecutionEngineProviderComponent>
-												</ExecutionServiceProvider>
-											</RuntimeVariablesProviderComponent>
-										</OAuthExecutionProvider>
-									</OAuthCallbackHandler>
+									<WorkspaceProviders>{children}</WorkspaceProviders>
 								</WebAuthProvider>
 							</WebProvider>
 						</TooltipProvider>
