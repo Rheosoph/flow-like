@@ -20,6 +20,7 @@ import type { ComposerAttachSource } from "../../../state/composer-capture";
 import { ConversationNotePill } from "../../bots-tab/conversation-note";
 import type { Mentionable } from "../../bots-tab/mentions";
 import type { TeamTagOption } from "../../bots-tab/team-tag-model";
+import { RenderBoundary } from "../../ui/render-boundary";
 import { VoiceMode } from "./VoiceMode";
 import { ChatAiDisclosure } from "./ai-disclosure";
 import type { IMessage } from "./chat-db";
@@ -1081,25 +1082,32 @@ const ChatInner = forwardRef<IChatRef, IChatProps>(
 													}
 													root={scrollContainerRef}
 												>
-													<MessageComponent
-														message={item.data as IMessage}
-														loading={item.data.live}
-														onMessageUpdate={onMessageUpdate}
-														onReply={handleReply}
-														editable={group?.editable?.(item.data as IMessage)}
-														onReaction={onMessageReaction}
-														interactionDisabled={interactionDisabled}
-														appId={appId}
-														boardId={boardId}
-														eventId={eventId}
-														widgetSnapshots={widgetSnapshots}
-														anchoredContent={messageInlineContent?.get(
-															item.data.id,
-														)}
-														pending={pendingAsks.byAsk.get(item.data.id)}
-														layout={group?.layout}
-														renderMenu={group?.renderMessageMenu}
-													/>
+													<RenderBoundary
+														culprit="chat/message"
+														resetKey={item.data.inner.content}
+													>
+														<MessageComponent
+															message={item.data as IMessage}
+															loading={item.data.live}
+															onMessageUpdate={onMessageUpdate}
+															onReply={handleReply}
+															editable={group?.editable?.(
+																item.data as IMessage,
+															)}
+															onReaction={onMessageReaction}
+															interactionDisabled={interactionDisabled}
+															appId={appId}
+															boardId={boardId}
+															eventId={eventId}
+															widgetSnapshots={widgetSnapshots}
+															anchoredContent={messageInlineContent?.get(
+																item.data.id,
+															)}
+															pending={pendingAsks.byAsk.get(item.data.id)}
+															layout={group?.layout}
+															renderMenu={group?.renderMessageMenu}
+														/>
+													</RenderBoundary>
 												</MessageShell>
 												<SettledInteractions
 													interactions={settledByMessageId.get(item.data.id)}
@@ -1159,21 +1167,26 @@ const ChatInner = forwardRef<IChatRef, IChatProps>(
 												"min(var(--fl-chat-content-width, 64rem), var(--fl-chat-wide, 46rem))",
 										}}
 									>
-										<MessageComponent
-											loading={
-												!liveMessage.stream_root_id ||
-												liveMessage.id === currentMessages.at(-1)?.id
-											}
-											loadingText={loadingText}
-											message={liveMessage}
-											appId={appId}
-											boardId={boardId}
-											eventId={eventId}
-											widgetSnapshots={widgetSnapshots}
-											anchoredContent={messageInlineContent?.get(
-												liveMessage.id,
-											)}
-										/>
+										<RenderBoundary
+											culprit="chat/live-message"
+											resetKey={liveMessage.inner.content}
+										>
+											<MessageComponent
+												loading={
+													!liveMessage.stream_root_id ||
+													liveMessage.id === currentMessages.at(-1)?.id
+												}
+												loadingText={loadingText}
+												message={liveMessage}
+												appId={appId}
+												boardId={boardId}
+												eventId={eventId}
+												widgetSnapshots={widgetSnapshots}
+												anchoredContent={messageInlineContent?.get(
+													liveMessage.id,
+												)}
+											/>
+										</RenderBoundary>
 										<SettledInteractions
 											interactions={settledByMessageId.get(liveMessage.id)}
 											onRespond={onRespondToInteraction}

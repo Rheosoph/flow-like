@@ -8,6 +8,7 @@ import {
 	getNivoChartTheme,
 	useChartTokens,
 } from "../../../lib/chart-theme";
+import { toOrdinalNivoColors } from "../../../lib/nivo-colors";
 import type { ChartInput } from "./chart-data-parser";
 import {
 	hasRenderableNivoData,
@@ -141,6 +142,17 @@ const CHART_PACKAGES: Record<string, ChartInfo> = {
 
 const DEFAULT_MARGIN = { top: 30, right: 30, bottom: 50, left: 60 };
 
+/** Omits rather than blanks an unusable `colors`, so the themed default applies. */
+function withOrdinalColors(
+	chartType: string,
+	props: Record<string, unknown>,
+): Record<string, unknown> {
+	if (isContinuousColorChart(chartType) || !("colors" in props)) return props;
+	const { colors, ...rest } = props;
+	const ordinal = toOrdinalNivoColors(colors);
+	return ordinal ? { ...rest, colors: ordinal } : rest;
+}
+
 interface NivoChartPreviewProps {
 	input: ChartInput;
 	height?: number;
@@ -155,7 +167,10 @@ function NivoChartPreview({ input, height = 350 }: NivoChartPreviewProps) {
 	const { resolvedTheme } = useTheme();
 	const tokens = useChartTokens(themeNode);
 
-	const { data, chartType, props } = useMemo(() => toNivoData(input), [input]);
+	const { data, chartType, props } = useMemo(() => {
+		const nivo = toNivoData(input);
+		return { ...nivo, props: withOrdinalColors(nivo.chartType, nivo.props) };
+	}, [input]);
 	const isDark = resolvedTheme === "dark";
 	const defaultTheme = useMemo(() => getNivoChartTheme(), []);
 

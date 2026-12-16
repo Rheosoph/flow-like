@@ -101,6 +101,7 @@ type PluginWithIdentity = {
 
 const MINIMAL_STATIC_PLUGIN_IDS = new Set([
 	"a",
+	"block_boundary",
 	"blockquote",
 	"bold",
 	"code",

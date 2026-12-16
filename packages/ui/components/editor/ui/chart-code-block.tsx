@@ -9,6 +9,7 @@ import {
 	useState,
 } from "react";
 import { cn } from "../../../lib/utils";
+import { RenderBoundary } from "../../ui/render-boundary";
 import { useRendererPresentation } from "../renderer-presentation";
 import type { ChartInput } from "./chart-data-parser";
 import {
@@ -90,6 +91,10 @@ function ChartModuleFallback({
 			</button>
 		</div>
 	);
+}
+
+function renderChartFailure(error: Error, retry: () => void) {
+	return <ChartModuleFallback error={error.message} onRetry={retry} />;
 }
 
 /**
@@ -269,7 +274,13 @@ export function ChartCodeBlock({
 				/>
 			) : null}
 			{chartInput && !isModuleLoading && !moduleError && ChartComponent ? (
-				<ChartComponent input={chartInput} height={height} />
+				<RenderBoundary
+					culprit={`markdown/chart/${language}`}
+					resetKey={chartInput}
+					fallback={renderChartFailure}
+				>
+					<ChartComponent input={chartInput} height={height} />
+				</RenderBoundary>
 			) : null}
 		</div>
 	);

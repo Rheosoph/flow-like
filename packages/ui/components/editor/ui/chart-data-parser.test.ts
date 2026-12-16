@@ -306,6 +306,19 @@ Q1,120`,
 		expect(toNivoData(input).props.colors).toEqual(["#001", "#445", "#eef"]);
 	});
 
+	test("leaves a categorical colour string for the renderer to resolve", () => {
+		const input = parseChartData(
+			`type: bar
+colors: blue
+---
+quarter,revenue
+Q1,120`,
+			"nivo",
+		);
+
+		expect(toNivoData(input).props.colors).toBe("blue");
+	});
+
 	test("drops a categorical colour array from a JSON heatmap block", () => {
 		const input = parseChartData(
 			JSON.stringify({
