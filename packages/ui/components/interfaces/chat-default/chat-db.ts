@@ -175,6 +175,10 @@ export interface IPlanStep {
 	timestamp?: number;
 	startTime?: number;
 	endTime?: number;
+	/** Server-measured tool run time; preferred over endTime - startTime when present. */
+	durationMs?: number;
+	/** Server-measured wait from complete tool call to start of the run. */
+	dispatchMs?: number;
 	/**
 	 * Structured payload for steps that deserve more than a title/description row. Optional and
 	 * additive: producers that do not set it keep the plain row, and it survives persistence and the

@@ -19,6 +19,13 @@ import {
 // ordered IPlanStep list. Shared by the global chat's own response stream and by nested sub-agent
 // runs (e.g. flowpilot_board) whose activity is folded into the same message.
 
+function readFrameMs(data: unknown, key: string): number | undefined {
+	const value = (data as Record<string, unknown> | null | undefined)?.[key];
+	return typeof value === "number" && Number.isFinite(value) && value >= 0
+		? value
+		: undefined;
+}
+
 export function mapPlanStepStatus(status: unknown): PlanStepStatus {
 	const value = String(status ?? "").toLowerCase();
 	if (["done", "completed", "complete", "success"].includes(value))
@@ -366,6 +373,13 @@ export function applyStreamEvent(
 					: (existing?.toolName ?? reportedName);
 			// Native browser tools may first appear in a provider's completed item.
 			if (id && (existing || name !== "tool")) {
+				const now = Date.now();
+				const serverDurationMs = readFrameMs(event.data, "duration_ms");
+				const dispatchMs = readFrameMs(event.data, "dispatch_ms");
+				const startTime =
+					serverDurationMs === undefined
+						? existing?.startTime
+						: (existing?.startTime ?? now - serverDurationMs);
 				upsertStep({
 					...existing,
 					id,
@@ -378,7 +392,13 @@ export function applyStreamEvent(
 					detail: toolActivityDetail(name, event.data, existing),
 					timestamp: existing?.timestamp ?? Date.now(),
 					content_offset: existing?.content_offset ?? acc.content.length,
-					endTime: Date.now(),
+					startTime,
+					endTime:
+						serverDurationMs === undefined || startTime === undefined
+							? now
+							: startTime + serverDurationMs,
+					durationMs: serverDurationMs ?? existing?.durationMs,
+					dispatchMs: dispatchMs ?? existing?.dispatchMs,
 				});
 			}
 			acc.currentStepId = undefined;

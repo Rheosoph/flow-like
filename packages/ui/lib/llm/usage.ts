@@ -16,6 +16,11 @@ export interface IModelCallEntry {
 	usage: IModelUsage;
 	duration_ms?: number | null;
 	purpose?: string | null;
+	/** Time to the first streamed item. */
+	ttft_ms?: number | null;
+	first_tool_call_ms?: number | null;
+	/** Short provider code for why the prompt cache missed. */
+	cache_miss_reason?: string | null;
 }
 
 export interface IContextUsage {
@@ -143,7 +148,11 @@ export function readUsageStat(data: unknown): IChatUsageStat | null {
 				usage,
 				model: typeof value.model === "string" ? value.model : "",
 			};
-			cleanOptional(call, ["duration_ms"], ["purpose"]);
+			cleanOptional(
+				call,
+				["duration_ms", "ttft_ms", "first_tool_call_ms"],
+				["purpose", "cache_miss_reason"],
+			);
 			return [call];
 		});
 	} else if ("calls" in stats) stats.calls = undefined;
