@@ -1678,9 +1678,9 @@ async fn attempt_with(
     if let Some(bot_tools) = &bot_tools
         && let Some(model) = decision_bit.as_deref()
     {
-        bot_tools.set_inference(Arc::new(super::authorization::ServerInference::new(
+        bot_tools.set_inference(super::authorization::ServerInference::new(
             state, turn, model,
-        )));
+        ));
     }
     let bridge: Arc<dyn PlatformToolBridge> = Arc::new(HeadlessBridge {
         state: state.clone(),

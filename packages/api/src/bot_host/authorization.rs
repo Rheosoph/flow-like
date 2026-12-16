@@ -1,12 +1,15 @@
 //! Current owner intent for a single background tool call. Inference never creates a grant.
 
-use std::{collections::HashSet, sync::Mutex};
+use std::{
+    collections::HashSet,
+    sync::{Arc, Mutex},
+};
 
 use async_trait::async_trait;
-use flow_like::flow::copilot::{
-    decision_model::DECISION_TIMEOUT,
-    tool_authorization::{self, AuthorizationInference, InboxEvent},
+use flow_like::flow::copilot::tool_authorization::{
+    self, BatchedInference, GatedCall, InboxEvent, InferenceHost,
 };
+use flow_like::flow_like_model_provider::systemone::{SystemOneRequest, SystemOneResponse};
 use flow_like_types::{
     bot_message::{ApprovalRequest, ApprovalResponse},
     inbox::{ConversationEncryption, InboxEntryKind, TriggerBody, TriggerSource, direct_pair_key},
@@ -244,6 +247,8 @@ pub(crate) async fn context<C: ConnectionTrait>(
     }))
 }
 
+/// The server's side of [`BatchedInference`]: owner context from the database, the hosted
+/// decision model through the normal proxy, and the owner's stored card answers.
 pub(crate) struct ServerInference {
     state: AppState,
     turn: bot_turn::Model,
@@ -252,86 +257,78 @@ pub(crate) struct ServerInference {
 }
 
 impl ServerInference {
-    pub(crate) fn new(state: &AppState, turn: &bot_turn::Model, model: &str) -> Self {
-        Self {
+    /// The turn's inference: the gated calls of a round are decided together.
+    pub(crate) fn new(
+        state: &AppState,
+        turn: &bot_turn::Model,
+        model: &str,
+    ) -> Arc<BatchedInference> {
+        BatchedInference::new(Arc::new(Self {
             state: state.clone(),
             turn: turn.clone(),
             model: model.to_owned(),
             refused: Mutex::new(HashSet::new()),
-        }
+        }))
     }
 
-    async fn evaluate(
-        &self,
-        tool: &str,
-        args: &Value,
-        context_app: Option<&str>,
-        description: &str,
-    ) -> Result<bool, ApiError> {
-        if refused(&self.state.db, &self.turn, tool, args).await? {
-            return Ok(false);
-        }
-        let authority = context(&self.state.db, &self.turn, true).await?;
-        if authority["unreadable_conversation_ids"] != json!([]) {
-            return Ok(false);
-        }
-        let request =
-            tool_authorization::request(tool, args, context_app, description, authority.clone())
-                .map_err(|error| ApiError::bad_request(error.to_string()))?;
-        let response =
-            super::decision::invoke(&self.state, &self.turn, &self.model, &request).await?;
-        let authorized = tool_authorization::parse(&request, &response)
-            .map_err(|error| ApiError::internal(error.to_string()))?;
-        // Owner corrections that arrive during classification invalidate that decision.
-        Ok(authorized
-            && !refused(&self.state.db, &self.turn, tool, args).await?
-            && context(&self.state.db, &self.turn, true).await? == authority)
+    fn warn(&self, error: &ApiError, operation: &str) {
+        tracing::warn!(
+            %error,
+            turn_id = %self.turn.id,
+            operation,
+            "Tool authorization could not be inferred; consulting the owner"
+        );
     }
 }
 
 #[async_trait]
-impl AuthorizationInference for ServerInference {
-    async fn infer(
+impl InferenceHost for ServerInference {
+    async fn authority(&self) -> Option<Value> {
+        match context(&self.state.db, &self.turn, true).await {
+            Ok(authority) if authority["unreadable_conversation_ids"] == json!([]) => {
+                Some(authority)
+            }
+            Ok(_) => None,
+            Err(error) => {
+                self.warn(&error, "read owner context");
+                None
+            }
+        }
+    }
+
+    async fn classify(
         &self,
-        tool: &str,
-        args: &Value,
-        context_app: Option<&str>,
-        description: &str,
-    ) -> bool {
-        let hash = args_hash(tool, args);
+        request: &SystemOneRequest,
+    ) -> flow_like_types::Result<Option<SystemOneResponse>> {
+        super::decision::invoke(&self.state, &self.turn, &self.model, request)
+            .await
+            .map(Some)
+            .map_err(|error| flow_like_types::anyhow!("The decision model request failed: {error}"))
+    }
+
+    async fn refused(&self, call: &GatedCall) -> bool {
         if self
             .refused
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .contains(&hash)
+            .contains(&args_hash(&call.tool, &call.args))
         {
-            return false;
+            return true;
         }
-        match flow_like_types::tokio::time::timeout(
-            DECISION_TIMEOUT,
-            self.evaluate(tool, args, context_app, description),
-        )
-        .await
-        {
-            Ok(Ok(authorized)) => authorized,
-            Ok(Err(error)) => {
-                tracing::warn!(
-                    %error,
-                    turn_id = %self.turn.id,
-                    tool,
-                    "Tool authorization could not be inferred; consulting the owner"
-                );
-                false
+        match refused(&self.state.db, &self.turn, &call.tool, &call.args).await {
+            Ok(refused) => refused,
+            Err(error) => {
+                self.warn(&error, "read stored refusals");
+                true
             }
-            Err(_) => false,
         }
     }
 
-    fn record_refusal(&self, tool: &str, args: &Value, _context_app: Option<&str>) {
+    fn record_refusal(&self, call: &GatedCall) {
         self.refused
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .insert(args_hash(tool, args));
+            .insert(args_hash(&call.tool, &call.args));
     }
 }
 
