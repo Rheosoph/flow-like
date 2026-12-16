@@ -1,0 +1,93 @@
+@description("Ids summed by the loop over the filter") @category("Parity")
+let total = 0
+@description("Rows listed plus rows filtered") @category("Parity")
+let count = 0
+@description("Label of listed row 3") @category("Parity")
+let picked = ""
+@description("Whether listed row 99 exists") @category("Parity")
+let missing = true
+@description("Labels the loop over the filter saw") @category("Parity")
+let seen: string[] = []
+@description("Batch sizes the batch loop saw") @category("Parity")
+let batchSizes: int[] = []
+@description("First ids the parallel batch loop saw, sorted") @category("Parity")
+let batchStarts: int[] = []
+@description("Ids the parallel loop saw, sorted") @category("Parity")
+let parallelIds: int[] = []
+@description("Labels of the three nearest rows") @category("Parity")
+let nearest: string[] = []
+@description("The filtered rows as JSON") @category("Parity")
+let rows: Struct[] = []
+@description("Rows copied from the filter, then appended from a second query") @category("Parity")
+let copiedRows: Struct[] = []
+@description("Type of the copied table's id column") @category("Parity")
+let idType = ""
+@description("Type of the copied table's label column") @category("Parity")
+let labelType = ""
+
+eventsSimple() {
+    const session = df::createSession({ sessionName: "engine-parity-lance", targetPartitions: 2 })
+    const source = df::sqlQuery({
+        session: session,
+        query: "SELECT value AS id, concat('row-', CAST(value AS VARCHAR)) AS label, CAST(value AS DOUBLE) * 0.25 AS score, make_array(CAST(value AS DOUBLE), 1.0, 0.5) AS vector FROM range(40)"
+    })
+    const conn = db::open({ name: "engine_parity_lance_rows", userScoped: false })
+    db::dropTable({ database: conn })
+    db::batchInsert({ database: conn, value: source.rows })
+    db::flush({ database: conn })
+
+    const listed = db::list({ database: conn, limit: 100 })
+    const filtered = db::filter({ database: conn, filter: "id >= 10 AND id < 22", limit: 100 })
+    count = array::length({ array: listed.values }) + array::length({ array: filtered.values })
+    for (const [index, row] of filtered.values) {
+        total = total + struct::get({ struct: row, field: "id" }).value
+        array::pushRef({ varRef: "seen", value: struct::get({ struct: row, field: "label" }).value })
+    }
+    picked = struct::get({ struct: array::get({ arrayIn: listed.values, index: 3 }).element, field: "label" }).value
+    missing = array::get({ arrayIn: listed.values, index: 99 }).success
+
+    @parallel
+    for (const [index, row] of listed.values) {
+        array::pushRef({ varRef: "parallelIds", value: struct::get({ struct: row, field: "id" }).value })
+    }
+    parallelIds = array::sort({ arrayIn: parallelIds, descending: false })
+
+    const hits = db::vectorSearch({ database: conn, vector: [3.0, 1.0, 0.5], limit: 3 })
+    for (const [index, hit] of hits.values) {
+        array::pushRef({ varRef: "nearest", value: struct::get({ struct: hit, field: "label" }).value })
+    }
+    rows = filtered.values
+
+    const copy = db::open({ name: "engine_parity_lance_copy", userScoped: false })
+    db::dropTable({ database: copy })
+    db::batchInsert({ database: copy, value: filtered.values })
+    const appended = df::sqlQuery({
+        session: session,
+        query: "SELECT value AS id, concat('row-', CAST(value AS VARCHAR)) AS label, CAST(value AS DOUBLE) * 0.25 AS score, make_array(CAST(value AS DOUBLE), 1.0, 0.5) AS vector FROM range(40, 43)"
+    })
+    db::batchInsert({ database: copy, value: appended.rows })
+    db::flush({ database: copy })
+    const copied = db::list({ database: copy, limit: 100 })
+    copiedRows = copied.values
+    const shape = db::schema({ database: copy })
+    idType = struct::get({ struct: array::get({ arrayIn: struct::get({ struct: shape.schema, field: "fields" }).value, index: 0 }).element, field: "data_type" }).value
+    labelType = struct::get({ struct: array::get({ arrayIn: struct::get({ struct: shape.schema, field: "fields" }).value, index: 1 }).element, field: "data_type" }).value
+
+    const batched = control::forEachBatch({ array: filtered.values, batchSize: 5 })
+    batched {
+        execOut: {
+            array::pushRef({ varRef: "batchSizes", value: array::length({ array: batched.batch }) })
+        }
+        done: {
+            const parallelBatched = control::parallelForEachBatch({ array: listed.values, batchSize: 16 })
+            parallelBatched {
+                execOut: {
+                    array::pushRef({ varRef: "batchStarts", value: struct::get({ struct: array::get({ arrayIn: parallelBatched.batch, index: 0 }).element, field: "id" }).value })
+                }
+                done: {
+                    batchStarts = array::sort({ arrayIn: batchStarts, descending: false })
+                }
+            }
+        }
+    }
+}

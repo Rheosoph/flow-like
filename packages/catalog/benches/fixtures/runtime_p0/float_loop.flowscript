@@ -1,0 +1,16 @@
+@description("Benchmark result") @category("Benchmark")
+let result = 0
+
+eventsSimple() {
+    let i = 0
+    let x = 0.0
+    let hits = 0
+    while (control::whileLoop({ condition: i < __N__, maxIter: __N__ })) {
+        x = x * 0.5 + 1.25
+        if (x > 2.0) {
+            hits = hits + 1
+        }
+        i = i + 1
+    }
+    result = hits
+}

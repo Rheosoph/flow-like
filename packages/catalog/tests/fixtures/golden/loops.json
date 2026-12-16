@@ -1,0 +1,94 @@
+{
+  "status": "Success",
+  "variables": {
+    "after": [
+      7,
+      8,
+      9
+    ],
+    "batchSizes": [
+      3,
+      3,
+      1
+    ],
+    "empty": [],
+    "emptyRuns": 1,
+    "fromFunction": 4,
+    "grid": 48,
+    "i": 4,
+    "outer": 4,
+    "target": [
+      1,
+      1,
+      2
+    ]
+  },
+  "logs": [
+    [
+      "control_while_loop",
+      "Error: ExecutionFailed(\"Index 3 out of bounds (array length: 3)\") in iteration 2"
+    ],
+    [
+      "control_while_loop",
+      "Error: ExecutionFailed(\"Index 4 out of bounds (array length: 3)\") in iteration 3"
+    ],
+    [
+      "log_info",
+      "cell 0 2"
+    ],
+    [
+      "log_info",
+      "cell 1 2"
+    ],
+    [
+      "log_info",
+      "cell 2 2"
+    ],
+    [
+      "array_set_index",
+      "Failed to execute node: Index 3 out of bounds (array length: 3)"
+    ],
+    [
+      "log_info",
+      "cell 3 2"
+    ],
+    [
+      "array_set_index",
+      "Failed to execute node: Index 4 out of bounds (array length: 3)"
+    ],
+    [
+      "log_info",
+      "done 48"
+    ]
+  ],
+  "traces": [
+    "control_while_loop",
+    "log_info",
+    "log_info",
+    "log_info",
+    "array_set_index",
+    "log_info",
+    "array_set_index",
+    "log_info"
+  ],
+  "visited": [
+    "array_length",
+    "array_push_ref",
+    "array_set_index",
+    "control_branch",
+    "control_call_function",
+    "control_for_each",
+    "control_for_each_batch",
+    "control_while_loop",
+    "events_simple",
+    "int_add",
+    "int_equal",
+    "int_less_than",
+    "int_multiply",
+    "log_info",
+    "string_format",
+    "variable_get",
+    "variable_set"
+  ],
+  "nodes_executed": 285
+}

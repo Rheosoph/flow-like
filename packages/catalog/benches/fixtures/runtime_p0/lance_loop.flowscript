@@ -1,0 +1,19 @@
+@description("Benchmark result") @category("Benchmark")
+let result = 0
+
+eventsSimple() {
+    const session = df::createSession({ sessionName: "runtime-p0-lance-loop", targetPartitions: 8 })
+    const source = df::sqlQuery({
+        session: session,
+        query: "SELECT value AS id, concat('row-', CAST(value AS VARCHAR)) AS label, array_repeat(CAST(value AS DOUBLE), 16) AS vector FROM range(__N__)"
+    })
+    const conn = db::open({ name: "runtime_p0_lance_loop", userScoped: false })
+    db::dropTable({ database: conn })
+    db::batchInsert({ database: conn, value: source.rows })
+    db::flush({ database: conn })
+
+    const listed = db::list({ database: conn, limit: __N__ })
+    for (const [index, row] of listed.values) {
+        result = result + struct::get({ struct: row, field: "id" }).value
+    }
+}

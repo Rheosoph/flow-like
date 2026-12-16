@@ -1,0 +1,63 @@
+use log::{ info }
+
+@description("Sum over the nested loops") @category("Parity")
+let grid = 0
+@description("Iterations of the outer loop") @category("Parity")
+let outer = 0
+@description("Sums the function's own loop returned") @category("Parity")
+let fromFunction = 0
+@description("Written by index, out of bounds from the third iteration on") @category("Parity")
+let target: int[] = [1, 2, 3]
+@description("An array with no items") @category("Parity")
+let empty: int[] = []
+@description("Runs of the empty loop's body, and of what follows it") @category("Parity")
+let emptyRuns = 0
+@description("Batch sizes the batch loop saw") @category("Parity")
+let batchSizes: int[] = []
+@description("Items the loop after the batches saw") @category("Parity")
+let after: int[] = []
+
+function sumTo(n: int): (sum: int) {
+    let s = 0
+    let k = 0
+    while (control::whileLoop({ condition: k < n, maxIter: 50 })) {
+        s = s + k
+        k = k + 1
+    }
+    return s
+}
+
+eventsSimple() {
+    let i = 0
+    while (control::whileLoop({ condition: i < 4, maxIter: 10 })) {
+        outer = outer + 1
+        for (const [index, value] of [1, 2, 3]) {
+            grid = grid + value * i + index
+            if (value == 2) {
+                info(`cell ${i} ${value}`)
+            }
+        }
+        const { sum } = sumTo(i)
+        fromFunction = fromFunction + sum
+        i = i + 1
+        target = array::setIndex({ arrayIn: target, index: i, value: i })
+    }
+
+    for (const value of empty) {
+        emptyRuns = emptyRuns + 100
+    }
+    emptyRuns = emptyRuns + 1
+
+    const batched = control::forEachBatch({ array: [1, 2, 3, 4, 5, 6, 7], batchSize: 3 })
+    batched {
+        execOut: {
+            array::pushRef({ varRef: "batchSizes", value: array::length({ array: batched.batch }) })
+        }
+        done: {
+            for (const value of [7, 8, 9]) {
+                __AFTER__
+            }
+            info(`done ${grid}`)
+        }
+    }
+}

@@ -1,0 +1,48 @@
+use log::{ info }
+
+@description("Sum over the pairs of the nested loops") @category("Parity")
+let pairs = 0
+@description("Items the break loop took before it broke") @category("Parity")
+let taken: int[] = []
+@description("Iterations of the break loop") @category("Parity")
+let rows = 0
+@description("Sequence arms in the order they ran") @category("Parity")
+let arms = ""
+
+eventsSimple() {
+    for (const a of [1, 2, 3]) {
+        for (const [j, b] of [10, 20]) {
+            pairs = pairs + a * b + j
+        }
+    }
+
+    const scan = control::forEachWithBreak({ array: [1, 2, 3, 4, 5], break: rows >= 3 })
+    scan {
+        execOut: {
+            rows = rows + 1
+            array::pushRef({ varRef: "taken", value: scan.value })
+        }
+        done: {
+            info(`broke after ${rows} with ${pairs}`)
+            const steps = control::sequence({})
+            steps {
+                execOut: {
+                    for (const d of [1, 2]) {
+                        const inner = control::sequence({})
+                        inner {
+                            execOut: {
+                                arms = `${arms}x${d}`
+                            }
+                            execOut2: {
+                                arms = `${arms}y${d}`
+                            }
+                        }
+                    }
+                }
+                execOut2: {
+                    arms = `${arms}b`
+                }
+            }
+        }
+    }
+}

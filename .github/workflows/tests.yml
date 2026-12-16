@@ -85,6 +85,15 @@ jobs:
           AZURE_OPENAI_API_KEY: ${{ secrets.AZURE_OPENAI_API_KEY }}
           AZURE_OPENAI_ENDPOINT: ${{ secrets.AZURE_OPENAI_ENDPOINT }}
 
+      - name: Run the execution tests on the interpreter
+        if: github.event_name != 'push'
+        # Runs default to the plan engine. FLOW_LIKE_EXECUTION_ENGINE=interpreter is the way
+        # back, so the runtime's execution tests keep passing on it. Same targets as above:
+        # nothing rebuilds.
+        run: cargo test --locked --workspace --profile ci --tests -- flow::execution flow::compiled
+        env:
+          FLOW_LIKE_EXECUTION_ENGINE: interpreter
+
       - name: Test standalone workflow updates and crash recovery
         run: cargo test --locked --package flow-like-standalone --profile ci --test workflow_rollout -- --include-ignored
 

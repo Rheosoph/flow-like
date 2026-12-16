@@ -1,0 +1,13 @@
+@description("Benchmark result") @category("Benchmark")
+let result = 0
+@description("Array grown in place") @category("Benchmark")
+let items: int[] = []
+
+eventsSimple() {
+    let i = 0
+    while (control::whileLoop({ condition: i < __N__, maxIter: __N__ })) {
+        array::pushRef({ varRef: "items", value: i })
+        i = i + 1
+    }
+    result = array::length({ array: items })
+}

@@ -1,0 +1,11 @@
+@description("Benchmark result") @category("Benchmark")
+let result = 0
+
+eventsSimple() {
+    const session = df::createSession({ sessionName: "runtime-p0-rows", targetPartitions: 8 })
+    const out = df::sqlQuery({
+        session: session,
+        query: "SELECT value AS id, value % 16 AS bucket, value * 2 AS doubled, concat('row-', CAST(value AS VARCHAR)) AS label FROM range(__N__)"
+    })
+    result = array::length({ array: out.rows }) + out.rowCount
+}

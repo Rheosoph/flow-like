@@ -1,0 +1,14 @@
+@description("Benchmark result") @category("Benchmark")
+let result = 0
+
+eventsSimple() {
+    let i = 0
+    let acc = 0
+    while (control::whileLoop({ condition: i < __N__, maxIter: __N__ })) {
+        const square = i * i
+        const bucket = square % 7
+        acc = acc + bucket
+        i = i + 1
+    }
+    result = acc
+}

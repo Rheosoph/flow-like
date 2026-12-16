@@ -1,0 +1,23 @@
+@description("Benchmark result") @category("Benchmark")
+let result = 0
+
+eventsSimple() {
+    const session = df::createSession({ sessionName: "runtime-p0-arrow-lance", targetPartitions: 8 })
+    const source = df::sqlQuery({
+        session: session,
+        query: "SELECT value AS id, value % 16 AS bucket, CAST(value * 3 % 1000 AS DOUBLE) AS score FROM range(__N__)"
+    })
+
+    const conn = db::open({ name: "runtime_p0_arrow_lance", userScoped: false })
+    db::dropTable({ database: conn })
+    db::batchInsert({ database: conn, value: source.rows })
+    db::flush({ database: conn })
+
+    df::registerLance({ session: session, database: conn, tableName: "events" })
+    const agg = df::sqlQuery({
+        session: session,
+        query: "SELECT count(*) AS n FROM events WHERE bucket < 8"
+    })
+    const first = array::get({ arrayIn: agg.rows, index: 0 })
+    result = struct::get({ struct: first.element, field: "n" }).value
+}

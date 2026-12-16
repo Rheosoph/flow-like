@@ -1,0 +1,25 @@
+@description("Benchmark result") @category("Benchmark")
+let result = 0
+@description("Rows to write") @category("Benchmark")
+let rows: Struct[] = []
+
+eventsSimple() {
+    const conn = db::open({ name: "runtime_p0_lance", userScoped: false })
+    db::dropTable({ database: conn })
+
+    let i = 0
+    while (control::whileLoop({ condition: i < __N__, maxIter: __N__ })) {
+        const withId = struct::set({ structIn: struct::make(), field: "id", value: i })
+        const withBucket = struct::set({ structIn: withId, field: "bucket", value: i % 16 })
+        const row = struct::set({ structIn: withBucket, field: "score", value: i * 3 % 1000 })
+        array::pushRef({ varRef: "rows", value: row })
+        i = i + 1
+    }
+
+    db::batchInsert({ database: conn, value: rows })
+    db::flush({ database: conn })
+
+    const hits = db::filter({ database: conn, filter: "bucket = 3", limit: __N__ })
+    const total = db::count({ database: conn })
+    result = total + array::length({ array: hits })
+}

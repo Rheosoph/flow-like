@@ -1,0 +1,15 @@
+@description("Set before the failure") @category("Parity")
+let record: Struct = {}
+@description("Set before the failure") @category("Parity")
+let grid: int[] = [1, 2, 3]
+
+eventsSimple() {
+    record = struct::set({ structIn: record, field: "kept", value: 1 })
+    grid = array::setIndex({ arrayIn: grid, index: 0, value: 9 })
+    __TOP__
+    let i = 0
+    while (control::whileLoop({ condition: i < 1, maxIter: 1 })) {
+        __LOOP__
+        i = i + 1
+    }
+}

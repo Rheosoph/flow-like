@@ -1,0 +1,39 @@
+use log::{ info }
+
+@description("Rewritten words") @category("Parity")
+let texts = ""
+@description("Comparison hits") @category("Parity")
+let flags = 0
+@description("Array lengths read") @category("Parity")
+let lengths = 0
+@description("Stringified values") @category("Parity")
+let rendered = ""
+@description("Out-of-range reads") @category("Parity")
+let misses = 0
+
+eventsSimple() {
+    const words = ["  alpha ", "Beta", "beta", "gamma"]
+    for (const [index, word] of words) {
+        const trimmed = string::trim(word)
+        texts = texts + string::replace({ string: trimmed, pattern: "a", replacement: "4", isRegex: false }) + ","
+        if (string::equal({ string: trimmed, string: "beta", ignoreCase: true }) && !(trimmed == "beta")) {
+            flags = flags + 1
+        }
+        if (string::unequal({ string: trimmed, string: "gamma", ignoreCase: false }) || index > 2) {
+            flags = flags + 10
+        }
+        if (string::equal({ string: trimmed, string: "BETA", ignoreCase: false })) {
+            flags = flags + 1000
+        }
+        lengths = lengths + array::length({ array: words })
+        info(json::stringify({ value: array::get({ arrayIn: words, index: index }).element, pretty: false }))
+    }
+    rendered = json::stringify({ value: struct::make().set("b", 1).set("a", [true, 2.5, "x"]), pretty: false }) + json::stringify({ value: struct::make().set("k", "v"), pretty: true }) + json::stringify({ value: 42, pretty: true }) + json::stringify({ value: false, pretty: false })
+    if (array::get({ arrayIn: words, index: 9 }).success || array::get({ arrayIn: words, index: -1 }).success) {
+        misses = misses + 100
+    } else {
+        misses = misses + 1
+    }
+    texts = string::replace({ string: texts, pattern: "[0-9]", replacement: "#", isRegex: true })
+    info(`texts ${texts}, flags ${flags}, lengths ${lengths}`)
+}

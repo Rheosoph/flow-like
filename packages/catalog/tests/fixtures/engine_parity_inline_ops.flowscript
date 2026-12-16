@@ -1,0 +1,32 @@
+use log::{ info }
+
+@description("Iterations") @category("Parity")
+let seen = 0
+@description("Sum of the fields read") @category("Parity")
+let fields = 0
+@description("Hits and misses of field reads") @category("Parity")
+let lookups = 0
+@description("Last formatted line") @category("Parity")
+let line = ""
+
+eventsSimple() {
+    const doc = struct::make().set("a", 2).set("nested", struct::make().set("b", 5)).set("list", [7, 8, 9])
+    let i = 0
+    while (control::whileLoop({ condition: i < 6, maxIter: 6 })) {
+        info("constant line")
+        info(`step ${i} after ${seen} late ${i > 2}`)
+        log::info({ message: i, toast: false })
+        fields = fields + struct::get({ struct: doc, field: "a" }).value + struct::get({ struct: doc, field: "nested.b" }).value + struct::get({ struct: doc, field: "list[1]" }).value
+        if (struct::get({ struct: doc, field: "missing" }).found) {
+            lookups = lookups + 100
+        } else {
+            lookups = lookups + 1
+        }
+        line = `seen ${seen} of ${i}`
+        seen = seen + 1
+        i = i + 1
+    }
+    info(`list ${[1, 2]}`)
+    log::info({ message: "toasted", toast: true })
+    info(`doc ${doc}`)
+}

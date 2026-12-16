@@ -1,0 +1,58 @@
+@description("Accumulator") @category("Parity")
+let acc = 1
+@description("Last label") @category("Parity")
+let label = ""
+@description("Last marker") @category("Parity")
+let marker = 0
+
+eventsSimple() {
+    acc = acc + 0
+    acc = acc * 3 % 1000003
+    log::info({ message: "constant step 2" })
+    label = `step-${acc}`
+    marker = 4
+    acc = acc + marker
+    acc = acc + 6
+    acc = acc * 3 % 1000003
+    log::info({ message: "constant step 8" })
+    label = `step-${acc}`
+    marker = 10
+    acc = acc + marker
+    acc = acc + 12
+    acc = acc * 3 % 1000003
+    log::info({ message: "constant step 14" })
+    label = `step-${acc}`
+    marker = 16
+    acc = acc + marker
+    acc = acc + 18
+    acc = acc * 3 % 1000003
+    log::info({ message: "constant step 20" })
+    label = `step-${acc}`
+    marker = 22
+    acc = acc + marker
+    acc = acc + 24
+    acc = acc * 3 % 1000003
+    log::info({ message: "constant step 26" })
+    label = `step-${acc}`
+    marker = 28
+    acc = acc + marker
+    acc = acc + 30
+    acc = acc * 3 % 1000003
+    log::info({ message: "constant step 32" })
+    label = `step-${acc}`
+    marker = 34
+    acc = acc + marker
+    acc = acc + 36
+    acc = acc * 3 % 1000003
+    log::info({ message: "constant step 38" })
+    label = `step-${acc}`
+    marker = 40
+    acc = acc + marker
+    acc = acc + 42
+    acc = acc * 3 % 1000003
+    log::info({ message: "constant step 44" })
+    label = `step-${acc}`
+    marker = 46
+    acc = acc + marker
+    log::info({ message: label })
+}

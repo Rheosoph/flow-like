@@ -1,0 +1,43 @@
+use log::{ info }
+
+@description("Running float total") @category("Parity")
+let total = 0.0
+@description("Comparisons that held") @category("Parity")
+let holds = 0
+@description("Last guarded quotient") @category("Parity")
+let quotient = 1.0
+@description("An overflowed product") @category("Parity")
+let overflow = 0.0
+@description("Vector results") @category("Parity")
+let vectors = [0.0]
+@description("Vector scalars") @category("Parity")
+let scalars = [0.0]
+
+eventsSimple() {
+    let i = 0
+    let x = 0.5
+    const big = 1e300
+    while (control::whileLoop({ condition: i < 5, maxIter: 5 })) {
+        x = x * 1.5 + 0.25
+        total = total + x / 2.0 - float::power({ base: x, exponent: 0.5 })
+        if (x > 1.0) {
+            holds = holds + 1
+        }
+        if (x <= 2.0) {
+            holds = holds + 10
+        }
+        if (float::equal({ float1: x, float2: 2.0, tolerance: 0.5 })) {
+            holds = holds + 100
+        }
+        quotient = float::divide({ dividend: x, divisor: 0.0 })
+        info(`x ${x} total ${total} i ${i} late ${x >= 1.5}`)
+        i = i + 1
+    }
+    overflow = big * big
+    info(`overflow ${big * big} ${x - x}`)
+    const sum = math::vector::add({ vector1: [1.0, 2.5, -4.0], vector2: [3, 0.5, 4.0] })
+    const scaled = math::vector::multiply({ vector1: sum, vector2: [0.5, 2.0, 1.0] })
+    vectors = math::vector::subtract({ vector1: scaled, vector2: [0.0, 1.0, 0.0] })
+    scalars = [float::sum({ floats: sum }), float::stdDev({ floats: scaled })]
+    __TAIL__
+}
