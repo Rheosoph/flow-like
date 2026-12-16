@@ -4,35 +4,19 @@ import type { IIntercomEvent } from "@flow-like/flow-like-ui";
 import {
 	type ProgressToastData,
 	finishAllProgressToasts,
+	showFlowToastEvent,
 	showProgressToast,
 } from "@flow-like/flow-like-ui";
 import { type Event, type UnlistenFn, listen } from "@tauri-apps/api/event";
 import { useEffect } from "react";
-import { toast } from "sonner";
-
-interface IToastEvent {
-	message: string;
-	level: "success" | "error" | "info" | "warning";
-}
 
 export default function ToastProvider() {
 	useEffect(() => {
 		const subscriptions: (Promise<UnlistenFn> | undefined)[] = [];
 
 		const unlistenToast = listen("toast", (events: Event<IIntercomEvent[]>) => {
-			const messages: IToastEvent[] = events.payload.map(
-				(event) => event.payload,
-			);
-			for (const message of messages) {
-				if (message.level === "success") {
-					toast.success(message.message);
-				} else if (message.level === "error") {
-					toast.error(message.message);
-				} else if (message.level === "warning") {
-					toast.warning(message.message);
-				} else {
-					toast.info(message.message);
-				}
+			for (const event of events.payload) {
+				showFlowToastEvent(event.payload);
 			}
 		});
 

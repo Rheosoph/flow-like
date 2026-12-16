@@ -52,6 +52,7 @@ import {
 	finishAllProgressToasts,
 	injectDataFunction,
 	isEqual,
+	showFlowToastEvent,
 	showProgressToast,
 } from "@flow-like/flow-like-ui";
 import type { IJwks, IRealtimeAccess } from "@flow-like/flow-like-ui";
@@ -359,31 +360,6 @@ function dispatchRemoteBoardApplied(
 			},
 		}),
 	);
-}
-
-// Toast and Progress event handling for remote execution
-interface ToastEventPayload {
-	message: string;
-	level: "success" | "error" | "info" | "warning";
-}
-
-function handleToastEvent(event: IIntercomEvent): void {
-	const payload = event.payload as ToastEventPayload;
-	if (!payload?.message) return;
-
-	switch (payload.level) {
-		case "success":
-			toast.success(payload.message);
-			break;
-		case "error":
-			toast.error(payload.message);
-			break;
-		case "warning":
-			toast.warning(payload.message);
-			break;
-		default:
-			toast.info(payload.message);
-	}
 }
 
 function handleProgressEvent(event: IIntercomEvent): void {
@@ -2281,7 +2257,7 @@ export class BoardState implements IBoardState {
 				// Handle toast events globally
 				dispatchPaymentRequest(event);
 				if (event.event_type === "toast") {
-					handleToastEvent(event);
+					showFlowToastEvent(event.payload);
 				}
 
 				// Handle progress events globally

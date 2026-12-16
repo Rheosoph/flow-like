@@ -19,8 +19,10 @@ const Toaster = ({ ...props }: ToasterProps) => {
 			}
 			toastOptions={{
 				classNames: {
-					toast: "[&>[data-content]]:flex-1 [&>[data-content]]:min-w-0",
-					description: "w-full",
+					toast:
+						"[&>[data-content]]:flex-1 [&>[data-content]]:min-w-0 [&>[data-content]]:max-h-[40vh] [&>[data-content]]:overflow-y-auto",
+					title: "[overflow-wrap:anywhere]",
+					description: "w-full [overflow-wrap:anywhere]",
 				},
 			}}
 			{...props}

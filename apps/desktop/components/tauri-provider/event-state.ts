@@ -26,6 +26,7 @@ import {
 	notifyPageContractRejected,
 	scheduleConfigFromEvent,
 	serializePageTrigger,
+	showFlowToastEvent,
 	showProgressToast,
 	withCurrentManifestRevision,
 } from "@flow-like/flow-like-ui";
@@ -1932,25 +1933,7 @@ export class EventState implements IEventState {
 				onEvent: (event) => {
 					dispatchPaymentRequest(event);
 					if (event.event_type === "toast") {
-						const payload = event.payload as {
-							message: string;
-							level: "success" | "error" | "info" | "warning";
-						};
-						if (payload?.message) {
-							switch (payload.level) {
-								case "success":
-									toast.success(payload.message);
-									break;
-								case "error":
-									toast.error(payload.message);
-									break;
-								case "warning":
-									toast.warning(payload.message);
-									break;
-								default:
-									toast.info(payload.message);
-							}
-						}
+						showFlowToastEvent(event.payload);
 					}
 
 					if (event.event_type === "progress") {
