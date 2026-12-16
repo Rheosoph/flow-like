@@ -1626,7 +1626,7 @@ pub(crate) async fn watched_turn<C: ConnectionTrait>(
 }
 
 /// What one recovery pass changed.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Recovered {
     /// Turns of deleted bots, cancelled.
     pub cancelled: u64,
@@ -1636,6 +1636,9 @@ pub struct Recovered {
     pub requeued: u64,
     /// Running turns whose lease ran out after their last attempt, failed.
     pub lost: u64,
+    /// The turns this pass meant to fail as expired or lost, for [`super::stranded`] to tell
+    /// their conversations. A turn a host changed in the meantime is among them but didn't fail.
+    pub stranded: Vec<String>,
 }
 
 /// Ends or re-queues what no host is looking after: turns of deleted bots are cancelled, turns
@@ -1708,11 +1711,17 @@ pub(crate) async fn recover_in<C: ConnectionTrait>(
     )
     .await?;
     let requeued = requeue_all(db, &retryable, now).await?;
+    let stranded = stale
+        .iter()
+        .chain(&spent)
+        .map(|turn| turn.id.clone())
+        .collect();
     Ok(Recovered {
         cancelled,
         expired,
         requeued,
         lost,
+        stranded,
     })
 }
 
