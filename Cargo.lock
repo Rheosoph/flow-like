@@ -10934,6 +10934,7 @@ dependencies = [
  "aws-sdk-sqs",
  "aws-sdk-sts",
  "aws-sigv4",
+ "aws-smithy-runtime-api",
  "aws_lambda_events 1.1.2",
  "axum 0.8.8",
  "azure_core 0.32.0",

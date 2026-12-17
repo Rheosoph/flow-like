@@ -993,6 +993,10 @@ fn device_docs() -> [utoipa::openapi::OpenApi; 4] {
         // Tmp routes
         crate::routes::tmp::get_temporary_upload,
         crate::routes::tmp::create_temporary_uploads,
+        crate::routes::tmp::multipart::create_multipart_upload,
+        crate::routes::tmp::multipart::sign_multipart_parts,
+        crate::routes::tmp::multipart::complete_multipart_upload,
+        crate::routes::tmp::multipart::abort_multipart_upload,
         // Telemetry routes
         crate::routes::telemetry::ingest_events,
         crate::routes::telemetry::errors::ingest_errors,
