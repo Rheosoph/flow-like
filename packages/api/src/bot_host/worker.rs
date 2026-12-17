@@ -419,6 +419,13 @@ impl PlatformToolBridge for HeadlessBridge {
             bot_tools.prewarm_call(tool_name, arguments);
         }
     }
+
+    async fn side_by_side_reads(&self, tool_name: &str, arguments: &Value) -> usize {
+        match self.handler(tool_name) {
+            Some(bot_tools) => bot_tools.side_by_side_reads(tool_name, arguments).await,
+            None => 1,
+        }
+    }
 }
 
 impl HeadlessBridge {

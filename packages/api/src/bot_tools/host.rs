@@ -349,10 +349,20 @@ impl BotToolsHost {
         match self.app_tools(tool) {
             Some(apps) => {
                 apps.prewarm_call(tool, args);
+                flow_like_types::tokio::spawn(apps.side_by_side_reads(tool, args));
             }
             None => self.prewarm_executor(tool, args),
         }
         self.prefetch_authorization(tool, args);
+    }
+
+    /// How many calls like this one may run side by side in its app; 1 for anything but an app
+    /// call this turn runs on the server.
+    pub(crate) async fn side_by_side_reads(&self, tool: &str, args: &Value) -> usize {
+        match self.app_tools(tool) {
+            Some(apps) => apps.side_by_side_reads(tool, args).await,
+            None => 1,
+        }
     }
 
     /// Asks the turn's inference about a call [`Self::run_unattended`] would gate, before it gets

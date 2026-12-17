@@ -27,8 +27,9 @@ use chrono::{DateTime, Duration, Utc};
 use flow_like::flow::{
     assessment::{
         Acceptance, AcceptanceKind, AssessmentContext, AssessmentPolicy, BoardAssessment,
-        DataClass, EffectCatalog, FACTS_VERSION, FlowFacts, LayeredCatalog, ModelApproval,
-        ModelFacts, ModelRef, RunStats, assess, extract_flow_facts, model_key, rule_def,
+        DataClass, EffectCatalog, EntryEffects, FACTS_VERSION, FlowFacts, LayeredCatalog,
+        ModelApproval, ModelFacts, ModelRef, RunStats, assess, entry_effects, extract_flow_facts,
+        model_key, rule_def,
     },
     board::Board,
     node::Node,
@@ -82,6 +83,22 @@ pub async fn app_wasm_nodes(state: &AppState, app_id: &str) -> Vec<Node> {
 pub fn facts_with(state: &AppState, wasm_nodes: &[Node], board: &Board) -> FlowFacts {
     let wasm = CatalogIndex::new(wasm_nodes);
     extract_flow_facts(board, &LayeredCatalog(&wasm, state.registry.as_ref()))
+}
+
+/// What a run started at `entry` can do, resolved like [`facts_with`]. `None` when `entry` is not
+/// a node of the board.
+pub fn entry_effects_with(
+    state: &AppState,
+    wasm_nodes: &[Node],
+    board: &Board,
+    entry: &str,
+) -> Option<EntryEffects> {
+    let wasm = CatalogIndex::new(wasm_nodes);
+    entry_effects(
+        board,
+        &LayeredCatalog(&wasm, state.registry.as_ref()),
+        entry,
+    )
 }
 
 /// What the board does with data, resolved against the built-in catalog and the app's WASM nodes.

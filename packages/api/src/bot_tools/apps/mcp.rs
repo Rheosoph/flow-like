@@ -44,15 +44,23 @@ impl AppTools {
         method: &str,
         params: Value,
     ) -> Result<Value, String> {
-        let row = event_entity::Entity::find_by_id(&event.id)
+        let row = self.event_row(app_id, event).await?;
+        dispatch_bot_mcp_operation(&self.state, &row, method, params, self.principal.clone())
+            .await
+            .map_err(|error| format!("MCP {method} on event '{}' failed: {error}", event.id))
+    }
+
+    pub(super) async fn event_row(
+        &self,
+        app_id: &str,
+        event: &Event,
+    ) -> Result<event_entity::Model, String> {
+        event_entity::Entity::find_by_id(&event.id)
             .filter(event_entity::Column::AppId.eq(app_id))
             .one(&self.state.db)
             .await
             .map_err(|error| format!("MCP event '{}' could not be read: {error}", event.id))?
-            .ok_or_else(|| format!("Event '{}' not found in app '{app_id}'.", event.id))?;
-        dispatch_bot_mcp_operation(&self.state, &row, method, params, self.principal.clone())
-            .await
-            .map_err(|error| format!("MCP {method} on event '{}' failed: {error}", event.id))
+            .ok_or_else(|| format!("Event '{}' not found in app '{app_id}'.", event.id))
     }
 }
 
