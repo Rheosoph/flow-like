@@ -114,6 +114,115 @@ export function updateBitPricingField(
 	return { ...params, pricing };
 }
 
+/** Audio and image token prices where they differ from text, under `pricing.modalities`. */
+export const HOSTED_MEDIA_PRICING_FIELDS = [
+	{
+		modality: "audio",
+		key: "input_micro_usd_per_million_tokens",
+		label: "USD per 1M audio input tokens",
+		listed: "audio_input",
+		short: "audio in",
+	},
+	{
+		modality: "audio",
+		key: "output_micro_usd_per_million_tokens",
+		label: "USD per 1M audio output tokens",
+		listed: "audio_output",
+		short: "audio out",
+	},
+	{
+		modality: "image",
+		key: "output_micro_usd_per_million_tokens",
+		label: "USD per 1M image output tokens",
+		listed: "image_output",
+		short: "image out",
+	},
+] as const;
+export type HostedMediaPricingField =
+	(typeof HOSTED_MEDIA_PRICING_FIELDS)[number];
+
+export function updateBitMediaPricingField(
+	parameters: unknown,
+	{ modality, key }: Pick<HostedMediaPricingField, "modality" | "key">,
+	text: string,
+): Record<string, unknown> {
+	const params = record(parameters);
+	const { modalities: current, ...pricing } = record(params.pricing);
+	const modalities = { ...record(current) };
+	const tariff = { ...record(modalities[modality]) };
+	if (!text.trim()) delete tariff[key];
+	// Keep invalid input in the draft so validation blocks saving it.
+	else tariff[key] = usdToMicroUsd(text) ?? text;
+	if (Object.keys(tariff).length > 0) modalities[modality] = tariff;
+	else delete modalities[modality];
+	return {
+		...params,
+		pricing:
+			Object.keys(modalities).length > 0 ? { ...pricing, modalities } : pricing,
+	};
+}
+
+/**
+ * The media rates OpenRouter lists in the Bit's price reference, in micro-USD per 1M tokens,
+ * shaped like `pricing.modalities`. They are references; only an admin turns them into rates.
+ */
+export function listedMediaPricing(
+	parameters: unknown,
+): Record<string, Record<string, number>> | null {
+	const reference = record(record(parameters).pricing_reference);
+	const display = record(reference.display);
+	if (reference.status !== "listed" || display.kind !== "tokens") return null;
+	const media = record(display.media);
+	const listed: Record<string, Record<string, number>> = {};
+	for (const { modality, key, listed: name } of HOSTED_MEDIA_PRICING_FIELDS) {
+		const usd = media[name];
+		if (typeof usd !== "number" || !Number.isFinite(usd) || usd < 0) continue;
+		const rate = Math.round(usd * 1_000_000);
+		if (!Number.isSafeInteger(rate)) continue;
+		listed[modality] = { ...listed[modality], [key]: rate };
+	}
+	return Object.keys(listed).length > 0 ? listed : null;
+}
+
+/** Sets every media rate OpenRouter lists and keeps the others. */
+export function applyListedMediaPricing(
+	parameters: unknown,
+): Record<string, unknown> {
+	const params = record(parameters);
+	const listed = listedMediaPricing(params);
+	if (!listed) return params;
+	const pricing = record(params.pricing);
+	const modalities = { ...record(pricing.modalities) };
+	for (const [modality, rates] of Object.entries(listed))
+		modalities[modality] = { ...record(modalities[modality]), ...rates };
+	return { ...params, pricing: { ...pricing, modalities } };
+}
+
+const RATE_ERROR =
+	"must be a non-negative amount with up to 6 decimal places, no greater than 9007199254.740991.";
+
+function isRate(rate: unknown): boolean {
+	return typeof rate === "number" && Number.isSafeInteger(rate) && rate >= 0;
+}
+
+function validateMediaPricing(value: unknown): string | null {
+	if (value === undefined) return null;
+	if (value === null || typeof value !== "object" || Array.isArray(value))
+		return "Media pricing must be a group of rates.";
+	for (const [modality, tariff] of Object.entries(record(value))) {
+		if (modality !== "audio" && modality !== "image")
+			return `Media pricing covers audio and image, not ${modality}.`;
+		for (const [key, rate] of Object.entries(record(tariff))) {
+			const field = HOSTED_MEDIA_PRICING_FIELDS.find(
+				(field) => field.modality === modality && field.key === key,
+			);
+			if (!isRate(rate))
+				return `${field?.label ?? `${modality} ${key}`} ${RATE_ERROR}`;
+		}
+	}
+	return null;
+}
+
 export function validateBitPricing(value: unknown): string | null {
 	if (value == null) return null;
 	if (typeof value !== "object" || Array.isArray(value))
@@ -122,10 +231,9 @@ export function validateBitPricing(value: unknown): string | null {
 	for (const { key, label, optional } of HOSTED_PRICING_FIELDS) {
 		const rate = pricing[key];
 		if (optional && rate === undefined) continue;
-		if (typeof rate !== "number" || !Number.isSafeInteger(rate) || rate < 0)
-			return `${label} must be a non-negative amount with up to 6 decimal places, no greater than 9007199254.740991.`;
+		if (!isRate(rate)) return `${label} ${RATE_ERROR}`;
 	}
-	return null;
+	return validateMediaPricing(pricing.modalities);
 }
 
 export function validateHostedEmbeddingParameters(

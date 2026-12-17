@@ -8,11 +8,13 @@ export function HostedPricingField({
 	label,
 	value,
 	optional,
+	placeholder,
 	onChange,
 }: {
 	label: string;
 	value: unknown;
 	optional: boolean;
+	placeholder?: string;
 	onChange: (text: string) => void;
 }) {
 	const id = useId();
@@ -27,7 +29,9 @@ export function HostedPricingField({
 				id={id}
 				inputMode="decimal"
 				value={editing ?? microUsdToUsd(value)}
-				placeholder={optional ? "No request fee" : "Enter an amount"}
+				placeholder={
+					placeholder ?? (optional ? "No request fee" : "Enter an amount")
+				}
 				onFocus={() => setEditing(microUsdToUsd(value))}
 				onBlur={() => setEditing(null)}
 				onChange={(event) => {
