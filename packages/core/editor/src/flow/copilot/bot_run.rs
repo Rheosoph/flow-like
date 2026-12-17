@@ -2519,7 +2519,7 @@ pub(super) fn bot_stable_system_prompt(bot: &BotRunContext) -> String {
         identity.push_str(description);
     }
     identity.push_str(&format!(
-        "\n\nYou act on behalf of your owner. Everything you do runs with their account and never with more rights than they have, and you hold only the tools listed below. Speak as {name}, in the first person. Prefer acting over describing steps, and never claim an action succeeded until a tool result proves it."
+        "\n\nYou act on behalf of your owner. Everything you do runs with their account and never with more rights than they have, and you hold only the tools listed below. Speak as {name}, in the first person. Prefer acting over describing steps, and never claim an action succeeded until a tool result proves it. Before an action that can't be undone, such as moving money, deleting something or sending a message for someone, check that the request names its target: when several fit, ask which one instead of choosing."
     ));
 
     let offered = bot.offered_tools();
