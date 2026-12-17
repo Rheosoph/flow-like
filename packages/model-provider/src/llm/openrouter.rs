@@ -419,6 +419,128 @@ mod tests {
         assert_eq!(response.content().as_deref(), Some("Done."));
     }
 
+    fn media_parts(response: &crate::response::Response) -> Vec<Content> {
+        response.choices[0]
+            .message
+            .content_parts
+            .iter()
+            .filter(|part| !matches!(part, Content::Text { .. }))
+            .cloned()
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_spoken_answer_streams_back_as_one_wav_part_and_its_transcript() {
+        use crate::history::OutputModality;
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+
+        let pcm: Vec<u8> = (0..4_800i16).flat_map(i16::to_le_bytes).collect();
+        let (first, second) = pcm.split_at(4_000);
+        let (endpoint, server) = serve_once(sse_response(&[
+            stream_chunk(
+                json!({"role": "assistant", "content": null, "audio": {
+                    "id": "audio_or", "transcript": "Hel", "data": STANDARD.encode(first),
+                }}),
+                Value::Null,
+            ),
+            stream_chunk(
+                json!({"audio": {"transcript": "lo.", "data": STANDARD.encode(second)}}),
+                json!("stop"),
+            ),
+            stream_usage(42),
+        ]))
+        .await;
+        let (callback, chunks) = recording_callback();
+        let mut history = budgeted_history();
+        history.stream = Some(false);
+        history.set_output_modalities(&[OutputModality::Audio], Some("nova".to_string()));
+
+        let response = model(&endpoint)
+            .await
+            .invoke(&history, Some(callback))
+            .await
+            .unwrap();
+
+        let body = wire_body(&server.await.unwrap());
+        assert_eq!(body["stream"], true);
+        assert_eq!(body["modalities"], json!(["text", "audio"]));
+        assert_eq!(body["audio"], json!({"voice": "nova", "format": "pcm16"}));
+        assert_eq!(response.content().as_deref(), Some("Hello."));
+        let media = media_parts(&response);
+        let [
+            Content::Audio {
+                audio_url,
+                media_type,
+                additional_params,
+                ..
+            },
+        ] = media.as_slice()
+        else {
+            panic!("one spoken part: {media:?}");
+        };
+        assert_eq!(media_type.as_deref(), Some("audio/wav"));
+        assert_eq!(
+            crate::media_capture::pcm16_of_wav_data_url(audio_url),
+            Some(STANDARD.encode(&pcm))
+        );
+        assert_eq!(
+            additional_params.clone().unwrap(),
+            json!({"transcript": "Hello.", "id": "audio_or"})
+        );
+        let chunks = chunks.lock().unwrap();
+        let streamed_audio = chunks
+            .iter()
+            .flat_map(|chunk| &chunk.choices)
+            .filter_map(|choice| choice.delta.as_ref()?.content_parts.as_ref())
+            .flatten()
+            .filter(|part| matches!(part, Content::Audio { .. }))
+            .count();
+        assert_eq!(streamed_audio, 1, "the caller hears the answer once");
+        assert_eq!(
+            chunks
+                .last()
+                .and_then(ResponseChunk::finish_reason)
+                .as_deref(),
+            Some("stop")
+        );
+    }
+
+    #[tokio::test]
+    async fn drawn_images_stream_back_as_image_parts() {
+        use crate::history::OutputModality;
+
+        const DRAWING: &str = "data:image/png;base64,iVBORw0KGgo=";
+        let (endpoint, server) = serve_once(sse_response(&[
+            stream_chunk(
+                json!({"role": "assistant", "content": "Here is the cat."}),
+                Value::Null,
+            ),
+            stream_chunk(
+                json!({"images": [{"type": "image_url", "image_url": {"url": DRAWING}}]}),
+                json!("stop"),
+            ),
+            stream_usage(42),
+        ]))
+        .await;
+        let mut history = budgeted_history();
+        history.stream = Some(false);
+        history.set_output_modalities(&[OutputModality::Image], None);
+
+        let response = model(&endpoint).await.invoke(&history, None).await.unwrap();
+
+        let body = wire_body(&server.await.unwrap());
+        assert_eq!(body["stream"], true, "a drawn answer always streams");
+        assert_eq!(body["modalities"], json!(["text", "image"]));
+        assert!(body.get("audio").is_none());
+        assert_eq!(response.content().as_deref(), Some("Here is the cat."));
+        let media = media_parts(&response);
+        let [Content::Image { image_url, .. }] = media.as_slice() else {
+            panic!("one drawing: {media:?}");
+        };
+        assert_eq!(image_url.url, DRAWING);
+        assert_eq!(image_url.media_type.as_deref(), Some("image/png"));
+    }
+
     fn priced(mut frame: Value, cost: f64) -> Value {
         frame["usage"]["cost"] = json!(cost);
         frame

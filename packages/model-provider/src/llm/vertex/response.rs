@@ -293,8 +293,8 @@ fn stream_item(part: Part) -> Option<StreamItem> {
         (Some(_), _) => None,
         (None, _) => {
             if part.inline_data.is_some() {
-                tracing::warn!(
-                    "Vertex AI streamed inline media, which Rig streams cannot carry; leaving it out"
+                tracing::debug!(
+                    "Vertex AI streamed inline media; Rig streams cannot carry it, the call's media capture keeps it"
                 );
             }
             None

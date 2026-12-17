@@ -12,7 +12,7 @@ use crate::authorization::AuthorizedHttpClient;
 use crate::provider::{is_hosted_provider_name, random_provider};
 use crate::{
     egress::ProviderEgress,
-    history::{History, HistoryThinking},
+    history::{History, HistoryThinking, OutputModality},
     llm::ModelConstructor,
     provider::{ModelApiSurface, ModelProvider, ModelProviderConfiguration},
 };
@@ -563,6 +563,34 @@ impl ModelLogic for OpenAIModel {
                 UsageReportingMode::OpenAIStreamOptions
             }
         }
+    }
+
+    /// OpenAI chat models speak but do not draw, and only Chat Completions (also Azure) returns
+    /// speech.
+    fn request_params(&self, history: &History, is_streaming: bool) -> Result<Option<Value>> {
+        if history.wants_output(OutputModality::Image)
+            && matches!(self.server, Server::OpenAI | Server::Azure)
+        {
+            anyhow::bail!(
+                "OpenAI chat models do not answer with images. Use an image model, or a model that draws such as a Gemini image model through OpenRouter."
+            );
+        }
+        if history.wants_output(OutputModality::Audio)
+            && matches!(self.client, OpenAIClientType::OpenAI(_))
+        {
+            anyhow::bail!(
+                "Spoken answers need the Chat Completions API. Set this OpenAI model's API surface to Chat Completions and use an audio model such as gpt-audio."
+            );
+        }
+        let params = match self.additional_params(&Some(history.clone())) {
+            Some(params) => Some(params),
+            None => history.build_additional_params()?,
+        };
+        Ok(super::apply_usage_reporting(
+            params,
+            self.usage_reporting(),
+            is_streaming,
+        ))
     }
 
     /// Responses takes `reasoning: {effort}`; Chat Completions and Azure take a flat

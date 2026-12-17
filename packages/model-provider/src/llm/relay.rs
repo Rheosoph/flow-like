@@ -16,6 +16,10 @@
 //! MIME type; it, `detail` and `additional_params` are optional. A request is at most
 //! [`MAX_REQUEST_BYTES`], inline media included.
 //!
+//! `modalities` (`text`, `image`, `audio`) and `audio.voice` ask for a drawn or spoken answer,
+//! which always streams: a frame's delta carries images as `images` and speech as `audio.data`
+//! (base64 PCM16, 24 kHz mono) whose transcript is the frame text.
+//!
 //! `stream: true` answers with SSE chunk frames, `: keepalive` comments and a closing
 //! `data: [DONE]`; `stream: false` answers with a `chat.completion` body that may follow
 //! whitespace keepalives. Once the relay has committed its response, a failure arrives in band
@@ -41,7 +45,7 @@ use crate::authorization::AuthorizedHttpClient;
 use crate::history::{
     Content, ContentType, History, HistoryFunction, HistoryFunctionParameters,
     HistoryJSONSchemaDefine, HistoryJSONSchemaType, HistoryMessage, HistoryThinking, ImageUrl,
-    MessageContent, ResponseFormat, Role, Tool, ToolChoice, ToolType,
+    MessageContent, OutputModality, ResponseFormat, Role, Tool, ToolChoice, ToolType,
 };
 use crate::response::{Choice, Response, Usage};
 use crate::response_chunk::{ResponseChunk, ResponseChunkChoice};
@@ -480,6 +484,13 @@ struct RelayRequest {
     frequency_penalty: Option<f32>,
     thinking: Option<String>,
     stream: Option<bool>,
+    modalities: Option<Vec<OutputModality>>,
+    audio: Option<RelayAudio>,
+}
+
+#[derive(Deserialize)]
+struct RelayAudio {
+    voice: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -577,6 +588,9 @@ pub fn history_from_relay_request(body: &Value) -> Result<(History, bool)> {
     history.thinking = thinking;
     history.tools = (!tools.is_empty()).then_some(tools);
     history.tool_choice = tool_choice;
+    if let Some(modalities) = request.modalities {
+        history.set_output_modalities(&modalities, request.audio.and_then(|audio| audio.voice));
+    }
     Ok((history, stream))
 }
 
@@ -751,8 +765,45 @@ fn history_response_format(format: Value) -> Result<ResponseFormat> {
     }
 }
 
-/// The hop frame for one chunk of a relayed stream. `reasoning` travels as `reasoning_content`;
-/// media parts are dropped. Rig reports each tool call's deltas and then the finished call, and
+/// Media parts in the OpenAI shape the caller's [`crate::media_capture`] reads: images as
+/// `images`, a spoken answer as `audio.data` (PCM16; its transcript already travels as text).
+fn relay_media<'a>(parts: impl Iterator<Item = &'a Content>, delta: &mut Map<String, Value>) {
+    let mut images = Vec::new();
+    for part in parts {
+        match part {
+            Content::Image { image_url, .. } => {
+                images.push(json!({"type": "image_url", "image_url": {"url": image_url.url}}));
+            }
+            Content::Audio {
+                audio_url,
+                additional_params,
+                ..
+            } => match crate::media_capture::pcm16_of_wav_data_url(audio_url) {
+                Some(pcm) => {
+                    let mut audio = json!({ "data": pcm });
+                    if let Some(id) = additional_params
+                        .as_ref()
+                        .and_then(|params| params.get("id"))
+                    {
+                        audio["id"] = id.clone();
+                    }
+                    delta.insert("audio".into(), audio);
+                }
+                None => {
+                    tracing::warn!("A relayed spoken answer was not a WAV data URL and was dropped")
+                }
+            },
+            _ => {}
+        }
+    }
+    if !images.is_empty() {
+        delta.insert("images".into(), Value::Array(images));
+    }
+}
+
+/// The hop frame for one chunk of a relayed stream. `reasoning` travels as `reasoning_content`,
+/// images and speech as in [`relay_media`]. Rig reports each tool call's deltas and then the
+/// finished call, and
 /// some providers reuse call ids, so only finished calls travel: whole, indexed by their place in
 /// the frame and with `finish_reason: tool_calls`, which makes rig complete them at once.
 pub fn relay_chunk(chunk: &ResponseChunk) -> Value {
@@ -809,6 +860,7 @@ fn relay_chunk_choice(choice: &ResponseChunkChoice) -> Value {
             delta.insert("tool_calls".into(), Value::Array(tool_calls));
             finish_reason = Some("tool_calls".into());
         }
+        relay_media(chunk_delta.content_parts.iter().flatten(), &mut delta);
     }
     let mut frame_choice = Map::new();
     frame_choice.insert("index".into(), json!(choice.index.max(0)));
@@ -1697,6 +1749,84 @@ mod tests {
                 .as_deref(),
             Some("tool_calls")
         );
+    }
+
+    #[tokio::test]
+    async fn a_relayed_drawing_and_spoken_answer_reach_the_caller_whole() {
+        use crate::history::STREAMED_AUDIO_SAMPLE_RATE;
+        use crate::media_capture::wav_from_pcm16;
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+
+        let pcm: Vec<u8> = (0..2_400i16).flat_map(i16::to_le_bytes).collect();
+        let speech = Content::Audio {
+            content_type: ContentType::AudioUrl,
+            audio_url: format!(
+                "data:audio/wav;base64,{}",
+                STANDARD.encode(wav_from_pcm16(&pcm, STREAMED_AUDIO_SAMPLE_RATE))
+            ),
+            media_type: Some("audio/wav".to_string()),
+            additional_params: Some(json!({"transcript": "Here is your cat.", "id": "audio_1"})),
+        };
+        let drawing = Content::Image {
+            content_type: ContentType::ImageUrl,
+            image_url: ImageUrl {
+                url: IMAGE.to_string(),
+                detail: None,
+                media_type: Some("image/png".to_string()),
+                additional_params: None,
+            },
+        };
+        let frames: Vec<Value> = [
+            ResponseChunk::from_text("Here is your cat.", "claude"),
+            ResponseChunk::from_content_part(drawing, "claude"),
+            ResponseChunk::from_content_part(speech, "claude"),
+            ResponseChunk::finish("claude", None, Some("stop")),
+        ]
+        .iter()
+        .map(relay_chunk)
+        .collect();
+        let (model, server) = relay_endpoint(sse(&frames)).await;
+        let mut history = first_turn();
+        history.stream = Some(false);
+        history.set_output_modalities(
+            &[OutputModality::Image, OutputModality::Audio],
+            Some("nova".to_string()),
+        );
+
+        let response = model.invoke(&history, None).await.unwrap();
+
+        let (_, body) = server.await.unwrap();
+        assert_eq!(body["stream"], true, "a media answer always streams");
+        assert_eq!(body["modalities"], json!(["text", "image", "audio"]));
+        assert_eq!(body["audio"], json!({"voice": "nova", "format": "pcm16"}));
+        let (relayed, _) = history_from_relay_request(&body).unwrap();
+        assert!(relayed.wants_output(OutputModality::Image));
+        assert_eq!(relayed.audio_voice(), "nova");
+
+        assert_eq!(response.content().as_deref(), Some("Here is your cat."));
+        let parts = response.choices[0].message.content_parts.clone();
+        assert!(
+            parts.iter().any(|part| matches!(
+                part,
+                Content::Image { image_url, .. } if image_url.url == IMAGE
+            )),
+            "{parts:?}"
+        );
+        let Some(Content::Audio {
+            audio_url,
+            additional_params,
+            ..
+        }) = parts
+            .iter()
+            .find(|part| matches!(part, Content::Audio { .. }))
+        else {
+            panic!("the spoken answer is kept: {parts:?}");
+        };
+        assert_eq!(
+            crate::media_capture::pcm16_of_wav_data_url(audio_url),
+            Some(STANDARD.encode(&pcm))
+        );
+        assert_eq!(additional_params.as_ref().unwrap()["id"], "audio_1");
     }
 
     #[tokio::test]

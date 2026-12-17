@@ -198,18 +198,30 @@ impl<H> AuthorizedHttpClient<H> {
         self
     }
 
+    /// Asks for the media the current [`crate::media_capture::MediaCapture`] wants, then applies
+    /// the Bit's native request parameters, which win over generated fields.
     fn configure_body(&self, request: &mut Request<Bytes>) -> http_client::Result<()> {
-        if self.request_params.is_empty() || request.method() != http::Method::POST {
+        let media = crate::media_capture::current().filter(|media| media.asks());
+        if (self.request_params.is_empty() && media.is_none())
+            || request.method() != http::Method::POST
+        {
             return Ok(());
         }
-        let mut body: serde_json::Value = serde_json::from_slice(request.body())
-            .map_err(|error| http_client::Error::Instance(Box::new(error)))?;
-        if !body.is_object() {
-            return Err(http_client::Error::Instance(Box::new(
-                std::io::Error::other(
-                    "Custom request parameters require a JSON object request body",
-                ),
-            )));
+        let mut body = match serde_json::from_slice::<serde_json::Value>(request.body()) {
+            Ok(body) if body.is_object() => body,
+            _ if self.request_params.is_empty() => return Ok(()),
+            Ok(_) => {
+                return Err(http_client::Error::Instance(Box::new(
+                    std::io::Error::other(
+                        "Custom request parameters require a JSON object request body",
+                    ),
+                )));
+            }
+            Err(error) => return Err(http_client::Error::Instance(Box::new(error))),
+        };
+        let asked = media.is_some_and(|media| media.ask_in(&mut body));
+        if !asked && self.request_params.is_empty() {
+            return Ok(());
         }
         self.request_params.apply(&mut body);
         *request.body_mut() = Bytes::from(
@@ -254,6 +266,7 @@ impl<H: HttpClientExt + Clone + 'static> HttpClientExt for AuthorizedHttpClient<
             client.admit(&request)?;
             client.configure_body(&mut request)?;
             let meter = crate::cost_meter::current();
+            let media = crate::media_capture::current();
             let response = retry::send(&request, || {
                 let mut attempt = request.clone();
                 let client = &client;
@@ -268,6 +281,9 @@ impl<H: HttpClientExt + Clone + 'static> HttpClientExt for AuthorizedHttpClient<
                 let body = body.await?;
                 if let Some(meter) = &meter {
                     crate::cost_meter::record_body(meter, &body);
+                }
+                if let Some(media) = &media {
+                    crate::media_capture::record_body(media, &body);
                 }
                 Ok(U::from(body))
             });
@@ -303,6 +319,7 @@ impl<H: HttpClientExt + Clone + 'static> HttpClientExt for AuthorizedHttpClient<
             client.admit(&request)?;
             client.configure_body(&mut request)?;
             let meter = crate::cost_meter::current();
+            let media = crate::media_capture::current();
             let response = retry::send(&request, || {
                 let mut attempt = request.clone();
                 let client = &client;
@@ -314,6 +331,12 @@ impl<H: HttpClientExt + Clone + 'static> HttpClientExt for AuthorizedHttpClient<
             .await?;
             let response = match meter {
                 Some(meter) => response.map(|body| crate::cost_meter::record_stream(meter, body)),
+                None => response,
+            };
+            let response = match media {
+                Some(media) => {
+                    response.map(|body| crate::media_capture::record_stream(media, body))
+                }
                 None => response,
             };
             if !client.hosted_relay || !response.status().is_success() {

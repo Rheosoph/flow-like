@@ -13,9 +13,14 @@ use super::ModelLogic;
 use crate::provider::random_provider;
 use crate::{
     egress::ProviderEgress,
-    history::{History, HistoryThinking},
-    llm::ModelConstructor,
+    history::{History, HistoryThinking, OutputModality},
+    llm::{
+        LLMCallback, ModelConstructor,
+        gemini_speech::{VERTEX_SPEECH_MODEL, speak_answer},
+        invoke_model,
+    },
     provider::{ModelProvider, ModelProviderConfiguration, VertexConfig},
+    response::Response,
 };
 use anyhow::{Result, anyhow, ensure};
 use async_trait::async_trait;
@@ -169,6 +174,28 @@ impl ModelLogic for VertexModel {
 
     fn transform_history(&self, history: &mut History) {
         media::note_unreadable_attachments(history);
+    }
+
+    /// Gemini chat models answer in text; a Vertex AI TTS model reads a spoken answer aloud.
+    async fn invoke(&self, history: &History, lambda: Option<LLMCallback>) -> Result<Response> {
+        let mut response = invoke_model(self, history, lambda.clone()).await?;
+        if history.wants_output(OutputModality::Audio) {
+            let model = self.default_model.as_deref().unwrap_or(&history.model);
+            speak_answer(
+                &mut response,
+                history.audio_voice(),
+                lambda.as_ref(),
+                model,
+                |body| async move {
+                    Ok(self
+                        .client
+                        .generate_json(VERTEX_SPEECH_MODEL, &body)
+                        .await?)
+                },
+            )
+            .await?;
+        }
+        Ok(response)
     }
 }
 
@@ -662,6 +689,87 @@ mod tests {
                 {"text": "Summarise this."},
                 {"text": format!("[attachment omitted: unsupported file type {docx}]")},
             ]}])
+        );
+    }
+    #[tokio::test]
+    async fn vertex_draws_when_asked_and_reads_its_answer_aloud() {
+        use crate::history::{Content, HistoryMessage, OutputModality, Role};
+        use crate::llm::test_support::{json_response, serve_in_order, sse_response};
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+        use std::sync::Arc;
+
+        const PNG: &str = "iVBORw0KGgo=";
+        let wav = crate::media_capture::wav_from_pcm16(&[1, 0, 2, 0], 24_000);
+        let (endpoint, server) = serve_in_order(vec![
+            sse_response(&[
+                json!({"candidates": [{"content": {"role": "model", "parts": [
+                    {"text": "A cat."},
+                    {"inlineData": {"mimeType": "image/png", "data": PNG}},
+                ]}}]}),
+                json!({"candidates": [{"content": {"role": "model", "parts": [{"text": ""}]},
+                    "finishReason": "STOP"}],
+                    "usageMetadata": {"promptTokenCount": 3, "candidatesTokenCount": 1290,
+                        "totalTokenCount": 1293}}),
+            ]),
+            json_response(
+                json!({"candidates": [{"content": {"role": "model", "parts": [
+                    {"inlineData": {"mimeType": "audio/wav", "data": STANDARD.encode(&wav)}},
+                ]}}]}),
+            ),
+        ])
+        .await;
+        let model = VertexModel {
+            client: VertexClient::for_tests(
+                &endpoint,
+                Credentials::from(StaticAccessTokenCredentials {
+                    token: "ya29.test".into(),
+                }),
+                Arc::new(media::fake::FakeNetwork::default()),
+            ),
+            default_model: Some("gemini-2.5-flash-image".into()),
+        };
+        let mut history = History::new(
+            "gemini-2.5-flash-image".into(),
+            vec![HistoryMessage::from_string(
+                Role::User,
+                "Draw a cat and tell me.",
+            )],
+        );
+        history.set_output_modalities(&[OutputModality::Image, OutputModality::Audio], None);
+
+        let response = model.invoke(&history, None).await.unwrap();
+
+        let requests = server.await.unwrap();
+        let drawing: Value = serde_json::from_str(&requests[0].1).unwrap();
+        assert_eq!(
+            drawing["generationConfig"]["responseModalities"],
+            json!(["TEXT", "IMAGE"])
+        );
+        assert!(drawing.get("modalities").is_none() && drawing.get("audio").is_none());
+        assert!(
+            requests[1].0.contains(
+                "/publishers/google/models/gemini-3.1-flash-tts-preview:generateContent "
+            ),
+            "{}",
+            requests[1].0
+        );
+        let speech: Value = serde_json::from_str(&requests[1].1).unwrap();
+        assert_eq!(speech["contents"][0]["parts"][0]["text"], "A cat.");
+        assert_eq!(response.content().as_deref(), Some("A cat."));
+        let parts = &response.choices[0].message.content_parts;
+        assert!(
+            parts
+                .iter()
+                .any(|part| matches!(part, Content::Image { image_url, .. }
+                if image_url.url == format!("data:image/png;base64,{PNG}"))),
+            "{parts:?}"
+        );
+        assert!(
+            parts
+                .iter()
+                .any(|part| matches!(part, Content::Audio { audio_url, .. }
+                if *audio_url == format!("data:audio/wav;base64,{}", STANDARD.encode(&wav)))),
+            "{parts:?}"
         );
     }
 }

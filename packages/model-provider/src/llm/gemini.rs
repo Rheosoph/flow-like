@@ -14,11 +14,13 @@ use crate::provider::random_provider;
 use crate::{
     authorization::AuthorizedHttpClient,
     egress::{EgressRefused, ProviderEgress},
-    history::{History, HistoryThinking},
+    history::{History, HistoryThinking, OutputModality},
     llm::{
-        CompletionModelHandle, ModelConstructor, emit_response_to_callback, invoke_with_stream,
-        invoke_without_stream,
+        CompletionModelHandle, ModelConstructor, discard_chunks, emit_response_to_callback,
+        gemini_speech::{GEMINI_SPEECH_MODEL, speak_answer},
+        invoke_with_stream, invoke_without_stream,
     },
+    media_capture::MediaCapture,
     provider::{ModelProvider, ModelProviderConfiguration},
     response::Response,
 };
@@ -33,6 +35,7 @@ use rig::completion::{
     CompletionModel, CompletionRequest, CompletionRequestBuilder, Message as RigMessage,
     ToolDefinition,
 };
+use rig::http_client::HttpClientExt;
 use rig::message::{DocumentSourceKind, MimeType, UserContent as RigUserContent};
 use rig::providers::gemini::completion::gemini_api_types::{
     AdditionalParameters, GenerationConfig, ThinkingConfig, ThinkingLevel,
@@ -1032,6 +1035,26 @@ impl GeminiModel {
         })
     }
 
+    /// Posts `body` to the Gemini API's speech model and returns its answer.
+    async fn generate_speech(&self, body: Value) -> Result<Value> {
+        let request = self
+            .client
+            .post(format!(
+                "/v1beta/models/{GEMINI_SPEECH_MODEL}:generateContent"
+            ))?
+            .body(serde_json::to_vec(&body)?)?;
+        let response = self.client.send::<_, Vec<u8>>(request).await?;
+        let status = response.status();
+        let body = response.into_body().await?;
+        if !status.is_success() {
+            return Err(anyhow!(
+                "The Gemini speech model {GEMINI_SPEECH_MODEL} refused to read the answer aloud ({status}): {}",
+                String::from_utf8_lossy(&body)
+            ));
+        }
+        Ok(serde_json::from_slice(&body)?)
+    }
+
     /// The call's prompt and history as Rig messages, their media ready for Gemini. Since
     /// 2026-01-08 the Gemini API fetches public and presigned https links itself (up to 15 MB
     /// per file), so eligible links stay links; other media is downloaded and inlined.
@@ -1086,26 +1109,24 @@ fn configure_request<M: CompletionModel>(
 }
 
 /// Sends the request, streaming it to `lambda` when the call streams and otherwise handing it
-/// the whole response.
+/// the whole response. `media` asks for and collects the media of a streamed answer.
 async fn send<'a>(
     builder: CompletionRequestBuilder<CompletionModelHandle<'a>>,
     lambda: Option<LLMCallback>,
     should_stream: bool,
     model_name: &str,
     params: Option<serde_json::Value>,
+    media: MediaCapture,
 ) -> Result<Response> {
-    match lambda {
-        Some(callback) if should_stream => {
-            invoke_with_stream(builder, callback, model_name, params).await
-        }
-        lambda => {
-            let response = invoke_without_stream(builder, model_name, params).await?;
-            if let Some(callback) = lambda {
-                emit_response_to_callback(&response, callback, model_name).await?;
-            }
-            Ok(response)
-        }
+    if should_stream {
+        let callback = lambda.unwrap_or_else(discard_chunks);
+        return invoke_with_stream(builder, callback, model_name, params, media).await;
     }
+    let response = invoke_without_stream(builder, model_name, params).await?;
+    if let Some(callback) = lambda {
+        emit_response_to_callback(&response, callback, model_name).await?;
+    }
+    Ok(response)
 }
 
 impl Cacheable for GeminiModel {
@@ -1290,7 +1311,22 @@ impl ModelLogic for GeminiModel {
     #[allow(deprecated)]
     async fn invoke(&self, history: &History, lambda: Option<LLMCallback>) -> Result<Response> {
         let mut history = history.clone();
-        let should_stream = lambda.is_some() && history.stream.unwrap_or(true);
+        // Gemini chat models answer in text; a TTS model reads a spoken answer aloud afterwards.
+        let speaks = history.wants_output(OutputModality::Audio);
+        let voice = history.audio_voice().to_string();
+        if speaks {
+            let media: Vec<_> = history
+                .modalities
+                .iter()
+                .flatten()
+                .copied()
+                .filter(|modality| *modality != OutputModality::Audio)
+                .collect();
+            history.set_output_modalities(&media, None);
+        }
+        // Only a stream reaches the capture that asks Gemini for images (`responseModalities`).
+        let draws = history.wants_output(OutputModality::Image);
+        let should_stream = draws || (lambda.is_some() && history.stream.unwrap_or(true));
         history.stream = Some(should_stream);
 
         let model_name = self
@@ -1311,14 +1347,26 @@ impl ModelLogic for GeminiModel {
             &history,
             model_additional_params.as_ref(),
         )?;
-        send(
+        let mut response = send(
             builder,
-            lambda,
+            lambda.clone(),
             should_stream,
             &model_name,
             model_additional_params,
+            MediaCapture::asking(history.modalities.as_deref().unwrap_or_default()),
         )
-        .await
+        .await?;
+        if speaks {
+            speak_answer(
+                &mut response,
+                &voice,
+                lambda.as_ref(),
+                &model_name,
+                |body| self.generate_speech(body),
+            )
+            .await?;
+        }
+        Ok(response)
     }
 
     fn additional_params(&self, history: &Option<History>) -> Option<serde_json::Value> {
@@ -1349,8 +1397,9 @@ impl ModelLogic for GeminiModel {
             && let Some(history_obj) = history_params.as_object()
         {
             for (key, value) in history_obj {
-                // Skip 'stream' field - Gemini doesn't support it
-                if key != "stream" {
+                // Gemini picks streaming by endpoint, and its image models draw without being
+                // asked; it rejects these OpenAI fields.
+                if !matches!(key.as_str(), "stream" | "modalities" | "audio") {
                     result_obj.insert(key.clone(), value.clone());
                 }
             }
@@ -1374,6 +1423,220 @@ mod tests {
     use std::net::SocketAddr;
     use std::sync::atomic::AtomicUsize;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[tokio::test]
+    async fn a_drawing_history_asks_gemini_for_images_and_returns_them() {
+        use crate::history::{Content, HistoryMessage, Role};
+        use serde_json::{Value, json};
+        use std::collections::HashMap;
+
+        const PNG: &str = "iVBORw0KGgo=";
+        let (endpoint, server) = serve_once(sse_response(&[
+            json!({
+                "responseId": "drawn",
+                "candidates": [{"content": {"role": "model", "parts": [
+                    {"text": "Here is the cat."},
+                    {"inlineData": {"mimeType": "image/png", "data": PNG}},
+                ]}}],
+            }),
+            json!({
+                "responseId": "drawn",
+                "candidates": [{"content": {"role": "model", "parts": [{"text": ""}]}, "finishReason": "STOP"}],
+                "usageMetadata": {"promptTokenCount": 9, "candidatesTokenCount": 1290, "totalTokenCount": 1299},
+            }),
+        ]))
+        .await;
+        let model = GeminiModel::from_provider(
+            &ModelProvider {
+                provider_name: "custom:gemini".into(),
+                model_id: None,
+                version: None,
+                api_surface: None,
+                params: Some(HashMap::from([
+                    ("api_key".into(), json!("test-key")),
+                    ("model_id".into(), json!("gemini-2.5-flash-image")),
+                    ("endpoint".into(), json!(endpoint)),
+                ])),
+            },
+            ProviderEgress::Open,
+        )
+        .await
+        .unwrap();
+        let mut history = History::new(
+            "gemini-2.5-flash-image".into(),
+            vec![HistoryMessage::from_string(Role::User, "Draw a cat.")],
+        );
+        history.stream = Some(false);
+        history.set_output_modalities(&[OutputModality::Image], None);
+
+        let response = model.invoke(&history, None).await.unwrap();
+
+        let body: Value = serde_json::from_str(&server.await.unwrap()).unwrap();
+        assert_eq!(
+            body["generationConfig"]["responseModalities"],
+            json!(["TEXT", "IMAGE"])
+        );
+        assert!(body.get("modalities").is_none(), "{body}");
+        assert_eq!(response.content().as_deref(), Some("Here is the cat."));
+        let images: Vec<_> = response.choices[0]
+            .message
+            .content_parts
+            .iter()
+            .filter_map(|part| match part {
+                Content::Image { image_url, .. } => Some(image_url.url.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(images, [format!("data:image/png;base64,{PNG}")]);
+    }
+
+    async fn spoken_model(endpoint: &str) -> GeminiModel {
+        GeminiModel::from_provider(
+            &ModelProvider {
+                provider_name: "custom:gemini".into(),
+                model_id: None,
+                version: None,
+                api_surface: None,
+                params: Some(std::collections::HashMap::from([
+                    ("api_key".into(), serde_json::json!("test-key")),
+                    ("model_id".into(), serde_json::json!("gemini-2.5-flash")),
+                    ("endpoint".into(), serde_json::json!(endpoint)),
+                ])),
+            },
+            ProviderEgress::Open,
+        )
+        .await
+        .unwrap()
+    }
+
+    fn spoken_history() -> History {
+        use crate::history::{HistoryMessage, Role};
+        let mut history = History::new(
+            "gemini-2.5-flash".into(),
+            vec![HistoryMessage::from_string(Role::User, "Say hello.")],
+        );
+        history.set_output_modalities(&[OutputModality::Audio], Some("puck".into()));
+        history
+    }
+
+    fn spoken_reply() -> String {
+        sse_response(&[serde_json::json!({
+            "candidates": [{"content": {"role": "model", "parts": [{"text": "Hello there."}]},
+                "finishReason": "STOP"}],
+            "usageMetadata": {"promptTokenCount": 4, "candidatesTokenCount": 3, "totalTokenCount": 7},
+        })])
+    }
+
+    #[tokio::test]
+    async fn a_spoken_answer_is_written_by_the_chat_model_and_read_aloud_by_the_speech_model() {
+        use crate::history::Content;
+        use crate::llm::test_support::serve_in_order;
+        use crate::media_capture::wav_from_pcm16;
+        use serde_json::{Value, json};
+        use std::sync::Mutex;
+
+        let pcm = [1u8, 0, 2, 0];
+        let (endpoint, server) = serve_in_order(vec![
+            spoken_reply(),
+            json_response(
+                json!({"candidates": [{"content": {"role": "model", "parts": [
+                    {"inlineData": {"mimeType": "audio/L16;codec=pcm;rate=24000",
+                        "data": BASE64.encode(pcm)}},
+                ]}}]}),
+            ),
+        ])
+        .await;
+        let chunks = Arc::new(Mutex::new(Vec::new()));
+        let sink = chunks.clone();
+        let callback: LLMCallback = Arc::new(move |chunk| {
+            sink.lock().unwrap().push(chunk);
+            Box::pin(async { Ok(()) })
+        });
+
+        let response = spoken_model(&endpoint)
+            .await
+            .invoke(&spoken_history(), Some(callback))
+            .await
+            .unwrap();
+
+        let requests = server.await.unwrap();
+        let chat: Value = serde_json::from_str(&requests[0].1).unwrap();
+        assert!(
+            requests[0].0.contains(":streamGenerateContent"),
+            "{}",
+            requests[0].0
+        );
+        assert!(
+            chat.get("audio").is_none()
+                && chat.get("modalities").is_none()
+                && chat["generationConfig"].get("responseModalities").is_none(),
+            "{chat}"
+        );
+        assert!(
+            requests[1].0.starts_with(
+                "POST /v1beta/models/gemini-3.8-flash-tts:generateContent?key=test-key "
+            ),
+            "{}",
+            requests[1].0
+        );
+        let speech: Value = serde_json::from_str(&requests[1].1).unwrap();
+        assert_eq!(speech["contents"][0]["parts"][0]["text"], "Hello there.");
+        assert_eq!(
+            speech["generationConfig"]["speechConfig"]["voiceConfig"]["prebuiltVoiceConfig"]["voiceName"],
+            "Puck"
+        );
+
+        assert_eq!(response.content().as_deref(), Some("Hello there."));
+        let wav = format!(
+            "data:audio/wav;base64,{}",
+            BASE64.encode(wav_from_pcm16(&pcm, 24_000))
+        );
+        let spoken = |parts: &[Content]| {
+            parts
+                .iter()
+                .any(|part| matches!(part, Content::Audio { audio_url, .. } if *audio_url == wav))
+        };
+        assert!(spoken(&response.choices[0].message.content_parts));
+        assert!(chunks.lock().unwrap().iter().any(|chunk| {
+            chunk.choices.iter().any(|choice| {
+                choice
+                    .delta
+                    .as_ref()
+                    .and_then(|delta| delta.content_parts.as_deref())
+                    .is_some_and(spoken)
+            })
+        }));
+    }
+
+    #[tokio::test]
+    async fn a_speech_model_that_refuses_leaves_the_answer_in_text() {
+        use crate::llm::test_support::serve_in_order;
+
+        let refusal = "HTTP/1.1 404 Not Found\r\ncontent-type: application/json\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}";
+        let answer = json_response(serde_json::json!({
+            "responseId": "spoken",
+            "candidates": [{"content": {"role": "model", "parts": [{"text": "Hello there."}]},
+                "finishReason": "STOP"}],
+            "usageMetadata": {"promptTokenCount": 4, "candidatesTokenCount": 3, "totalTokenCount": 7},
+        }));
+        let (endpoint, server) = serve_in_order(vec![answer, refusal.into()]).await;
+
+        let response = spoken_model(&endpoint)
+            .await
+            .invoke(&spoken_history(), None)
+            .await
+            .unwrap();
+
+        assert_eq!(server.await.unwrap().len(), 2);
+        assert_eq!(response.content().as_deref(), Some("Hello there."));
+        assert!(
+            response.choices[0]
+                .message
+                .content_parts
+                .iter()
+                .all(|part| { !matches!(part, crate::history::Content::Audio { .. }) })
+        );
+    }
 
     #[tokio::test]
     async fn agent_output_limits_reach_both_transports_without_history_settings() {
