@@ -14,7 +14,7 @@ use crate::{
     permission::role_permission::{RolePermissions, has_role_permission},
     state::AppState,
     usage_accounting::{
-        HostedRateSnapshot, UsageInvocationSettlement, UsageInvocationStart,
+        HostedRateSnapshot, MediaTokens, UsageInvocationSettlement, UsageInvocationStart,
         record_provider_request_id, settle_hosted_usage_invocation,
         start_instance_usage_invocation, start_usage_invocation,
     },
@@ -68,17 +68,12 @@ fn bound_hosted_request(
     if obj.get("n").is_some_and(|n| n.as_i64() != Some(1))
         || obj.get("best_of").is_some_and(|n| n.as_i64() != Some(1))
         || obj.get("background").and_then(JsonValue::as_bool) == Some(true)
-        || obj.get("audio").is_some()
         || obj.get("web_search_options").is_some()
         || obj.get("prediction").is_some()
         || obj
             .get("service_tier")
             .and_then(JsonValue::as_str)
             .is_some_and(|tier| !matches!(tier, "default" | "auto"))
-        || obj
-            .get("modalities")
-            .and_then(JsonValue::as_array)
-            .is_some_and(|modalities| modalities.iter().any(|mode| mode.as_str() != Some("text")))
         || obj
             .get("plugins")
             .and_then(JsonValue::as_array)
@@ -98,6 +93,7 @@ fn bound_hosted_request(
             "Hosted AI supports one response and client-executed tools. Use your own provider for background generation or provider-billed tools.",
         ));
     }
+    let media = answer_media(obj, surface, rate, provider, bills_overrun)?;
     let requested = obj
         .get("max_tokens")
         .or_else(|| obj.get("max_completion_tokens"))
@@ -130,7 +126,11 @@ fn bound_hosted_request(
         _ => "max_completion_tokens",
     };
     obj.insert(limit_field.into(), serde_json::json!(output));
-    if *provider == HostedProvider::OpenRouter && rate.provider_pricing_available {
+    // OpenRouter caps `max_price` by its text rates; a media answer would match no endpoint.
+    if *provider == HostedProvider::OpenRouter
+        && rate.provider_pricing_available
+        && media.is_empty()
+    {
         let routing = obj
             .entry("provider")
             .or_insert_with(|| serde_json::json!({}));
@@ -152,11 +152,21 @@ fn bound_hosted_request(
     {
         obj.remove(limit_field);
     }
+    // `modalities` and `audio` ask for the answer's media; they are not media input.
+    let request_text = match body.as_object() {
+        Some(obj) if !media.is_empty() => {
+            let mut request = obj.clone();
+            request.remove("modalities");
+            request.remove("audio");
+            serde_json::to_string(&request).unwrap_or_default()
+        }
+        _ => String::from_utf8_lossy(&serialized).into_owned(),
+    };
     let hidden_input = body.get("previous_response_id").is_some()
         || body.get("conversation").is_some()
-        || String::from_utf8_lossy(&serialized).contains("image")
-        || String::from_utf8_lossy(&serialized).contains("audio")
-        || String::from_utf8_lossy(&serialized).contains("file");
+        || request_text.contains("image")
+        || request_text.contains("audio")
+        || request_text.contains("file");
     // Serialized bytes over-count tokens, so they cap the reservation instead of rejecting
     // an output budget that fits; the provider enforces the model's real context window.
     let input_ceiling = rate.context_tokens.saturating_sub(output);
@@ -169,8 +179,62 @@ fn bound_hosted_request(
     };
     Ok((
         input.saturating_add(output),
-        rate.provider_cost(input, output),
+        rate.provider_cost_answering_in(&media, input, output),
     ))
+}
+
+/// The media a request asks its answer in: `modalities` beyond text, and `audio` (voice and
+/// format) for speech. Each needs Chat Completions and an output price on the Bit; OpenRouter,
+/// which states the cost of every reply, also serves a caller billed the full cost without one.
+fn answer_media(
+    obj: &serde_json::Map<String, JsonValue>,
+    surface: ModelApiSurface,
+    rate: &HostedRateSnapshot,
+    provider: &HostedProvider,
+    bills_overrun: bool,
+) -> Result<Vec<&'static str>, ApiError> {
+    let mut media = Vec::new();
+    if let Some(modalities) = obj.get("modalities").filter(|value| !value.is_null()) {
+        let modalities = modalities
+            .as_array()
+            .ok_or_else(|| ApiError::bad_request("`modalities` must be a list"))?;
+        for modality in modalities {
+            match modality.as_str() {
+                Some("text") => {}
+                Some("image") => media.push("image"),
+                Some("audio") => media.push("audio"),
+                _ => {
+                    return Err(ApiError::bad_request(format!(
+                        "Hosted AI answers in text, image or audio, not {modality}"
+                    )));
+                }
+            }
+        }
+    }
+    if obj.get("audio").is_some_and(|audio| !audio.is_null()) {
+        media.push("audio");
+    }
+    media.sort_unstable();
+    media.dedup();
+    if media.is_empty() {
+        return Ok(media);
+    }
+    if surface != ModelApiSurface::ChatCompletions {
+        return Err(ApiError::bad_request(
+            "Image and audio answers need a model on the Chat Completions surface",
+        ));
+    }
+    let states_its_cost = *provider == HostedProvider::OpenRouter && bills_overrun;
+    if let Some(unpriced) = media
+        .iter()
+        .find(|modality| rate.media_output_rate(modality).is_none())
+        && !states_its_cost
+    {
+        return Err(ApiError::bad_request(format!(
+            "Hosted AI has no {unpriced} price for this model yet. Use your own provider for {unpriced} answers."
+        )));
+    }
+    Ok(media)
 }
 
 fn bit_surface(bit: &Bit, provider: &ModelProvider) -> Result<ModelApiSurface, ApiError> {
@@ -779,6 +843,8 @@ struct StreamingAccum {
     completed: bool,
     /// Generated text, reasoning and tool arguments streamed so far, in UTF-8 bytes.
     streamed_bytes: usize,
+    /// Whether images or audio were streamed; their tokens cannot be told from their bytes.
+    streamed_media: bool,
 }
 
 type SharedAccum = std::sync::Arc<std::sync::Mutex<StreamingAccum>>;
@@ -815,6 +881,26 @@ fn streamed_text_bytes(event: &JsonValue) -> usize {
                     .sum::<usize>()
         })
         .sum()
+}
+
+/// Whether a Chat Completions stream event carries drawn images or spoken audio.
+fn streams_media(event: &JsonValue) -> bool {
+    event
+        .get("choices")
+        .and_then(JsonValue::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|choice| choice.get("delta"))
+        .any(|delta| {
+            delta
+                .get("images")
+                .and_then(JsonValue::as_array)
+                .is_some_and(|images| !images.is_empty())
+                || delta
+                    .pointer("/audio/data")
+                    .and_then(JsonValue::as_str)
+                    .is_some_and(|data| !data.is_empty())
+        })
 }
 
 fn streamed_tokens(bytes: usize) -> i64 {
@@ -948,7 +1034,11 @@ fn process_sse_line(accum: &std::sync::Arc<std::sync::Mutex<StreamingAccum>>, li
     let Ok(json) = serde_json::from_str::<JsonValue>(data) else {
         return;
     };
-    accum.lock().unwrap().streamed_bytes += streamed_text_bytes(&json);
+    {
+        let mut accum = accum.lock().unwrap();
+        accum.streamed_bytes += streamed_text_bytes(&json);
+        accum.streamed_media |= streams_media(&json);
+    }
     if let Some(snapshot) = extract_usage_and_cost_from_json(&json) {
         if json.get("type").and_then(JsonValue::as_str) == Some("response.completed") {
             accum.lock().unwrap().completed = true;
@@ -1029,6 +1119,7 @@ fn resolved_provider_cost(
     output: Option<i64>,
     reported_cost: Option<i64>,
     answering_model: Option<&str>,
+    provider_usage: Option<&JsonValue>,
 ) -> Option<i64> {
     if let Some(cost) = reported_cost.filter(|cost| *cost >= 0) {
         return Some(cost);
@@ -1044,7 +1135,10 @@ fn resolved_provider_cost(
             "Router reply came from a model without a tariff; charging its dearest routed model"
         );
     }
-    rate.known_provider_cost(answering_model, input, output)
+    let media = provider_usage
+        .map(MediaTokens::from_usage)
+        .unwrap_or_default();
+    rate.known_provider_cost_with_media(answering_model, input, output, media)
 }
 
 fn usage_tokens(usage: &JsonValue, names: [&str; 2]) -> Option<i64> {
@@ -1098,7 +1192,8 @@ fn priced_usage_frame(line: &[u8], rate: &HostedRateSnapshot) -> Option<Vec<u8>>
         return None;
     }
     let model = frame.get("model").and_then(JsonValue::as_str);
-    let cost = rate.known_provider_cost(model, input, output)?;
+    let media = MediaTokens::from_usage(usage);
+    let cost = rate.known_provider_cost_with_media(model, input, output, media)?;
     if !state_charged_cost(&mut frame, cost) {
         return None;
     }
@@ -1138,9 +1233,7 @@ impl CostStatement {
             return Some(self.release(chunk));
         };
         self.pending.extend_from_slice(&chunk);
-        let Some(end) = self.pending.iter().rposition(|byte| *byte == b'\n') else {
-            return None;
-        };
+        let end = self.pending.iter().rposition(|byte| *byte == b'\n')?;
         let rest = self.pending.split_off(end + 1);
         let complete = std::mem::replace(&mut self.pending, rest);
         let mut out = Vec::with_capacity(complete.len() + 32);
@@ -1185,7 +1278,8 @@ struct StreamCharge {
 ///
 /// `abandoned_prompt` is the request's prompt estimate when the caller left before the
 /// stream completed. Such a stream is charged the provider's figures where it reported them,
-/// else that estimate for input and the text streamed so far for output.
+/// else that estimate for input and the text streamed so far for output. One that streamed
+/// images or audio without reporting its output keeps the reservation instead.
 fn stream_charge(
     accum: &StreamingAccum,
     rate: Option<&HostedRateSnapshot>,
@@ -1193,6 +1287,7 @@ fn stream_charge(
 ) -> Option<StreamCharge> {
     let (input, output, raw_usage) = match (accum.completed, abandoned_prompt) {
         (true, _) => (accum.in_tok, accum.out_tok, accum.raw_usage.clone()),
+        (false, Some(_)) if accum.out_tok.is_none() && accum.streamed_media => return None,
         (false, Some(prompt)) => (
             Some(accum.in_tok.unwrap_or(prompt)),
             Some(
@@ -1216,6 +1311,7 @@ fn stream_charge(
         output,
         accum.cost_micro,
         accum.model.as_deref(),
+        accum.raw_usage.as_ref(),
     )?;
     Some(StreamCharge {
         input: input.unwrap_or(0),
@@ -1684,6 +1780,7 @@ pub(super) async fn handle_non_streaming(
             usage.out_tok,
             usage.cost_micro,
             usage.model.as_deref(),
+            usage.raw_usage.as_ref(),
         )
     });
     let body_bytes = match (&usage, cost) {
@@ -2727,6 +2824,205 @@ mod tests {
         }
     }
 
+    fn media_rate() -> HostedRateSnapshot {
+        crate::bit_pricing::hosted_bit_rate(&test_bit(serde_json::json!({
+            "input_micro_usd_per_million_tokens": 1_000_000,
+            "output_micro_usd_per_million_tokens": 4_000_000,
+            "modalities": {
+                "audio": {
+                    "input_micro_usd_per_million_tokens": 32_000_000,
+                    "output_micro_usd_per_million_tokens": 64_000_000,
+                },
+                "image": {"output_micro_usd_per_million_tokens": 30_000_000},
+            },
+        })))
+        .0
+    }
+
+    fn bound_chat(
+        mut body: JsonValue,
+        rate: &HostedRateSnapshot,
+        provider: HostedProvider,
+        bills_overrun: bool,
+    ) -> Result<(JsonValue, i64, i64), ApiError> {
+        let (tokens, cost) = bound_hosted_request(
+            &mut body,
+            ModelApiSurface::ChatCompletions,
+            rate,
+            &provider,
+            bills_overrun,
+        )?;
+        Ok((body, tokens, cost))
+    }
+
+    #[test]
+    fn media_answers_are_admitted_at_their_mediums_price() {
+        let rate = media_rate();
+        let request = |modalities: JsonValue| {
+            serde_json::json!({
+                "model": "m",
+                "messages": [{"role": "user", "content": "Say hi"}],
+                "max_tokens": 1000,
+                "modalities": modalities,
+            })
+        };
+        let at_text_rates = |tokens: i64| rate.provider_cost(tokens - 1000, 1000);
+        let (drawn, image_tokens, image) = bound_chat(
+            request(serde_json::json!(["text", "image"])),
+            &rate,
+            HostedProvider::OpenRouter,
+            true,
+        )
+        .unwrap();
+        let mut spoken = request(serde_json::json!(["text", "audio"]));
+        spoken["audio"] = serde_json::json!({"voice": "alloy", "format": "pcm16"});
+        let (spoken, audio_tokens, audio) =
+            bound_chat(spoken, &rate, HostedProvider::Azure, false).unwrap();
+
+        assert_eq!(
+            image - at_text_rates(image_tokens),
+            1000 * (30_000_000 - 4_000_000) / 1_000_000
+        );
+        assert_eq!(
+            audio - at_text_rates(audio_tokens),
+            1000 * (64_000_000 - 4_000_000) / 1_000_000
+        );
+        assert!(
+            drawn.pointer("/provider/max_price").is_none(),
+            "a text price cap would match no image endpoint: {drawn}"
+        );
+        assert_eq!(drawn["modalities"], serde_json::json!(["text", "image"]));
+        assert_eq!(spoken["audio"]["voice"], "alloy");
+        let (text_body, text_tokens, text) = bound_chat(
+            request(serde_json::json!(["text"])),
+            &rate,
+            HostedProvider::OpenRouter,
+            true,
+        )
+        .unwrap();
+        assert_eq!(text, at_text_rates(text_tokens));
+        assert!(text_body.pointer("/provider/max_price").is_some());
+    }
+
+    #[test]
+    fn unpriced_or_unsupported_media_answers_are_refused_before_any_charge() {
+        let speak = serde_json::json!({
+            "messages": [], "modalities": ["text", "audio"], "audio": {"voice": "alloy"},
+        });
+        let unpriced = test_rate();
+        for (provider, bills_overrun) in [
+            (HostedProvider::Azure, true),
+            (HostedProvider::OpenRouter, false),
+        ] {
+            let error = bound_chat(speak.clone(), &unpriced, provider, bills_overrun).unwrap_err();
+            assert!(format!("{error:?}").contains("no audio price"), "{error:?}");
+        }
+        assert!(bound_chat(speak.clone(), &unpriced, HostedProvider::OpenRouter, true).is_ok());
+
+        let mut responses = speak.clone();
+        assert!(
+            bound_hosted_request(
+                &mut responses,
+                ModelApiSurface::Responses,
+                &media_rate(),
+                &HostedProvider::OpenRouter,
+                true,
+            )
+            .is_err()
+        );
+        for modalities in [
+            serde_json::json!(["text", "video"]),
+            serde_json::json!("image"),
+        ] {
+            let body = serde_json::json!({"messages": [], "modalities": modalities});
+            assert!(bound_chat(body, &media_rate(), HostedProvider::OpenRouter, true).is_err());
+        }
+    }
+
+    #[test]
+    fn media_tokens_settle_at_their_own_rates_and_a_stated_cost_still_wins() {
+        let rate = media_rate();
+        let usage = serde_json::json!({
+            "prompt_tokens": 1_000,
+            "completion_tokens": 3_000,
+            "prompt_tokens_details": {"audio_tokens": 400},
+            "completion_tokens_details": {"audio_tokens": 2_000, "image_tokens": 500},
+        });
+        let charged = resolved_provider_cost(
+            Some(&rate),
+            Some(1_000),
+            Some(3_000),
+            None,
+            None,
+            Some(&usage),
+        )
+        .unwrap();
+        let expected = (600 * 1_000_000
+            + 400 * 32_000_000
+            + 500 * 4_000_000
+            + 2_000 * 64_000_000
+            + 500 * 30_000_000)
+            / 1_000_000;
+        assert_eq!(charged, expected);
+        assert_eq!(
+            resolved_provider_cost(
+                Some(&rate),
+                Some(1_000),
+                Some(3_000),
+                Some(7),
+                None,
+                Some(&usage)
+            ),
+            Some(7)
+        );
+        let text_only = test_rate();
+        assert_eq!(
+            resolved_provider_cost(
+                Some(&text_only),
+                Some(1_000),
+                Some(3_000),
+                None,
+                None,
+                Some(&usage)
+            ),
+            text_only.known_provider_cost(None, 1_000, 3_000)
+        );
+
+        let frame = format!(
+            "data: {}\n",
+            serde_json::json!({"model": "m", "choices": [], "usage": usage})
+        );
+        let priced = priced_usage_frame(frame.as_bytes(), &rate).unwrap();
+        let priced: JsonValue = serde_json::from_str(
+            std::str::from_utf8(&priced)
+                .unwrap()
+                .trim_start_matches("data: ")
+                .trim(),
+        )
+        .unwrap();
+        assert_eq!(priced["usage"]["cost"], expected as f64 / 1_000_000.0);
+    }
+
+    #[test]
+    fn bit_media_prices_must_name_audio_or_image_with_nonnegative_rates() {
+        for pricing in [
+            serde_json::json!({"input_micro_usd_per_million_tokens": 1, "output_micro_usd_per_million_tokens": 1,
+                "modalities": {"video": {"output_micro_usd_per_million_tokens": 1}}}),
+            serde_json::json!({"input_micro_usd_per_million_tokens": 1, "output_micro_usd_per_million_tokens": 1,
+                "modalities": {"audio": {"output_micro_usd_per_million_tokens": -1}}}),
+        ] {
+            assert!(crate::bit_pricing::validate_bit_pricing(&test_bit(pricing)).is_err());
+        }
+        assert!(
+            crate::bit_pricing::validate_bit_pricing(&test_bit(serde_json::json!({
+                "input_micro_usd_per_million_tokens": 1, "output_micro_usd_per_million_tokens": 1,
+                "modalities": {"image": {"output_micro_usd_per_million_tokens": 30_000_000}},
+            })))
+            .is_ok()
+        );
+        assert!(media_rate().validate().is_ok());
+    }
+
     #[test]
     fn provider_receipt_is_available_before_stream_usage_arrives() {
         let accum = std::sync::Arc::new(std::sync::Mutex::new(StreamingAccum::default()));
@@ -3313,6 +3609,37 @@ mod tests {
         let nothing_streamed = StreamingAccum::default();
         let charge = stream_charge(&nothing_streamed, Some(&rate), Some(10)).unwrap();
         assert_eq!((charge.input, charge.output), (10, 0));
+    }
+
+    #[test]
+    fn a_cut_media_answer_without_usage_keeps_its_reservation() {
+        let rate = media_rate();
+        let accum: SharedAccum = Default::default();
+        for event in [
+            serde_json::json!({"choices": [{"delta": {"content": "Here it is."}}]}),
+            serde_json::json!({"choices": [{"delta": {"images": [
+                {"type": "image_url", "image_url": {"url": "data:image/png;base64,iVBORw0KGgo="}},
+            ]}}]}),
+        ] {
+            process_sse_line(&accum, &format!("data: {event}"));
+        }
+        let cut = accum.lock().unwrap();
+        assert!(cut.streamed_media);
+        assert_eq!(stream_charge(&cut, Some(&rate), Some(1_000)), None);
+
+        let reported = StreamingAccum {
+            out_tok: Some(1_290),
+            streamed_media: true,
+            ..Default::default()
+        };
+        let charge = stream_charge(&reported, Some(&rate), Some(1_000)).unwrap();
+        assert_eq!((charge.input, charge.output), (1_000, 1_290));
+
+        let spoken = serde_json::json!({"choices": [{"delta": {"audio": {"data": "AAAA"}}}]});
+        assert!(streams_media(&spoken));
+        let transcript =
+            serde_json::json!({"choices": [{"delta": {"audio": {"transcript": "Hi"}}}]});
+        assert!(!streams_media(&transcript));
     }
 
     #[test]

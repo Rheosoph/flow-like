@@ -1633,6 +1633,7 @@ pub(crate) fn assistant_rate(
         serving_request_micro_usd: 1,
         max_request_ms: max_runtime_ms,
         routed_models: Default::default(),
+        modalities: Default::default(),
     };
     if use_worker {
         crate::routes::chat::hosted_worker::apply_worker_tariff(&mut rate);

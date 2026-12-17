@@ -53,6 +53,10 @@ pub struct HostedRateSnapshot {
     /// name. The base rates above stay the routing fee; a reply is charged both.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub routed_models: BTreeMap<String, TokenTariff>,
+    /// Audio and image token prices, keyed by [`PRICED_MODALITIES`], where they differ from
+    /// the text rates above.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub modalities: BTreeMap<String, ModalTariff>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -78,6 +82,59 @@ impl TokenTariff {
             1_000_000,
         )
         .saturating_add(self.request_micro_usd)
+    }
+}
+
+/// The media whose tokens a Bit may price apart from text, as `pricing.modalities` keys.
+pub const PRICED_MODALITIES: [&str; 2] = ["audio", "image"];
+
+/// What one medium's tokens cost where that differs from text. A rate left out keeps those
+/// tokens at the text rate.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct ModalTariff {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_micro_usd_per_million_tokens: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_micro_usd_per_million_tokens: Option<i64>,
+}
+
+impl ModalTariff {
+    pub(crate) fn is_valid(&self) -> bool {
+        self.input_micro_usd_per_million_tokens
+            .is_none_or(|rate| rate >= 0)
+            && self
+                .output_micro_usd_per_million_tokens
+                .is_none_or(|rate| rate >= 0)
+    }
+}
+
+/// The audio and image tokens a provider counted within a usage's totals, from OpenAI-style
+/// `prompt_tokens_details` / `completion_tokens_details` (or Responses' `input_`/`output_`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MediaTokens {
+    pub input_audio: i64,
+    pub input_image: i64,
+    pub output_audio: i64,
+    pub output_image: i64,
+}
+
+impl MediaTokens {
+    pub fn from_usage(usage: &Value) -> Self {
+        let count = |details: [&str; 2], field: &str| {
+            details
+                .iter()
+                .find_map(|detail| usage.get(*detail)?.get(field)?.as_i64())
+                .unwrap_or(0)
+                .max(0)
+        };
+        const INPUT: [&str; 2] = ["prompt_tokens_details", "input_tokens_details"];
+        const OUTPUT: [&str; 2] = ["completion_tokens_details", "output_tokens_details"];
+        Self {
+            input_audio: count(INPUT, "audio_tokens"),
+            input_image: count(INPUT, "image_tokens"),
+            output_audio: count(OUTPUT, "audio_tokens"),
+            output_image: count(OUTPUT, "image_tokens"),
+        }
     }
 }
 
@@ -148,6 +205,9 @@ impl HostedRateSnapshot {
                 .routed_models
                 .iter()
                 .any(|(model, tariff)| model.trim().is_empty() || !tariff.is_valid())
+            || self.modalities.iter().any(|(modality, tariff)| {
+                !PRICED_MODALITIES.contains(&modality.as_str()) || !tariff.is_valid()
+            })
         {
             return Err(ApiError::internal(
                 "Hosted model has an invalid accounting rate",
@@ -186,6 +246,92 @@ impl HostedRateSnapshot {
             })
             .unwrap_or(0);
         base.saturating_add(routed)
+    }
+
+    /// The provider cost with each medium's tokens at its own rate. Media tokens are part of
+    /// the reported totals, so they leave the text count; a medium without its own rate stays
+    /// at the text rate.
+    pub fn provider_cost_with_media(
+        &self,
+        model: Option<&str>,
+        input_tokens: i64,
+        output_tokens: i64,
+        media: MediaTokens,
+    ) -> i64 {
+        let mut text_input = input_tokens.max(0);
+        let mut text_output = output_tokens.max(0);
+        let mut media_cost = 0i128;
+        for (modality, input, output) in [
+            ("audio", media.input_audio, media.output_audio),
+            ("image", media.input_image, media.output_image),
+        ] {
+            let Some(tariff) = self.modalities.get(modality) else {
+                continue;
+            };
+            for (tokens, rate, text) in [
+                (
+                    input,
+                    tariff.input_micro_usd_per_million_tokens,
+                    &mut text_input,
+                ),
+                (
+                    output,
+                    tariff.output_micro_usd_per_million_tokens,
+                    &mut text_output,
+                ),
+            ] {
+                if let Some(rate) = rate {
+                    let tokens = tokens.clamp(0, *text);
+                    *text -= tokens;
+                    media_cost += i128::from(tokens) * i128::from(rate);
+                }
+            }
+        }
+        self.provider_cost_for(model, text_input, text_output)
+            .saturating_add(rounded_ratio(media_cost, 1_000_000))
+    }
+
+    pub fn known_provider_cost_with_media(
+        &self,
+        model: Option<&str>,
+        input_tokens: i64,
+        output_tokens: i64,
+        media: MediaTokens,
+    ) -> Option<i64> {
+        self.provider_pricing_available
+            .then(|| self.provider_cost_with_media(model, input_tokens, output_tokens, media))
+    }
+
+    /// The output rate of `modality`, `None` when the Bit prices it like text.
+    pub fn media_output_rate(&self, modality: &str) -> Option<i64> {
+        self.modalities
+            .get(modality)?
+            .output_micro_usd_per_million_tokens
+    }
+
+    /// The reservation for a request answered in `media`: its output tokens may all be the
+    /// dearest of those media.
+    pub fn provider_cost_answering_in(
+        &self,
+        media: &[&str],
+        input_tokens: i64,
+        output_tokens: i64,
+    ) -> i64 {
+        let surcharge = media
+            .iter()
+            .filter_map(|modality| self.media_output_rate(modality))
+            .max()
+            .map(|rate| rate.saturating_sub(self.output_micro_usd_per_million_tokens))
+            .filter(|surcharge| *surcharge > 0)
+            .map(|surcharge| {
+                rounded_ratio(
+                    i128::from(output_tokens.max(0)) * i128::from(surcharge),
+                    1_000_000,
+                )
+            })
+            .unwrap_or(0);
+        self.provider_cost(input_tokens, output_tokens)
+            .saturating_add(surcharge)
     }
 
     pub fn routed_tariff(&self, model: &str) -> Option<&TokenTariff> {
@@ -1061,6 +1207,7 @@ mod tests {
             serving_request_micro_usd: 0,
             max_request_ms: 240_000,
             routed_models: Default::default(),
+            modalities: Default::default(),
         }
     }
 
