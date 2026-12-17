@@ -243,11 +243,18 @@ pub async fn open_headless_memory(
     mut source: MemoryTurnSource,
 ) -> Option<HeadlessMemory> {
     let (key, embedding_id, app_id) = session_target(models, bot, &mut source)?;
+    let opening = std::time::Instant::now();
     let session = match open_session(models, bot, &key, &embedding_id, &app_id, &source).await {
         Ok((session, reused)) => {
             if reused && super::bot_warm::take_used(&key, "memory") {
                 tracing::info!(bot_id = %bot.bot_id, "bot_turn_warm_used: the memory session was opened ahead of the turn");
             }
+            tracing::info!(
+                bot_id = %bot.bot_id,
+                session_ms = opening.elapsed().as_millis() as u64,
+                reused,
+                "bot_memory_open"
+            );
             session
         }
         Err(error) => {

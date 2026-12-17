@@ -395,16 +395,19 @@ impl MemorySession {
         reader: &dyn HistoryReader,
         request: &TurnRequest<'_>,
     ) -> Result<PreparedTurn> {
+        let mut laps = Laps::start();
         let trigger = reader
             .message(request.trigger_seq)
             .await?
             .filter(|item| !item.deleted)
             .ok_or_else(|| anyhow!("The message #{} is gone", request.trigger_seq))?;
+        laps.lap("message");
         if let Err(error) = self.sweep_deletions(reader, request.now).await
             && !is_busy(&error)
         {
             tracing::warn!("Following deletions failed: {error:#}");
         }
+        laps.lap("sweep");
         let compacted = match self
             .compact(reader, request.trigger_seq, request, TurnPhase::BeforeCall)
             .await
@@ -417,12 +420,15 @@ impl MemorySession {
                 false
             }
         };
+        laps.lap("compact");
         let state = self.engine.stores().state.load().await?;
+        laps.lap("state");
         let mut items = self
             .engine
             .live_items(reader, &state, request.trigger_seq)
             .await?;
         items.retain(|item| item.seq != request.trigger_seq);
+        laps.lap("items");
         let plan = self
             .engine
             .plan(
@@ -433,7 +439,9 @@ impl MemorySession {
                 TurnPhase::BeforeCall,
             )
             .await?;
+        laps.lap("plan");
         let summaries = self.engine.stores().segments.active().await?;
+        laps.lap("summaries");
         let facts = self
             .engine
             .recall(&trigger.text, &self.options.budget, request.now)
@@ -442,6 +450,7 @@ impl MemorySession {
                 tracing::warn!("Recalling facts failed: {error:#}");
                 Vec::new()
             });
+        laps.lap("facts");
         let recall_query = FactQuery {
             text: trigger.text.clone(),
             filter: FactFilter::default(),
@@ -479,6 +488,7 @@ impl MemorySession {
             tracing::warn!("Recalling owner memory failed: {error:#}");
             Default::default()
         });
+        laps.lap("owner");
         let shared_memory = super::recall::shared_memory(
             stores,
             &recall_query,
@@ -491,6 +501,7 @@ impl MemorySession {
             tracing::warn!("Recalling shared memory failed: {error:#}");
             Default::default()
         });
+        laps.lap("shared");
         let about_you = [request.about_you, &owner_memory.text, &shared_memory.text]
             .into_iter()
             .filter(|part| !part.is_empty())
@@ -552,6 +563,12 @@ impl MemorySession {
                 text: render_message(item, &plan.masking, self.options.timezone),
             })
             .collect();
+        laps.lap("assemble");
+        tracing::info!(
+            total_ms = laps.total_ms(),
+            phases = %laps,
+            "bot_memory_prepare"
+        );
         Ok(PreparedTurn {
             context,
             history,
@@ -689,5 +706,46 @@ fn attributed_message(item: &HistoryItem) -> String {
             item.text
         ),
         None => item.text.clone(),
+    }
+}
+
+/// How long each phase of a turn's preparation took, logged as `bot_memory_prepare`.
+struct Laps {
+    started: Instant,
+    last: Instant,
+    phases: Vec<(&'static str, u128)>,
+}
+
+impl Laps {
+    fn start() -> Self {
+        let now = Instant::now();
+        Self {
+            started: now,
+            last: now,
+            phases: Vec::new(),
+        }
+    }
+
+    fn lap(&mut self, phase: &'static str) {
+        let now = Instant::now();
+        self.phases
+            .push((phase, now.duration_since(self.last).as_millis()));
+        self.last = now;
+    }
+
+    fn total_ms(&self) -> u64 {
+        self.started.elapsed().as_millis() as u64
+    }
+}
+
+impl std::fmt::Display for Laps {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for (index, (phase, ms)) in self.phases.iter().enumerate() {
+            if index > 0 {
+                f.write_str(" ")?;
+            }
+            write!(f, "{phase}={ms}")?;
+        }
+        Ok(())
     }
 }
