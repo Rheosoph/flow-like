@@ -2,9 +2,9 @@
 //! side.
 
 use flow_like::flow::{
-    assessment::{EffectCatalog, EffectSource, resolve_effects},
+    assessment::{EffectCatalog, EffectSource, READ_ONLY_EFFECTS, layer_inside, resolve_effects},
     board::{Board, LayerType},
-    node::{Node, NodeEffect},
+    node::Node,
 };
 use flow_like_types::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -13,16 +13,6 @@ use std::collections::{HashMap, HashSet};
 pub const MAX_PARALLEL_TOOL_CALLS: usize = 4;
 const PREVIEW_CHARS: usize = 200;
 const UNKNOWN_TOOL_NAMES_LISTED: usize = 50;
-
-/// Effects a function may have and still run next to other calls: none of them changes anything
-/// outside the run.
-const READ_ONLY_EFFECTS: [NodeEffect; 5] = [
-    NodeEffect::ReadsData,
-    NodeEffect::ModelCall,
-    NodeEffect::UntrustedInput,
-    NodeEffect::UsesCredentials,
-    NodeEffect::MasksPersonalData,
-];
 
 /// How a tool call may overlap with the other calls of its round.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -162,7 +152,7 @@ pub fn function_concurrency(
         .layers
         .keys()
         .map(String::as_str)
-        .filter(|layer| inside(board, layer, function))
+        .filter(|layer| layer_inside(board, layer, function))
         .collect();
     let mut nodes = board
         .nodes
@@ -195,24 +185,6 @@ fn function_layer<'a>(board: &'a Board, layer: Option<&'a str>) -> Option<&'a st
         current = layer.parent_id.as_deref();
     }
     None
-}
-
-fn inside(board: &Board, layer: &str, function: &str) -> bool {
-    let mut seen = HashSet::new();
-    let mut current = Some(layer);
-    while let Some(id) = current {
-        if id == function {
-            return true;
-        }
-        if !seen.insert(id) {
-            return false;
-        }
-        current = board
-            .layers
-            .get(id)
-            .and_then(|layer| layer.parent_id.as_deref());
-    }
-    false
 }
 
 fn segment_prefix(category: &str, prefix: &str) -> bool {
@@ -252,7 +224,11 @@ fn changes_nothing_outside(node: &Node, catalog: &dyn EffectCatalog) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use flow_like::flow::{board::Layer, node::FnRefs, variable::VariableType};
+    use flow_like::flow::{
+        board::Layer,
+        node::{FnRefs, NodeEffect},
+        variable::VariableType,
+    };
     use std::collections::BTreeMap;
 
     #[test]

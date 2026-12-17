@@ -5,7 +5,7 @@ use flow_like_types::json::json;
 
 use super::*;
 use crate::flow::{
-    board::Board,
+    board::{Board, Layer, LayerType},
     node::{FnRefs, Node, NodeEffect},
     pin::{PinType, ValueType},
     variable::{Variable, VariableType},
@@ -619,4 +619,178 @@ fn facts_round_trip_through_json() {
     let json = flow_like_types::json::to_string(&facts).unwrap();
     let back: FlowFacts = flow_like_types::json::from_str(&json).unwrap();
     assert_eq!(facts, back);
+}
+
+impl Fixture {
+    fn entry(&self, node: &str) -> EntryEffects {
+        entry_effects(&self.board, &self.catalog, node).expect("entry on the board")
+    }
+
+    fn define_call(&mut self, name: &str, pin: &str) {
+        self.define(name, "Control/Call", Some(&[]), true);
+        self.catalog
+            .get_mut(name)
+            .unwrap()
+            .add_input_pin(pin, pin, "", VariableType::String);
+    }
+
+    fn set_literal(&mut self, node: &str, pin: &str, value: &str) {
+        self.board
+            .nodes
+            .get_mut(node)
+            .unwrap()
+            .pins
+            .values_mut()
+            .find(|candidate| candidate.name == pin)
+            .expect("pin")
+            .set_default_value(Some(json!(value)));
+    }
+}
+
+#[test]
+fn a_run_that_reads_and_asks_a_model_only_reads() {
+    let (fixture, _) = chat_agent("OpenAI");
+    let event = fixture
+        .board
+        .nodes
+        .values()
+        .find(|node| node.name == "event_chat")
+        .unwrap()
+        .id
+        .clone();
+    let found = fixture.entry(&event);
+    assert!(found.reads_only(), "{found:?}");
+    assert!(found.effects.contains(&NodeEffect::ModelCall));
+}
+
+#[test]
+fn only_what_the_entry_reaches_counts() {
+    let mut fixture = Fixture::new();
+    let lookup = fixture.place("event_chat");
+    let read = fixture.place("read_table");
+    fixture.exec(&lookup, &read);
+    let update = fixture.place("event_chat");
+    let insert = fixture.place("insert_row");
+    fixture.exec(&update, &insert);
+
+    assert!(fixture.entry(&lookup).reads_only());
+    let writes = fixture.entry(&update);
+    assert!(!writes.reads_only());
+    assert!(writes.effects.contains(&NodeEffect::WritesData));
+    assert!(entry_effects(&fixture.board, &fixture.catalog, "not-on-the-board").is_none());
+}
+
+#[test]
+fn a_value_the_path_reads_counts_without_its_successors() {
+    let mut fixture = Fixture::new();
+    let other = fixture.place("event_chat");
+    let read = fixture.place("read_table");
+    let send = fixture.place("send_mail");
+    fixture.exec(&other, &read);
+    fixture.exec(&read, &send);
+    let entry = fixture.place("event_chat");
+    let agent = fixture.place("agent");
+    fixture.exec(&entry, &agent);
+    fixture.data(&read, &agent);
+
+    let found = fixture.entry(&entry);
+    assert!(found.reads_only(), "{found:?}");
+    assert!(found.effects.contains(&NodeEffect::ReadsData));
+}
+
+#[test]
+fn tools_an_agent_may_call_count() {
+    let mut fixture = Fixture::new();
+    let event = fixture.place("event_chat");
+    let agent = fixture.place("agent");
+    let tools = fixture.place("tools");
+    let function = fixture.place("function_entry");
+    let send = fixture.place("send_mail");
+    fixture.exec(&event, &agent);
+    fixture.data(&tools, &agent);
+    fixture.exec(&function, &send);
+    fixture.board.nodes.get_mut(&tools).unwrap().fn_refs = Some(FnRefs {
+        fn_refs: vec![function.clone()],
+        can_reference_fns: true,
+        can_be_referenced_by_fns: false,
+    });
+
+    let found = fixture.entry(&event);
+    assert!(!found.reads_only());
+    assert!(found.effects.contains(&NodeEffect::SendsMessage));
+    assert!(
+        fixture
+            .entry(&function)
+            .effects
+            .contains(&NodeEffect::SendsMessage)
+    );
+}
+
+#[test]
+fn unknown_effects_and_hand_offs_are_never_reads() {
+    let mut fixture = Fixture::new();
+    fixture.define("ask_bot", "Bots", None, true);
+    let first = fixture.place("event_chat");
+    let mystery = fixture.place("mystery");
+    fixture.exec(&first, &mystery);
+    let second = fixture.place("event_chat");
+    let ask = fixture.place("ask_bot");
+    fixture.exec(&second, &ask);
+
+    for (entry, culprit) in [(first, mystery), (second, ask)] {
+        let found = fixture.entry(&entry);
+        assert!(!found.reads_only());
+        assert_eq!(found.unknown.len(), 1);
+        assert_eq!(found.unknown[0].node_id, culprit);
+    }
+}
+
+#[test]
+fn a_call_reference_runs_its_target_and_an_unnamed_one_is_unknown() {
+    let mut fixture = Fixture::new();
+    fixture.define_call("control_call_reference", "fn_ref");
+    let event = fixture.place("event_chat");
+    let call = fixture.place("control_call_reference");
+    fixture.exec(&event, &call);
+    assert_eq!(fixture.entry(&event).unknown.len(), 1);
+
+    let function = fixture.place("function_entry");
+    let insert = fixture.place("insert_row");
+    fixture.exec(&function, &insert);
+    fixture.set_literal(&call, "fn_ref", &function);
+    let found = fixture.entry(&event);
+    assert!(found.unknown.is_empty(), "{found:?}");
+    assert!(found.effects.contains(&NodeEffect::WritesData));
+}
+
+#[test]
+fn a_called_function_layer_counts_every_node_in_it() {
+    let mut fixture = Fixture::new();
+    fixture.define_call("control_call_function", "function_layer_id");
+    let event = fixture.place("event_chat");
+    let call = fixture.place("control_call_function");
+    fixture.exec(&event, &call);
+    fixture.set_literal(&call, "function_layer_id", "function");
+    fixture.board.layers.insert(
+        "function".into(),
+        Layer::new("function".into(), "Lookup".into(), LayerType::Function),
+    );
+    let mut nested = Layer::new("nested".into(), "Inner".into(), LayerType::Collapsed);
+    nested.parent_id = Some("function".into());
+    fixture.board.layers.insert("nested".into(), nested);
+    let read = fixture.place("read_table");
+    fixture.board.nodes.get_mut(&read).unwrap().layer = Some("nested".into());
+    assert!(fixture.entry(&event).reads_only());
+
+    let insert = fixture.place("insert_row");
+    fixture.board.nodes.get_mut(&insert).unwrap().layer = Some("function".into());
+    assert!(
+        fixture
+            .entry(&event)
+            .effects
+            .contains(&NodeEffect::WritesData)
+    );
+
+    fixture.set_literal(&call, "function_layer_id", "nested");
+    assert!(!fixture.entry(&event).unknown.is_empty());
 }

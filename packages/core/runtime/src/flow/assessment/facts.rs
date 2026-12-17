@@ -93,14 +93,14 @@ fn merge(target: &mut Label, source: &Label) -> bool {
     changed
 }
 
-struct Graph<'a> {
-    nodes: Vec<&'a Node>,
-    effects: Vec<ResolvedEffects>,
-    categories: Vec<String>,
-    vertices: usize,
+pub(super) struct Graph<'a> {
+    pub(super) nodes: Vec<&'a Node>,
+    pub(super) effects: Vec<ResolvedEffects>,
+    pub(super) categories: Vec<String>,
+    pub(super) vertices: usize,
     data_next: Vec<Vec<u32>>,
-    data_prev: Vec<Vec<u32>>,
-    exec_next: Vec<Vec<u32>>,
+    pub(super) data_prev: Vec<Vec<u32>>,
+    pub(super) exec_next: Vec<Vec<u32>>,
     exec_prev: Vec<u32>,
     loop_bodies: Vec<u32>,
     own: Vec<Label>,
@@ -123,7 +123,7 @@ fn intern(list: &mut Vec<String>, value: &str) -> u32 {
     }
 }
 
-fn segment_prefix(category: &str, prefix: &str) -> bool {
+pub(super) fn segment_prefix(category: &str, prefix: &str) -> bool {
     category == prefix
         || category
             .strip_prefix(prefix)
@@ -153,7 +153,7 @@ fn secret_variable(board: &Board, node: &Node) -> Option<String> {
 }
 
 impl<'a> Graph<'a> {
-    fn build(board: &'a Board, catalog: &dyn EffectCatalog) -> Self {
+    pub(super) fn build(board: &'a Board, catalog: &dyn EffectCatalog) -> Self {
         let mut nodes: Vec<&Node> = board.nodes.values().collect();
         nodes.sort_by(|a, b| a.id.cmp(&b.id));
         let mut layer_pins: Vec<&Pin> = board
@@ -322,7 +322,7 @@ impl<'a> Graph<'a> {
         }
     }
 
-    fn is_node(&self, vertex: u32) -> bool {
+    pub(super) fn is_node(&self, vertex: u32) -> bool {
         (vertex as usize) < self.nodes.len()
     }
 
