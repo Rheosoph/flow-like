@@ -340,7 +340,11 @@ impl TryFrom<ResponseMessage> for RigMessage {
                 }));
             }
             for part in msg.content_parts {
-                rig_contents.push(part.try_into_rig_assistant()?);
+                // Rig assistant messages hold text and images. A spoken answer travels on as its
+                // transcript, which is the message text.
+                if matches!(part, Content::Text { .. } | Content::Image { .. }) {
+                    rig_contents.push(part.try_into_rig_assistant()?);
+                }
             }
         }
 
