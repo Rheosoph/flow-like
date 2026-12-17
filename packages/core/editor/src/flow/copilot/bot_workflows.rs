@@ -849,6 +849,17 @@ impl PlatformToolBridge for WorkflowBridge {
         }
     }
 
+    async fn side_by_side_reads(&self, tool_name: &str, arguments: &Value) -> usize {
+        if self.proposes(tool_name) {
+            return 1;
+        }
+        match self.routed(tool_name, arguments) {
+            Some(Ok(call)) => self.inner.side_by_side_reads(CALL_APP_EVENT, &call).await,
+            Some(Err(_)) => 1,
+            None => self.inner.side_by_side_reads(tool_name, arguments).await,
+        }
+    }
+
     async fn drain_surface_events(&self) -> Vec<String> {
         self.inner.drain_surface_events().await
     }

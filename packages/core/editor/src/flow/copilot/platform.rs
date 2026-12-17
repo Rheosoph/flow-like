@@ -92,6 +92,8 @@ mod call_refs;
 mod context;
 #[path = "early_dispatch.rs"]
 mod early_dispatch;
+#[path = "lane_plan.rs"]
+mod lane_plan;
 #[path = "platform_model_retry.rs"]
 mod model_retry;
 #[path = "next_read.rs"]
@@ -519,6 +521,14 @@ pub trait PlatformToolBridge: Send + Sync {
     /// arguments, so a host can warm the named app or event. The call may still be refused.
     async fn prewarm_call(&self, _tool_name: &str, _arguments: &Value) {}
 
+    /// How many calls like this one may run side by side in the app it targets: more than one only
+    /// for a call that changes nothing there, such as an app event whose run only reads, and never
+    /// more than the app's runs allow at once. Asked for a round with several calls into one app;
+    /// the default, 1, runs them one after another.
+    async fn side_by_side_reads(&self, _tool_name: &str, _arguments: &Value) -> usize {
+        1
+    }
+
     /// Changes on the surfaces this run drives (browser navigations, dialogs, downloads, new tabs,
     /// window focus, the Flow-Like page in view) since the last round, as short attributed notes.
     /// Drained at round boundaries like room updates; hosts without live surfaces return none.
@@ -591,6 +601,10 @@ impl PlatformToolBridge for RoomUpdatesBridge {
 
     async fn prewarm_call(&self, tool_name: &str, arguments: &Value) {
         self.inner.prewarm_call(tool_name, arguments).await
+    }
+
+    async fn side_by_side_reads(&self, tool_name: &str, arguments: &Value) -> usize {
+        self.inner.side_by_side_reads(tool_name, arguments).await
     }
 
     async fn drain_surface_events(&self) -> Vec<String> {
@@ -3352,6 +3366,12 @@ impl PlatformCopilot {
                 .iter()
                 .map(|call| call_refs::masked(&call.function.arguments))
                 .collect();
+            let planned: Vec<(&str, &Value)> = tool_calls
+                .iter()
+                .zip(&masked)
+                .map(|(call, arguments)| (call.function.name.as_str(), arguments))
+                .collect();
+            let mut call_lanes = lane_plan::assign_lanes(bridge.as_ref(), &planned).await;
             let mut lanes: Vec<Vec<LaneCall>> = Vec::new();
             let mut lane_index: HashMap<String, usize> = HashMap::new();
             let mut referenced = HashSet::new();
@@ -3382,7 +3402,7 @@ impl PlatformCopilot {
                     dependencies,
                     timing: timings[index],
                 };
-                match platform_tool_serialization_lane(&tool_call.function.name, &masked[index]) {
+                match call_lanes[index].take() {
                     Some(lane) => match lane_index.get(&lane) {
                         Some(&existing) => lanes[existing].push(call),
                         None => {

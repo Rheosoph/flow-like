@@ -1659,6 +1659,13 @@ impl PlatformToolBridge for BotToolBridge {
         }
     }
 
+    async fn side_by_side_reads(&self, tool_name: &str, arguments: &Value) -> usize {
+        match self.bot.prepare_tool_call(tool_name, arguments.clone()) {
+            Ok(arguments) => self.inner.side_by_side_reads(tool_name, &arguments).await,
+            Err(_) => 1,
+        }
+    }
+
     async fn drain_surface_events(&self) -> Vec<String> {
         self.inner.drain_surface_events().await
     }
@@ -1755,6 +1762,12 @@ impl PlatformToolBridge for DeniedToolBridge {
     async fn prewarm_call(&self, tool_name: &str, arguments: &Value) {
         if let Ok(arguments) = self.prepared(tool_name, arguments.clone()) {
             self.inner.prewarm_call(tool_name, &arguments).await
+        }
+    }
+    async fn side_by_side_reads(&self, tool_name: &str, arguments: &Value) -> usize {
+        match self.prepared(tool_name, arguments.clone()) {
+            Ok(arguments) => self.inner.side_by_side_reads(tool_name, &arguments).await,
+            Err(_) => 1,
         }
     }
     async fn drain_surface_events(&self) -> Vec<String> {

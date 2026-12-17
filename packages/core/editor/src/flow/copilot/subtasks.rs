@@ -470,6 +470,10 @@ impl PlatformToolBridge for LazySurface {
     async fn prewarm_call(&self, tool_name: &str, arguments: &Value) {
         self.inner.prewarm_call(tool_name, arguments).await
     }
+
+    async fn side_by_side_reads(&self, tool_name: &str, arguments: &Value) -> usize {
+        self.inner.side_by_side_reads(tool_name, arguments).await
+    }
 }
 
 #[async_trait]
@@ -536,6 +540,10 @@ impl PlatformToolBridge for SubtaskBridge {
 
     async fn prewarm_call(&self, tool_name: &str, arguments: &Value) {
         self.inner.prewarm_call(tool_name, arguments).await
+    }
+
+    async fn side_by_side_reads(&self, tool_name: &str, arguments: &Value) -> usize {
+        self.inner.side_by_side_reads(tool_name, arguments).await
     }
 
     async fn drain_surface_events(&self) -> Vec<String> {
@@ -882,6 +890,10 @@ impl PlatformToolBridge for ChildGuard {
     async fn prewarm_call(&self, tool_name: &str, arguments: &Value) {
         self.inner.prewarm_call(tool_name, arguments).await
     }
+
+    async fn side_by_side_reads(&self, tool_name: &str, arguments: &Value) -> usize {
+        self.inner.side_by_side_reads(tool_name, arguments).await
+    }
 }
 
 /// Sits right above the parent's bridge, below the child's app guard: the arguments it sees are
@@ -922,6 +934,10 @@ impl PlatformToolBridge for ApprovalGate {
 
     async fn prewarm_call(&self, tool_name: &str, arguments: &Value) {
         self.inner.prewarm_call(tool_name, arguments).await
+    }
+
+    async fn side_by_side_reads(&self, tool_name: &str, arguments: &Value) -> usize {
+        self.inner.side_by_side_reads(tool_name, arguments).await
     }
 }
 

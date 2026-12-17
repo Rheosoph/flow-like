@@ -686,6 +686,10 @@ impl PlatformToolBridge for TrailBridge {
         self.inner.prewarm_call(tool_name, arguments).await
     }
 
+    async fn side_by_side_reads(&self, tool_name: &str, arguments: &Value) -> usize {
+        self.inner.side_by_side_reads(tool_name, arguments).await
+    }
+
     async fn drain_surface_events(&self) -> Vec<String> {
         self.inner.drain_surface_events().await
     }
