@@ -5,6 +5,7 @@ import {
 	QueryClient,
 	QueryClientProvider,
 } from "@flow-like/flow-like-ui";
+import { GlobalSignInPrompt } from "@flow-like/flow-like-ui/components/account/sign-in-prompt";
 import { GuideProvider } from "@flow-like/flow-like-ui/components/guide/guide-provider";
 import { UseKeepAliveHost } from "@flow-like/flow-like-ui/components/interfaces/use-keep-alive";
 import { ThemeProvider } from "@flow-like/flow-like-ui/components/theme-provider";
@@ -144,6 +145,7 @@ function WorkspaceProviders({ children }: { children: React.ReactNode }) {
 										<GlobalChatOverlay />
 										<BotDen />
 										<GlobalUpgradeDialog />
+										<GlobalSignInPrompt />
 										<GuideProvider />
 									</TelemetryProvider>
 								</SpotlightWrapper>

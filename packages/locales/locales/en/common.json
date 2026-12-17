@@ -3412,6 +3412,10 @@
 		"openAgain": "Open browser again",
 		"title": "Continue in your browser"
 	},
+	"signInPrompt": {
+		"description": "You need to be signed in to do that. Sign in, then try again.",
+		"title": "Sign in to continue"
+	},
 	"signInToAcceptThisInviteYouaposllBeBroughtRightBackHereAfterwards": "Sign in to accept this invite. You'll be brought right back here afterwards.",
 	"signInToAccessYourAiWorkflows": "Sign in to access your AI workflows",
 	"signInToContinue": "Sign In to Continue",

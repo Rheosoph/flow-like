@@ -1,5 +1,6 @@
 import type { IProfile } from "@flow-like/flow-like-ui";
 import { getApiUrl } from "@flow-like/flow-like-ui/lib/api-url";
+import { SignInRequiredError } from "@flow-like/flow-like-ui/lib/auth/sign-in-required";
 import {
 	BOARD_FORMAT_HEADER,
 	CURRENT_BOARD_FORMAT_VERSION,
@@ -161,9 +162,7 @@ export function ensureProtectedAppRouteAuth(
 	if (!isProtectedAppRoute(path, method)) return;
 	if (accessToken) return;
 
-	throw new Error(
-		`Authentication token required for app request: ${redactApiPathSecrets(path)}`,
-	);
+	throw new SignInRequiredError(path);
 }
 
 type SSEMessage = {

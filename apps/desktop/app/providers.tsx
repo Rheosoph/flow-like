@@ -8,6 +8,7 @@ import {
 	QueryClient,
 	QueryClientProvider,
 } from "@flow-like/flow-like-ui";
+import { GlobalSignInPrompt } from "@flow-like/flow-like-ui/components/account/sign-in-prompt";
 import { AppLocalPrincipals } from "@flow-like/flow-like-ui/components/bots-tab/app-local-principals";
 import { GuideProvider } from "@flow-like/flow-like-ui/components/guide/guide-provider";
 import { UseKeepAliveHost } from "@flow-like/flow-like-ui/components/interfaces/use-keep-alive";
@@ -233,6 +234,7 @@ export function Providers({
 																				<GlobalChatOverlay />
 																				<BotDen />
 																				<GlobalUpgradeDialog />
+																				<GlobalSignInPrompt />
 																				<GuideProvider />
 																			</AppLocalPrincipals>
 																		</TelemetryProvider>

@@ -3412,6 +3412,10 @@
 		"openAgain": "",
 		"title": ""
 	},
+	"signInPrompt": {
+		"description": "",
+		"title": ""
+	},
 	"signInToAcceptThisInviteYouaposllBeBroughtRightBackHereAfterwards": "登录以接受此邀请。之后你会立即返回到这里。",
 	"signInToAccessYourAiWorkflows": "登录以访问你的 AI 工作流",
 	"signInToContinue": "登录以继续",

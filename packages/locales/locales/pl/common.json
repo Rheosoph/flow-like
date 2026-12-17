@@ -3590,6 +3590,10 @@
 		"openAgain": "",
 		"title": ""
 	},
+	"signInPrompt": {
+		"description": "",
+		"title": ""
+	},
 	"signInToAcceptThisInviteYouaposllBeBroughtRightBackHereAfterwards": "",
 	"signInToAccessYourAiWorkflows": "",
 	"signInToContinue": "",

@@ -3412,6 +3412,10 @@
 		"openAgain": "",
 		"title": ""
 	},
+	"signInPrompt": {
+		"description": "",
+		"title": ""
+	},
 	"signInToAcceptThisInviteYouaposllBeBroughtRightBackHereAfterwards": "초대를 수락하려면 로그인하세요. 완료 후 바로 이 페이지로 돌아옵니다.",
 	"signInToAccessYourAiWorkflows": "AI 워크플로우에 접근하려면 로그인하세요",
 	"signInToContinue": "계속하려면 로그인",

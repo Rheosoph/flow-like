@@ -3412,6 +3412,10 @@
 		"openAgain": "",
 		"title": ""
 	},
+	"signInPrompt": {
+		"description": "",
+		"title": ""
+	},
 	"signInToAcceptThisInviteYouaposllBeBroughtRightBackHereAfterwards": "この招待を承認するにはサインインしてください。この後すぐにここに戻ってきます。",
 	"signInToAccessYourAiWorkflows": "AIワークフローにアクセスするにはサインインしてください",
 	"signInToContinue": "続けるにはサインイン",

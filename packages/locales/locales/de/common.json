@@ -3412,6 +3412,10 @@
 		"openAgain": "Browser erneut öffnen",
 		"title": "Im Browser fortfahren"
 	},
+	"signInPrompt": {
+		"description": "Dafür musst du angemeldet sein. Melde dich an und versuche es dann erneut.",
+		"title": "Melde dich an, um fortzufahren"
+	},
 	"signInToAcceptThisInviteYouaposllBeBroughtRightBackHereAfterwards": "Melde dich an, um diese Einladung anzunehmen. Anschließend gelangst du direkt hierher zurück.",
 	"signInToAccessYourAiWorkflows": "Melde dich an, um auf deine KI-Workflows zuzugreifen",
 	"signInToContinue": "Anmelden, um fortzufahren",

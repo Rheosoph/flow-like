@@ -6,6 +6,7 @@ import {
 	redactApiPathSecrets,
 } from "@flow-like/flow-like-ui/lib/api-error";
 import { getApiUrl } from "@flow-like/flow-like-ui/lib/api-url";
+import { SignInRequiredError } from "@flow-like/flow-like-ui/lib/auth/sign-in-required";
 import type { AuthContextProps } from "react-oidc-context";
 import { reportUnauthorized } from "./auth-session";
 import { fetchWithSession } from "./session-request";
@@ -87,9 +88,7 @@ function ensureProtectedAppRouteAuth(
 
 	reportUnauthorized(auth, undefined);
 
-	throw new Error(
-		`Authentication token required for app request: ${redactApiPathSecrets(path)}`,
-	);
+	throw new SignInRequiredError(path);
 }
 
 export async function get<T>(
