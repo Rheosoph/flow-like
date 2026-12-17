@@ -1691,6 +1691,15 @@
     "class": "History",
     "category": "AI/Generative/History"
   },
+  "ai_generative_set_history_output_modalities": {
+    "qualified": "history::setOutputModalities",
+    "namespace": "history",
+    "alias": "setOutputModalities",
+    "flat": "aiGenerativeSetHistoryOutputModalities",
+    "receiver": "history",
+    "class": "History",
+    "category": "AI/Generative/History"
+  },
   "ai_generative_set_history_presence_penalty": {
     "qualified": "history::setPresencePenalty",
     "namespace": "history",

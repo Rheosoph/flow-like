@@ -3431,6 +3431,20 @@ declare namespace random {
     function string({ length?: int, alphabet?: string, customAlphabet?: string }): string;
 }
 
+declare namespace realtime {
+    // === Realtime ===
+
+    /**
+     * Send a JSON value from a live server Event to subscribers of an app channel. The channel must allow this Event to publish.
+     * @node publish_realtime_message @alias publishRealtimeMessage
+     * @param name — Name of a channel that allows workflow messages in this app
+     * @param data (optional) — JSON value to send, up to 16 KiB when encoded
+     * @param flowUserSub (optional) — For personal channels, choose an app member. Interactive runs default to the member who started the run. Unattended runs require a member. Leave empty for shared channels.
+     * @impure has side effects / drives control flow
+     */
+    function publish({ name: string, data?: any, flowUserSub?: string }): void;
+}
+
 declare namespace rpa {
     // === Control ===
 

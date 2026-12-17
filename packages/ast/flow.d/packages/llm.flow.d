@@ -33,13 +33,15 @@ declare namespace agent {
      * @param maxContextTokens (optional) — Maximum tokens to retain when truncating (default: 32000)
      * @param contextMode (optional) — How to handle context overflow: 'truncate' (drop old messages) or 'summarize' (LLM compresses history)
      * @param interactiveUi (optional) — Let the agent answer with interactive UI: an `a2ui` code block in its reply renders inline in the chat, and its buttons can send a follow-up message on the user's behalf
+     * @param earlyDoneCheck (optional) — After a step that changed something, a decision model from the profile judges whether the task is already done while the next step starts. If it is, the next step's tool calls are skipped, so verification actions after the change do not run, and the run ends. The final answer is then the last text the model wrote, or a fixed line saying the task was verified complete. Needs a decision model in the active profile; without one the check never runs
+     * @param earlyDoneThreshold (optional) — Probability from 0 to 1 at which the early done check ends the run. Only used when Early Done Check is on
      * @returns chunk — Latest streamed agent chunk (final response)
      * @returns response — Final assistant response produced when the agent halts
      * @returns historyOut — Conversation history enriched with all agent/tool turns
      * @returns stats — Token usage, cost, and model statistics
      * @impure has side effects / drives control flow
      */
-    function simple({ model: Struct, history: Struct, maxIter?: int, infiniteContext?: bool, maxContextTokens?: int, contextMode?: string, interactiveUi?: bool }): { chunk: Struct, response: Struct, historyOut: Struct, stats: Struct };
+    function simple({ model: Struct, history: Struct, maxIter?: int, infiniteContext?: bool, maxContextTokens?: int, contextMode?: string, interactiveUi?: bool, earlyDoneCheck?: bool, earlyDoneThreshold?: float }): { chunk: Struct, response: Struct, historyOut: Struct, stats: Struct };
 
     /**
      * Executes an Agent with streaming, emitting chunks in real-time
@@ -1462,6 +1464,18 @@ declare namespace history {
      * @impure has side effects / drives control flow
      */
     function setN(this: History, { history: Struct, n: int }): Struct;
+
+    /**
+     * Asks downstream models to answer with images or speech besides text. The model must support the output: image models such as Gemini image or GPT image chat models draw, audio models such as gpt-audio speak. Read the media from the response with Last Content.
+     * @node ai_generative_set_history_output_modalities @receiver history @alias aiGenerativeSetHistoryOutputModalities
+     * @param history — Existing chat history to update (receiver: `this` in `x.setOutputModalities(...)`)
+     * @param images (optional) — Let the model answer with images
+     * @param audio (optional) — Let the model answer with speech. The spoken answer arrives as one WAV file, its transcript as the text
+     * @param voice (optional) — Voice of the spoken answer, as the provider names it (for example alloy, nova or shimmer)
+     * @returns historyOut — History updated with the output modalities
+     * @impure has side effects / drives control flow
+     */
+    function setOutputModalities(this: History, { history: Struct, images?: bool, audio?: bool, voice?: string }): Struct;
 
     /**
      * Stores the presence penalty parameter used for discouraging repetition
