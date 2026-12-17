@@ -10,6 +10,7 @@ pub mod push_message;
 pub mod set_frequency_penalty;
 pub mod set_max_completion_tokens;
 pub mod set_n;
+pub mod set_output_modalities;
 pub mod set_presence_penalty;
 pub mod set_response_format;
 pub mod set_seed;
