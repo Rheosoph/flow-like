@@ -278,6 +278,21 @@ impl PlatformToolBridge for ToolEnvBridge {
         }
     }
 
+    async fn side_by_side_reads(&self, tool_name: &str, arguments: &Value) -> usize {
+        match self
+            .hub_apps
+            .as_ref()
+            .filter(|_| is_hosted_app_tool(tool_name))
+        {
+            Some(apps) => {
+                apps.hub
+                    .app_side_by_side(&apps.bot_id, &apps.turn_id, tool_name, arguments)
+                    .await
+            }
+            None => 1,
+        }
+    }
+
     /// What the bot's browser and computer did since the last round, read through an env of the
     /// turn's factory: the same sessions, browser and computer its calls use.
     async fn drain_surface_events(&self) -> Vec<String> {

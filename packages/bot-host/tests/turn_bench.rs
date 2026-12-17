@@ -15,6 +15,8 @@
 //! - `FLOW_LIKE_BENCH_CASES`: task ids or tiers (`simple`, `medium`, `complex`, `robust`),
 //!   comma-separated
 //! - `FLOW_LIKE_BENCH_REPEATS` (default 3), `FLOW_LIKE_BENCH_CONCURRENCY` (default 2)
+//! - `FLOW_LIKE_BENCH_SIDE_BY_SIDE`: read-only event calls one app runs at once (default 4; 1
+//!   runs every call into one app after the one before)
 //! - `FLOW_LIKE_BENCH_LABEL` (default the git revision), `FLOW_LIKE_BENCH_OUT` (a `.jsonl` file)
 //!
 //! Compare two runs: `FLOW_LIKE_BENCH_COMPARE=base.jsonl,new.jsonl … -- --ignored --nocapture
@@ -97,6 +99,10 @@ const TURN_LIMIT: Duration = Duration::from_secs(6 * 60);
 /// The owner reads a reply before writing the next message.
 const READING_PAUSE: Duration = Duration::from_secs(3);
 const EVENT_DELAY: Duration = Duration::from_millis(600);
+/// Events whose runs change something; every other event only reads.
+const WRITING_EVENTS: [&str; 1] = ["issue_refund"];
+/// Calls of read-only events one app runs at once, as on a plan without a concurrency limit.
+const SIDE_BY_SIDE_READS: usize = 4;
 const QUERY_DELAY: Duration = Duration::from_millis(250);
 const LOOKUP_DELAY: Duration = Duration::from_millis(150);
 const BOT_NAME: &str = "Ops";
@@ -1248,6 +1254,8 @@ struct Bench {
     turns: Mutex<HashMap<String, Turn>>,
     runs: Mutex<HashMap<String, String>>,
     latency: Arc<Mutex<HashMap<String, Map<String, Value>>>>,
+    /// Calls of read-only events one app runs at once.
+    side_by_side: usize,
 }
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -1736,6 +1744,18 @@ impl TurnHub for BenchHub {
         }
         Ok(answer.to_string())
     }
+
+    async fn app_side_by_side(&self, _: &str, _: &str, tool: &str, args: &Value) -> usize {
+        let event = args["event_id"].as_str().unwrap_or_default();
+        let known = self.bench.company.apps.iter().any(|app| {
+            app.id == args["app_id"] && app.events.iter().any(|known| known.id == event)
+        });
+        if tool == "call_app_event" && known && !WRITING_EVENTS.contains(&event) {
+            self.bench.side_by_side
+        } else {
+            1
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1978,6 +1998,7 @@ struct Config {
     cases: Vec<String>,
     repeats: u32,
     concurrency: usize,
+    side_by_side: usize,
     label: String,
     out: PathBuf,
 }
@@ -2042,6 +2063,10 @@ impl Config {
             concurrency: setting("FLOW_LIKE_BENCH_CONCURRENCY")
                 .and_then(|concurrency| concurrency.parse().ok())
                 .unwrap_or(2)
+                .max(1),
+            side_by_side: setting("FLOW_LIKE_BENCH_SIDE_BY_SIDE")
+                .and_then(|width| width.parse().ok())
+                .unwrap_or(SIDE_BY_SIDE_READS)
                 .max(1),
             label,
             out,
@@ -2365,6 +2390,7 @@ async fn run_bench(config: Config) {
         turns: Mutex::new(HashMap::new()),
         runs: Mutex::new(HashMap::new()),
         latency: Arc::new(Mutex::new(HashMap::new())),
+        side_by_side: config.side_by_side,
     });
     install_capture(bench.latency.clone());
     let state = bench_state(&config.key, embedding_endpoint().await);
@@ -2743,6 +2769,36 @@ fn the_fixture_answers_are_the_checked_figures() {
     let tracking = live_tracking(&company, &json!({ "order_id": "o-1013" })).unwrap();
     assert_eq!(tracking["tracking_number"], "JD01461013");
     assert!(live_tracking(&company, &json!({ "order_id": "O-1008" })).is_err());
+}
+
+#[test]
+fn only_events_that_read_run_side_by_side() {
+    live(async {
+        let hub = BenchHub {
+            bench: Arc::new(Bench {
+                company: company(),
+                turns: Mutex::default(),
+                runs: Mutex::default(),
+                latency: Arc::default(),
+                side_by_side: SIDE_BY_SIDE_READS,
+            }),
+            state: Mutex::new(HubState::default()),
+        };
+        let width = |tool: &'static str, app: &'static str, event: &'static str| {
+            let hub = &hub;
+            async move {
+                hub.app_side_by_side("", "", tool, &json!({ "app_id": app, "event_id": event }))
+                    .await
+            }
+        };
+        assert_eq!(
+            width("call_app_event", INVENTORY, "reorder_quote").await,
+            SIDE_BY_SIDE_READS
+        );
+        assert_eq!(width("call_app_event", ORDERS, "issue_refund").await, 1);
+        assert_eq!(width("call_app_event", INVENTORY, "order_status").await, 1);
+        assert_eq!(width("call_app_chat", ORDERS, "order_status").await, 1);
+    });
 }
 
 #[test]

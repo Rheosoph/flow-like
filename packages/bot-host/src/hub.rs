@@ -340,6 +340,17 @@ pub trait TurnHub: Send + Sync + 'static {
     ) -> Result<String, HubFailure> {
         Err(HubFailure::offline("This hub runs no app tools for a turn"))
     }
+    /// How many calls like this hosted app call may run side by side in its app; 1 runs calls into
+    /// one app one after another.
+    async fn app_side_by_side(
+        &self,
+        _bot_id: &str,
+        _turn_id: &str,
+        _tool: &str,
+        _args: &Value,
+    ) -> usize {
+        1
+    }
     /// A GET with the signed-in session: how an account bot's memory reads its conversation and
     /// summaries by position.
     async fn read(
