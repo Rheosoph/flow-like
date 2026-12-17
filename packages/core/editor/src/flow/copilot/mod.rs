@@ -45,6 +45,7 @@ pub mod platform;
 mod platform_guide;
 mod provider;
 pub mod public_web;
+mod reply_media;
 pub mod reply_stream;
 pub mod run_recovery;
 mod search;

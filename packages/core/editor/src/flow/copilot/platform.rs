@@ -17,10 +17,11 @@ use std::{
 
 use async_trait::async_trait;
 use flow_like_model_provider::cost_meter::CostMeter;
-use flow_like_model_provider::history::HistoryThinking;
+use flow_like_model_provider::history::{HistoryThinking, OutputModality};
 use flow_like_model_provider::llm::CompletionClientDyn;
 use flow_like_model_provider::llm::lenient_settings::{lenient_agent, thinking_params};
 use flow_like_model_provider::llm::prompt_cache::{TurnRequest, TurnRequests};
+use flow_like_model_provider::media_capture::MediaCapture;
 use flow_like_model_provider::provider::{ModelApiSurface, ModelProvider};
 use flow_like_model_provider::response::{CallTiming, LLMUsageStats, TurnEffortReceipt, Usage};
 use flow_like_model_provider::step_done;
@@ -51,6 +52,7 @@ use super::public_web::{
     run_archive_lookup_for_session, run_open_url_with_reader, source_id_for_url,
 };
 pub use super::public_web::{PageReader, ReaderPage};
+use super::reply_media;
 use super::run_recovery::{
     BotRunRecovery, CallScope, HeldRound, PendingCall, RecoveryPhase, RecoverySession, RunSnapshot,
     SavedAnswer, image_fingerprints,
@@ -110,6 +112,8 @@ use round_lanes::{LaneCall, Prepared, ResearchModel, RoundLanes};
 /// Host adapters remove it before exposing the textual result to the model or diagnostics.
 pub const PLATFORM_TOOL_IMAGE_URLS_FIELD: &str = "_flowpilot_image_urls";
 
+/// For a model that answers with images: what happens to them.
+const DRAWING_GUIDANCE: &str = "## IMAGES YOU DRAW\nYou can answer with images of your own. Draw one when a picture answers better than words or when you are asked for one; each image you produce is attached to your reply as a file, so don't describe it as a link or attach it again.";
 const MAX_PLATFORM_TOOL_ROUNDS: usize = 8;
 const MAX_SPECIALIST_TOOL_ROUNDS: usize = 12;
 const MAX_ROOM_REFRESHES: usize = 3;
@@ -1082,6 +1086,8 @@ struct ModelContext {
     window_tokens: Option<u32>,
     /// Whether the model takes image input (a VLM Bit).
     sees_images: bool,
+    /// Whether the model can answer with images; every request then asks for them.
+    draws_images: bool,
     context_placement: ContextPlacement,
     /// The run's main model requests, which the Messages client shapes while one is armed.
     requests: TurnRequests,
@@ -1610,6 +1616,7 @@ impl PlatformCopilot {
                 .unwrap_or_default(),
             window_tokens: bit.try_to_context_length(),
             sees_images: bit.is_multimodal(),
+            draws_images: bit.draws_images(),
             context_placement: context_placement(configured_provider.as_ref()),
             ..Default::default()
         };
@@ -1954,6 +1961,10 @@ impl PlatformCopilot {
         }
         // The memory guidance depends on the store the run has (none, or read-only in a room), so
         // it follows the parts every turn shares.
+        if model_context.draws_images {
+            system_prompt.push_str("\n\n");
+            system_prompt.push_str(DRAWING_GUIDANCE);
+        }
         system_prompt.push_str(memory_guidance);
         let tool_definitions: Vec<_> = tool_specs
             .into_iter()
@@ -2642,6 +2653,11 @@ impl PlatformCopilot {
                         request = request.tool_choice(rig::message::ToolChoice::None);
                     }
                     let round_cost = CostMeter::default();
+                    let round_media = if model_context.draws_images {
+                        MediaCapture::asking(&[OutputModality::Image])
+                    } else {
+                        MediaCapture::default()
+                    };
                     let held = judges_steps
                         .then(|| step_check::hold(self.step_judge.as_ref(), pending_check.take()))
                         .flatten();
@@ -2680,7 +2696,9 @@ impl PlatformCopilot {
                     }
                     let stream = match context::cancellable(
                         &bridge,
-                        early.alongside(round_cost.measure(request.stream())),
+                        early.alongside(Box::pin(
+                            round_media.capture(round_cost.measure(request.stream())),
+                        )),
                     )
                     .await?
                     {
@@ -2751,7 +2769,7 @@ impl PlatformCopilot {
                                 early.settle(finished, emit);
                                 continue;
                             }
-                            item = round_cost.measure(stream.next()) => item,
+                            item = round_media.capture(round_cost.measure(stream.next())) => item,
                         };
                         let Some(item) = item else {
                             break;
@@ -3002,6 +3020,7 @@ impl PlatformCopilot {
                             continue;
                         }
                     }
+                    reply_media::attach_model_media(&bridge, &round_media).await;
 
                     let tool_calls: Vec<_> = response_contents
                         .iter()
