@@ -58,7 +58,21 @@ export function assertFreshPricing(
 		);
 }
 
-/** Compose reviewed copy, provider references and media without changing runtime tariffs or scores. */
+const CHAT_TYPES = new Set(["Llm", "Vlm"]);
+
+function sameModalities(current: unknown, listed: string[]): boolean {
+	return (
+		Array.isArray(current) &&
+		current.length === listed.length &&
+		listed.every((modality) => current.includes(modality))
+	);
+}
+
+/**
+ * Compose reviewed copy, provider references, OpenRouter's output modalities and media without
+ * changing runtime tariffs or scores. A chat Bit's `capabilities.output_modalities` decides
+ * whether bots ask its model for images.
+ */
 export function planCatalogCare(
 	bits: CareBit[],
 	pricing: OpenRouterPricingSnapshot,
@@ -96,6 +110,27 @@ export function planCatalogCare(
 			next.parameters = {
 				...bit.parameters,
 				pricing_reference: price.pricing_reference,
+			};
+		const capabilities = next.parameters?.capabilities;
+		const listed = price?.output_modalities;
+		if (
+			listed &&
+			CHAT_TYPES.has(bit.type) &&
+			!sameModalities(
+				capabilities && typeof capabilities === "object"
+					? (capabilities as Record<string, unknown>).output_modalities
+					: undefined,
+				listed,
+			)
+		)
+			next.parameters = {
+				...next.parameters,
+				capabilities: {
+					...(capabilities && typeof capabilities === "object"
+						? capabilities
+						: {}),
+					output_modalities: listed,
+				},
 			};
 		return next;
 	});
@@ -136,7 +171,7 @@ export async function main() {
 			?.slice(name.length + 3);
 	if (process.argv.includes("--help")) {
 		console.log(
-			"Usage: bun tools/model-eval/update-catalog-care.ts --pricing-source=/tmp/openrouter.json [--preset-references=/tmp/presets.json] [--apply --snapshot=/tmp/care-before.json]\nDefaults to a read-only preview. Verifies preview bytes and category ratings, preserves runtime tariffs and benchmark scores, then writes reviewed English copy and provider price references through the catalog API.",
+			"Usage: bun tools/model-eval/update-catalog-care.ts --pricing-source=/tmp/openrouter.json [--preset-references=/tmp/presets.json] [--apply --snapshot=/tmp/care-before.json]\nDefaults to a read-only preview. Verifies preview bytes and category ratings, preserves runtime tariffs and benchmark scores, then writes reviewed English copy, provider price references and chat models' output modalities through the catalog API.",
 		);
 		return;
 	}
@@ -231,6 +266,11 @@ export async function main() {
 						parametersChanged,
 						metadataChanged,
 						pricing_reference: after.parameters?.pricing_reference,
+						output_modalities: (
+							after.parameters?.capabilities as
+								| Record<string, unknown>
+								| undefined
+						)?.output_modalities,
 					}),
 				),
 			},

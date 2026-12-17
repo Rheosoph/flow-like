@@ -77,6 +77,70 @@ describe("combined catalog care publication", () => {
 			planCatalogCare([plan.after], snapshot, [], [preview])[0].changed,
 		).toBe(false);
 	});
+	test("fills a chat Bit's output modalities from OpenRouter and keeps its other capabilities", () => {
+		const model = "publisher/drawing-chat";
+		const endpoints = `https://openrouter.ai/api/v1/models/${model}/endpoints`;
+		const drawing: OpenRouterPricingSnapshot = {
+			...snapshot,
+			data: [
+				{
+					id: model,
+					architecture: { output_modalities: ["image", "text"] },
+					links: { details: `/api/v1/models/${model}/endpoints` },
+				},
+			],
+			sources: {
+				[endpoints]: {
+					status: 200,
+					data: {
+						data: {
+							id: model,
+							endpoints: [
+								{
+									provider_name: "Provider",
+									status: 0,
+									pricing: {
+										prompt: "0.0000003",
+										completion: "0.0000025",
+										image_output: "0.00003",
+									},
+								},
+							],
+						},
+					},
+				},
+			},
+		};
+		const chat: CareBit = {
+			id: "drawing-chat",
+			type: "Llm",
+			parameters: {
+				provider: { provider_name: "hosted:openrouter", model_id: model },
+				pricing: {
+					input_micro_usd_per_million_tokens: 300_000,
+					output_micro_usd_per_million_tokens: 2_500_000,
+				},
+				capabilities: { output_modalities: ["text"], function_calling: true },
+			},
+			meta: { en: { name: "Drawing chat" } },
+		};
+		const [plan] = planCatalogCare([chat], drawing, [], []);
+		expect(plan.after.parameters?.capabilities).toEqual({
+			output_modalities: ["image", "text"],
+			function_calling: true,
+		});
+		expect(plan.after.parameters?.pricing).toEqual(chat.parameters?.pricing);
+		expect(
+			planCatalogCare([plan.after], drawing, [], [])[0].parametersChanged,
+		).toBe(false);
+		const reordered = structuredClone(plan.after);
+		(
+			reordered.parameters?.capabilities as Record<string, unknown>
+		).output_modalities = ["text", "image"];
+		expect(
+			planCatalogCare([reordered], drawing, [], [])[0].parametersChanged,
+		).toBe(false);
+	});
 	test("creates required English metadata for a known unnamed embedding without changing the model", () => {
 		const missing: CareBit = {
 			id: "cis3ujaqj8yx0fpfgoye1prn",

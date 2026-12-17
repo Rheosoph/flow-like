@@ -456,6 +456,32 @@ describe("OpenRouter price references", () => {
 		).toBe("unavailable");
 	});
 
+	test("lists media token rates beside text rates and the model's output modalities", () => {
+		const { bit, snapshot, endpoints } = fixture();
+		endpoints[0].pricing = {
+			prompt: "0.0000003",
+			completion: "0.0000025",
+			audio: "0.000001",
+			image_output: "0.00003",
+		};
+		snapshot.data[0].architecture = { output_modalities: ["image", "text"] };
+		const [plan] = planOpenRouterPricing([bit], snapshot);
+		const display = plan.pricing_reference.display;
+		if (display?.kind !== "tokens") throw new Error("expected a token price");
+		expect(display.media?.audio_input).toBeCloseTo(1);
+		expect(display.media?.image_output).toBeCloseTo(30);
+		expect(display.media?.audio_output).toBeUndefined();
+		expect(plan.output_modalities).toEqual(["image", "text"]);
+
+		const text = fixture();
+		const [textPlan] = planOpenRouterPricing([text.bit], text.snapshot);
+		expect(textPlan.pricing_reference.display).not.toHaveProperty("media");
+		expect(textPlan.output_modalities).toEqual(["text"]);
+		const speech = fixture("Tts", "characters");
+		expect(
+			planOpenRouterPricing([speech.bit], speech.snapshot)[0].output_modalities,
+		).toEqual(["speech"]);
+	});
 	test("keeps runtime pricing untouched and remains idempotent after JSON serialization", () => {
 		const { bit, snapshot } = fixture();
 		const before = JSON.stringify(bit);
