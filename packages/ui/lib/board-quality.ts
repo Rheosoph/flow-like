@@ -14,6 +14,7 @@ import {
 	type IBoard,
 	type ILayer,
 	ILayerType,
+	ILogLevel,
 	type INode,
 	type IPin,
 	IPinType,
@@ -41,6 +42,7 @@ export type IQualityRule =
 	| "cycle"
 	| "hardcoded-secret"
 	| "payment-readiness"
+	| "log-level"
 	| "governance";
 
 /** Panel order of the linter's rules. Severity sorts above this. */
@@ -52,6 +54,7 @@ export const QUALITY_RULES: readonly IQualityRule[] = [
 	"missing-input",
 	"dead-code",
 	"complexity",
+	"log-level",
 ];
 
 export type IQualitySeverity = "error" | "warning" | "info";
@@ -62,7 +65,7 @@ const SEVERITY_RANK: Record<IQualitySeverity, number> = {
 	info: 2,
 };
 
-export type IQualityTargetKind = "node" | "layer" | "variable";
+export type IQualityTargetKind = "node" | "layer" | "variable" | "board";
 
 export interface IQualityTarget {
 	kind: IQualityTargetKind;
@@ -94,7 +97,8 @@ export type IQualityDetail =
 	| { kind: "sensitive-literal"; pin: string; connected: boolean }
 	| { kind: "secret-like-literal"; pin: string }
 	| { kind: "secret-pattern"; pin: string; pattern: string }
-	| { kind: "variable-not-secret"; pattern?: string };
+	| { kind: "variable-not-secret"; pattern?: string }
+	| { kind: "debug-log-level" };
 
 export interface IQualityFinding {
 	/** Stable across runs while the underlying fact holds — keys UI rows and mark diffs. */
@@ -1089,6 +1093,16 @@ function checkSecrets(graph: Graph, board: IBoard, out: Findings) {
 	}
 }
 
+function checkLogLevel(board: IBoard, out: Findings): void {
+	if (board.log_level !== ILogLevel.Debug) return;
+	out.push(
+		"log-level",
+		"info",
+		{ kind: "board", id: board.id, name: board.name, layerId: null },
+		{ kind: "debug-log-level" },
+	);
+}
+
 function compareFindings(a: IQualityFinding, b: IQualityFinding): number {
 	return (
 		SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity] ||
@@ -1115,7 +1129,8 @@ function buildMarks(
 	const own = new Map<string, IQualityFinding[]>();
 	const nested = new Map<string, IQualityCounts>();
 	for (const finding of findings) {
-		if (finding.target.kind === "variable") continue;
+		if (finding.target.kind === "variable" || finding.target.kind === "board")
+			continue;
 		const list = own.get(finding.target.id) ?? [];
 		list.push(finding);
 		own.set(finding.target.id, list);
@@ -1164,6 +1179,7 @@ export function analyzeBoardQuality(board: IBoard): IBoardQualityReport {
 	checkPaymentReadiness(graph, out);
 	checkDeadCode(graph, reachability, calls, out);
 	checkComplexity(graph, out);
+	checkLogLevel(board, out);
 
 	const findings = out.list.sort(compareFindings);
 	const counts = emptyCounts();
@@ -1296,6 +1312,8 @@ export function qualityRuleLabel(
 			return t("qualityRuleComplexity", "Too complex");
 		case "governance":
 			return t("qualityRuleGovernance", "Governance");
+		case "log-level":
+			return t("qualityRuleLogLevel", "Log level");
 		case "missing-input":
 			return t("qualityRuleMissingInput", "Missing required input");
 		case "no-return":
@@ -1432,5 +1450,10 @@ export function describeQualityFinding(
 						"qualityVariableNotSecret",
 						"Looks like a credential but is not marked secret.",
 					);
+		case "debug-log-level":
+			return t(
+				"qualityDebugLogLevel",
+				"This board runs at Debug. Debug records every node's full trace and turns off fast execution, so runs take several times longer than at Info.",
+			);
 	}
 }

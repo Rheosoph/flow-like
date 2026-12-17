@@ -10,6 +10,7 @@ import {
 	CreditCardIcon,
 	EyeIcon,
 	EyeOffIcon,
+	GaugeIcon,
 	GhostIcon,
 	InfinityIcon,
 	InfoIcon,
@@ -20,7 +21,7 @@ import {
 	TriangleAlertIcon,
 	UnplugIcon,
 } from "lucide-react";
-import { memo, useCallback, useMemo, useState } from "react";
+import { type ReactNode, memo, useCallback, useMemo, useState } from "react";
 import { openFindings } from "../../lib/board-assessment";
 import {
 	type IAssessmentBand,
@@ -37,7 +38,7 @@ import {
 	governanceSeverity,
 	qualityRuleLabel,
 } from "../../lib/board-quality";
-import type { IBoard } from "../../lib/schema/flow/board";
+import { type IBoard, ILogLevel } from "../../lib/schema/flow/board";
 import { cn } from "../../lib/utils";
 import {
 	type IBoardGovernance,
@@ -46,6 +47,7 @@ import {
 	selectQualityReport,
 	useBoardQualityStore,
 } from "../../state/board-quality-state";
+import { Button } from "../ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import {
 	AssessmentFindingItem,
@@ -55,6 +57,7 @@ import {
 	ProfileChips,
 } from "./assessment/assessment-parts";
 import { BAND_TEXT } from "./assessment/assessment-tokens";
+import { useBoardMetaPatch } from "./shell/board-meta-controls";
 
 const RULE_ICONS: Record<IQualityRule, LucideIcon> = {
 	"hardcoded-secret": KeyRoundIcon,
@@ -64,6 +67,7 @@ const RULE_ICONS: Record<IQualityRule, LucideIcon> = {
 	"missing-input": UnplugIcon,
 	"dead-code": GhostIcon,
 	complexity: BrainIcon,
+	"log-level": GaugeIcon,
 	governance: ShieldIcon,
 };
 
@@ -132,17 +136,69 @@ const SeverityChip = memo(function SeverityChip({
 	);
 });
 
+const SwitchToInfoButton = memo(function SwitchToInfoButton({
+	appId,
+	boardId,
+	board,
+}: Readonly<{ appId: string; boardId: string; board: IBoard }>) {
+	const { t } = useTranslation("flow");
+	const patch = useBoardMetaPatch(appId, boardId, board);
+	const [saving, setSaving] = useState(false);
+	const switchToInfo = useCallback(async () => {
+		setSaving(true);
+		try {
+			await patch({ logLevel: ILogLevel.Info });
+		} finally {
+			setSaving(false);
+		}
+	}, [patch]);
+	return (
+		<Button
+			size="sm"
+			variant="outline"
+			className="mt-1 h-6 w-fit px-2 text-[11px]"
+			disabled={saving}
+			onClick={() => void switchToInfo()}
+		>
+			{saving ? (
+				<LoaderCircleIcon className="size-3 animate-spin" />
+			) : (
+				<GaugeIcon className="size-3" />
+			)}
+			{t("qualitySwitchToInfo", "Switch to Info")}
+		</Button>
+	);
+});
+
 const FindingRow = memo(function FindingRow({
 	finding,
 	layerName,
 	onSelect,
+	boardAction,
 }: Readonly<{
 	finding: IQualityFinding;
 	layerName?: string;
 	onSelect: (finding: IQualityFinding) => void;
+	boardAction?: ReactNode;
 }>) {
 	const { t } = useTranslation("flow");
 	const description = describeQualityFinding(finding, t);
+	if (finding.target.kind === "board") {
+		return (
+			<li className="flex items-start gap-2 px-2 py-1">
+				<QualitySeverityIcon
+					severity={finding.severity}
+					className="mt-0.5 size-3 shrink-0"
+				/>
+				<span className="flex min-w-0 flex-1 flex-col gap-0.5">
+					<span className="text-[11px] leading-snug text-muted-foreground">
+						{description}
+					</span>
+					{boardAction}
+				</span>
+			</li>
+		);
+	}
 	return (
 		<li>
 			<button
@@ -184,6 +240,7 @@ const RuleGroup = memo(function RuleGroup({
 	onToggle,
 	layerNames,
 	onSelect,
+	boardAction,
 }: Readonly<{
 	rule: IQualityRule;
 	findings: IQualityFinding[];
@@ -191,6 +248,7 @@ const RuleGroup = memo(function RuleGroup({
 	onToggle: (rule: IQualityRule) => void;
 	layerNames: ReadonlyMap<string, string>;
 	onSelect: (finding: IQualityFinding) => void;
+	boardAction?: ReactNode;
 }>) {
 	const { t } = useTranslation("flow");
 	const Icon = RULE_ICONS[rule];
@@ -232,6 +290,7 @@ const RuleGroup = memo(function RuleGroup({
 									: undefined
 							}
 							onSelect={onSelect}
+							boardAction={boardAction}
 						/>
 					))}
 				</ul>
@@ -395,11 +454,13 @@ function addCounts(
 }
 
 export const FlowQuality = memo(function FlowQuality({
+	appId,
 	boardId,
 	board,
 	onFocusNode,
 	onOpenVariables,
 }: Readonly<{
+	appId: string;
 	boardId: string;
 	board: IBoard | undefined;
 	onFocusNode: (id: string) => void;
@@ -438,6 +499,14 @@ export const FlowQuality = memo(function FlowQuality({
 		[nodes, onFocusNode],
 	);
 
+	const boardAction = useMemo(
+		() =>
+			board ? (
+				<SwitchToInfoButton appId={appId} boardId={boardId} board={board} />
+			) : undefined,
+		[appId, boardId, board],
+	);
+
 	const layerNames = useMemo(() => {
 		const names = new Map<string, string>();
 		for (const layer of Object.values(board?.layers ?? {})) {
@@ -468,6 +537,7 @@ export const FlowQuality = memo(function FlowQuality({
 
 	const select = useCallback(
 		(finding: IQualityFinding) => {
+			if (finding.target.kind === "board") return;
 			if (finding.target.kind === "variable") {
 				onOpenVariables();
 				return;
@@ -536,6 +606,9 @@ export const FlowQuality = memo(function FlowQuality({
 								onToggle={toggleGroup}
 								layerNames={layerNames}
 								onSelect={select}
+								boardAction={
+									group.rule === "log-level" ? boardAction : undefined
+								}
 							/>
 						))}
 					</ul>

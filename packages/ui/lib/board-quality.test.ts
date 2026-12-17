@@ -16,6 +16,7 @@ import {
 	type IBoard,
 	type ILayer,
 	ILayerType,
+	ILogLevel,
 	type INode,
 	type IPin,
 	IPinType,
@@ -973,5 +974,32 @@ describe("payment readiness", () => {
 			kind: "payment-readiness",
 			simulation: true,
 		});
+	});
+});
+
+describe("log level", () => {
+	const withLevel = (level: ILogLevel): IBoard => ({
+		...board([]),
+		log_level: level,
+	});
+
+	test("a Debug board gets one board-targeted hint and no mark", () => {
+		const report = analyzeBoardQuality(withLevel(ILogLevel.Debug));
+		const findings = ofRule(report, "log-level");
+		expect(findings).toHaveLength(1);
+		expect(report.findings).toHaveLength(1);
+		expect(findings[0].severity).toBe("info");
+		expect(findings[0].target).toEqual({
+			kind: "board",
+			id: "board",
+			name: "Board",
+			layerId: null,
+		});
+		expect(Object.keys(report.marks)).toHaveLength(0);
+	});
+
+	test("an Info board has no log-level finding", () => {
+		const report = analyzeBoardQuality(withLevel(ILogLevel.Info));
+		expect(ofRule(report, "log-level")).toHaveLength(0);
 	});
 });

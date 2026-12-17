@@ -5501,6 +5501,7 @@ function FlowBoardContent({
 			</ul>
 		) : shell.sidebar === "quality" ? (
 			<FlowQuality
+				appId={appId}
 				boardId={boardId}
 				board={board.data}
 				onFocusNode={focusNode}

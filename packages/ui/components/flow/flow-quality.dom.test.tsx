@@ -173,6 +173,7 @@ describe("FlowQuality", () => {
 		useBoardQualityStore.getState().clear("empty");
 		const container = render(
 			createElement(FlowQuality, {
+				appId: "app",
 				boardId: "empty",
 				board: undefined,
 				onFocusNode: () => {},
@@ -205,6 +206,7 @@ describe("FlowQuality", () => {
 		);
 		const container = render(
 			createElement(FlowQuality, {
+				appId: "app",
 				boardId: "b1",
 				board: undefined,
 				onFocusNode: (id) => focused.push(id),
@@ -238,6 +240,7 @@ describe("FlowQuality", () => {
 		);
 		const container = render(
 			createElement(FlowQuality, {
+				appId: "app",
 				boardId: "b2",
 				board: undefined,
 				onFocusNode: () => {},
