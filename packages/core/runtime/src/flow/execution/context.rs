@@ -1688,9 +1688,13 @@ impl ExecutionContext {
         self.deserialize_shared_pin_value(&value).await
     }
 
-    /// A byte pin's buffer, shared with the run's store instead of copied.
+    /// A byte pin's buffer, shared with the pin or the run's store instead of copied.
     pub async fn evaluate_pin_bytes(&self, name: &str) -> flow_like_types::Result<Bytes> {
-        let value = self.evaluate_pin_shared(name).await?;
+        let pin = self.get_pin_by_name(name).await?;
+        let value = match resolve_pin_cell(pin, self.context_pin_overrides.as_ref())? {
+            Cell::Bytes(bytes) => return Ok(Bytes::clone(&bytes)),
+            cell => cell.json_view(),
+        };
         if let Some(hash) = byte_store::handle_hash(&value)
             && let Some(store) = self.byte_store()
         {
@@ -1706,8 +1710,31 @@ impl ExecutionContext {
         bytes: impl Into<Bytes>,
     ) -> flow_like_types::Result<()> {
         let pin = self.get_pin_by_name(pin).await?;
-        let value = self.intern_bytes(bytes.into(), pin.sensitive).await;
-        self.set_pin_ref_value(&pin, value).await
+        self.set_pin_ref_bytes(&pin, Arc::new(bytes.into())).await
+    }
+
+    /// A buffer past [`INLINE_BYTES_MAX`] goes into the run's store and the pin carries its
+    /// handle. Any other buffer is stored as a byte cell, whose JSON view is the array the
+    /// pin carried before: smaller buffers were never interned, and a run without a store
+    /// keeps every buffer inline.
+    pub async fn set_pin_ref_bytes(
+        &mut self,
+        pin: &Arc<InternalPin>,
+        bytes: Arc<Bytes>,
+    ) -> flow_like_types::Result<()> {
+        if bytes.len() > INLINE_BYTES_MAX
+            && let Some(store) = self.byte_store_or_create()
+        {
+            let bytes = Arc::unwrap_or_clone(bytes);
+            let handle = byte_store::intern(Some(&store), bytes, pin.sensitive).await;
+            return self.set_pin_ref_value(pin, handle).await;
+        }
+        let cell = Cell::Bytes(bytes);
+        if pin.data_type == VariableType::Geometry || self.context_pin_overrides.is_some() {
+            return self.set_pin_ref_shared_value(pin, cell.json_view()).await;
+        }
+        pin.set_cell(cell);
+        Ok(())
     }
 
     /// The value a pin or struct field carries for `bytes`: a handle into the run's store,
@@ -1866,6 +1893,7 @@ impl ExecutionContext {
     ) -> flow_like_types::Result<()> {
         match cell {
             Cell::Json(value) => self.set_pin_ref_shared_value(pin, value).await,
+            Cell::Bytes(bytes) => self.set_pin_ref_bytes(pin, bytes).await,
             typed if Self::checks_values(pin) || self.context_pin_overrides.is_some() => {
                 self.set_pin_ref_shared_value(pin, typed.json_view()).await
             }

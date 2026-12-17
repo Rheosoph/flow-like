@@ -11,6 +11,7 @@ use std::ops::{Deref, DerefMut};
 use std::sync::{Arc, OnceLock};
 
 use super::cell::Cell;
+use super::execution::byte_store::cell_carries_handle;
 use super::pin::ValueType;
 
 /// A variable's value: the cell as its writer wrote it, its JSON view once a JSON reader
@@ -27,15 +28,12 @@ struct VariableState {
     cell: Cell,
     json: OnceLock<Arc<Value>>,
     declared: Option<Declared>,
+    no_byte_handles: bool,
 }
 
 impl Default for VariableState {
     fn default() -> Self {
-        Self {
-            cell: Cell::Null,
-            json: OnceLock::new(),
-            declared: None,
-        }
+        Self::of(Cell::Null, None)
     }
 }
 
@@ -85,6 +83,15 @@ impl Declared {
 }
 
 impl VariableState {
+    fn of(cell: Cell, declared: Option<Declared>) -> Self {
+        Self {
+            cell,
+            json: OnceLock::new(),
+            declared,
+            no_byte_handles: false,
+        }
+    }
+
     fn json(&self) -> &Arc<Value> {
         match &self.cell {
             Cell::Json(value) => value,
@@ -93,6 +100,7 @@ impl VariableState {
     }
 
     fn json_mut(&mut self) -> &mut Value {
+        self.no_byte_handles = false;
         if !matches!(self.cell, Cell::Json(_)) {
             let json = self
                 .json
@@ -119,11 +127,7 @@ impl VariableCell {
 
     fn holding(cell: Cell, declared: Option<Declared>) -> Self {
         Self {
-            state: Mutex::new(VariableState {
-                cell,
-                json: OnceLock::new(),
-                declared,
-            }),
+            state: Mutex::new(VariableState::of(cell, declared)),
         }
     }
 
@@ -173,6 +177,21 @@ impl VariableGuard<'_> {
     pub fn set_cell(&mut self, cell: Cell) {
         self.0.cell = cell;
         self.0.json = OnceLock::new();
+        self.0.no_byte_handles = false;
+    }
+
+    /// Whether the value carries no byte-store handle. The answer is kept until the value
+    /// changes, so a loop that updates the variable in place scans it once.
+    pub fn holds_no_byte_handles(&mut self) -> bool {
+        if !self.0.no_byte_handles {
+            self.0.no_byte_handles = !cell_carries_handle(&self.0.cell);
+        }
+        self.0.no_byte_handles
+    }
+
+    /// Keeps [`Self::holds_no_byte_handles`] true across a change that added no handle.
+    pub(crate) fn keep_no_byte_handles(&mut self) {
+        self.0.no_byte_handles = true;
     }
 
     /// What the run declared the variable as. `None` for a value no run declared, whose

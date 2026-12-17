@@ -199,8 +199,15 @@ impl RunPlan {
         if !subject.declared().is_some_and(Declared::accepts_any) {
             return false;
         }
+        let expands = io.has_byte_store() && fused.update.expands_handles();
+        if expands && !subject.holds_no_byte_handles() {
+            return false;
+        }
         if let Inline::Fallback = fused.update.update(io, &mut subject) {
             return false;
+        }
+        if expands {
+            subject.keep_no_byte_handles();
         }
         drop(subject);
         io.fire(fused.update_exec, true);

@@ -5,8 +5,8 @@
 //! its producer writes today, so a reader of JSON cannot tell which form was stored:
 //! [`Cell::to_json`] builds it and [`Serialize`] writes it without building it.
 
-use flow_like_types::Value;
 use flow_like_types::json::{Map, Number};
+use flow_like_types::{Bytes, Value};
 use indexmap::IndexMap;
 use serde::ser::{Serialize, SerializeMap, SerializeSeq, Serializer};
 use std::any::Any;
@@ -140,6 +140,8 @@ pub enum Cell {
     F32s(Arc<Vec<f32>>),
     F64s(Arc<Vec<f64>>),
     I64s(Arc<Vec<i64>>),
+    /// A byte buffer; its JSON view is the array of byte values `json!(bytes)` gives.
+    Bytes(Arc<Bytes>),
     List(Arc<Vec<Cell>>),
     Map(Arc<CellMap>),
     Table(Arc<dyn TableCell>),
@@ -167,6 +169,7 @@ impl Cell {
             Cell::F32s(values) => values.iter().map(|&value| Value::from(value)).collect(),
             Cell::F64s(values) => values.iter().map(|&value| Value::from(value)).collect(),
             Cell::I64s(values) => values.iter().map(|&value| Value::from(value)).collect(),
+            Cell::Bytes(bytes) => bytes.iter().map(|&byte| Value::from(byte)).collect(),
             Cell::List(items) => items.iter().map(Cell::to_json).collect(),
             Cell::Map(fields) => Value::Object(
                 fields
@@ -236,6 +239,7 @@ impl Cell {
             Cell::F32s(values) => Some(values.len()),
             Cell::F64s(values) => Some(values.len()),
             Cell::I64s(values) => Some(values.len()),
+            Cell::Bytes(bytes) => Some(bytes.len()),
             Cell::List(items) => Some(items.len()),
             Cell::Table(table) => table.rows(),
             Cell::Json(value) => value.as_array().map(Vec::len),
@@ -249,6 +253,7 @@ impl Cell {
             Cell::F32s(values) => values.get(index).map(|&value| Cell::F64(f64::from(value))),
             Cell::F64s(values) => values.get(index).copied().map(Cell::F64),
             Cell::I64s(values) => values.get(index).copied().map(Cell::I64),
+            Cell::Bytes(bytes) => bytes.get(index).map(|&byte| Cell::I64(i64::from(byte))),
             Cell::List(items) => items.get(index).cloned(),
             Cell::Table(table) => table.row(index).map(Cell::from),
             Cell::Json(value) => value
@@ -333,6 +338,9 @@ impl Cell {
             Cell::I64s(values) => Some(Cow::Owned(
                 values.iter().map(|&value| value as f64).collect(),
             )),
+            Cell::Bytes(bytes) => Some(Cow::Owned(
+                bytes.iter().map(|&byte| f64::from(byte)).collect(),
+            )),
             Cell::List(items) => items
                 .iter()
                 .map(Cell::as_f64)
@@ -362,6 +370,9 @@ impl Cell {
                 .map(Cow::Owned),
             Cell::I64s(values) => Some(Cow::Owned(
                 values.iter().map(|&value| value as f32).collect(),
+            )),
+            Cell::Bytes(bytes) => Some(Cow::Owned(
+                bytes.iter().map(|&byte| f32::from(byte)).collect(),
             )),
             Cell::List(items) => items
                 .iter()
@@ -462,6 +473,7 @@ typed_from! {
     Vec<f32> => F32s(Arc::new),
     Vec<f64> => F64s(Arc::new),
     Vec<i64> => I64s(Arc::new),
+    Bytes => Bytes(Arc::new),
 }
 
 impl PartialEq for Cell {
@@ -472,6 +484,7 @@ impl PartialEq for Cell {
             (Cell::Str(left), Cell::Str(right)) => left == right,
             (Cell::Bool(left), Cell::Bool(right)) => left == right,
             (Cell::I64(left), Cell::I64(right)) => left == right,
+            (Cell::Bytes(left), Cell::Bytes(right)) => left == right,
             _ => self.to_json() == other.to_json(),
         }
     }
@@ -539,6 +552,11 @@ impl Serialize for Cell {
                 serializer,
                 values.len(),
                 values.iter().map(|&value| JsonInt(value)),
+            ),
+            Cell::Bytes(bytes) => serialize_elements(
+                serializer,
+                bytes.len(),
+                bytes.iter().map(|&byte| u64::from(byte)),
             ),
             Cell::List(items) => serialize_elements(serializer, items.len(), items.iter()),
             Cell::Map(fields) => {
@@ -675,6 +693,7 @@ mod tests {
             f32s in prop::collection::vec(any_f32(), 0..6),
             f64s in prop::collection::vec(any_f64(), 0..6),
             i64s in prop::collection::vec(any_i64(), 0..6),
+            bytes in prop::collection::vec(any::<u8>(), 0..6),
             float in any_f64(),
             int in any_i64(),
             unsigned in any::<u64>(),
@@ -683,6 +702,7 @@ mod tests {
                 (Cell::F32s(Arc::new(f32s.clone())), json!(f32s)),
                 (Cell::F64s(Arc::new(f64s.clone())), json!(f64s)),
                 (Cell::I64s(Arc::new(i64s.clone())), json!(i64s)),
+                (Cell::from(Bytes::from(bytes.clone())), json!(bytes)),
                 (Cell::F64(float), json!(float)),
                 (Cell::I64(int), json!(int)),
                 (Cell::U64(unsigned), json!(unsigned)),
@@ -696,6 +716,18 @@ mod tests {
                 assert_view(&cell, &expected);
                 assert_accessors(&cell, &expected);
             }
+        }
+
+        #[test]
+        fn a_byte_cell_reads_as_its_json_array(bytes in prop::collection::vec(any::<u8>(), 0..40)) {
+            let cell = Cell::from(Bytes::from(bytes.clone()));
+            let json = Cell::from(json!(bytes));
+            prop_assert_eq!(cell.array_len(), json.array_len());
+            for index in 0..=bytes.len() {
+                prop_assert_eq!(cell.array_item(index), json.array_item(index));
+            }
+            prop_assert!(cell == json);
+            prop_assert!(cell == Cell::from(Bytes::from(bytes)));
         }
     }
 

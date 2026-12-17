@@ -15,8 +15,8 @@ use std::sync::Arc;
 #[derive(Default)]
 pub struct PushArrayNode {}
 
-/// `run` copies the array and pushes onto the copy. Without a byte store neither read
-/// materializes anything, so the pushed value is the stored one.
+/// `run` copies the array and pushes onto the copy. Both reads materialize, so a value that
+/// carries a byte handle falls back; any other reads as stored.
 struct InlinePush {
     array_in: InlinePin,
     value: InlinePin,
@@ -26,14 +26,14 @@ struct InlinePush {
 
 impl InlinePush {
     fn apply(&self, io: &mut InlineIo<'_>) -> Option<()> {
-        if io.has_byte_store() {
-            return None;
-        }
         let array_in = io.read(self.array_in)?;
         let Value::Array(items) = array_in.as_ref() else {
             return None;
         };
         let value = io.read(self.value)?;
+        if io.expands(&array_in) || io.expands(&value) {
+            return None;
+        }
         let mut pushed = Vec::with_capacity(items.len() + 1);
         pushed.extend_from_slice(items);
         pushed.push(Arc::unwrap_or_clone(value));
@@ -58,17 +58,21 @@ struct PushInPlace {
 
 impl InlineUpdate for PushInPlace {
     fn update(&self, io: &mut InlineIo<'_>, subject: &mut Value) -> Inline {
-        if io.has_byte_store() {
-            return Inline::Fallback;
-        }
         let Value::Array(items) = subject else {
             return Inline::Fallback;
         };
         let Some(value) = io.read(self.value) else {
             return Inline::Fallback;
         };
+        if io.expands(&value) {
+            return Inline::Fallback;
+        }
         items.push(Arc::unwrap_or_clone(value));
         Inline::Done
+    }
+
+    fn expands_handles(&self) -> bool {
+        true
     }
 }
 

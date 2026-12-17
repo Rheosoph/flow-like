@@ -32,8 +32,8 @@ fn to_text(value: &Value, pretty: bool) -> flow_like_types::Result<String> {
     })
 }
 
-/// `run` reads the value through the byte store, which expands byte handles; without one the
-/// value read is the stored one.
+/// `run` reads the value through the byte store, which expands byte handles; a value without
+/// any reads as stored.
 struct InlineToString {
     value: InlinePin,
     pretty: InlinePin,
@@ -42,10 +42,10 @@ struct InlineToString {
 
 impl InlineToString {
     fn apply(&self, io: &mut InlineIo<'_>) -> Option<()> {
-        if io.has_byte_store() {
+        let value = io.read(self.value)?;
+        if io.expands(&value) {
             return None;
         }
-        let value = io.read(self.value)?;
         let pretty = io.read_bool(self.pretty)?;
         let string = Arc::new(Value::String(to_text(&value, pretty).ok()?));
         io.accepts(self.string, &string).then_some(())?;

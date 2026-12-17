@@ -25,7 +25,7 @@ use crate::flow::node::NodeState;
 use ahash::AHashMap;
 use flow_like_types::dispatch::REQUEST_FILES_STORE_REF;
 use flow_like_types::json::{Map, Number};
-use flow_like_types::{Result, Value, anyhow, bail};
+use flow_like_types::{Bytes, Result, Value, anyhow, bail};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -678,6 +678,7 @@ mod tag {
     pub const LIST: u8 = 9;
     pub const MAP: u8 = 10;
     pub const JSON: u8 = 11;
+    pub const BYTES: u8 = 12;
 }
 
 mod json_tag {
@@ -884,6 +885,11 @@ impl Writer {
                     self.0.extend_from_slice(&value.to_le_bytes());
                 }
             }
+            Cell::Bytes(bytes) => {
+                self.u8(tag::BYTES);
+                self.len(bytes.len());
+                self.0.extend_from_slice(bytes);
+            }
             Cell::List(items) => {
                 self.u8(tag::LIST);
                 self.len(items.len());
@@ -1078,6 +1084,10 @@ impl<'a> Reader<'a> {
                 })?))
             }
             tag::I64S => Cell::I64s(Arc::new(self.numbers(i64::from_le_bytes)?)),
+            tag::BYTES => {
+                let len = self.len()?;
+                Cell::from(Bytes::copy_from_slice(self.take(len)?))
+            }
             tag::LIST => Cell::List(Arc::new(self.list(Self::cell)?)),
             tag::MAP => {
                 let fields: CellMap = self
@@ -1384,6 +1394,9 @@ mod tests {
             Cell::F32s(Arc::new(vec![0.1, f32::MIN_POSITIVE, -2.5])),
             Cell::F64s(Arc::new(vec![0.1, -0.0])),
             Cell::I64s(Arc::new(vec![i64::MIN, 0, i64::MAX])),
+            Cell::from(Bytes::new()),
+            Cell::from(Bytes::from_static(&[0, 1, 127, 128, 255])),
+            Cell::from(Bytes::from(vec![7u8; 20 * 1024])),
             Cell::Map(Arc::new(map)),
             Cell::Json(Arc::new(json!({
                 "z": [1, -1, 18446744073709551615u64, 0.5, "s", null, true, false],

@@ -16,8 +16,8 @@ use std::sync::Arc;
 #[derive(Default)]
 pub struct ArrayLengthNode {}
 
-/// `run` reads a JSON array through the byte store, which expands byte handles; without one
-/// the value read is the stored one.
+/// `run` reads a JSON array through the byte store, which expands byte handles; an array
+/// without any reads as stored.
 struct InlineArrayLength {
     array: InlinePin,
     length: InlinePin,
@@ -25,10 +25,11 @@ struct InlineArrayLength {
 
 impl InlineArrayLength {
     fn apply(&self, io: &mut InlineIo<'_>) -> Option<()> {
-        if io.has_byte_store() {
+        let array = io.read_cell(self.array)?;
+        if io.expands_cell(&array) {
             return None;
         }
-        match io.read_cell(self.array)? {
+        match array {
             Cell::Json(array) => {
                 let length = Arc::new(json!(array.as_array().map_or(0, Vec::len)));
                 io.accepts(self.length, &length).then_some(())?;

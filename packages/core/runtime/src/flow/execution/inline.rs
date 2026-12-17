@@ -9,6 +9,7 @@
 //! have merged.
 
 use super::LogLevel;
+use super::byte_store::{self, INLINE_BYTES_MAX};
 use super::context::ExecutionContext;
 use super::internal_node::InternalNode;
 use super::internal_pin::InternalPin;
@@ -53,6 +54,14 @@ pub trait InlineUpdate: Send + Sync {
     /// Changes `subject` as `run` changes its copy of the input, or falls back before
     /// touching it. `subject` is the variable's value as stored: byte handles stay handles.
     fn update(&self, io: &mut InlineIo<'_>, subject: &mut Value) -> Inline;
+
+    /// Whether `run` reads the input through the byte store, which expands the handles it
+    /// carries. Under a store the plan then updates only a subject without handles, and the
+    /// update falls back on any value it would add that carries one
+    /// ([`InlineIo::expands`]), so the subject stays without.
+    fn expands_handles(&self) -> bool {
+        false
+    }
 }
 
 /// What a node is to the plan besides its op.
@@ -313,10 +322,14 @@ impl<'a> InlineIo<'a> {
         pin.set_shared_value(value);
     }
 
-    /// Whether `set_pin_ref_cell` would store `cell` on this output as it is.
+    /// Whether `set_pin_ref_cell` would store `cell` on this output as it is. A buffer past
+    /// [`INLINE_BYTES_MAX`] would go into the run's store.
     pub fn accepts_cell(&self, pin: InlinePin, cell: &Cell) -> bool {
         match cell {
             Cell::Json(value) => self.accepts(pin, value),
+            Cell::Bytes(bytes) => {
+                bytes.len() <= INLINE_BYTES_MAX && self.pin(pin).data_type != VariableType::Geometry
+            }
             _ => !ExecutionContext::checks_values(self.pin(pin)),
         }
     }
@@ -341,6 +354,19 @@ impl<'a> InlineIo<'a> {
     /// (`evaluate_pin_to_ref`, typed reads) return the stored value unchanged.
     pub fn has_byte_store(&self) -> bool {
         self.scope.byte_store
+    }
+
+    /// Whether a read that materializes (`evaluate_pin_to_ref`, typed reads) gives `run`
+    /// something other than `value`: under a byte store, the handles it carries are expanded,
+    /// or fail when their buffers are gone. An op falls back where this holds for a value it
+    /// reads that way; for any other value the stored one is what `run` reads.
+    pub fn expands(&self, value: &Arc<Value>) -> bool {
+        self.scope.byte_store && byte_store::shared_carries_handle(value)
+    }
+
+    /// [`Self::expands`] for a value in the form its writer wrote it.
+    pub fn expands_cell(&self, cell: &Cell) -> bool {
+        self.scope.byte_store && byte_store::cell_carries_handle(cell)
     }
 
     /// Logs a line as `context.log_message` does: below the run's log level it is dropped.

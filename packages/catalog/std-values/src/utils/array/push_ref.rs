@@ -15,8 +15,8 @@ use std::sync::Arc;
 #[derive(Default)]
 pub struct PushArrayRefNode {}
 
-/// `run` pushes onto the variable's own value through its guard. Without a byte store the
-/// value read materializes nothing, so the pushed value is the stored one.
+/// `run` pushes onto the variable's own value through its guard. Only the pushed value is
+/// read typed, so only one that carries a byte handle falls back.
 struct InlinePushRef {
     var_ref: InlinePin,
     variable: Option<InlineVariable>,
@@ -26,11 +26,11 @@ struct InlinePushRef {
 
 impl InlinePushRef {
     fn apply(&self, io: &mut InlineIo<'_>) -> Option<()> {
-        if io.has_byte_store() {
-            return None;
-        }
         let id = io.read(self.var_ref)?;
         let value = io.read(self.value)?;
+        if io.expands(&value) {
+            return None;
+        }
         let cell = io.variable(self.variable.as_ref(), id.as_str()?)?;
         let mut guard = cell.try_lock().ok()?;
         if !matches!(&*guard, Value::Array(_) | Value::Null) {

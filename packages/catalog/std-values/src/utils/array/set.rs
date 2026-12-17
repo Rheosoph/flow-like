@@ -16,7 +16,7 @@ use std::sync::Arc;
 pub struct SetIndexArrayNode {}
 
 /// `run` reads typed, which expands byte handles when the run holds a byte store; the ops
-/// leave that case to `run`.
+/// leave a value that carries one to `run`.
 struct InlineSetIndex {
     array_in: InlinePin,
     index: InlinePin,
@@ -27,10 +27,11 @@ struct InlineSetIndex {
 
 impl InlineSetIndex {
     fn apply(&self, io: &mut InlineIo<'_>) -> Option<()> {
-        if io.has_byte_store() {
+        let array = io.read(self.array_in)?;
+        if io.expands(&array) {
             return None;
         }
-        let mut array = Arc::unwrap_or_clone(io.read(self.array_in)?);
+        let mut array = Arc::unwrap_or_clone(array);
         set_index(io, self.index, self.value, &mut array)?;
         let array_out = Arc::new(array);
         io.accepts(self.array_out, &array_out).then_some(())?;
@@ -54,14 +55,16 @@ struct SetIndexInPlace {
 
 impl InlineUpdate for SetIndexInPlace {
     fn update(&self, io: &mut InlineIo<'_>, subject: &mut Value) -> Inline {
-        if io.has_byte_store() {
-            return Inline::Fallback;
-        }
         set_index(io, self.index, self.value, subject).into()
+    }
+
+    fn expands_handles(&self) -> bool {
+        true
     }
 }
 
-/// Replaces the element as `run` does, or changes nothing where `run` fails.
+/// Replaces the element as `run` does, or changes nothing where `run` fails or would expand
+/// the value.
 fn set_index(
     io: &InlineIo<'_>,
     index: InlinePin,
@@ -73,6 +76,9 @@ fn set_index(
     };
     let index = usize::try_from(io.read_i64(index)?).ok()?;
     let value = io.read(value)?;
+    if io.expands(&value) {
+        return None;
+    }
     *items.get_mut(index)? = Arc::unwrap_or_clone(value);
     Some(())
 }

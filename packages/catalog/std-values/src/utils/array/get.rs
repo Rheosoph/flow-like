@@ -16,8 +16,8 @@ use std::sync::Arc;
 #[derive(Default)]
 pub struct GetArrayElementNode {}
 
-/// `run` reads a JSON array through the byte store, which expands byte handles; without one
-/// the value read is the stored one.
+/// `run` reads a JSON array through the byte store, which expands byte handles; an array
+/// without any reads as stored.
 struct InlineArrayGet {
     array: InlinePin,
     index: InlinePin,
@@ -27,10 +27,10 @@ struct InlineArrayGet {
 
 impl InlineArrayGet {
     fn apply(&self, io: &mut InlineIo<'_>) -> Option<()> {
-        if io.has_byte_store() {
+        let array = io.read_cell(self.array)?;
+        if io.expands_cell(&array) {
             return None;
         }
-        let array = io.read_cell(self.array)?;
         let index = usize::try_from(io.read_i64(self.index)?).ok();
         let (element, missing) = match &array {
             Cell::Json(array) => (
