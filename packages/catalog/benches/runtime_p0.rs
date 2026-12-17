@@ -153,6 +153,43 @@ fn fanout_document() -> Value {
     json::json!({ "doc": Value::Object(doc) })
 }
 
+const SMALL_BYTES: usize = 4 * 1024;
+const LARGE_BYTES: usize = 20 * 1024;
+
+/// A 4 KiB buffer per iteration: text to bytes, base64 and back, sliced, measured.
+fn bytes_small_source(n: usize) -> String {
+    let text = "b".repeat(SMALL_BYTES);
+    format!(
+        "@description(\"Benchmark result\") @category(\"Benchmark\")\nlet result = 0\n\n\
+         eventsSimple() {{\n    let i = 0\n    let total = 0\n    \
+         while (control::whileLoop({{ condition: i < {n}, maxIter: {n} }})) {{\n        \
+         total = total + bytes::length({{ bytes: bytes::slice({{ bytes: bytes::fromBase64({{ input: bytes::toBase64({{ input: bytes::fromText({{ text: \"{text}\" }}).bytes }}).output }}).output, start: 1 }}).result }}).length\n        \
+         i = i + 1\n    }}\n    result = total\n}}\n"
+    )
+}
+
+/// A push loop, then a get loop, after the run has made one buffer of `buffer` bytes: past
+/// 16 KiB the run holds a byte store. The buffer is written to `result` first, because a
+/// `let` of a pure expression is only evaluated where it is read.
+fn array_after_bytes_source(n: usize, buffer: usize) -> String {
+    let text = "b".repeat(buffer);
+    format!(
+        "@description(\"Benchmark result\") @category(\"Benchmark\")\nlet result = 0\n\
+         @description(\"Array grown by push\") @category(\"Benchmark\")\nlet items: int[] = []\n\n\
+         eventsSimple() {{\n    \
+         result = bytes::length({{ bytes: bytes::fromText({{ text: \"{text}\" }}).bytes }}).length\n    \
+         let i = 0\n    \
+         while (control::whileLoop({{ condition: i < {n}, maxIter: {n} }})) {{\n        \
+         items = array::push({{ arrayIn: items, value: i }})\n        \
+         i = i + 1\n    }}\n    \
+         let j = 0\n    let total = 0\n    \
+         while (control::whileLoop({{ condition: j < {n}, maxIter: {n} }})) {{\n        \
+         total = int::add({{ integer1: total, integer2: array::get({{ arrayIn: items, index: j }}).element }})\n        \
+         j = j + 1\n    }}\n    \
+         result = result + total + array::length({{ array: items }})\n}}\n"
+    )
+}
+
 fn sum_mod7(n: usize) -> i64 {
     (0..n as i64).map(|v| v % 7).sum()
 }
@@ -224,6 +261,25 @@ fn workloads() -> Vec<Workload> {
     }
     for n in [1_000, 10_000] {
         all.push(workload("lance_loop", "lance_loop", n, (0..n as i64).sum()));
+    }
+    for n in [100, 1_000] {
+        all.push(Workload {
+            group: "bytes_small",
+            name: n.to_string(),
+            source: bytes_small_source(n),
+            payload: None,
+            expected: (n * (SMALL_BYTES - 1)) as i64,
+        });
+    }
+    for (store, buffer) in [("no_store", SMALL_BYTES), ("store", LARGE_BYTES)] {
+        let n = 4_000;
+        all.push(Workload {
+            group: "array_after_bytes",
+            name: format!("{store}/{n}"),
+            source: array_after_bytes_source(n, buffer),
+            payload: None,
+            expected: (0..n as i64).sum::<i64>() + n as i64 + buffer as i64,
+        });
     }
 
     all
