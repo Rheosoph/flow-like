@@ -1,0 +1,75 @@
+@description("A byte buffer kept in a variable") @category("Parity")
+let data: bytes[] = []
+@description("Fields holding the buffer as it was written") @category("Parity")
+let record: Struct = {}
+@description("A list read out of record, then grown in place") @category("Parity")
+let stash: any[] = []
+@description("stash as the loop left it") @category("Parity")
+let grown: any[] = []
+@description("Grown by reference with byte values") @category("Parity")
+let refs: any[] = []
+@description("Rewritten slot by slot with record") @category("Parity")
+let grid: any[] = [0, 0, 0]
+@description("Lengths and elements of small buffers") @category("Parity")
+let counts: int[] = []
+@description("Plain integers grown after the run made its buffers") @category("Parity")
+let items: int[] = []
+@description("Sum of the reads") @category("Parity")
+let total = 0
+@description("Buffers rendered as JSON") @category("Parity")
+let rendered = ""
+@description("The buffer read back as text") @category("Parity")
+let text = ""
+@description("The buffer read out of the list") @category("Parity")
+let picked: any[] = []
+@description("The list copied with record pushed") @category("Parity")
+let copy: any[] = []
+@description("The list copied with its first slot replaced") @category("Parity")
+let patched: any[] = []
+@description("70 integers, read often enough to be remembered") @category("Parity")
+let wide: int[] = []
+@description("Holds a copy of wide with the buffer in its last slot") @category("Parity")
+let holder: Struct = {}
+@description("The copy read back out of holder") @category("Parity")
+let long: any[] = []
+@description("The last slot of long, read in the loop") @category("Parity")
+let last: any[] = []
+
+eventsSimple() {
+    data = bytes::fromText({ text: "__TEXT__" }).bytes
+    record = struct::set({ structIn: record, field: "list", value: [1, 2] })
+    record = struct::set({ structIn: record, field: "list[1]", value: data })
+    stash = struct::get({ struct: record, field: "list" }).value
+    picked = array::get({ arrayIn: stash, index: 1 }).element
+    copy = array::push({ arrayIn: struct::get({ struct: record, field: "list" }).value, value: record })
+    patched = array::setIndex({ arrayIn: struct::get({ struct: record, field: "list" }).value, index: 0, value: 5 })
+    let k = 0
+    while (control::whileLoop({ condition: k < 70, maxIter: 70 })) {
+        wide = array::push({ arrayIn: wide, value: k })
+        k = k + 1
+    }
+    holder = struct::set({ structIn: holder, field: "long", value: wide })
+    holder = struct::set({ structIn: holder, field: "long[69]", value: data })
+    long = struct::get({ struct: holder, field: "long" }).value
+    let i = 0
+    while (control::whileLoop({ condition: i < 4, maxIter: 4 })) {
+        total = int::add({ integer1: total, integer2: array::get({ arrayIn: wide, index: i }).element })
+        last = array::get({ arrayIn: long, index: 69 }).element
+        const small = bytes::slice({ bytes: bytes::fromHex({ input: "00017f80ff" }).output, start: i % 2, length: 3 }).result
+        counts = array::push({ arrayIn: counts, value: bytes::length({ bytes: small }).length })
+        counts = array::push({ arrayIn: counts, value: array::length({ array: small }) })
+        counts = array::push({ arrayIn: counts, value: array::get({ arrayIn: small, index: 0 }).element })
+        total = total + bytes::length({ bytes: data }).length + array::length({ array: data }) + array::length({ array: stash })
+        stash = array::push({ arrayIn: stash, value: i })
+        items = array::push({ arrayIn: items, value: array::length({ array: items }) })
+        total = int::add({ integer1: total, integer2: array::get({ arrayIn: items, index: i }).element })
+        array::pushRef({ varRef: "refs", value: small })
+        grid = array::setIndex({ arrayIn: grid, index: i % 3, value: record })
+        i = i + 1
+    }
+    array::pushRef({ varRef: "refs", value: record })
+    grown = stash
+    stash = array::push({ arrayIn: stash, value: record })
+    rendered = json::stringify({ value: record, pretty: false }) + json::stringify({ value: bytes::fromText({ text: "hi" }).bytes, pretty: false })
+    text = bytes::toText({ bytes: bytes::concat({ bytes: data, bytes: bytes::fromText({ text: "!" }).bytes }) }).text
+}

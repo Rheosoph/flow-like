@@ -16,6 +16,7 @@ use flow_like::{
         compiled::{CompiledRunTemplate, ExecutionPlan},
         execution::{
             FrameAt, FrameEntry, InternalRun, LogLevel, RunCheckpoint, RunPayload,
+            byte_store::{INLINE_BYTES_MAX, handle_hash},
             plan_run::ExecutionEngine,
         },
     },
@@ -567,6 +568,7 @@ async fn runs_resumed_from_a_checkpoint_end_as_uninterrupted_runs() {
     let state = catalog_state().await;
     let floats = include_str!("fixtures/engine_parity_floats.flowscript").replace("__TAIL__", "");
     let loops = loops_fixture();
+    let bytes = bytes_fixture(3);
     for (name, source) in [
         (
             "engine_parity",
@@ -590,6 +592,7 @@ async fn runs_resumed_from_a_checkpoint_end_as_uninterrupted_runs() {
         ),
         ("floats", floats.as_str()),
         ("loops", loops.as_str()),
+        ("bytes", bytes.as_str()),
         (
             "loops_nested",
             include_str!("fixtures/engine_parity_loops_nested.flowscript"),
@@ -686,6 +689,70 @@ async fn engines_agree_when_an_update_fails() {
             );
         }
     }
+}
+
+fn bytes_fixture(len: usize) -> String {
+    include_str!("fixtures/engine_parity_bytes.flowscript").replace("__TEXT__", &"b".repeat(len))
+}
+
+/// Buffers up to 16 KiB travel as byte cells, which array ops read as their bytes. A larger
+/// one goes into the run's byte store as a handle: an op whose input carries the handle runs
+/// through its logic, which expands it, and a fused update of a variable holding one runs
+/// there once, after which the variable holds none. Ops on values without handles stay
+/// inline while the run holds a store. The 70-member lists are long enough for the ops to
+/// remember their scans.
+#[flow_like_types::tokio::test(flavor = "multi_thread")]
+async fn engines_agree_on_byte_buffers() {
+    for len in [3, INLINE_BYTES_MAX + 1] {
+        let case = format!("a buffer of {len} bytes");
+        let outcome = assert_engines_agree(&case, &bytes_fixture(len)).await;
+        assert_eq!(outcome.status, "Success", "{case}");
+        let buffer = json!(vec![b'b'; len]);
+        let record = json!({"list": [1, buffer]});
+        let data = &outcome.variables["data"];
+        assert_eq!(
+            handle_hash(data).is_some(),
+            len > INLINE_BYTES_MAX,
+            "{case}"
+        );
+        if len <= INLINE_BYTES_MAX {
+            assert_eq!(*data, buffer, "{case}");
+            assert_eq!(outcome.variables["record"], record, "{case}");
+        }
+        let wide: Vec<i64> = (0..70).collect();
+        let mut long: Vec<Value> = wide[..69].iter().map(|&n| json!(n)).collect();
+        long.push(data.clone());
+        assert_eq!(outcome.variables["long"], Value::Array(long), "{case}");
+        let head = json!([0, 1, 127]);
+        let tail = json!([1, 127, 128]);
+        for (name, value) in [
+            ("wide", json!(wide)),
+            ("last", buffer.clone()),
+            ("grown", json!([1, buffer, 0, 1, 2, 3])),
+            ("stash", json!([1, buffer, 0, 1, 2, 3, record])),
+            ("picked", buffer.clone()),
+            ("copy", json!([1, buffer, record])),
+            ("patched", json!([5, buffer])),
+            ("refs", json!([head, tail, head, tail, record])),
+            ("grid", json!([record, record, record])),
+            ("counts", json!([3, 3, 0, 3, 3, 1, 3, 3, 0, 3, 3, 1])),
+            ("items", json!([0, 1, 2, 3])),
+            ("total", json!(8 * len + 14 + 6 + 6)),
+            (
+                "rendered",
+                json!(format!("{}[104,105]", record.to_string())),
+            ),
+            ("text", json!(format!("{}!", "b".repeat(len)))),
+        ] {
+            assert_eq!(outcome.variables[name], value, "{case}: {name}");
+        }
+    }
+    assert_eq!(
+        fused_variables(&catalog_state().await, &bytes_fixture(3)).await,
+        [
+            "grid", "holder", "holder", "items", "record", "record", "stash", "stash", "wide"
+        ]
+    );
 }
 
 const SUM: [f64; 3] = [4.0, 3.0, 0.0];
