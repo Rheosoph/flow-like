@@ -64,6 +64,7 @@ export * from "./signed-upload";
 export * from "./locked-storage";
 export * from "./storage-batching";
 export * from "./temporary-upload-batch";
+export * from "./temporary-multipart";
 export * from "./temporary-upload-cache";
 export * from "./css-utils";
 export * from "./search-index";

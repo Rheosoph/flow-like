@@ -1,5 +1,6 @@
 import {
 	buildContentDisposition,
+	createTemporaryMultipartApi,
 	getOrUploadTemporaryFile,
 	uploadTemporaryFilesInBatches,
 } from "@flow-like/flow-like-ui";
@@ -151,6 +152,10 @@ export class WebHelperState implements IHelperState {
 			scope,
 			onProgress: options?.onProgress,
 			signal: options?.signal,
+			multipart: createTemporaryMultipartApi(
+				<T>(path: string, body: unknown) => apiPost<T>(path, body, auth),
+				appId,
+			),
 			presign: async (batch) => {
 				const response = await apiPost<ITemporaryFileBatchResponse>(
 					"tmp/batch",

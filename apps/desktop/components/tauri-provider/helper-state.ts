@@ -5,6 +5,7 @@ import {
 	type ITemporaryUploadExecutionTarget,
 	type ITemporaryUploadedFile,
 	buildContentDisposition,
+	createTemporaryMultipartApi,
 	getOrUploadTemporaryFile,
 	temporaryFilesDb,
 	uploadTemporaryFilesInBatches,
@@ -212,6 +213,10 @@ export class HelperState implements IHelperState {
 			scope,
 			onProgress: options?.onProgress,
 			signal: options?.signal,
+			multipart: createTemporaryMultipartApi(
+				<T>(path: string, body: unknown) => post<T>(profile, path, body, auth),
+				appId,
+			),
 			presign: async (batch) => {
 				const response = await post<ITemporaryFileBatchResponse>(
 					profile,
