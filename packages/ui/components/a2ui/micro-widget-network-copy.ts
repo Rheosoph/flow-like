@@ -296,7 +296,7 @@ export const WIDGET_CAPABILITY_COPY: Readonly<
 		description: (t) =>
 			t(
 				"widgetCapabilityUploadsDescription",
-				"The widget may send files you pick to this app's temporary storage (up to 25 MB each), where the app's workflows can read them.",
+				"The widget may send files you pick to this app's temporary storage (up to 5 GB each), where the app's workflows can read them.",
 			),
 	},
 	realtime: {

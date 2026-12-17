@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, jest, test } from "bun:test";
 import {
 	type FlwEnvelope,
 	type InitCapabilities,
@@ -33,7 +33,16 @@ function setup(capabilities: InitCapabilities = { uploads: true }) {
 				"instance",
 			),
 		);
-	return { client, messages, reply };
+	const progress = (requestId: string, loaded: number, total: number) =>
+		client.handle(
+			createEnvelope(
+				"file:progress",
+				{ requestId, loaded, total },
+				"nonce",
+				"instance",
+			),
+		);
+	return { client, messages, reply, progress };
 }
 
 const handleFor = (name: string): WidgetFile => ({
@@ -68,7 +77,10 @@ describe("widget upload client", () => {
 
 	test("rejects files over the limit before posting", async () => {
 		const { client, messages } = setup();
-		const large = new Blob([new Uint8Array(MAX_WIDGET_UPLOAD_BYTES + 1)]);
+		const large = new Blob(["x"]);
+		Object.defineProperty(large, "size", {
+			value: MAX_WIDGET_UPLOAD_BYTES + 1,
+		});
 		await expect(client.uploadFile(large)).rejects.toMatchObject({
 			code: "too-large",
 		});
@@ -104,6 +116,10 @@ describe("widget upload client", () => {
 		await expect(malformed).rejects.toMatchObject({ code: "failed" });
 	});
 
+	test("the upload limit is 5 GiB", () => {
+		expect(MAX_WIDGET_UPLOAD_BYTES).toBe(5 * 1024 ** 3);
+	});
+
 	test("abort posts a cancel to the host", async () => {
 		const { client, messages } = setup();
 		const controller = new AbortController();
@@ -113,6 +129,70 @@ describe("widget upload client", () => {
 		controller.abort();
 		await expect(result).rejects.toThrow(/aborted/);
 		expect(messages[1]?.type).toBe("file:cancel");
+	});
+
+	test("onProgress receives valid progress for its own request only", async () => {
+		const { client, messages, progress } = setup();
+		const calls: [number, number][] = [];
+		const first = client.uploadFile(new Blob(["x"]), {
+			onProgress: (loaded, total) => calls.push([loaded, total]),
+		});
+		const other = client.uploadFile(new Blob(["x"])).catch(() => undefined);
+		const id = (messages[0]?.payload as FileUploadPayload).requestId;
+		progress(id, 1, 5);
+		progress("other-id", 2, 5);
+		progress(id, Number.NaN, 5);
+		progress(id, -1, 5);
+		progress(id, 2, Number.POSITIVE_INFINITY);
+		client.handle(
+			createEnvelope("file:progress", { requestId: 7 } as never, "n", "i"),
+		);
+		progress(id, 5, 5);
+		expect(calls).toEqual([
+			[1, 5],
+			[5, 5],
+		]);
+		client.dispose();
+		await expect(first).rejects.toMatchObject({ code: "disposed" });
+		await other;
+	});
+
+	test("a throwing onProgress does not break the upload", async () => {
+		const { client, messages, progress, reply } = setup();
+		const result = client.uploadFile(new Blob(["x"]), {
+			onProgress: () => {
+				throw new Error("boom");
+			},
+		});
+		const id = (messages[0]?.payload as FileUploadPayload).requestId;
+		progress(id, 1, 2);
+		reply(id, { ok: true, file: handleFor("x") });
+		expect(await result).toEqual(handleFor("x"));
+		client.dispose();
+	});
+
+	test("the stall timeout restarts on progress", async () => {
+		jest.useFakeTimers();
+		try {
+			const { client, messages, progress } = setup();
+			const result = client.uploadFile(new Blob(["x"]));
+			const settled = result.then(
+				() => "ok",
+				(error: WidgetUploadError) => error.code,
+			);
+			const id = (messages[0]?.payload as FileUploadPayload).requestId;
+			jest.advanceTimersByTime(9 * 60_000);
+			progress(id, 1, 2);
+			jest.advanceTimersByTime(9 * 60_000);
+			progress(id, 2, 2);
+			jest.advanceTimersByTime(9 * 60_000);
+			expect(messages.map((message) => message.type)).toEqual(["file:upload"]);
+			jest.advanceTimersByTime(60_000);
+			expect(await settled).toBe("timeout");
+			expect(messages.at(-1)?.type).toBe("file:cancel");
+		} finally {
+			jest.useRealTimers();
+		}
 	});
 
 	test("dispose cancels pending uploads", async () => {

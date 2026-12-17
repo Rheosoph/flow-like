@@ -1,4 +1,5 @@
 import {
+	type FileProgressPayload,
 	type FileResultPayload,
 	type FlwEnvelope,
 	MAX_WIDGET_UPLOADS_IN_FLIGHT,
@@ -7,6 +8,7 @@ import {
 	type WidgetUploadErrorCode,
 	isWidgetFile,
 } from "@flow-like/widget-sdk";
+import type { BulkUploadProgressCallback } from "../../lib/bulk-upload";
 import {
 	type ITemporaryUploadResult,
 	uploadTemporaryFilesLocally,
@@ -20,6 +22,7 @@ import type {
 import { TokenBucket } from "./micro-widget-host";
 
 export const MAX_WIDGET_UPLOADS_PER_MINUTE = 20;
+export const WIDGET_UPLOAD_PROGRESS_INTERVAL_MS = 250;
 
 const REQUEST_ID = /^[a-zA-Z0-9_-]{1,128}$/;
 const MIME_TYPE = /^[\w!#$&^.+-]{1,127}\/[\w!#$&^.+-]{1,127}$/;
@@ -66,6 +69,7 @@ export type WidgetUploadOutcome =
 export type WidgetUploadFunction = (
 	file: File,
 	signal: AbortSignal,
+	onProgress: (loaded: number, total: number) => void,
 ) => Promise<WidgetUploadOutcome>;
 
 export function mintWidgetFileHandle(): string {
@@ -187,6 +191,7 @@ export function createMicroWidgetUpload(options: {
 	enabled: () => boolean;
 	upload: WidgetUploadFunction;
 	result: (payload: FileResultPayload) => void;
+	progress: (payload: FileProgressPayload) => void;
 	now?: () => number;
 }) {
 	let disposed = false;
@@ -217,8 +222,16 @@ export function createMicroWidgetUpload(options: {
 		handle: Omit<WidgetFile, "$flwFile">,
 	) {
 		let outcome: WidgetUploadOutcome;
+		let lastProgress = Number.NEGATIVE_INFINITY;
+		const onProgress = (loaded: number, total: number) => {
+			if (disposed || inFlight.get(requestId) !== controller) return;
+			const at = now();
+			if (at - lastProgress < WIDGET_UPLOAD_PROGRESS_INTERVAL_MS) return;
+			lastProgress = at;
+			options.progress({ requestId, loaded, total });
+		};
 		try {
-			outcome = await options.upload(file, controller.signal);
+			outcome = await options.upload(file, controller.signal, onProgress);
 		} catch {
 			outcome = { ok: false, error: "failed" };
 		}
@@ -340,12 +353,14 @@ async function uploadTemporaryFile(
 	appId: string,
 	executionTarget: ITemporaryUploadExecutionTarget | undefined,
 	signal: AbortSignal,
+	onProgress: BulkUploadProgressCallback,
 ) {
 	if (helper.filesToTemporaryFiles)
 		return helper.filesToTemporaryFiles([file], {
 			appId,
 			executionTarget,
 			signal,
+			onProgress,
 		});
 	return uploadTemporaryFilesLocally(
 		[file],
@@ -358,7 +373,7 @@ async function uploadTemporaryFile(
 			)) ?? {
 				url: await helper.fileToUrl(item, false, appId, executionTarget),
 			},
-		{ signal },
+		{ signal, onProgress },
 	);
 }
 
@@ -389,6 +404,7 @@ export async function uploadWidgetFile(
 	file: File,
 	target: WidgetUploadTarget,
 	signal: AbortSignal,
+	onProgress: (loaded: number, total: number) => void,
 ): Promise<WidgetUploadOutcome> {
 	const { helper, appId } = target;
 	if (!appId || (!helper.filesToTemporaryFiles && !helper.fileToTemporaryFile))
@@ -413,6 +429,11 @@ export async function uploadWidgetFile(
 			appId,
 			executionTarget,
 			signal,
+			(percent, detail) =>
+				onProgress(
+					detail?.uploadedBytes ?? Math.round((percent / 100) * file.size),
+					file.size,
+				),
 		);
 	} catch {
 		return failure;

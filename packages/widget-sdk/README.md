@@ -451,21 +451,25 @@ export function AttachFiles() {
 }
 ```
 
-Uploads are for signed-in viewers only. A file may be at most 25 MB
+Uploads are for signed-in viewers only. A file may be at most 5 GB
 (`MAX_WIDGET_UPLOAD_BYTES`), and at most 4 uploads run at once per widget
 (`MAX_WIDGET_UPLOADS_IN_FLIGHT`). `options.name` replaces the file name, and
-`options.signal` cancels the upload with an `AbortError`. Other failures reject
+`options.signal` cancels the upload with an `AbortError`. `options.onProgress(loaded,
+total)` is called as the host reports bytes transferred (about four times a
+second at most); an exception it throws is ignored. Large files transfer in
+parts, so the upload only times out after 10 minutes without progress. Other
+failures reject
 with a `WidgetUploadError` whose `code` is one of:
 
 | Code | Meaning |
 | --- | --- |
 | `not-granted` | No `uploads` grant: undeclared, declined, preview or standalone mode |
-| `too-large` | The file exceeds 25 MB |
+| `too-large` | The file exceeds 5 GB |
 | `busy` | Too many uploads in flight or in the last minute |
 | `sign-in-required` | The viewer is not signed in |
 | `unavailable` | The host cannot store files here |
 | `failed` | The upload failed |
-| `timeout` | No result within 10 minutes |
+| `timeout` | No result or progress for 10 minutes |
 | `disposed` | The widget was torn down |
 
 Never send file bytes, base64 or data URLs through events. Hosted runs cap a

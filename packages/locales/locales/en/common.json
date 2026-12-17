@@ -4121,7 +4121,7 @@
 	"widgetCapabilityThreads": "Parallel threads",
 	"widgetCapabilityThreadsDescription": "The widget may run on several processor cores with shared memory and precise timers. Its frame runs isolated in its own browser process, and images and fonts it loads from other sites are fetched without cookies. Only Chromium-based browsers support this; elsewhere the widget runs on one thread.",
 	"widgetCapabilityUploads": "File uploads",
-	"widgetCapabilityUploadsDescription": "The widget may send files you pick to this app's temporary storage (up to 25 MB each), where the app's workflows can read them.",
+	"widgetCapabilityUploadsDescription": "The widget may send files you pick to this app's temporary storage (up to 5 GB each), where the app's workflows can read them.",
 	"widgetCapabilityWasm": "WebAssembly",
 	"widgetCapabilityWasmDescription": "The widget may compile and run WebAssembly modules shipped in its bundle.",
 	"widgetCapabilityWorkers": "Background workers",

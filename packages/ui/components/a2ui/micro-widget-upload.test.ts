@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+	type FileProgressPayload,
 	type FileResultPayload,
 	MAX_WIDGET_UPLOAD_BYTES,
 	WIDGET_FILE_HANDLE_PATTERN,
@@ -44,6 +45,7 @@ function harness(
 	} = {},
 ) {
 	const results: FileResultPayload[] = [];
+	const progress: FileProgressPayload[] = [];
 	const uploads: { file: File; signal: AbortSignal }[] = [];
 	const controller = createMicroWidgetUpload({
 		enabled: options.enabled ?? (() => true),
@@ -54,6 +56,7 @@ function harness(
 				return { ok: true, url: SIGNED_URL, flowPath: FLOW_PATH };
 			}),
 		result: (payload) => results.push(payload),
+		progress: (payload) => progress.push(payload),
 		now: options.now,
 	});
 	const send = (
@@ -72,7 +75,7 @@ function harness(
 			mimeType: "application/pdf",
 			...extra,
 		});
-	return { controller, results, uploads, send, request };
+	return { controller, results, progress, uploads, send, request };
 }
 
 function oversized(): Blob {
@@ -234,6 +237,60 @@ describe("createMicroWidgetUpload", () => {
 		gate.resolve({ ok: true, url: SIGNED_URL, flowPath: FLOW_PATH });
 		await tick();
 		expect(results).toEqual([]);
+	});
+
+	test("progress is forwarded at most once per interval", async () => {
+		let clock = 0;
+		const gate = deferred<WidgetUploadOutcome>();
+		let report: (loaded: number, total: number) => void = () => {};
+		const { progress, request } = harness({
+			now: () => clock,
+			upload: (_file, _signal, onProgress) => {
+				report = onProgress;
+				return gate.promise;
+			},
+		});
+		request("a");
+		report(1, 10);
+		clock = 100;
+		report(2, 10);
+		clock = 250;
+		report(3, 10);
+		expect(progress).toEqual([
+			{ requestId: "a", loaded: 1, total: 10 },
+			{ requestId: "a", loaded: 3, total: 10 },
+		]);
+		gate.resolve({ ok: true, url: SIGNED_URL });
+	});
+
+	test("no progress after the result, a cancel or dispose", async () => {
+		let clock = 0;
+		const gates = Array.from({ length: 3 }, () =>
+			deferred<WidgetUploadOutcome>(),
+		);
+		const reports: ((loaded: number, total: number) => void)[] = [];
+		const { controller, progress, request, send } = harness({
+			now: () => {
+				clock += 1000;
+				return clock;
+			},
+			upload: (_file, _signal, onProgress) => {
+				reports.push(onProgress);
+				return gates[reports.length - 1].promise;
+			},
+		});
+		request("a");
+		request("b");
+		gates[0].resolve({ ok: true, url: SIGNED_URL });
+		await tick();
+		reports[0](5, 5);
+		send("file:cancel", { requestId: "b" });
+		reports[1](1, 5);
+		expect(progress).toEqual([]);
+		request("c");
+		controller.dispose();
+		reports[2](1, 5);
+		expect(progress).toEqual([]);
 	});
 
 	test("failures reach the widget as generic codes only", async () => {
@@ -440,6 +497,7 @@ describe("resolveWidgetFileHandles", () => {
 describe("uploadWidgetFile", () => {
 	const file = new File(["hello"], "a.pdf", { type: "application/pdf" });
 	const signal = new AbortController().signal;
+	const noProgress = () => {};
 
 	function target(
 		helper: Partial<IHelperState>,
@@ -477,10 +535,19 @@ describe("uploadWidgetFile", () => {
 				{ executionTarget: async () => "remote" },
 			),
 			signal,
+			noProgress,
 		);
 		expect(outcome).toEqual({ ok: true, url: SIGNED_URL, flowPath: FLOW_PATH });
 		expect(calls).toEqual([
-			[[file], { appId: "app-1", executionTarget: "remote", signal }],
+			[
+				[file],
+				{
+					appId: "app-1",
+					executionTarget: "remote",
+					signal,
+					onProgress: expect.any(Function),
+				},
+			],
 		]);
 	});
 
@@ -495,6 +562,7 @@ describe("uploadWidgetFile", () => {
 					],
 				}),
 				signal,
+				noProgress,
 			),
 		).toEqual({ ok: true, url });
 	});
@@ -513,6 +581,7 @@ describe("uploadWidgetFile", () => {
 					{ signedIn: false },
 				),
 				signal,
+				noProgress,
 			),
 		).toEqual({ ok: false, error: "sign-in-required" });
 	});
@@ -530,6 +599,7 @@ describe("uploadWidgetFile", () => {
 					{ signedIn: false },
 				),
 				signal,
+				noProgress,
 			),
 		).toEqual({ ok: false, error: "sign-in-required" });
 	});
@@ -544,6 +614,7 @@ describe("uploadWidgetFile", () => {
 					],
 				}),
 				signal,
+				noProgress,
 			),
 		).toEqual({ ok: false, error: "failed" });
 	});
@@ -555,9 +626,16 @@ describe("uploadWidgetFile", () => {
 			},
 		});
 		expect(
-			await uploadWidgetFile(file, { ...bulk, appId: undefined }, signal),
+			await uploadWidgetFile(
+				file,
+				{ ...bulk, appId: undefined },
+				signal,
+				noProgress,
+			),
 		).toEqual({ ok: false, error: "unavailable" });
-		expect(await uploadWidgetFile(file, target({}), signal)).toEqual({
+		expect(
+			await uploadWidgetFile(file, target({}), signal, noProgress),
+		).toEqual({
 			ok: false,
 			error: "unavailable",
 		});
@@ -569,13 +647,53 @@ describe("uploadWidgetFile", () => {
 				throw new Error("Method not implemented.");
 			},
 		});
-		expect(await uploadWidgetFile(file, hosted, signal)).toEqual({
+		expect(await uploadWidgetFile(file, hosted, signal, noProgress)).toEqual({
 			ok: false,
 			error: "unavailable",
 		});
 		expect(
-			await uploadWidgetFile(file, { ...hosted, signedIn: false }, signal),
+			await uploadWidgetFile(
+				file,
+				{ ...hosted, signedIn: false },
+				signal,
+				noProgress,
+			),
 		).toEqual({ ok: false, error: "unavailable" });
+	});
+
+	test("reports uploaded bytes, or the percentage of the file size", async () => {
+		const reports: [number, number][] = [];
+		await uploadWidgetFile(
+			file,
+			target({
+				filesToTemporaryFiles: async (files, options) => {
+					options?.onProgress?.(40, {
+						uploadedBytes: 3,
+					} as never);
+					options?.onProgress?.(60);
+					return [{ file: files[0], uploaded: { url: SIGNED_URL } }];
+				},
+			}),
+			signal,
+			(loaded, total) => reports.push([loaded, total]),
+		);
+		expect(reports).toEqual([
+			[3, file.size],
+			[Math.round(0.6 * file.size), file.size],
+		]);
+	});
+
+	test("the local fallback forwards progress too", async () => {
+		const reports: [number, number][] = [];
+		await uploadWidgetFile(
+			file,
+			target({
+				fileToTemporaryFile: async () => ({ url: SIGNED_URL }),
+			}),
+			signal,
+			(loaded, total) => reports.push([loaded, total]),
+		);
+		expect(reports.every(([loaded, total]) => loaded <= total)).toBe(true);
 	});
 
 	test("the single-file fallback is used like a FileInput", async () => {
@@ -593,6 +711,7 @@ describe("uploadWidgetFile", () => {
 					{ executionTarget: async () => "local" },
 				),
 				signal,
+				noProgress,
 			),
 		).toEqual({ ok: true, url: SIGNED_URL, flowPath: FLOW_PATH });
 		expect(calls).toEqual([[false, "app-1", "local"]]);
@@ -608,6 +727,7 @@ describe("uploadWidgetFile", () => {
 					],
 				}),
 				signal,
+				noProgress,
 			);
 		expect(await result("")).toEqual({ ok: false, error: "unavailable" });
 		expect(await result("data:application/pdf;base64,aGVsbG8=")).toEqual({
@@ -630,6 +750,7 @@ describe("uploadWidgetFile", () => {
 					],
 				}),
 				signal,
+				noProgress,
 			);
 		expect(await result({ url: "", flowPath: FLOW_PATH })).toEqual({
 			ok: true,

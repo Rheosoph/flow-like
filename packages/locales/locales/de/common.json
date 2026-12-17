@@ -4121,7 +4121,7 @@
 	"widgetCapabilityThreads": "Parallele Threads",
 	"widgetCapabilityThreadsDescription": "Das Widget darf auf mehreren Prozessorkernen mit gemeinsamem Speicher und präzisen Zeitgebern laufen. Sein Frame läuft isoliert in einem eigenen Browserprozess, und Bilder und Schriften, die es von anderen Websites lädt, werden ohne Cookies abgerufen. Das funktioniert nur in Chromium-basierten Browsern; anderswo läuft das Widget auf einem Thread.",
 	"widgetCapabilityUploads": "Datei-Uploads",
-	"widgetCapabilityUploadsDescription": "Das Widget darf Dateien, die du auswählst, in den temporären Speicher dieser App senden (bis zu 25 MB pro Datei), wo die Workflows der App sie lesen können.",
+	"widgetCapabilityUploadsDescription": "Das Widget darf Dateien, die du auswählst, in den temporären Speicher dieser App senden (bis zu 5 GB pro Datei), wo die Workflows der App sie lesen können.",
 	"widgetCapabilityWasm": "WebAssembly",
 	"widgetCapabilityWasmDescription": "Das Widget darf WebAssembly-Module kompilieren und ausführen, die in seinem Bundle enthalten sind.",
 	"widgetCapabilityWorkers": "Hintergrund-Worker",

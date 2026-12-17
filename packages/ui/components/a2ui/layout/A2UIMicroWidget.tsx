@@ -1149,8 +1149,10 @@ function MicroWidgetFrame({
 		});
 		const upload = createMicroWidgetUpload({
 			enabled: () => capabilitiesRef.current.uploads === true,
-			upload: (file, signal) =>
-				uploadWidgetFile(file, uploadTargetRef.current, signal),
+			upload: (file, signal, onProgress) =>
+				uploadWidgetFile(file, uploadTargetRef.current, signal, onProgress),
+			progress: (payload) =>
+				post(createEnvelope("file:progress", payload, nonce, instanceId)),
 			result: (payload) =>
 				post(createEnvelope("file:result", payload, nonce, instanceId)),
 		});

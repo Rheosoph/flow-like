@@ -28,7 +28,11 @@ import type {
 } from "./realtime";
 import type { ResourceRequestPayload, ResourceResultPayload } from "./resource";
 import type { StorageRequestPayload, StorageResultPayload } from "./storage";
-import type { FileResultPayload, FileUploadPayload } from "./upload";
+import type {
+	FileProgressPayload,
+	FileResultPayload,
+	FileUploadPayload,
+} from "./upload";
 
 export const FLW_PROTOCOL = "flw/1";
 
@@ -131,6 +135,7 @@ export interface FlwPayloadMap {
 	"device:result": DeviceResultPayload;
 	"device:state": WidgetDeviceState;
 	"file:upload": FileUploadPayload;
+	"file:progress": FileProgressPayload;
 	"file:result": FileResultPayload;
 	"file:cancel": RequestIdPayload;
 	"resource:request": ResourceRequestPayload;
@@ -164,6 +169,7 @@ export type HostToWidgetMessageType =
 	| "camera:result"
 	| "device:result"
 	| "device:state"
+	| "file:progress"
 	| "file:result"
 	| "resource:result"
 	| "storage:result"
@@ -236,6 +242,7 @@ const FLW_MESSAGE_TYPES: ReadonlySet<string> = new Set([
 	"device:result",
 	"device:state",
 	"file:upload",
+	"file:progress",
 	"file:result",
 	"file:cancel",
 	"resource:request",
