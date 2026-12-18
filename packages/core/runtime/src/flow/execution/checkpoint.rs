@@ -10,12 +10,14 @@
 //! its frames: the node's drive state, where its chain is, and the contexts the chain runs in,
 //! with the traces they gathered. A checkpoint then lands inside a loop. Function calls and
 //! nodes that drive chains inside their own `run` finish within a step, so a checkpoint lands
-//! between their steps. A run holding state that only this process can keep (execution cache
-//! entries, run resources or completion callbacks that nodes added, variables declared during
-//! the run) refuses one.
+//! between their steps. The run's images travel by id, as their raw pixels (see
+//! [`images`](super::images)). A run holding other state that only this process can keep
+//! (execution cache entries, run resources or completion callbacks that nodes added, variables
+//! declared during the run) refuses one.
 
 use super::drive::{Parked, SavedFrames};
 use super::function_lookup::FUNCTION_LOOKUP_RESOURCE;
+use super::images;
 use super::internal_node::{ExecutionTarget, InternalNode, InternalNodeError, ParkedFrames};
 use super::internal_pin::InternalPin;
 use super::{InternalRun, LogLevel, RunStack};
@@ -24,13 +26,14 @@ use crate::flow::compiled::codes::{log_level_code, log_level_from};
 use crate::flow::node::NodeState;
 use ahash::AHashMap;
 use flow_like_types::dispatch::REQUEST_FILES_STORE_REF;
+use flow_like_types::image::DynamicImage;
 use flow_like_types::json::{Map, Number};
 use flow_like_types::{Bytes, Result, Value, anyhow, bail};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 const MAGIC: &[u8; 4] = b"FLCK";
-const FORMAT: u8 = 2;
+const FORMAT: u8 = 3;
 
 /// A run's state between two top-level steps. See the [module](self) for what it holds.
 #[derive(Debug, Clone, PartialEq)]
@@ -45,6 +48,8 @@ pub struct RunCheckpoint {
     pub entry_variables: Vec<(String, Cell)>,
     /// Every pin holding a value, by template index.
     pub pins: Vec<(u32, Cell)>,
+    /// The run's images by id, in id order.
+    pub images: Vec<(String, Arc<DynamicImage>)>,
     /// How often each node that ran was executed, by template index.
     pub exec_calls: Vec<(u32, u64)>,
     /// The nodes the run recorded a visit for, by id, with the highest level they logged.
@@ -327,6 +332,7 @@ impl InternalRun {
             .enumerate()
             .filter_map(|(index, pin)| Some((index as u32, pin.get_cell()?)))
             .collect();
+        let images = images::capture(&self.cache).await?;
         let exec_calls = self
             .plan_nodes
             .iter()
@@ -353,6 +359,7 @@ impl InternalRun {
             variables,
             entry_variables,
             pins,
+            images,
             exec_calls,
             visited,
             last_visit,
@@ -456,6 +463,7 @@ impl InternalRun {
         for (pin, cell) in pins {
             pin.set_cell(cell.clone());
         }
+        images::restore(&self.cache, &checkpoint.images).await;
         for node in self.plan_nodes.iter() {
             node.exec_calls.store(0, Ordering::Relaxed);
         }
@@ -493,8 +501,12 @@ impl InternalRun {
             .cache
             .read()
             .await
-            .keys()
-            .find(|key| key.as_str() != REQUEST_FILES_STORE_REF)
+            .iter()
+            .find(|(key, entry)| {
+                key.as_str() != REQUEST_FILES_STORE_REF
+                    && !images::is_image_bookkeeping(key, entry.as_ref())
+            })
+            .map(|(key, _)| key.clone())
         {
             bail!(
                 "Checkpoint refused: the execution cache holds {key}, which lives only in this process"
@@ -579,6 +591,15 @@ impl RunCheckpoint {
             out.varint(*index as u64);
             out.cell(cell);
         }
+        out.len(self.images.len());
+        let mut raw = Vec::new();
+        for (id, image) in &self.images {
+            out.str(id);
+            raw.clear();
+            images::encode_raw(image, &mut raw);
+            out.len(raw.len());
+            out.0.extend_from_slice(&raw);
+        }
         out.len(self.exec_calls.len());
         for (index, calls) in &self.exec_calls {
             out.varint(*index as u64);
@@ -624,6 +645,7 @@ impl RunCheckpoint {
         let variables = input.list(|input| Ok((input.index()?, input.cell()?)))?;
         let entry_variables = input.list(|input| Ok((input.str()?, input.cell()?)))?;
         let pins = input.list(|input| Ok((input.index()?, input.cell()?)))?;
+        let images = input.list(|input| Ok((input.str()?, Arc::new(input.image()?))))?;
         let exec_calls = input.list(|input| Ok((input.index()?, input.varint()?)))?;
         let visited = input.list(|input| Ok((input.str()?, input.level()?)))?;
         let last_visit = match input.u8()? {
@@ -656,6 +678,7 @@ impl RunCheckpoint {
             variables,
             entry_variables,
             pins,
+            images,
             exec_calls,
             visited,
             last_visit,
@@ -1037,6 +1060,13 @@ impl<'a> Reader<'a> {
             .map_err(|_| anyhow!("Run checkpoint: text at byte {start} is not UTF-8"))
     }
 
+    fn image(&mut self) -> Result<DynamicImage> {
+        let len = self.len()?;
+        let start = self.at;
+        images::decode_raw(self.take(len)?)
+            .map_err(|error| anyhow!("Run checkpoint: image at byte {start}: {error}"))
+    }
+
     fn level(&mut self) -> Result<LogLevel> {
         let code = self.u8()?;
         log_level_from(code).map_err(|_| {
@@ -1362,6 +1392,7 @@ mod tests {
                 .enumerate()
                 .map(|(index, cell)| (index as u32 * 1000, cell))
                 .collect(),
+            images: test_images(),
             exec_calls: vec![(0, 1), (5, u64::MAX)],
             visited: vec![
                 ("a".to_string(), LogLevel::Debug),
@@ -1371,6 +1402,40 @@ mod tests {
             nodes_executed: 1 << 40,
             node_errors: true,
         }
+    }
+
+    fn test_images() -> Vec<(String, Arc<DynamicImage>)> {
+        use flow_like_types::image::{ImageBuffer, Luma, Rgb, Rgba};
+        vec![
+            (
+                "a".to_string(),
+                Arc::new(DynamicImage::ImageRgb8(ImageBuffer::from_fn(
+                    3,
+                    2,
+                    |x, y| Rgb([x as u8, y as u8, 255]),
+                ))),
+            ),
+            (
+                "b".to_string(),
+                Arc::new(DynamicImage::ImageLuma16(ImageBuffer::from_fn(
+                    1,
+                    2,
+                    |_, y| Luma([u16::MAX - y as u16]),
+                ))),
+            ),
+            (
+                "c".to_string(),
+                Arc::new(DynamicImage::ImageRgba32F(ImageBuffer::from_fn(
+                    2,
+                    1,
+                    |x, _| Rgba([-0.0, f32::MIN_POSITIVE, x as f32 + 0.5, 1.0]),
+                ))),
+            ),
+            (
+                "empty".to_string(),
+                Arc::new(DynamicImage::ImageLumaA8(ImageBuffer::new(0, 0))),
+            ),
+        ]
     }
 
     fn cells() -> Vec<Cell> {
@@ -1444,6 +1509,7 @@ mod tests {
         let decoded = RunCheckpoint::decode(&bytes).unwrap();
         assert_eq!(decoded.encode(), bytes);
         assert_eq!(decoded.strands, checkpoint.strands);
+        assert_eq!(decoded.images, checkpoint.images);
         assert_eq!(decoded.exec_calls, checkpoint.exec_calls);
         assert_eq!(decoded.visited, checkpoint.visited);
         assert_eq!(decoded.last_visit, checkpoint.last_visit);

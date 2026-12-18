@@ -64,6 +64,7 @@ pub mod device;
 pub mod drive;
 pub mod egress;
 mod function_lookup;
+pub mod images;
 pub mod inline;
 pub mod internal_node;
 pub mod internal_pin;
@@ -5209,6 +5210,36 @@ mod tests {
             *probe_values.lock().expect("probe observations"),
             vec![flow_like_types::json::json!("layer-mutated")]
         );
+
+        let pixels = flow_like_types::image::DynamicImage::ImageRgb8(
+            flow_like_types::image::RgbImage::from_fn(3, 2, |x, y| {
+                flow_like_types::image::Rgb([x as u8, y as u8, 7])
+            }),
+        );
+        let image_id = images::add_image(&first.cache, pixels.clone()).await;
+        let copy_id = images::copy_image(&first.cache, &image_id)
+            .await
+            .expect("copy the image");
+        let checkpoint = RunCheckpoint::decode(
+            &first
+                .checkpoint()
+                .await
+                .expect("a run holding images checkpoints")
+                .encode(),
+        )
+        .expect("the checkpoint with images decodes");
+        assert_eq!(checkpoint.images.len(), 2);
+        let mut with_images = start_run(&state, &board, &payload).await;
+        with_images
+            .resume_from(&checkpoint)
+            .await
+            .expect("resume a run holding images");
+        for id in [&image_id, &copy_id] {
+            let handle = images::image_handle(&with_images.cache, id)
+                .await
+                .expect("the resumed run holds the image");
+            assert_eq!(*handle.lock().await, pixels);
+        }
 
         struct ProcessLocal;
         impl Cacheable for ProcessLocal {
