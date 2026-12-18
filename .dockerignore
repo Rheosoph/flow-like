@@ -93,6 +93,7 @@ flow-like.gcp.config.json
 # Large files and caches
 **/*.log
 **/tmp/
+!packages/api/src/routes/tmp/
 **/dist/
 apps/desktop/out/
 apps/desktop/.tauri/
