@@ -40,7 +40,7 @@ pub mod workspace;
 use axum::{
     Router,
     extract::DefaultBodyLimit,
-    routing::{get, patch, post},
+    routing::{get, patch, post, put},
 };
 
 use crate::{error::ApiError, middleware::jwt::AppUser, state::AppState};
@@ -49,6 +49,11 @@ use crate::{error::ApiError, middleware::jwt::AppUser, state::AppState};
 /// exceed axum's 2MB default body limit. Clients cap their payloads well below
 /// this value and fail fast instead of hitting a raw 413.
 const BOARD_COMMAND_BODY_LIMIT_BYTES: usize = 16 * 1024 * 1024;
+
+/// A whole board uploaded in one PUT (an offline app going online, an app moved between
+/// hubs) can be far larger than any command batch: boards that grew by commands reach
+/// 50 MB of JSON.
+const BOARD_UPLOAD_BODY_LIMIT_BYTES: usize = 64 * 1024 * 1024;
 
 /// A local run uploads all of its logs (at most 10,000 messages) in one request.
 const RUN_LOGS_BODY_LIMIT_BYTES: usize = 4 * 1024 * 1024;
@@ -79,9 +84,12 @@ pub fn routes() -> Router<AppState> {
             get(get_board::get_board)
                 .post(execute_commands::execute_commands)
                 .patch(version_board::version_board)
-                .put(upsert_board::upsert_board)
                 .delete(delete_board::delete_board)
-                .layer(DefaultBodyLimit::max(BOARD_COMMAND_BODY_LIMIT_BYTES)),
+                .layer(DefaultBodyLimit::max(BOARD_COMMAND_BODY_LIMIT_BYTES))
+                .merge(
+                    put(upsert_board::upsert_board)
+                        .layer(DefaultBodyLimit::max(BOARD_UPLOAD_BODY_LIMIT_BYTES)),
+                ),
         )
         .route("/{board_id}/sync", post(sync_board::sync_board))
         .route(
