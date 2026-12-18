@@ -89,7 +89,7 @@ pub use types::inbound_email::{
 pub use types::keypoint::{
     COCO_KEYPOINT_NAMES, COCO_SKELETON_CONNECTIONS, Keypoint, PoseDetection, SkeletonConnection,
 };
-pub use types::node_image::{NodeImage, NodeImageWrapper};
+pub use types::node_image::{ImageGuard, ImageHandle, NodeImage, NodeImageWrapper};
 pub use types::ontology_action_schema::{
     RejectExternalSchemaReferences, ontology_action_parameter_validator,
     validate_ontology_action_parameters,

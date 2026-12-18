@@ -86,7 +86,7 @@ impl NodeLogic for ContrastImageNode {
         {
             let mut img_guard = img.lock().await;
             let img_contrast = img_guard.adjust_contrast(contrast);
-            *img_guard = img_contrast;
+            img_guard.replace(img_contrast);
         }
 
         // set outputs

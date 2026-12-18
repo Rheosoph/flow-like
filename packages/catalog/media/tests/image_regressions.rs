@@ -141,12 +141,12 @@ async fn draw_boxes_accepts_core_node_image_from_upstream_nodes() {
     let internal = internal_node_with_logic(logic.clone());
     let mut context = test_context(internal).await;
 
-    let image = DynamicImage::ImageRgba8(RgbaImage::from_pixel(
+    let white = DynamicImage::ImageRgba8(RgbaImage::from_pixel(
         96,
         96,
         flow_like_types::image::Rgba([255, 255, 255, 255]),
     ));
-    let node_image = NodeImage::new(&mut context, image).await;
+    let node_image = NodeImage::new(&mut context, white.clone()).await;
     let boxes = vec![BoundingBox {
         x1: 10.0,
         y1: 20.0,
@@ -186,4 +186,11 @@ async fn draw_boxes_accepts_core_node_image_from_upstream_nodes() {
 
     assert_eq!(output_guard.width(), 96);
     assert_eq!(output_guard.height(), 96);
+    assert_ne!(*output_guard, white);
+    let input = node_image.get_image(&mut context).await.unwrap();
+    assert_eq!(
+        *input.lock().await,
+        white,
+        "drawing on a copy leaves the original as it was"
+    );
 }

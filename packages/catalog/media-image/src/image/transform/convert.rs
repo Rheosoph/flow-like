@@ -124,7 +124,7 @@ impl NodeLogic for ConvertImageNode {
                     ColorType::La8 => DynamicImage::ImageLumaA8(img_guard.to_luma_alpha8()),
                     _ => return Err(anyhow!("Unknown Color Type!")),
                 };
-                *img_guard = img_converted;
+                img_guard.replace(img_converted);
             }
         }
 

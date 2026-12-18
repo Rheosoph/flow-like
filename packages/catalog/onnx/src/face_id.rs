@@ -1360,7 +1360,7 @@ impl NodeLogic for AnalyzeFacesNode {
             )?;
 
             let img_wrapper = image.get_image(context).await?;
-            let image_guard = img_wrapper.lock_owned().await;
+            let image_guard = img_wrapper.lock().await.shared();
             let (analyzer, analysis_permit) = analyzer_ref.get_analyzer(context).await?;
             let analyzer_for_preparation = analyzer.clone();
             let (prepared, analysis_permit) =

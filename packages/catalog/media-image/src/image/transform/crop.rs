@@ -86,7 +86,7 @@ impl NodeLogic for CropImageNode {
             let mut img_guard = img.lock().await;
             let (x, y, w, h) = bbox.x1y1wh();
             let img_cropped = img_guard.crop_imm(x, y, w, h);
-            *img_guard = img_cropped;
+            img_guard.replace(img_cropped);
         }
 
         // set outputs
