@@ -282,9 +282,18 @@ impl Policy {
                     && app_route.is_some_and(|route| {
                         matches!(
                             route,
-                            "widgets" | "package-widgets" | "locked/status" | "user" | "hub"
+                            "widgets"
+                                | "package-widgets"
+                                | "locked/status"
+                                | "user"
+                                | "hub"
+                                | "cache"
+                                | "cache/exists"
                         ) || route.strip_prefix("bits/").is_some_and(component)
                     }))
+                || (method == Method::PUT && app_route == Some("cache"))
+                || (method == Method::DELETE
+                    && app_route.is_some_and(|route| matches!(route, "cache" | "cache/namespace")))
                 || (method == Method::POST
                     && app_route.is_some_and(|route| {
                         matches!(
@@ -880,6 +889,37 @@ mod tests {
                 false,
             ),
             (Method::POST, "/api/v1/apps/app-1/mail/send", true, false),
+            (Method::PUT, "/api/v1/apps/app-1/cache", true, false),
+            (
+                Method::PUT,
+                "/api/v1/execution/apps/app-2/cache",
+                true,
+                false,
+            ),
+            (
+                Method::POST,
+                "/api/v1/execution/apps/app-1/cache",
+                true,
+                false,
+            ),
+            (
+                Method::PUT,
+                "/api/v1/execution/apps/app-1/cache/exists",
+                true,
+                false,
+            ),
+            (
+                Method::GET,
+                "/api/v1/execution/apps/app-1/cache/namespace",
+                true,
+                false,
+            ),
+            (
+                Method::DELETE,
+                "/api/v1/execution/apps/app-1/cache/other",
+                true,
+                false,
+            ),
             (
                 Method::POST,
                 "/api/v1/execution/apps/app-1/realtime/publish",
@@ -1236,6 +1276,11 @@ mod tests {
             (Method::GET, "user"),
             (Method::POST, "models/chat/completions"),
             (Method::POST, "models/systemone"),
+            (Method::GET, "cache"),
+            (Method::PUT, "cache"),
+            (Method::DELETE, "cache"),
+            (Method::GET, "cache/exists"),
+            (Method::DELETE, "cache/namespace"),
         ] {
             let target = format!("http://callback:8080/api/v1/execution/apps/app-1/{route}");
             let mut headers = auth(&target, true);

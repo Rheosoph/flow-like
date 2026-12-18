@@ -6,8 +6,9 @@
 //! principals outright.
 
 use axum::{
-    Extension, Json,
-    extract::{Path, Query, State},
+    Extension, Json, Router,
+    extract::{DefaultBodyLimit, Path, Query, State},
+    routing::{delete, get},
 };
 use flow_like_types::cache::CacheScope;
 use serde::{Deserialize, Serialize};
@@ -31,6 +32,29 @@ const ANONYMOUS_SUB: &str = "local";
 
 const CHANGE_THE_APP_CACHE: &str = "change the app cache";
 const CACHE_WRITE: ExecutorUse = ExecutorUse::Write(CHANGE_THE_APP_CACHE);
+
+/// The cache endpoints of one app, nested at `/apps/{app_id}/cache` and at
+/// `/execution/apps/{app_id}/cache`, the only form an execution gateway forwards.
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route(
+            "/",
+            get(read_cache_entry)
+                .put(write_cache_entry)
+                .delete(delete_cache_entry)
+                // Cache values may exceed axum's 2 MB default body limit. The wire form
+                // can be larger than the stored compact form (escaped strings), so give
+                // it 2x headroom on top of the configured value ceiling.
+                .layer(DefaultBodyLimit::max(
+                    CacheLimits::from_env()
+                        .max_value_bytes
+                        .saturating_mul(2)
+                        .saturating_add(64 * 1024),
+                )),
+        )
+        .route("/exists", get(cache_entry_exists))
+        .route("/namespace", delete(delete_cache_namespace))
+}
 
 /// What a replay's PUT may do: an `ifAbsent` PUT that finds a live value only
 /// reads it; every other PUT would write.

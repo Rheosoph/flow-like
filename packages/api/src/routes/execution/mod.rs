@@ -81,6 +81,7 @@ pub fn routes() -> Router<AppState> {
             "/apps/{app_id}/locked",
             crate::routes::app::locked::executor_routes(),
         )
+        .nest("/apps/{app_id}/cache", crate::routes::app::cache::routes())
         .route("/result", get(progress::executor_result))
         .route(
             "/apps/{app_id}/user",
