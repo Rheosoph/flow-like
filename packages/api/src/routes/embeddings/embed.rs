@@ -8,8 +8,9 @@ use crate::execution::subject::account_user_id;
 use crate::middleware::jwt::AppUser;
 use crate::state::AppState;
 use crate::usage_accounting::{
-    HostedRateSnapshot, UsageInvocationSettlement, UsageInvocationStart,
-    settle_hosted_usage_invocation, start_instance_usage_invocation, start_usage_invocation,
+    HostedRateSnapshot, UsageDetailRow, UsageInvocationSettlement, UsageInvocationStart,
+    settle_hosted_usage_invocation, settle_hosted_usage_with_detail,
+    start_instance_usage_invocation, start_usage_invocation,
 };
 use axum::{
     Extension, Json,
@@ -912,7 +913,7 @@ async fn track_embedding_usage(
         updated_at: Set(now),
     };
 
-    settle_hosted_usage_invocation(
+    settle_hosted_usage_with_detail(
         state,
         invocation_id,
         UsageInvocationSettlement {
@@ -928,20 +929,9 @@ async fn track_embedding_usage(
             raw_usage,
             ..Default::default()
         },
+        known_usage.then_some(UsageDetailRow::Embedding(record)),
     )
     .await?;
-
-    if known_usage {
-        embedding_usage_tracking::Entity::insert(record)
-            .on_conflict(
-                sea_orm::sea_query::OnConflict::column(embedding_usage_tracking::Column::Id)
-                    .do_nothing()
-                    .to_owned(),
-            )
-            .exec_without_returning(&state.db)
-            .await?;
-    }
-
     Ok(())
 }
 

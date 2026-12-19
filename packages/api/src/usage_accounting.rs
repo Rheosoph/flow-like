@@ -1,5 +1,7 @@
 use crate::{
-    entity::{usage_invocation, usage_limit_audit_log},
+    entity::{
+        embedding_usage_tracking, llm_usage_tracking, usage_invocation, usage_limit_audit_log,
+    },
     error::ApiError,
     state::AppState,
     usage_limits::check_app_usage_limits_for_user,
@@ -8,7 +10,7 @@ use chrono::{Duration, Utc};
 use flow_like_types::{Value, create_id};
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseConnection,
-    EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+    EntityTrait, QueryFilter, QueryOrder, QuerySelect, sea_query::OnConflict,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -410,6 +412,52 @@ pub struct UsageInvocationSettlement {
     pub error: Option<String>,
 }
 
+/// The per-call detail row kept beside a hosted invocation, keyed by the invocation id.
+#[derive(Clone, Debug)]
+pub enum UsageDetailRow {
+    Llm(llm_usage_tracking::ActiveModel),
+    Embedding(embedding_usage_tracking::ActiveModel),
+}
+
+impl UsageDetailRow {
+    /// A row that already exists is left as it is.
+    async fn insert<C: ConnectionTrait>(self, db: &C) -> Result<(), sea_orm::DbErr> {
+        match self {
+            Self::Llm(row) => {
+                llm_usage_tracking::Entity::insert(row)
+                    .on_conflict(
+                        OnConflict::column(llm_usage_tracking::Column::Id)
+                            .do_nothing()
+                            .to_owned(),
+                    )
+                    .exec_without_returning(db)
+                    .await?;
+            }
+            Self::Embedding(row) => {
+                embedding_usage_tracking::Entity::insert(row)
+                    .on_conflict(
+                        OnConflict::column(embedding_usage_tracking::Column::Id)
+                            .do_nothing()
+                            .to_owned(),
+                    )
+                    .exec_without_returning(db)
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+}
+
+async fn insert_detail(
+    db: &DatabaseConnection,
+    detail: Option<UsageDetailRow>,
+) -> Result<(), sea_orm::DbErr> {
+    match detail {
+        Some(detail) => detail.insert(db).await,
+        None => Ok(()),
+    }
+}
+
 #[derive(Clone, Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageReconciliationResult {
@@ -513,6 +561,7 @@ async fn start_usage_invocation_authorized(
                     ),
                     ..Default::default()
                 },
+                None,
             )
             .await?;
             return Err(error);
@@ -625,6 +674,7 @@ pub async fn settle_usage_invocation(
         invocation_id,
         None,
         settlement,
+        None,
     )
     .await
 }
@@ -644,28 +694,33 @@ pub(crate) async fn release_unstarted_hosted(
             error: Some("Released before provider dispatch".into()),
             ..Default::default()
         },
+        None,
     )
     .await
 }
 
 /// `known_app` is the invocation's immutable app id when the caller already
 /// loaded the row; `None` looks it up to find the coordination key.
+///
+/// `detail_row` commits with the settlement, in a savepoint: a failed insert is undone
+/// alone and returned once the settlement committed.
 async fn settle_usage_invocation_with_dialect(
     db: &DatabaseConnection,
     dialect: crate::db::DbDialect,
     invocation_id: Option<&str>,
     known_app: Option<Option<String>>,
     settlement: UsageInvocationSettlement,
+    detail_row: Option<UsageDetailRow>,
 ) -> Result<(), sea_orm::DbErr> {
     let Some(invocation_id) = invocation_id
         .map(str::trim)
         .filter(|invocation_id| !invocation_id.is_empty())
     else {
-        return Ok(());
+        return insert_detail(db, detail_row).await;
     };
 
     let id = invocation_id.to_owned();
-    crate::db::retry_transaction(
+    let unrecorded = crate::db::retry_transaction(
         db,
         dialect,
         None,
@@ -674,6 +729,7 @@ async fn settle_usage_invocation_with_dialect(
             let id = id.clone();
             let known_app = known_app.clone();
             let settlement = settlement.clone();
+            let detail_row = detail_row.clone();
             Box::pin(async move {
                 let app = match known_app {
                     Some(app) => app,
@@ -686,7 +742,7 @@ async fn settle_usage_invocation_with_dialect(
                             ))
                             .await?
                         else {
-                            return Ok::<_, sea_orm::DbErr>(());
+                            return Ok::<_, sea_orm::DbErr>(None);
                         };
                         row.try_get::<Option<String>>("", "appId")?
                     }
@@ -720,11 +776,17 @@ async fn settle_usage_invocation_with_dialect(
                 for row in &settled {
                     crate::rolling_usage::sync_invocation(txn, row).await?;
                 }
-                Ok::<_, sea_orm::DbErr>(())
+                let Some(detail_row) = detail_row else {
+                    return Ok(None);
+                };
+                let recorded =
+                    crate::db::savepoint(txn, |sp| Box::pin(detail_row.insert(sp))).await?;
+                Ok::<_, sea_orm::DbErr>(recorded.err())
             })
         },
     )
-    .await
+    .await?;
+    unrecorded.map_or(Ok(()), Err)
 }
 
 /// Account settlement is durable before the legacy detail row is finalized.
@@ -735,8 +797,20 @@ pub async fn settle_hosted_usage_invocation(
     invocation_id: Option<&str>,
     settlement: UsageInvocationSettlement,
 ) -> Result<(), sea_orm::DbErr> {
+    settle_hosted_usage_with_detail(state, invocation_id, settlement, None).await
+}
+
+/// [`settle_hosted_usage_invocation`] that also writes the call's detail row: with the
+/// invocation's settlement when this call settles it, on its own otherwise. A failed detail
+/// row never undoes the settlement; its error is returned after the settlement committed.
+pub async fn settle_hosted_usage_with_detail(
+    state: &AppState,
+    invocation_id: Option<&str>,
+    settlement: UsageInvocationSettlement,
+    detail_row: Option<UsageDetailRow>,
+) -> Result<(), sea_orm::DbErr> {
     let Some(id) = invocation_id else {
-        return Ok(());
+        return insert_detail(&state.db, detail_row).await;
     };
     // A provider response must outlive a transient SQL failure. Keep the private
     // receipt until maintenance replays it or normal payload cleanup expires it.
@@ -745,7 +819,7 @@ pub async fn settle_hosted_usage_invocation(
     {
         tracing::warn!(operation_id = id, %error, "Could not retain hosted usage receipt; attempting database settlement");
     }
-    apply_hosted_usage_settlement(state, id, settlement).await
+    apply_hosted_settlement(state, id, settlement, detail_row).await
 }
 
 /// `settle_hosted_usage_invocation` for evidence that is already durable, such
@@ -753,7 +827,16 @@ pub async fn settle_hosted_usage_invocation(
 pub(crate) async fn apply_hosted_usage_settlement(
     state: &AppState,
     id: &str,
+    settlement: UsageInvocationSettlement,
+) -> Result<(), sea_orm::DbErr> {
+    apply_hosted_settlement(state, id, settlement, None).await
+}
+
+async fn apply_hosted_settlement(
+    state: &AppState,
+    id: &str,
     mut settlement: UsageInvocationSettlement,
+    detail_row: Option<UsageDetailRow>,
 ) -> Result<(), sea_orm::DbErr> {
     let Some(row) = usage_invocation::Entity::find_by_id(id)
         .one(&state.db)
@@ -764,7 +847,7 @@ pub(crate) async fn apply_hosted_usage_settlement(
         ));
     };
     if !matches!(row.status.as_str(), STATUS_PENDING | STATUS_UNKNOWN_USAGE) {
-        return Ok(());
+        return insert_detail(&state.db, detail_row).await;
     }
     if settlement.provider_request_id.is_none() {
         settlement.provider_request_id = row.provider_request_id.clone();
@@ -821,7 +904,7 @@ pub(crate) async fn apply_hosted_usage_settlement(
     );
     settlement.raw_usage = Some(detail.clone());
     if holds_settlement(&row, &settlement) {
-        return Ok(());
+        return insert_detail(&state.db, detail_row).await;
     }
     crate::quota::settle_hosted_ai(
         state,
@@ -843,6 +926,7 @@ pub(crate) async fn apply_hosted_usage_settlement(
         Some(id),
         Some(row.app_id),
         settlement,
+        detail_row,
     )
     .await
 }
@@ -1410,5 +1494,119 @@ mod tests {
         let saved: HostedRateSnapshot = serde_json::from_value(saved).unwrap();
         assert_eq!(saved.all_in_micro_eur(2_000, 10_000), 1_994);
         assert_ne!(original.all_in_micro_eur(2_000, 10_000), 1_994);
+    }
+
+    /// A pending invocation without an app, so its settlement takes no budget lock.
+    async fn settlement_db(with_detail_table: bool) -> DatabaseConnection {
+        use sea_orm::{ConnectOptions, Database, IntoActiveModel, Schema, sea_query::Table};
+        let mut options = ConnectOptions::new("sqlite::memory:");
+        options.max_connections(1);
+        let db = Database::connect(options).await.unwrap();
+        db.execute_unprepared("ATTACH DATABASE ':memory:' AS public")
+            .await
+            .unwrap();
+        let schema = Schema::new(db.get_database_backend());
+        let mut sources = vec![schema.create_table_from_entity(usage_invocation::Entity)];
+        if with_detail_table {
+            sources.push(schema.create_table_from_entity(llm_usage_tracking::Entity));
+        }
+        for source in sources {
+            let mut table = Table::create();
+            table.table(source.get_table_name().unwrap().clone());
+            for column in source.get_columns() {
+                table.col(column.clone());
+            }
+            db.execute(&table).await.unwrap();
+        }
+        let mut pending = invocation(&UsageInvocationSettlement {
+            status: STATUS_PENDING,
+            ..Default::default()
+        });
+        pending.app_id = None;
+        pending.completed_at = None;
+        usage_invocation::Entity::insert(pending.into_active_model())
+            .exec(&db)
+            .await
+            .unwrap();
+        db
+    }
+
+    fn llm_detail_row() -> UsageDetailRow {
+        let now = Utc::now().fixed_offset();
+        UsageDetailRow::Llm(llm_usage_tracking::ActiveModel {
+            id: Set("invocation".into()),
+            model_id: Set("model".into()),
+            provider: Set(Some("openrouter".into())),
+            endpoint: Set(None),
+            invocation_id: Set(Some("invocation".into())),
+            provider_request_id: Set(None),
+            raw_usage: Set(None),
+            token_in: Set(12),
+            token_out: Set(3),
+            latency: Set(Some(812.5)),
+            user_id: Set(None),
+            technical_user_id: Set(None),
+            app_id: Set(None),
+            price: Set(40),
+            created_at: Set(now),
+            updated_at: Set(now),
+        })
+    }
+
+    async fn settle_with_detail(db: &DatabaseConnection) -> Result<(), sea_orm::DbErr> {
+        settle_usage_invocation_with_dialect(
+            db,
+            crate::db::DbDialect::Postgres,
+            Some("invocation"),
+            Some(None),
+            UsageInvocationSettlement {
+                status: STATUS_COMPLETED,
+                input_tokens: 12,
+                output_tokens: 3,
+                cost_micro_dollars: 40,
+                latency_ms: Some(812.5),
+                ..Default::default()
+            },
+            Some(llm_detail_row()),
+        )
+        .await
+    }
+
+    async fn invocation_status(db: &DatabaseConnection) -> String {
+        usage_invocation::Entity::find_by_id("invocation")
+            .one(db)
+            .await
+            .unwrap()
+            .unwrap()
+            .status
+    }
+
+    #[flow_like_types::tokio::test]
+    async fn the_detail_row_commits_with_the_invocation_settlement() {
+        let db = settlement_db(true).await;
+        settle_with_detail(&db).await.unwrap();
+        assert_eq!(invocation_status(&db).await, STATUS_COMPLETED);
+        let rows = llm_usage_tracking::Entity::find().all(&db).await.unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].invocation_id.as_deref(), Some("invocation"));
+        assert_eq!((rows[0].token_in, rows[0].price), (12, 40));
+
+        settle_with_detail(&db).await.unwrap();
+        assert_eq!(
+            llm_usage_tracking::Entity::find()
+                .all(&db)
+                .await
+                .unwrap()
+                .len(),
+            1,
+            "a replay keeps the row it wrote"
+        );
+    }
+
+    #[flow_like_types::tokio::test]
+    async fn a_failed_detail_row_does_not_undo_the_invocation_settlement() {
+        let db = settlement_db(false).await;
+        assert!(settle_with_detail(&db).await.is_err());
+        assert_eq!(invocation_status(&db).await, STATUS_COMPLETED);
     }
 }

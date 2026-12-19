@@ -14,9 +14,9 @@ use crate::{
     permission::role_permission::{RolePermissions, has_role_permission},
     state::AppState,
     usage_accounting::{
-        HostedRateSnapshot, MediaTokens, UsageInvocationSettlement, UsageInvocationStart,
-        record_provider_request_id, settle_hosted_usage_invocation,
-        start_instance_usage_invocation, start_usage_invocation,
+        HostedRateSnapshot, MediaTokens, UsageDetailRow, UsageInvocationSettlement,
+        UsageInvocationStart, record_provider_request_id, settle_hosted_usage_invocation,
+        settle_hosted_usage_with_detail, start_instance_usage_invocation, start_usage_invocation,
     },
 };
 use axum::{
@@ -2128,7 +2128,7 @@ pub(crate) async fn track_llm_usage(
         provider_request_id,
         raw_usage.clone(),
     );
-    settle_hosted_usage_invocation(
+    settle_hosted_usage_with_detail(
         state,
         invocation_id,
         UsageInvocationSettlement {
@@ -2141,18 +2141,9 @@ pub(crate) async fn track_llm_usage(
             raw_usage,
             ..Default::default()
         },
+        Some(UsageDetailRow::Llm(record)),
     )
     .await?;
-
-    llm_usage_tracking::Entity::insert(record)
-        .on_conflict(
-            sea_orm::sea_query::OnConflict::column(llm_usage_tracking::Column::Id)
-                .do_nothing()
-                .to_owned(),
-        )
-        .exec_without_returning(&state.db)
-        .await?;
-
     Ok(())
 }
 
