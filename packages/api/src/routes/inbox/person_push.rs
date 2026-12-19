@@ -5,11 +5,13 @@
 
 use super::{MEMBER_ACTIVE, active_member, model::InboxEntry, stored};
 use crate::{
-    bot_notify::{NoticeSink, StateSink, text_of},
+    bot_notify::text_of,
     entity::{conversation, conversation_member, sea_orm_active_enums::NotificationType, user},
     error::ApiError,
     middleware::jwt::AppUser,
-    push_notifications::DispatchNotificationInput,
+    push_notifications::{
+        DispatchNotificationInput, insert_notification_idempotent, push_stored_notification,
+    },
     routes::user::identity::public_display_name,
     state::AppState,
 };
@@ -23,7 +25,8 @@ use flow_like_types::{
     inbox::{CallBody, ConversationKind, InboxEntryKind, PrincipalKind},
 };
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect, sea_query::Expr,
+    ColumnTrait, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait, QueryFilter,
+    QuerySelect, sea_query::Expr,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -188,7 +191,7 @@ pub(crate) fn group_key(conversation_id: &str) -> String {
     format!("chat:{conversation_id}")
 }
 
-async fn sender_name<C: ConnectionTrait>(db: &C, sender: &str) -> Result<String> {
+async fn sender_name<C: ConnectionTrait>(db: &C, sender: &str) -> Result<String, DbErr> {
     Ok(user::Entity::find_by_id(sender)
         .select_only()
         .column(user::Column::Name)
@@ -220,15 +223,21 @@ fn push_body(entry: &InboxEntry) -> Option<String> {
     }
 }
 
-/// Pushes a person's message, or the start of their call, to the other active, unmuted people of
-/// its conversation. A repeat of the same entry notifies once. Returns how many people were told.
-pub(crate) async fn notify_message<C: ConnectionTrait>(
+/// One recipient's notification of a person's message, under an id stable per recipient and
+/// message, so a repeat notifies once.
+pub(crate) struct Notice {
+    pub(crate) id: String,
+    pub(crate) input: DispatchNotificationInput,
+}
+
+/// The notifications of a person's message, or the start of their call: one for each other
+/// active, unmuted person of its conversation.
+async fn message_notices<C: ConnectionTrait>(
     db: &C,
-    sink: &dyn NoticeSink,
     entry: &InboxEntry,
-) -> Result<usize> {
+) -> Result<Vec<Notice>, DbErr> {
     let Some(body) = push_body(entry) else {
-        return Ok(0);
+        return Ok(Vec::new());
     };
     let link = if InboxEntryKind::parse(&entry.kind) == Some(InboxEntryKind::Call) {
         call_link(&entry.conversation_id, &entry.message_id)
@@ -247,7 +256,7 @@ pub(crate) async fn notify_message<C: ConnectionTrait>(
         mentions_recipient(entry, user)
     });
     if !from_person || targets.is_empty() {
-        return Ok(0);
+        return Ok(Vec::new());
     }
     let room = conversation::Entity::find_by_id(entry.conversation_id.as_str())
         .one(db)
@@ -259,10 +268,11 @@ pub(crate) async fn notify_message<C: ConnectionTrait>(
         Some(room) => format!("{name} in {room}"),
         None => name,
     };
-    for recipient in &targets {
-        sink.send(
-            &stable_id(recipient, &entry.message_id),
-            DispatchNotificationInput {
+    Ok(targets
+        .iter()
+        .map(|recipient| Notice {
+            id: stable_id(recipient, &entry.message_id),
+            input: DispatchNotificationInput {
                 notification_priority: notification_priority(entry, recipient),
                 bot_context: None,
                 user_id: recipient.clone(),
@@ -276,17 +286,63 @@ pub(crate) async fn notify_message<C: ConnectionTrait>(
                 source_run_id: Some(group_key(&entry.conversation_id)),
                 source_node_id: Some(entry.message_id.clone()),
             },
-        )
-        .await?;
-    }
-    Ok(targets.len())
+        })
+        .collect())
 }
 
-/// Best effort after the send committed: a message stands without its push.
-pub(crate) async fn after_person_send(state: &AppState, entry: &InboxEntry) {
-    if let Err(error) = notify_message(&state.db, &StateSink(state), entry).await {
-        tracing::warn!(%error, conversation_id = %entry.conversation_id, "Failed to push a person's message");
+/// Pushes a person's message, or the start of their call, to the other active, unmuted people of
+/// its conversation. A repeat of the same entry notifies once. Returns how many people were told.
+#[cfg(test)]
+pub(crate) async fn notify_message<C: ConnectionTrait>(
+    db: &C,
+    sink: &dyn crate::bot_notify::NoticeSink,
+    entry: &InboxEntry,
+) -> Result<usize> {
+    let notices = message_notices(db, entry).await?;
+    let told = notices.len();
+    for notice in notices {
+        sink.send(&notice.id, notice.input).await?;
     }
+    Ok(told)
+}
+
+/// Writes the notifications of a person's send inside the send's transaction, in one savepoint:
+/// they commit exactly when the message does, and a failure is logged and undone without
+/// failing the send. A conflict is returned so the send reruns. Push the result with
+/// [`push_recorded`] once the send committed.
+pub(crate) async fn record_in(
+    txn: &DatabaseTransaction,
+    entry: &InboxEntry,
+) -> Result<Vec<Notice>, DbErr> {
+    if push_body(entry).is_none() {
+        return Ok(Vec::new());
+    }
+    let sent = entry.clone();
+    let recorded = crate::db::savepoint::<_, _, DbErr>(txn, |sp| {
+        Box::pin(async move {
+            let notices = message_notices(sp, &sent).await?;
+            for notice in &notices {
+                insert_notification_idempotent(sp, &notice.id, &notice.input).await?;
+            }
+            Ok(notices)
+        })
+    })
+    .await?;
+    Ok(recorded.unwrap_or_else(|error| {
+        tracing::warn!(%error, conversation_id = %entry.conversation_id, "Failed to push a person's message");
+        Vec::new()
+    }))
+}
+
+/// Pushes what [`record_in`] wrote to every recipient at once. Best effort: a message stands
+/// without its push.
+pub(crate) async fn push_recorded(state: &AppState, conversation_id: &str, notices: &[Notice]) {
+    futures::future::join_all(notices.iter().map(|notice| async move {
+        if let Err(error) = push_stored_notification(state, &notice.id, &notice.input).await {
+            tracing::warn!(%error, conversation_id, "Failed to push a person's message");
+        }
+    }))
+    .await;
 }
 
 #[derive(Debug, Clone, Deserialize, ToSchema)]
@@ -364,13 +420,166 @@ pub async fn set_mute(
 
 #[cfg(test)]
 mod tests {
-    use super::{mark_watching, set_muted_in};
-    use crate::routes::inbox::{
-        Reader,
-        fixture::{database, group, user},
-        view::conversations_for,
+    use super::{mark_watching, record_in, set_muted_in};
+    use crate::{
+        db::{AsDbConflict, DbConflict, DbDialect, RetryPolicy, retry_transaction},
+        entity::notification,
+        error::ApiError,
+        routes::inbox::{
+            Reader,
+            entries::person_send_in,
+            fixture::{at, copies, database, group, text, user},
+            view::conversations_for,
+        },
     };
     use flow_like_types::inbox::ConversationEncryption;
+    use sea_orm::{
+        ConnectionTrait, DatabaseConnection, EntityTrait, QueryOrder, QuerySelect, TransactionTrait,
+    };
+    use std::sync::{
+        Arc,
+        atomic::{AtomicU32, Ordering},
+    };
+
+    const NOTIFICATION_TABLE: &str = r#"CREATE TABLE public."Notification" (
+        "id" TEXT PRIMARY KEY, "userId" TEXT NOT NULL, "appId" TEXT, "title" TEXT NOT NULL,
+        "description" TEXT, "icon" TEXT, "link" TEXT, "read" INTEGER NOT NULL,
+        "sourceRunId" TEXT, "sourceNodeId" TEXT, "createdAt" TEXT NOT NULL, "readAt" TEXT,
+        "type" TEXT NOT NULL)"#;
+
+    /// "room" of user-a, user-b and user-c; without `notifications`, every notification insert
+    /// fails.
+    async fn room(notifications: bool) -> DatabaseConnection {
+        let db = database().await;
+        if notifications {
+            db.execute_unprepared(NOTIFICATION_TABLE).await.unwrap();
+        }
+        group(
+            &db,
+            "room",
+            "user-a",
+            &[user("user-b"), user("user-c")],
+            ConversationEncryption::Plain,
+        )
+        .await;
+        db
+    }
+
+    /// Every stored notification as (recipient, id).
+    async fn notified(db: &DatabaseConnection) -> Vec<(String, String)> {
+        notification::Entity::find()
+            .select_only()
+            .column(notification::Column::UserId)
+            .column(notification::Column::Id)
+            .order_by_asc(notification::Column::UserId)
+            .into_tuple()
+            .all(db)
+            .await
+            .unwrap()
+    }
+
+    fn recipients(rows: &[(String, String)]) -> Vec<&str> {
+        rows.iter().map(|(user, _)| user.as_str()).collect()
+    }
+
+    #[tokio::test]
+    async fn a_persons_send_commits_its_notifications_with_the_message() {
+        let db = room(true).await;
+        let txn = db.begin().await.unwrap();
+        let (_, notices) = person_send_in(&txn, "room", "user-a", &text("m1"), at(1))
+            .await
+            .unwrap();
+        assert_eq!(notices.len(), 2);
+        txn.rollback().await.unwrap();
+        assert!(copies(&db, "m1").await.is_empty());
+        assert!(notified(&db).await.is_empty());
+
+        let txn = db.begin().await.unwrap();
+        let (sent, notices) = person_send_in(&txn, "room", "user-a", &text("m1"), at(1))
+            .await
+            .unwrap();
+        txn.commit().await.unwrap();
+        assert_eq!(copies(&db, "m1").await.len(), 3);
+        let rows = notified(&db).await;
+        assert_eq!(recipients(&rows), ["user-b", "user-c"]);
+        let mut ids: Vec<&str> = notices.iter().map(|notice| notice.id.as_str()).collect();
+        ids.sort();
+        let mut stored: Vec<&str> = rows.iter().map(|(_, id)| id.as_str()).collect();
+        stored.sort();
+        assert_eq!(ids, stored);
+        let input = &notices[0].input;
+        assert_eq!(input.title, "Someone in room");
+        assert_eq!(input.description.as_deref(), Some("m1"));
+        assert_eq!(input.source_run_id.as_deref(), Some("chat:room"));
+        assert_eq!(
+            input.source_node_id.as_deref(),
+            Some(sent.entry.message_id.as_str())
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failed_notification_insert_leaves_the_send_committed() {
+        let db = room(false).await;
+        let outgoing = Arc::new(text("m1"));
+        let (sent, notices) = retry_transaction(
+            &db,
+            DbDialect::Postgres,
+            None,
+            &RetryPolicy::default(),
+            |txn| {
+                let outgoing = outgoing.clone();
+                Box::pin(
+                    async move { person_send_in(txn, "room", "user-a", &outgoing, at(1)).await },
+                )
+            },
+        )
+        .await
+        .unwrap();
+        assert!(notices.is_empty());
+        assert_eq!(sent.entry.message_id, "m1");
+        assert_eq!(copies(&db, "m1").await.len(), 3);
+    }
+
+    #[tokio::test]
+    async fn a_rerun_send_writes_each_notification_once() {
+        let db = room(true).await;
+        let outgoing = Arc::new(text("m1"));
+        let attempts = AtomicU32::new(0);
+        let (sent, notices) = retry_transaction(
+            &db,
+            DbDialect::Postgres,
+            None,
+            &RetryPolicy::default(),
+            |txn| {
+                let outgoing = outgoing.clone();
+                let attempt = attempts.fetch_add(1, Ordering::Relaxed) + 1;
+                Box::pin(async move {
+                    let sent = person_send_in(txn, "room", "user-a", &outgoing, at(1)).await?;
+                    if attempt == 1 {
+                        return Err(ApiError::bad_request("lost the commit race")
+                            .with_conflict(DbConflict::Serialization));
+                    }
+                    Ok(sent)
+                })
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(attempts.load(Ordering::Relaxed), 2);
+        assert_eq!(notices.len(), 2);
+        assert_eq!(copies(&db, "m1").await.len(), 3);
+        assert_eq!(recipients(&notified(&db).await), ["user-b", "user-c"]);
+
+        let txn = db.begin().await.unwrap();
+        let (_, repeated) = person_send_in(&txn, "room", "user-a", &outgoing, at(2))
+            .await
+            .unwrap();
+        assert!(repeated.is_empty(), "a repeat of the send records nothing");
+        let recorded_again = record_in(&txn, &sent.entry).await.unwrap();
+        assert_eq!(recorded_again.len(), 2);
+        txn.commit().await.unwrap();
+        assert_eq!(recipients(&notified(&db).await), ["user-b", "user-c"]);
+    }
 
     #[tokio::test]
     async fn the_list_flags_the_readers_watching_seat_and_a_mute_keeps_it() {

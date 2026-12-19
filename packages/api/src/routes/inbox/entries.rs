@@ -14,6 +14,7 @@ use super::{
         SendEntryRequest, SendQuery, TurnClaim,
     },
     now_millis,
+    person_push::{self, Notice},
     positions::{PositionRead, entries_by_position, position_read},
     reader_membership,
     targets::{check_target, edits_of, tombstone},
@@ -46,8 +47,8 @@ use flow_like_types::{
     },
 };
 use sea_orm::{
-    ColumnTrait, Condition, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder,
-    QuerySelect, sea_query::Expr,
+    ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait, QueryFilter,
+    QueryOrder, QuerySelect, sea_query::Expr,
 };
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
@@ -1497,9 +1498,15 @@ pub async fn send_entry(
     };
     let outgoing = Arc::new(validate_send(body)?);
     let mut destination = conversation_id.clone();
+    let mut notices = Vec::new();
     let (sender, sent) = match sending {
         SendAs::Person => {
-            let sent = send_as_person(&state, &conversation_id, &sub, &outgoing).await;
+            let sent = send_as_person(&state, &conversation_id, &sub, &outgoing)
+                .await
+                .map(|(sent, recorded)| {
+                    notices = recorded;
+                    sent
+                });
             (sub.clone(), sent)
         }
         SendAs::Bot { bot_id, claim } if is_interactive_host(&claim.host_id) => {
@@ -1554,7 +1561,7 @@ pub async fn send_entry(
     }
     wake(&state, sent.wake).await;
     if person_sent && first_send {
-        super::person_push::after_person_send(&state, &sent.entry).await;
+        person_push::push_recorded(&state, &sent.entry.conversation_id, &notices).await;
         super::team_request::after_person_send(&state, &sent.entry).await;
     }
     crate::bot_host::dispatch(&state, &sent.bots).await;
@@ -1618,7 +1625,7 @@ async fn send_as_person(
     conversation_id: &str,
     sub: &str,
     outgoing: &Arc<Outgoing>,
-) -> Result<Sent, ApiError> {
+) -> Result<(Sent, Vec<Notice>), ApiError> {
     state
         .transaction(|txn| {
             let (id, sub, outgoing) = (
@@ -1628,10 +1635,31 @@ async fn send_as_person(
             );
             Box::pin(async move {
                 lock_conversation(txn, &id).await?;
-                send_in(txn, &id, &sub, &outgoing, now_millis()).await
+                person_send_in(txn, &id, &sub, &outgoing, now_millis()).await
             })
         })
         .await
+}
+
+/// [`send_in`] as the handler runs it for a person. A first send that reaches other people
+/// writes their notifications in the same transaction; push them with
+/// [`person_push::push_recorded`] after the commit. Only active person members are pushed and
+/// [`Sent::wake`] names every one of them, so a send that wakes nobody but the sender (a
+/// repeat, or a chat with only the sender's own bots) skips the notifications' savepoint.
+pub(super) async fn person_send_in(
+    txn: &DatabaseTransaction,
+    conversation_id: &str,
+    sender: &str,
+    outgoing: &Outgoing,
+    now: DateTime<FixedOffset>,
+) -> Result<(Sent, Vec<Notice>), ApiError> {
+    let sent = send_in(txn, conversation_id, sender, outgoing, now).await?;
+    let notices = if sent.wake.iter().any(|person| person != sender) {
+        person_push::record_in(txn, &sent.entry).await?
+    } else {
+        Vec::new()
+    };
+    Ok((sent, notices))
 }
 
 /// A desktop host's reply to a turn that a late answer woke belongs in the conversation the
