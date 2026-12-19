@@ -912,16 +912,20 @@ impl FlowLikeState {
     /// A session sized for a process that keeps it across runs or requests.
     /// Lance's defaults (6 GiB index, 1 GiB metadata) exceed the memory of most
     /// hosts, so the caches would grow until the process is killed instead of
-    /// evicting.
+    /// evicting. On Android, local tables are served by stores that never hard link.
     #[cfg(feature = "flow-runtime")]
     pub fn retained_lance_session(
         registry: Option<Arc<flow_like_storage::lance_io::object_store::ObjectStoreRegistry>>,
     ) -> Arc<LanceSession> {
         let (index_cache_bytes, metadata_cache_bytes) = lance_cache_capacity();
+        let registry = registry.unwrap_or_default();
+        if cfg!(target_os = "android") {
+            flow_like_storage::android_store::serve_local_without_hard_links(&registry);
+        }
         Arc::new(LanceSession::new(
             index_cache_bytes,
             metadata_cache_bytes,
-            registry.unwrap_or_default(),
+            registry,
         ))
     }
 

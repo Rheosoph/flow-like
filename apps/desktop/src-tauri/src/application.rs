@@ -611,12 +611,6 @@ pub fn run() {
         connect_lance(directory.to_string_lossy().as_ref())
     }));
 
-    // On Android, use a custom ObjectStore wrapper to avoid hard_link() which fails on Android SELinux
-    #[cfg(target_os = "android")]
-    config.register_lance_write_options(
-        flow_like::flow_like_storage::android_store::android_write_options(),
-    );
-
     settings_state.set_config(&config);
     // Wires the panic hook's crash buffer before any managed state exists, so
     // startup panics are captured too.

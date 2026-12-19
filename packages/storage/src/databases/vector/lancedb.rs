@@ -50,11 +50,11 @@ use crate::databases::df_provider::{lance_table_provider, with_lance_order_pushd
 use crate::databases::lance_filter_params::orient_spatial_relations;
 
 use super::VectorStore;
-use super::batch_input::{InsertBatches, fit_to_table, for_new_table};
 use super::append_commit::{
     APPEND_ID_PROPERTY, AppendCommit, AppendCommitSlot, AppendCommitter, AppendScope,
     CommitOutcome, find_committed_append,
 };
+use super::batch_input::{InsertBatches, fit_to_table, for_new_table};
 use super::schema::{
     PrimaryKeyRejected, TableInputRejected, primary_key_columns, primary_key_ineligibility,
     primary_key_marker_update, without_managed_field_metadata,
@@ -83,8 +83,13 @@ mod append_commit_tests;
 
 /// Tables live at the database root, so LanceDB's namespace manifest only
 /// costs a LIST + GET per connect and creates `__manifest` in fresh roots.
+/// On Android, local tables are served by stores that never hard link.
 pub fn connect_lance(uri: &str) -> lancedb::connection::ConnectBuilder {
-    connect(uri).namespace_client_property("manifest_enabled", "false")
+    let builder = connect(uri).namespace_client_property("manifest_enabled", "false");
+    if cfg!(target_os = "android") {
+        return builder.session(crate::android_store::session_without_hard_links());
+    }
+    builder
 }
 
 #[derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema, Clone, Debug)]
