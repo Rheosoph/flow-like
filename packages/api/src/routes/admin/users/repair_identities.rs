@@ -58,8 +58,14 @@ pub async fn repair(
     user.check_global_permission(&state, GlobalPermission::Admin)
         .await?;
     let limit = query.limit.unwrap_or(DEFAULT_PAGE).clamp(1, MAX_PAGE);
-    let (report, next_cursor) =
-        repair_identities(&state.db, query.after.as_deref(), limit, query.dry_run).await?;
+    let (report, next_cursor) = repair_identities(
+        &state.db,
+        state.db_dialect,
+        query.after.as_deref(),
+        limit,
+        query.dry_run,
+    )
+    .await?;
     if !query.dry_run {
         tracing::info!(
             scanned = report.scanned,
