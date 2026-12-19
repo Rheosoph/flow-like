@@ -12,6 +12,7 @@ pub mod coordination;
 pub mod dialect;
 pub mod pool;
 pub mod retry;
+pub mod savepoint;
 
 pub use batch::{
     BatchOutcome, DEFAULT_WRITE_CHUNK, delete_in_batches, delete_in_batches_by_tuple,
@@ -20,3 +21,4 @@ pub use batch::{
 pub use conflict::{AsDbConflict, DbConflict, classify_commit_err, classify_db_err};
 pub use dialect::{DIALECT_ENV, DSQL_MAX_ROWS_PER_TRANSACTION, DbDialect};
 pub use retry::{RetryPolicy, TransactionBody, retry_transaction};
+pub use savepoint::savepoint;

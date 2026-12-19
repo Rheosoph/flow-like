@@ -12,4 +12,5 @@ tokio = { workspace = true, features = ["time"] }
 tracing.workspace = true
 
 [dev-dependencies]
+sea-orm = { workspace = true, features = ["sqlx-sqlite"] }
 tokio = { workspace = true, features = ["macros", "rt"] }

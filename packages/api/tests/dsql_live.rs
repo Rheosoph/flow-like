@@ -13,7 +13,7 @@
 
 use flow_like_api::db::{
     AsDbConflict, DEFAULT_WRITE_CHUNK, DIALECT_ENV, DSQL_MAX_ROWS_PER_TRANSACTION, DbConflict,
-    DbDialect, RetryPolicy, insert_chunked_in_txn, retry_transaction,
+    DbDialect, RetryPolicy, insert_chunked_in_txn, retry_transaction, savepoint,
 };
 use flow_like_aws_data::dsql::{self, DsqlConfig, DsqlDatabase, ENDPOINT_ENV};
 use sea_orm::{
@@ -550,6 +550,180 @@ async fn a_3001_row_transaction_fails_with_54000() {
     txn.commit().await.expect("commit under the cap");
     assert_eq!(inserted as usize, DEFAULT_WRITE_CHUNK);
     execute(db, r#"DROP TABLE "_dsql_live_rows""#).await;
+    scratch.drop().await;
+}
+
+async fn ids(db: &DatabaseConnection, table: &str) -> Vec<String> {
+    db.query_all_raw(stmt(format!(r#"SELECT id FROM "{table}" ORDER BY id"#)))
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|row| row.try_get::<String>("", "id").unwrap())
+        .collect()
+}
+
+#[tokio::test]
+#[ignore = "needs a live Aurora DSQL cluster"]
+async fn a_savepoint_recovers_from_a_unique_violation() {
+    let Some(dsql) = connect().await else {
+        return;
+    };
+    let db = &dsql.connection;
+    let scratch = Scratch::create(db, "id TEXT PRIMARY KEY").await;
+    let table = scratch.table.clone();
+    execute(
+        db,
+        &format!(r#"INSERT INTO "{table}" (id) VALUES ('taken')"#),
+    )
+    .await;
+
+    let insert = |id: &'static str| format!(r#"INSERT INTO "{table}" (id) VALUES ('{id}')"#);
+    let (before, partial, taken, after) =
+        (insert("a"), insert("partial"), insert("taken"), insert("c"));
+    let inner = retry_transaction::<_, Result<(), DbErr>, DbErr>(
+        db,
+        DbDialect::Dsql,
+        None,
+        &RetryPolicy::default(),
+        |txn| {
+            let (before, partial, taken, after) = (
+                before.clone(),
+                partial.clone(),
+                taken.clone(),
+                after.clone(),
+            );
+            Box::pin(async move {
+                txn.execute_raw(stmt(before)).await?;
+                let inner = savepoint::<_, (), DbErr>(txn, |sp| {
+                    Box::pin(async move {
+                        sp.execute_raw(stmt(partial)).await?;
+                        sp.execute_raw(stmt(taken)).await?;
+                        Ok(())
+                    })
+                })
+                .await?;
+                txn.execute_raw(stmt(after)).await?;
+                Ok(inner)
+            })
+        },
+    )
+    .await
+    .expect("the transaction commits after rolling back to the savepoint");
+    let err = inner.expect_err("the duplicate insert fails inside the savepoint");
+    assert_eq!(sqlstate(&err).as_deref(), Some("23505"), "{err}");
+    assert_eq!(ids(db, &table).await, ["a", "c", "taken"]);
+    scratch.drop().await;
+}
+
+#[tokio::test]
+#[ignore = "needs a live Aurora DSQL cluster"]
+async fn savepoints_converge_under_a_write_race() {
+    let Some(dsql) = connect().await else {
+        return;
+    };
+    let db = &dsql.connection;
+    let scratch = Scratch::create(db, "id TEXT PRIMARY KEY, n BIGINT NOT NULL").await;
+    let table = scratch.table.clone();
+    execute(
+        db,
+        &format!(r#"INSERT INTO "{table}" (id, n) VALUES ('row', 0)"#),
+    )
+    .await;
+    let attempts = Arc::new(AtomicU64::new(0));
+
+    let writer = || {
+        let sql = format!(r#"UPDATE "{table}" SET n = n + 1 WHERE id = 'row'"#);
+        let attempts = attempts.clone();
+        async move {
+            retry_transaction::<_, (), DbErr>(
+                db,
+                DbDialect::Dsql,
+                None,
+                &RetryPolicy {
+                    max_total: Duration::from_secs(20),
+                    ..RetryPolicy::default()
+                },
+                move |txn| {
+                    attempts.fetch_add(1, Ordering::Relaxed);
+                    let sql = sql.clone();
+                    Box::pin(async move {
+                        savepoint::<_, (), DbErr>(txn, |sp| {
+                            Box::pin(async move {
+                                sp.execute_raw(stmt(sql)).await?;
+                                tokio::time::sleep(Duration::from_millis(200)).await;
+                                Ok(())
+                            })
+                        })
+                        .await??;
+                        Ok(())
+                    })
+                },
+            )
+            .await
+        }
+    };
+
+    let (a, b) = tokio::join!(writer(), writer());
+    a.expect("writer a converges");
+    b.expect("writer b converges");
+    let n: i64 = db
+        .query_one_raw(stmt(format!(r#"SELECT n FROM "{table}" WHERE id = 'row'"#)))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get("", "n")
+        .unwrap();
+    eprintln!("attempts={}", attempts.load(Ordering::Relaxed));
+    assert_eq!(n, 2, "both increments committed exactly once");
+    scratch.drop().await;
+}
+
+#[tokio::test]
+#[ignore = "needs a live Aurora DSQL cluster"]
+async fn rolled_back_savepoint_rows_do_not_count_toward_the_row_limit() {
+    let Some(dsql) = connect().await else {
+        return;
+    };
+    let db = &dsql.connection;
+    let scratch = Scratch::create(db, "id BIGINT PRIMARY KEY").await;
+    let table = scratch.table.clone();
+    let rows = |from: usize, to: usize| {
+        let values = (from..to)
+            .map(|i| format!("({i})"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!(r#"INSERT INTO "{table}" (id) VALUES {values}"#)
+    };
+    let half = DSQL_MAX_ROWS_PER_TRANSACTION / 2 + 100;
+
+    let txn = db.begin().await.expect("begin");
+    let undone = savepoint::<_, (), DbErr>(&txn, |sp| {
+        let sql = rows(0, half);
+        Box::pin(async move {
+            sp.execute_raw(stmt(sql)).await?;
+            Err(DbErr::Custom("undo".into()))
+        })
+    })
+    .await
+    .expect("not a conflict");
+    assert!(undone.is_err());
+    txn.execute_raw(stmt(rows(half, 2 * half)))
+        .await
+        .expect("insert after the rolled-back savepoint");
+    txn.commit()
+        .await
+        .expect("only the kept rows count toward the limit");
+
+    let count: i64 = db
+        .query_one_raw(stmt(format!(
+            r#"SELECT COUNT(*)::BIGINT AS n FROM "{table}""#
+        )))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get("", "n")
+        .unwrap();
+    assert_eq!(count as usize, half);
     scratch.drop().await;
 }
 
