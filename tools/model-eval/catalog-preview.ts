@@ -37,6 +37,16 @@ const ALLOWED_TYPES: Record<PreviewKind, string[]> = {
 };
 const SOURCE_SECTION = "Preview samples and sources:";
 
+function allowsPreview(bit: PreviewBit, kind: PreviewKind): boolean {
+	if (ALLOWED_TYPES[kind].includes(bit.type)) return true;
+	if (bit.type !== "Llm" || kind !== "audio") return false;
+	const capabilities = bit.parameters?.capabilities as
+		| { output_modalities?: unknown }
+		| undefined;
+	const outputs = capabilities?.output_modalities;
+	return Array.isArray(outputs) && outputs.includes("audio");
+}
+
 function httpsUrl(value: string): URL {
 	if (typeof value !== "string" || value.trim() !== value || /\s/.test(value))
 		throw new Error("Preview URLs must be nonempty URLs without whitespace");
@@ -141,11 +151,7 @@ export function planPreviewUpdates(
 				(entry.repository && bit.repository !== entry.repository)
 			)
 				throw new Error(`Preview model identity changed for ${id}`);
-			if (
-				entry.media.some(
-					(asset) => !ALLOWED_TYPES[asset.kind].includes(bit.type),
-				)
-			)
+			if (entry.media.some((asset) => !allowsPreview(bit, asset.kind)))
 				throw new Error(`Preview media kind does not match ${bit.type}`);
 			const meta = bit.meta.en;
 			if (

@@ -15,6 +15,29 @@ function speech(type: string, modelType: string, modelId?: string) {
 }
 
 describe("catalog quality identities", () => {
+	test("matches the December OpenRouter ratings by model and task", () => {
+		for (const [type, model_id] of [
+			["ImageGeneration", "google/gemini-nano-banana-3"],
+			["ImageGeneration", "meta/muse-image-2"],
+			["VideoGeneration", "meta/muse-video-2"],
+			["SystemOne", "google/gemini-decision-2"],
+			["SystemOne", "typesafe/jev-1.16"],
+			["SystemOne", "~typesafe/jev-latest"],
+		]) {
+			const parameters = { provider: { model_id } };
+			const rating = findCatalogQualityRating({ type, parameters });
+			expect(rating?.quality_estimate).toMatchObject({
+				category: type,
+				confidence: "low",
+				updated_at: "2026-12-18",
+			});
+			expect(rating?.quality_estimate.sources).toContain(
+				`https://openrouter.ai/${model_id}`,
+			);
+			expect(findCatalogQualityRating({ type: "Llm", parameters })).toBeNull();
+		}
+	});
+
 	test("distinguishes OLMo checkpoints sharing the same repository", () => {
 		const tiny = findCatalogQualityRating(
 			speech("STT", "OlmoAsrTinyEn", "allenai/OLMoASR"),

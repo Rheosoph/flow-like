@@ -1,8 +1,22 @@
 import type { CatalogPreviewEntry } from "./catalog-preview-types";
 
-// Verified against the provider catalog, benchmark page and publisher samples on 2026-11-16.
-// Audio previews illustrate particular voices and prompts; they do not establish a quality rank.
+// Audio previews illustrate individual prompts and voices.
 export const AUDIO_MODEL_PREVIEWS: CatalogPreviewEntry[] = [
+	{
+		bit_ids: ["j16oc1jm80v50r0gujqubhnh"],
+		model_id: "google/lyria-4",
+		media: [
+			{
+				url: "https://model-assets.openrouter.ai/model-examples/google/lyria-4-20261215/6cb764f4-bf08-4471-b75c-67f7746e787a/original-0.mp3",
+				kind: "audio",
+				source_url: "https://openrouter.ai/google/lyria-4",
+				description:
+					"Golden Hour Drive is an upbeat indie pop song about a drive along the coast, with electric guitar and layered vocals.",
+				scope: "output",
+			},
+		],
+	},
+	// Verified against the provider catalog, benchmark page and publisher samples on 2026-11-16.
 	{
 		bit_ids: ["or0024b06cd282b54e9ff14d"],
 		model_id: "qwen/qwen-audio-3.0-tts-plus",

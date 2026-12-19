@@ -232,6 +232,7 @@ function unitPrice(
 
 function representativeImage(
 	endpoint: RecordValue,
+	model: string,
 ): { display: ReferenceDisplayPrice; configuration: RecordValue } | null {
 	const rates = list(endpoint.pricing).filter(
 		(rate) =>
@@ -248,6 +249,23 @@ function representativeImage(
 		.filter((candidate) => candidate.priority < 99)
 		.sort((a, b) => a.priority - b.priority);
 	const rate = candidates[0]?.rate;
+	// Google publishes an approximate output token count for each resolution.
+	if (model === "google/gemini-nano-banana-3" && rate?.unit === "token") {
+		const sizes = record(
+			record(endpoint.supported_parameters).resolution,
+		).values;
+		if (!Array.isArray(sizes) || !sizes.includes("1K")) return null;
+		return {
+			display: { kind: "image", perImage: Number(rate.cost_usd) * 1120 },
+			configuration: {
+				resolution: "1K",
+				output_images: 1,
+				input_references: 0,
+				label:
+					"Estimated 1K image output, about 1,120 tokens. Prompt costs extra.",
+			},
+		};
+	}
 	if (!rate || !["image", "megapixel"].includes(String(rate.unit))) return null;
 	const variant = text(rate.variant);
 	const resolutions = record(
@@ -507,7 +525,13 @@ export function planOpenRouterPricing(
 			});
 		for (const endpoint of endpoints) {
 			const image =
-				bit.type === "ImageGeneration" ? representativeImage(endpoint) : null;
+				bit.type === "ImageGeneration"
+					? representativeImage(endpoint, resolved)
+					: null;
+			if (image && resolved === "google/gemini-nano-banana-3")
+				reference.source_urls.push(
+					"https://cloud.google.com/model-garden/pricing",
+				);
 			const display =
 				image?.display ??
 				unitPrice(bit.type, record(endpoint.pricing), audioUnit?.unit);
@@ -588,7 +612,15 @@ export function planOpenRouterPricing(
 			reference.caveats.push(
 				"The example uses the lowest listed provider rate for this workload; routing and provider availability can change the charge.",
 			);
-		if (bit.type === "ImageGeneration")
+		if (
+			resolved === "google/lyria-4" &&
+			reference.display.kind === "tokens" &&
+			reference.display.input === 0 &&
+			reference.display.output === 0 &&
+			reference.display.request > 0
+		)
+			reference.basis = "OpenRouter charges per song.";
+		else if (bit.type === "ImageGeneration")
 			reference.caveats.push(
 				"Image examples use the stated output configuration. Higher resolutions, editing inputs and optional features can cost more.",
 			);

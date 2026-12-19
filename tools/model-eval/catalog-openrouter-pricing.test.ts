@@ -6,8 +6,7 @@ import {
 	planOpenRouterPricing,
 } from "./catalog-openrouter-pricing";
 
-function fixture(type = "Llm", unit?: string) {
-	const model = "publisher/model";
+function fixture(type = "Llm", unit?: string, model = "publisher/model") {
 	const modality = {
 		Llm: "text",
 		Tts: "speech",
@@ -60,6 +59,52 @@ function fixture(type = "Llm", unit?: string) {
 }
 
 describe("OpenRouter price references", () => {
+	test("keeps Lyria's price per song when refreshing the catalog", () => {
+		const { bit, snapshot, endpoints } = fixture(
+			"Llm",
+			undefined,
+			"google/lyria-4",
+		);
+		snapshot.data[0].architecture = { output_modalities: ["text", "audio"] };
+		endpoints[0].pricing = { prompt: "0", completion: "0", request: "0.1" };
+		const { pricing_reference: price } = planOpenRouterPricing(
+			[bit],
+			snapshot,
+		)[0];
+		expect(price.display).toMatchObject({ kind: "tokens", request: 0.1 });
+		expect(price.basis).toContain("per song");
+		expect(price.caveats.join(" ")).not.toContain("Text-only");
+	});
+
+	test("converts only Nano Banana 3's documented 1K image token count", () => {
+		for (const model of ["google/gemini-nano-banana-3", "publisher/model"]) {
+			const { bit, snapshot, endpoints } = fixture(
+				"ImageGeneration",
+				undefined,
+				model,
+			);
+			endpoints[0].pricing = [
+				{ billable: "output_image", unit: "token", cost_usd: 0.00003 },
+			];
+			endpoints[0].supported_parameters = {
+				resolution: { values: ["1K", "2K"] },
+			};
+			const price = planOpenRouterPricing([bit], snapshot)[0].pricing_reference;
+			if (model === "publisher/model") {
+				expect(price.status).toBe("unavailable");
+				continue;
+			}
+			expect(price.display).toEqual({ kind: "image", perImage: 0.0336 });
+			expect(price.source_urls).toContain(
+				"https://cloud.google.com/model-garden/pricing",
+			);
+			endpoints[0].supported_parameters = { resolution: { values: ["2K"] } };
+			expect(
+				planOpenRouterPricing([bit], snapshot)[0].pricing_reference.status,
+			).toBe("unavailable");
+		}
+	});
+
 	test("qualifies explicit model-list prices when no provider endpoint is active", () => {
 		const { bit, snapshot, endpoints } = fixture();
 		snapshot.data[0].pricing = { prompt: "0", completion: "0" };
