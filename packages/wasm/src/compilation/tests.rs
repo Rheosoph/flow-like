@@ -229,14 +229,47 @@ async fn component_imports_deny_resources_and_preserve_sdk_observations() {
         (import "flow-like:node/metadata@0.1.0" (instance $metadata
             (export "time-now" (func (result u64)))
             (export "random" (func (result f64)))))
-        (alias export $models "embed-text" (func $model))
-        (alias export $storage "write-file" (func $write))
-        (alias export $metadata "time-now" (func $time))
-        (alias export $metadata "random" (func $random))
-        (export "probe-model" (func $model))
-        (export "probe-write" (func $write))
-        (export "probe-time" (func $time))
-        (export "probe-random" (func $random)))"#,
+        (core module $heap
+            (memory (export "memory") 1)
+            (global $next (mut i32) (i32.const 1024))
+            (func (export "realloc") (param i32 i32 i32 i32) (result i32)
+                (local $at i32)
+                (local.set $at (i32.and
+                    (i32.add (global.get $next) (i32.sub (local.get 2) (i32.const 1)))
+                    (i32.sub (i32.const 0) (local.get 2))))
+                (global.set $next (i32.add (local.get $at) (local.get 3)))
+                (local.get $at)))
+        (core instance $heap (instantiate $heap))
+        (alias core export $heap "memory" (core memory $memory))
+        (alias core export $heap "realloc" (core func $realloc))
+        (core func $model (canon lower (func $models "embed-text") (memory $memory) (realloc $realloc)))
+        (core func $write (canon lower (func $storage "write-file") (memory $memory)))
+        (core func $time (canon lower (func $metadata "time-now")))
+        (core func $random (canon lower (func $metadata "random")))
+        (core module $probes
+            (import "host" "model" (func $model (param i32 i32 i32 i32 i32)))
+            (import "host" "write" (func $write (param i32 i32 i32 i32) (result i32)))
+            (import "host" "time" (func $time (result i64)))
+            (import "host" "random" (func $random (result f64)))
+            (func (export "model") (param i32 i32 i32 i32) (result i32)
+                (call $model (local.get 0) (local.get 1) (local.get 2) (local.get 3) (i32.const 16))
+                (i32.const 16))
+            (func (export "write") (param i32 i32 i32 i32) (result i32)
+                (call $write (local.get 0) (local.get 1) (local.get 2) (local.get 3)))
+            (func (export "time") (result i64) (call $time))
+            (func (export "random") (result f64) (call $random)))
+        (core instance $probes (instantiate $probes
+            (with "host" (instance
+                (export "model" (func $model))
+                (export "write" (func $write))
+                (export "time" (func $time))
+                (export "random" (func $random))))))
+        (func (export "probe-model") (param "model" string) (param "texts" string) (result (option string))
+            (canon lift (core func $probes "model") (memory $memory) (realloc $realloc)))
+        (func (export "probe-write") (param "path" string) (param "data" (list u8)) (result bool)
+            (canon lift (core func $probes "write") (memory $memory) (realloc $realloc)))
+        (func (export "probe-time") (result u64) (canon lift (core func $probes "time")))
+        (func (export "probe-random") (result f64) (canon lift (core func $probes "random"))))"#,
     )
     .unwrap();
     let component = wasmtime::component::Component::new(&engine, bytes).unwrap();
