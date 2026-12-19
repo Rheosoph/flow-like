@@ -118,6 +118,7 @@ export const quotaLabels: Record<string, string> = {
 	hosted_model_access: "Hosted model access",
 	cloud_starts: "Cloud starts",
 	concurrent_cloud_executions: "Concurrent cloud executions",
+	cron_interval: "Shortest schedule interval",
 	storage_bytes: "Cloud storage",
 	projects: "Private cloud projects",
 	project_count: "Private cloud projects",
@@ -133,8 +134,26 @@ export function formatQuotaDate(value: string): string {
 	}).format(date);
 }
 
+export function formatInterval(seconds: number): string {
+	const units: [number, string][] = [
+		[86_400, "day"],
+		[3_600, "hour"],
+		[60, "minute"],
+	];
+	for (const [size, unit] of units) {
+		if (seconds >= size && seconds % size === 0) {
+			const count = seconds / size;
+			return count === 1 ? unit : `${count} ${unit}s`;
+		}
+	}
+	return seconds === 1 ? "second" : `${seconds} seconds`;
+}
+
 export function formatQuota(value: number, resource: string): string {
 	if (!Number.isFinite(value)) return "Not available";
+	if (resource === "cron_interval") {
+		return value <= 0 ? "No minimum" : `every ${formatInterval(value)}`;
+	}
 	if (value < 0) return "Unlimited";
 	if (resource === "cloud_runtime_ms") {
 		return value >= 3_600_000

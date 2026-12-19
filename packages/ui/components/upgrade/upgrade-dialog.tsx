@@ -87,6 +87,10 @@ const REASON_COPY: Record<UpgradeReason, { title: string; sub: string }> = {
 		title: "You've used your hosted AI operations",
 		sub: "Choose more hosted AI operations, connect your own model, or wait for renewal.",
 	},
+	"cron-interval": {
+		title: "This schedule runs more often than your plan allows",
+		sub: "Choose a plan with faster hosted schedules, pick a slower schedule, or run it locally.",
+	},
 	generic: {
 		title: "Choose room for your next idea",
 		sub: "More cloud runtime, hosted AI and storage, with free local execution on every plan.",
@@ -103,6 +107,8 @@ const FREE_ALTERNATIVES: Partial<Record<UpgradeReason, string>> = {
 		"Public-project forks, including purchases, use no project slots.",
 	storage:
 		"Remove files you no longer need to free cloud storage, or keep your data locally.",
+	"cron-interval":
+		"Schedules in offline projects or deployed to one of your devices have no minimum interval.",
 	concurrency:
 		"A cloud slot becomes available when a running workflow finishes. You can also run locally for free.",
 };
@@ -153,7 +159,9 @@ export function SharedPlanLimit({
 	const modelAccess = quota.resource === "hosted_model_access";
 	const message = modelAccess
 		? `This app uses its billing owner's ${quota.plan} plan. This hosted model requires a higher plan. Choose an included model or connect your own provider.`
-		: `This app uses its billing owner's ${quota.plan} allowance. ${resource}: ${formatQuota(quota.used, quota.resource)} used, ${formatQuota(quota.reserved, quota.resource)} reserved, limit ${formatQuota(quota.limit, quota.resource)}.${quota.periodEnd ? ` Renews ${formatQuotaDate(quota.periodEnd)}.` : ""}`;
+		: quota.resource === "cron_interval"
+			? `This app uses its billing owner's ${quota.plan} plan, which runs hosted schedules at most ${formatQuota(quota.limit, quota.resource)}. This schedule runs ${formatQuota(quota.requested ?? 0, quota.resource)}.`
+			: `This app uses its billing owner's ${quota.plan} allowance. ${resource}: ${formatQuota(quota.used, quota.resource)} used, ${formatQuota(quota.reserved, quota.resource)} reserved, limit ${formatQuota(quota.limit, quota.resource)}.${quota.periodEnd ? ` Renews ${formatQuotaDate(quota.periodEnd)}.` : ""}`;
 	return (
 		<div className="p-6 space-y-4">
 			<DialogTitle>
@@ -501,6 +509,7 @@ function tierQuotaLimit(tier: ITierInfo, resource: string): number | undefined {
 		hosted_ai_calls: tier.max_llm_calls,
 		cloud_starts: tier.max_remote_executions,
 		concurrent_cloud_executions: tier.max_concurrent_executions,
+		cron_interval: tier.min_cron_interval_secs,
 		storage_bytes: tier.max_total_size,
 		projects: tier.max_non_visible_projects,
 		project_count: tier.max_non_visible_projects,
@@ -513,6 +522,9 @@ function tierCanCoverQuota(tier: ITierInfo, quota?: QuotaDetail): boolean {
 	const limit = tierQuotaLimit(tier, quota.resource);
 	// Recommend capacity only when the hub exposes the relevant allowance.
 	if (limit === undefined) return false;
+	if (quota.resource === "cron_interval") {
+		return limit <= 0 || limit <= (quota.requested ?? 0);
+	}
 	return (
 		limit < 0 ||
 		(limit > quota.limit &&
@@ -523,6 +535,9 @@ function tierCanCoverQuota(tier: ITierInfo, quota?: QuotaDetail): boolean {
 function quotaSummary(quota: QuotaDetail): string {
 	if (quota.resource === "hosted_model_access") {
 		return "Choose a plan that includes this hosted model.";
+	}
+	if (quota.resource === "cron_interval") {
+		return `Your ${quota.plan.toLowerCase()} plan runs hosted schedules at most ${formatQuota(quota.limit, quota.resource)}. This schedule runs ${formatQuota(quota.requested ?? 0, quota.resource)}.`;
 	}
 	return [
 		`${formatQuota(quota.used, quota.resource)} of ${formatQuota(quota.limit, quota.resource)} used.`,
@@ -544,6 +559,9 @@ function upgradeBenefit(
 		return "Includes access to this hosted model.";
 	const limit = tierQuotaLimit(tier, quota.resource);
 	if (limit === undefined) return undefined;
+	if (quota.resource === "cron_interval") {
+		return `${quotaLabels[quota.resource]}: ${formatQuota(quota.limit, quota.resource)} → ${formatQuota(limit, quota.resource)}.`;
+	}
 	const monthly = [
 		"cloud_runtime_ms",
 		"hosted_ai_cost_micros",
