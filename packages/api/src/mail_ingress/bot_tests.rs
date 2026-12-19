@@ -1,6 +1,6 @@
 use super::{
     address::Recipient,
-    bot::{Stored, authenticated, drop_reason, ids_in, save_files, trigger_text},
+    bot::{Stored, authenticated, drop_reason, ids_in, save_files, trigger_text, unsaved_files},
     bot_address::{address_of, bot_of_address, claim_in, release_in},
 };
 use flow_like_catalog_core::{InboundEmail, InboundEmailAuthentication, InboundEmailVerdict};
@@ -126,6 +126,31 @@ async fn stored_mail_files_land_where_their_handles_resolve() {
             .unwrap();
         assert_eq!(bytes.as_ref(), expected);
     }
+}
+
+#[test]
+fn attachments_the_bot_cannot_keep_are_still_named_with_the_reason() {
+    let pdf = |n: u32| {
+        json!({
+            "filename": format!("report-{n}.pdf"), "content_type": "application/pdf",
+            "size": 1_200_000,
+            "path": {"path": format!("mail/attachments/{n}/report-{n}.pdf"), "store_ref": "s"},
+        })
+    };
+    let mail = email(
+        "a@example.com",
+        json!({ "attachments": (0..12).map(pdf).collect::<Vec<_>>() }),
+    );
+    let stored = unsaved_files(&mail, "not saved: the bot's workspace is unavailable");
+    assert_eq!(stored.attachments.len(), 10);
+    assert_eq!(
+        stored.attachments[2],
+        json!({
+            "name": "report-2.pdf", "content_type": "application/pdf", "size": 1_200_000,
+            "skipped": "not saved: the bot's workspace is unavailable",
+        })
+    );
+    assert!(stored.text_file.is_none());
 }
 
 #[test]

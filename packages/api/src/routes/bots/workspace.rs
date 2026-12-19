@@ -292,6 +292,34 @@ pub(super) fn keeps_workspace(bot: &BotRunContext) -> bool {
     bot.system != Some(BotSystemKind::Flux) && bot.bot_id != GENERAL_BOT_ID
 }
 
+/// The bot's workspace, made on first use by the bot itself, not by a person; `via` names what
+/// needed it (`chat`, `mail`) in the audit record of its creation.
+pub(crate) async fn bot_workspace(
+    state: &AppState,
+    owner_id: &str,
+    bot_id: &str,
+    via: &str,
+) -> Result<String, ApiError> {
+    let workspace = ensure(state, owner_id, bot_id).await?;
+    if workspace.created {
+        record_entry(
+            state,
+            AuditRecordInput {
+                actor_id: format!("bot:{owner_id}:{bot_id}"),
+                actor_type: AuditActorType::User,
+                actor_ip: crate::audit::request::actor_ip(),
+                action: "bot.workspace.create".to_string(),
+                resource_type: "Bot".to_string(),
+                resource_id: bot_id.to_string(),
+                scope: Some(workspace.app_id.clone()),
+                details: Some(serde_json::json!({ "via": via })),
+            },
+        )
+        .await;
+    }
+    Ok(workspace.app_id)
+}
+
 /// The workspace a chat turn of `bot` works in, made on first use. A workspace that can't be had
 /// right now (storage full, usage still being counted, deletion running) leaves the turn without
 /// one instead of failing it.
@@ -303,31 +331,12 @@ pub(crate) async fn chat_workspace(
     if !keeps_workspace(bot) {
         return None;
     }
-    match ensure(state, owner_id, &bot.bot_id).await {
-        Ok(workspace) => {
-            if workspace.created {
-                record_entry(
-                    state,
-                    AuditRecordInput {
-                        actor_id: format!("bot:{owner_id}:{}", bot.bot_id),
-                        actor_type: AuditActorType::User,
-                        actor_ip: crate::audit::request::actor_ip(),
-                        action: "bot.workspace.create".to_string(),
-                        resource_type: "Bot".to_string(),
-                        resource_id: bot.bot_id.clone(),
-                        scope: Some(workspace.app_id.clone()),
-                        details: Some(serde_json::json!({ "via": "chat" })),
-                    },
-                )
-                .await;
-            }
-            Some(workspace.app_id)
-        }
-        Err(error) => {
+    bot_workspace(state, owner_id, &bot.bot_id, "chat")
+        .await
+        .inspect_err(|error| {
             tracing::warn!(bot_id = %bot.bot_id, %error, "Bot runs without its workspace");
-            None
-        }
-    }
+        })
+        .ok()
 }
 
 /// Queues the deletion of the bot's workspace in the transaction that deletes the bot, so both
