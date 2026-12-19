@@ -35,13 +35,21 @@ const APP_OPERATIONS: &[&str] = &[
     "list_hidden_bots",
     "hide_bot",
     "show_bot",
+    "list_pinned_bots",
+    "pin_bot",
+    "unpin_bot",
     "list_shortcuts",
     "add_shortcut",
     "update_shortcut",
     "remove_shortcut",
     "reorder_shortcuts",
 ];
-const APP_READS: &[&str] = &["list", "list_hidden_bots", "list_shortcuts"];
+const APP_READS: &[&str] = &[
+    "list",
+    "list_hidden_bots",
+    "list_pinned_bots",
+    "list_shortcuts",
+];
 const SHORTCUT_TIMEOUT: Duration = Duration::from_secs(30);
 const HOME_OPERATIONS: &[&str] = &["get", "set", "reset", "defaults"];
 const HOME_READS: &[&str] = &["get", "defaults"];
@@ -226,6 +234,7 @@ fn from_template_response(response: &Value, hub: &str) -> Result<UserProfile, St
             "home_layout": field("home_layout"),
             "home_default_id": field("home_default_id"),
             "hidden_bots": list("hidden_bots"),
+            "pinned_bots": list("pinned_bots"),
             "bits": list("bit_ids"),
             "apps": list("apps"),
             "shortcuts": [],
@@ -513,6 +522,18 @@ fn changed_hidden_bots(current: &[String], operation: &str, bot_id: &str) -> Vec
     hidden
 }
 
+fn changed_pinned_bots(current: &[String], operation: &str, bot_id: &str) -> Vec<String> {
+    let mut pinned = current
+        .iter()
+        .filter(|id| id.as_str() != bot_id)
+        .cloned()
+        .collect::<Vec<_>>();
+    if operation == "pin_bot" {
+        pinned.push(bot_id.to_owned());
+    }
+    pinned
+}
+
 fn shortcut_action(operation: &str) -> Option<&'static str> {
     match operation {
         "list_shortcuts" => Some("list"),
@@ -565,6 +586,20 @@ async fn profile_apps_tool(ctx: Ctx, args: Value) -> Result<Value, String> {
             "profile_id": profile_id,
             "hidden_bots": profile.hub_profile.hidden_bots,
         })),
+        "list_pinned_bots" => Ok(json!({
+            "profile_id": profile_id,
+            "pinned_bots": profile.hub_profile.pinned_bots,
+        })),
+        "pin_bot" | "unpin_bot" => {
+            let bot_id = required(&args, "bot_id", "botId")?;
+            let pinned = changed_pinned_bots(&profile.hub_profile.pinned_bots, operation, &bot_id);
+            let pinned =
+                store::profile_update_pinned_bots(ctx.app.clone(), profile_id.clone(), pinned)
+                    .await
+                    .map_err(err)?;
+            ui_bridge::profiles_changed(&ctx.app);
+            Ok(json!({"status": "ok", "profile_id": profile_id, "pinned_bots": pinned}))
+        }
         "hide_bot" | "show_bot" => {
             let bot_id = required(&args, "bot_id", "botId")?;
             let hidden = changed_hidden_bots(&profile.hub_profile.hidden_bots, operation, &bot_id);
@@ -700,7 +735,7 @@ pub(super) fn tools() -> Vec<Tool> {
         tool(
             "profile_apps",
             Effect::ReadOps(APP_READS),
-            "Control which apps a profile shows and how they are ordered, plus which bots it hides. All operations act on the current profile unless profile_id is given. Operations: list; add (target_app = the app id); remove (target_app; removes the app from the profile only, the app itself stays); pin, unpin, favorite, unfavorite (target_app, optional order); reorder (target_app, list = pinned or favorite, order = integer position); list_hidden_bots; hide_bot, show_bot (bot_id); shortcuts are the sidebar quick links of the profile: list_shortcuts; add_shortcut (label 1 to 100 characters, path = an in-app route starting with a single '/', such as /library/config?id=<app_id>, never a URL with a scheme; optional app_id = the app it belongs to, optional icon = an image URL, normally the app's icon; get app ids from list_apps or this tool's list); update_shortcut (shortcut_id from list_shortcuts, plus any of label, path, app_id, icon; null clears app_id or icon); remove_shortcut (shortcut_id); reorder_shortcuts (shortcut_ids = array of every shortcut id in the new order). Shortcut changes need the Flow-Like window to be open. Changes are stored locally and synced to the hub when signed in.",
+            "Control which apps a profile shows and how they are ordered, plus which bots it hides and pins. All operations act on the current profile unless profile_id is given. Operations: list; add (target_app = the app id); remove (target_app; removes the app from the profile only, the app itself stays); pin, unpin, favorite, unfavorite (target_app, optional order); reorder (target_app, list = pinned or favorite, order = integer position); list_hidden_bots; hide_bot, show_bot (bot_id); list_pinned_bots; pin_bot, unpin_bot (bot_id: a custom bot's id or a built-in bot's system key; pinned bots are shown in the menu in the order they were pinned); shortcuts are the sidebar quick links of the profile: list_shortcuts; add_shortcut (label 1 to 100 characters, path = an in-app route starting with a single '/', such as /library/config?id=<app_id>, never a URL with a scheme; optional app_id = the app it belongs to, optional icon = an image URL, normally the app's icon; get app ids from list_apps or this tool's list); update_shortcut (shortcut_id from list_shortcuts, plus any of label, path, app_id, icon; null clears app_id or icon); remove_shortcut (shortcut_id); reorder_shortcuts (shortcut_ids = array of every shortcut id in the new order). Shortcut changes need the Flow-Like window to be open. Changes are stored locally and synced to the hub when signed in.",
             operation_object(
                 APP_OPERATIONS,
                 json!({

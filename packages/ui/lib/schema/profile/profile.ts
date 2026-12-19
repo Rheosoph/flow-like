@@ -28,6 +28,11 @@ export interface IProfile {
 	 * Hiding is a view filter: the bot keeps running and stays reachable through its chats.
 	 */
 	hidden_bots?: string[];
+	/**
+	 * Bots this profile pins to the menu, in order. An entry names a bot like `hidden_bots` does:
+	 * a custom bot by its id, a built-in one by its system key.
+	 */
+	pinned_bots?: string[];
 	home_layout?: IHomeLayout | null;
 	home_default_id?: string | null;
 	tags?: string[];

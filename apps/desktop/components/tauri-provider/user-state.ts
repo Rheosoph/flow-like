@@ -929,6 +929,20 @@ export class UserState implements IUserState {
 		);
 	}
 
+	async updateProfilePinnedBots(
+		profile: ISettingsProfile,
+		pinnedBots: string[],
+	): Promise<void> {
+		const profileId = profile.hub_profile.id;
+		if (!profileId) {
+			throw new Error("Profile ID is required");
+		}
+		profile.hub_profile.pinned_bots = await invoke<string[]>(
+			"profile_update_pinned_bots",
+			{ profileId, pinnedBots },
+		);
+	}
+
 	async createPAT(
 		name: string,
 		validUntil?: Date,
@@ -1388,6 +1402,7 @@ export class UserState implements IUserState {
 				home_layout: null,
 				home_default_id: template.id ?? null,
 				hidden_bots: [],
+				pinned_bots: [],
 				bits: template.bits ?? [],
 				apps: template.apps ?? [],
 				custom_bits: [],

@@ -161,29 +161,43 @@ impl ProfileApp {
 
 const MAX_HIDDEN_BOTS: usize = 500;
 const MAX_HIDDEN_BOT_ID_LEN: usize = 200;
+const MAX_PINNED_BOTS: usize = 100;
 
-/// The bot ids a profile hides, trimmed and without repeats, in the order given.
-pub fn normalize_hidden_bots(ids: Vec<String>) -> Result<Vec<String>, String> {
+fn normalize_bot_keys(
+    ids: Vec<String>,
+    (kind, verb): (&str, &str),
+    max: usize,
+) -> Result<Vec<String>, String> {
     let mut seen = HashSet::new();
-    let mut hidden = Vec::with_capacity(ids.len());
+    let mut keys = Vec::with_capacity(ids.len());
     for id in ids {
         let id = id.trim();
         if id.is_empty() || id.len() > MAX_HIDDEN_BOT_ID_LEN {
             return Err(format!(
-                "A hidden bot id must have 1 to {MAX_HIDDEN_BOT_ID_LEN} characters"
+                "A {kind} bot id must have 1 to {MAX_HIDDEN_BOT_ID_LEN} characters"
             ));
         }
         if seen.insert(id.to_string()) {
-            hidden.push(id.to_string());
+            keys.push(id.to_string());
         }
     }
-    if hidden.len() > MAX_HIDDEN_BOTS {
+    if keys.len() > max {
         return Err(format!(
-            "A profile can hide at most {MAX_HIDDEN_BOTS} bots, got {}",
-            hidden.len()
+            "A profile can {verb} at most {max} bots, got {}",
+            keys.len()
         ));
     }
-    Ok(hidden)
+    Ok(keys)
+}
+
+/// The bot ids a profile hides, trimmed and without repeats, in the order given.
+pub fn normalize_hidden_bots(ids: Vec<String>) -> Result<Vec<String>, String> {
+    normalize_bot_keys(ids, ("hidden", "hide"), MAX_HIDDEN_BOTS)
+}
+
+/// The bot keys a profile pins, trimmed and without repeats, in the order given.
+pub fn normalize_pinned_bots(ids: Vec<String>) -> Result<Vec<String>, String> {
+    normalize_bot_keys(ids, ("pinned", "pin"), MAX_PINNED_BOTS)
 }
 
 fn default_secure() -> bool {
@@ -310,6 +324,9 @@ pub struct Profile {
     /// Hiding is a view filter: the bot keeps running and stays reachable through its chats.
     #[serde(default)]
     pub hidden_bots: Vec<String>,
+    /// Bots this profile pins to the menu, in order. Entries are named like `hidden_bots`.
+    #[serde(default)]
+    pub pinned_bots: Vec<String>,
     #[serde(default)]
     pub home_layout: Option<Value>,
     #[serde(default)]
@@ -355,6 +372,7 @@ impl Default for Profile {
             apps: Some(vec![]),
             shortcuts: Some(vec![]),
             hidden_bots: vec![],
+            pinned_bots: vec![],
             home_layout: None,
             home_default_id: None,
             theme: None,
@@ -1612,6 +1630,20 @@ mod tests {
         assert!(super::normalize_hidden_bots(vec!["x".repeat(201)]).is_err());
         let too_many = (0..501).map(|index| format!("bot-{index}")).collect();
         assert!(super::normalize_hidden_bots(too_many).is_err());
+    }
+
+    #[test]
+    fn pinned_bots_keep_order_and_are_bounded() {
+        let pinned = super::normalize_pinned_bots(vec![
+            " b ".to_string(),
+            "a".to_string(),
+            "b".to_string(),
+        ])
+        .unwrap();
+        assert_eq!(pinned, vec!["b", "a"]);
+        assert!(super::normalize_pinned_bots(vec!["  ".to_string()]).is_err());
+        let too_many = (0..101).map(|index| format!("bot-{index}")).collect();
+        assert!(super::normalize_pinned_bots(too_many).is_err());
     }
 
     #[test]

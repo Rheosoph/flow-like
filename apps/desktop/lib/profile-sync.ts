@@ -14,6 +14,7 @@ export type OnlineProfile = {
 	home_layout?: IHomeLayout | null;
 	home_default_id?: string | null;
 	hidden_bots?: string[] | null;
+	pinned_bots?: string[] | null;
 	bit_ids?: string[];
 	apps?: IProfile["apps"];
 	shortcuts?: Array<{
@@ -47,6 +48,7 @@ export const toLocalProfile = (onlineProfile: OnlineProfile) => ({
 		home_layout: onlineProfile.home_layout ?? null,
 		home_default_id: onlineProfile.home_default_id ?? null,
 		hidden_bots: onlineProfile.hidden_bots ?? [],
+		pinned_bots: onlineProfile.pinned_bots ?? [],
 		bits: onlineProfile.bit_ids ?? [],
 		apps: onlineProfile.apps ?? [],
 		shortcuts: onlineProfile.shortcuts ?? [],
@@ -207,6 +209,9 @@ export function mergeRemoteProfileMetadata(
 		// The same rule keeps the bots hidden here when the hub does not store them.
 		...(Object.hasOwn(remote, "hidden_bots")
 			? { hidden_bots: remote.hidden_bots ?? [] }
+			: {}),
+		...(Object.hasOwn(remote, "pinned_bots")
+			? { pinned_bots: remote.pinned_bots ?? [] }
 			: {}),
 		bits: remote.bit_ids ?? [],
 		apps: [

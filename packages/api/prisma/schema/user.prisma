@@ -107,6 +107,8 @@ model Profile {
   hubs          Json?
   // Bots the profile hides from its crew: a custom bot's ID or a built-in bot's system key.
   hiddenBots    Json?
+  // Bots the profile pins to the menu, in order: a custom bot's ID or a built-in bot's system key.
+  pinnedBots    Json?
 
   userId String
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)

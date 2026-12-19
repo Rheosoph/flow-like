@@ -1,6 +1,7 @@
 use crate::db::AsDbConflict;
 use crate::{
-    audit, audit_branch,
+    audit::TxnAudit,
+    audit_branch_in, audit_in,
     db::coordination::coordinate,
     entity::{
         app, membership, profile,
@@ -359,6 +360,7 @@ async fn instantiate_in_txn<C: ConnectionTrait>(
         apps: Set(Some(Value::Array(apps_json))),
         shortcuts: Set(Some(Value::Array(vec![]))),
         hidden_bots: Set(Some(vec![].into())),
+        pinned_bots: Set(Some(vec![].into())),
         home_layout: Set(None),
         home_default_id: Set(Some(template.id.clone())),
         settings: Set(template.settings.clone()),
@@ -483,36 +485,39 @@ pub async fn instantiate_template(
     ensure_user_exists(&state, &sub).await?;
     let default_hub_domain = state.platform_config.domain.clone();
 
+    let audit = TxnAudit::resolve(&state, &user).await;
+
     let outcome = state
         .transaction(|txn| {
             let sub = sub.clone();
             let default_hub_domain = default_hub_domain.clone();
             let req = req.clone();
+            let audit = audit.clone();
             Box::pin(async move {
                 coordinate(txn, "bot-owner", &[&sub]).await?;
-                instantiate_in_txn(txn, &sub, &default_hub_domain, &req).await
+                let outcome = instantiate_in_txn(txn, &sub, &default_hub_domain, &req).await?;
+                for app_id in &outcome.joined_app_ids {
+                    audit_branch_in!(txn, audit, app_id, "membership.join", "membership", sub)?;
+                }
+                for bot in &outcome.created_bots {
+                    audit_in!(
+                        txn,
+                        audit,
+                        "bot.create",
+                        "Bot",
+                        bot.id,
+                        serde_json::json!({
+                            "capabilities": bot.capabilities,
+                            "location": bot.location,
+                            "preset_id": bot.preset_id,
+                            "template_id": req.template_id,
+                        })
+                    )?;
+                }
+                Ok::<_, ApiError>(outcome)
             })
         })
         .await?;
-
-    for app_id in &outcome.joined_app_ids {
-        audit_branch!(state, user, app_id, "membership.join", "membership", sub);
-    }
-    for bot in &outcome.created_bots {
-        audit!(
-            state,
-            user,
-            "bot.create",
-            "Bot",
-            bot.id,
-            serde_json::json!({
-                "capabilities": bot.capabilities,
-                "location": bot.location,
-                "preset_id": bot.preset_id,
-                "template_id": req.template_id,
-            })
-        );
-    }
 
     let p = outcome.profile;
     let icon = if let Some(icon_id) = &p.icon {
@@ -541,6 +546,7 @@ pub async fn instantiate_template(
             apps: p.apps,
             shortcuts: p.shortcuts,
             hidden_bots: p.hidden_bots.map(Into::into).unwrap_or_default(),
+            pinned_bots: p.pinned_bots.map(Into::into).unwrap_or_default(),
             home_layout: p.home_layout,
             home_default_id: p.home_default_id,
             settings: p.settings,
@@ -774,6 +780,7 @@ mod tests {
             apps: Set(None),
             shortcuts: Set(None),
             hidden_bots: Set(Some(vec!["prehidden".to_string()].into())),
+            pinned_bots: Set(None),
             home_layout: Set(None),
             home_default_id: Set(None),
             settings: Set(None),

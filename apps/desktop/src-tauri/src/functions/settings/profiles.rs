@@ -1044,6 +1044,31 @@ pub async fn profile_update_hidden_bots(
     Ok(hidden_bots)
 }
 
+/// Replaces the bots a profile pins, in order; the revision bump sends the list to the hub on the next sync.
+#[instrument(skip_all)]
+#[tauri::command(async)]
+pub async fn profile_update_pinned_bots(
+    app_handle: AppHandle,
+    profile_id: String,
+    pinned_bots: Vec<String>,
+) -> Result<Vec<String>, TauriFunctionError> {
+    let pinned_bots = flow_like::profile::normalize_pinned_bots(pinned_bots)
+        .map_err(|message| TauriFunctionError::new(&message))?;
+    let settings = TauriSettingsState::construct(&app_handle).await?;
+    let mut settings = settings.lock().await;
+    let profile = settings
+        .profiles
+        .get_mut(&profile_id)
+        .ok_or(anyhow::anyhow!("Profile not found"))?;
+
+    if profile.hub_profile.pinned_bots != pinned_bots {
+        profile.hub_profile.pinned_bots = pinned_bots.clone();
+        profile.advance_revision(None);
+        settings.try_serialize()?;
+    }
+    Ok(pinned_bots)
+}
+
 #[instrument(skip_all)]
 #[tauri::command(async)]
 pub async fn profile_update_home_layout(

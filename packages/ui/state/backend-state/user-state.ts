@@ -400,6 +400,11 @@ export interface IUserState {
 		profile: ISettingsProfile,
 		hiddenBots: string[],
 	): Promise<void>;
+	/** Replaces the bots the profile pins, in order; see `IProfile.pinned_bots` for what an entry names. */
+	updateProfilePinnedBots(
+		profile: ISettingsProfile,
+		pinnedBots: string[],
+	): Promise<void>;
 	getInfo(): Promise<IUserInfo>;
 	createPAT(
 		name: string,

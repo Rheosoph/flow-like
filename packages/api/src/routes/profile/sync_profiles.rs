@@ -40,6 +40,8 @@ pub struct SyncProfileRequest {
     pub shortcuts: Option<Vec<ProfileShortcut>>,
     /// Bots this profile hides: a custom bot's ID or a built-in bot's system key. Omit to keep the list.
     pub hidden_bots: Option<Vec<String>>,
+    /// Bots this profile pins to the menu, in order. Omit to keep the list.
+    pub pinned_bots: Option<Vec<String>>,
     #[serde(
         default,
         deserialize_with = "super::deserialize_nullable",
@@ -163,6 +165,7 @@ pub async fn sync_profiles(
 
         super::validate_home_patch(&profile_req.home_layout, &profile_req.home_default_id)?;
         profile_req.hidden_bots = super::validate_hidden_bots(profile_req.hidden_bots.take())?;
+        profile_req.pinned_bots = super::validate_pinned_bots(profile_req.pinned_bots.take())?;
         if profile_req.id.trim().is_empty() {
             return Err(ApiError::bad_request("Profile ID is required"));
         }
@@ -228,6 +231,10 @@ pub async fn sync_profiles(
 
                 if let Some(hidden_bots) = profile_req.hidden_bots.clone() {
                     active_model.hidden_bots = Set(Some(hidden_bots.into()));
+                }
+
+                if let Some(pinned_bots) = profile_req.pinned_bots.clone() {
+                    active_model.pinned_bots = Set(Some(pinned_bots.into()));
                 }
 
                 if let Some(settings) = profile_req.settings {
@@ -434,6 +441,7 @@ pub async fn sync_profiles(
                     apps: Set(apps.clone()),
                     shortcuts: Set(shortcuts.clone()),
                     hidden_bots: Set(profile_req.hidden_bots.clone().map(Into::into)),
+                    pinned_bots: Set(profile_req.pinned_bots.clone().map(Into::into)),
                     home_layout: Set(profile_req.home_layout.clone().flatten()),
                     home_default_id: Set(profile_req.home_default_id.clone().flatten()),
                     settings: Set(settings.clone()),

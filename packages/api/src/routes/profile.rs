@@ -71,6 +71,16 @@ pub(crate) fn validate_hidden_bots(
         .map_err(ApiError::bad_request)
 }
 
+/// An omitted list stays omitted, so a client that does not know the field changes nothing.
+pub(crate) fn validate_pinned_bots(
+    pinned_bots: Option<Vec<String>>,
+) -> Result<Option<Vec<String>>, ApiError> {
+    pinned_bots
+        .map(flow_like::profile::normalize_pinned_bots)
+        .transpose()
+        .map_err(ApiError::bad_request)
+}
+
 /// Profile IDs are user-local keys. Historically the database used a global
 /// primary key, so insert paths still detect unique violations for rolling
 /// deploys and legacy schemas.
@@ -198,6 +208,24 @@ mod home_tests {
         );
         assert!(super::validate_profile_name(" \n ").is_err());
         assert!(super::validate_profile_name(&"x".repeat(101)).is_err());
+    }
+
+    #[test]
+    fn pinned_bots_stay_untouched_when_omitted_and_are_normalized_when_sent() {
+        let omitted: ProfileBody = serde_json::from_value(json!({"name":"Renamed"})).unwrap();
+        assert_eq!(
+            super::validate_pinned_bots(omitted.pinned_bots).unwrap(),
+            None
+        );
+        let pinned: SyncProfileRequest = serde_json::from_value(
+            json!({"id":"id","name":"Name","pinned_bots":[" b ","a","b"]}),
+        )
+        .unwrap();
+        assert_eq!(
+            super::validate_pinned_bots(pinned.pinned_bots).unwrap(),
+            Some(vec!["b".to_string(), "a".to_string()])
+        );
+        assert!(super::validate_pinned_bots(Some(vec![String::new()])).is_err());
     }
 
     #[test]

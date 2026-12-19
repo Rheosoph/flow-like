@@ -287,6 +287,7 @@ fn profile_model_to_core(model: profile::Model) -> Profile {
             .shortcuts
             .and_then(|value| serde_json::from_value(value).ok()),
         hidden_bots: model.hidden_bots.unwrap_or_default().into(),
+        pinned_bots: model.pinned_bots.unwrap_or_default().into(),
         theme: model.theme,
         home_layout: model.home_layout,
         home_default_id: model.home_default_id,

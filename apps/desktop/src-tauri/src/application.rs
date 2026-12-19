@@ -1366,6 +1366,7 @@ pub fn run() {
             functions::settings::profiles::profile_update_app,
             functions::settings::profiles::profile_update_shortcuts,
             functions::settings::profiles::profile_update_hidden_bots,
+            functions::settings::profiles::profile_update_pinned_bots,
             functions::app::app_configured,
             functions::app::upsert_board,
             functions::app::delete_app_board,
