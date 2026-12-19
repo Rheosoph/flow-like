@@ -17,6 +17,8 @@ pub use flow_like_audit::record;
 pub mod request;
 pub use flow_like_audit::signer;
 pub(crate) mod storage_access;
+#[cfg(test)]
+mod txn_tests;
 pub use flow_like_audit::verify;
 pub use flow_like_audit::wire;
 pub use flow_like_audit::worker;
@@ -116,6 +118,85 @@ pub async fn record_for_user(
         },
     )
     .await;
+}
+
+/// The audit context of one request, resolved before a transaction so its body can record
+/// with [`audit_in!`](crate::audit_in) or [`audit_branch_in!`](crate::audit_branch_in) and
+/// rerun without lookups. Cheap to clone into each attempt.
+#[derive(Clone)]
+pub struct TxnAudit(std::sync::Arc<TxnAuditInner>);
+
+struct TxnAuditInner {
+    config: flow_like::hub::AuditConfig,
+    actor: Option<(String, AuditActorType)>,
+    actor_ip: Option<String>,
+}
+
+impl TxnAudit {
+    pub async fn resolve(state: &AppState, user: &AppUser) -> Self {
+        let config = state.platform_config.audit.clone();
+        let actor = if config.enabled {
+            match user.audit_id().await {
+                Ok(actor_id) => Some((actor_id, actor_type_from_user(user))),
+                Err(error) => {
+                    tracing::warn!(%error, "audit actor could not be identified");
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        Self(std::sync::Arc::new(TxnAuditInner {
+            config,
+            actor,
+            actor_ip: request::actor_ip(),
+        }))
+    }
+
+    pub fn records(&self, action: &str) -> bool {
+        records(&self.0.config, action)
+    }
+}
+
+/// Record a change inside `txn`, in a savepoint: the record commits exactly when the
+/// change does, and a failed insert is logged as an audit failure without undoing the
+/// change. A conflict is returned so the caller's transaction retries.
+pub async fn record_in(
+    txn: &sea_orm::DatabaseTransaction,
+    audit: &TxnAudit,
+    scope: Option<String>,
+    action: String,
+    resource_type: String,
+    resource_id: String,
+    details: Option<Value>,
+) -> Result<(), sea_orm::DbErr> {
+    if !audit.records(&action) {
+        return Ok(());
+    }
+    let Some((actor_id, actor_type)) = audit.0.actor.clone() else {
+        request::record_failure();
+        tracing::error!(action, "AUDIT FAILURE: actor could not be identified");
+        return Ok(());
+    };
+    let input = AuditRecordInput {
+        actor_id,
+        actor_type,
+        actor_ip: audit.0.actor_ip.clone(),
+        action: action.clone(),
+        resource_type,
+        resource_id,
+        scope,
+        details,
+    };
+    let written = crate::db::savepoint::<_, _, sea_orm::DbErr>(txn, |sp| {
+        Box::pin(record::write_in_transaction(sp, input, WriteMode::Append))
+    })
+    .await?;
+    if let Err(error) = written {
+        request::record_failure();
+        tracing::error!(%error, action, "AUDIT FAILURE");
+    }
+    Ok(())
 }
 
 pub async fn record_execution_start(state: &AppState, user: &AppUser, execution: ExecutionAudit) {
@@ -234,6 +315,81 @@ macro_rules! audit_branch {
                 Some(details),
             )
             .await;
+        }
+    }};
+}
+
+/// [`audit!`](crate::audit) inside a transaction body:
+/// `audit_in!(txn, audit, action, resource_type, resource_id)?`, with an optional details
+/// value last. `audit` is a [`TxnAudit`] resolved before the transaction. Evaluates to
+/// `Result<(), DbErr>`; only a conflict is an error.
+#[macro_export]
+macro_rules! audit_in {
+    ($txn:expr, $audit:expr, $action:expr, $resource_type:expr, $resource_id:expr) => {
+        $crate::audit::record_in(
+            $txn,
+            &$audit,
+            None,
+            $action.to_string(),
+            $resource_type.to_string(),
+            $resource_id.to_string(),
+            None,
+        )
+        .await
+    };
+    ($txn:expr, $audit:expr, $action:expr, $resource_type:expr, $resource_id:expr, $details:expr) => {{
+        let action = $action.to_string();
+        if $audit.records(&action) {
+            let details: $crate::audit::DetailsValue = $details;
+            $crate::audit::record_in(
+                $txn,
+                &$audit,
+                None,
+                action,
+                $resource_type.to_string(),
+                $resource_id.to_string(),
+                Some(details),
+            )
+            .await
+        } else {
+            Ok::<(), sea_orm::DbErr>(())
+        }
+    }};
+}
+
+/// [`audit_branch!`](crate::audit_branch) inside a transaction body:
+/// `audit_branch_in!(txn, audit, scope_id, action, resource_type, resource_id)?`, with an
+/// optional details value last. See [`audit_in!`](crate::audit_in).
+#[macro_export]
+macro_rules! audit_branch_in {
+    ($txn:expr, $audit:expr, $scope:expr, $action:expr, $resource_type:expr, $resource_id:expr) => {
+        $crate::audit::record_in(
+            $txn,
+            &$audit,
+            Some($scope.to_string()),
+            $action.to_string(),
+            $resource_type.to_string(),
+            $resource_id.to_string(),
+            None,
+        )
+        .await
+    };
+    ($txn:expr, $audit:expr, $scope:expr, $action:expr, $resource_type:expr, $resource_id:expr, $details:expr) => {{
+        let action = $action.to_string();
+        if $audit.records(&action) {
+            let details: $crate::audit::DetailsValue = $details;
+            $crate::audit::record_in(
+                $txn,
+                &$audit,
+                Some($scope.to_string()),
+                action,
+                $resource_type.to_string(),
+                $resource_id.to_string(),
+                Some(details),
+            )
+            .await
+        } else {
+            Ok::<(), sea_orm::DbErr>(())
         }
     }};
 }

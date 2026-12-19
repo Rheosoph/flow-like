@@ -258,6 +258,18 @@ pub async fn write<C: ConnectionTrait>(
     }
 }
 
+/// Insert one record inside the caller's transaction. One attempt only: a stale catalog
+/// (`OC001`) cannot be recovered inside a transaction, so it is returned for the caller's
+/// retry to rerun the whole transaction.
+pub async fn write_in_transaction<C: ConnectionTrait>(
+    db: &C,
+    input: AuditRecordInput,
+    mode: WriteMode,
+) -> Result<(), DbErr> {
+    let model = build_record(input, mode, super::keys::entry_key(), Utc::now());
+    insert(db, model, mode).await
+}
+
 /// The pause before the next attempt, or `None` when `error` is not a stale catalog or
 /// `attempt` was the last one.
 fn schema_change_backoff(attempt: u32, conflict: Option<DbConflict>) -> Option<Duration> {
