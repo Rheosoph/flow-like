@@ -134885,6 +134885,129 @@ export const catalogNodes: CatalogNode[] = [
     "permissions": []
   },
   {
+    "slug": "nodes/events/events-table-rows-added",
+    "packageName": "data",
+    "name": "events_table_rows_added",
+    "friendlyName": "Rows Added to Table Event",
+    "description": "Run a server workflow when rows are added to a table of this app, instead of checking the table on a schedule. Rows appended by flows and added in the Data Studio start it; updates, deletes, upserts and direct file writes do not. Rows a run of this Event adds never start it again. While a run is queued or running, further additions start one follow-up run when it ends, and an Event that starts more than 120 runs in an hour pauses until the hour ends. Read the rows you have not handled yet from the table, for example by a status column.",
+    "category": "Events",
+    "categoryPath": [
+      "Events"
+    ],
+    "categorySlug": "nodes/events",
+    "icon": "/flow/icons/event.svg",
+    "effects": [],
+    "pins": [
+      {
+        "name": "exec_out",
+        "friendlyName": "Output",
+        "description": "Run when rows were added to the table",
+        "pinType": "Output",
+        "dataType": "Execution",
+        "valueType": "Normal",
+        "index": 1
+      },
+      {
+        "name": "table",
+        "friendlyName": "Table",
+        "description": "Name of the table the rows were added to",
+        "pinType": "Output",
+        "dataType": "String",
+        "valueType": "Normal",
+        "index": 2
+      },
+      {
+        "name": "rows",
+        "friendlyName": "Rows",
+        "description": "How many rows were added. For a follow-up run, the rows added while the previous run ran (best effort)",
+        "pinType": "Output",
+        "dataType": "Integer",
+        "valueType": "Normal",
+        "index": 3
+      },
+      {
+        "name": "version",
+        "friendlyName": "Version",
+        "description": "Table version that contains the added rows, or 0 when unknown",
+        "pinType": "Output",
+        "dataType": "Integer",
+        "valueType": "Normal",
+        "index": 4
+      }
+    ],
+    "inputCount": 0,
+    "outputCount": 4,
+    "flags": [
+      "Start node"
+    ],
+    "version": 1,
+    "oauthProviders": [],
+    "requiredOauthScopes": {},
+    "permissions": []
+  },
+  {
+    "slug": "nodes/events/events-files-added",
+    "packageName": "data",
+    "name": "events_files_added",
+    "friendlyName": "Files Added to Folder Event",
+    "description": "Run a server workflow when files are added to a folder of this app's storage, instead of checking the folder on a schedule. Uploads, files flows write and files written again under the same name start it. While a run is queued or running, files added meanwhile start one follow-up run when it ends that lists them, and an Event that starts more than 120 runs in an hour pauses until the hour ends. Storage does not say which run wrote a file, so files a run of this Event writes into its own folder start it once more: write results to another folder. On self-hosted Docker and Kubernetes servers new files are found every 15 minutes.",
+    "category": "Events",
+    "categoryPath": [
+      "Events"
+    ],
+    "categorySlug": "nodes/events",
+    "icon": "/flow/icons/event.svg",
+    "effects": [],
+    "pins": [
+      {
+        "name": "exec_out",
+        "friendlyName": "Output",
+        "description": "Run when files were added to the folder",
+        "pinType": "Output",
+        "dataType": "Execution",
+        "valueType": "Normal",
+        "index": 1
+      },
+      {
+        "name": "folder",
+        "friendlyName": "Folder",
+        "description": "The watched folder below the storage root; empty for the root",
+        "pinType": "Output",
+        "dataType": "String",
+        "valueType": "Normal",
+        "index": 2
+      },
+      {
+        "name": "files",
+        "friendlyName": "Files",
+        "description": "The added files, oldest first. For a follow-up run, every file added while the previous run ran",
+        "pinType": "Output",
+        "dataType": "Struct",
+        "valueType": "Array",
+        "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"AddedFile\",\"description\":\"A file added to the watched folder.\",\"type\":\"object\",\"properties\":{\"path\":{\"description\":\"The file in the app's storage, for file and document nodes\",\"$ref\":\"#/$defs/FlowPath\"},\"name\":{\"description\":\"File name as it appears in the app's storage\",\"type\":\"string\"},\"size\":{\"description\":\"Size in bytes when the file was added\",\"type\":\"integer\",\"format\":\"int64\"}},\"required\":[\"path\",\"name\",\"size\"],\"$defs\":{\"FlowPath\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"store_ref\":{\"type\":\"string\"},\"cache_store_ref\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"path\",\"store_ref\"]}}}",
+        "index": 3
+      },
+      {
+        "name": "truncated",
+        "friendlyName": "Truncated",
+        "description": "True when more files were added than one run lists (500); list the folder to find the rest",
+        "pinType": "Output",
+        "dataType": "Boolean",
+        "valueType": "Normal",
+        "index": 4
+      }
+    ],
+    "inputCount": 0,
+    "outputCount": 4,
+    "flags": [
+      "Start node"
+    ],
+    "version": 1,
+    "oauthProviders": [],
+    "requiredOauthScopes": {},
+    "permissions": []
+  },
+  {
     "slug": "nodes/events/events-simple",
     "packageName": "data",
     "name": "events_simple",
@@ -199840,8 +199963,8 @@ export const catalogCategories: CatalogCategory[] = [
     "path": "Events",
     "slug": "nodes/events",
     "depth": 1,
-    "count": 43,
-    "description": "Browse 43 generated Flow-Like node references in Events with pin details and available schema, package, and effects metadata."
+    "count": 45,
+    "description": "Browse 45 generated Flow-Like node references in Events with pin details and available schema, package, and effects metadata."
   },
   {
     "label": "Chat",

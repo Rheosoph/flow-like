@@ -64461,6 +64461,47 @@
       "alias": "extractInputValue"
     },
     {
+      "node_type": "events_files_added",
+      "display": "eventsFilesAdded",
+      "friendly": "Files Added to Folder Event",
+      "category": "Events",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "folder",
+          "ty": {
+            "base": "string",
+            "container": "Normal"
+          },
+          "optional": false,
+          "doc": "The watched folder below the storage root; empty for the root"
+        },
+        {
+          "name": "files",
+          "ty": {
+            "base": "Struct",
+            "container": "Array"
+          },
+          "optional": false,
+          "doc": "The added files, oldest first. For a follow-up run, every file added while the previous run ran",
+          "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"AddedFile\",\"description\":\"A file added to the watched folder.\",\"type\":\"object\",\"properties\":{\"path\":{\"description\":\"The file in the app's storage, for file and document nodes\",\"$ref\":\"#/$defs/FlowPath\"},\"name\":{\"description\":\"File name as it appears in the app's storage\",\"type\":\"string\"},\"size\":{\"description\":\"Size in bytes when the file was added\",\"type\":\"integer\",\"format\":\"int64\"}},\"required\":[\"path\",\"name\",\"size\"],\"$defs\":{\"FlowPath\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"store_ref\":{\"type\":\"string\"},\"cache_store_ref\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"path\",\"store_ref\"]}}}"
+        },
+        {
+          "name": "truncated",
+          "ty": {
+            "base": "bool",
+            "container": "Normal"
+          },
+          "optional": false,
+          "doc": "True when more files were added than one run lists (500); list the folder to find the rest"
+        }
+      ],
+      "impure": true,
+      "doc": "Run a server workflow when files are added to a folder of this app's storage, instead of checking the folder on a schedule. Uploads, files flows write and files written again under the same name start it. While a run is queued or running, files added meanwhile start one follow-up run when it ends that lists them, and an Event that starts more than 120 runs in an hour pauses until the hour ends. Storage does not say which run wrote a file, so files a run of this Event writes into its own folder start it once more: write results to another folder. On self-hosted Docker and Kubernetes servers new files are found every 15 minutes.",
+      "namespace": "events",
+      "alias": "filesAdded"
+    },
+    {
       "node_type": "events_generic",
       "display": "eventsGeneric",
       "friendly": "Generic Event",
@@ -64680,6 +64721,46 @@
       "doc": "A simple event without input or output",
       "namespace": "events",
       "alias": "simple"
+    },
+    {
+      "node_type": "events_table_rows_added",
+      "display": "eventsTableRowsAdded",
+      "friendly": "Rows Added to Table Event",
+      "category": "Events",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "table",
+          "ty": {
+            "base": "string",
+            "container": "Normal"
+          },
+          "optional": false,
+          "doc": "Name of the table the rows were added to"
+        },
+        {
+          "name": "rows",
+          "ty": {
+            "base": "int",
+            "container": "Normal"
+          },
+          "optional": false,
+          "doc": "How many rows were added. For a follow-up run, the rows added while the previous run ran (best effort)"
+        },
+        {
+          "name": "version",
+          "ty": {
+            "base": "int",
+            "container": "Normal"
+          },
+          "optional": false,
+          "doc": "Table version that contains the added rows, or 0 when unknown"
+        }
+      ],
+      "impure": true,
+      "doc": "Run a server workflow when rows are added to a table of this app, instead of checking the table on a schedule. Rows appended by flows and added in the Data Studio start it; updates, deletes, upserts and direct file writes do not. Rows a run of this Event adds never start it again. While a run is queued or running, further additions start one follow-up run when it ends, and an Event that starts more than 120 runs in an hour pauses until the hour ends. Read the rows you have not handled yet from the table, for example by a status column.",
+      "namespace": "events",
+      "alias": "tableRowsAdded"
     },
     {
       "node_type": "events_teams_context",

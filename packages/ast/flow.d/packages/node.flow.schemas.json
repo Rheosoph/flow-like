@@ -6483,6 +6483,11 @@
       "inputValues": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"InputValuesPayload\",\"description\":\"Payload containing current values of event-relevant widget components.\\nKeys are component IDs, values are the components' current state values.\",\"type\":\"object\",\"additionalProperties\":true}"
     }
   },
+  "events_files_added": {
+    "outputs": {
+      "files": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"AddedFile\",\"description\":\"A file added to the watched folder.\",\"type\":\"object\",\"properties\":{\"path\":{\"description\":\"The file in the app's storage, for file and document nodes\",\"$ref\":\"#/$defs/FlowPath\"},\"name\":{\"description\":\"File name as it appears in the app's storage\",\"type\":\"string\"},\"size\":{\"description\":\"Size in bytes when the file was added\",\"type\":\"integer\",\"format\":\"int64\"}},\"required\":[\"path\",\"name\",\"size\"],\"$defs\":{\"FlowPath\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"store_ref\":{\"type\":\"string\"},\"cache_store_ref\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"path\",\"store_ref\"]}}}"
+    }
+  },
   "events_generic": {
     "outputs": {
       "payload": "{\"type\":\"object\",\"additionalProperties\":true}"

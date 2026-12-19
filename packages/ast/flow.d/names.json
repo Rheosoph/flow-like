@@ -9143,6 +9143,15 @@
     "class": null,
     "category": "Events/Widget"
   },
+  "events_files_added": {
+    "qualified": "events::filesAdded",
+    "namespace": "events",
+    "alias": "filesAdded",
+    "flat": "eventsFilesAdded",
+    "receiver": null,
+    "class": null,
+    "category": "Events"
+  },
   "events_generic": {
     "qualified": "events::generic",
     "namespace": "events",
@@ -9193,6 +9202,15 @@
     "namespace": "events",
     "alias": "simple",
     "flat": "eventsSimple",
+    "receiver": null,
+    "class": null,
+    "category": "Events"
+  },
+  "events_table_rows_added": {
+    "qualified": "events::tableRowsAdded",
+    "namespace": "events",
+    "alias": "tableRowsAdded",
+    "flat": "eventsTableRowsAdded",
     "receiver": null,
     "class": null,
     "category": "Events"
