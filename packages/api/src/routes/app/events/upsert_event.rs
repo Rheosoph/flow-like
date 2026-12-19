@@ -138,6 +138,9 @@ pub async fn upsert_event(
             )),
         })?;
 
+    super::db::ensure_cron_interval_allowed(&state, &app_id, &event).await?;
+    crate::execution::tier_state::ensure_event_tier_allowed(&state, &app_id, &event).await?;
+
     super::db::ensure_saver_may_arm(&state, &app_id, &sub, &event).await?;
 
     let mut app = super::editable_event_app(&state, &sub, &app_id).await?;

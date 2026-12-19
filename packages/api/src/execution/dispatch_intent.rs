@@ -312,3 +312,16 @@ pub async fn prune_expired(
     }
     Ok(deleted)
 }
+
+/// The staged dispatch of a run, if one exists.
+pub async fn find(state: &AppState, id: &str) -> Result<Option<DispatchIntent>, ApiError> {
+    let row = state
+        .db
+        .query_one_raw(sql(
+            r#"SELECT id,"jobId","functionName","tenantId","payloadPath" FROM "CloudDispatchIntent" WHERE id=$1"#,
+            vec![id.into()],
+        ))
+        .await?;
+    row.map(|row| DispatchIntent::from_query_result(&row, "").map_err(ApiError::from))
+        .transpose()
+}

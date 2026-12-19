@@ -151,6 +151,8 @@ use flow_like_types::dispatch::{
 
 use super::compiled_artifacts::{EnsuredArtifact, LocalOnlyBoard};
 
+mod batching;
+mod tiering;
 mod tool_job;
 pub use tool_job::ToolTarget;
 
@@ -546,6 +548,14 @@ impl RunDispatchError {
     }
 }
 
+#[cfg(feature = "lambda")]
+struct LambdaPlan {
+    function_name: String,
+    tenant_id: Option<String>,
+    payload: Vec<u8>,
+    tier: Option<String>,
+}
+
 /// What minting a run's channel needs, taken before the request is borrowed
 /// for its admission. Absent when the caller supplied its own grant.
 struct ChannelRequest {
@@ -787,6 +797,10 @@ pub struct Dispatcher {
     async_wasm_package_resolver: std::sync::OnceLock<WasmPackageResolver>,
     channels: Option<Arc<ChannelIssuer>>,
     quota_state: std::sync::OnceLock<std::sync::Weak<crate::state::State>>,
+    /// Launch target per execution tier (`EXECUTION_TIER_TARGETS`); empty keeps every run on one target.
+    tier_targets: super::tier::TierTargets,
+    /// Tier a retry must use, by run id, set just before its dispatch.
+    tier_overrides: moka::sync::Cache<String, String>,
     #[cfg(feature = "lambda")]
     lambda_client: Option<aws_sdk_lambda::Client>,
     #[cfg(feature = "sqs")]
@@ -875,6 +889,11 @@ impl Dispatcher {
             async_wasm_package_resolver: std::sync::OnceLock::new(),
             channels: None,
             quota_state: std::sync::OnceLock::new(),
+            tier_targets: super::tier::TierTargets::from_env(),
+            tier_overrides: moka::sync::Cache::builder()
+                .max_capacity(1_000)
+                .time_to_live(std::time::Duration::from_secs(300))
+                .build(),
             #[cfg(feature = "lambda")]
             lambda_client,
             #[cfg(feature = "sqs")]
@@ -896,6 +915,11 @@ impl Dispatcher {
             async_wasm_package_resolver: std::sync::OnceLock::new(),
             channels: None,
             quota_state: std::sync::OnceLock::new(),
+            tier_targets: super::tier::TierTargets::from_env(),
+            tier_overrides: moka::sync::Cache::builder()
+                .max_capacity(1_000)
+                .time_to_live(std::time::Duration::from_secs(300))
+                .build(),
             #[cfg(feature = "lambda")]
             lambda_client: None,
             #[cfg(feature = "sqs")]
@@ -1209,26 +1233,7 @@ impl Dispatcher {
         backend: ExecutionBackend,
         mut request: DispatchRequest,
     ) -> Result<DispatchResponse, DispatchError> {
-        validate_runtime_variable_transport(&backend, &request)?;
-        if backend == ExecutionBackend::LambdaInvoke
-            && self.config.lambda_async_function_name.is_some()
-            && let Some(platform) = self.config.lambda_async_platform.as_ref()
-        {
-            let resolver = self.async_wasm_package_resolver.get().ok_or_else(|| {
-                DispatchError::Configuration(
-                    "native asynchronous Lambda requires its WASM platform resolver".into(),
-                )
-            })?;
-            request.wasm_packages = resolver(request.app_id.clone(), platform.clone()).await;
-        }
-        let mode = if backend == ExecutionBackend::Http {
-            "realtime"
-        } else {
-            "async"
-        };
-        self.prepare(&mut request, &backend, mode, None)
-            .await
-            .map_err(|failure| failure.error)?;
+        self.admit(&backend, &mut request).await?;
         let job_id = create_id();
 
         let result = match backend {
@@ -1347,7 +1352,12 @@ impl Dispatcher {
                 DispatchError::Configuration("EXECUTOR_URL not configured".into())
             })?;
 
+        let url = &self
+            .tier_target(request, url, tiering::http_host_kind().as_deref())
+            .await
+            .target;
         let body = build_executor_payload(job_id, request)?;
+        self.stash_for_retry(request, &body).await;
 
         let response = self.send_to_executor(url, "/execute", &body).await?;
 
@@ -1434,7 +1444,12 @@ impl Dispatcher {
         request: &DispatchRequest,
     ) -> Result<(DispatchResponse, reqwest::Response), DispatchError> {
         let job_id = create_id();
+        let url = &self
+            .tier_target(request, url, tiering::http_host_kind().as_deref())
+            .await
+            .target;
         let body = build_executor_payload(&job_id, request)?;
+        self.stash_for_retry(request, &body).await;
 
         tracing::debug!(job_id = %job_id, "Dispatch payload built");
 
@@ -1570,13 +1585,13 @@ impl Dispatcher {
         Ok(enabled.then(|| lambda_tenant_id(user_id)))
     }
 
-    /// Dispatch through Lambda's native asynchronous delivery queue.
+    /// The function, tenant and event bytes one run is delivered with.
     #[cfg(feature = "lambda")]
-    async fn dispatch_lambda_invoke(
+    async fn lambda_delivery_plan(
         &self,
         job_id: &str,
         request: &DispatchRequest,
-    ) -> Result<DispatchResponse, DispatchError> {
+    ) -> Result<LambdaPlan, DispatchError> {
         let native = self.config.lambda_async_function_name.is_some();
         let function_name = self
             .config
@@ -1589,11 +1604,20 @@ impl Dispatcher {
                         .into(),
                 )
             })?;
-
-        let client = self
-            .lambda_client
-            .as_ref()
-            .ok_or_else(|| DispatchError::Configuration("Lambda client not initialized".into()))?;
+        let mut tier = None;
+        let function_name = if native {
+            let host = match self.config.lambda_async_platform.as_deref() {
+                Some(platform) if platform.contains("aarch64") || platform.contains("arm") => {
+                    "aws-lambda-arm64"
+                }
+                _ => "aws-lambda",
+            };
+            let resolved = self.tier_target(request, function_name, Some(host)).await;
+            tier = resolved.tier;
+            resolved.target
+        } else {
+            function_name.clone()
+        };
 
         let tenant_id = self.lambda_tenant_id_for(request)?;
         if native && tenant_id.is_none() {
@@ -1615,6 +1639,33 @@ impl Dispatcher {
                 "asynchronous Lambda event exceeds 1 MiB; configure the native asynchronous executor to stage large payloads".into(),
             ));
         }
+
+        Ok(LambdaPlan {
+            function_name,
+            tenant_id,
+            payload,
+            tier,
+        })
+    }
+
+    /// Dispatch through Lambda's native asynchronous delivery queue.
+    #[cfg(feature = "lambda")]
+    async fn dispatch_lambda_invoke(
+        &self,
+        job_id: &str,
+        request: &DispatchRequest,
+    ) -> Result<DispatchResponse, DispatchError> {
+        let LambdaPlan {
+            function_name,
+            tenant_id,
+            payload,
+            tier: _,
+        } = self.lambda_delivery_plan(job_id, request).await?;
+        let function_name = &function_name;
+        let client = self
+            .lambda_client
+            .as_ref()
+            .ok_or_else(|| DispatchError::Configuration("Lambda client not initialized".into()))?;
 
         if let Some(state) = self.quota_state.get().and_then(std::sync::Weak::upgrade) {
             let (intent, claimed_fresh) = match super::dispatch_intent::stage_and_claim(
@@ -2017,8 +2068,14 @@ impl Dispatcher {
         let queue_name = self.config.queue_name.as_deref().ok_or_else(|| {
             DispatchError::Configuration("AZURE_QUEUE_EXECUTION not configured".into())
         })?;
+        let queue_name = self
+            .tier_target(request, queue_name, Some("azure"))
+            .await
+            .target;
+        let queue_name = queue_name.as_str();
 
         let body = build_executor_payload(job_id, request)?;
+        self.stash_for_retry(request, &body).await;
         let payload_bytes =
             serde_json::to_vec(&body).map_err(|e| DispatchError::Serialization(e.to_string()))?;
 
@@ -2133,8 +2190,11 @@ impl Dispatcher {
         let topic = self.config.pubsub_topic.as_deref().ok_or_else(|| {
             DispatchError::Configuration("PUBSUB_EXECUTION_TOPIC not configured".into())
         })?;
+        let topic = self.tier_target(request, topic, Some("gcp")).await.target;
+        let topic = topic.as_str();
 
         let body = build_executor_payload(job_id, request)?;
+        self.stash_for_retry(request, &body).await;
         let payload_bytes =
             serde_json::to_vec(&body).map_err(|e| DispatchError::Serialization(e.to_string()))?;
 
@@ -2402,6 +2462,7 @@ impl Dispatcher {
             .clone();
 
         let body = build_executor_payload(job_id, request)?;
+        self.stash_for_retry(request, &body).await;
         let message_body = serde_json::to_string(&body)
             .map_err(|e| DispatchError::Serialization(e.to_string()))?;
 
@@ -2410,7 +2471,13 @@ impl Dispatcher {
                 "dispatch exceeds 8 MiB".into(),
             ));
         }
-        let queue_name = &self.config.redis_queue_name;
+        let queue_name = &self
+            .tier_queue(
+                request,
+                &self.config.redis_queue_name,
+                tiering::http_host_kind().as_deref(),
+            )
+            .await;
         let maximum = std::env::var("EXECUTION_QUEUE_MAX_DEPTH")
             .unwrap_or_else(|_| "10000".into())
             .parse::<usize>()
@@ -5581,5 +5648,66 @@ mod tests {
                     .is_none()
             );
         }
+    }
+}
+
+/// A dispatch request rebuilt from a staged executor payload, for a retried run with its own identity.
+fn request_from_payload(
+    payload: flow_like_types::dispatch::DispatchPayload,
+    run_id: String,
+    jwt: String,
+) -> DispatchRequest {
+    let custom_bit_owner = super::jwt::verify(&jwt)
+        .ok()
+        .and_then(|claims| claims.custom_bits_owner);
+    let trigger = if payload.automatic_run {
+        DispatchTrigger::System
+    } else {
+        DispatchTrigger::User
+    };
+    DispatchRequest {
+        run_id,
+        app_id: payload.app_id,
+        board_id: payload.board_id,
+        board_version: payload
+            .board_etag
+            .is_none()
+            .then_some(payload.board_version)
+            .flatten(),
+        board_etag: payload.board_etag,
+        node_id: payload.node_id,
+        event_json: payload.event_json,
+        payload: payload.payload,
+        user_id: payload.user_id,
+        credentials_json: match payload.credentials {
+            serde_json::Value::String(raw) => raw,
+            other => other.to_string(),
+        },
+        jwt,
+        callback_url: payload.callback_url,
+        oauth_tokens: payload.oauth_tokens.and_then(|tokens| {
+            tokens
+                .into_iter()
+                .map(|(key, token)| serde_json::to_value(token).ok().map(|value| (key, value)))
+                .collect()
+        }),
+        stream_state: payload.stream_state,
+        execution_mode: payload
+            .execution_mode
+            .as_deref()
+            .and_then(flow_like::flow::execution::ExecutionMode::parse),
+        runtime_variables: payload
+            .runtime_variables
+            .and_then(|value| serde_json::from_value(value).ok()),
+        user_context: payload
+            .user_context
+            .and_then(|value| serde_json::from_value(value).ok()),
+        profile: payload.profile,
+        custom_bit_owner,
+        wasm_packages: payload.wasm_packages,
+        channel: None,
+        trigger,
+        shadow: payload.shadow,
+        artifact: None,
     }
 }
