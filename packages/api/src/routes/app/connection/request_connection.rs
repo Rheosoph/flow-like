@@ -1,5 +1,6 @@
 use crate::{
-    audit_branch, ensure_permission,
+    audit::TxnAudit,
+    audit_branch_in, ensure_permission,
     entity::{app, app_connection, sea_orm_active_enums::AppConnectionStatus},
     error::ApiError,
     middleware::jwt::AppUser,
@@ -108,13 +109,35 @@ pub async fn request_connection(
         created_at: Set(chrono::Utc::now().fixed_offset()),
         updated_at: Set(chrono::Utc::now().fixed_offset()),
     };
-    connection.insert(&state.db).await.map_err(|err| {
-        if err.to_string().to_lowercase().contains("duplicate") {
-            ApiError::conflict("A connection or pending request to this app already exists")
-        } else {
-            err.into()
-        }
-    })?;
+    let audit = TxnAudit::resolve(&state, &user).await;
+    state
+        .transaction(|txn| {
+            let connection = connection.clone();
+            let audit = audit.clone();
+            let app_id = app_id.clone();
+            let connection_id = connection_id.clone();
+            Box::pin(async move {
+                connection.insert(txn).await.map_err(|err| {
+                    if err.to_string().to_lowercase().contains("duplicate") {
+                        ApiError::conflict(
+                            "A connection or pending request to this app already exists",
+                        )
+                    } else {
+                        err.into()
+                    }
+                })?;
+                audit_branch_in!(
+                    txn,
+                    audit,
+                    app_id,
+                    "app_connection.request",
+                    "AppConnection",
+                    connection_id
+                )?;
+                Ok::<_, ApiError>(())
+            })
+        })
+        .await?;
 
     let source_name = crate::routes::app::connection::app_display_name(&state, &app_id).await;
     crate::routes::app::connection::notify_app_admins(
@@ -124,15 +147,6 @@ pub async fn request_connection(
         "Review the request in Team Management under Apps.".to_string(),
     )
     .await;
-
-    audit_branch!(
-        state,
-        user,
-        app_id,
-        "app_connection.request",
-        "AppConnection",
-        connection_id
-    );
 
     Ok(Json(()))
 }

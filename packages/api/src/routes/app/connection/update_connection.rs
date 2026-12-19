@@ -1,5 +1,6 @@
 use crate::{
-    audit_branch, ensure_permission,
+    audit::TxnAudit,
+    audit_branch_in, ensure_permission,
     entity::{app_connection, sea_orm_active_enums::AppConnectionStatus},
     error::ApiError,
     middleware::jwt::{AppUser, app_connection_cache_sub},
@@ -74,19 +75,31 @@ pub async fn update_connection(
     let mut active: app_connection::ActiveModel = connection.into();
     active.role_id = Set(Some(payload.role_id.clone()));
     active.updated_at = Set(chrono::Utc::now().fixed_offset());
-    active.update(&state.db).await?;
+    let audit = TxnAudit::resolve(&state, &user).await;
+    state
+        .transaction(|txn| {
+            let active = active.clone();
+            let audit = audit.clone();
+            let app_id = app_id.clone();
+            let connection_id = connection_id.clone();
+            let role_id = payload.role_id.clone();
+            Box::pin(async move {
+                active.update(txn).await?;
+                audit_branch_in!(
+                    txn,
+                    audit,
+                    app_id,
+                    "app_connection.update",
+                    "AppConnection",
+                    connection_id,
+                    serde_json::json!({ "role_id": role_id })
+                )?;
+                Ok::<_, ApiError>(())
+            })
+        })
+        .await?;
 
     state.invalidate_permission(&app_connection_cache_sub(&source_app_id), &app_id);
-
-    audit_branch!(
-        state,
-        user,
-        app_id,
-        "app_connection.update",
-        "AppConnection",
-        connection_id,
-        serde_json::json!({ "role_id": payload.role_id })
-    );
 
     Ok(Json(()))
 }

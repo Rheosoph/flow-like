@@ -1,5 +1,6 @@
 use crate::{
-    audit_branch, ensure_permission,
+    audit::TxnAudit,
+    audit_branch_in, ensure_permission,
     entity::app_connection,
     error::ApiError,
     middleware::jwt::{AppUser, app_connection_cache_sub},
@@ -62,18 +63,29 @@ pub async fn remove_connection(
 
     let source_app_id = connection.source_app_id.clone();
     let target_app_id = connection.target_app_id.clone();
-    connection.delete(&state.db).await?;
+    let audit = TxnAudit::resolve(&state, &user).await;
+    state
+        .transaction(|txn| {
+            let connection = connection.clone();
+            let audit = audit.clone();
+            let app_id = app_id.clone();
+            let connection_id = connection_id.clone();
+            Box::pin(async move {
+                connection.delete(txn).await?;
+                audit_branch_in!(
+                    txn,
+                    audit,
+                    app_id,
+                    "app_connection.remove",
+                    "AppConnection",
+                    connection_id
+                )?;
+                Ok::<_, ApiError>(())
+            })
+        })
+        .await?;
 
     state.invalidate_permission(&app_connection_cache_sub(&source_app_id), &target_app_id);
-
-    audit_branch!(
-        state,
-        user,
-        app_id,
-        "app_connection.remove",
-        "AppConnection",
-        connection_id
-    );
 
     Ok(Json(()))
 }
