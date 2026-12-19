@@ -668,6 +668,7 @@ fn hidden_app_shell(
         refuse_bots: Set(None),
         showcase: Set(None),
         interface_approved: Set(None),
+        last_active_at: Set(None),
     }
 }
 

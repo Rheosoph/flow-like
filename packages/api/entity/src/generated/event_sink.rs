@@ -54,6 +54,8 @@ pub struct Model {
     pub run_as_user_id: Option<String>,
     #[sea_orm(column_name = "runAsReleasedAt", nullable)]
     pub run_as_released_at: Option<DateTimeWithTimeZone>,
+    #[sea_orm(column_name = "pausedReason", column_type = "Text", nullable)]
+    pub paused_reason: Option<String>,
     #[sea_orm(
         belongs_to,
         from = "app_id",

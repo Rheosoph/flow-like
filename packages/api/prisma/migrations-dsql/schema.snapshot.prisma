@@ -478,6 +478,11 @@ model App {
   /// A missing approval keeps the prompts enabled.
   interfaceApproved Boolean?
 
+  /// Last time a person used the app (opened it, started a run, saved an event). Throttled to
+  /// one write per 6 h; NULL until the dormancy sweep backfills it. Drives the auto-pause of
+  /// the schedules of apps nobody uses.
+  lastActiveAt DateTime? @db.Timestamptz(3)
+
   technicalUsers TechnicalUser[]
   botApps        BotApp[]
   teamPins       BotTeamApp[]
@@ -1127,6 +1132,10 @@ model EventSink {
   /// triggers continue. Turning the sink on or off clears it, so a person's switch-off
   /// stops every run.
   runAsReleasedAt DateTime? @db.Timestamptz(3)
+
+  /// Why the sink is off without a person's switch-off (`dormant`: nobody used the app for
+  /// 30 days). Turning the sink on clears it. Run-as and credentials are kept.
+  pausedReason String?
 
   /// Encrypted OAuth tokens JSON (optional - for provider-specific access like Google, GitHub, etc.)
   oauthTokensEncrypted String?

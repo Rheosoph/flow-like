@@ -3897,6 +3897,7 @@ fn prepare_dst_sinks(
             pat_encrypted: Set(None),
             run_as_user_id: Set(Some(run_as_user_id.to_string())),
             run_as_released_at: Set(None),
+            paused_reason: Set(None),
             oauth_tokens_encrypted: Set(None),
             profile_json: Set(None),
             created_at: Set(now),

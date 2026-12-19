@@ -1,0 +1,2 @@
+ALTER TABLE "App" ADD COLUMN "lastActiveAt" TIMESTAMPTZ(3);
+ALTER TABLE "EventSink" ADD COLUMN "pausedReason" TEXT;

@@ -640,6 +640,7 @@ pub async fn sync_sink(
             pat_encrypted: Set(None),
             run_as_user_id: Set(config.run_as_user_id),
             run_as_released_at: Set(None),
+            paused_reason: Set(None),
             oauth_tokens_encrypted: Set(config.oauth_tokens_encrypted),
             profile_json: Set(config.profile_json),
             created_at: Set(now),
@@ -693,6 +694,7 @@ fn synced_sink(
     if active_changed {
         model.active = Set(new_active);
         model.run_as_released_at = Set(None);
+        model.paused_reason = Set(None);
     }
     sync_route(&mut model, config);
     sync_bot_and_schedule(&mut model, config, type_changed);
@@ -901,6 +903,7 @@ async fn write_toggle(
                     .set(event_sink::ActiveModel {
                         active: Set(turning_on),
                         run_as_released_at: Set(None),
+                        paused_reason: Set(None),
                         updated_at: Set(chrono::Utc::now().fixed_offset()),
                         ..Default::default()
                     })
@@ -1206,6 +1209,7 @@ mod tests {
             run_as_user_id: None,
             pat_encrypted: None,
             run_as_released_at: Some(now),
+            paused_reason: None,
             ..stored_sink(None)
         };
         for (case, active, cleared) in [
@@ -1309,6 +1313,7 @@ mod tests {
             method: None,
             run_as_user_id: run_as.map(str::to_owned),
             run_as_released_at: None,
+            paused_reason: None,
         }
     }
 

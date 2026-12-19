@@ -1675,7 +1675,7 @@ mod tests {
             "update_sink",
             handler(management, "update_sink"),
             "ensure_actor_may_arm(",
-            &[".update(&state.db)"],
+            &[".update(txn)"],
         );
         let service = include_str!("../../sink/service.rs");
         checks_before(

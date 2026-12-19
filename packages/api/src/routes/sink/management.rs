@@ -4,7 +4,8 @@
 //! Users can only activate/deactivate sinks and update sink-specific fields (path, authToken).
 
 use crate::{
-    audit_branch, ensure_permission,
+    audit::TxnAudit,
+    audit_branch, audit_branch_in, ensure_permission,
     entity::{event, event_sink, membership, role},
     error::ApiError,
     middleware::jwt::AppUser,
@@ -47,6 +48,9 @@ pub struct SinkResponse {
     /// connection that passes a person) continue. `false` for a sink that is on or that a
     /// person switched off, which stops every run.
     pub run_as_released: bool,
+    /// Why the sink is off without a person's switch-off: `dormant` when nobody used the app
+    /// for 30 days. Its run-as user and credentials are kept; turning it on clears this.
+    pub paused_reason: Option<String>,
     /// The sink still runs as the owner of a stored legacy access token, validated on
     /// every trigger, until someone saves or turns it on.
     pub legacy_token: bool,
@@ -75,6 +79,7 @@ impl From<event_sink::Model> for SinkResponse {
             has_auth_token: model.auth_token.is_some(),
             legacy_token: model.pat_encrypted.is_some() && model.run_as_user_id.is_none(),
             run_as_released: model.run_as_released_at.is_some(),
+            paused_reason: model.paused_reason,
             run_as_user_id: model.run_as_user_id,
             webhook_secret: model.webhook_secret,
             created_at: model.created_at.to_rfc3339(),
@@ -380,12 +385,22 @@ pub async fn update_sink(
 
     active_model.updated_at = Set(chrono::Utc::now().fixed_offset());
 
-    let updated = active_model
-        .update(&state.db)
-        .await
-        .map_err(|e| ApiError::internal_error(anyhow!("Failed to update sink: {}", e)))?;
-
-    audit_branch!(state, user, sink_app_id, "sink.update", "sink", event_id);
+    let audit = TxnAudit::resolve(&state, &user).await;
+    let updated = state
+        .transaction(|txn| {
+            let active_model = active_model.clone();
+            let sink_app_id = sink_app_id.clone();
+            let event_id = event_id.clone();
+            let audit = audit.clone();
+            Box::pin(async move {
+                let updated = active_model.update(txn).await.map_err(|e| {
+                    ApiError::internal_error(anyhow!("Failed to update sink: {}", e))
+                })?;
+                audit_branch_in!(txn, audit, sink_app_id, "sink.update", "sink", event_id)?;
+                Ok::<_, ApiError>(updated)
+            })
+        })
+        .await?;
     Ok(Json(SinkResponse::from(updated)))
 }
 
@@ -470,6 +485,7 @@ mod tests {
             method: None,
             run_as_user_id: run_as.map(str::to_owned),
             run_as_released_at: None,
+            paused_reason: None,
         }
     }
 
@@ -495,6 +511,7 @@ mod tests {
         let released = event_sink::Model {
             active: false,
             run_as_released_at: Some(chrono::Utc::now().fixed_offset()),
+            paused_reason: None,
             ..sink(None, None)
         };
         let switched_off = event_sink::Model {

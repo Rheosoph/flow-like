@@ -1885,6 +1885,7 @@ mod tests {
             method: None,
             run_as_user_id: (!released).then(|| "run-as".into()),
             run_as_released_at: released.then_some(now),
+            paused_reason: None,
         };
         let signed_in = "visitor-1";
         let anonymous = "frontend:event-1:anonymous-session-1";

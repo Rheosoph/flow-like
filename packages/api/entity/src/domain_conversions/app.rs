@@ -251,6 +251,7 @@ impl From<App> for app::Model {
             showcase: None,
             // A manifest cannot grant a platform approval.
             interface_approved: None,
+            last_active_at: None,
         }
     }
 }

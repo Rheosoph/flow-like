@@ -4624,6 +4624,7 @@ mod tests {
             method: None,
             run_as_user_id: None,
             run_as_released_at: None,
+            paused_reason: None,
         }
     }
 
@@ -4850,6 +4851,7 @@ mod tests {
             active: false,
             run_as_user_id: None,
             run_as_released_at: Some(chrono::Utc::now().fixed_offset()),
+            paused_reason: None,
             ..sink(None)
         };
         for (case, read, current, run_as, person) in [
@@ -4878,6 +4880,7 @@ mod tests {
                     active: true,
                     run_as_user_id: Some("editor".into()),
                     run_as_released_at: None,
+                    paused_reason: None,
                     ..released.clone()
                 },
                 false,
@@ -4955,6 +4958,7 @@ mod tests {
             let sink = event_sink::Model {
                 active,
                 run_as_released_at: released_at,
+                paused_reason: None,
                 ..sink(None)
             };
             assert_eq!(SinkUse::RunAs.admits(&sink), run_as, "{case}");
@@ -5411,6 +5415,7 @@ mod tests {
             active: false,
             run_as_user_id: None,
             run_as_released_at: Some(now),
+            paused_reason: None,
             oauth_tokens_encrypted: None,
             ..pinned.clone()
         };
@@ -5422,6 +5427,7 @@ mod tests {
                 "switched off",
                 event_sink::Model {
                     run_as_released_at: None,
+                    paused_reason: None,
                     ..paused.clone()
                 },
             ),
@@ -5431,6 +5437,7 @@ mod tests {
                     active: true,
                     run_as_user_id: Some("editor".into()),
                     run_as_released_at: None,
+                    paused_reason: None,
                     ..paused.clone()
                 },
             ),
