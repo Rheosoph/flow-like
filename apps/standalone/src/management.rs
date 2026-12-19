@@ -3938,6 +3938,7 @@ mod tests {
                         version: "1.0.0".into(),
                         nodes: None,
                         logs: Some(3),
+                        logs_not_kept: None,
                         node_id: "node-a".into(),
                         event_version: Some("1.0.0".into()),
                         event_id: "event".into(),

@@ -592,6 +592,7 @@ mod tests {
             version: "0.0.1".to_string(),
             nodes: None,
             logs: None,
+            logs_not_kept: None,
             node_id: "node".to_string(),
             event_version: None,
             event_id: "event".to_string(),

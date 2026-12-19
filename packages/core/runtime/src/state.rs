@@ -1164,7 +1164,9 @@ impl FlowLikeState {
             std::result::Result::Ok(table) => table,
             // A run that logged nothing has no table. One whose count says it
             // logged keeps the not-found error: its logs are gone.
-            std::result::Result::Err(missing) if meta.logs.unwrap_or(0) == 0 => {
+            std::result::Result::Err(missing)
+                if meta.logs.unwrap_or(0) == 0 || meta.logs_not_kept.unwrap_or(0) > 0 =>
+            {
                 tracing::debug!(run_id = %meta.run_id, error = %missing, "Run has no log table");
                 return Ok(Vec::new());
             }

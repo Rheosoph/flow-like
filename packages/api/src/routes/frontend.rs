@@ -933,6 +933,8 @@ mod tests {
             execution_mode: EventExecutionMode::Remote,
             exposure: EventExposure::Public,
             correlation_mappings: None,
+            keep_full_logs: false,
+            execution_tier: None,
         }
     }
 

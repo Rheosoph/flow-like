@@ -2475,6 +2475,8 @@ mod tests {
             execution_mode: Default::default(),
             exposure: Default::default(),
             correlation_mappings: None,
+            keep_full_logs: false,
+            execution_tier: None,
         }
     }
 

@@ -211,6 +211,8 @@ pub fn event_to_db_model(app_id: &str, event: &CoreEvent) -> event::ActiveModel 
             .as_ref()
             .filter(|mappings| !mappings.is_empty())
             .and_then(|mappings| serde_json::to_value(mappings).ok())),
+        keep_full_logs: Set(Some(event.keep_full_logs)),
+        execution_tier: Set(event.execution_tier.clone()),
         created_at: Set(chrono::DateTime::from_timestamp(
             event
                 .created_at
@@ -322,6 +324,8 @@ pub fn db_model_to_event(model: event::Model) -> flow_like_types::Result<CoreEve
         correlation_mappings: model
             .correlation_mappings
             .and_then(|value| serde_json::from_value(value).ok()),
+        keep_full_logs: model.keep_full_logs.unwrap_or(false),
+        execution_tier: model.execution_tier,
     })
 }
 
@@ -1320,6 +1324,8 @@ mod tests {
             execution_mode: EventExecutionMode::default(),
             exposure: EventExposure::default(),
             correlation_mappings: None,
+            keep_full_logs: false,
+            execution_tier: None,
         }
     }
 
@@ -1565,6 +1571,8 @@ mod tests {
             last_setup_version: None,
             setup_status: None,
             correlation_mappings: None,
+            keep_full_logs: None,
+            execution_tier: None,
             exposure: "PUBLIC".to_string(),
         };
         let restored = db_model_to_event(row).unwrap();

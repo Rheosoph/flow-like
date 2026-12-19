@@ -588,6 +588,8 @@ async fn materialize_action_events_with_mode(
             execution_mode: EventExecutionMode::Local,
             exposure: EventExposure::Internal,
             correlation_mappings: None,
+            keep_full_logs: false,
+            execution_tier: None,
         };
         let event = event.upsert(&app, None, true).await?;
         if !app.events.contains(&event.id) {

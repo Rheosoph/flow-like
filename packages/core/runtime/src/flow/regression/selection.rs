@@ -290,6 +290,7 @@ mod tests {
             version: "v1-0-0".into(),
             nodes: Some(vec![("n1".into(), 1), ("n2".into(), 3)]),
             logs: Some(4),
+            logs_not_kept: None,
             node_id: "handler-node".into(),
             event_version: None,
             event_id: "event-1".into(),

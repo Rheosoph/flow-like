@@ -297,6 +297,8 @@ fn workflow_event(id: &str, name: &str, active: bool, inputs: Vec<EventInput>) -
         execution_mode: Default::default(),
         exposure: Default::default(),
         correlation_mappings: None,
+        keep_full_logs: false,
+        execution_tier: None,
     }
 }
 

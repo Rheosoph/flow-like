@@ -2102,6 +2102,7 @@ RETURNS: Logs with level, message, node_id (use node_id with get_node_details)"#
             version: String::new(),
             nodes: None,
             logs: None,
+            logs_not_kept: None,
             node_id: String::new(),
             event_version: None,
             event_id: String::new(),

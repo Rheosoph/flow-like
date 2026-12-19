@@ -55,6 +55,12 @@
 			"format": "uint64",
 			"minimum": 0
 		},
+		"logs_not_kept": {
+			"description": "Rows a quiet run counted but did not store; `logs` then counts only what was stored.",
+			"type": ["integer", "null"],
+			"format": "uint64",
+			"minimum": 0
+		},
 		"node_id": {
 			"type": "string"
 		},

@@ -41,6 +41,8 @@ use futures::future::BoxFuture;
 use internal_node::InternalNode;
 use internal_pin::{InternalPin, RunLinks};
 use log::LogMessage;
+pub use log_retention::LogRetention;
+use log_retention::LogRetentionState;
 #[cfg(feature = "flow-runtime")]
 use log_summary::LogSummary;
 use log_summary::LogSummaryBuilder;
@@ -72,6 +74,7 @@ pub mod log;
 mod log_flush_policy;
 #[cfg(feature = "flow-runtime")]
 pub mod log_query;
+pub mod log_retention;
 pub mod log_summary;
 pub mod plan_run;
 pub mod rejection;
@@ -285,6 +288,9 @@ pub struct LogMeta {
     pub version: String,
     pub nodes: Option<Vec<(String, u8)>>,
     pub logs: Option<u64>,
+    /// Rows a quiet run counted but did not store; `logs` then counts only what was stored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logs_not_kept: Option<u64>,
     pub node_id: String,
     pub event_version: Option<String>,
     pub event_id: String,
@@ -432,6 +438,7 @@ pub struct Run {
     last_visit: Option<Arc<str>>,
     /// Counts and repeat groups of every flushed log; written as the run's summary sidecar.
     pub log_summary: LogSummaryBuilder,
+    pub(crate) log_retention: LogRetentionState,
     pub log_store: Option<FlowLikeStore>,
     pub run_index: Option<Arc<dyn RunIndex>>,
     #[cfg(feature = "flow-runtime")]
@@ -566,7 +573,6 @@ impl Run {
                 logs.push(log);
             }
         }
-        self.logs = self.logs.saturating_add(logs.len() as u64);
         self.highest_log_level = highest;
 
         // Oldest first within a flush, and every row carries its repeat group.
@@ -588,6 +594,11 @@ impl Run {
             );
             log.fingerprint = Some(fingerprint.id);
         }
+
+        let logs = self
+            .log_retention
+            .settle(logs, highest, finalize, &self.status);
+        self.logs = self.logs.saturating_add(logs.len() as u64);
 
         // 2) build arrow batch in-memory
         let arrow_batch = LogMessage::into_arrow(logs)?;
@@ -616,11 +627,17 @@ impl Run {
                 .drain()
                 .map(|(k, v)| (k.to_string(), v.to_u8()))
                 .collect::<Vec<(String, u8)>>();
+            let not_kept = self.log_retention.not_kept();
             let summary = (!self.log_summary.is_empty()).then(|| {
-                self.log_summary.finish(
+                let mut summary = self.log_summary.finish(
                     true,
                     Some(visited_nodes.iter().map(|(id, _)| id.clone()).collect()),
-                )
+                );
+                if not_kept > 0 {
+                    summary.full_logs = false;
+                    summary.logs_not_kept = not_kept;
+                }
+                summary
             });
 
             let meta = LogMeta {
@@ -633,6 +650,7 @@ impl Run {
                 version: version_string,
                 nodes: Some(visited_nodes),
                 logs: Some(self.logs),
+                logs_not_kept: (not_kept > 0).then_some(not_kept),
                 node_id: self.payload.id.clone(),
                 event_id: self.event_id.clone().unwrap_or("".to_string()),
                 event_version: self.event_version.clone(),
@@ -1435,6 +1453,7 @@ impl InternalRun {
             visited_nodes: AHashMap::with_capacity(board.nodes.len()),
             last_visit: None,
             log_summary: LogSummaryBuilder::default(),
+            log_retention: LogRetentionState::default(),
             log_store,
             run_index,
             #[cfg(feature = "flow-runtime")]
@@ -1744,6 +1763,10 @@ impl InternalRun {
         self.meta.shadow = shadow;
     }
 
+    pub async fn set_log_retention(&mut self, retention: LogRetention) {
+        self.run.lock().await.log_retention.retention = retention;
+    }
+
     /// Set the user execution context for offline/local execution
     pub fn set_offline_user_context(&mut self) {
         self.user_context = Some(UserExecutionContext::offline());
@@ -1819,6 +1842,7 @@ impl InternalRun {
             run.last_visit = None;
             run.visited_nodes.clear();
             run.logs = 0;
+            run.log_retention.reset();
             run.highest_log_level = LogLevel::Debug;
             run.log_initialized = false;
             run.start = SystemTime::now();
@@ -3931,6 +3955,8 @@ mod tests {
                 execution_mode: Default::default(),
                 exposure: Default::default(),
                 correlation_mappings: None,
+                keep_full_logs: false,
+                execution_tier: None,
             });
             let payload = RunPayload {
                 id: node_id,
@@ -4755,6 +4781,96 @@ mod tests {
                 cause.downcast_ref::<flow_like_storage::lancedb::Error>(),
                 Some(flow_like_storage::lancedb::Error::TableNotFound { .. })
             )));
+        }
+
+        async fn quiet_run(status: RunStatus, levels: &[LogLevel]) -> (Arc<FlowLikeState>, InternalRun, FlushResult, Option<LogSummary>) {
+            let (state, run) = run_with_log_db(Arc::new(AtomicUsize::new(0))).await;
+            let prepared = {
+                let mut shared = run.run.lock().await;
+                shared.log_retention.retention = LogRetention::OnIssues;
+                for (index, level) in levels.iter().enumerate() {
+                    shared.push_node_log("node", None, &format!("message {index}"), *level);
+                }
+                shared.prepare_flush(false).unwrap().unwrap()
+            };
+            let midway = prepared.write().await.unwrap();
+            let held_back = !levels.iter().any(|level| *level >= LogLevel::Warn);
+            assert_eq!(midway.created_table, !held_back);
+            let prepared = {
+                let mut shared = run.run.lock().await;
+                shared.status = status;
+                shared.prepare_flush(true).unwrap().unwrap()
+            };
+            let summary = prepared.summary.clone();
+            let mut result = prepared.write().await.unwrap();
+            result.created_table |= midway.created_table;
+            (state, run, result, summary)
+        }
+
+        #[tokio::test]
+        async fn a_clean_quiet_run_skips_the_table_and_reads_as_empty() {
+            let (state, run, result, summary) = quiet_run(
+                RunStatus::Success,
+                &[LogLevel::Info, LogLevel::Info, LogLevel::Debug],
+            )
+            .await;
+
+            assert!(!result.created_table);
+            let meta = result.meta.expect("the final flush reports the run");
+            assert_eq!(meta.logs, Some(0));
+            assert_eq!(meta.logs_not_kept, Some(3));
+            assert!(run.run.lock().await.log_table.get().is_none());
+            let summary = summary.expect("a quiet run still has a summary");
+            assert!(!summary.full_logs);
+            assert_eq!(summary.logs_not_kept, 3);
+            assert_eq!(summary.total, 3);
+            assert!(
+                state
+                    .query_run(&meta, "", None, None)
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+
+        #[tokio::test]
+        async fn a_warning_keeps_every_row_of_a_quiet_run() {
+            let (_state, run, result, summary) = quiet_run(
+                RunStatus::Success,
+                &[LogLevel::Info, LogLevel::Warn, LogLevel::Info],
+            )
+            .await;
+
+            assert!(result.created_table);
+            let meta = result.meta.unwrap();
+            assert_eq!(meta.logs, Some(3));
+            assert_eq!(meta.logs_not_kept, None);
+            assert!(summary.unwrap().full_logs);
+            assert_eq!(cached_table(&run).await.count_rows(None).await.unwrap(), 3);
+        }
+
+        #[tokio::test]
+        async fn a_failed_quiet_run_keeps_its_rows() {
+            let (_state, run, result, _summary) =
+                quiet_run(RunStatus::Failed, &[LogLevel::Info, LogLevel::Info]).await;
+
+            assert!(result.created_table);
+            assert_eq!(result.meta.unwrap().logs, Some(2));
+            assert_eq!(cached_table(&run).await.count_rows(None).await.unwrap(), 2);
+        }
+
+        #[tokio::test]
+        async fn full_retention_keeps_a_clean_run() {
+            let (_state, run) = run_with_log_db(Arc::new(AtomicUsize::new(0))).await;
+            let prepared = {
+                let mut shared = run.run.lock().await;
+                shared.push_node_log("node", None, "fine", LogLevel::Info);
+                shared.status = RunStatus::Success;
+                shared.prepare_flush(true).unwrap().unwrap()
+            };
+            let result = prepared.write().await.unwrap();
+            assert!(result.created_table);
+            assert_eq!(result.meta.unwrap().logs_not_kept, None);
         }
 
         #[tokio::test]

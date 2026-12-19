@@ -1615,6 +1615,8 @@ pub(crate) mod tests {
             execution_mode: EventExecutionMode::Local,
             exposure: EventExposure::Public,
             correlation_mappings: None,
+            keep_full_logs: false,
+            execution_tier: None,
         };
         event.save(&app, Some((1, 0, 0))).await.unwrap();
         let config = PlacementConfig {

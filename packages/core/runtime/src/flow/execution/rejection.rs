@@ -210,6 +210,7 @@ impl RejectedRun {
             version: self.version.clone(),
             nodes: Some(Vec::new()),
             logs: Some(1),
+            logs_not_kept: None,
             node_id: self.node_id.clone(),
             event_version: self.event_version.clone(),
             event_id: self.event_id.clone(),

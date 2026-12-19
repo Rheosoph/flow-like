@@ -61,6 +61,8 @@ impl ToProto<flow_like_types::proto::Event> for Event {
                 .map(|(k, v)| (k.clone(), v.clone()))
                 .collect(),
             variants: self.variants.iter().map(|v| v.to_proto()).collect(),
+            keep_full_logs: self.keep_full_logs.then_some(true),
+            execution_tier: self.execution_tier.clone(),
         }
     }
 }
@@ -274,6 +276,8 @@ impl FromProto<flow_like_types::proto::Event> for Event {
                 .into_iter()
                 .map(EventVariant::from_proto)
                 .collect(),
+            keep_full_logs: proto.keep_full_logs.unwrap_or(false),
+            execution_tier: proto.execution_tier.filter(|tier| !tier.is_empty()),
         }
     }
 }

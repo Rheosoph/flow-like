@@ -334,6 +334,15 @@ pub struct Event {
     /// every run so cases group by business object automatically.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub correlation_mappings: Option<std::collections::HashMap<String, String>>,
+
+    /// Hosted runs nobody starts from the editor keep their full per-run log
+    /// table only when they have issues; this keeps it for every run.
+    #[serde(default)]
+    pub keep_full_logs: bool,
+
+    /// Instance size hosted runs of this event use. `None` lets the platform choose and learn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub execution_tier: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
@@ -2026,6 +2035,8 @@ mod tests {
             execution_mode: super::EventExecutionMode::Local,
             exposure: super::EventExposure::Public,
             correlation_mappings: None,
+            keep_full_logs: false,
+            execution_tier: None,
         }
     }
 

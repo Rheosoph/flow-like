@@ -290,6 +290,7 @@ mod tests {
             version: "v1-0-0".to_string(),
             nodes: Some(vec![("n1".to_string(), log_level)]),
             logs: Some(3),
+            logs_not_kept: None,
             node_id: "start".to_string(),
             event_version: Some("1.0.0".to_string()),
             event_id: "evt".to_string(),
