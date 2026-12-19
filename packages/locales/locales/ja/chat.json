@@ -211,6 +211,97 @@
 	"modelSetupReady": "",
 	"modelSetupResending": "",
 	"modelUsage": "モデル使用状況",
+	"models": {
+		"catalog": {
+			"allMakers": "",
+			"autoHint": "",
+			"clear": "",
+			"description": "",
+			"empty": "",
+			"emptyHint": "",
+			"error": "",
+			"keepAuto": "",
+			"kinds": "",
+			"listTitle": "",
+			"maker": "",
+			"picks": "",
+			"retry": "",
+			"search": "",
+			"searchLabel": "",
+			"searchTitle": "",
+			"showMore": "",
+			"subtitle": "",
+			"title": ""
+		},
+		"chip": {
+			"browse": "",
+			"catalogCount": "",
+			"chosen": "",
+			"heading": "",
+			"headingAny": "",
+			"label": ""
+		},
+		"chosenModel": "",
+		"filter": {
+			"device": "",
+			"free": "",
+			"hosted": "",
+			"images": "",
+			"label": "",
+			"long": "",
+			"mine": ""
+		},
+		"hint": {
+			"auto": "",
+			"device": "",
+			"fast": "",
+			"thorough": ""
+		},
+		"kind": {
+			"all": "",
+			"chat": "",
+			"forecasts": "",
+			"listening": "",
+			"media": "",
+			"other": "",
+			"search": "",
+			"voice": ""
+		},
+		"mode": {
+			"auto": "",
+			"device": "",
+			"fast": "",
+			"thorough": ""
+		},
+		"pick": {
+			"device": "",
+			"fast": "",
+			"thorough": ""
+		},
+		"row": {
+			"about": "",
+			"add": "",
+			"addAria": "",
+			"added": "",
+			"inUse": "",
+			"inUseAria": "",
+			"use": "",
+			"useAria": ""
+		},
+		"run": {
+			"hosted": "",
+			"local": "",
+			"ownKey": ""
+		},
+		"sort": {
+			"context": "",
+			"label": "",
+			"name": "",
+			"price": "",
+			"rating": "",
+			"suggested": ""
+		}
+	},
 	"moreReactions": "",
 	"needsAnAnswer": "回答が必要です",
 	"needsYourApproval": "承認が必要です",

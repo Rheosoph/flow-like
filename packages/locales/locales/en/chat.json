@@ -204,6 +204,97 @@
 	"messageActions": "Message actions",
 	"messageReactions": "Message reactions",
 	"messageWithoutText": "Message without text",
+	"models": {
+		"catalog": {
+			"allMakers": "All makers",
+			"autoHint": "Not sure? Auto uses your profile's default model.",
+			"clear": "Clear search and filters",
+			"description": "Find a model for your chats, pictures, voice and search.",
+			"empty": "Nothing matches",
+			"emptyHint": "No model here fits this search and these filters.",
+			"error": "The model catalog could not be loaded.",
+			"keepAuto": "Keep Auto",
+			"kinds": "What the model is for",
+			"listTitle": "{{kind}} · {{count}}",
+			"maker": "Maker",
+			"picks": "Start with one of these",
+			"retry": "Try again",
+			"search": "Search {{count}} models by name, maker or task",
+			"searchLabel": "Search models",
+			"searchTitle": "{{count}} for “{{query}}”",
+			"showMore": "Show {{count}} more · {{shown}} of {{total}} shown",
+			"subtitle": "{{count}} models for chat, pictures, voice and search. A chat model you use here answers in your chats from now on.",
+			"title": "Models"
+		},
+		"chip": {
+			"browse": "Browse all models",
+			"catalogCount": "{{count}} in the catalog",
+			"chosen": "Chosen",
+			"heading": "How should {{name}} think?",
+			"headingAny": "How should your bot think?",
+			"label": "Model for this chat: {{label}}"
+		},
+		"chosenModel": "Chosen model",
+		"filter": {
+			"device": "On this device",
+			"free": "Free",
+			"hosted": "Hosted",
+			"images": "Reads images",
+			"label": "Filters",
+			"long": "Long documents",
+			"mine": "In my models"
+		},
+		"hint": {
+			"auto": "Your profile's default model",
+			"device": "Nothing leaves this device",
+			"fast": "Quick answers and drafts",
+			"thorough": "Thinks it through before it answers"
+		},
+		"kind": {
+			"all": "All",
+			"chat": "Chat",
+			"forecasts": "Forecasts",
+			"listening": "Listening",
+			"media": "Images & video",
+			"other": "Other",
+			"search": "Search & memory",
+			"voice": "Voice & music"
+		},
+		"mode": {
+			"auto": "Auto",
+			"device": "On this device",
+			"fast": "Fast",
+			"thorough": "Thorough"
+		},
+		"pick": {
+			"device": "Private, on this device",
+			"fast": "Fastest replies",
+			"thorough": "Most capable"
+		},
+		"row": {
+			"about": "About {{name}}",
+			"add": "Add",
+			"addAria": "Add {{name}} to your models",
+			"added": "Added",
+			"inUse": "In use",
+			"inUseAria": "{{name}} is in use",
+			"use": "Use",
+			"useAria": "Use {{name}} in your chats"
+		},
+		"run": {
+			"hosted": "Hosted",
+			"local": "On this device",
+			"ownKey": "Your API key"
+		},
+		"sort": {
+			"context": "Longest documents first",
+			"label": "Sort",
+			"name": "A to Z",
+			"price": "Lowest price first",
+			"rating": "Best rated first",
+			"suggested": "Suggested"
+		}
+	},
 	"modelSetupAdding": "Adding it to your models…",
 	"modelSetupChoose": "Choose a model",
 	"modelSetupChooseAnother": "Choose another model",
