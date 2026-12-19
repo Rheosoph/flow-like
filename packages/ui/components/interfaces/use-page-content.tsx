@@ -17,6 +17,7 @@ import { useAuth } from "react-oidc-context";
 import { useInvoke } from "../../hooks/use-invoke";
 import { useNetworkStatus } from "../../hooks/use-network-status";
 import { useRecentAppScope } from "../../hooks/use-recent-apps";
+import { useReportAppActivity } from "../../hooks/use-report-app-activity";
 import { isTransportFailure } from "../../lib/api-error";
 import { getApiOrigin } from "../../lib/api-url";
 import {
@@ -946,6 +947,7 @@ export function UsePageContent({
 	}, [effectiveRouteEvent, resolvedCurrentEvent]);
 
 	const recentUseScope = JSON.stringify(useRecentAppScope());
+	const reportActivity = useReportAppActivity();
 	const lastTrackedApp = useRef("");
 	useEffect(() => {
 		if (!active || !appId) {
@@ -957,7 +959,15 @@ export function UsePageContent({
 		if (lastTrackedApp.current === key) return;
 		lastTrackedApp.current = key;
 		recordRecentApp(JSON.parse(recentUseScope), appId);
-	}, [active, appId, activeEvent?.active, authCheckPending, recentUseScope]);
+		reportActivity(appId);
+	}, [
+		active,
+		appId,
+		activeEvent?.active,
+		authCheckPending,
+		recentUseScope,
+		reportActivity,
+	]);
 
 	const pageEvent = useMemo(() => {
 		if (effectiveRouteEvent?.default_page_id) return effectiveRouteEvent;

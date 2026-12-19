@@ -556,6 +556,10 @@ export class WebAppState implements IAppState {
 		await apiDelete(`apps/${appId}/comments/${commentId}`, this.backend.auth);
 	}
 
+	async recordAppActivity(appId: string): Promise<void> {
+		await apiPost(`apps/${appId}/activity`, {}, this.backend.auth);
+	}
+
 	async listPackages(appId: string): Promise<Record<string, string>> {
 		const packages = await apiGet<AppPackage[]>(
 			`apps/${appId}/packages`,

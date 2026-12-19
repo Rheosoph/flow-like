@@ -3086,5 +3086,15 @@
 		"storeReviews": ""
 	},
 	"aFlowIsTheLogicYourAppRuns": "",
-	"archived": ""
+	"archived": "",
+	"dormantPausedChip": "",
+	"dormantEventsPausedTitle": "",
+	"dormantEventsPausedDetail": "",
+	"resumeSchedules": "",
+	"resumeName": "",
+	"instanceSize": "",
+	"instanceSizeAutomatic": "",
+	"instanceSizeHint": "",
+	"instanceSizeUpgrade": "",
+	"instanceSizeUpgradeMessage": ""
 }

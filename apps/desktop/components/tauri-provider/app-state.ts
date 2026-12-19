@@ -1810,6 +1810,21 @@ export class AppState implements IAppState {
 	 * local pins were then mirrored under another role or account, and the hub
 	 * still names the pin of a package to every member (`RegistryState.hubPin`).
 	 */
+	async recordAppActivity(appId: string): Promise<void> {
+		if (
+			!this.backend.profile ||
+			!this.backend.auth?.isAuthenticated ||
+			(await this.backend.isLocalOnly(appId))
+		)
+			return;
+		await fetcher(
+			this.backend.profile,
+			`apps/${appId}/activity`,
+			{ method: "POST" },
+			this.backend.auth,
+		);
+	}
+
 	async listPackages(appId: string): Promise<Record<string, string>> {
 		const { refused } = await this.syncRemotePins(appId);
 		if (refused) return {};

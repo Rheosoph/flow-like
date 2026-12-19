@@ -60,6 +60,8 @@ export interface IEventSinkStatus {
 	run_as_user_id?: string | null;
 	/** The hub's sink runs with a token saved before run-as users existed. */
 	legacy_token?: boolean;
+	/** `dormant`: the hub paused the schedule because nobody used the app for 30 days. */
+	paused_reason?: string | null;
 	/** This computer's trigger has no personal access token to sign in to the hub with, so it never fires. */
 	needs_token?: boolean;
 	/** Why this computer's trigger last failed to start or refresh. */

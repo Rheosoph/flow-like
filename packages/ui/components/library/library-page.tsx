@@ -14,6 +14,7 @@ import {
 import { toast } from "sonner";
 import { useIsMobile } from "../../hooks/use-mobile";
 import { useRecentAppScope, useRecentApps } from "../../hooks/use-recent-apps";
+import { useReportAppActivity } from "../../hooks/use-report-app-activity";
 import { useSearch } from "../../hooks/use-search-index";
 import { useAppCategoryLabel } from "../../lib/app-category";
 import { emitGuideEvent } from "../../lib/guide/guide-events";
@@ -251,16 +252,18 @@ export function LibraryPage({
 
 	// Opens are recorded here as well as on the app page: an app without an
 	// active event never reaches the page's recorder.
+	const reportActivity = useReportAppActivity();
 	const openApp = useCallback(
 		(appId: string) => {
 			recordRecentApp(JSON.parse(recentScopeKey), appId);
+			reportActivity(appId);
 			if (onAppClick) {
 				onAppClick(appId);
 				return;
 			}
 			router.push(`/use?id=${appId}`);
 		},
-		[onAppClick, recentScopeKey, router],
+		[onAppClick, recentScopeKey, reportActivity, router],
 	);
 
 	const openedAt = useMemo(

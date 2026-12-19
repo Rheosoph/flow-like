@@ -3111,5 +3111,15 @@
 		"storeReviews": "Store reviews"
 	},
 	"aFlowIsTheLogicYourAppRuns": "A flow is the logic your app runs. Start from a blank canvas, a template, or describe what you want and let FlowPilot draft it.",
-	"archived": "Archived"
+	"archived": "Archived",
+	"dormantPausedChip": "Paused: nobody used this app for 30 days",
+	"dormantEventsPausedTitle": "Schedules paused for inactivity",
+	"dormantEventsPausedDetail": "Nobody opened this app for 30 days, so its schedules were paused. Resume them to run again.",
+	"resumeSchedules": "Resume schedules",
+	"resumeName": "Resume {{name}}",
+	"instanceSize": "Instance size",
+	"instanceSizeAutomatic": "Automatic",
+	"instanceSizeHint": "Automatic starts small, learns from memory use and moves up or down.",
+	"instanceSizeUpgrade": "Upgrade",
+	"instanceSizeUpgradeMessage": "Larger instance sizes need a higher plan."
 }

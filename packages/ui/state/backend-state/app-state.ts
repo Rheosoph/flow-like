@@ -259,6 +259,8 @@ export interface IAppState {
 		appId: string,
 		visibility: IAppVisibility,
 	): Promise<void>;
+	/** Tells the hub a person opened the app, so its schedules are not paused as dormant. */
+	recordAppActivity?(appId: string): Promise<void>;
 	listPackages?(appId: string): Promise<Record<string, string>>;
 	addPackage?(appId: string, packageId: string, version: string): Promise<void>;
 	removePackage?(appId: string, packageId: string): Promise<void>;
