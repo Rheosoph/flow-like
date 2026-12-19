@@ -1585,6 +1585,12 @@ async fn trigger_event_dispatch(
             }
         },);
     let actor_user_id = actor_user_id?;
+    if crate::app_activity::sink_fire_is_activity(
+        &sink.sink_type,
+        matches!(actor, FireActor::Person(_)),
+    ) {
+        crate::app_activity::touch(state, &sink.app_id);
+    }
     let executor_subject = actor_user_id
         .clone()
         .unwrap_or_else(|| format!("sink:{}", sink.id));
@@ -1940,6 +1946,9 @@ pub async fn trigger_http(
         resolve_wasm_packages(&state, &app_id),
     );
     let actor_user_id = actor_user_id?;
+    if crate::app_activity::sink_fire_is_activity(&sink.sink_type, false) {
+        crate::app_activity::touch(&state, &sink.app_id);
+    }
     let executor_subject = actor_user_id
         .clone()
         .unwrap_or_else(|| format!("sink:{}", sink.id));

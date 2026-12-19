@@ -485,6 +485,26 @@ async fn run_sweep(state: &AppState) -> Result<RunSweepMaintenanceResult, ApiErr
             tracing::warn!(error = %error, "Silent device notice pass incomplete")
         }
     }
+    match traced!(
+        "maintenance.dormant_schedules",
+        crate::app_activity::sweep(state)
+    )
+    .await
+    {
+        Ok(pass) if pass == crate::app_activity::DormancyPass::default() => {}
+        Ok(pass) => tracing::info!(?pass, "Dormant schedule pass completed"),
+        Err(error) => tracing::warn!(error = %error, "Dormant schedule pass incomplete"),
+    }
+    match traced!(
+        "maintenance.schedule_retarget",
+        crate::routes::sink::retarget::sweep(state)
+    )
+    .await
+    {
+        Ok(pass) if pass == crate::routes::sink::retarget::RetargetPass::default() => {}
+        Ok(pass) => tracing::info!(?pass, "Schedule retarget pass completed"),
+        Err(error) => tracing::warn!(error = %error, "Schedule retarget pass incomplete"),
+    }
     traced!(
         "maintenance.execution_usage_rollup",
         crate::execution_usage_rollup::run_pass(state)

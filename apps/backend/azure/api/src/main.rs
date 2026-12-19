@@ -94,6 +94,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         flow_like_api::bot_host::WorkerConfig::from_env(),
     );
     let _package_license_sweeper = flow_like_api::package_license::spawn_sweeper(state.clone());
+    let _dormant_schedule_sweeper = flow_like_api::app_activity::spawn_sweeper(state.clone());
     let _table_maintenance =
         flow_like_api::table_maintenance::spawn_table_maintenance(state.clone());
     let _device_certificate_sweeper =

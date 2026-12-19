@@ -473,6 +473,7 @@ fn device_docs() -> [utoipa::openapi::OpenApi; 4] {
         // App routes
         crate::routes::app::internal::get_app::get_app,
         crate::routes::app::interface_approval::get_interface_approval,
+        crate::routes::app::activity::record_activity,
         crate::routes::app::internal::get_apps::get_apps,
         crate::routes::app::internal::search_apps::search_apps,
         crate::routes::app::internal::upsert_app::upsert_app,

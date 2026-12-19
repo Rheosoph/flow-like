@@ -271,6 +271,7 @@ pub async fn invoke_event_async(
     )
     .await?;
     let technical_user_id = permission.technical_user_id().map(ToOwned::to_owned);
+    crate::app_activity::touch_for_person(&state, &user, &app_id);
     let actor_user_id = account_user_id(&sub).map(ToOwned::to_owned);
     crate::routes::oauth::authorize_incoming_oauth_tokens(&state, &user, &mut params.oauth_tokens)
         .await?;

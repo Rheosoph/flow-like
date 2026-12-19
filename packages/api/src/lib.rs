@@ -65,6 +65,7 @@ pub mod db;
 pub mod deletion;
 pub(crate) mod devices;
 pub use devices::certificates::spawn_sweeper as spawn_device_certificate_sweeper;
+pub mod app_activity;
 pub mod error;
 pub mod execution_usage_rollup;
 pub(crate) mod instances;

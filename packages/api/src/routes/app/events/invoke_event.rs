@@ -766,6 +766,9 @@ async fn invoke_event_impl(
         Option<crate::bot_flow::BotFlowRun>,
     ) = caller?;
     let event = event?;
+    if !hosted {
+        crate::app_activity::touch_for_person(&state, &user, &app_id);
+    }
     // If invoked through an app connection, keep the caller app chain so the
     // run (and any tokens it mints) stays attributable across apps.
     let caller_app_chain = match &user {

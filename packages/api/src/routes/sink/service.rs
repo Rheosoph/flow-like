@@ -855,6 +855,10 @@ pub async fn toggle_sink_active(
         ensure_may_turn_on(db, state, &sink, toggled_by).await?;
     }
     write_toggle(state, &sink, turning_on, toggled_by).await?;
+    crate::push_trigger::watchers::invalidate(&sink.app_id);
+    if turning_on {
+        crate::app_activity::touch(state, &sink.app_id);
+    }
     let updated = sink_of_event(db, event_id).await?;
     toggle_schedule(state, &updated, turning_on)
         .await

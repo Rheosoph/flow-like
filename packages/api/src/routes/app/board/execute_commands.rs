@@ -255,6 +255,7 @@ pub async fn execute_commands(
     Json(mut params): Json<ExecuteCommandsBody>,
 ) -> Result<Json<ExecuteCommandsResponse>, ApiError> {
     let permission = ensure_permission!(user, &app_id, &state, RolePermissions::WriteBoards);
+    crate::app_activity::touch_for_person(&state, &user, &app_id);
 
     let sub = permission.sub()?;
     let sync_request = params.sync.take();

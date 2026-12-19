@@ -12,6 +12,7 @@ use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 
 pub mod internal;
 
+pub mod activity;
 pub mod ai_act;
 pub mod analytics;
 pub mod api;
@@ -84,6 +85,7 @@ pub fn routes() -> Router<AppState> {
                 .delete(crate::instances::schedules::give_back),
         )
         .route("/{app_id}/detail", get(internal::get_detail::get_detail))
+        .route("/{app_id}/activity", post(activity::record_activity))
         .route(
             "/{app_id}/interface-approval",
             get(interface_approval::get_interface_approval),
