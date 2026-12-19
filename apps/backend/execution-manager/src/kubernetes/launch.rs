@@ -1,16 +1,21 @@
 //! Places one run in its own user, PID, mount, IPC, UTS and network namespaces
 //! inside the slot's gVisor sandbox, then becomes that run's executor.
 //!
-//! The run sees a private `/tmp`, its own `/proc`, a loopback-only network and
-//! one bind-mounted socket directory. A nested user namespace makes the run an
-//! unprivileged UID whose mounts are locked. Must run before any thread exists,
-//! because it forks.
+//! The run sees a private `/tmp`, its own `/proc`, a loopback-only network,
+//! one noexec bind-mounted socket directory and, read-only, the slot's package
+//! cache.
+//! A nested user namespace makes the run an unprivileged UID whose mounts are
+//! locked. Must run before any thread exists, because it forks.
 
 use std::io;
 
 pub const ARGUMENT: &str = "--launch-run";
 pub const RUN_SOCKET_DIRECTORY: &str = "/run/flow-like";
 pub const EXECUTOR: &str = "/app/executor";
+/// The disk volume where a shared slot's supervisor keeps verified package artifacts.
+pub const PACKAGE_CACHE: &str = "/var/cache/flow-like-packages";
+/// Where a run sees [`PACKAGE_CACHE`], read-only and executable.
+pub const RUN_PACKAGE_DIRECTORY: &str = "/run/packages";
 
 /// Exit codes of the namespace init, so the supervisor can name the failed stage.
 pub mod stage {
@@ -34,7 +39,7 @@ pub fn launch(_socket_directory: &str, _tmp_mb: u64) -> io::Result<std::convert:
 
 #[cfg(target_os = "linux")]
 mod linux {
-    use super::{EXECUTOR, RUN_SOCKET_DIRECTORY, stage};
+    use super::{EXECUTOR, PACKAGE_CACHE, RUN_PACKAGE_DIRECTORY, RUN_SOCKET_DIRECTORY, stage};
     use std::{
         ffi::{CString, c_void},
         io,
@@ -188,6 +193,19 @@ mod linux {
             libc::MS_BIND,
             None,
         )?;
+        // The run's UID is the supervisor's, so it can write wherever the
+        // supervisor can: nothing it can write may be executable.
+        restrict(RUN_SOCKET_DIRECTORY, libc::MS_NOEXEC, libc::ST_NOEXEC)?;
+        if std::path::Path::new(PACKAGE_CACHE).is_dir() {
+            show_packages_read_only()?;
+            mount(
+                "tmpfs",
+                PACKAGE_CACHE,
+                Some("tmpfs"),
+                quiet,
+                Some("size=4k,mode=0"),
+            )?;
+        }
         // Mounted last: it hides the Pod's /tmp, where every run's socket lives.
         mount(
             "tmpfs",
@@ -196,6 +214,73 @@ mod linux {
             quiet,
             Some(&format!("size={tmp_mb}m,mode=1777")),
         )
+    }
+
+    /// Shows the slot's package cache read-only, so the run can map verified code
+    /// from it but never write there. When the view cannot be made read-only,
+    /// the run goes on without it and downloads packages itself.
+    fn show_packages_read_only() -> io::Result<()> {
+        if std::fs::create_dir(RUN_PACKAGE_DIRECTORY).is_err()
+            || mount(
+                PACKAGE_CACHE,
+                RUN_PACKAGE_DIRECTORY,
+                None,
+                libc::MS_BIND,
+                None,
+            )
+            .is_err()
+        {
+            return Ok(());
+        }
+        if restrict(RUN_PACKAGE_DIRECTORY, libc::MS_RDONLY, libc::ST_RDONLY).is_ok() {
+            return Ok(());
+        }
+        let target = c(RUN_PACKAGE_DIRECTORY)?;
+        check(unsafe { libc::umount2(target.as_ptr(), libc::MNT_DETACH) })
+    }
+
+    /// Adds `flag` to a bind mount and fails unless `state` then shows in its
+    /// mount flags.
+    fn restrict(path: &str, flag: libc::c_ulong, state: libc::c_ulong) -> io::Result<()> {
+        let flags = libc::MS_BIND
+            | libc::MS_REMOUNT
+            | libc::MS_NOSUID
+            | libc::MS_NODEV
+            | flag
+            | locked_flags(path);
+        mount("none", path, None, flags, None)?;
+        if mount_flags(path).is_some_and(|flags| flags & state != 0) {
+            Ok(())
+        } else {
+            Err(io::Error::other(format!(
+                "{path} kept writable or executable mount flags"
+            )))
+        }
+    }
+
+    /// Flags a remount inside a user namespace must repeat: the kernel refuses
+    /// to clear the ones the outer namespace locked.
+    fn locked_flags(path: &str) -> libc::c_ulong {
+        let Some(flags) = mount_flags(path) else {
+            return 0;
+        };
+        [
+            (libc::ST_NOEXEC, libc::MS_NOEXEC),
+            (libc::ST_NOATIME, libc::MS_NOATIME),
+            (libc::ST_NODIRATIME, libc::MS_NODIRATIME),
+            (libc::ST_RELATIME, libc::MS_RELATIME),
+        ]
+        .into_iter()
+        .filter(|(state, _)| flags & state != 0)
+        .fold(0, |all, (_, flag)| all | flag)
+    }
+
+    fn mount_flags(path: &str) -> Option<libc::c_ulong> {
+        let path = c(path).ok()?;
+        let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+        // SAFETY: statvfs fills `stat` when it returns 0.
+        (unsafe { libc::statvfs(path.as_ptr(), stat.as_mut_ptr()) } == 0)
+            .then(|| unsafe { stat.assume_init() }.f_flag)
     }
 
     /// The run's UID owns nothing it could use to undo its mounts or reach

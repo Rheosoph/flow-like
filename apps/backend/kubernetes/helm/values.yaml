@@ -1197,6 +1197,10 @@ executionManager:
     cpus: 1
     # /tmp of each run, in memory.
     tmpMb: 256
+    # Node disk a shared slot may fill with its app's verified WASM package
+    # artifacts. Runs map package code from there instead of loading it into
+    # their own memory; the volume's limit is twice this.
+    packageCacheMb: 2048
     # Concurrent runs of one app per runner Pod, each in its own namespaces.
     # 1 keeps one single-use Pod per run.
     runsPerSlot: 1

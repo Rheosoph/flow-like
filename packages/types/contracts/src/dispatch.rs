@@ -60,6 +60,20 @@ pub struct WasmPackageRef {
     pub permissions: Option<serde_json::Value>,
 }
 
+/// Names the directory of verified `.cwasm` artifacts a k8s slot supervisor
+/// shares, read-only, with its runs.
+pub const PACKAGE_CACHE_ENV: &str = "FLOW_LIKE_PACKAGE_CACHE";
+
+/// File name of a verified artifact in that directory: its blake3 checksum.
+/// `None` unless the checksum is 64 lowercase hex digits, so it is never a path.
+pub fn cached_cwasm_name(checksum: &str) -> Option<String> {
+    (checksum.len() == 64
+        && checksum
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)))
+    .then(|| format!("{checksum}.cwasm"))
+}
+
 /// Deterministic authority revision for the executable WASM package set.
 /// Presigned URLs are transport details and do not participate.
 pub fn wasm_package_set_revision(packages: Option<&HashMap<String, WasmPackageRef>>) -> String {
@@ -351,6 +365,21 @@ mod execution_binding_tests {
             "callback_url": "https://callback.example", "payload": {"z": 1, "a": 2},
             "artifact": {"url": "https://store.example/artifact", "path": "artifact", "registry_fingerprint": "hash"}
         })).unwrap()
+    }
+
+    #[test]
+    fn only_a_blake3_hex_digest_names_a_cached_artifact() {
+        let digest = blake3::hash(b"artifact").to_hex().to_string();
+        assert_eq!(cached_cwasm_name(&digest), Some(format!("{digest}.cwasm")));
+        for checksum in [
+            "",
+            "../../etc/passwd",
+            &digest[..63],
+            digest.to_uppercase().as_str(),
+            format!("{}/", &digest[..63]).as_str(),
+        ] {
+            assert_eq!(cached_cwasm_name(checksum), None, "{checksum}");
+        }
     }
 
     #[test]

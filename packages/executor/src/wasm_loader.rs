@@ -8,6 +8,7 @@ use crate::error::ExecutorError;
 use crate::types::WasmPackageRef;
 use flow_like::flow::board::Board;
 use flow_like::flow::node::NodeLogic;
+use flow_like_types::dispatch::{cached_cwasm_name, PACKAGE_CACHE_ENV};
 use flow_like_wasm::limits::{fuel_for_timeout, WasmLimits};
 #[cfg(test)]
 use flow_like_wasm::limits::{DEFAULT_FUEL_LIMIT, FUEL_PER_SECOND};
@@ -15,25 +16,34 @@ use flow_like_wasm::{
     LoadedWasm, PackagePermissions, WasmConfig, WasmEngine, WasmModule, WasmNodeLogic,
     WasmSecurityConfig,
 };
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
+use tokio::io::AsyncWriteExt;
 use tokio::sync::OnceCell;
 
 pub(crate) struct WasmLoadReport {
     pub nodes: Vec<Arc<dyn NodeLogic>>,
-    pub failed_package_ids: BTreeSet<String>,
+    /// Packages that did not load, with the reason.
+    pub failed_packages: BTreeMap<String, String>,
 }
 
 static WASM_ENGINE: OnceCell<Arc<WasmEngine>> = OnceCell::const_new();
 const WASM_DOWNLOAD_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
-const WASM_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(60);
+/// A download fails once no bytes arrive for this long. There is no total limit: a large
+/// package takes as long as its size needs.
+const WASM_DOWNLOAD_READ_TIMEOUT: Duration = Duration::from_secs(60);
+/// The longest load error a run's message carries for one package.
+const FAILURE_DETAIL_CHARS: usize = 400;
+/// Wasmtime's context when a file's mount refuses executable mappings.
+const NOEXEC_MAPPING_ERROR: &str = "unable to make memory executable";
 
 static WASM_HTTP_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
     reqwest::Client::builder()
         .connect_timeout(WASM_DOWNLOAD_CONNECT_TIMEOUT)
-        .timeout(WASM_DOWNLOAD_TIMEOUT)
+        .read_timeout(WASM_DOWNLOAD_READ_TIMEOUT)
         .build()
         .unwrap_or_default()
 });
@@ -220,14 +230,14 @@ pub(crate) async fn load_wasm_packages(
     if wasm_packages.is_empty() {
         return Ok(WasmLoadReport {
             nodes: Vec::new(),
-            failed_package_ids: BTreeSet::new(),
+            failed_packages: BTreeMap::new(),
         });
     }
 
     let engine = wasm_engine().await?;
     let http = &*WASM_HTTP_CLIENT;
     let mut all_nodes: Vec<Arc<dyn NodeLogic>> = Vec::new();
-    let mut failed_package_ids = BTreeSet::new();
+    let mut failed_packages = BTreeMap::new();
 
     let loads = wasm_packages.iter().map(|(package_id, pkg_ref)| {
         let engine = &engine;
@@ -242,7 +252,7 @@ pub(crate) async fn load_wasm_packages(
                     node_count = cached_nodes.len(),
                     "WASM package cache hit"
                 );
-                return (package_id, Some(cached_nodes));
+                return (package_id, Ok(cached_nodes));
             }
 
             match load_single_package(engine, http, package_id, pkg_ref).await {
@@ -255,7 +265,7 @@ pub(crate) async fn load_wasm_packages(
                     );
                     let nodes = Arc::new(nodes);
                     WASM_PACKAGE_CACHE.insert(cache_key, nodes.clone());
-                    (package_id, Some(nodes))
+                    (package_id, Ok(nodes))
                 }
                 Err(e) => {
                     tracing::error!(
@@ -264,7 +274,7 @@ pub(crate) async fn load_wasm_packages(
                         error = %e,
                         "Failed to load WASM package"
                     );
-                    (package_id, None)
+                    (package_id, Err(e.to_string()))
                 }
             }
         }
@@ -272,23 +282,35 @@ pub(crate) async fn load_wasm_packages(
 
     for (package_id, nodes) in futures_util::future::join_all(loads).await {
         match nodes {
-            Some(nodes) => all_nodes.extend(nodes.iter().cloned()),
-            None => {
-                failed_package_ids.insert(package_id.clone());
+            Ok(nodes) => all_nodes.extend(nodes.iter().cloned()),
+            Err(error) => {
+                failed_packages.insert(package_id.clone(), error);
             }
         }
     }
 
     Ok(WasmLoadReport {
         nodes: all_nodes,
-        failed_package_ids,
+        failed_packages,
     })
+}
+
+/// `package: reason` for each package that did not load, for the run's error message.
+pub(crate) fn describe_failed_packages(failed: &BTreeMap<String, String>) -> String {
+    failed
+        .iter()
+        .map(|(package_id, error)| {
+            let detail: String = error.chars().take(FAILURE_DETAIL_CHARS).collect();
+            format!("{package_id}: {detail}")
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
 pub(crate) fn unavailable_board_wasm_packages(
     board: &Board,
     wasm_packages: Option<&HashMap<String, WasmPackageRef>>,
-    failed_package_ids: &BTreeSet<String>,
+    failed_packages: &BTreeMap<String, String>,
 ) -> Vec<String> {
     let available = match wasm_packages {
         Some(packages) if !packages.is_empty() => packages,
@@ -303,7 +325,7 @@ pub(crate) fn unavailable_board_wasm_packages(
     let mut required = BTreeSet::new();
     collect_required_packages(board, &mut required);
     for package_id in required {
-        if !available.contains_key(&package_id) || failed_package_ids.contains(&package_id) {
+        if !available.contains_key(&package_id) || failed_packages.contains_key(&package_id) {
             missing.insert(package_id);
         }
     }
@@ -356,49 +378,7 @@ async fn load_package_nodes(
     package_id: &str,
     pkg_ref: &WasmPackageRef,
 ) -> Result<Vec<WasmNodeLogic>, ExecutorError> {
-    let cwasm_resp = http.get(&pkg_ref.cwasm_url).send().await.map_err(|e| {
-        ExecutorError::Storage(format!(
-            "Failed to download cwasm for {}: {}",
-            package_id,
-            e.without_url()
-        ))
-    })?;
-
-    if !cwasm_resp.status().is_success() {
-        return Err(ExecutorError::Storage(format!(
-            "cwasm download failed for {} v{}: HTTP {}",
-            package_id,
-            pkg_ref.version,
-            cwasm_resp.status()
-        )));
-    }
-
-    let cwasm_bytes = cwasm_resp.bytes().await.map_err(|e| {
-        ExecutorError::Storage(format!("Failed to read cwasm bytes: {}", e.without_url()))
-    })?;
-
-    let actual = blake3::hash(&cwasm_bytes).to_hex().to_string();
-    if actual != pkg_ref.cwasm_checksum {
-        return Err(ExecutorError::Execution(format!(
-            "Checksum mismatch for {} v{}: expected {}, got {}",
-            package_id, pkg_ref.version, pkg_ref.cwasm_checksum, actual
-        )));
-    }
-
-    let loaded = match deserialize_cwasm(engine, http, package_id, pkg_ref, &cwasm_bytes).await {
-        Ok(loaded) => loaded,
-        Err(deserialize_error) => {
-            tracing::warn!(
-                package_id = %package_id,
-                version = %pkg_ref.version,
-                error = %deserialize_error,
-                "Failed to deserialize cwasm, falling back to raw wasm loading"
-            );
-            let wasm_bytes = download_raw_wasm(http, package_id, pkg_ref).await?;
-            compile_raw_wasm(engine, package_id, pkg_ref, &wasm_bytes).await?
-        }
-    };
-
+    let loaded = load_compiled(engine, http, package_id, pkg_ref).await?;
     let manifest_security = package_security(package_id, pkg_ref)?;
     let init_security = manifest_security.for_metadata();
 
@@ -438,90 +418,312 @@ async fn load_package_nodes(
     Ok(nodes)
 }
 
-async fn deserialize_cwasm(
+/// The package's compiled code: the slot supervisor's verified copy if this run has one,
+/// otherwise a download. Wasmtime maps the artifact from its file, so its code pages stay
+/// file-backed instead of counting as the run's own memory.
+async fn load_compiled(
     engine: &Arc<WasmEngine>,
     http: &reqwest::Client,
     package_id: &str,
     pkg_ref: &WasmPackageRef,
-    cwasm_bytes: &[u8],
 ) -> Result<LoadedWasm, ExecutorError> {
-    match unsafe { wasmtime::Module::deserialize(engine.engine(), cwasm_bytes) } {
-        Ok(module) => {
-            let module =
-                WasmModule::from_precompiled(module, pkg_ref.wasm_hash.clone()).map_err(|e| {
-                    ExecutorError::Execution(format!(
-                        "Failed to build WasmModule for {} v{}: {}",
-                        package_id, pkg_ref.version, e
-                    ))
-                })?;
-            Ok(LoadedWasm::Module(Arc::new(module)))
+    if let Some(path) = cached_artifact(pkg_ref) {
+        match load_artifact(engine, package_id, pkg_ref, Source::Path(path)).await {
+            Ok(loaded) => return Ok(loaded),
+            Err(error) => tracing::warn!(
+                package_id = %package_id,
+                version = %pkg_ref.version,
+                error = %error,
+                "Cached package artifact did not load; downloading it"
+            ),
         }
-        Err(module_error) => {
-            match unsafe {
-                wasmtime::component::Component::deserialize(engine.engine(), cwasm_bytes)
-            } {
-                Ok(component) => {
-                    let wasm_bytes = download_raw_wasm(http, package_id, pkg_ref).await?;
-                    let component = flow_like_wasm::component::WasmComponent::from_precompiled(
-                        component,
-                        &wasm_bytes,
-                        pkg_ref.wasm_hash.clone(),
-                    )
-                    .map_err(|e| {
-                        ExecutorError::Execution(format!(
-                            "Failed to build WasmComponent for {} v{}: {}",
-                            package_id, pkg_ref.version, e
-                        ))
-                    })?;
-                    Ok(LoadedWasm::Component(Arc::new(component)))
-                }
-                Err(component_error) => Err(ExecutorError::Execution(format!(
-                    "Failed to deserialize cwasm for {} v{} as module ({:#}) or component ({:#})",
-                    package_id, pkg_ref.version, module_error, component_error
-                ))),
+    }
+    let Artifact { source, _temp } = download_artifact(http, package_id, pkg_ref).await?;
+    match load_artifact(engine, package_id, pkg_ref, source).await {
+        Ok(loaded) => Ok(loaded),
+        Err(deserialize_error) => {
+            tracing::warn!(
+                package_id = %package_id,
+                version = %pkg_ref.version,
+                error = %deserialize_error,
+                "Failed to deserialize cwasm, falling back to raw wasm loading"
+            );
+            drop(_temp);
+            let wasm_bytes = Fetch::raw(package_id, pkg_ref).to_memory(http).await?;
+            compile_raw_wasm(engine, package_id, pkg_ref, &wasm_bytes)
+                .await
+                .map_err(|compile_error| {
+                    ExecutorError::Execution(format!(
+                        "{deserialize_error}; compiling its raw wasm instead failed too: {compile_error}"
+                    ))
+                })
+        }
+    }
+}
+
+/// The slot supervisor's verified copy of the artifact, read-only to this run.
+fn cached_artifact(pkg_ref: &WasmPackageRef) -> Option<PathBuf> {
+    cached_artifact_in(Path::new(&std::env::var_os(PACKAGE_CACHE_ENV)?), pkg_ref)
+}
+
+fn cached_artifact_in(directory: &Path, pkg_ref: &WasmPackageRef) -> Option<PathBuf> {
+    let path = directory.join(cached_cwasm_name(&pkg_ref.cwasm_checksum)?);
+    path.is_file().then_some(path)
+}
+
+enum Source {
+    Path(PathBuf),
+    Bytes(Vec<u8>),
+}
+
+/// A verified download: a temp file, deleted on drop (a mapping keeps its pages), or the bytes
+/// when no temp file could take it.
+struct Artifact {
+    source: Source,
+    _temp: Option<tempfile::TempPath>,
+}
+
+async fn download_artifact(
+    http: &reqwest::Client,
+    package_id: &str,
+    pkg_ref: &WasmPackageRef,
+) -> Result<Artifact, ExecutorError> {
+    let fetch = Fetch::compiled(package_id, pkg_ref);
+    match fetch.to_temp_file(http).await {
+        Ok(temp) => Ok(Artifact {
+            source: Source::Path(temp.to_path_buf()),
+            _temp: Some(temp),
+        }),
+        Err(DownloadError::Spool(error)) => {
+            tracing::warn!(
+                package_id = %package_id,
+                version = %pkg_ref.version,
+                error = %error,
+                "No temp file could take the package artifact; downloading it into memory"
+            );
+            Ok(Artifact {
+                source: Source::Bytes(fetch.to_memory(http).await?),
+                _temp: None,
+            })
+        }
+        Err(DownloadError::Failed(error)) => Err(error),
+    }
+}
+
+enum DownloadError {
+    /// The temp file could not be written, so the download may still fit in memory.
+    Spool(std::io::Error),
+    Failed(ExecutorError),
+}
+
+/// One artifact of a package: where to fetch it and the blake3 checksum it must match.
+struct Fetch<'a> {
+    kind: &'static str,
+    package_id: &'a str,
+    version: &'a str,
+    url: &'a str,
+    checksum: &'a str,
+}
+
+impl<'a> Fetch<'a> {
+    fn compiled(package_id: &'a str, pkg_ref: &'a WasmPackageRef) -> Self {
+        Self {
+            kind: "cwasm",
+            package_id,
+            version: &pkg_ref.version,
+            url: &pkg_ref.cwasm_url,
+            checksum: &pkg_ref.cwasm_checksum,
+        }
+    }
+
+    fn raw(package_id: &'a str, pkg_ref: &'a WasmPackageRef) -> Self {
+        Self {
+            kind: "raw wasm",
+            package_id,
+            version: &pkg_ref.version,
+            url: &pkg_ref.wasm_url,
+            checksum: &pkg_ref.wasm_hash,
+        }
+    }
+
+    async fn open(&self, http: &reqwest::Client) -> Result<reqwest::Response, ExecutorError> {
+        let response = http.get(self.url).send().await.map_err(|e| {
+            ExecutorError::Storage(format!(
+                "Failed to download {} for {}: {}",
+                self.kind,
+                self.package_id,
+                e.without_url()
+            ))
+        })?;
+        if !response.status().is_success() {
+            return Err(ExecutorError::Storage(format!(
+                "{} download failed for {} v{}: HTTP {}",
+                self.kind,
+                self.package_id,
+                self.version,
+                response.status()
+            )));
+        }
+        Ok(response)
+    }
+
+    async fn next_chunk(
+        &self,
+        response: &mut reqwest::Response,
+    ) -> Result<Option<flow_like_types::Bytes>, ExecutorError> {
+        response.chunk().await.map_err(|e| {
+            ExecutorError::Storage(format!(
+                "Failed to read {} bytes for {}: {}",
+                self.kind,
+                self.package_id,
+                e.without_url()
+            ))
+        })
+    }
+
+    fn verify(&self, hasher: blake3::Hasher) -> Result<(), ExecutorError> {
+        let actual = hasher.finalize().to_hex();
+        if actual.as_str() != self.checksum {
+            return Err(ExecutorError::Execution(format!(
+                "Checksum mismatch for {} of {} v{}: expected {}, got {}",
+                self.kind, self.package_id, self.version, self.checksum, actual
+            )));
+        }
+        Ok(())
+    }
+
+    async fn to_memory(&self, http: &reqwest::Client) -> Result<Vec<u8>, ExecutorError> {
+        let mut response = self.open(http).await?;
+        let mut bytes = Vec::with_capacity(
+            response
+                .content_length()
+                .and_then(|length| usize::try_from(length).ok())
+                .unwrap_or(0),
+        );
+        let mut hasher = blake3::Hasher::new();
+        while let Some(chunk) = self.next_chunk(&mut response).await? {
+            hasher.update(&chunk);
+            bytes.extend_from_slice(&chunk);
+        }
+        self.verify(hasher)?;
+        Ok(bytes)
+    }
+
+    /// Streams into a temp file and hashes on the way, so the download is never held in memory.
+    async fn to_temp_file(
+        &self,
+        http: &reqwest::Client,
+    ) -> Result<tempfile::TempPath, DownloadError> {
+        let mut response = self.open(http).await.map_err(DownloadError::Failed)?;
+        let (file, path) = tempfile::Builder::new()
+            .prefix("flow-like-package-")
+            .suffix(".cwasm")
+            .tempfile()
+            .map_err(DownloadError::Spool)?
+            .into_parts();
+        let mut file = tokio::fs::File::from_std(file);
+        let mut hasher = blake3::Hasher::new();
+        while let Some(chunk) = self
+            .next_chunk(&mut response)
+            .await
+            .map_err(DownloadError::Failed)?
+        {
+            hasher.update(&chunk);
+            file.write_all(&chunk).await.map_err(DownloadError::Spool)?;
+        }
+        file.flush().await.map_err(DownloadError::Spool)?;
+        self.verify(hasher).map_err(DownloadError::Failed)?;
+        Ok(path)
+    }
+}
+
+enum Compiled {
+    Module(wasmtime::Module),
+    Component(wasmtime::component::Component),
+}
+
+async fn load_artifact(
+    engine: &Arc<WasmEngine>,
+    package_id: &str,
+    pkg_ref: &WasmPackageRef,
+    source: Source,
+) -> Result<LoadedWasm, ExecutorError> {
+    let wasmtime_engine = engine.engine().clone();
+    let compiled = tokio::task::spawn_blocking(move || deserialize(&wasmtime_engine, source))
+        .await
+        .map_err(|e| ExecutorError::Execution(format!("cwasm load of {package_id} failed: {e}")))?
+        .map_err(|e| {
+            ExecutorError::Execution(format!(
+                "Failed to deserialize cwasm for {} v{}: {e:#}",
+                package_id, pkg_ref.version
+            ))
+        })?;
+    let build_error = |kind: &str, error: flow_like_wasm::WasmError| {
+        ExecutorError::Execution(format!(
+            "Failed to build {kind} for {} v{}: {error}",
+            package_id, pkg_ref.version
+        ))
+    };
+    let hash = pkg_ref.wasm_hash.clone();
+    Ok(match compiled {
+        Compiled::Module(module) => LoadedWasm::Module(Arc::new(
+            WasmModule::from_precompiled(module, hash).map_err(|e| build_error("WasmModule", e))?,
+        )),
+        Compiled::Component(component) => LoadedWasm::Component(Arc::new(
+            flow_like_wasm::component::WasmComponent::from_precompiled(component, None, hash)
+                .map_err(|e| build_error("WasmComponent", e))?,
+        )),
+    })
+}
+
+/// Maps a file so its code pages stay file-backed. Only where the file's mount refuses
+/// executable mappings, as a slot run's `/tmp` does, are its bytes read and copied.
+fn deserialize(engine: &wasmtime::Engine, source: Source) -> wasmtime::Result<Compiled> {
+    let path = match source {
+        Source::Bytes(bytes) => return deserialize_bytes(engine, &bytes),
+        Source::Path(path) => path,
+    };
+    let kind = artifact_kind(wasmtime::Engine::detect_precompiled_file(&path)?)?;
+    // SAFETY: the file matches the registry's blake3 checksum, checked by this executor while
+    // downloading or by the slot supervisor before it entered the read-only cache, and nothing
+    // writes to it while it is mapped.
+    let mapped = unsafe {
+        match kind {
+            wasmtime::Precompiled::Module => {
+                wasmtime::Module::deserialize_file(engine, &path).map(Compiled::Module)
+            }
+            wasmtime::Precompiled::Component => {
+                wasmtime::component::Component::deserialize_file(engine, &path)
+                    .map(Compiled::Component)
+            }
+        }
+    };
+    match mapped {
+        Err(error) if format!("{error:#}").contains(NOEXEC_MAPPING_ERROR) => {
+            deserialize_bytes(engine, &std::fs::read(&path)?)
+        }
+        other => other,
+    }
+}
+
+fn deserialize_bytes(engine: &wasmtime::Engine, bytes: &[u8]) -> wasmtime::Result<Compiled> {
+    // SAFETY: the bytes match the registry's blake3 checksum.
+    unsafe {
+        match artifact_kind(wasmtime::Engine::detect_precompiled(bytes))? {
+            wasmtime::Precompiled::Module => {
+                wasmtime::Module::deserialize(engine, bytes).map(Compiled::Module)
+            }
+            wasmtime::Precompiled::Component => {
+                wasmtime::component::Component::deserialize(engine, bytes).map(Compiled::Component)
             }
         }
     }
 }
 
-async fn download_raw_wasm(
-    http: &reqwest::Client,
-    package_id: &str,
-    pkg_ref: &WasmPackageRef,
-) -> Result<Vec<u8>, ExecutorError> {
-    let wasm_resp = http.get(&pkg_ref.wasm_url).send().await.map_err(|e| {
-        ExecutorError::Storage(format!(
-            "Failed to download raw wasm for {}: {}",
-            package_id,
-            e.without_url()
-        ))
-    })?;
-
-    if !wasm_resp.status().is_success() {
-        return Err(ExecutorError::Storage(format!(
-            "raw wasm download failed for {} v{}: HTTP {}",
-            package_id,
-            pkg_ref.version,
-            wasm_resp.status()
-        )));
-    }
-
-    let wasm_bytes = wasm_resp.bytes().await.map_err(|e| {
-        ExecutorError::Storage(format!(
-            "Failed to read raw wasm bytes: {}",
-            e.without_url()
-        ))
-    })?;
-
-    let actual = blake3::hash(&wasm_bytes).to_hex().to_string();
-    if actual != pkg_ref.wasm_hash {
-        return Err(ExecutorError::Execution(format!(
-            "Checksum mismatch for raw wasm {} v{}: expected {}, got {}",
-            package_id, pkg_ref.version, pkg_ref.wasm_hash, actual
-        )));
-    }
-
-    Ok(wasm_bytes.to_vec())
+fn artifact_kind(
+    detected: Option<wasmtime::Precompiled>,
+) -> wasmtime::Result<wasmtime::Precompiled> {
+    detected.ok_or_else(|| wasmtime::format_err!("not a precompiled Wasmtime module or component"))
 }
 
 async fn compile_raw_wasm(
@@ -551,6 +753,102 @@ mod tests {
             cwasm_checksum: "compiled-hash".into(),
             permissions: None,
         }
+    }
+
+    const EMPTY_MODULE: &[u8] = b"\0asm\x01\0\0\0";
+    const EMPTY_COMPONENT: &[u8] = b"\0asm\x0d\0\x01\0";
+
+    #[test]
+    fn artifacts_load_from_a_file_or_bytes_as_modules_or_components() {
+        let engine = wasmtime::Engine::default();
+        let directory = tempfile::tempdir().unwrap();
+        for (name, compiled) in [
+            ("module", engine.precompile_module(EMPTY_MODULE).unwrap()),
+            (
+                "component",
+                engine.precompile_component(EMPTY_COMPONENT).unwrap(),
+            ),
+        ] {
+            let path = directory.path().join(name);
+            std::fs::write(&path, &compiled).unwrap();
+            for source in [Source::Path(path), Source::Bytes(compiled.clone())] {
+                let loaded = deserialize(&engine, source).unwrap();
+                assert_eq!(
+                    matches!(loaded, Compiled::Component(_)),
+                    name == "component"
+                );
+            }
+        }
+        let junk = directory.path().join("junk");
+        std::fs::write(&junk, b"not an artifact").unwrap();
+        assert!(deserialize(&engine, Source::Path(junk)).is_err());
+    }
+
+    #[test]
+    fn only_a_verified_cache_entry_named_by_its_checksum_is_used() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut pkg = package();
+        pkg.cwasm_checksum = blake3::hash(b"artifact").to_hex().to_string();
+        assert_eq!(cached_artifact_in(directory.path(), &pkg), None);
+        let path = directory
+            .path()
+            .join(format!("{}.cwasm", pkg.cwasm_checksum));
+        std::fs::write(&path, b"artifact").unwrap();
+        assert_eq!(cached_artifact_in(directory.path(), &pkg), Some(path));
+        pkg.cwasm_checksum = "../escape".into();
+        assert_eq!(cached_artifact_in(directory.path(), &pkg), None);
+    }
+
+    #[tokio::test]
+    async fn downloads_stream_into_a_temp_file_and_must_match_the_checksum() {
+        let body = vec![7_u8; 300_000];
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let served = body.clone();
+        tokio::spawn(async move {
+            let app = axum::Router::new().route(
+                "/artifact",
+                axum::routing::get(move || {
+                    let served = served.clone();
+                    async move { served }
+                }),
+            );
+            axum::serve(listener, app).await.unwrap();
+        });
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let mut pkg = package();
+        pkg.cwasm_url = format!("http://{address}/artifact");
+        pkg.cwasm_checksum = blake3::hash(&body).to_hex().to_string();
+        let Ok(path) = Fetch::compiled("p", &pkg).to_temp_file(&http).await else {
+            panic!("download failed");
+        };
+        assert_eq!(std::fs::read(&path).unwrap(), body);
+        assert_eq!(
+            Fetch::compiled("p", &pkg).to_memory(&http).await.unwrap(),
+            body
+        );
+        pkg.cwasm_checksum = "0".repeat(64);
+        assert!(matches!(
+            Fetch::compiled("p", &pkg).to_temp_file(&http).await,
+            Err(DownloadError::Failed(ExecutorError::Execution(_)))
+        ));
+        pkg.cwasm_url = format!("http://{address}/missing");
+        assert!(matches!(
+            Fetch::compiled("p", &pkg).to_temp_file(&http).await,
+            Err(DownloadError::Failed(ExecutorError::Storage(_)))
+        ));
+    }
+
+    #[test]
+    fn a_run_message_names_each_failed_package_with_a_bounded_reason() {
+        let failed = BTreeMap::from([
+            ("a".to_string(), "x".repeat(1000)),
+            ("b".to_string(), "HTTP 403".to_string()),
+        ]);
+        assert_eq!(
+            describe_failed_packages(&failed),
+            format!("a: {}; b: HTTP 403", "x".repeat(FAILURE_DETAIL_CHARS))
+        );
     }
 
     #[test]

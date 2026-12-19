@@ -29,7 +29,7 @@ use flow_like_types::create_id;
 use flow_like_types::intercom::BufferedInterComHandler;
 use futures_util::FutureExt;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Arc, LazyLock};
@@ -841,12 +841,12 @@ async fn load_request_wasm(
 ) -> Result<
     (
         Vec<Arc<dyn flow_like::flow::node::NodeLogic>>,
-        BTreeSet<String>,
+        BTreeMap<String, String>,
     ),
     ExecutorError,
 > {
     let Some(wasm_packages) = request.wasm_packages.as_ref().filter(|p| !p.is_empty()) else {
-        return Ok((Vec::new(), BTreeSet::new()));
+        return Ok((Vec::new(), BTreeMap::new()));
     };
     let report = crate::wasm_loader::load_wasm_packages(
         &request.app_id,
@@ -859,7 +859,7 @@ async fn load_request_wasm(
         count = report.nodes.len(),
         "Loaded WASM nodes for execution"
     );
-    Ok((report.nodes, report.failed_package_ids))
+    Ok((report.nodes, report.failed_packages))
 }
 
 async fn execute_inner(
@@ -1011,7 +1011,7 @@ async fn execute_inner(
     let execution_environment = state.execution_environment;
     let state = Arc::new(state);
     attach_append_committer(&state, &request, &claims).await;
-    let (wasm_nodes, failed_wasm_package_ids) = match wasm_report {
+    let (wasm_nodes, failed_wasm_packages) = match wasm_report {
         Ok(loaded) => loaded,
         Err(error) => {
             report_executor_rejection(
@@ -1068,13 +1068,11 @@ async fn execute_inner(
     let template = match resolve_run_template(&state, &request)
         .await
         .map_err(|e| match e {
-            ExecutorError::BoardLoad(msg) if !failed_wasm_package_ids.is_empty() => {
-                let failed: Vec<&str> =
-                    failed_wasm_package_ids.iter().map(String::as_str).collect();
+            ExecutorError::BoardLoad(msg) if !failed_wasm_packages.is_empty() => {
                 ExecutorError::BoardLoad(format!(
                     "{} (WASM packages failed to load: {})",
                     msg,
-                    failed.join(", ")
+                    crate::wasm_loader::describe_failed_packages(&failed_wasm_packages)
                 ))
             }
             other => other,
@@ -1097,7 +1095,7 @@ async fn execute_inner(
     let unavailable_wasm_packages = crate::wasm_loader::unavailable_board_wasm_packages(
         template.board.as_ref(),
         request.wasm_packages.as_ref(),
-        &failed_wasm_package_ids,
+        &failed_wasm_packages,
     );
     if !unavailable_wasm_packages.is_empty() {
         let error = ExecutorError::Execution(format!(

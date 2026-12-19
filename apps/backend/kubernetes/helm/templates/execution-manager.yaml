@@ -96,6 +96,7 @@ spec:
             - {name: SANDBOX_MEMORY_MB, value: {{ .Values.executionManager.sandbox.memoryMb | quote }}}
             - {name: SANDBOX_CPUS, value: {{ .Values.executionManager.sandbox.cpus | quote }}}
             - {name: SANDBOX_TMP_MB, value: {{ .Values.executionManager.sandbox.tmpMb | quote }}}
+            - {name: SANDBOX_PACKAGE_CACHE_MB, value: {{ .Values.executionManager.sandbox.packageCacheMb | default 2048 | quote }}}
             - {name: SANDBOX_RUNS_PER_SLOT, value: {{ .Values.executionManager.sandbox.runsPerSlot | quote }}}
             - {name: SANDBOX_RUN_MEMORY_MB, value: {{ .Values.executionManager.sandbox.runMemoryMb | quote }}}
             {{- if gt $slotMemory 0 }}

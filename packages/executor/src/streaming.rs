@@ -14,7 +14,7 @@ use flow_like::flow::oauth::OAuthToken;
 use flow_like::profile::Profile;
 use flow_like_types::intercom::{BufferedInterComHandler, InterComEvent};
 use futures_util::{FutureExt, Stream};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::panic::AssertUnwindSafe;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -388,13 +388,13 @@ async fn execute_inner(
     crate::execute::attach_append_committer(&state, request, &claims).await;
 
     let mut wasm_nodes = Vec::new();
-    let mut failed_wasm_package_ids = BTreeSet::new();
+    let mut failed_wasm_packages = BTreeMap::new();
     if let Some(report) = wasm_report {
         tracing::info!(
             count = report.nodes.len(),
             "Loaded WASM nodes for streaming execution"
         );
-        failed_wasm_package_ids = report.failed_package_ids;
+        failed_wasm_packages = report.failed_packages;
         wasm_nodes = report.nodes;
     }
 
@@ -406,13 +406,11 @@ async fn execute_inner(
     let template = match crate::execute::resolve_run_template(&state, request)
         .await
         .map_err(|e| match e {
-            ExecutorError::BoardLoad(msg) if !failed_wasm_package_ids.is_empty() => {
-                let failed: Vec<&str> =
-                    failed_wasm_package_ids.iter().map(String::as_str).collect();
+            ExecutorError::BoardLoad(msg) if !failed_wasm_packages.is_empty() => {
                 ExecutorError::BoardLoad(format!(
                     "{} (WASM packages failed to load: {})",
                     msg,
-                    failed.join(", ")
+                    crate::wasm_loader::describe_failed_packages(&failed_wasm_packages)
                 ))
             }
             other => other,
@@ -437,7 +435,7 @@ async fn execute_inner(
     let unavailable_wasm_packages = crate::wasm_loader::unavailable_board_wasm_packages(
         template.board.as_ref(),
         request.wasm_packages.as_ref(),
-        &failed_wasm_package_ids,
+        &failed_wasm_packages,
     );
     if !unavailable_wasm_packages.is_empty() {
         let error = ExecutorError::Execution(format!(

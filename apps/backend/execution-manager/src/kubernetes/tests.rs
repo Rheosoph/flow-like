@@ -171,6 +171,7 @@ fn config() -> Config {
         memory_mb: 1024,
         cpus: 1,
         tmp_mb: 256,
+        package_cache_mb: 2048,
         runs_per_slot: 1,
         run_memory_mb: 512,
         shared_memory_mb: None,
