@@ -17,6 +17,10 @@ pub mod proxy;
 
 pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
 const MAX_BODY: u64 = 128 * 1024 * 1024;
+/// Bytes one request or tunnel to the run's object store may carry. Package
+/// artifacts and datasets outgrow [`MAX_BODY`], and one pooled HTTP/2 tunnel
+/// carries all of a run's storage traffic.
+const MAX_STORAGE_TRANSFER: u64 = 16 * 1024 * 1024 * 1024;
 const MAX_POLICY: usize = 65536;
 // The manager permits a 24-hour run plus startup and terminal work. This
 // defensive ceiling bounds policy input without truncating that full budget.

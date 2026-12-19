@@ -35,7 +35,7 @@ use tokio_io_timeout::TimeoutStream;
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    BoxError, CLOCK_SKEW_SECONDS, MAX_BODY, MAX_POLICY,
+    BoxError, CLOCK_SKEW_SECONDS, MAX_POLICY,
     policy::{Policy, PolicyData, now},
 };
 
@@ -339,9 +339,10 @@ impl Gateway {
         mut request: Request<Incoming>,
     ) -> Result<Response<Body>, Infallible> {
         let response = async {
-            validate_headers(request.headers(), MAX_BODY)?;
             let run = self.active_run(bound.as_ref())?;
             let policy = run.policy.clone();
+            let limit = policy.transfer_limit(request.uri());
+            validate_headers(request.headers(), limit)?;
             if control
                 && (request.method() == Method::CONNECT || !policy.targets_callback(request.uri()))
             {
@@ -354,8 +355,8 @@ impl Gateway {
                 };
                 let target = request.uri().authority().ok_or("CONNECT authority required")?.as_str();
                 if request.uri().scheme().is_some() || request.uri().path_and_query().is_some() { return Err("Invalid CONNECT target".into()); }
-                let address = policy.connect_destination(target).await?;
-                let upstream = timeout(Duration::from_secs(15), TcpStream::connect(address)).await??;
+                let destination = policy.connect_destination(target).await?;
+                let upstream = timeout(Duration::from_secs(15), TcpStream::connect(destination.address)).await??;
                 upstream.set_nodelay(true)?;
                 let upgraded = hyper::upgrade::on(&mut request);
                 let revoked = run.revoked.clone();
@@ -364,7 +365,7 @@ impl Gateway {
                         _ = revoked.cancelled() => {},
                         _ = async {
                             if let Ok(Ok(client)) = timeout(Duration::from_secs(10), upgraded).await {
-                                let _ = tunnel(TokioIo::new(client), upstream).await;
+                                let _ = tunnel(TokioIo::new(client), upstream, destination.limit).await;
                             }
                         } => {},
                     }
@@ -377,16 +378,16 @@ impl Gateway {
             policy.authorize(request.method(), request.uri(), request.headers())?;
             let (mut parts, body) = request.into_parts();
             strip_hop_headers(&mut parts.headers);
-            let request = Request::from_parts(parts, bounded(body, MAX_BODY));
+            let request = Request::from_parts(parts, bounded(body, limit));
             let client = self.client.lock().unwrap_or_else(|error| error.into_inner()).clone().ok_or("Execution capability revoked")?;
             let response = timeout(IDLE, client.request(request)).await??;
             let (mut parts, body) = response.into_parts();
-            if declared_length(&parts.headers)?.is_some_and(|length| length > MAX_BODY) {
+            if declared_length(&parts.headers)?.is_some_and(|length| length > limit) {
                 return Err("Upstream response exceeds limit".into());
             }
             strip_hop_headers(&mut parts.headers);
             parts.headers.insert(CONNECTION, "close".parse().unwrap());
-            Ok::<_, BoxError>(Response::from_parts(parts, bounded(body, MAX_BODY)))
+            Ok::<_, BoxError>(Response::from_parts(parts, bounded(body, limit)))
         }.await;
         Ok(response.unwrap_or_else(|_| empty(StatusCode::FORBIDDEN, true)))
     }
@@ -686,7 +687,7 @@ where
     StreamBody::new(frames).boxed_unsync()
 }
 
-async fn tunnel<A, B>(mut client: A, mut upstream: B) -> io::Result<()>
+async fn tunnel<A, B>(mut client: A, mut upstream: B, limit: u64) -> io::Result<()>
 where
     A: AsyncRead + AsyncWrite + Unpin,
     B: AsyncRead + AsyncWrite + Unpin,
@@ -698,12 +699,12 @@ where
         tokio::select! {
             read = client.read(&mut client_buf) => {
                 let count = read?; if count == 0 { return Ok(()); }
-                total += count as u64; if total > MAX_BODY { return Err(io::Error::other("Tunnel exceeds limit")); }
+                total += count as u64; if total > limit { return Err(io::Error::other("Tunnel exceeds limit")); }
                 timeout(IDLE, upstream.write_all(&client_buf[..count])).await??;
             },
             read = upstream.read(&mut upstream_buf) => {
                 let count = read?; if count == 0 { return Ok(()); }
-                total += count as u64; if total > MAX_BODY { return Err(io::Error::other("Tunnel exceeds limit")); }
+                total += count as u64; if total > limit { return Err(io::Error::other("Tunnel exceeds limit")); }
                 timeout(IDLE, client.write_all(&upstream_buf[..count])).await??;
             },
             _ = sleep(IDLE) => return Err(io::Error::new(io::ErrorKind::TimedOut, "Tunnel idle timeout")),
@@ -714,6 +715,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gateway::MAX_BODY;
     use serde_json::json;
     use std::sync::atomic::AtomicUsize;
     use tokio::net::{TcpListener, UnixListener, UnixStream};
@@ -810,6 +812,19 @@ mod tests {
             Ok(Frame::trailers(HeaderMap::new())),
         ]));
         assert!(bounded(trailers, 10).collect().await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_tunnel_closes_once_both_directions_pass_its_limit() {
+        let (client, mut client_end) = tokio::io::duplex(1 << 16);
+        let (upstream, mut upstream_end) = tokio::io::duplex(1 << 16);
+        let relay = tokio::spawn(tunnel(client, upstream, 1000));
+        client_end.write_all(&[1; 400]).await.unwrap();
+        upstream_end.read_exact(&mut [0; 400]).await.unwrap();
+        upstream_end.write_all(&[2; 600]).await.unwrap();
+        client_end.read_exact(&mut [0; 600]).await.unwrap();
+        upstream_end.write_all(&[3; 1]).await.unwrap();
+        assert!(relay.await.unwrap().is_err());
     }
 
     #[tokio::test]
