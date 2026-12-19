@@ -1317,6 +1317,8 @@
 	"joinRequests": "加入请求",
 	"joinTable": "",
 	"jtiJti": "JTI: {{jti}}",
+	"keepFullLogs": "",
+	"keepFullLogsHint": "",
 	"keepAction": "保留操作",
 	"keepEditing": "",
 	"keepInstalled": "保留已安装",

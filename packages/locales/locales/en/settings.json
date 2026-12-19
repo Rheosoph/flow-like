@@ -1317,6 +1317,8 @@
 	"joinRequests": "Join requests",
 	"joinTable": "Join table",
 	"jtiJti": "JTI: {{jti}}",
+	"keepFullLogs": "Keep full logs for automatic runs",
+	"keepFullLogsHint": "Runs started by schedules, webhooks and other triggers store their full log only when they warn or fail. Turn this on to store every log.",
 	"keepAction": "Keep action",
 	"keepEditing": "Keep editing",
 	"keepInstalled": "Keep installed",

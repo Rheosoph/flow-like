@@ -1317,6 +1317,8 @@
 	"joinRequests": "Beitrittsanfragen",
 	"joinTable": "Verknüpfungstabelle",
 	"jtiJti": "JTI: {{jti}}",
+	"keepFullLogs": "",
+	"keepFullLogsHint": "",
 	"keepAction": "Aktion behalten",
 	"keepEditing": "Weiter bearbeiten",
 	"keepInstalled": "Installation beibehalten",

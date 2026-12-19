@@ -1317,6 +1317,8 @@
 	"joinRequests": "参加リクエスト",
 	"joinTable": "",
 	"jtiJti": "JTI: {{jti}}",
+	"keepFullLogs": "",
+	"keepFullLogsHint": "",
 	"keepAction": "アクションを維持",
 	"keepEditing": "",
 	"keepInstalled": "インストール済みのままにする",

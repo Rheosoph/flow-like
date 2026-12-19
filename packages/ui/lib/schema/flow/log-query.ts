@@ -47,6 +47,10 @@ export interface IRunLogSummary {
 	/** Most frequent groups first. */
 	groups: ILogGroup[];
 	groups_truncated: boolean;
+	/** False when the run's log table was not kept; the counts still cover every row. */
+	full_logs?: boolean;
+	/** Rows counted in `total` that are not stored. */
+	logs_not_kept?: number;
 }
 
 export interface ISummaryLog {

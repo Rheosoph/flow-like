@@ -1348,6 +1348,8 @@
 	"joinRequests": "Solicitudes de unión",
 	"joinTable": "",
 	"jtiJti": "JTI: {{jti}}",
+	"keepFullLogs": "",
+	"keepFullLogsHint": "",
 	"keepAction": "Mantener acción",
 	"keepEditing": "",
 	"keepInstalled": "Mantener instalado",

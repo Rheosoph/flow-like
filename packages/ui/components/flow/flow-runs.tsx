@@ -55,6 +55,7 @@ import {
 	SelectTrigger,
 	SelectValue,
 } from "../ui";
+import { InstanceChip } from "./logs/instance-labels";
 import { RunErrorLine } from "./run-error-message";
 import { usePanelToolbarSlot } from "./shell/board-panes";
 
@@ -96,6 +97,9 @@ function hydrateMetadataFromLogs(
 	run: ILogMetadata,
 	logs: ILog[],
 ): ILogMetadata {
+	if (logs.length === 0) {
+		return run;
+	}
 	const nodes = new Map<string, number>();
 	let earliest = Number.POSITIVE_INFINITY;
 	let latest = 0;
@@ -667,6 +671,18 @@ const FlowRunsComponent = ({
 											? "Latest"
 											: `${run.version}`}
 									</small>
+									<InstanceChip instance={run.instance} />
+									{(run.logs_not_kept ?? 0) > 0 ? (
+										<span
+											className="rounded border px-1 text-[10px] leading-4 text-muted-foreground"
+											title={t(
+												"runLogsNotKeptHint",
+												"Finished without warnings, so its logs were not stored.",
+											)}
+										>
+											{t("runLogsNotKept", "Quiet")}
+										</span>
+									) : null}
 								</div>
 
 								<small className="text-muted-foreground leading-none">

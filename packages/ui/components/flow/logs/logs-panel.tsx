@@ -51,6 +51,7 @@ import {
 	groupsByFingerprint,
 	planFold,
 } from "./fold-model";
+import { InstanceSummary } from "./instance-labels";
 import { type IDetailActions, LogDetailPane } from "./log-detail-pane";
 import { LogEmptyState } from "./log-empty-state";
 import { logKey, logStart } from "./log-format";
@@ -562,6 +563,7 @@ export function LogsPanel({
 					) : undefined
 				}
 			/>
+			<InstanceSummary instance={meta.instance} />
 			{runError ? <RunErrorBanner message={runError} /> : null}
 			{firstError ? (
 				<FirstErrorStrip
@@ -607,6 +609,7 @@ export function LogsPanel({
 										error={list.error}
 										filtered={filtered}
 										runFailed={!!meta.error_message?.trim()}
+										notKept={meta.logs_not_kept ?? 0}
 										onRetry={list.retry}
 										onClearFilters={clearFilters}
 									/>

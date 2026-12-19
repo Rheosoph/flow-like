@@ -40,6 +40,7 @@ export const LogEmptyState = memo(function LogEmptyState({
 	error,
 	filtered,
 	runFailed = false,
+	notKept = 0,
 	onRetry,
 	onClearFilters,
 }: Readonly<{
@@ -47,6 +48,8 @@ export const LogEmptyState = memo(function LogEmptyState({
 	filtered: boolean;
 	/** The run carries a stored failure reason, shown above the list. */
 	runFailed?: boolean;
+	/** Log rows a quiet run counted but did not store. */
+	notKept?: number;
 	onRetry: () => void;
 	onClearFilters: () => void;
 }>) {
@@ -67,6 +70,18 @@ export const LogEmptyState = memo(function LogEmptyState({
 				title={t("logViewNoMatches", "No logs match these filters")}
 				action={t("logViewClearFilters", "Clear filters")}
 				onAction={onClearFilters}
+			/>
+		);
+	}
+	if (notKept > 0) {
+		return (
+			<EmptyMessage
+				title={t("logViewNotKept", "Logs were not kept for this run")}
+				detail={t(
+					"logViewNotKeptHint",
+					"It finished without warnings, so its {{rows}} log messages were not stored. Turn on “Keep full logs for automatic runs” in the event settings to keep them.",
+					{ rows: notKept },
+				)}
 			/>
 		);
 	}

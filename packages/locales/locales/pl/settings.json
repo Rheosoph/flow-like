@@ -1379,6 +1379,8 @@
 	"joinRequests": "",
 	"joinTable": "",
 	"jtiJti": "",
+	"keepFullLogs": "",
+	"keepFullLogsHint": "",
 	"keepAction": "",
 	"keepEditing": "",
 	"keepInstalled": "",
