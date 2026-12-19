@@ -827,6 +827,9 @@ impl WorkloadContext {
                         store: Arc::new(store),
                         dialect: DbDialect::resolve(None, &managed.connection).await,
                         database: managed.connection,
+                        files_added: flow_like_file_accounting::folder_watch::Reporter::from_env(
+                            file_tracking::WATCH_TTL,
+                        ),
                     })),
                     Some(managed.lifecycle),
                 ))

@@ -4,11 +4,21 @@ version = "0.1.0"
 edition = "2024"
 description = "Storage accounting shared by every deployment target: the per-object ledger, Lance dataset accounting, and payer capacity and upload-grant settlement"
 
+[features]
+# Reports added files of watched folders to the API (storage event workers).
+forward = ["dep:reqwest", "dep:tracing"]
+
 [dependencies]
+base64.workspace = true
 blake3.workspace = true
 flow-like-db.workspace = true
+percent-encoding.workspace = true
+reqwest = { workspace = true, optional = true }
 sea-orm.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "time"] }
+tracing = { workspace = true, optional = true }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }

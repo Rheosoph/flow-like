@@ -12648,10 +12648,16 @@ dependencies = [
 name = "flow-like-file-accounting"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "blake3",
  "flow-like-db",
+ "percent-encoding",
+ "reqwest 0.12.28",
  "sea-orm",
+ "serde",
+ "serde_json",
  "tokio",
+ "tracing",
 ]
 
 [[package]]

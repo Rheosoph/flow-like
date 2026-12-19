@@ -9,7 +9,10 @@
 
 use crate::gcs_events::GcsEvent;
 use flow_like_db::DbDialect;
-use flow_like_file_accounting::{self as accounting, Observation};
+use flow_like_file_accounting::{
+    self as accounting, Observation,
+    folder_watch::{self, AddedObject, Reporter},
+};
 use flow_like_gcp_data::firestore::{FilterOperator, FirestoreClient, QueryFilter};
 use flow_like_storage::Path;
 use flow_like_storage::object_store::ObjectStore;
@@ -31,7 +34,12 @@ pub struct FileTrackingContext {
     pub store: Arc<dyn ObjectStore>,
     pub database: DatabaseConnection,
     pub dialect: DbDialect,
+    /// Reports files of watched folders for "Files added to folder" Events.
+    pub files_added: Option<Reporter>,
 }
+
+/// How long the worker keeps an app's watched folders before asking the database again.
+pub const WATCH_TTL: Duration = Duration::from_secs(30);
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum FileTrackingError {
@@ -218,13 +226,34 @@ pub async fn process(ctx: &FileTrackingContext, event: &GcsEvent) -> Result<(), 
     )
     .await;
 
-    match results.into_iter().next() {
-        Some(Err(error)) => {
-            tracing::error!(key = %observation.key, error = %error, "file accounting failed");
-            Err(FileTrackingError::Retryable("file_accounting_failed"))
-        }
-        _ => Ok(()),
+    if let Some(Err(error)) = results.into_iter().next() {
+        tracing::error!(key = %observation.key, error = %error, "file accounting failed");
+        return Err(FileTrackingError::Retryable("file_accounting_failed"));
     }
+    let (Some(reporter), Some(added)) = (&ctx.files_added, added_object(event, finalized_size))
+    else {
+        return Ok(());
+    };
+    // A redelivery replays the accounting idempotently and reports the file again.
+    reporter
+        .report(&ctx.database, vec![added])
+        .await
+        .map_err(|error| {
+            tracing::warn!(key = %event.object, %error, "reporting an added file failed");
+            FileTrackingError::Retryable("files_added_report_failed")
+        })
+}
+
+/// The file a finalized object adds to an app's storage.
+fn added_object(event: &GcsEvent, size: i64) -> Option<AddedObject> {
+    if event.is_deletion() {
+        return None;
+    }
+    folder_watch::upload(&event.object)?;
+    Some(AddedObject {
+        key: event.object.clone(),
+        size: u64::try_from(size).unwrap_or(0),
+    })
 }
 
 #[cfg(test)]

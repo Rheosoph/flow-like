@@ -6,6 +6,7 @@
 //! A notification batch commits one transaction per app chunk, so the app's coordination row and
 //! its App, User and AccountCapacity totals are written once per chunk with the summed delta.
 
+pub mod folder_watch;
 pub mod reconcile;
 
 use flow_like_db::{DbDialect, RetryPolicy, retry_transaction};

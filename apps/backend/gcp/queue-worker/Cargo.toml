@@ -14,7 +14,7 @@ blake3.workspace = true
 chrono.workspace = true
 flow-like-gcp-data = { workspace = true, features = ["postgres"] }
 flow-like-db.workspace = true
-flow-like-file-accounting.workspace = true
+flow-like-file-accounting = { workspace = true, features = ["forward"] }
 futures.workspace = true
 flow-like-storage.workspace = true
 flow-like-catalog = { workspace = true, default-features = false, features = ["server"] }
