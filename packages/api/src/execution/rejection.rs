@@ -457,6 +457,15 @@ async fn record_run_row(
             event_version: Set(context.event_version.clone()),
             nodes: Set(Some(json!([]))),
             logs_count: Set(Some(1)),
+            logs_not_kept: Set(None),
+            execution_tier: Set(None),
+            host_kind: Set(None),
+            memory_peak_mb: Set(None),
+            memory_limit_mb: Set(None),
+            memory_exhausted: Set(None),
+            retry_of_run_id: Set(None),
+            retried_as_run_id: Set(None),
+            tier_change: Set(None),
             ..Default::default()
         };
         let finalized = execution_run::Entity::update_many()
@@ -517,6 +526,15 @@ fn rejected_run(
         event_version: Set(context.event_version.clone()),
         nodes: Set(Some(json!([]))),
         logs_count: Set(Some(1)),
+        logs_not_kept: Set(None),
+        execution_tier: Set(None),
+        host_kind: Set(None),
+        memory_peak_mb: Set(None),
+        memory_limit_mb: Set(None),
+        memory_exhausted: Set(None),
+        retry_of_run_id: Set(None),
+        retried_as_run_id: Set(None),
+        tier_change: Set(None),
     }
 }
 

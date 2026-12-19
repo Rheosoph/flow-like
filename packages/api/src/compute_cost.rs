@@ -141,6 +141,32 @@ pub fn compute_cost_micro_dollars(total_duration_micros: i64, executions: i64) -
     )
 }
 
+/// Memory the reference sizing gives the executor function.
+const REFERENCE_EXECUTOR_MEMORY_GB: f64 = 2.0;
+
+/// Estimated cost in micro-dollars of one run that took `duration_micros` on an executor instance
+/// with `memory_mb`: the reference estimate with the executor leg billed at the tier's memory
+/// instead of the reference 2 GB. A run without a recorded tier keeps the reference sizing.
+pub fn compute_cost_for_instance(
+    duration_micros: i64,
+    memory_mb: Option<i32>,
+) -> i64 {
+    let reference = compute_cost_micro_dollars(duration_micros, 1);
+    let Some(memory_mb) = memory_mb.filter(|mb| *mb > 0) else {
+        return reference;
+    };
+    if duration_micros <= 0 {
+        return reference;
+    }
+    let seconds = duration_micros as f64 / MICROS_PER_SECOND;
+    let executor = &LEGS[0];
+    let delta_gb = f64::from(memory_mb) / 1024.0 - REFERENCE_EXECUTOR_MEMORY_GB;
+    let adjusted = reference as f64
+        + seconds * delta_gb * executor.duration_share * executor.micro_dollars_per_gb_second
+            * compute_cost_multiplier();
+    adjusted.round().max(0.0) as i64
+}
+
 /// Estimated cost in micro-dollars derived from an aggregate: the average run
 /// duration times the number of runs is the wall clock the deployment paid for.
 pub fn compute_cost_from_avg_latency(avg_latency_ms: Option<f64>, executions: i64) -> i64 {
@@ -187,5 +213,34 @@ mod tests {
         assert_eq!(compute_cost_from_avg_latency(None, 100), 0);
         assert_eq!(compute_cost_from_avg_latency(Some(120.0), 0), 0);
         assert_eq!(compute_cost_micro_dollars(-5, 10), 0);
+    }
+}
+
+#[cfg(test)]
+mod instance_tests {
+    use super::*;
+
+    #[test]
+    fn an_unrecorded_tier_keeps_the_reference_estimate() {
+        assert_eq!(
+            compute_cost_for_instance(10_000_000, None),
+            compute_cost_micro_dollars(10_000_000, 1)
+        );
+    }
+
+    #[test]
+    fn a_larger_instance_costs_more_and_a_smaller_one_less_per_second() {
+        let reference = compute_cost_for_instance(10_000_000, Some(2048));
+        assert_eq!(reference, compute_cost_micro_dollars(10_000_000, 1));
+        assert!(compute_cost_for_instance(10_000_000, Some(4096)) > reference);
+        assert!(compute_cost_for_instance(10_000_000, Some(1024)) < reference);
+    }
+
+    #[test]
+    fn the_tier_memory_bills_the_executor_leg_per_gigabyte_second() {
+        let small = compute_cost_for_instance(1_000_000, Some(2048)) as f64;
+        let max = compute_cost_for_instance(1_000_000, Some(10240)) as f64;
+        let expected = 8.0 * 16.6667;
+        assert!((max - small - expected).abs() <= 1.0);
     }
 }

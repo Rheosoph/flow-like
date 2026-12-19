@@ -1707,6 +1707,15 @@ async fn trigger_event_dispatch(
         ))),
         nodes: Set(None),
         logs_count: Set(None),
+        logs_not_kept: Set(None),
+        execution_tier: Set(None),
+        host_kind: Set(None),
+        memory_peak_mb: Set(None),
+        memory_limit_mb: Set(None),
+        memory_exhausted: Set(None),
+        retry_of_run_id: Set(None),
+        retried_as_run_id: Set(None),
+        tier_change: Set(None),
     };
 
     // Insert run record. Fresh non-retry dispatches hold a brand-new cuid and skip
@@ -2072,6 +2081,15 @@ pub async fn trigger_http(
         ))),
         nodes: Set(None),
         logs_count: Set(None),
+        logs_not_kept: Set(None),
+        execution_tier: Set(None),
+        host_kind: Set(None),
+        memory_peak_mb: Set(None),
+        memory_limit_mb: Set(None),
+        memory_exhausted: Set(None),
+        retry_of_run_id: Set(None),
+        retried_as_run_id: Set(None),
+        tier_change: Set(None),
     };
 
     tracing::info!(run_id = %run_id, "Dispatching HTTP sink");
@@ -2551,6 +2569,15 @@ pub async fn trigger_telegram(
         ))),
         nodes: Set(None),
         logs_count: Set(None),
+        logs_not_kept: Set(None),
+        execution_tier: Set(None),
+        host_kind: Set(None),
+        memory_peak_mb: Set(None),
+        memory_limit_mb: Set(None),
+        memory_exhausted: Set(None),
+        retry_of_run_id: Set(None),
+        retried_as_run_id: Set(None),
+        tier_change: Set(None),
     };
 
     tracing::info!(run_id = %run_id, "Dispatching Telegram webhook (async)");
@@ -2927,6 +2954,15 @@ pub async fn trigger_discord(
         ))),
         nodes: Set(None),
         logs_count: Set(None),
+        logs_not_kept: Set(None),
+        execution_tier: Set(None),
+        host_kind: Set(None),
+        memory_peak_mb: Set(None),
+        memory_limit_mb: Set(None),
+        memory_exhausted: Set(None),
+        retry_of_run_id: Set(None),
+        retried_as_run_id: Set(None),
+        tier_change: Set(None),
     };
 
     tracing::info!(run_id = %run_id, "Dispatching Discord webhook (async)");

@@ -3377,6 +3377,15 @@ async fn dispatch_event_stream(
         ))),
         nodes: Set(None),
         logs_count: Set(None),
+        logs_not_kept: Set(None),
+        execution_tier: Set(None),
+        host_kind: Set(None),
+        memory_peak_mb: Set(None),
+        memory_limit_mb: Set(None),
+        memory_exhausted: Set(None),
+        retry_of_run_id: Set(None),
+        retried_as_run_id: Set(None),
+        tier_change: Set(None),
     };
     let run_model = crate::entity::caller_apps::insert_run_with_caller_apps(&state.db, run)
         .await
