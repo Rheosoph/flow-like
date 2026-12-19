@@ -1,11 +1,17 @@
 //! Storage accounting where the store sends no events: Docker Compose and Kubernetes, with any
 //! storage provider. A pass lists the content store under `apps/` and `users/`, compares it with
 //! the ledger and applies what changed through the shared accounting core, so App, User and
-//! payer totals and Lance dataset rows behave as on AWS, only up to one interval late.
+//! payer totals and Lance dataset rows behave as on AWS, only up to one interval late. Files a
+//! pass finds new or rewritten in apps' storage start the folder triggers
+//! ([`crate::push_trigger::files_added`]), just as late.
 
-use std::{future::ready, sync::Arc, time::Duration};
+use std::{collections::HashMap, future::ready, sync::Arc, time::Duration};
 
-use flow_like_file_accounting::{apply_batch, measurement_sequencer, reconcile};
+use flow_like_file_accounting::{
+    apply_batch,
+    folder_watch::{self, AddedObject},
+    measurement_sequencer, reconcile,
+};
 use flow_like_storage::Path;
 use flow_like_types::tokio::task::JoinHandle;
 use futures::TryStreamExt;
@@ -68,6 +74,8 @@ pub async fn reconcile_once(state: &AppState) -> Result<ReconcileReport, ApiErro
         listed: listed.len(),
         ..Default::default()
     };
+    // A first pass over an empty ledger finds every stored file, none of them added just now.
+    let first_pass = accounted.is_empty();
     let mut pass = reconcile::diff(&bucket, listed, accounted, &sequencer);
     let observations = std::mem::take(&mut pass.observations);
     report.changed = observations.len();
@@ -75,22 +83,42 @@ pub async fn reconcile_once(state: &AppState) -> Result<ReconcileReport, ApiErro
         return Ok(report);
     }
     let sizes = Arc::new(pass.sizes);
+    let measured = sizes.clone();
     let results = apply_batch(
         &state.db,
         state.db_dialect,
         &observations,
         |_| ready(Ok(0)),
         |_| ready(Ok(Vec::new())),
-        move |observation| ready(Ok(sizes.get(&observation.key).copied().unwrap_or(0))),
+        move |observation| ready(Ok(measured.get(&observation.key).copied().unwrap_or(0))),
     )
     .await;
+    let mut added = Vec::new();
     for (observation, result) in observations.iter().zip(results) {
-        if let Err(error) = result {
-            report.failed += 1;
-            tracing::warn!(key = %observation.key, %error, "Storage accounting of a changed object failed");
+        match result {
+            Err(error) => {
+                report.failed += 1;
+                tracing::warn!(key = %observation.key, %error, "Storage accounting of a changed object failed");
+            }
+            Ok(()) if !first_pass => added.extend(added_file(&observation.key, &sizes)),
+            Ok(()) => {}
         }
     }
+    if !added.is_empty() {
+        crate::push_trigger::files_added(state, &added).await;
+    }
     Ok(report)
+}
+
+/// A storage file the pass found new or rewritten, for folder triggers. Accounted once, so a
+/// failed pass reports it on the next one instead.
+fn added_file(key: &str, sizes: &HashMap<String, i64>) -> Option<AddedObject> {
+    folder_watch::upload(key)?;
+    let size = sizes.get(key)?;
+    Some(AddedObject {
+        key: key.to_owned(),
+        size: u64::try_from(*size).unwrap_or(0),
+    })
 }
 
 pub fn spawn_storage_reconciler(state: AppState) -> Option<JoinHandle<()>> {

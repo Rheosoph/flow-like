@@ -79,6 +79,7 @@ pub mod payments;
 pub mod permission;
 pub mod publication;
 pub mod push_notifications;
+mod push_trigger;
 pub mod query;
 pub mod quota;
 #[cfg(test)]

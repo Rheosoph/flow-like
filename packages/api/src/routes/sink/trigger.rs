@@ -49,7 +49,9 @@ use sea_orm::{
     prelude::DateTimeWithTimeZone,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::sync::Arc;
 use utoipa::ToSchema;
 
 /// Telegram server IP ranges (CIDR notation)
@@ -1348,7 +1350,7 @@ pub struct TriggerResponse {
 /// is deliberate — the common failures here (orphaned schedule, sink-type
 /// mismatch, expired PAT) are exactly the ones where the sink is unusable but
 /// the event still knows which board the user meant.
-async fn record_trigger_rejection(
+pub(super) async fn record_trigger_rejection(
     state: &AppState,
     event_id: &str,
     stage: rejection::RejectionStage,
@@ -1418,7 +1420,19 @@ pub async fn trigger_event(
     event: flow_like::flow::event::Event,
     input: TriggerEventInput,
 ) -> FlResult<TriggerResponse> {
-    trigger_event_dispatch(state, sink, event, input, create_id(), false).await
+    trigger_event_dispatch(state, sink, event, input, create_id(), false, false).await
+}
+
+/// A run a push trigger started under the run id it reserved for its Event. The executor token
+/// is marked so the run's end can start the follow-up run.
+pub(crate) async fn trigger_push_run(
+    state: &AppState,
+    sink: event_sink::Model,
+    event: flow_like::flow::event::Event,
+    input: TriggerEventInput,
+    run_id: String,
+) -> FlResult<TriggerResponse> {
+    trigger_event_dispatch(state, sink, event, input, run_id, false, true).await
 }
 
 /// Durable transports retain one run identity across delivery retries.
@@ -1429,7 +1443,7 @@ pub(crate) async fn trigger_event_with_run_id(
     input: TriggerEventInput,
     run_id: String,
 ) -> FlResult<TriggerResponse> {
-    trigger_event_dispatch(state, sink, event, input, run_id, true).await
+    trigger_event_dispatch(state, sink, event, input, run_id, true, false).await
 }
 
 /// Who a programmatic fire runs as.
@@ -1551,6 +1565,7 @@ async fn trigger_event_dispatch(
     input: TriggerEventInput,
     run_id: String,
     retry_dispatch: bool,
+    push_trigger: bool,
 ) -> FlResult<TriggerResponse> {
     // Check JWT is configured
     if !is_jwt_configured() {
@@ -1625,6 +1640,11 @@ async fn trigger_event_dispatch(
         ttl_seconds: Some(24 * 60 * 60),
         shadow: None,
     })?;
+    let executor_jwt = if push_trigger {
+        crate::execution::bind_push_trigger(&executor_jwt)?
+    } else {
+        executor_jwt
+    };
 
     // The sink's saved grants, refreshed and written back, under a person's own sign-ins.
     let oauth_tokens = run_oauth_tokens(
@@ -1755,6 +1775,17 @@ async fn trigger_event_dispatch(
         }
     };
     crate::audit::record_execution_dispatch_for(state, &run_model, "sink").await?;
+
+    let request = match defer_to_batch(request) {
+        Ok(()) => {
+            return Ok(TriggerResponse {
+                triggered: true,
+                run_id: Some(run_id),
+                message: "Event queued for batch dispatch".to_string(),
+            });
+        }
+        Err(request) => request,
+    };
 
     // Dispatch (fire and forget for programmatic triggers)
     // Use async dispatch which respects ASYNC_EXECUTION_BACKEND config
@@ -3650,8 +3681,22 @@ pub async fn trigger_service(
     headers: HeaderMap,
     Json(request): Json<ServiceTriggerRequest>,
 ) -> Result<Json<ServiceTriggerResponse>, ApiError> {
-    // Extract and validate Bearer token
-    let auth_header = crate::middleware::jwt::viewer_authorization(&headers)
+    let (token, claims) = authenticate_service(&state, &headers).await?;
+    let idempotency_header = headers
+        .get("idempotency-key")
+        .and_then(|header| header.to_str().ok())
+        .filter(|key| !key.is_empty());
+    fire_authenticated(&state, &token, &claims, idempotency_header, request)
+        .await
+        .map(Json)
+}
+
+/// The service token of a request, checked and not revoked.
+pub(super) async fn authenticate_service(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Result<(String, SinkTriggerClaims), ApiError> {
+    let auth_header = crate::middleware::jwt::viewer_authorization(headers)
         .ok_or_else(|| ApiError::unauthorized("Missing Authorization header"))?;
 
     let token = auth_header
@@ -3664,7 +3709,17 @@ pub async fn trigger_service(
         .ok_or_else(|| ApiError::internal_error(anyhow!("SINK_SECRET not configured")))?;
     let claims = validate_sink_trigger_jwt(token, sink_secret)?;
     ensure_not_revoked(&state.db, &claims).await?;
+    Ok((token.to_string(), claims))
+}
 
+/// One service fire after authentication: every per-fire check, then the run.
+pub(super) async fn fire_authenticated(
+    state: &AppState,
+    token: &str,
+    claims: &SinkTriggerClaims,
+    idempotency_header: Option<&str>,
+    request: ServiceTriggerRequest,
+) -> Result<ServiceTriggerResponse, ApiError> {
     // Check if this JWT is allowed to trigger this sink type
     if !claims.sink_types.contains(&request.sink_type) {
         tracing::warn!(
@@ -3679,9 +3734,7 @@ pub async fn trigger_service(
     }
 
     if let Some(task_id) = crate::bot_host::task_schedules::task_of(&request.event_id) {
-        return fire_bot_task(&state, &claims, &request, task_id)
-            .await
-            .map(Json);
+        return fire_bot_task(state, claims, &request, task_id).await;
     }
 
     // On or off: only a missing sink is the 404 that makes the AWS scheduler delete the
@@ -3747,15 +3800,12 @@ pub async fn trigger_service(
 
     // Both cache layers share a credential- and operation-bound key. Check
     // current authorization before replaying a previous dispatch response.
-    let idempotency_key = headers
-        .get("idempotency-key")
-        .and_then(|header| header.to_str().ok())
-        .filter(|key| !key.is_empty())
+    let idempotency_key = idempotency_header
         .map(|key| scoped_trigger_idempotency_key(token, &sink.app_id, &request, key));
     if let Some(ref key) = idempotency_key
         && let Some(cached) = state.trigger_idempotency.get(key)
     {
-        return Ok(Json(cached));
+        return Ok(cached);
     }
 
     if !sink.active {
@@ -3764,7 +3814,7 @@ pub async fn trigger_service(
             app_id = %sink.app_id,
             "Service trigger: the event's trigger is off, not dispatched"
         );
-        return Ok(Json(ServiceTriggerResponse::inactive()));
+        return Ok(ServiceTriggerResponse::inactive());
     }
 
     // Check device claim and load the event concurrently to save one DB round trip on
@@ -3787,7 +3837,7 @@ pub async fn trigger_service(
             sink_type = %sink.sink_type,
             "Service trigger: a device runs this schedule or bot, not dispatched"
         );
-        return Ok(Json(ServiceTriggerResponse::runs_on_device()));
+        return Ok(ServiceTriggerResponse::runs_on_device());
     }
 
     // Get the event to access its config for additional payload
@@ -3813,7 +3863,7 @@ pub async fn trigger_service(
         if let Some(key) = idempotency_key {
             state.trigger_idempotency.insert(key, response.clone());
         }
-        return Ok(Json(response));
+        return Ok(response);
     }
 
     tracing::info!(
@@ -3876,9 +3926,9 @@ pub async fn trigger_service(
             // Recorded by the run-as check. Not replayed, so the scheduler's retry asks again.
             Some(error) if error.public_code() == SINK_RUN_AS_UNAVAILABLE => {
                 release_trigger_claim(&claim, idempotency_key.as_deref()).await;
-                return Ok(Json(ServiceTriggerResponse::failed(
+                return Ok(ServiceTriggerResponse::failed(
                     error.public_message().unwrap_or("Try again later"),
-                )));
+                ));
             }
             // Recorded, and the sink paused, by the run-as check.
             Some(error) if is_run_as_refusal(error) => ServiceTriggerResponse::refused(),
@@ -3907,15 +3957,108 @@ pub async fn trigger_service(
     };
 
     if let Some(key) = idempotency_key {
-        state
-            .trigger_idempotency
-            .insert(key.clone(), response.clone());
-        if let IdempotencyClaim::Owned(cache) = claim {
-            publish_trigger_result(&cache, &key, &response).await;
-        }
+        let Some((key, claim)) = park_until_dispatched(&response, key, claim) else {
+            return Ok(response);
+        };
+        finish_idempotency(state, key, claim, &response).await;
     }
 
-    Ok(Json(response))
+    Ok(response)
+}
+
+/// Records a finished fire's response for replays on any replica.
+async fn finish_idempotency(
+    state: &AppState,
+    key: String,
+    claim: IdempotencyClaim,
+    response: &ServiceTriggerResponse,
+) {
+    state
+        .trigger_idempotency
+        .insert(key.clone(), response.clone());
+    if let IdempotencyClaim::Owned(cache) = claim {
+        publish_trigger_result(&cache, &key, response).await;
+    }
+}
+
+/// The runs of one batch of fires whose dispatch waits for the rest of the batch, and the
+/// idempotency records that wait for their dispatch.
+#[derive(Default)]
+pub(super) struct FireBatch {
+    requests: Vec<DispatchRequest>,
+    parked: HashMap<String, (String, IdempotencyClaim, ServiceTriggerResponse)>,
+}
+
+pub(super) type SharedFireBatch = Arc<std::sync::Mutex<FireBatch>>;
+
+tokio::task_local! {
+    pub(super) static FIRE_BATCH: SharedFireBatch;
+}
+
+fn lock_batch(batch: &SharedFireBatch) -> std::sync::MutexGuard<'_, FireBatch> {
+    batch.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Hands the request to the batch of the fire being served, if there is one. Without a batch
+/// the request comes back to be dispatched on its own.
+fn defer_to_batch(request: DispatchRequest) -> Result<(), DispatchRequest> {
+    let mut slot = Some(request);
+    let _ = FIRE_BATCH.try_with(|batch| {
+        if let Some(request) = slot.take() {
+            lock_batch(batch).requests.push(request);
+        }
+    });
+    slot.map_or(Ok(()), Err)
+}
+
+/// Keeps a deferred run's idempotency record back until its dispatch is known. Anything else
+/// is handed straight back.
+fn park_until_dispatched(
+    response: &ServiceTriggerResponse,
+    key: String,
+    claim: IdempotencyClaim,
+) -> Option<(String, IdempotencyClaim)> {
+    let Some(run_id) = response.run_id.as_ref().filter(|_| response.success) else {
+        return Some((key, claim));
+    };
+    let mut parked = Some((key, claim));
+    let _ = FIRE_BATCH.try_with(|batch| {
+        let mut batch = lock_batch(batch);
+        if batch.requests.iter().any(|request| &request.run_id == run_id)
+            && let Some((key, claim)) = parked.take()
+        {
+            batch.parked.insert(run_id.clone(), (key, claim, response.clone()));
+        }
+    });
+    parked
+}
+
+impl FireBatch {
+    pub(super) fn take_requests(&mut self) -> Vec<DispatchRequest> {
+        std::mem::take(&mut self.requests)
+    }
+}
+
+/// Settles the idempotency record of a deferred run once its dispatch is known: a dispatched
+/// run replays its response, an undispatched one frees the key so the retry fires again.
+pub(super) async fn settle_parked(
+    state: &AppState,
+    batch: &SharedFireBatch,
+    run_id: &str,
+    dispatched: bool,
+) {
+    let Some((key, claim, response)) = lock_batch(batch).parked.remove(run_id) else {
+        return;
+    };
+    if dispatched {
+        finish_idempotency(state, key, claim, &response).await;
+    } else {
+        release_trigger_claim(&claim, Some(&key)).await;
+    }
+}
+
+pub(super) fn drain_batch(batch: &SharedFireBatch) -> Vec<DispatchRequest> {
+    lock_batch(batch).take_requests()
 }
 
 /// A bot task's schedule calling: only a cron token for every app may fire one. A task that is

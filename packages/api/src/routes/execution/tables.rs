@@ -162,6 +162,7 @@ async fn commit(
                 user_sub,
                 table: body.table.clone(),
                 transaction: body.transaction,
+                event_id: claims.event_id.clone(),
             };
             queue.send(&queued).await.map_err(|error| {
                 tracing::warn!(app_id = %claims.app_id, table = %body.table, %error, "queuing a table append failed");
@@ -194,6 +195,7 @@ async fn commit(
         ConnectionAccess::Write,
     )
     .await?;
+    let rows = table_commit::appended_rows(&prepared.transaction);
     let committed = table_commit::batcher()
         .submit(connection, &body.table, &claims.app_id, prepared)
         .await
@@ -201,6 +203,19 @@ async fn commit(
             tracing::warn!(app_id = %claims.app_id, table = %body.table, error = %error, "table commit failed");
             ApiError::from(error)
         })?;
+    if user_sub.is_none() && !committed.already {
+        crate::push_trigger::rows_added(
+            &state,
+            crate::push_trigger::TableAppend {
+                app_id: claims.app_id.clone(),
+                table: body.table.clone(),
+                rows,
+                version: Some(committed.version),
+                appender: crate::push_trigger::Appender::Event(claims.event_id.clone()),
+            },
+        )
+        .await;
+    }
     Ok(Json(CommitTableResponse {
         version: committed.version,
         already_committed: committed.already,

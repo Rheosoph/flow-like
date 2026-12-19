@@ -19,6 +19,8 @@ use axum::{
 };
 
 pub mod authority;
+pub mod batch;
+pub mod files_added;
 pub mod geofence;
 pub mod management;
 pub mod retarget;
@@ -48,6 +50,10 @@ pub fn routes(mail_max_bytes: usize) -> Router<AppState> {
         .route("/{event_id}/toggle", post(management::toggle_sink))
         // Service-to-service trigger (for internal sink services: cron, discord bot, telegram bot)
         .route("/trigger/async", post(trigger::trigger_service))
+        // Scheduled fires delivered in bulk by the queue consumer
+        .route("/trigger/batch", post(batch::trigger_batch))
+        // Files added to watched folders, reported by the storage event workers
+        .route("/trigger/files", post(files_added::report_files_added))
         // List cron schedules (for docker-compose sink service to sync)
         .route("/schedules", get(trigger::get_cron_sinks))
         // List sink configs by type (for discord/telegram bots to sync)

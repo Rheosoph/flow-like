@@ -25,6 +25,7 @@ const ALLOWED_SINK_TYPES: &[&str] = &[
     "mqtt",
     "email",
     "inbound_email",
+    "files_added",
     "http",
 ];
 

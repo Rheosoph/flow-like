@@ -965,6 +965,8 @@ fn device_docs() -> [utoipa::openapi::OpenApi; 4] {
         crate::teams::runtime::incoming,
         crate::teams::management::consent,
         crate::routes::sink::trigger::trigger_service,
+        crate::routes::sink::batch::trigger_batch,
+        crate::routes::sink::files_added::report_files_added,
         crate::mail_ingress::recipient,
         crate::mail_ingress::ingest,
         crate::mail_ingress::dispatch,

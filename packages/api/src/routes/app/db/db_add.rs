@@ -66,6 +66,7 @@ pub async fn add_to_table(
     super::validate_writable_selector(&selector)?;
 
     let connection = resolve_write_connection(&state, &user, &app_id, &scope).await?;
+    let project_main = !scope.is_user_scoped() && selector.branch == "main";
     let has_selector = ["branch", "version", "tag", "read_only"]
         .iter()
         .any(|field| selector_fields.contains_key(*field));
@@ -78,6 +79,21 @@ pub async fn add_to_table(
 
     let row_count = payload.items.len();
     db.insert(payload.items).await.map_err(table_input_error)?;
+
+    if project_main && crate::push_trigger::is_watched(&state, &app_id, &table).await {
+        let version = db.reference().await.ok().map(|reference| reference.version);
+        crate::push_trigger::rows_added(
+            &state,
+            crate::push_trigger::TableAppend {
+                app_id: app_id.clone(),
+                table: table.clone(),
+                rows: row_count as u64,
+                version,
+                appender: crate::push_trigger::Appender::Person,
+            },
+        )
+        .await;
+    }
 
     audit_branch!(
         state,

@@ -280,6 +280,7 @@ pub async fn report_progress(
             bundle,
             persist_run_summary(&state, &claims.run_id, &claims.app_id, &body.summary),
         );
+        crate::push_trigger::run_ended(&state, &claims).await;
         return Ok(Json(ProgressUpdateResponse {
             accepted: false,
             status: format!("{:?}", run.status),
@@ -408,6 +409,23 @@ pub async fn report_progress(
         body.compute.take(),
     );
     let ((), (), bundle) = tokio::join!(persist_summary, track_usage, bundle);
+    if updated.status.is_terminal() {
+        crate::push_trigger::run_ended(&state, &claims).await;
+        if claims.event_id.is_some()
+            && let Err(error) = crate::execution::tier_state::on_terminal(
+                &state,
+                &claims.run_id,
+                &claims.app_id,
+                &claims.sub,
+                &body.summary,
+                updated.status == StateRunStatus::Completed,
+                body.error.as_deref(),
+            )
+            .await
+        {
+            tracing::warn!(run_id = %claims.run_id, %error, "Failed to learn the instance size from the run");
+        }
+    }
 
     Ok(Json(ProgressUpdateResponse {
         accepted: true,

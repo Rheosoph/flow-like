@@ -670,6 +670,7 @@ pub async fn sync_sink(
         created
     };
 
+    crate::push_trigger::watchers::invalidate(&config.app_id);
     Ok(sink)
 }
 
@@ -819,6 +820,7 @@ pub async fn delete_sink(
 
         // Delete from database
         event_sink::Entity::delete_by_id(&sink.id).exec(db).await?;
+        crate::push_trigger::watchers::invalidate(app_id);
     }
 
     Ok(())
@@ -1107,7 +1109,7 @@ async fn enable_external_schedule(state: &AppState, event_id: &str) -> flow_like
 }
 
 /// Disable a schedule in the external scheduler
-async fn disable_external_schedule(
+pub(crate) async fn disable_external_schedule(
     state: &AppState,
     event_id: &str,
 ) -> flow_like_types::Result<()> {
@@ -1132,6 +1134,8 @@ pub fn sink_type_from_event_type(event_type: &str) -> &str {
         "teams" => "teams",
         "email" => sink_types::EMAIL,
         "inbound_email" => "inbound_email",
+        "table_rows_added" => crate::push_trigger::TABLE_ROWS_ADDED,
+        "files_added" => crate::push_trigger::FILES_ADDED,
         "chat" => sink_types::CHAT,
         "api" | "http" | "webhook" => sink_types::HTTP,
         // Default to HTTP for unknown types
