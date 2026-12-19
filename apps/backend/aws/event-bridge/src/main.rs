@@ -2,12 +2,15 @@
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 use lambda_runtime::{Error, LambdaEvent, run, service_fn, tracing};
+use sqs::{BatchRequest, BatchResponse, QueuedFire, SqsEvent, SqsResponse};
 use reqwest::StatusCode;
 use reqwest::header::CONTENT_TYPE;
 use serde::{Deserialize, Serialize};
 use std::env;
 use std::sync::OnceLock;
 use std::time::Duration;
+
+mod sqs;
 
 // Defaults chosen so a slow API doesn't blow past the Lambda timeout and cause
 // EventBridge Scheduler to retry, producing duplicate executions.
@@ -217,7 +220,75 @@ async fn delete_orphaned_schedule(event_id: &str, schedule_arn: &str) {
 #[tokio::main]
 async fn main() -> Result<(), Error> {
     tracing::init_default_subscriber();
-    run(service_fn(event_bridge_handler)).await
+    run(service_fn(entry)).await
+}
+
+/// Scheduler targets the Lambda directly (one fire per invocation) or through the SQS queue
+/// (many fires per invocation); the event shape tells them apart.
+async fn entry(event: LambdaEvent<serde_json::Value>) -> Result<serde_json::Value, Error> {
+    let (payload, context) = event.into_parts();
+    if payload.get("Records").is_some() {
+        let sqs_event: SqsEvent = serde_json::from_value(payload)?;
+        let response = sqs_handler(sqs_event).await?;
+        return Ok(serde_json::to_value(response)?);
+    }
+    let payload: ScheduledEventPayload = serde_json::from_value(payload)?;
+    event_bridge_handler(LambdaEvent::new(payload, context)).await?;
+    Ok(serde_json::Value::Null)
+}
+
+async fn sqs_handler(event: SqsEvent) -> Result<SqsResponse, Error> {
+    let fires = sqs::queued_fires(event.records);
+    tracing::info!(fires = fires.len(), "Processing queued scheduled events");
+    let mut failed = Vec::new();
+    for chunk in fires.chunks(sqs::MAX_FIRES_PER_REQUEST) {
+        match post_batch(chunk).await {
+            Ok(response) => {
+                failed.extend(sqs::failed_messages(chunk, &response));
+                for result in response.results.iter().filter(|result| result.missing_sink) {
+                    if let Some(fire) = chunk.get(result.index)
+                        && let Some(arn) = fire.schedule_arn.as_deref()
+                    {
+                        delete_orphaned_schedule(&fire.fire.event_id, arn).await;
+                    }
+                }
+                for result in response.results.iter().filter(|result| result.retry) {
+                    tracing::error!(index = result.index, error = ?result.error, "Queued fire will be delivered again");
+                }
+            }
+            Err(error) => {
+                tracing::error!(%error, "Batch trigger failed; delivering the whole chunk again");
+                failed.extend(chunk.iter().map(|fire| fire.message_id.clone()));
+            }
+        }
+    }
+    Ok(SqsResponse::failing(failed))
+}
+
+async fn post_batch(fires: &[QueuedFire]) -> Result<BatchResponse, String> {
+    let api_base_url = get_api_base_url().map_err(|error| error.to_string())?;
+    let sink_jwt = get_sink_jwt().map_err(|error| error.to_string())?;
+    let client = get_http_client().map_err(|error| error.to_string())?;
+    let fires: Vec<&sqs::BatchFire> = fires.iter().map(|queued| &queued.fire).collect();
+    let response = client
+        .post(format!(
+            "{}/api/v1/sink/trigger/batch",
+            api_base_url.trim_end_matches('/')
+        ))
+        .header("Authorization", format!("Bearer {}", sink_jwt))
+        .json(&BatchRequest { fires: &fires })
+        .send()
+        .await
+        .map_err(|error| format!("HTTP request failed: {error}"))?;
+    let status = response.status();
+    if !status.is_success() {
+        let body = response.text().await.unwrap_or_default();
+        return Err(format!("API error: {status} - {body}"));
+    }
+    response
+        .json::<BatchResponse>()
+        .await
+        .map_err(|error| format!("Failed to parse batch response: {error}"))
 }
 
 async fn event_bridge_handler(event: LambdaEvent<ScheduledEventPayload>) -> Result<(), Error> {
