@@ -162,27 +162,29 @@ function LocationCard({
 		<label
 			htmlFor={id}
 			className={cn(
-				"flex cursor-pointer flex-col gap-3 rounded-xl border border-border bg-card p-4 transition-colors hover:border-primary/50 has-focus-visible:ring-2 has-focus-visible:ring-ring",
+				"grid cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 rounded-xl border border-border bg-card p-3.5 transition-colors hover:border-primary/50 has-focus-visible:ring-2 has-focus-visible:ring-ring @xl:grid-cols-[minmax(0,1fr)_auto] @xl:items-start @xl:p-4",
 				checked && "border-primary bg-primary/5 ring-1 ring-primary/30",
 			)}
 		>
-			<span className="flex items-center justify-between gap-2">
-				<span
-					className={cn(
-						"grid size-9 place-items-center rounded-lg bg-muted text-muted-foreground",
-						checked && "bg-primary/10 text-primary",
-					)}
-				>
-					<Icon className="size-4.5" aria-hidden />
-				</span>
-				<RadioGroupItem id={id} value={location} />
+			<span
+				className={cn(
+					"grid size-9 place-items-center rounded-lg bg-muted text-muted-foreground",
+					checked && "bg-primary/10 text-primary",
+				)}
+			>
+				<Icon className="size-4.5" aria-hidden />
 			</span>
-			<span className="flex flex-col gap-1">
+			<span className="flex min-w-0 flex-col gap-1 @xl:col-span-2 @xl:row-start-2">
 				<span className="text-sm font-semibold">{copy.label}</span>
 				<span className="text-xs leading-relaxed text-muted-foreground">
 					{copy.description}
 				</span>
 			</span>
+			<RadioGroupItem
+				id={id}
+				value={location}
+				className="@xl:col-start-2 @xl:row-start-1 @xl:self-center"
+			/>
 		</label>
 	);
 }

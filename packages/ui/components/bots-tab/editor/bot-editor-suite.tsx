@@ -1,8 +1,17 @@
 "use client";
 
 import { useTranslation } from "@flow-like/locales";
-import { type ComponentType, useEffect } from "react";
+import {
+	type ComponentType,
+	type RefObject,
+	useEffect,
+	useLayoutEffect,
+	useRef,
+	useState,
+} from "react";
 import { useBotApps, useBotLabels } from "../../../hooks/use-bots";
+import { observeResize } from "../../../lib/observe-resize";
+import { cn } from "../../../lib/utils";
 import { useBackend, useSignedIn } from "../../../state/backend-state";
 import type { IBot } from "../../../state/backend-state/bot-state";
 import { useGlobalChatStore } from "../../../state/global-chat/global-chat-store";
@@ -73,18 +82,24 @@ export function BotEditorSuite({
 		savedApps: attached.data,
 	});
 	const submit = useBotEditorSubmit(editor, { onSaved, onDuplicated, close });
+	const body = useRef<HTMLFieldSetElement>(null);
+	const sideBySide = useSideBySide(body);
 	useEffect(() => onDirtyChange(editor.dirty), [editor.dirty, onDirtyChange]);
 	useEffect(() => () => onDirtyChange(false), [onDirtyChange]);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: each step opens at its top, wherever the last one was scrolled to
+	useLayoutEffect(() => {
+		if (body.current) body.current.scrollTop = 0;
+	}, [editor.step]);
 	return (
 		<>
-			<header className="flex shrink-0 flex-col gap-4 border-b border-border px-4 pt-4 pb-3 sm:px-6 sm:pt-5">
-				<div className="flex min-w-0 flex-col gap-1 pr-8">
+			<header className="flex shrink-0 flex-col gap-3 border-b border-border px-4 pt-3.5 pb-3 sm:gap-4 sm:px-6 sm:pt-5">
+				<div className="flex min-h-9 min-w-0 flex-col justify-center gap-1 pr-10">
 					<DialogTitle className="truncate">
 						{editor.original
 							? t("editor.title.edit")
 							: t("editor.title.create")}
 					</DialogTitle>
-					<DialogDescription className="text-xs">
+					<DialogDescription className="text-xs max-sm:sr-only">
 						{editor.original
 							? t("editor.subtitle.edit", {
 									name: labels(editor.original).name,
@@ -100,14 +115,31 @@ export function BotEditorSuite({
 				/>
 			</header>
 			<fieldset
+				ref={body}
 				disabled={submit.saving || submit.deleting || submit.duplicating}
-				className="@container min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain px-4 py-5 sm:px-6 sm:py-6"
+				className="@container min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6 sm:py-6"
 			>
-				<BotEditorStepBody editor={editor} />
+				<BotEditorStepBody editor={editor} sideBySide={sideBySide} />
 			</fieldset>
 			<BotEditorFooter editor={editor} submit={submit} discard={discard} />
 		</>
 	);
+}
+
+/** The body width (padding included) from which the preview sits beside the step instead of above it. */
+const SIDE_BY_SIDE_MIN_WIDTH = 720;
+
+function useSideBySide(ref: RefObject<HTMLElement | null>): boolean {
+	const [sideBySide, setSideBySide] = useState(false);
+	useLayoutEffect(() => {
+		const element = ref.current;
+		if (!element) return;
+		const measure = () =>
+			setSideBySide(element.clientWidth >= SIDE_BY_SIDE_MIN_WIDTH);
+		measure();
+		return observeResize([element], measure);
+	}, [ref]);
+	return sideBySide;
 }
 
 /** A missing name is flagged once the user is about to create or save, not while they explore. */
@@ -129,7 +161,10 @@ function usePreviewBadge(editor: BotEditor, shown: BotDraft) {
 	return editor.step === "describe" ? t("editor.preview.blank") : undefined;
 }
 
-function BotEditorStepBody({ editor }: StepViewProps) {
+function BotEditorStepBody({
+	editor,
+	sideBySide,
+}: Readonly<{ editor: BotEditor; sideBySide: boolean }>) {
 	const system = editor.original?.system ?? null;
 	const nameInvalid = isNameInvalid(editor);
 	const describing = editor.step === "describe";
@@ -147,15 +182,23 @@ function BotEditorStepBody({ editor }: StepViewProps) {
 		);
 	const StepView = STEP_VIEWS[editor.step];
 	return (
-		<div className="grid items-start gap-7 @2xl:grid-cols-[minmax(220px,0.85fr)_minmax(0,2fr)]">
+		<div
+			className={cn(
+				"grid items-start",
+				sideBySide
+					? "grid-cols-[minmax(220px,0.85fr)_minmax(0,2fr)] gap-7"
+					: "gap-6",
+			)}
+		>
 			<BotPreviewPanel
 				draft={shown}
 				system={system}
 				readOnly={describing}
+				compact={!sideBySide}
 				badge={badge}
 				nameInvalid={nameInvalid}
 				onChange={editor.setIdentity}
-				className="@2xl:sticky @2xl:top-0"
+				className={sideBySide ? "sticky top-0" : undefined}
 			/>
 			<div className="@container min-w-0">
 				<StepView editor={editor} />
