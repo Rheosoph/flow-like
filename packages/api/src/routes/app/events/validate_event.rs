@@ -77,5 +77,7 @@ pub async fn validate_event(
             )),
         })?;
 
+    super::db::ensure_cron_interval_allowed(&state, &app_id, &event).await?;
+
     Ok(Json(()))
 }

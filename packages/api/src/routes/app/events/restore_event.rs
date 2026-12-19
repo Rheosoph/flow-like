@@ -284,6 +284,8 @@ pub async fn restore_event(
             )),
         })?;
 
+    super::db::ensure_cron_interval_allowed(&state, &app_id, &restored).await?;
+
     super::db::ensure_saver_may_arm(&state, &app_id, &sub, &restored).await?;
 
     let event = app

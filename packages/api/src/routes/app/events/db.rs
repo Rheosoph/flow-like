@@ -408,6 +408,78 @@ pub async fn validate_event_schedule(
     scheduler.validate_schedule(&cron_expression, &config).await
 }
 
+/// Shortest gap between runs of a recurring schedule the hub arms for `event`. `None` for
+/// events the plan limit does not cover: other event types, one-time schedules, events that
+/// are off and events deployed to devices. The hub arms a cron whatever its `sink_execution`
+/// or execution mode says, so those do not exempt it.
+fn hosted_cron_interval_secs(event: &CoreEvent) -> Option<i64> {
+    if event.event_type != "cron" || !arms_hub_trigger(event) {
+        return None;
+    }
+    if extract_scheduled_for(&event.config).is_some() {
+        return None;
+    }
+    let expression = extract_cron_expression(&event.config)?;
+    let timezone = extract_cron_timezone(&event.config).unwrap_or_else(|| "UTC".to_string());
+    flow_like_sinks::min_cron_interval_secs(&expression, &timezone)
+}
+
+/// The interval of the schedule the hub already holds for `event_id`: on, or paused without a
+/// person switching it off. A save that does not make it faster keeps working on any plan.
+async fn armed_cron_interval_secs(
+    db: &DatabaseConnection,
+    app_id: &str,
+    event_id: &str,
+) -> Result<Option<i64>, DbErr> {
+    let sink = event_sink::Entity::find()
+        .filter(event_sink::Column::EventId.eq(event_id))
+        .filter(event_sink::Column::AppId.eq(app_id))
+        .filter(event_sink::Column::SinkType.eq("cron"))
+        .one(db)
+        .await?;
+    Ok(sink
+        .filter(|sink| {
+            sink.active || sink.paused_reason.is_some() || sink.run_as_released_at.is_some()
+        })
+        .and_then(|sink| {
+            let expression = sink.cron_expression?;
+            let timezone = sink.cron_timezone.as_deref().unwrap_or("UTC");
+            flow_like_sinks::min_cron_interval_secs(&expression, timezone)
+        }))
+}
+
+/// Refuses a hosted schedule that fires more often than the app's billing plan allows, unless
+/// the hub already runs this event at least that often.
+pub(crate) async fn ensure_cron_interval_allowed(
+    state: &crate::state::AppState,
+    app_id: &str,
+    event: &CoreEvent,
+) -> Result<(), crate::error::ApiError> {
+    if !crate::quota::enforcing() {
+        return Ok(());
+    }
+    let Some(interval) = hosted_cron_interval_secs(event) else {
+        return Ok(());
+    };
+    if armed_cron_interval_secs(&state.db, app_id, &event.id)
+        .await?
+        .is_some_and(|armed| interval >= armed)
+    {
+        return Ok(());
+    }
+    let payer_id = crate::quota::resolve_payer(state, None, Some(app_id)).await?;
+    let (plan, tier) = crate::quota::payer_plan(state, &payer_id).await?;
+    if tier.min_cron_interval_secs > 0 && interval < tier.min_cron_interval_secs {
+        return Err(crate::error::ApiError::cron_interval_exceeded(
+            &plan,
+            &payer_id,
+            tier.min_cron_interval_secs,
+            interval,
+        ));
+    }
+    Ok(())
+}
+
 /// Whether saving `event` leaves its hub sink on.
 pub(super) fn arms_hub_trigger(event: &CoreEvent) -> bool {
     event.active && !event.is_device_source()
@@ -1256,6 +1328,47 @@ mod tests {
             .default_value
             .as_ref()
             .map(|bytes| String::from_utf8(bytes.clone()).unwrap())
+    }
+
+    fn cron_event(config: serde_json::Value) -> CoreEvent {
+        let mut event = event_with(HashMap::new());
+        event.config = serde_json::to_vec(&config).unwrap();
+        event
+    }
+
+    #[test]
+    fn hosted_recurring_schedule_reports_its_interval() {
+        let event = cron_event(json!({ "expression": "0 */5 * * * *" }));
+        assert_eq!(hosted_cron_interval_secs(&event), Some(300));
+        let remote = cron_event(json!({ "expression": "0 * * * * *", "sink_execution": "HYBRID" }));
+        assert_eq!(hosted_cron_interval_secs(&remote), Some(60));
+    }
+
+    #[test]
+    fn a_local_sink_execution_still_counts_because_the_hub_arms_it() {
+        let local = cron_event(json!({ "expression": "0 * * * * *", "sink_execution": "LOCAL" }));
+        assert_eq!(hosted_cron_interval_secs(&local), Some(60));
+    }
+
+    #[test]
+    fn one_time_inactive_device_and_other_events_are_exempt() {
+        let one_time = cron_event(json!({
+            "expression": null,
+            "scheduled_for": { "date": "2030-01-01", "time": "09:00" }
+        }));
+        assert_eq!(hosted_cron_interval_secs(&one_time), None);
+
+        let mut inactive = cron_event(json!({ "expression": "0 * * * * *" }));
+        inactive.active = false;
+        assert_eq!(hosted_cron_interval_secs(&inactive), None);
+
+        let mut device = cron_event(json!({ "expression": "0 * * * * *" }));
+        device.set_device_source().unwrap();
+        assert_eq!(hosted_cron_interval_secs(&device), None);
+
+        let mut other = cron_event(json!({ "expression": "0 * * * * *" }));
+        other.event_type = "http".to_string();
+        assert_eq!(hosted_cron_interval_secs(&other), None);
     }
 
     #[test]
