@@ -339,8 +339,9 @@ pub async fn update_alias(
     };
     let app_tx = app.clone();
     let event_tx = event.clone();
+    let audit = crate::audit::TxnAudit::resolve(&state, &user).await;
     let updated = state.transaction(move |tx| {
-        let app = app_tx.clone(); let event = event_tx.clone(); let primary = primary.clone(); let alias = alias.clone();
+        let app = app_tx.clone(); let event = event_tx.clone(); let primary = primary.clone(); let alias = alias.clone(); let audit = audit.clone();
         Box::pin(async move {
             // Serialize edits to one event, including concurrent alias removal.
             tx.execute_raw(statement(r#"UPDATE "InboundMailAddress" SET "updatedAt"=$1 WHERE "address"=$2"#, vec![now().into(),primary.into()])).await?;
@@ -350,7 +351,8 @@ pub async fn update_alias(
                 if result.rows_affected() != 1 { return Err(ApiError::conflict("This email alias is already reserved")); }
             }
             // Older aliases are released so one event cannot hoard names.
-            tx.execute_raw(statement(&format!(r#"DELETE FROM "InboundMailAddress" WHERE "address" IN (SELECT "address" FROM "InboundMailAddress" WHERE "appId"=$1 AND "eventId"=$2 AND "kind"='alias' AND "active"=FALSE ORDER BY "updatedAt" DESC, "address" OFFSET {RETAINED_ALIASES})"#),vec![app.into(),event.into()])).await?;
+            tx.execute_raw(statement(&format!(r#"DELETE FROM "InboundMailAddress" WHERE "address" IN (SELECT "address" FROM "InboundMailAddress" WHERE "appId"=$1 AND "eventId"=$2 AND "kind"='alias' AND "active"=FALSE ORDER BY "updatedAt" DESC, "address" OFFSET {RETAINED_ALIASES})"#),vec![app.clone().into(),event.clone().into()])).await?;
+            crate::audit_branch_in!(tx, audit, app, "event.email-alias.update", "Event", event)?;
             Ok::<_,ApiError>(())
         })
     }).await;
@@ -360,7 +362,6 @@ pub async fn update_alias(
         }
         return Err(error);
     }
-    crate::audit_branch!(state, user, app, "event.email-alias.update", "Event", event);
     Ok(Json(view(&state, &app, &event).await?))
 }
 

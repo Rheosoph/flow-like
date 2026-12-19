@@ -5,7 +5,7 @@
 
 use super::{lock_bot, owned_bot};
 use crate::{
-    audit, entity::bot_permission, error::ApiError, middleware::jwt::AppUser,
+    audit::TxnAudit, audit_in, entity::bot_permission, error::ApiError, middleware::jwt::AppUser,
     routes::inbox::now_millis, state::AppState,
 };
 use axum::{
@@ -198,25 +198,28 @@ pub async fn grant_bot_permission(
     Path((from_bot_id, to_bot_id)): Path<(String, String)>,
 ) -> Result<Json<BotPermission>, ApiError> {
     let sub = user.sub()?;
-    let (grant, created) = state
+    let audit = TxnAudit::resolve(&state, &user).await;
+    let grant = state
         .transaction(|txn| {
             let (sub, from, to) = (sub.clone(), from_bot_id.clone(), to_bot_id.clone());
+            let audit = audit.clone();
             Box::pin(async move {
                 lock_pair(txn, &from, &to).await?;
-                grant_in(txn, &sub, &from, &to, now_millis()).await
+                let (grant, created) = grant_in(txn, &sub, &from, &to, now_millis()).await?;
+                if created {
+                    audit_in!(
+                        txn,
+                        audit,
+                        "bot.permission.grant",
+                        "Bot",
+                        from,
+                        serde_json::json!({ "to_bot_id": to })
+                    )?;
+                }
+                Ok::<_, ApiError>(grant)
             })
         })
         .await?;
-    if created {
-        audit!(
-            state,
-            user,
-            "bot.permission.grant",
-            "Bot",
-            from_bot_id,
-            serde_json::json!({ "to_bot_id": to_bot_id })
-        );
-    }
     Ok(Json(grant))
 }
 
@@ -245,25 +248,27 @@ pub async fn revoke_bot_permission(
     Path((from_bot_id, to_bot_id)): Path<(String, String)>,
 ) -> Result<StatusCode, ApiError> {
     let sub = user.sub()?;
-    let removed = state
+    let audit = TxnAudit::resolve(&state, &user).await;
+    state
         .transaction(|txn| {
             let (sub, from, to) = (sub.clone(), from_bot_id.clone(), to_bot_id.clone());
+            let audit = audit.clone();
             Box::pin(async move {
                 lock_pair(txn, &from, &to).await?;
-                revoke_in(txn, &sub, &from, &to).await
+                if revoke_in(txn, &sub, &from, &to).await? {
+                    audit_in!(
+                        txn,
+                        audit,
+                        "bot.permission.revoke",
+                        "Bot",
+                        from,
+                        serde_json::json!({ "to_bot_id": to })
+                    )?;
+                }
+                Ok::<_, ApiError>(())
             })
         })
         .await?;
-    if removed {
-        audit!(
-            state,
-            user,
-            "bot.permission.revoke",
-            "Bot",
-            from_bot_id,
-            serde_json::json!({ "to_bot_id": to_bot_id })
-        );
-    }
     Ok(StatusCode::NO_CONTENT)
 }
 

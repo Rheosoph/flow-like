@@ -6,7 +6,8 @@ use super::{
     model::ClassificationRequest,
 };
 use crate::{
-    audit,
+    audit::TxnAudit,
+    audit_in,
     entity::{bot_org_classification, bot_team, bot_team_person},
     error::ApiError,
     middleware::jwt::AppUser,
@@ -161,26 +162,33 @@ pub async fn set_classification(
     Json(body): Json<ClassificationRequest>,
 ) -> Result<StatusCode, ApiError> {
     let sub = user.sub()?;
+    let audit = TxnAudit::resolve(&state, &user).await;
     state
         .transaction(|txn| {
-            let (sub, team_id, user_id, body) =
-                (sub.clone(), team_id.clone(), user_id.clone(), body.clone());
+            let (sub, team_id, user_id, body, audit) = (
+                sub.clone(),
+                team_id.clone(),
+                user_id.clone(),
+                body.clone(),
+                audit.clone(),
+            );
             Box::pin(async move {
                 lock_scope(txn, &[team_id.as_str()], &[]).await?;
-                set_classification_in(txn, &sub, &team_id, &user_id, &body, now_millis()).await
+                set_classification_in(txn, &sub, &team_id, &user_id, &body, now_millis()).await?;
+                audit_in!(
+                    txn,
+                    audit,
+                    "bot.team.classification.set",
+                    "BotTeam",
+                    team_id,
+                    serde_json::json!({
+                        "user_id": user_id,
+                        "classification": body.classification.map(|level| level.as_str()),
+                    })
+                )?;
+                Ok::<_, ApiError>(())
             })
         })
         .await?;
-    audit!(
-        state,
-        user,
-        "bot.team.classification.set",
-        "BotTeam",
-        team_id,
-        serde_json::json!({
-            "user_id": user_id,
-            "classification": body.classification.map(|level| level.as_str()),
-        })
-    );
     Ok(StatusCode::NO_CONTENT)
 }

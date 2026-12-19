@@ -6,7 +6,9 @@
 
 use super::owned_bot;
 use crate::{
-    audit, bot_caller,
+    audit,
+    audit::TxnAudit,
+    audit_in, bot_caller,
     bot_host::{
         approvals::{self, GrantRows},
         ledger,
@@ -273,17 +275,27 @@ pub async fn put_tool_grant(
     Json(body): Json<BotToolGrantKey>,
 ) -> Result<Json<BotToolGrant>, ApiError> {
     let key = ToolGrantKey::from(body);
-    let (grant, held) = put_grant_for(&state.db, &user, &bot_id, &key).await?;
-    if !held {
-        audit!(
-            state,
-            user,
-            "bot.tool_grant.put",
-            "Bot",
-            bot_id,
-            serde_json::json!({ "tool": key.tool, "scope": key.scope })
-        );
-    }
+    let audit = TxnAudit::resolve(&state, &user).await;
+    let grant = state
+        .transaction(|txn| {
+            let (user, bot_id, key, audit) =
+                (user.clone(), bot_id.clone(), key.clone(), audit.clone());
+            Box::pin(async move {
+                let (grant, held) = put_grant_for(txn, &user, &bot_id, &key).await?;
+                if !held {
+                    audit_in!(
+                        txn,
+                        audit,
+                        "bot.tool_grant.put",
+                        "Bot",
+                        bot_id,
+                        serde_json::json!({ "tool": key.tool, "scope": key.scope })
+                    )?;
+                }
+                Ok::<_, ApiError>(grant)
+            })
+        })
+        .await?;
     Ok(Json(grant.into()))
 }
 
@@ -334,17 +346,27 @@ pub async fn delete_tool_grant(
     Json(body): Json<BotToolGrantKey>,
 ) -> Result<Json<BotToolGrantRemoved>, ApiError> {
     let key = ToolGrantKey::from(body);
-    let deleted = remove_grant_for(&state.db, &user, &bot_id, &key).await?;
-    if deleted {
-        audit!(
-            state,
-            user,
-            "bot.tool_grant.revoke",
-            "Bot",
-            bot_id,
-            serde_json::json!({ "tool": key.tool, "scope": key.scope })
-        );
-    }
+    let audit = TxnAudit::resolve(&state, &user).await;
+    let deleted = state
+        .transaction(|txn| {
+            let (user, bot_id, key, audit) =
+                (user.clone(), bot_id.clone(), key.clone(), audit.clone());
+            Box::pin(async move {
+                let deleted = remove_grant_for(txn, &user, &bot_id, &key).await?;
+                if deleted {
+                    audit_in!(
+                        txn,
+                        audit,
+                        "bot.tool_grant.revoke",
+                        "Bot",
+                        bot_id,
+                        serde_json::json!({ "tool": key.tool, "scope": key.scope })
+                    )?;
+                }
+                Ok::<_, ApiError>(deleted)
+            })
+        })
+        .await?;
     Ok(Json(BotToolGrantRemoved { deleted }))
 }
 

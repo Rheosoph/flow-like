@@ -15,7 +15,8 @@ use super::{
     workspace::{BOT_WORKSPACE_LOCKED, workspaces_among},
 };
 use crate::{
-    audit, audit_branch,
+    audit::TxnAudit,
+    audit_branch_in, audit_in,
     db::coordination::coordinate,
     entity::{bot, bot_app, membership, profile},
     error::ApiError,
@@ -29,8 +30,8 @@ use flow_like_types::bot::{BotCapability, BotExecutionMode, BotLocation};
 use flow_like_types::bot_calendar::CalendarWake;
 use flow_like_types::bot_restrictions::{APP_REFUSES_BOTS, app_refuses_bots_message};
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DbErr, EntityTrait,
-    QueryFilter, QuerySelect, Statement, sea_query::Expr,
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseTransaction, DbErr,
+    EntityTrait, QueryFilter, QuerySelect, Statement, sea_query::Expr,
 };
 use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, sync::Arc};
@@ -592,29 +593,43 @@ pub async fn import_bot(
     let sub = user.sub()?;
     ensure_user_exists(&state, &sub).await?;
     let request = Arc::new(body);
+    let audit = TxnAudit::resolve(&state, &user).await;
     let imported = state
         .transaction(|txn| {
-            let (sub, request) = (sub.clone(), request.clone());
+            let (sub, request, audit) = (sub.clone(), request.clone(), audit.clone());
             Box::pin(async move {
                 coordinate(txn, "bot-owner", &[&sub]).await?;
-                import_in(txn, &sub, &request, chrono::Utc::now().fixed_offset()).await
+                let imported =
+                    import_in(txn, &sub, &request, chrono::Utc::now().fixed_offset()).await?;
+                if let Imported::Created(row) = &imported {
+                    record_import(
+                        txn,
+                        &audit,
+                        &Bot::from(row.clone()),
+                        &requested_apps(&request.app_ids),
+                    )
+                    .await?;
+                }
+                Ok::<_, ApiError>(imported)
             })
         })
         .await?;
     let status = imported.status();
     let (Imported::Created(row) | Imported::Existing(row)) = imported;
     let bot = Bot::from(row);
-    if status == StatusCode::CREATED {
-        record_import(&state, &user, &bot, &requested_apps(&request.app_ids)).await;
-    }
     Ok((status, Json(bot)))
 }
 
 /// `bot.import` on the person's chain and, like attaching, `bot.app.attach` on each app's.
-async fn record_import(state: &AppState, user: &AppUser, bot: &Bot, app_ids: &[String]) {
-    audit!(
-        state,
-        user,
+async fn record_import(
+    txn: &DatabaseTransaction,
+    audit: &TxnAudit,
+    bot: &Bot,
+    app_ids: &[String],
+) -> Result<(), DbErr> {
+    audit_in!(
+        txn,
+        audit,
         "bot.import",
         "Bot",
         bot.id,
@@ -624,8 +639,9 @@ async fn record_import(state: &AppState, user: &AppUser, bot: &Bot, app_ids: &[S
             "location": bot.location,
             "preset_id": bot.preset_id,
         })
-    );
+    )?;
     for app_id in app_ids {
-        audit_branch!(state, user, app_id, "bot.app.attach", "Bot", bot.id);
+        audit_branch_in!(txn, audit, app_id, "bot.app.attach", "Bot", bot.id)?;
     }
+    Ok(())
 }
