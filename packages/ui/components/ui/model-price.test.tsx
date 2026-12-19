@@ -1,13 +1,52 @@
 import { describe, expect, test } from "bun:test";
 import { createI18n } from "@flow-like/locales";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { ModelPrice } from "../../lib/bit/model-pricing";
+import { type ModelPrice, priceValue } from "../../lib/bit/model-pricing";
 import { IBitTypes } from "../../lib/schema/bit/bit";
 import { ModelPricePanel, usePriceText } from "./model-price";
 
 createI18n({ language: "en" });
 
 describe("provider price reference display", () => {
+	test("a flat song fee shows the request price and skips chat comparisons", () => {
+		const price: ModelPrice = {
+			kind: "tokens",
+			input: 0,
+			output: 0,
+			request: 0.1,
+			fromBenchmark: false,
+			reference: {
+				source: "openrouter",
+				basis: "OpenRouter charges per song.",
+				caveats: [],
+				sources: ["https://openrouter.ai/google/lyria-4"],
+				checkedAt: "2026-12-18T12:00:00Z",
+				routingVerified: true,
+				providers: [],
+			},
+		};
+		function CardPrice() {
+			const label = usePriceText()(price);
+			return (
+				<div>
+					{label.main} {label.sub}
+				</div>
+			);
+		}
+		expect(priceValue(price)).toBeNull();
+		for (const markup of [
+			renderToStaticMarkup(<CardPrice />),
+			renderToStaticMarkup(
+				<ModelPricePanel price={price} type={IBitTypes.Llm} />,
+			),
+		]) {
+			expect(markup).toContain("$0.10");
+			expect(markup).toContain("Per request");
+			expect(markup).not.toContain("tokens");
+			expect(markup).not.toContain("chat reply");
+		}
+	});
+
 	test("shows Azure provenance and variable router basis without a free or flat price", () => {
 		const price: ModelPrice = {
 			kind: "unlisted",
@@ -41,8 +80,9 @@ describe("provider price reference display", () => {
 			<ModelPricePanel price={price} type={IBitTypes.Llm} />,
 		);
 		expect(detail).toContain("Azure · Prices checked 2026-12-06.");
-		expect(detail).toContain(price.reference!.basis);
-		expect(detail).toContain(price.reference!.sources[0]);
+		if (!price.reference) throw new Error("Missing Azure reference");
+		expect(detail).toContain(price.reference.basis);
+		expect(detail).toContain(price.reference.sources[0]);
 		expect(detail).toContain("The routing fee has not been verified.");
 		for (const output of [card, detail]) {
 			expect(output).not.toContain("OpenRouter");

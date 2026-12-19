@@ -580,11 +580,12 @@ export function ModelBenchmarks({
 	const displayedIntelligenceIndex =
 		intelligenceIndex ?? estimate?.score ?? null;
 	const showIntelligence =
-		type === IBitTypes.Llm ||
-		type === IBitTypes.Vlm ||
-		"artificial_analysis_intelligence_index" in evals ||
-		"artificial_analysis_intelligence_index_version" in evals ||
-		"intelligence_estimate" in evals;
+		!quality &&
+		(type === IBitTypes.Llm ||
+			type === IBitTypes.Vlm ||
+			"artificial_analysis_intelligence_index" in evals ||
+			"artificial_analysis_intelligence_index_version" in evals ||
+			"intelligence_estimate" in evals);
 	const reasoningEffort =
 		isCurrentVersion && typeof evals.benchmark_reasoning_effort === "string"
 			? evals.benchmark_reasoning_effort.trim()
@@ -1003,13 +1004,13 @@ export function ModelScoreBadge({
 	type,
 }: Readonly<{ evaluation?: IModelEvaluation | null; type: IBitTypes }>) {
 	const { t } = useTranslation("common");
-	if (type === IBitTypes.Llm || type === IBitTypes.Vlm) {
-		return <IntelligenceIndexBadge evaluation={evaluation} />;
-	}
 	const quality = modelQualityEstimate(
 		evaluation?.evaluations?.quality_estimate,
 		type,
 	);
+	if (!quality && (type === IBitTypes.Llm || type === IBitTypes.Vlm)) {
+		return <IntelligenceIndexBadge evaluation={evaluation} />;
+	}
 	if (!quality) return null;
 	const label = t("estimatedQuality", "Estimated quality");
 	return (

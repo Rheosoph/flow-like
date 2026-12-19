@@ -1,6 +1,7 @@
 import { type IBit, IBitTypes } from "../schema/bit/bit";
 
 export const MODEL_QUALITY_CATEGORIES = {
+	MusicGeneration: "Music generation",
 	[IBitTypes.Tts]: "Text to speech",
 	[IBitTypes.Stt]: "Speech to text",
 	[IBitTypes.Embedding]: "Text embeddings",
@@ -43,17 +44,25 @@ function isEvidenceSource(value: unknown): value is string {
 	}
 }
 
+/** Music generators use the chat API and have a separate quality scale. */
+export function qualityBitType(
+	category: ModelQualityEstimate["category"],
+): IBitTypes {
+	return category === "MusicGeneration" ? IBitTypes.Llm : category;
+}
+
 /** Quality is a catalog estimate within one task category, on a 0–100 scale. */
 export function modelQualityEstimate(
 	value: unknown,
-	expectedCategory?: IBitTypes,
+	expectedType?: IBitTypes,
 ): ModelQualityEstimate | null {
 	if (!value || typeof value !== "object" || Array.isArray(value)) return null;
 	const estimate = value as Partial<ModelQualityEstimate>;
 	if (
-		!Object.hasOwn(MODEL_QUALITY_CATEGORIES, estimate.category ?? "") ||
-		(expectedCategory !== undefined &&
-			estimate.category !== expectedCategory) ||
+		!estimate.category ||
+		!Object.hasOwn(MODEL_QUALITY_CATEGORIES, estimate.category) ||
+		(expectedType !== undefined &&
+			qualityBitType(estimate.category) !== expectedType) ||
 		!isQualityScore(estimate.score) ||
 		!isQualityScore(estimate.low) ||
 		!isQualityScore(estimate.high) ||
@@ -85,7 +94,9 @@ export function bitQualityEstimate(bit: IBit): ModelQualityEstimate | null {
 export function compareModelQuality(a: IBit, b: IBit): number {
 	const aQuality = bitQualityEstimate(a);
 	const bQuality = bitQualityEstimate(b);
-	const categoryOrder = a.type.localeCompare(b.type);
+	const categoryOrder = (aQuality?.category ?? a.type).localeCompare(
+		bQuality?.category ?? b.type,
+	);
 	if (categoryOrder) return categoryOrder;
 	const scoreOrder = (bQuality?.score ?? -1) - (aQuality?.score ?? -1);
 	return (

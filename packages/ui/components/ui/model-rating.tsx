@@ -145,7 +145,10 @@ export function useRatingText() {
 						: Math.round(rating.score).toString(),
 				tierAmong: t("ratingTierAmong", "{{tier}} among {{type}}", {
 					tier: tierName,
-					type: noun(type),
+					type:
+						rating.category === "MusicGeneration"
+							? t("modelTypeMusic", "music models")
+							: noun(type),
 				}),
 				evidence: rating.estimated
 					? [range, confidence].filter(Boolean).join(" · ")

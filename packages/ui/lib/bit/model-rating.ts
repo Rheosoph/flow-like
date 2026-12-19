@@ -1,5 +1,5 @@
 import { type IBit, IBitTypes } from "../schema/bit/bit";
-import { bitQualityEstimate } from "./model-quality";
+import { type ModelQualityEstimate, bitQualityEstimate } from "./model-quality";
 
 export interface IntelligenceEstimate {
 	score: number;
@@ -90,6 +90,7 @@ export type RatingTier = 1 | 2 | 3 | 4;
 
 export interface ModelRating {
 	kind: RatingKind;
+	category?: ModelQualityEstimate["category"];
 	score: number;
 	estimated: boolean;
 	tier: RatingTier;
@@ -142,7 +143,8 @@ function benchmarkSources(value: unknown): string[] {
  * version's scale. Other types use their category quality estimate.
  */
 export function bitRating(bit: IBit): ModelRating | null {
-	if (INTELLIGENCE_TYPES.has(bit.type)) {
+	const quality = bitQualityEstimate(bit);
+	if (!quality && INTELLIGENCE_TYPES.has(bit.type)) {
 		const evaluations = bit.model_evaluation?.evaluations as
 			| Record<string, unknown>
 			| null
@@ -184,10 +186,10 @@ export function bitRating(bit: IBit): ModelRating | null {
 			updatedAt: estimate.updated_at,
 		};
 	}
-	const quality = bitQualityEstimate(bit);
 	if (!quality) return null;
 	return {
 		kind: "quality",
+		category: quality.category,
 		score: quality.score,
 		estimated: true,
 		tier: ratingTier("quality", quality.score),
@@ -203,8 +205,14 @@ export function bitRating(bit: IBit): ModelRating | null {
 
 /** Group comparable categories, then sort higher first and unrated last. */
 export function compareRating(a: IBit, b: IBit): number {
-	const categoryA = INTELLIGENCE_TYPES.has(a.type) ? IBitTypes.Llm : a.type;
-	const categoryB = INTELLIGENCE_TYPES.has(b.type) ? IBitTypes.Llm : b.type;
+	const ratingA = bitRating(a);
+	const ratingB = bitRating(b);
+	const categoryA =
+		ratingA?.category ??
+		(INTELLIGENCE_TYPES.has(a.type) ? IBitTypes.Llm : a.type);
+	const categoryB =
+		ratingB?.category ??
+		(INTELLIGENCE_TYPES.has(b.type) ? IBitTypes.Llm : b.type);
 	if (categoryA !== categoryB) return categoryA.localeCompare(categoryB);
-	return (bitRating(b)?.score ?? -1) - (bitRating(a)?.score ?? -1);
+	return (ratingB?.score ?? -1) - (ratingA?.score ?? -1);
 }
