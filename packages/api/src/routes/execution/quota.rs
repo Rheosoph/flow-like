@@ -200,11 +200,14 @@ pub(super) async fn finish_runtime(
     runtime_ms: u64,
     status: &str,
 ) -> Result<(), ApiError> {
-    finish_runtime_with_compute(state, claims, attempt_id, runtime_ms, status, None).await
+    finish_runtime_with_compute(state, claims, attempt_id, runtime_ms, status, None)
+        .await
+        .map(|_| ())
 }
 
 /// Settles runtime quota and records a bundled executor compute attempt inside
-/// a single database transaction.
+/// a single database transaction. Whether the attempt was recorded is the result,
+/// as for [`crate::quota::finish_cloud_with_compute`].
 pub(super) async fn finish_runtime_with_compute(
     state: &AppState,
     claims: &ExecutionClaims,
@@ -212,7 +215,7 @@ pub(super) async fn finish_runtime_with_compute(
     runtime_ms: u64,
     status: &str,
     compute: Option<AttemptReport>,
-) -> Result<(), ApiError> {
+) -> Result<Option<bool>, ApiError> {
     signed_runtime_allowance(claims)?;
     validate_attempt_id(attempt_id)?;
     let compute = compute
