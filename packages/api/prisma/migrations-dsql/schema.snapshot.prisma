@@ -504,6 +504,7 @@ model App {
   syncs       BoardSync[]
   boardScores AppBoardScore[]
   findingAcceptances GovernanceFindingAcceptance[]
+  eventExecutionProfiles EventExecutionProfile[]
   bits        Json?           @default("[]")
   events      Event[]
   sinks       EventSink[]
@@ -876,6 +877,13 @@ model Event {
   /// automatically on every run so cases group by business object without
   /// callers having to pass correlation explicitly.
   correlationMappings Json?
+
+  /// Keep the full per-run log table for automatic hosted runs. NULL and false keep it only for
+  /// runs with a warning, an error or a failure.
+  keepFullLogs Boolean?
+
+  /// Instance size hosted runs use (hub execution tier id). NULL lets the platform choose and learn.
+  executionTier String?
 
   sink EventSink?
 
@@ -3027,6 +3035,30 @@ model PublicationLog {
   @@index([requestId])
 
   @@index([authorId])
+}
+
+/// What the platform learned about one event's memory use: the instance size its hosted runs
+/// start on and the recent runs behind it. Event syncs never write it.
+model EventExecutionProfile {
+  /// The event's id
+  id String @id
+
+  app   App    @relation(fields: [appId], references: [id], onDelete: Cascade)
+  appId String
+
+  learnedTier String?
+  /// Recent runs, newest last: `[{tier, peak_mb, duration_ms, ok}, …]`
+  recentRuns  Json?
+  /// Consecutive successful runs that fit the next smaller tier
+  okStreak    Int     @default(0)
+  lastChangeAt DateTime? @db.Timestamptz(3)
+  lastReason  String?
+  /// No step down before this time
+  holdUntil   DateTime? @db.Timestamptz(3)
+
+  updatedAt DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([appId])
 }
 
 /// A reviewer's decision on one board finding. Revoking sets `revokedAt` and keeps the row.
@@ -5946,6 +5978,25 @@ model ExecutionRun {
   nodes        Json?
   /// Number of log messages the run wrote
   logsCount    BigInt?
+  /// Log messages a quiet run counted but did not store; NULL when every message was kept
+  logsNotKept  BigInt?
+
+  /// Instance size (hub execution tier id) the run used
+  executionTier   String?
+  /// Where the run executed: aws-lambda-arm64, kubernetes, azure, gcp, docker
+  hostKind        String?
+  /// Peak resident memory the run reached, in MB
+  memoryPeakMb    Int?
+  /// Memory limit of the instance, in MB
+  memoryLimitMb   Int?
+  /// The run was cancelled by the executor's memory watchdog
+  memoryExhausted Boolean?
+  /// Run this one retries after it ran out of memory
+  retryOfRunId    String?
+  /// Retry started after this run ran out of memory
+  retriedAsRunId  String?
+  /// Tier change decided after this run: `{kind, from, to, peak_mb?, runs?, retry_run_id?}`
+  tierChange      Json?
 
   /// Streaming events for this run
   events ExecutionEvent[]

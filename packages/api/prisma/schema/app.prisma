@@ -101,6 +101,7 @@ model App {
   syncs       BoardSync[]
   boardScores AppBoardScore[]
   findingAcceptances GovernanceFindingAcceptance[]
+  eventExecutionProfiles EventExecutionProfile[]
   bits        Json?           @default("[]")
   events      Event[]
   sinks       EventSink[]
@@ -473,6 +474,13 @@ model Event {
   /// automatically on every run so cases group by business object without
   /// callers having to pass correlation explicitly.
   correlationMappings Json?
+
+  /// Keep the full per-run log table for automatic hosted runs. NULL and false keep it only for
+  /// runs with a warning, an error or a failure.
+  keepFullLogs Boolean?
+
+  /// Instance size hosted runs use (hub execution tier id). NULL lets the platform choose and learn.
+  executionTier String?
 
   sink EventSink?
 

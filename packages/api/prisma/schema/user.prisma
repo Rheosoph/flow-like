@@ -545,6 +545,25 @@ model ExecutionRun {
   nodes        Json?
   /// Number of log messages the run wrote
   logsCount    BigInt?
+  /// Log messages a quiet run counted but did not store; NULL when every message was kept
+  logsNotKept  BigInt?
+
+  /// Instance size (hub execution tier id) the run used
+  executionTier   String?
+  /// Where the run executed: aws-lambda-arm64, kubernetes, azure, gcp, docker
+  hostKind        String?
+  /// Peak resident memory the run reached, in MB
+  memoryPeakMb    Int?
+  /// Memory limit of the instance, in MB
+  memoryLimitMb   Int?
+  /// The run was cancelled by the executor's memory watchdog
+  memoryExhausted Boolean?
+  /// Run this one retries after it ran out of memory
+  retryOfRunId    String?
+  /// Retry started after this run ran out of memory
+  retriedAsRunId  String?
+  /// Tier change decided after this run: `{kind, from, to, peak_mb?, runs?, retry_run_id?}`
+  tierChange      Json?
 
   /// Streaming events for this run
   events ExecutionEvent[]

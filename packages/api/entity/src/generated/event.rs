@@ -67,6 +67,10 @@ pub struct Model {
         nullable
     )]
     pub correlation_mappings: Option<Json>,
+    #[sea_orm(column_name = "keepFullLogs")]
+    pub keep_full_logs: Option<bool>,
+    #[sea_orm(column_name = "executionTier", column_type = "Text", nullable)]
+    pub execution_tier: Option<String>,
     #[sea_orm(column_type = "Text")]
     pub exposure: String,
     #[sea_orm(column_type = "JsonBinary", nullable)]

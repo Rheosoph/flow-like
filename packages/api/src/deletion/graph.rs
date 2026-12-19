@@ -448,7 +448,9 @@ fn build() -> FkGraph {
     graph.register::<crate::entity::bot_team_chat::Entity>();
     graph.register::<crate::entity::bot_org_classification::Entity>();
     graph.register::<crate::entity::governance_finding_acceptance::Entity>();
+    graph.register::<crate::entity::event_execution_profile::Entity>();
     for (child, column, parent, action) in [
+        ("EventExecutionProfile", "appId", "App", FkAction::Cascade),
         (
             "GovernanceFindingAcceptance",
             "appId",
