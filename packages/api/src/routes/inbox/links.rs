@@ -19,7 +19,8 @@ use super::{
     wake,
 };
 use crate::{
-    audit,
+    audit::TxnAudit,
+    audit_in,
     db::coordination::coordinate,
     entity::{bot, conversation, conversation_invite_link},
     error::ApiError,
@@ -629,23 +630,26 @@ pub async fn create_link(
 ) -> Result<Json<ConversationLink>, ApiError> {
     let sub = user.sub()?;
     let link = validate_link(body)?;
+    let audit = TxnAudit::resolve(&state, &user).await;
     let row = state
         .transaction(|txn| {
             let (id, sub, link) = (conversation_id.clone(), sub.clone(), link.clone());
+            let audit = audit.clone();
             Box::pin(async move {
                 lock_conversation(txn, &id).await?;
-                create_link_in(txn, &id, &sub, &link, now_millis()).await
+                let row = create_link_in(txn, &id, &sub, &link, now_millis()).await?;
+                audit_in!(
+                    txn,
+                    audit,
+                    "inbox.link.create",
+                    "ConversationInviteLink",
+                    row.id,
+                    serde_json::json!({ "conversation_id": row.conversation_id, "max_uses": row.max_uses })
+                )?;
+                Ok::<_, ApiError>(row)
             })
         })
         .await?;
-    audit!(
-        state,
-        user,
-        "inbox.link.create",
-        "ConversationInviteLink",
-        row.id,
-        serde_json::json!({ "conversation_id": row.conversation_id, "max_uses": row.max_uses })
-    );
     Ok(Json(ConversationLink::from(row)))
 }
 
@@ -703,23 +707,26 @@ pub async fn revoke_link(
     Path((conversation_id, link_id)): Path<(String, String)>,
 ) -> Result<StatusCode, ApiError> {
     let sub = user.sub()?;
+    let audit = TxnAudit::resolve(&state, &user).await;
     state
         .transaction(|txn| {
             let (id, link_id, sub) = (conversation_id.clone(), link_id.clone(), sub.clone());
+            let audit = audit.clone();
             Box::pin(async move {
                 lock_conversation(txn, &id).await?;
-                revoke_link_in(txn, &id, &link_id, &sub).await
+                revoke_link_in(txn, &id, &link_id, &sub).await?;
+                audit_in!(
+                    txn,
+                    audit,
+                    "inbox.link.revoke",
+                    "ConversationInviteLink",
+                    link_id,
+                    serde_json::json!({ "conversation_id": id })
+                )?;
+                Ok::<_, ApiError>(())
             })
         })
         .await?;
-    audit!(
-        state,
-        user,
-        "inbox.link.revoke",
-        "ConversationInviteLink",
-        link_id,
-        serde_json::json!({ "conversation_id": conversation_id })
-    );
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -750,26 +757,29 @@ pub async fn join_link(
         .map(|link| link.conversation_id)
         .ok_or_else(link_not_found)?;
     ensure_user_exists(&state, &sub).await?;
+    let audit = TxnAudit::resolve(&state, &user).await;
     let outcome = state
         .transaction(|txn| {
             let (id, token, sub) = (conversation_id.clone(), token.clone(), sub.clone());
+            let audit = audit.clone();
             Box::pin(async move {
                 lock_conversation(txn, &id).await?;
-                join_link_in(txn, &token, &sub, now_millis()).await
+                let outcome = join_link_in(txn, &token, &sub, now_millis()).await?;
+                if outcome.joined {
+                    audit_in!(
+                        txn,
+                        audit,
+                        "inbox.link.join",
+                        "ConversationInviteLink",
+                        outcome.link_id,
+                        serde_json::json!({ "conversation_id": outcome.conversation_id })
+                    )?;
+                }
+                Ok::<_, ApiError>(outcome)
             })
         })
         .await?;
     wake(&state, outcome.wake.clone()).await;
-    if outcome.joined {
-        audit!(
-            state,
-            user,
-            "inbox.link.join",
-            "ConversationInviteLink",
-            outcome.link_id,
-            serde_json::json!({ "conversation_id": outcome.conversation_id })
-        );
-    }
     Ok(Json(JoinedConversation {
         conversation: visible_conversation(&state, &Reader::own(&sub), &outcome.conversation_id)
             .await?,

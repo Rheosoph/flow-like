@@ -1,5 +1,6 @@
 use crate::{
-    audit,
+    audit::TxnAudit,
+    audit_in,
     entity::pat,
     error::ApiError,
     middleware::jwt::{AppUser, fresh_pat},
@@ -99,18 +100,27 @@ pub async fn create_pat(
         updated_at: Set(chrono::Utc::now().fixed_offset()),
     };
 
-    let pat = pat.insert(&state.db).await?;
-    audit!(
-        state,
-        user,
-        "pat.create",
-        "PersonalAccessToken",
-        pat.id,
-        serde_json::json!({
-            "permissions": pat.permissions,
-            "valid_until": pat.valid_until,
+    let audit = TxnAudit::resolve(&state, &user).await;
+    let pat = state
+        .transaction(|txn| {
+            let (pat, audit) = (pat.clone(), audit.clone());
+            Box::pin(async move {
+                let pat = pat.insert(txn).await?;
+                audit_in!(
+                    txn,
+                    audit,
+                    "pat.create",
+                    "PersonalAccessToken",
+                    pat.id,
+                    serde_json::json!({
+                        "permissions": pat.permissions,
+                        "valid_until": pat.valid_until,
+                    })
+                )?;
+                Ok::<_, ApiError>(pat)
+            })
         })
-    );
+        .await?;
     let pat_out = PatOut {
         pat: format!("pat_{}.{}", pat.id, secret_b64),
         permission: pat.permissions,

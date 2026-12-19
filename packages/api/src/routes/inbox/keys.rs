@@ -4,7 +4,8 @@ use super::{
     now_millis,
 };
 use crate::{
-    audit, bot_caller,
+    audit::TxnAudit,
+    audit_in, bot_caller,
     db::coordination::coordinate,
     entity::inbox_key,
     error::ApiError,
@@ -318,23 +319,25 @@ pub async fn register_key(
     let sub = user.sub()?;
     let key = validate_key(&body)?;
     let principal = key_owner(&state.db, &sub, body.principal_id.as_deref()).await?;
+    let audit = TxnAudit::resolve(&state, &user).await;
     let stored = state
         .transaction(|txn| {
-            let (principal, key) = (principal.clone(), key.clone());
+            let (principal, key, audit) = (principal.clone(), key.clone(), audit.clone());
             Box::pin(async move {
                 coordinate(txn, "inbox-keys", &[&principal]).await?;
-                register_in(txn, &principal, &key, now_millis()).await
+                let stored = register_in(txn, &principal, &key, now_millis()).await?;
+                audit_in!(
+                    txn,
+                    audit,
+                    "inbox.key.register",
+                    "InboxKey",
+                    principal,
+                    serde_json::json!({ "key_id": stored.key_id, "algorithm": stored.algorithm })
+                )?;
+                Ok::<_, ApiError>(stored)
             })
         })
         .await?;
-    audit!(
-        state,
-        user,
-        "inbox.key.register",
-        "InboxKey",
-        principal,
-        serde_json::json!({ "key_id": stored.key_id, "algorithm": stored.algorithm })
-    );
     Ok(Json(InboxKey::from(stored)))
 }
 
@@ -364,15 +367,24 @@ pub async fn revoke_key(
     let sub = user.sub()?;
     let principal = key_owner(&state.db, &sub, query.principal_id.as_deref()).await?;
     let key_id = key_id.trim();
-    if revoke_in(&state.db, &principal, key_id, now_millis()).await? {
-        audit!(
-            state,
-            user,
-            "inbox.key.revoke",
-            "InboxKey",
-            principal,
-            serde_json::json!({ "key_id": key_id })
-        );
-    }
+    let audit = TxnAudit::resolve(&state, &user).await;
+    state
+        .transaction(|txn| {
+            let (principal, key_id, audit) = (principal.clone(), key_id.to_string(), audit.clone());
+            Box::pin(async move {
+                if revoke_in(txn, &principal, &key_id, now_millis()).await? {
+                    audit_in!(
+                        txn,
+                        audit,
+                        "inbox.key.revoke",
+                        "InboxKey",
+                        principal,
+                        serde_json::json!({ "key_id": key_id })
+                    )?;
+                }
+                Ok::<_, ApiError>(())
+            })
+        })
+        .await?;
     Ok(StatusCode::NO_CONTENT)
 }
