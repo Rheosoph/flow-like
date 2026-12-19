@@ -907,6 +907,7 @@ pub async fn apply_profile_image(
     Ok(icon)
 }
 
+#[cfg(desktop)]
 pub async fn clear_profile_image(
     app_handle: &AppHandle,
     profile_id: &str,

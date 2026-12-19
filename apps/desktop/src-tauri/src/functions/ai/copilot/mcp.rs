@@ -3,6 +3,7 @@
 #[path = "mcp_http_security.rs"]
 mod http_security;
 
+#[cfg(desktop)]
 pub(crate) use http_security::validate_session_start;
 
 use super::delegated_completion::{DelegatedDrainError, DelegatedPhase, is_owned_delegation};
