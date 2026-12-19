@@ -1,6 +1,7 @@
 use super::{issues::RuleTally, register};
 use crate::{
-    audit,
+    audit::TxnAudit,
+    audit_in,
     error::ApiError,
     middleware::jwt::AppUser,
     permission::global_permission::GlobalPermission,
@@ -126,17 +127,31 @@ pub async fn save_assessment_policy(
 ) -> Result<Json<GovAssessmentPolicy>, ApiError> {
     user.check_global_permission(&state, GlobalPermission::WritePublishing)
         .await?;
-    let stored = write_policy(&state.db, &policy, &user.sub()?).await?;
+    let updated_by = user.sub()?;
+    let details = json!({ "outcome": "save", "policy": policy });
+    let audit = TxnAudit::resolve(&state, &user).await;
+    let stored = state
+        .transaction(|txn| {
+            let policy = policy.clone();
+            let updated_by = updated_by.clone();
+            let details = details.clone();
+            let audit = audit.clone();
+            Box::pin(async move {
+                let stored = write_policy(txn, &policy, &updated_by).await?;
+                audit_in!(
+                    txn,
+                    audit,
+                    "admin.governance.decision",
+                    "assessment_policy",
+                    POLICY_ID,
+                    details
+                )?;
+                Ok::<_, ApiError>(stored)
+            })
+        })
+        .await?;
     invalidate_policy(&state);
     register::invalidate(&state).await;
-    audit!(
-        state,
-        user,
-        "admin.governance.decision",
-        "assessment_policy",
-        POLICY_ID,
-        json!({ "outcome": "save", "policy": policy })
-    );
     Ok(Json(respond(&state, stored).await?))
 }
 

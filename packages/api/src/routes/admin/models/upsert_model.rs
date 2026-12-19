@@ -1,5 +1,5 @@
 use crate::{
-    audit, entity::llm_model, error::ApiError, middleware::jwt::AppUser,
+    audit::TxnAudit, audit_in, entity::llm_model, error::ApiError, middleware::jwt::AppUser,
     permission::global_permission::GlobalPermission, state::AppState,
 };
 use axum::{
@@ -55,7 +55,7 @@ pub async fn upsert_model(
     let now = chrono::Utc::now().fixed_offset();
     let audit_slug = slug.clone();
 
-    llm_model::Entity::insert(llm_model::ActiveModel {
+    let model = llm_model::ActiveModel {
         slug: Set(slug),
         name: Set(body.name),
         release_date: Set(release_date),
@@ -68,26 +68,37 @@ pub async fn upsert_model(
         median_time_to_first_answer_token: Set(body.median_time_to_first_answer_token),
         created_at: Set(now),
         updated_at: Set(now),
-    })
-    .on_conflict(
-        OnConflict::column(llm_model::Column::Slug)
-            .update_columns([
-                llm_model::Column::Name,
-                llm_model::Column::ReleaseDate,
-                llm_model::Column::CreatorName,
-                llm_model::Column::CreatorSlug,
-                llm_model::Column::Evaluations,
-                llm_model::Column::Pricing,
-                llm_model::Column::MedianOutputTokensPerSecond,
-                llm_model::Column::MedianTimeToFirstTokenSeconds,
-                llm_model::Column::MedianTimeToFirstAnswerToken,
-                llm_model::Column::UpdatedAt,
-            ])
-            .to_owned(),
-    )
-    .exec(&state.db)
-    .await?;
-
-    audit!(state, user, "admin.model.upsert", "llm_model", audit_slug);
+    };
+    let audit = TxnAudit::resolve(&state, &user).await;
+    state
+        .transaction(|txn| {
+            let model = model.clone();
+            let audit_slug = audit_slug.clone();
+            let audit = audit.clone();
+            Box::pin(async move {
+                llm_model::Entity::insert(model)
+                    .on_conflict(
+                        OnConflict::column(llm_model::Column::Slug)
+                            .update_columns([
+                                llm_model::Column::Name,
+                                llm_model::Column::ReleaseDate,
+                                llm_model::Column::CreatorName,
+                                llm_model::Column::CreatorSlug,
+                                llm_model::Column::Evaluations,
+                                llm_model::Column::Pricing,
+                                llm_model::Column::MedianOutputTokensPerSecond,
+                                llm_model::Column::MedianTimeToFirstTokenSeconds,
+                                llm_model::Column::MedianTimeToFirstAnswerToken,
+                                llm_model::Column::UpdatedAt,
+                            ])
+                            .to_owned(),
+                    )
+                    .exec(txn)
+                    .await?;
+                audit_in!(txn, audit, "admin.model.upsert", "llm_model", audit_slug)?;
+                Ok::<_, ApiError>(())
+            })
+        })
+        .await?;
     Ok(Json(()))
 }

@@ -1,6 +1,7 @@
 //! Update user status, tier, and permissions
 
-use crate::audit;
+use crate::audit::TxnAudit;
+use crate::audit_in;
 use crate::entity::sea_orm_active_enums::{UserStatus, UserTier};
 use crate::entity::user;
 use crate::error::ApiError;
@@ -80,6 +81,12 @@ pub async fn update_user(
     let permission = request.permission;
     let payer_id = user_id.clone();
     let payment_change_id = flow_like_types::create_id();
+    let audit = TxnAudit::resolve(&state, &admin).await;
+    let audit_details = serde_json::json!({
+        "status": request.status.as_deref().map(str::to_uppercase),
+        "tier": request.tier.as_deref().map(str::to_uppercase),
+        "permission": request.permission,
+    });
     let (updated, previous_status) = crate::db::retry_transaction(
         &state.db,
         state.db_dialect,
@@ -90,6 +97,8 @@ pub async fn update_user(
             let status = status.clone();
             let tier = tier.clone();
             let payment_change_id = payment_change_id.clone();
+            let audit = audit.clone();
+            let audit_details = audit_details.clone();
             Box::pin(async move {
                 crate::db::coordination::coordinate(txn, "account-quota", &[&payer_id]).await?;
                 crate::db::coordination::coordinate(txn, "payments-owner", &[&payer_id]).await?;
@@ -124,6 +133,14 @@ pub async fn update_user(
                     )
                     .await?;
                 }
+                audit_in!(
+                    txn,
+                    audit,
+                    "admin.user.update",
+                    "user",
+                    payer_id,
+                    audit_details
+                )?;
                 Ok::<_, ApiError>((updated, previous_status))
             })
         },
@@ -131,19 +148,6 @@ pub async fn update_user(
     .await?;
 
     release_if_deactivated(&state, &user_id, &previous_status, &updated.status).await;
-
-    audit!(
-        state,
-        admin,
-        "admin.user.update",
-        "user",
-        user_id,
-        serde_json::json!({
-            "status": request.status.as_deref().map(str::to_uppercase),
-            "tier": request.tier.as_deref().map(str::to_uppercase),
-            "permission": request.permission,
-        })
-    );
 
     Ok(Json(UpdateUserResponse {
         id: updated.id,

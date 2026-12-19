@@ -1,5 +1,6 @@
 use crate::{
-    audit,
+    audit::TxnAudit,
+    audit_in,
     entity::{home_default, template_profile},
     error::ApiError,
     middleware::jwt::AppUser,
@@ -47,10 +48,11 @@ pub async fn delete_profile_template(
         .await?;
     validate_template_id(&profile_id)?;
 
-    let audit_profile_id = profile_id.clone();
+    let audit = TxnAudit::resolve(&state, &user).await;
     let profiles = state
         .transaction(|txn| {
             let profile_id = profile_id.clone();
+            let audit = audit.clone();
             Box::pin(async move {
                 crate::db::coordination::coordinate(txn, "profile-template", &[&profile_id])
                     .await?;
@@ -61,9 +63,16 @@ pub async fn delete_profile_template(
                         .is_some(),
                 )?;
                 let profiles = template_profile::Entity::delete_many()
-                    .filter(template_profile::Column::Id.eq(profile_id))
+                    .filter(template_profile::Column::Id.eq(profile_id.clone()))
                     .exec_with_returning(txn)
                     .await?;
+                audit_in!(
+                    txn,
+                    audit,
+                    "admin.profile.delete",
+                    "profile_template",
+                    profile_id
+                )?;
                 Ok::<_, ApiError>(profiles)
             })
         })
@@ -71,13 +80,6 @@ pub async fn delete_profile_template(
 
     let profiles: Vec<Profile> = profiles.into_iter().map(Profile::from).collect();
 
-    audit!(
-        state,
-        user,
-        "admin.profile.delete",
-        "profile_template",
-        audit_profile_id
-    );
     Ok(Json(profiles))
 }
 

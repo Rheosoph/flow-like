@@ -1,6 +1,7 @@
 use super::register::{self, board_name, display_name, load_users, utc};
 use crate::{
-    audit,
+    audit::TxnAudit,
+    audit_in,
     entity::{app, app_board_score, governance_finding_acceptance},
     error::ApiError,
     middleware::jwt::AppUser,
@@ -323,7 +324,7 @@ pub async fn accept_finding(
             ))
         })?;
     finding_to_accept(&board.assessment, &body)?;
-    let stored = governance_finding_acceptance::ActiveModel {
+    let acceptance = governance_finding_acceptance::ActiveModel {
         id: Set(flow_like_types::create_id()),
         app_id: Set(app_id.clone()),
         board_id: Set(body.board_id.clone()),
@@ -335,27 +336,31 @@ pub async fn accept_finding(
         created_at: Set(now.fixed_offset()),
         expires_at: Set(body.expires_at.map(|at| at.fixed_offset())),
         revoked_at: Set(None),
-    }
-    .insert(&state.db)
-    .await?;
-    register::invalidate(&state).await;
-    audit!(
-        state,
-        user,
-        DECISION,
-        RESOURCE_TYPE,
-        stored.id,
-        json!({
-            "outcome": acceptance_kind_str(body.kind),
-            "title": board.name,
-            "app_id": app_id,
-            "board_id": body.board_id,
-            "rule": body.rule,
-            "fingerprint": body.fingerprint,
-            "reason": reason,
-            "expires_at": body.expires_at,
+    };
+    let details = json!({
+        "outcome": acceptance_kind_str(body.kind),
+        "title": board.name,
+        "app_id": app_id,
+        "board_id": body.board_id,
+        "rule": body.rule,
+        "fingerprint": body.fingerprint,
+        "reason": reason,
+        "expires_at": body.expires_at,
+    });
+    let audit = TxnAudit::resolve(&state, &user).await;
+    let stored = state
+        .transaction(|txn| {
+            let acceptance = acceptance.clone();
+            let details = details.clone();
+            let audit = audit.clone();
+            Box::pin(async move {
+                let stored = acceptance.insert(txn).await?;
+                audit_in!(txn, audit, DECISION, RESOURCE_TYPE, stored.id, details)?;
+                Ok::<_, ApiError>(stored)
+            })
         })
-    );
+        .await?;
+    register::invalidate(&state).await;
     acceptance_dtos(&state.db, vec![stored])
         .await?
         .pop()
@@ -390,30 +395,41 @@ pub async fn revoke_acceptance(
 ) -> Result<StatusCode, ApiError> {
     user.check_global_permission(&state, GlobalPermission::WritePublishing)
         .await?;
-    let revoked = governance_finding_acceptance::Entity::update_many()
-        .filter(governance_finding_acceptance::Column::Id.eq(&acceptance_id))
-        .filter(governance_finding_acceptance::Column::AppId.eq(&app_id))
-        .filter(governance_finding_acceptance::Column::RevokedAt.is_null())
-        .set(governance_finding_acceptance::ActiveModel {
-            revoked_at: Set(Some(Utc::now().fixed_offset())),
-            ..Default::default()
+    let audit = TxnAudit::resolve(&state, &user).await;
+    state
+        .transaction(|txn| {
+            let acceptance_id = acceptance_id.clone();
+            let app_id = app_id.clone();
+            let audit = audit.clone();
+            Box::pin(async move {
+                let revoked = governance_finding_acceptance::Entity::update_many()
+                    .filter(governance_finding_acceptance::Column::Id.eq(&acceptance_id))
+                    .filter(governance_finding_acceptance::Column::AppId.eq(&app_id))
+                    .filter(governance_finding_acceptance::Column::RevokedAt.is_null())
+                    .set(governance_finding_acceptance::ActiveModel {
+                        revoked_at: Set(Some(Utc::now().fixed_offset())),
+                        ..Default::default()
+                    })
+                    .exec(txn)
+                    .await?;
+                if revoked.rows_affected == 0 {
+                    return Err(ApiError::not_found(format!(
+                        "No active acceptance {acceptance_id} in project {app_id}"
+                    )));
+                }
+                audit_in!(
+                    txn,
+                    audit,
+                    DECISION,
+                    RESOURCE_TYPE,
+                    acceptance_id,
+                    json!({ "outcome": "revoke", "app_id": app_id })
+                )?;
+                Ok::<_, ApiError>(())
+            })
         })
-        .exec(&state.db)
         .await?;
-    if revoked.rows_affected == 0 {
-        return Err(ApiError::not_found(format!(
-            "No active acceptance {acceptance_id} in project {app_id}"
-        )));
-    }
     register::invalidate(&state).await;
-    audit!(
-        state,
-        user,
-        DECISION,
-        RESOURCE_TYPE,
-        acceptance_id,
-        json!({ "outcome": "revoke", "app_id": app_id })
-    );
     Ok(StatusCode::NO_CONTENT)
 }
 

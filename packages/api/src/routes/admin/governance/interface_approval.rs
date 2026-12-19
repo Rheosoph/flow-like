@@ -1,5 +1,5 @@
 use crate::{
-    audit, entity::app, error::ApiError, middleware::jwt::AppUser,
+    audit::TxnAudit, audit_in, entity::app, error::ApiError, middleware::jwt::AppUser,
     permission::global_permission::GlobalPermission,
     routes::app::interface_approval::InterfaceApproval, state::AppState,
 };
@@ -54,16 +54,27 @@ pub async fn set_interface_approval(
 ) -> Result<Json<InterfaceApproval>, ApiError> {
     user.check_global_permission(&state, GlobalPermission::Admin)
         .await?;
-    store(&state.db, &app_id, body.approved).await?;
+    let audit = TxnAudit::resolve(&state, &user).await;
+    state
+        .transaction(|txn| {
+            let app_id = app_id.clone();
+            let approved = body.approved;
+            let audit = audit.clone();
+            Box::pin(async move {
+                store(txn, &app_id, approved).await?;
+                audit_in!(
+                    txn,
+                    audit,
+                    AUDIT_ACTION,
+                    "App",
+                    app_id,
+                    serde_json::json!({ "app_id": app_id, "approved": approved })
+                )?;
+                Ok::<_, ApiError>(())
+            })
+        })
+        .await?;
     super::register::invalidate(&state).await;
-    audit!(
-        state,
-        user,
-        AUDIT_ACTION,
-        "App",
-        app_id,
-        serde_json::json!({ "app_id": app_id, "approved": body.approved })
-    );
     Ok(Json(body))
 }
 
