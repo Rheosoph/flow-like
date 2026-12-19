@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import type { IBot } from "../../state/backend-state/bot-state";
 import type { IConversationMember } from "../../state/backend-state/inbox-state";
 import {
 	botsWithoutOwnerMemory,
@@ -25,7 +26,7 @@ const room = (members: IConversationMember[], extra = {}) => ({
 	...extra,
 });
 
-const ownBots = [
+const ownBots: Pick<IBot, "id" | "capabilities">[] = [
 	{ id: "bot_scout", capabilities: ["memory"] },
 	{ id: "bot_helper", capabilities: [] },
 ];
