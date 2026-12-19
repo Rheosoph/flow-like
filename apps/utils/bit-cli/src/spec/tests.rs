@@ -266,7 +266,7 @@ fn openrouter_catalog_contains_publishable_hosted_media() {
     .unwrap();
     let planned = plan(&bundle, HUB).unwrap();
     let repeated = plan(&bundle, HUB).unwrap();
-    assert_eq!(planned.len(), 89);
+    assert_eq!(planned.len(), 91);
     assert_eq!(
         planned.iter().map(|entry| &entry.id).collect::<Vec<_>>(),
         repeated.iter().map(|entry| &entry.id).collect::<Vec<_>>(),
@@ -335,7 +335,7 @@ fn openrouter_catalog_contains_publishable_hosted_media() {
     assert_eq!(
         kinds,
         BTreeMap::from([
-            ("ImageGeneration".into(), 31),
+            ("ImageGeneration".into(), 33),
             ("Stt".into(), 27),
             ("Tts".into(), 31),
         ])

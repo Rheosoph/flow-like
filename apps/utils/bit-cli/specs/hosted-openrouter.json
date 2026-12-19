@@ -1769,6 +1769,74 @@
 			}
 		},
 		{
+			"ref": "openrouter-google-gemini-nano-banana-3",
+			"id": "h61ab1j77xgn4jmcrzhpp66d",
+			"type": "ImageGeneration",
+			"authors": ["Google"],
+			"repository": "https://openrouter.ai/google/gemini-nano-banana-3",
+			"size": 0,
+			"dependencies": [],
+			"parameters": {
+				"provider": {
+					"provider_name": "hosted:openrouter",
+					"model_id": "google/gemini-nano-banana-3"
+				},
+				"pricing": { "request_micro_usd": 50400 }
+			},
+			"meta": {
+				"en": {
+					"name": "Nano Banana 3",
+					"description": "Turn a description into a detailed picture for a poster, invitation or presentation. Include the words you want to appear in the design.",
+					"long_description": "For a garden party invitation, describe the flowers, where the title should go and the exact date to print. Choose a tall picture for a phone screen or a wide one for a slide. Check the lettering before you share it.\n\nThis Bit creates one image at a time from a written description. It supports sizes up to 2K. You can try another layout by changing the description.",
+					"tags": [
+						"google",
+						"hosted",
+						"openrouter",
+						"image-generation",
+						"design"
+					],
+					"use_case": "Create a poster with a short headline and room for event details.",
+					"website": "https://openrouter.ai/google/gemini-nano-banana-3",
+					"docs_url": "https://openrouter.ai/docs/guides/overview/multimodal/image-generation",
+					"icon": "https://cdn.flow-like.com/media/google.webp"
+				}
+			}
+		},
+		{
+			"ref": "openrouter-meta-muse-image-2",
+			"id": "mmf1vxl2b3y463p18gmwginz",
+			"type": "ImageGeneration",
+			"authors": ["Meta"],
+			"repository": "https://openrouter.ai/meta/muse-image-2",
+			"size": 0,
+			"dependencies": [],
+			"parameters": {
+				"provider": {
+					"provider_name": "hosted:openrouter",
+					"model_id": "meta/muse-image-2"
+				},
+				"pricing": { "request_micro_usd": 10000 }
+			},
+			"meta": {
+				"en": {
+					"name": "Muse Image 2",
+					"description": "Try out a visual idea before you arrange a photo shoot. Describe the scene to create a product photo, illustration or social post.",
+					"long_description": "Start with the subject and setting, such as a jar of honey on a breakfast table in morning light. Ask for a close-up to show the label or a wider view with space for a headline.\n\nEach request creates one new image from your words. Choose a square for a social post or a wide frame for a website banner.",
+					"tags": [
+						"meta",
+						"hosted",
+						"openrouter",
+						"image-generation",
+						"illustration"
+					],
+					"use_case": "Explore different settings for a product photo.",
+					"website": "https://openrouter.ai/meta/muse-image-2",
+					"docs_url": "https://openrouter.ai/docs/guides/overview/multimodal/image-generation",
+					"icon": "https://cdn.flow-like.com/media/meta.webp"
+				}
+			}
+		},
+		{
 			"ref": "openrouter-sourceful-riverflow-v2-6-pro",
 			"id": "or2f647dfcb52073ee6145a3",
 			"type": "ImageGeneration",

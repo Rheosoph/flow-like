@@ -141,8 +141,8 @@ license files.
 
 ### Publish the OpenRouter catalog
 
-`specs/hosted-openrouter.json` contains 89 hosted Bits: 31 text-to-speech,
-27 speech-to-text, and 31 image generation models.
+`specs/hosted-openrouter.json` contains 91 hosted Bits covering 31 text-to-speech,
+27 speech-to-text, and 33 image generation models.
 The target Hub needs the corresponding hosted API routes and a
 server-side `OPENROUTER_API_KEY`. The bundle contains
 model identifiers and metadata, with no credentials or model downloads.
@@ -157,16 +157,19 @@ ID on the first push. For hosted entries without files, the CLI uses that ID to
 apply parameter updates when the Hub reuses an existing entry. The printed IDs
 are the catalog IDs to select in a profile or pin to a bot.
 
-Model IDs, default voices, and upstream tariffs were checked against
-OpenRouter on 2026-11-05. Each entry links to its upstream model. These catalog
-prices feed usage accounting. Audio prices use integer micro-USD per million
+The Nano Banana 3 and Muse Image 2 entries use OpenRouter prices from 2026-12-18.
+The rest of the bundle was checked on 2026-11-05. Each entry links to its
+upstream model. The Hub uses the listed prices to track usage.
+Audio prices use integer micro-USD per million
 input characters, UTF-8 bytes, or audio seconds. Deploy the Hub's catalog audio
-tariff support before relying on these rates; older servers use their built-in
+tariff support before relying on these rates. Older servers use their built-in
 audio tariff. Models without a voice catalog use the provider's default voice.
 Speech clients must honor a Bit's `max_input_characters` when splitting text.
 
 Image prices reserve the highest supported per-image charge, including resolution
-and quality variants. OpenRouter's reported cost determines the final charge when
+and quality variants. For Nano Banana 3 the reservation uses Google's
+[estimated 2K output](https://cloud.google.com/model-garden/pricing) of 1,680 tokens
+at $30 per million. OpenRouter's reported cost determines the final charge when
 available. Free variants remain subject to upstream capacity and usage limits.
 
 The bundle excludes PCM-only speech, audio priced by output duration or tokens,
