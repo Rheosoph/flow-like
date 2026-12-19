@@ -797,6 +797,7 @@
 				OTHER_LDFLAGS = (
 					"-lz",
 					"-liconv",
+					"-lresolv",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.flow-like.app;
 				PRODUCT_NAME = "Flow Like";
@@ -877,6 +878,7 @@
 				OTHER_LDFLAGS = (
 					"-lz",
 					"-liconv",
+					"-lresolv",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.flow-like.app;
 				PRODUCT_NAME = "Flow Like";
