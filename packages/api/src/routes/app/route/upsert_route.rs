@@ -1,13 +1,15 @@
 use crate::{
-    audit_branch, ensure_permission, entity::event, error::ApiError, middleware::jwt::AppUser,
-    permission::role_permission::RolePermissions, state::AppState,
+    audit::TxnAudit, audit_branch_in, ensure_permission, entity::event, error::ApiError,
+    middleware::jwt::AppUser, permission::role_permission::RolePermissions, state::AppState,
 };
 use axum::{
     Extension, Json,
     extract::{Path, State},
 };
 use sea_orm::sea_query::Expr;
-use sea_orm::{ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter};
+use sea_orm::{
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter,
+};
 use serde::Deserialize;
 use utoipa::ToSchema;
 
@@ -61,30 +63,44 @@ pub async fn create_route(
 ) -> Result<Json<RouteMapping>, ApiError> {
     ensure_permission!(user, &app_id, &state, RolePermissions::WriteEvents);
 
-    let model = event::Entity::find_by_id(&body.event_id)
-        .filter(event::Column::AppId.eq(&app_id))
-        .one(&state.db)
-        .await?
-        .ok_or(ApiError::NOT_FOUND)?;
+    let audit = TxnAudit::resolve(&state, &user).await;
 
-    if body.is_default {
-        clear_default_flag(&state, &app_id).await?;
-    }
+    let updated = state
+        .transaction(|txn| {
+            let app_id = app_id.clone();
+            let event_id = body.event_id.clone();
+            let path = body.path.clone();
+            let is_default = body.is_default;
+            let audit = audit.clone();
+            Box::pin(async move {
+                let model = event::Entity::find_by_id(&event_id)
+                    .filter(event::Column::AppId.eq(&app_id))
+                    .one(txn)
+                    .await?
+                    .ok_or(ApiError::NOT_FOUND)?;
 
-    let mut active: event::ActiveModel = model.into();
-    active.route = Set(Some(body.path.clone()));
-    active.is_default = Set(body.is_default);
-    let updated = active.update(&state.db).await?;
+                if is_default {
+                    clear_default_flag(txn, &app_id).await?;
+                }
 
-    audit_branch!(
-        state,
-        user,
-        app_id,
-        "route.create",
-        "Route",
-        updated.id,
-        serde_json::json!({ "is_default": updated.is_default })
-    );
+                let mut active: event::ActiveModel = model.into();
+                active.route = Set(Some(path));
+                active.is_default = Set(is_default);
+                let updated = active.update(txn).await?;
+
+                audit_branch_in!(
+                    txn,
+                    audit,
+                    app_id,
+                    "route.create",
+                    "Route",
+                    updated.id,
+                    serde_json::json!({ "is_default": updated.is_default })
+                )?;
+                Ok::<_, ApiError>(updated)
+            })
+        })
+        .await?;
 
     Ok(Json(RouteMapping {
         id: updated.id.clone(),
@@ -125,77 +141,85 @@ pub async fn update_route(
 ) -> Result<Json<RouteMapping>, ApiError> {
     ensure_permission!(user, &app_id, &state, RolePermissions::WriteEvents);
 
-    let model = event::Entity::find_by_id(&route_id)
-        .filter(event::Column::AppId.eq(&app_id))
-        .one(&state.db)
-        .await?
-        .ok_or(ApiError::NOT_FOUND)?;
+    let audit = TxnAudit::resolve(&state, &user).await;
 
-    let path = model.route.clone().ok_or(ApiError::NOT_FOUND)?;
-    // Default-ness belongs to the path, so it travels with it when the path is
-    // reassigned. Callers that only move a route omit `isDefault`, and forcing
-    // false there silently drops the app's entry point.
-    let inherited_default = model.is_default;
+    let (updated, path) = state
+        .transaction(|txn| {
+            let app_id = app_id.clone();
+            let route_id = route_id.clone();
+            let body_event_id = body.event_id.clone();
+            let body_is_default = body.is_default;
+            let audit = audit.clone();
+            Box::pin(async move {
+                let model = event::Entity::find_by_id(&route_id)
+                    .filter(event::Column::AppId.eq(&app_id))
+                    .one(txn)
+                    .await?
+                    .ok_or(ApiError::NOT_FOUND)?;
 
-    if body.is_default == Some(true) {
-        clear_default_flag(&state, &app_id).await?;
-    }
+                let path = model.route.clone().ok_or(ApiError::NOT_FOUND)?;
+                // Default-ness belongs to the path, so it travels with it when the path is
+                // reassigned. Callers that only move a route omit `isDefault`, and forcing
+                // false there silently drops the app's entry point.
+                let inherited_default = model.is_default;
 
-    let mut active: event::ActiveModel = model.into();
-    if let Some(event_id) = &body.event_id {
-        // Reassign this route path to a different event
-        let target = event::Entity::find_by_id(event_id)
-            .filter(event::Column::AppId.eq(&app_id))
-            .one(&state.db)
-            .await?
-            .ok_or(ApiError::NOT_FOUND)?;
+                if body_is_default == Some(true) {
+                    clear_default_flag(txn, &app_id).await?;
+                }
 
-        // Clear route from old event
-        active.route = Set(None);
-        active.is_default = Set(false);
-        active.update(&state.db).await?;
+                let mut active: event::ActiveModel = model.into();
+                if let Some(event_id) = &body_event_id {
+                    // Reassign this route path to a different event
+                    let target = event::Entity::find_by_id(event_id)
+                        .filter(event::Column::AppId.eq(&app_id))
+                        .one(txn)
+                        .await?
+                        .ok_or(ApiError::NOT_FOUND)?;
 
-        // Set route on new event
-        let mut target_active: event::ActiveModel = target.into();
-        target_active.route = Set(Some(path.clone()));
-        target_active.is_default = Set(body.is_default.unwrap_or(inherited_default));
-        let updated = target_active.update(&state.db).await?;
+                    // Clear route from old event
+                    active.route = Set(None);
+                    active.is_default = Set(false);
+                    active.update(txn).await?;
 
-        audit_branch!(
-            state,
-            user,
-            app_id,
-            "route.reassign",
-            "Route",
-            updated.id,
-            serde_json::json!({
-                "previous_event_id": route_id,
-                "is_default": updated.is_default,
+                    // Set route on new event
+                    let mut target_active: event::ActiveModel = target.into();
+                    target_active.route = Set(Some(path.clone()));
+                    target_active.is_default = Set(body_is_default.unwrap_or(inherited_default));
+                    let updated = target_active.update(txn).await?;
+
+                    audit_branch_in!(
+                        txn,
+                        audit,
+                        app_id,
+                        "route.reassign",
+                        "Route",
+                        updated.id,
+                        serde_json::json!({
+                            "previous_event_id": route_id,
+                            "is_default": updated.is_default,
+                        })
+                    )?;
+                    return Ok((updated, path));
+                }
+
+                if let Some(is_default) = body_is_default {
+                    active.is_default = Set(is_default);
+                }
+                let updated = active.update(txn).await?;
+
+                audit_branch_in!(
+                    txn,
+                    audit,
+                    app_id,
+                    "route.update",
+                    "Route",
+                    updated.id,
+                    serde_json::json!({ "is_default": updated.is_default })
+                )?;
+                Ok::<_, ApiError>((updated, path))
             })
-        );
-
-        return Ok(Json(RouteMapping {
-            id: updated.id.clone(),
-            path,
-            event_id: updated.id,
-            is_default: updated.is_default,
-        }));
-    }
-
-    if let Some(is_default) = body.is_default {
-        active.is_default = Set(is_default);
-    }
-    let updated = active.update(&state.db).await?;
-
-    audit_branch!(
-        state,
-        user,
-        app_id,
-        "route.update",
-        "Route",
-        updated.id,
-        serde_json::json!({ "is_default": updated.is_default })
-    );
+        })
+        .await?;
 
     Ok(Json(RouteMapping {
         id: updated.id.clone(),
@@ -205,12 +229,12 @@ pub async fn update_route(
     }))
 }
 
-async fn clear_default_flag(state: &AppState, app_id: &str) -> Result<(), ApiError> {
+async fn clear_default_flag<C: ConnectionTrait>(db: &C, app_id: &str) -> Result<(), ApiError> {
     event::Entity::update_many()
         .filter(event::Column::AppId.eq(app_id))
         .filter(event::Column::IsDefault.eq(true))
         .col_expr(event::Column::IsDefault, Expr::value(false))
-        .exec(&state.db)
+        .exec(db)
         .await?;
 
     Ok(())

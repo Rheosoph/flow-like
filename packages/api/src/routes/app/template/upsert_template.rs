@@ -1,5 +1,6 @@
 use crate::{
-    audit_branch,
+    audit::TxnAudit,
+    audit_branch_in,
     deletion::{DeletionRoot, job},
     ensure_permission,
     entity::{meta, template},
@@ -217,28 +218,31 @@ pub async fn upsert_template(
 
     template.updated_at = Set(chrono::Utc::now().fixed_offset());
     let cancelled_id = app_upsert.0.clone();
+    let audit = TxnAudit::resolve(&state, &user).await;
     state
         .transaction(|txn| {
             let template = template.clone();
             let cancelled_id = cancelled_id.clone();
+            let app_id = app_id.clone();
+            let audit = audit.clone();
             Box::pin(async move {
                 // The create branch cancels too, but a `202` leaves the
                 // template row present until the drain reaches `DeleteRoot`,
                 // so re-publishing its id lands here rather than there.
                 job::cancel(txn, DeletionRoot::Template, &cancelled_id).await?;
                 template.update(txn).await?;
+                audit_branch_in!(
+                    txn,
+                    audit,
+                    app_id,
+                    "template.update",
+                    "Template",
+                    cancelled_id
+                )?;
                 Ok::<_, ApiError>(())
             })
         })
         .await?;
 
-    audit_branch!(
-        state,
-        user,
-        app_id,
-        "template.update",
-        "Template",
-        app_upsert.0
-    );
     Ok(Json(app_upsert))
 }

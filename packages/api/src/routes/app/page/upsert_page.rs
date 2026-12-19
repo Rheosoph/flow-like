@@ -1,5 +1,6 @@
 use crate::{
-    audit_branch, ensure_permission,
+    audit::TxnAudit,
+    audit_branch_in, ensure_permission,
     entity::page,
     error::ApiError,
     middleware::jwt::AppUser,
@@ -223,14 +224,33 @@ pub(crate) async fn save_page(
     if is_new {
         row.created_at = Set(chrono::Utc::now().fixed_offset());
     }
+    let audit_details =
+        (!retargeted.is_empty()).then(|| retarget_audit_details(&board_id, &retargeted));
+    let audit = TxnAudit::resolve(&state, &user).await;
     state
         .transaction(|txn| {
             let row = row.clone();
+            let app_id = app_id.clone();
+            let page_id = page_id.clone();
+            let audit_details = audit_details.clone();
+            let audit = audit.clone();
             Box::pin(async move {
                 if is_new {
                     page::Entity::insert(row).exec(txn).await?;
                 } else {
                     row.update(txn).await?;
+                }
+                match audit_details {
+                    None => audit_branch_in!(txn, audit, app_id, "page.upsert", "Page", page_id)?,
+                    Some(details) => audit_branch_in!(
+                        txn,
+                        audit,
+                        app_id,
+                        "page.upsert",
+                        "Page",
+                        page_id,
+                        details
+                    )?,
                 }
                 Ok::<(), ApiError>(())
             })
@@ -245,19 +265,6 @@ pub(crate) async fn save_page(
         .await;
     }
 
-    if retargeted.is_empty() {
-        audit_branch!(state, user, app_id, "page.upsert", "Page", page_id);
-    } else {
-        audit_branch!(
-            state,
-            user,
-            app_id,
-            "page.upsert",
-            "Page",
-            page_id,
-            retarget_audit_details(&board_id, &retargeted)
-        );
-    }
     Ok(Json(page))
 }
 

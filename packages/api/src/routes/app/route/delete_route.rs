@@ -1,6 +1,6 @@
 use crate::{
-    audit_branch, ensure_permission, entity::event, error::ApiError, middleware::jwt::AppUser,
-    permission::role_permission::RolePermissions, state::AppState,
+    audit::TxnAudit, audit_branch_in, ensure_permission, entity::event, error::ApiError,
+    middleware::jwt::AppUser, permission::role_permission::RolePermissions, state::AppState,
 };
 use axum::{
     Extension,
@@ -38,18 +38,30 @@ pub async fn delete_route(
 ) -> Result<StatusCode, ApiError> {
     ensure_permission!(user, &app_id, &state, RolePermissions::WriteEvents);
 
-    let model = event::Entity::find_by_id(&route_id)
-        .filter(event::Column::AppId.eq(&app_id))
-        .one(&state.db)
-        .await?
-        .ok_or(ApiError::NOT_FOUND)?;
+    let audit = TxnAudit::resolve(&state, &user).await;
 
-    let mut active: event::ActiveModel = model.into();
-    active.route = Set(None);
-    active.is_default = Set(false);
-    active.update(&state.db).await?;
+    state
+        .transaction(|txn| {
+            let app_id = app_id.clone();
+            let route_id = route_id.clone();
+            let audit = audit.clone();
+            Box::pin(async move {
+                let model = event::Entity::find_by_id(&route_id)
+                    .filter(event::Column::AppId.eq(&app_id))
+                    .one(txn)
+                    .await?
+                    .ok_or(ApiError::NOT_FOUND)?;
 
-    audit_branch!(state, user, app_id, "route.delete", "Route", route_id);
+                let mut active: event::ActiveModel = model.into();
+                active.route = Set(None);
+                active.is_default = Set(false);
+                active.update(txn).await?;
+
+                audit_branch_in!(txn, audit, app_id, "route.delete", "Route", route_id)?;
+                Ok::<_, ApiError>(())
+            })
+        })
+        .await?;
 
     Ok(StatusCode::NO_CONTENT)
 }

@@ -1,7 +1,7 @@
 use super::types::ShowcaseSettings;
 use crate::{
-    audit_branch, ensure_permission, entity::app, error::ApiError, middleware::jwt::AppUser,
-    permission::role_permission::RolePermissions, state::AppState,
+    audit::TxnAudit, audit_branch_in, ensure_permission, entity::app, error::ApiError,
+    middleware::jwt::AppUser, permission::role_permission::RolePermissions, state::AppState,
 };
 use axum::{
     Extension, Json,
@@ -87,18 +87,29 @@ pub async fn put_showcase_settings(
     let mut active = row.into_active_model();
     active.showcase = Set(Some(encoded.clone()));
     active.updated_at = Set(chrono::Utc::now().fixed_offset());
-    active.update(&state.db).await?;
+    let audit = TxnAudit::resolve(&state, &user).await;
+    state
+        .transaction(|txn| {
+            let active = active.clone();
+            let audit = audit.clone();
+            let app_id = app_id.clone();
+            let encoded = encoded.clone();
+            Box::pin(async move {
+                active.update(txn).await?;
+                audit_branch_in!(
+                    txn,
+                    audit,
+                    app_id,
+                    "app.settings.showcase",
+                    "App",
+                    app_id,
+                    encoded
+                )?;
+                Ok::<_, ApiError>(())
+            })
+        })
+        .await?;
     super::evict(&state, &app_id);
-
-    audit_branch!(
-        state,
-        user,
-        app_id,
-        "app.settings.showcase",
-        "App",
-        app_id,
-        encoded
-    );
 
     Ok(Json(settings))
 }

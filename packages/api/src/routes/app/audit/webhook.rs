@@ -10,8 +10,13 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use crate::{
-    audit::export, audit_branch, ensure_permission, entity::audit_export_target, error::ApiError,
-    middleware::jwt::AppUser, permission::role_permission::RolePermissions, state::AppState,
+    audit::{TxnAudit, export},
+    audit_branch_in, ensure_permission,
+    entity::audit_export_target,
+    error::ApiError,
+    middleware::jwt::AppUser,
+    permission::role_permission::RolePermissions,
+    state::AppState,
     utils::crypto::encrypt_secret,
 };
 
@@ -146,62 +151,77 @@ pub async fn put_webhook(
     let active = body.active.unwrap_or(true);
     let now = Utc::now().trunc_subsecs(3).fixed_offset();
 
-    let existing = audit_export_target::Entity::find_by_id(&app_id)
-        .one(&state.db)
-        .await?;
-    let (target, secret) = match existing {
-        Some(existing) => {
-            let target = audit_export_target::Entity::update_many()
-                .set(audit_export_target::ActiveModel {
-                    url: Set(url.to_owned()),
-                    active: Set(active),
-                    failures: Set(0),
-                    next_attempt_at: Set(None),
-                    last_error: Set(None),
-                    ..Default::default()
-                })
-                .col_expr(
-                    audit_export_target::Column::UpdatedAt,
-                    export::configuration_revision(now),
-                )
-                .filter(audit_export_target::Column::AppId.eq(&app_id))
-                .filter(audit_export_target::Column::Secret.eq(existing.secret))
-                .exec_with_returning(&state.db)
-                .await?
-                .into_iter()
-                .next()
-                .ok_or_else(|| ApiError::conflict("The audit webhook changed; save it again"))?;
-            (target, None)
-        }
-        None => {
-            let secret = export::new_secret()?;
-            let target = audit_export_target::ActiveModel {
-                app_id: Set(app_id.clone()),
-                url: Set(url.to_owned()),
-                secret: Set(encrypt_secret(&secret, &state.encryption_key)),
-                active: Set(active),
-                evidence_cursor: Set(0),
-                activity_cursor: Set(0),
-                failures: Set(0),
-                next_attempt_at: Set(None),
-                last_delivered_at: Set(None),
-                last_error: Set(None),
-                created_at: Set(now),
-                updated_at: Set(now),
-            };
-            (target.insert(&state.db).await?, Some(secret))
-        }
-    };
+    let audit = TxnAudit::resolve(&state, &user).await;
+    let encryption_key = state.encryption_key;
+    let (target, secret) = state
+        .transaction(|txn| {
+            let app_id = app_id.clone();
+            let url = url.to_owned();
+            let audit = audit.clone();
+            Box::pin(async move {
+                let url = url.as_str();
+                let existing = audit_export_target::Entity::find_by_id(&app_id)
+                    .one(txn)
+                    .await?;
+                let (target, secret) = match existing {
+                    Some(existing) => {
+                        let target = audit_export_target::Entity::update_many()
+                            .set(audit_export_target::ActiveModel {
+                                url: Set(url.to_owned()),
+                                active: Set(active),
+                                failures: Set(0),
+                                next_attempt_at: Set(None),
+                                last_error: Set(None),
+                                ..Default::default()
+                            })
+                            .col_expr(
+                                audit_export_target::Column::UpdatedAt,
+                                export::configuration_revision(now),
+                            )
+                            .filter(audit_export_target::Column::AppId.eq(&app_id))
+                            .filter(audit_export_target::Column::Secret.eq(existing.secret))
+                            .exec_with_returning(txn)
+                            .await?
+                            .into_iter()
+                            .next()
+                            .ok_or_else(|| {
+                                ApiError::conflict("The audit webhook changed; save it again")
+                            })?;
+                        (target, None)
+                    }
+                    None => {
+                        let secret = export::new_secret()?;
+                        let target = audit_export_target::ActiveModel {
+                            app_id: Set(app_id.clone()),
+                            url: Set(url.to_owned()),
+                            secret: Set(encrypt_secret(&secret, &encryption_key)),
+                            active: Set(active),
+                            evidence_cursor: Set(0),
+                            activity_cursor: Set(0),
+                            failures: Set(0),
+                            next_attempt_at: Set(None),
+                            last_delivered_at: Set(None),
+                            last_error: Set(None),
+                            created_at: Set(now),
+                            updated_at: Set(now),
+                        };
+                        (target.insert(txn).await?, Some(secret))
+                    }
+                };
 
-    audit_branch!(
-        state,
-        user,
-        app_id,
-        "audit.export.webhook.set",
-        "AuditExportTarget",
-        app_id,
-        serde_json::json!({ "created": secret.is_some(), "active": active })
-    );
+                audit_branch_in!(
+                    txn,
+                    audit,
+                    app_id,
+                    "audit.export.webhook.set",
+                    "AuditExportTarget",
+                    app_id,
+                    serde_json::json!({ "created": secret.is_some(), "active": active })
+                )?;
+                Ok::<_, ApiError>((target, secret))
+            })
+        })
+        .await?;
 
     let mut view = AuditWebhookView::from(&target);
     view.secret = secret;
@@ -234,30 +254,42 @@ pub async fn rotate_webhook_secret(
 ) -> Result<Json<AuditWebhookSecret>, ApiError> {
     ensure_permission!(user, &app_id, &state, RolePermissions::Owner);
     let secret = export::new_secret()?;
-    let updated = audit_export_target::Entity::update_many()
-        .col_expr(
-            audit_export_target::Column::Secret,
-            Expr::value(encrypt_secret(&secret, &state.encryption_key)),
-        )
-        .col_expr(
-            audit_export_target::Column::UpdatedAt,
-            export::configuration_revision(Utc::now().fixed_offset()),
-        )
-        .filter(audit_export_target::Column::AppId.eq(&app_id))
-        .exec(&state.db)
-        .await?;
-    if updated.rows_affected == 0 {
-        return Err(no_webhook());
-    }
+    let audit = TxnAudit::resolve(&state, &user).await;
+    let sealed_secret = encrypt_secret(&secret, &state.encryption_key);
+    state
+        .transaction(|txn| {
+            let app_id = app_id.clone();
+            let sealed_secret = sealed_secret.clone();
+            let audit = audit.clone();
+            Box::pin(async move {
+                let updated = audit_export_target::Entity::update_many()
+                    .col_expr(
+                        audit_export_target::Column::Secret,
+                        Expr::value(sealed_secret),
+                    )
+                    .col_expr(
+                        audit_export_target::Column::UpdatedAt,
+                        export::configuration_revision(Utc::now().fixed_offset()),
+                    )
+                    .filter(audit_export_target::Column::AppId.eq(&app_id))
+                    .exec(txn)
+                    .await?;
+                if updated.rows_affected == 0 {
+                    return Err(no_webhook());
+                }
 
-    audit_branch!(
-        state,
-        user,
-        app_id,
-        "audit.export.webhook.rotate",
-        "AuditExportTarget",
-        app_id
-    );
+                audit_branch_in!(
+                    txn,
+                    audit,
+                    app_id,
+                    "audit.export.webhook.rotate",
+                    "AuditExportTarget",
+                    app_id
+                )?;
+                Ok::<_, ApiError>(())
+            })
+        })
+        .await?;
 
     Ok(Json(AuditWebhookSecret { secret }))
 }
@@ -287,21 +319,31 @@ pub async fn delete_webhook(
     Path(app_id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     ensure_permission!(user, &app_id, &state, RolePermissions::Owner);
-    let deleted = audit_export_target::Entity::delete_by_id(&app_id)
-        .exec(&state.db)
-        .await?;
-    if deleted.rows_affected == 0 {
-        return Err(no_webhook());
-    }
+    let audit = TxnAudit::resolve(&state, &user).await;
+    state
+        .transaction(|txn| {
+            let app_id = app_id.clone();
+            let audit = audit.clone();
+            Box::pin(async move {
+                let deleted = audit_export_target::Entity::delete_by_id(&app_id)
+                    .exec(txn)
+                    .await?;
+                if deleted.rows_affected == 0 {
+                    return Err(no_webhook());
+                }
 
-    audit_branch!(
-        state,
-        user,
-        app_id,
-        "audit.export.webhook.delete",
-        "AuditExportTarget",
-        app_id
-    );
+                audit_branch_in!(
+                    txn,
+                    audit,
+                    app_id,
+                    "audit.export.webhook.delete",
+                    "AuditExportTarget",
+                    app_id
+                )?;
+                Ok::<_, ApiError>(())
+            })
+        })
+        .await?;
 
     Ok(StatusCode::NO_CONTENT)
 }

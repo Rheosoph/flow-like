@@ -1,6 +1,6 @@
 use crate::{
-    audit_branch, ensure_permission, entity::widget, error::ApiError, middleware::jwt::AppUser,
-    permission::role_permission::RolePermissions, state::AppState,
+    audit::TxnAudit, audit_branch_in, ensure_permission, entity::widget, error::ApiError,
+    middleware::jwt::AppUser, permission::role_permission::RolePermissions, state::AppState,
 };
 use axum::{
     Extension, Json,
@@ -72,30 +72,41 @@ pub async fn create_widget_version(
 
     // upsert_widget keeps this column in step with the stored widget; publishing
     // moves the working copy too, so the row would otherwise name a stale version.
-    widget::Entity::update_many()
-        .filter(widget::Column::Id.eq(&widget_id))
-        .filter(widget::Column::AppId.eq(&app_id))
-        .col_expr(
-            widget::Column::Version,
-            Expr::value(Some(format!("{}.{}.{}", version.0, version.1, version.2))),
-        )
-        .col_expr(
-            widget::Column::UpdatedAt,
-            Expr::value(chrono::Utc::now().fixed_offset()),
-        )
-        .exec(&state.db)
+    let audit = TxnAudit::resolve(&state, &user).await;
+    state
+        .transaction(|txn| {
+            let app_id = app_id.clone();
+            let widget_id = widget_id.clone();
+            let audit = audit.clone();
+            Box::pin(async move {
+                widget::Entity::update_many()
+                    .filter(widget::Column::Id.eq(&widget_id))
+                    .filter(widget::Column::AppId.eq(&app_id))
+                    .col_expr(
+                        widget::Column::Version,
+                        Expr::value(Some(format!("{}.{}.{}", version.0, version.1, version.2))),
+                    )
+                    .col_expr(
+                        widget::Column::UpdatedAt,
+                        Expr::value(chrono::Utc::now().fixed_offset()),
+                    )
+                    .exec(txn)
+                    .await?;
+                audit_branch_in!(
+                    txn,
+                    audit,
+                    app_id,
+                    "widget.version",
+                    "Widget",
+                    widget_id,
+                    serde_json::json!({ "version": version })
+                )?;
+                Ok::<(), ApiError>(())
+            })
+        })
         .await?;
 
     guard.release().await;
-    audit_branch!(
-        state,
-        user,
-        app_id,
-        "widget.version",
-        "Widget",
-        widget_id,
-        serde_json::json!({ "version": version })
-    );
 
     Ok(Json(version))
 }

@@ -1,5 +1,6 @@
 use crate::{
-    audit_branch,
+    audit::TxnAudit,
+    audit_branch_in,
     db::delete_in_batches,
     ensure_permission,
     entity::{app, membership, publication_log, sea_orm_active_enums::Visibility},
@@ -180,6 +181,11 @@ pub async fn change_visibility(
 
     let request_id = create_id();
     let log_id = create_id();
+    let action = match transition {
+        Transition::Toggle | Transition::PublicSwap => "app.visibility",
+        Transition::Review => "app.visibility.request",
+    };
+    let audit = TxnAudit::resolve(&state, &user).await;
 
     state
         .transaction(|txn| {
@@ -189,7 +195,9 @@ pub async fn change_visibility(
             let request_id = request_id.clone();
             let log_id = log_id.clone();
             let plan = plan.clone();
+            let audit = audit.clone();
             Box::pin(async move {
+                let audited_visibility = target.clone();
                 flow_like_db::coordination::app_capacity(txn, &app_id).await?;
                 crate::db::coordination::coordinate(txn, "payments-app", &[&app_id]).await?;
                 let app = app::Entity::find_by_id(&app_id)
@@ -230,7 +238,7 @@ pub async fn change_visibility(
 
                         new_request(
                             request_id.clone(),
-                            &PublicationTarget::App(app_id),
+                            &PublicationTarget::App(app_id.clone()),
                             target,
                             None,
                             now,
@@ -252,6 +260,15 @@ pub async fn change_visibility(
                         updated_app.update(txn).await?;
                     }
                 }
+                audit_branch_in!(
+                    txn,
+                    audit,
+                    app_id,
+                    action,
+                    "App",
+                    app_id,
+                    serde_json::json!({ "visibility": audited_visibility })
+                )?;
                 Ok::<_, ApiError>(())
             })
         })
@@ -264,19 +281,6 @@ pub async fn change_visibility(
         crate::package_license::refresh_app(&state, &app_id).await;
     }
 
-    let action = match transition {
-        Transition::Toggle | Transition::PublicSwap => "app.visibility",
-        Transition::Review => "app.visibility.request",
-    };
-    audit_branch!(
-        state,
-        user,
-        app_id,
-        action,
-        "App",
-        app_id,
-        serde_json::json!({ "visibility": body.visibility })
-    );
     Ok(Json(()))
 }
 

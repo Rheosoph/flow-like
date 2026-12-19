@@ -1,6 +1,6 @@
 use crate::{
-    audit_branch, ensure_permission, entity::page, error::ApiError, middleware::jwt::AppUser,
-    permission::role_permission::RolePermissions, state::AppState,
+    audit::TxnAudit, audit_branch_in, ensure_permission, entity::page, error::ApiError,
+    middleware::jwt::AppUser, permission::role_permission::RolePermissions, state::AppState,
 };
 use axum::{
     Extension, Json,
@@ -121,26 +121,27 @@ pub async fn delete_page(
         );
     }
 
+    let audit = TxnAudit::resolve(&state, &user).await;
     state
         .transaction(|txn| {
             let app_id = app_id.clone();
             let page_id = page_id.clone();
+            let audit = audit.clone();
             Box::pin(async move {
                 page::Entity::delete_many()
                     .filter(
                         page::Column::AppId
-                            .eq(app_id)
-                            .and(page::Column::Id.eq(page_id)),
+                            .eq(app_id.clone())
+                            .and(page::Column::Id.eq(page_id.clone())),
                     )
                     .exec(txn)
                     .await?;
+                audit_branch_in!(txn, audit, app_id, "page.delete", "Page", page_id)?;
                 Ok::<(), ApiError>(())
             })
         })
         .await?;
 
     page_id_guard.release().await;
-
-    audit_branch!(state, user, app_id, "page.delete", "Page", page_id);
     Ok(Json(()))
 }
