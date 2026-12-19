@@ -303,6 +303,12 @@ pub struct DispatchPayload {
     /// request when the two disagree.
     #[serde(default)]
     pub shadow: bool,
+    /// No person started this run from the editor (a sink, push trigger or API call). The
+    /// executor then keeps the full per-run log table only when the run has issues, unless the
+    /// event asks for full logs. Absent from the wire when false, so signatures of other runs
+    /// do not change.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub automatic_run: bool,
     /// Compiled `.flcb` the executor runs, as a presigned GET. Optional on the
     /// wire so an executor that predates it ignores the field; current executors
     /// require it and fail closed when it is absent.

@@ -57,6 +57,7 @@ pub mod streaming;
 pub(crate) mod tool;
 pub mod types;
 pub mod wasm_loader;
+pub mod watchdog;
 pub mod widgets;
 
 pub use config::ExecutorConfig;

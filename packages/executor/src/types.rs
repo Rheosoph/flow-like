@@ -1,5 +1,7 @@
 use flow_like::credentials::SharedCredentials;
-use flow_like::flow::execution::{ExecutionMode, LogMeta, RunStatus, UserExecutionContext};
+use flow_like::flow::execution::{
+    ExecutionMode, LogMeta, LogRetention, RunStatus, UserExecutionContext,
+};
 use flow_like::flow::variable::Variable;
 use flow_like_types::OAuthTokenInput;
 use serde::{Deserialize, Serialize};
@@ -73,6 +75,9 @@ pub struct ExecutionRequest {
     /// against the signed executor JWT claim before execution starts.
     #[serde(default)]
     pub shadow: bool,
+    /// Started by a machine, not from the editor: see `DispatchPayload::automatic_run`.
+    #[serde(default)]
+    pub automatic_run: bool,
     /// The compiled board to run, as a presigned GET the API minted after
     /// assuring the artifact exists. Required: this runtime has no other way to
     /// obtain a board, so a payload without it is rejected rather than run.
@@ -109,6 +114,27 @@ pub struct RunSummary {
     pub nodes: Option<Vec<(String, u8)>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub logs: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub logs_not_kept: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub memory_peak_mb: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub memory_limit_mb: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub memory_exhausted: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub host_kind: Option<String>,
+}
+
+impl RunSummary {
+    /// Adds what the memory watchdog saw and where the run executed.
+    pub fn with_instance(mut self, memory: crate::watchdog::MemoryReport) -> Self {
+        self.memory_peak_mb = memory.peak_mb;
+        self.memory_limit_mb = memory.limit_mb;
+        self.memory_exhausted = memory.exhausted.then_some(true);
+        self.host_kind = crate::watchdog::host_kind();
+        self
+    }
 }
 
 impl From<&LogMeta> for RunSummary {
@@ -118,6 +144,8 @@ impl From<&LogMeta> for RunSummary {
             event_version: meta.event_version.clone(),
             nodes: meta.nodes.clone(),
             logs: meta.logs,
+            logs_not_kept: meta.logs_not_kept,
+            ..RunSummary::default()
         }
     }
 }
@@ -197,6 +225,21 @@ fn decode_board_selector(
     }
 }
 
+impl ExecutionRequest {
+    /// Automatic runs of an event that does not ask for full logs keep the log table only
+    /// when they have issues. Editor runs, replays and every run without an event keep it.
+    pub(crate) fn log_retention(
+        &self,
+        event: Option<&flow_like::flow::event::Event>,
+    ) -> LogRetention {
+        let automatic = self.automatic_run && !self.shadow;
+        match event {
+            Some(event) if automatic && !event.keep_full_logs => LogRetention::OnIssues,
+            _ => LogRetention::Full,
+        }
+    }
+}
+
 impl TryFrom<DispatchPayload> for ExecutionRequest {
     type Error = flow_like_types::Error;
 
@@ -246,6 +289,7 @@ impl TryFrom<DispatchPayload> for ExecutionRequest {
             wasm_packages: p.wasm_packages,
             channel: p.channel,
             shadow: p.shadow,
+            automatic_run: p.automatic_run,
             artifact,
         })
     }

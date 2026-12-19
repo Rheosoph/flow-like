@@ -1240,6 +1240,7 @@ async fn execute_inner(
         channel.close().await;
         return Err(error);
     }
+    let log_retention = request.log_retention(event.as_ref());
     let run = InternalRun::from_template(
         &request.app_id,
         template.clone(),
@@ -1290,6 +1291,7 @@ async fn execute_inner(
     }
 
     run.set_shadow(request.shadow).await;
+    run.set_log_retention(log_retention).await;
     run.set_execution_sub(claims.sub.clone()).await;
 
     // Set user context if provided
@@ -1303,6 +1305,9 @@ async fn execute_inner(
         return Err(error);
     }
     let cancellation = Some(config.cancellation().unwrap_or_default());
+    let run_memory = cancellation
+        .as_ref()
+        .map(|token| crate::watchdog::watch_run(&claims.run_id, token));
     if let Some(token) = &cancellation {
         run.set_cancellation_token(token.clone());
         run.set_cancellation_log(
@@ -1518,6 +1523,24 @@ async fn execute_inner(
             )
         }
     };
+    let memory = run_memory
+        .as_ref()
+        .map(crate::watchdog::RunMemory::report)
+        .unwrap_or_default();
+    drop(run_memory);
+    let (status, error, summary) = if memory.exhausted {
+        (
+            ExecutionStatus::Failed,
+            Some(crate::watchdog::exhausted_message(memory)),
+            RunSummary {
+                log_level: Some(LogLevel::Fatal.to_u8()),
+                ..summary
+            },
+        )
+    } else {
+        (status, error, summary)
+    };
+    let summary = summary.with_instance(memory);
 
     // The batcher only exits when every clone of event_tx is dropped.
     // run owns the InterComCallback chain and intercom_handler owns the
@@ -3774,6 +3797,8 @@ mod callback_acknowledgement_tests {
                 event_version: Some("1.0.3".to_string()),
                 nodes: Some(vec![("n1".to_string(), 1), ("n2".to_string(), 3)]),
                 logs: Some(7),
+                logs_not_kept: None,
+                ..Default::default()
             },
             ..Default::default()
         };
@@ -3892,6 +3917,8 @@ mod callback_acknowledgement_tests {
                 event_version: None,
                 nodes: Some(Vec::new()),
                 logs: Some(1),
+                logs_not_kept: None,
+                ..Default::default()
             },
         );
 
@@ -3912,6 +3939,8 @@ mod callback_acknowledgement_tests {
             event_version: None,
             nodes: Some(Vec::new()),
             logs: Some(1),
+            logs_not_kept: None,
+            ..Default::default()
         }
     }
 

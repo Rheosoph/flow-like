@@ -2520,8 +2520,16 @@ fn executor_payload(
         wasm_packages: request.wasm_packages.clone(),
         channel: request.channel.clone(),
         shadow: request.shadow,
+        automatic_run: is_automatic_run(request),
         artifact: request.artifact.clone(),
     }
+}
+
+/// A machine started this event run: a sink, push trigger or hosted call. Editor board runs have
+/// no event, replays are shadow runs and attended event calls carry `DispatchTrigger::User`; all
+/// of those keep full logs.
+pub(crate) fn is_automatic_run(request: &DispatchRequest) -> bool {
+    request.event_json.is_some() && !request.shadow && !request.trigger.is_attended()
 }
 
 /// How long a run stays answerable. Every wait a node opens is capped by this, so it is also the
@@ -5204,6 +5212,25 @@ mod tests {
         // An entry point that forgets to classify itself pays too much rather
         // than silently losing its client's replies.
         assert!(DispatchTrigger::default().is_attended());
+    }
+
+    #[test]
+    fn only_unattended_event_runs_count_as_automatic() {
+        let event = Some("{}".to_string());
+        let mut sink = dispatch_request(DispatchTrigger::System);
+        sink.event_json = event.clone();
+        assert!(is_automatic_run(&sink));
+        assert!(!executor_payload("job", &dispatch_request(DispatchTrigger::System)).automatic_run);
+
+        let mut attended = dispatch_request(DispatchTrigger::User);
+        attended.event_json = event.clone();
+        assert!(!is_automatic_run(&attended));
+
+        let mut replay = dispatch_request(DispatchTrigger::System);
+        replay.event_json = event;
+        replay.shadow = true;
+        assert!(!is_automatic_run(&replay));
+        assert!(executor_payload("job", &sink).automatic_run);
     }
 
     #[test]
