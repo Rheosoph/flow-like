@@ -461,6 +461,25 @@ pub enum DispatchPayloadRef {
     },
 }
 
+/// Wire version of [`DispatchBatch`]; an executor rejects a batch it does not know.
+pub const DISPATCH_BATCH_VERSION: u32 = 1;
+
+/// Runs of one tenant delivered in a single asynchronous Lambda invocation. Each entry is a
+/// complete, individually signed dispatch: the batch only shares the invocation.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DispatchBatch {
+    pub batch_version: u32,
+    pub runs: Vec<DispatchPayloadRef>,
+}
+
+/// What a native asynchronous executor receives: a batch, or one dispatch as before.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum DispatchEnvelope {
+    Batch(DispatchBatch),
+    Single(DispatchPayloadRef),
+}
+
 const CLAIM_CHECK_FRAGMENT: &str = "#flow-like-claim-check-v1=";
 
 /// Attach an HTTP-invisible proof without changing the existing remote-reference shape.
@@ -511,6 +530,34 @@ impl ClaimCheckBinding {
 #[cfg(test)]
 mod claim_check_tests {
     use super::*;
+
+    #[test]
+    fn envelope_decodes_batches_and_old_single_payloads() {
+        let remote = serde_json::json!({"remote_url": "https://storage.example/job"});
+        let single: DispatchEnvelope = serde_json::from_value(remote.clone()).unwrap();
+        assert!(matches!(
+            single,
+            DispatchEnvelope::Single(DispatchPayloadRef::Remote { .. })
+        ));
+        let inline = serde_json::json!({
+            "job_id": "job-1", "run_id": "run-1", "app_id": "app-1",
+            "board_id": "board-1", "node_id": "node-1", "user_id": "u",
+            "credentials": {}, "executor_jwt": "jwt",
+            "callback_url": "https://api.example", "stream_state": false
+        });
+        assert!(matches!(
+            serde_json::from_value::<DispatchEnvelope>(inline.clone()).unwrap(),
+            DispatchEnvelope::Single(DispatchPayloadRef::Inline(_))
+        ));
+        let batch = serde_json::json!({
+            "batch_version": DISPATCH_BATCH_VERSION,
+            "runs": [inline, remote]
+        });
+        match serde_json::from_value::<DispatchEnvelope>(batch).unwrap() {
+            DispatchEnvelope::Batch(batch) => assert_eq!(batch.runs.len(), 2),
+            DispatchEnvelope::Single(_) => panic!("a batch decoded as a single dispatch"),
+        }
+    }
 
     #[test]
     fn original_remote_constructors_and_wire_shape_remain_supported() {

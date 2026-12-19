@@ -3,7 +3,7 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 use flow_like_executor::code_sandbox::prepare_sandbox_if_asked;
 use flow_like_types::tokio;
-use flow_like_types_contracts::dispatch::DispatchPayloadRef;
+use flow_like_types_contracts::dispatch::DispatchEnvelope;
 use lambda_runtime::{Error, LambdaEvent, run, service_fn};
 use tracing_subscriber::{EnvFilter, Layer, layer::SubscriberExt, util::SubscriberInitExt};
 mod execution;
@@ -40,6 +40,6 @@ async fn main() -> Result<(), Error> {
     run(service_fn(function_handler)).await
 }
 
-async fn function_handler(event: LambdaEvent<DispatchPayloadRef>) -> Result<(), Error> {
+async fn function_handler(event: LambdaEvent<DispatchEnvelope>) -> Result<(), Error> {
     execution::execute(event.payload, &event.context).await
 }

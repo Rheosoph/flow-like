@@ -2215,6 +2215,7 @@ dependencies = [
  "flow-like-executor",
  "flow-like-types",
  "flow-like-types-contracts",
+ "futures 0.3.34",
  "lambda_runtime 1.1.2",
  "mimalloc",
  "serde",
