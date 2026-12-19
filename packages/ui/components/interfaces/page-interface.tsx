@@ -26,6 +26,7 @@ import {
 	pageSurfaceRevision,
 	pageSurfaceRouteKey,
 } from "../../lib/page-surface-cache";
+import { usePageViewportRef } from "../../lib/page-viewport";
 import {
 	type IRunTrace,
 	startRunTrace,
@@ -797,6 +798,7 @@ function PageInterfaceInner({
 			(activeSurface !== null || !(executionPending || isLoadOutputPending)));
 	if (isPresentable && !hasPresented) setHasPresented(true);
 	const offscreen = usePageTransitionHold(!isPresentable);
+	const pageViewportRef = usePageViewportRef();
 
 	if (isAuthorizationMissing) {
 		return (
@@ -857,7 +859,10 @@ function PageInterfaceInner({
 		(isLoadEventRunning && (!isScreenRevealed || staleSurface !== null));
 
 	return (
-		<div className="h-full w-full overflow-auto bg-background">
+		<div
+			ref={pageViewportRef}
+			className="h-full w-full overflow-auto bg-background"
+		>
 			<ScopedCustomCss
 				css={customCss}
 				scopeSelector={`[data-page-id="${pageContainerId}"]`}

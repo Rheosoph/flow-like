@@ -81,6 +81,19 @@ describe("runtime Tailwind", () => {
 		expect(css).not.toContain(`${scope}&`);
 	});
 
+	test("sizes viewport-height utilities against the page viewport", async () => {
+		const compiler = await compile(runtimeTailwindTheme(theme));
+		const css = scopeRuntimeTailwind(
+			compiler.build(["h-screen", "min-h-dvh", "max-h-[calc(100svh-4rem)]"]),
+		);
+		expect(css).toContain("height: calc(100 * var(--fl-page-vh, 1vh))");
+		expect(css).toContain("min-height: calc(100 * var(--fl-page-vh, 1dvh))");
+		expect(css).toContain(
+			"max-height: calc(calc(100 * var(--fl-page-vh, 1svh)) - 4rem)",
+		);
+		expect(css).not.toMatch(/:\s*100d?vh/);
+	});
+
 	test("scopes property fallbacks while preserving registrations and animation steps", () => {
 		const css = scopeRuntimeTailwind(`
 @property --tw-opacity { syntax: "<number>"; inherits: false; initial-value: 1; }

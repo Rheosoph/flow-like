@@ -1,4 +1,5 @@
 import postcss, { type Root, type Rule } from "postcss";
+import { pageViewportLengths } from "./page-viewport";
 
 type TailwindCompiler = Awaited<
 	ReturnType<typeof import("tailwindcss")["compile"]>
@@ -80,6 +81,9 @@ export function scopeRuntimeTailwind(css: string): string {
 		rule.selectors = rule.selectors.map(
 			(selector) => `${RUNTIME_SCOPE}${selector === "*" ? "" : selector}`,
 		);
+	});
+	stylesheet.walkDecls((declaration) => {
+		declaration.value = pageViewportLengths(declaration.value);
 	});
 	return stylesheet.toString();
 }

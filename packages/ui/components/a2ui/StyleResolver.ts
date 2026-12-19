@@ -1,3 +1,4 @@
+import { pageViewportLengths } from "../../lib/page-viewport";
 import { cn } from "../../lib/utils";
 import type {
 	Background,
@@ -203,7 +204,19 @@ export function resolveInlineStyle(
 		Object.assign(inlineStyle, responsiveToCssVariables(responsive));
 	}
 
-	return inlineStyle;
+	return withPageViewportLengths(inlineStyle);
+}
+
+function withPageViewportLengths(
+	style: React.CSSProperties,
+): React.CSSProperties {
+	const values = style as Record<string, unknown>;
+	for (const [property, value] of Object.entries(values)) {
+		if (typeof value === "string") {
+			values[property] = pageViewportLengths(value);
+		}
+	}
+	return style;
 }
 
 function backgroundToCss(bg: Background): React.CSSProperties {

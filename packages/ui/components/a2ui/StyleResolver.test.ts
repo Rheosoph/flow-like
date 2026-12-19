@@ -71,6 +71,22 @@ describe("A2UI style resolution", () => {
 		});
 	});
 
+	test("sizes viewport-height lengths against the page viewport", () => {
+		expect(
+			resolveInlineStyle({
+				minHeight: "100dvh",
+				height: { value: "calc(100vh - 3.5rem)" },
+				responsive: { md: { height: "50svh" } },
+				background: { image: { url: { literalString: "/a/100vh.png" } } },
+			}),
+		).toMatchObject({
+			minHeight: "calc(100 * var(--fl-page-vh, 1dvh))",
+			height: "calc(calc(100 * var(--fl-page-vh, 1vh)) - 3.5rem)",
+			"--a2ui-md-height": "calc(50 * var(--fl-page-vh, 1svh))",
+			backgroundImage: "url(/a/100vh.png)",
+		});
+	});
+
 	test("renders raw string spacing from hand-edited JSON without throwing", () => {
 		const style = {
 			padding: "0px",
