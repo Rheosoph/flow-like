@@ -1,5 +1,6 @@
 use crate::{
-    audit_branch, ensure_permission,
+    audit::TxnAudit,
+    audit_branch_in, ensure_permission,
     entity::{
         app, invitation, membership, meta,
         sea_orm_active_enums::{NotificationType, Visibility},
@@ -70,6 +71,7 @@ pub async fn invite_user(
     let caller_sub = user.sub()?;
     let max_prototype = state.platform_config.max_users_prototype.unwrap_or(-1);
     let invitation_id = create_id();
+    let audit = TxnAudit::resolve(&state, &user).await;
 
     let app_name = state
         .transaction(|txn| {
@@ -78,6 +80,7 @@ pub async fn invite_user(
             let invitee = params.sub.clone();
             let message = params.message.clone();
             let invitation_id = invitation_id.clone();
+            let audit = audit.clone();
             Box::pin(async move {
                 let (app, meta) = app::Entity::find_by_id(app_id.clone())
                     .find_also_related(meta::Entity)
@@ -197,12 +200,12 @@ pub async fn invite_user(
 
                 invitation::ActiveModel {
                     id: Set(invitation_id),
-                    app_id: Set(app_id),
+                    app_id: Set(app_id.clone()),
                     created_at: Set(chrono::Utc::now().fixed_offset()),
                     updated_at: Set(chrono::Utc::now().fixed_offset()),
                     by_member_id: Set(member.id),
                     message: Set(message),
-                    user_id: Set(invitee),
+                    user_id: Set(invitee.clone()),
                     name: Set(meta
                         .as_ref()
                         .map_or("Unknown App".to_string(), |m| m.name.clone())),
@@ -210,6 +213,7 @@ pub async fn invite_user(
                 }
                 .insert(txn)
                 .await?;
+                audit_branch_in!(txn, audit, app_id, "membership.invite", "Invitation", invitee)?;
 
                 Ok::<_, ApiError>(
                     meta.as_ref()
@@ -246,13 +250,5 @@ pub async fn invite_user(
             .await;
     }
 
-    audit_branch!(
-        state,
-        user,
-        app_id,
-        "membership.invite",
-        "Invitation",
-        params.sub
-    );
     Ok(Json(()))
 }

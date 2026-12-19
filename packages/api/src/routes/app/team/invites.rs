@@ -1,5 +1,6 @@
 use crate::{
-    audit_branch, ensure_permission,
+    audit::TxnAudit,
+    audit_branch_in, ensure_permission,
     entity::invitation,
     error::ApiError,
     middleware::jwt::{AppUser, ExecutorUse},
@@ -101,27 +102,38 @@ pub async fn revoke_invite(
         .await?
         .ok_or(ApiError::NOT_FOUND)?;
 
-    let result = invitation::Entity::delete_many()
-        .filter(invitation::Column::Id.eq(invite_id.clone()))
-        .filter(invitation::Column::AppId.eq(app_id.clone()))
-        .exec(&state.db)
-        .await?;
+    let audit = TxnAudit::resolve(&state, &user).await;
+    state
+        .transaction(|txn| {
+            let app_id = app_id.clone();
+            let invite_id = invite_id.clone();
+            let audit = audit.clone();
+            Box::pin(async move {
+                let result = invitation::Entity::delete_many()
+                    .filter(invitation::Column::Id.eq(invite_id.clone()))
+                    .filter(invitation::Column::AppId.eq(app_id.clone()))
+                    .exec(txn)
+                    .await?;
 
-    if result.rows_affected == 0 {
-        return Err(ApiError::NOT_FOUND);
-    }
+                if result.rows_affected == 0 {
+                    return Err(ApiError::NOT_FOUND);
+                }
+                audit_branch_in!(
+                    txn,
+                    audit,
+                    app_id,
+                    "membership.invite.revoke",
+                    "Invitation",
+                    invite_id
+                )?;
+                Ok::<_, ApiError>(())
+            })
+        })
+        .await?;
     state
         .channels
         .publish_realtime_invalidation(&invite.user_id)
         .await;
 
-    audit_branch!(
-        state,
-        user,
-        app_id,
-        "membership.invite.revoke",
-        "Invitation",
-        invite_id
-    );
     Ok(Json(()))
 }

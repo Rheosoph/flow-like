@@ -10,7 +10,8 @@ use serde::Deserialize;
 use utoipa::ToSchema;
 
 use crate::{
-    audit_branch,
+    audit::TxnAudit,
+    audit_branch, audit_branch_in,
     deletion::{self, AcceptedDeletion, Deleted, DeletionRoot, job::not_pending_deletion},
     ensure_permission,
     entity::{
@@ -85,6 +86,7 @@ pub async fn create_group(
 
     let meta_id = create_id();
     let anchor_member_id = create_id();
+    let audit = TxnAudit::resolve(&state, &user).await;
 
     // The group, its metadata and its anchor membership are one unit — a
     // half-created suite would be invisible to every listing query.
@@ -97,6 +99,7 @@ pub async fn create_group(
             let actor = actor.clone();
             let meta_id = meta_id.clone();
             let anchor_member_id = anchor_member_id.clone();
+            let audit = audit.clone();
             Box::pin(async move {
                 // Suites always start private; publishing goes through the same review
                 // pipeline as apps via PATCH /apps/{app_id}/groups/{group_id}/visibility.
@@ -128,8 +131,8 @@ pub async fn create_group(
 
                 app_group_member::ActiveModel {
                     id: Set(anchor_member_id),
-                    group_id: Set(group_id),
-                    app_id: Set(app_id),
+                    group_id: Set(group_id.clone()),
+                    app_id: Set(app_id.clone()),
                     kind: Set(AppGroupMemberKind::Primary),
                     status: Set(AppGroupMemberStatus::Active),
                     position: Set(0),
@@ -140,6 +143,7 @@ pub async fn create_group(
                 }
                 .insert(txn)
                 .await?;
+                audit_branch_in!(txn, audit, app_id, "app_group.create", "AppGroup", group_id)?;
                 Ok::<_, ApiError>(())
             })
         })
@@ -192,15 +196,6 @@ pub async fn create_group(
             }
         }
     }
-
-    audit_branch!(
-        state,
-        user,
-        app_id,
-        "app_group.create",
-        "AppGroup",
-        group_id
-    );
 
     single_group(&state, &user, &group_id).await
 }
@@ -355,77 +350,85 @@ pub async fn update_group(
     deny_connected_app(&user)?;
     ensure_permission!(user, &app_id, &state, RolePermissions::Admin);
 
-    let group = app_group::Entity::find_by_id(&group_id)
-        .filter(app_group::Column::OwnerAppId.eq(&app_id))
-        .one(&state.db)
-        .await?
-        .ok_or(ApiError::NOT_FOUND)?;
-
     let now = chrono::Utc::now().fixed_offset();
-    let mut active: app_group::ActiveModel = group.into();
-    if let Some(status) = &payload.status {
-        active.status = Set(parse_status(status));
-    }
-    active.updated_at = Set(now);
-    active.update(&state.db).await?;
+    let new_meta_id = create_id();
+    let audit = TxnAudit::resolve(&state, &user).await;
 
-    match meta::Entity::find()
-        .filter(meta::Column::GroupId.eq(&group_id))
-        .filter(meta::Column::Lang.eq("en"))
-        .one(&state.db)
-        .await?
-    {
-        Some(meta_model) => {
-            let mut meta_active: meta::ActiveModel = meta_model.into();
-            if let Some(name) = &payload.name {
-                meta_active.name = Set(name.trim().to_string());
-            }
-            if payload.description.is_some() {
-                meta_active.description = Set(payload.description.clone());
-            }
-            if payload.use_case.is_some() {
-                meta_active.use_case = Set(payload.use_case.clone());
-            }
-            if payload.tags.is_some() {
-                meta_active.tags = Set(payload.tags.clone().map(Into::into));
-            }
-            meta_active.updated_at = Set(now);
-            meta_active.update(&state.db).await?;
-        }
-        // A suite created before it had branding (or whose Meta row was lost
-        // with its owner app's locale) must still be editable.
-        None => {
-            meta::ActiveModel {
-                id: Set(create_id()),
-                lang: Set("en".to_string()),
-                name: Set(payload
-                    .name
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|n| !n.is_empty())
-                    .unwrap_or("Untitled suite")
-                    .to_string()),
-                description: Set(payload.description.clone()),
-                use_case: Set(payload.use_case.clone()),
-                tags: Set(payload.tags.clone().map(Into::into)),
-                group_id: Set(Some(group_id.clone())),
-                created_at: Set(now),
-                updated_at: Set(now),
-                ..Default::default()
-            }
-            .insert(&state.db)
-            .await?;
-        }
-    }
+    state
+        .transaction(|txn| {
+            let app_id = app_id.clone();
+            let group_id = group_id.clone();
+            let payload = payload.clone();
+            let new_meta_id = new_meta_id.clone();
+            let audit = audit.clone();
+            Box::pin(async move {
+                let group = app_group::Entity::find_by_id(&group_id)
+                    .filter(app_group::Column::OwnerAppId.eq(&app_id))
+                    .one(txn)
+                    .await?
+                    .ok_or(ApiError::NOT_FOUND)?;
 
-    audit_branch!(
-        state,
-        user,
-        app_id,
-        "app_group.update",
-        "AppGroup",
-        group_id
-    );
+                let mut active: app_group::ActiveModel = group.into();
+                if let Some(status) = &payload.status {
+                    active.status = Set(parse_status(status));
+                }
+                active.updated_at = Set(now);
+                active.update(txn).await?;
+
+                match meta::Entity::find()
+                    .filter(meta::Column::GroupId.eq(&group_id))
+                    .filter(meta::Column::Lang.eq("en"))
+                    .one(txn)
+                    .await?
+                {
+                    Some(meta_model) => {
+                        let mut meta_active: meta::ActiveModel = meta_model.into();
+                        if let Some(name) = &payload.name {
+                            meta_active.name = Set(name.trim().to_string());
+                        }
+                        if payload.description.is_some() {
+                            meta_active.description = Set(payload.description.clone());
+                        }
+                        if payload.use_case.is_some() {
+                            meta_active.use_case = Set(payload.use_case.clone());
+                        }
+                        if payload.tags.is_some() {
+                            meta_active.tags = Set(payload.tags.clone().map(Into::into));
+                        }
+                        meta_active.updated_at = Set(now);
+                        meta_active.update(txn).await?;
+                    }
+                    // A suite created before it had branding (or whose Meta row was lost
+                    // with its owner app's locale) must still be editable.
+                    None => {
+                        meta::ActiveModel {
+                            id: Set(new_meta_id),
+                            lang: Set("en".to_string()),
+                            name: Set(payload
+                                .name
+                                .as_deref()
+                                .map(str::trim)
+                                .filter(|n| !n.is_empty())
+                                .unwrap_or("Untitled suite")
+                                .to_string()),
+                            description: Set(payload.description.clone()),
+                            use_case: Set(payload.use_case.clone()),
+                            tags: Set(payload.tags.clone().map(Into::into)),
+                            group_id: Set(Some(group_id.clone())),
+                            created_at: Set(now),
+                            updated_at: Set(now),
+                            ..Default::default()
+                        }
+                        .insert(txn)
+                        .await?;
+                    }
+                }
+
+                audit_branch_in!(txn, audit, app_id, "app_group.update", "AppGroup", group_id)?;
+                Ok::<_, ApiError>(())
+            })
+        })
+        .await?;
 
     single_group(&state, &user, &group_id).await
 }

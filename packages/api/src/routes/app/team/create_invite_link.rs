@@ -1,5 +1,5 @@
 use crate::{
-    audit_branch, ensure_permission, entity::invite_link, error::ApiError,
+    audit::TxnAudit, audit_branch_in, ensure_permission, entity::invite_link, error::ApiError,
     middleware::jwt::AppUser, permission::role_permission::RolePermissions, state::AppState,
 };
 use axum::{
@@ -90,8 +90,19 @@ pub async fn create_invite_link(
     };
 
     let new_link: invite_link::ActiveModel = new_link.into();
-    new_link.insert(&state.db).await?;
-
-    audit_branch!(state, user, app_id, "invite.create", "InviteLink", link_id);
+    let audit = TxnAudit::resolve(&state, &user).await;
+    state
+        .transaction(|txn| {
+            let new_link = new_link.clone();
+            let audit = audit.clone();
+            let app_id = app_id.clone();
+            let link_id = link_id.clone();
+            Box::pin(async move {
+                new_link.insert(txn).await?;
+                audit_branch_in!(txn, audit, app_id, "invite.create", "InviteLink", link_id)?;
+                Ok::<_, ApiError>(())
+            })
+        })
+        .await?;
     Ok(Json(()))
 }

@@ -1,5 +1,6 @@
 use crate::{
-    audit_branch,
+    audit::TxnAudit,
+    audit_branch_in,
     db::{DEFAULT_WRITE_CHUNK, delete_in_batches, update_in_batches},
     ensure_permission,
     entity::{app_package, invitation, membership, role, technical_user},
@@ -78,18 +79,21 @@ pub async fn remove_user(
 
     let membership_id = membership.id.clone();
     detach_membership_children(&state, &membership_id).await?;
+    let audit = TxnAudit::resolve(&state, &user).await;
 
     state
         .transaction(|txn| {
             let membership_id = membership_id.clone();
             let app_id = app_id.clone();
             let sub = sub.clone();
+            let audit = audit.clone();
             Box::pin(async move {
                 crate::db::coordination::coordinate(txn, "payments-app", &[&app_id]).await?;
                 crate::payments::marketplace::block_entitlement(txn, &sub, &app_id).await?;
                 membership::Entity::delete_by_id(membership_id)
                     .exec(txn)
                     .await?;
+                audit_branch_in!(txn, audit, app_id, "membership.remove", "Membership", sub)?;
                 Ok::<_, ApiError>(())
             })
         })
@@ -105,7 +109,6 @@ pub async fn remove_user(
         tracing::error!(%app_id, user_id = %sub, %error, "Failed to pause the removed member's event sinks");
     }
 
-    audit_branch!(state, user, app_id, "membership.remove", "Membership", sub);
     Ok(Json(()))
 }
 

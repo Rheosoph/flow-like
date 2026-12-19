@@ -1,5 +1,6 @@
 use crate::{
-    audit_branch,
+    audit::TxnAudit,
+    audit_branch_in,
     entity::{app, join_queue, membership, sea_orm_active_enums::Visibility},
     error::ApiError,
     middleware::jwt::AppUser,
@@ -16,12 +17,6 @@ use utoipa::ToSchema;
 #[derive(Debug, Clone, serde::Deserialize, ToSchema)]
 pub struct RequestJoinParams {
     pub comment: Option<String>,
-}
-
-enum JoinOutcome {
-    AutoJoined,
-    RequestUpdated,
-    RequestSubmitted,
 }
 
 #[utoipa::path(
@@ -54,13 +49,15 @@ pub async fn request_join(
 ) -> Result<Json<()>, ApiError> {
     let sub = user.sub()?;
     let new_row_id = create_id();
+    let audit = TxnAudit::resolve(&state, &user).await;
 
-    let outcome = state
+    state
         .transaction(|txn| {
             let app_id = app_id.clone();
             let sub = sub.clone();
             let comment = params.comment.clone();
             let new_row_id = new_row_id.clone();
+            let audit = audit.clone();
             Box::pin(async move {
                 let membership = membership::Entity::find()
                     .filter(membership::Column::AppId.eq(app_id.clone()))
@@ -87,8 +84,8 @@ pub async fn request_join(
                 if app.visibility == Visibility::Public && app.price <= 0 {
                     membership::ActiveModel {
                         id: Set(new_row_id),
-                        user_id: Set(sub),
-                        app_id: Set(app_id),
+                        user_id: Set(sub.clone()),
+                        app_id: Set(app_id.clone()),
                         role_id: Set(default_role_id),
                         created_at: Set(chrono::Utc::now().fixed_offset()),
                         updated_at: Set(chrono::Utc::now().fixed_offset()),
@@ -96,7 +93,8 @@ pub async fn request_join(
                     }
                     .insert(txn)
                     .await?;
-                    return Ok(JoinOutcome::AutoJoined);
+                    audit_branch_in!(txn, audit, app_id, "membership.join", "membership", sub)?;
+                    return Ok(());
                 }
 
                 if !matches!(
@@ -128,13 +126,22 @@ pub async fn request_join(
                     existing_request.comment = Set(comment);
                     existing_request.updated_at = Set(chrono::Utc::now().fixed_offset());
                     existing_request.update(txn).await?;
-                    return Ok(JoinOutcome::RequestUpdated);
+                    audit_branch_in!(
+                        txn,
+                        audit,
+                        app_id,
+                        "membership.request",
+                        "join_queue",
+                        sub,
+                        serde_json::json!({ "updated": true })
+                    )?;
+                    return Ok(());
                 }
 
                 join_queue::ActiveModel {
                     id: Set(new_row_id),
-                    user_id: Set(sub),
-                    app_id: Set(app_id),
+                    user_id: Set(sub.clone()),
+                    app_id: Set(app_id.clone()),
                     comment: Set(comment),
                     approved_at: Set(None),
                     approved_by: Set(None),
@@ -143,27 +150,18 @@ pub async fn request_join(
                 }
                 .insert(txn)
                 .await?;
-                Ok::<_, ApiError>(JoinOutcome::RequestSubmitted)
+                audit_branch_in!(
+                    txn,
+                    audit,
+                    app_id,
+                    "membership.request",
+                    "join_queue",
+                    sub,
+                    serde_json::json!({ "updated": false })
+                )?;
+                Ok::<_, ApiError>(())
             })
         })
         .await?;
-
-    match outcome {
-        JoinOutcome::AutoJoined => {
-            audit_branch!(state, user, app_id, "membership.join", "membership", sub);
-        }
-        JoinOutcome::RequestUpdated | JoinOutcome::RequestSubmitted => {
-            let updated = matches!(outcome, JoinOutcome::RequestUpdated);
-            audit_branch!(
-                state,
-                user,
-                app_id,
-                "membership.request",
-                "join_queue",
-                sub,
-                serde_json::json!({ "updated": updated })
-            );
-        }
-    }
     Ok(Json(()))
 }

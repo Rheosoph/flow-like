@@ -1,5 +1,6 @@
 use crate::{
-    audit_branch, ensure_permission,
+    audit::TxnAudit,
+    audit_branch_in, ensure_permission,
     entity::{app, role},
     error::ApiError,
     middleware::jwt::AppUser,
@@ -66,8 +67,19 @@ pub async fn make_role_default(
     let mut app: app::ActiveModel = app.into();
     app.default_role_id = Set(Some(role_id.clone()));
     app.updated_at = Set(chrono::Utc::now().fixed_offset());
-    app.update(&state.db).await?;
-
-    audit_branch!(state, user, app_id, "role.default", "Role", role_id);
+    let audit = TxnAudit::resolve(&state, &user).await;
+    state
+        .transaction(|txn| {
+            let app = app.clone();
+            let audit = audit.clone();
+            let app_id = app_id.clone();
+            let role_id = role_id.clone();
+            Box::pin(async move {
+                app.update(txn).await?;
+                audit_branch_in!(txn, audit, app_id, "role.default", "Role", role_id)?;
+                Ok::<_, ApiError>(())
+            })
+        })
+        .await?;
     Ok(Json(()))
 }

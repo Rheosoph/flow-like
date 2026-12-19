@@ -1,5 +1,6 @@
 use crate::{
-    audit_branch,
+    audit::TxnAudit,
+    audit_branch_in,
     entity::{app, invite_link, membership, sea_orm_active_enums::Visibility},
     error::ApiError,
     middleware::jwt::AppUser,
@@ -69,13 +70,15 @@ pub async fn join_invite_link(
     }
 
     let membership_id = create_id();
+    let audit = TxnAudit::resolve(&state, &user).await;
 
-    let joined_link_id = state
+    state
         .transaction(|txn| {
             let app_id = app_id.clone();
             let token = token.clone();
             let sub = sub.clone();
             let membership_id = membership_id.clone();
+            let audit = audit.clone();
             Box::pin(async move {
                 let (invite_link, app) = invite_link::Entity::find()
                     .filter(invite_link::Column::Token.eq(token))
@@ -162,7 +165,7 @@ pub async fn join_invite_link(
                 if inserted == 0 {
                     // Concurrent redeem by the same user: nothing to claim, report
                     // success like the fast path.
-                    return Ok(None);
+                    return Ok(());
                 }
 
                 // Atomic claim: the WHERE guard makes concurrent redeems of a limited link
@@ -199,22 +202,17 @@ pub async fn join_invite_link(
                     return Err(ApiError::FORBIDDEN);
                 }
 
-                Ok::<_, ApiError>(Some(invite_link.id))
+                audit_branch_in!(
+                    txn,
+                    audit,
+                    app_id,
+                    "membership.join",
+                    "InviteLink",
+                    invite_link.id
+                )?;
+                Ok::<_, ApiError>(())
             })
         })
         .await?;
-
-    let Some(link_id) = joined_link_id else {
-        return Ok(Json(()));
-    };
-
-    audit_branch!(
-        state,
-        user,
-        app_id,
-        "membership.join",
-        "InviteLink",
-        link_id
-    );
     Ok(Json(()))
 }

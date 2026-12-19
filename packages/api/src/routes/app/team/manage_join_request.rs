@@ -1,5 +1,6 @@
 use crate::{
-    audit_branch, ensure_permission,
+    audit::TxnAudit,
+    audit_branch_in, ensure_permission,
     entity::{app, join_queue, membership, sea_orm_active_enums::Visibility},
     error::ApiError,
     middleware::jwt::AppUser,
@@ -50,18 +51,20 @@ pub async fn accept_join_request(
     let max_prototypes = state.platform_config.max_users_prototype.unwrap_or(-1);
     let caller_sub = user.sub().ok();
     let membership_id = create_id();
+    let audit = TxnAudit::resolve(&state, &user).await;
 
-    let approval_only = state
+    state
         .transaction(|txn| {
             let app_id = app_id.clone();
             let request_id = request_id.clone();
             let caller_sub = caller_sub.clone();
             let membership_id = membership_id.clone();
+            let audit = audit.clone();
             Box::pin(async move {
                 crate::db::coordination::coordinate(txn, "payments-app", &[&app_id]).await?;
                 let request = join_queue::Entity::find()
                     .filter(join_queue::Column::AppId.eq(app_id.clone()))
-                    .filter(join_queue::Column::Id.eq(request_id))
+                    .filter(join_queue::Column::Id.eq(request_id.clone()))
                     .one(txn)
                     .await?
                     .ok_or(ApiError::NOT_FOUND)?;
@@ -123,6 +126,14 @@ pub async fn accept_join_request(
                     request.approved_at = Set(Some(chrono::Utc::now().timestamp_millis()));
                     request.approved_by = Set(Some(approver.to_owned()));
                     request.update(txn).await?;
+                    audit_branch_in!(
+                        txn,
+                        audit,
+                        app_id,
+                        "membership.purchase.approve",
+                        "JoinRequest",
+                        request_id
+                    )?;
                     return Ok::<_, ApiError>(true);
                 }
 
@@ -131,7 +142,7 @@ pub async fn accept_join_request(
                 let membership = membership::ActiveModel {
                     id: Set(membership_id),
                     user_id: Set(request.user_id.clone()),
-                    app_id: Set(app_id),
+                    app_id: Set(app_id.clone()),
                     role_id: Set(default_role_id),
                     created_at: Set(chrono::Utc::now().fixed_offset()),
                     joined_via: Set(Some("accept_join_request".to_string())),
@@ -141,6 +152,14 @@ pub async fn accept_join_request(
                 let request: join_queue::ActiveModel = request.into();
                 request.delete(txn).await?;
                 membership.insert(txn).await?;
+                audit_branch_in!(
+                    txn,
+                    audit,
+                    app_id,
+                    "membership.accept",
+                    "JoinRequest",
+                    request_id
+                )?;
                 Ok::<_, ApiError>(false)
             })
         })
@@ -153,18 +172,6 @@ pub async fn accept_join_request(
         user.sub()?
     );
 
-    audit_branch!(
-        state,
-        user,
-        app_id,
-        if approval_only {
-            "membership.purchase.approve"
-        } else {
-            "membership.accept"
-        },
-        "JoinRequest",
-        request_id
-    );
     Ok(Json(()))
 }
 
@@ -199,21 +206,31 @@ pub async fn reject_join_request(
     Path((app_id, request_id)): Path<(String, String)>,
 ) -> Result<Json<()>, ApiError> {
     ensure_permission!(user, &app_id, &state, RolePermissions::Admin);
+    let audit = TxnAudit::resolve(&state, &user).await;
 
     state
         .transaction(|txn| {
             let app_id = app_id.clone();
             let request_id = request_id.clone();
+            let audit = audit.clone();
             Box::pin(async move {
                 let request = join_queue::Entity::find()
-                    .filter(join_queue::Column::AppId.eq(app_id))
-                    .filter(join_queue::Column::Id.eq(request_id))
+                    .filter(join_queue::Column::AppId.eq(app_id.clone()))
+                    .filter(join_queue::Column::Id.eq(request_id.clone()))
                     .one(txn)
                     .await?
                     .ok_or(ApiError::NOT_FOUND)?;
 
                 let request: join_queue::ActiveModel = request.into();
                 request.delete(txn).await?;
+                audit_branch_in!(
+                    txn,
+                    audit,
+                    app_id,
+                    "membership.reject",
+                    "JoinRequest",
+                    request_id
+                )?;
                 Ok::<_, ApiError>(())
             })
         })
@@ -226,13 +243,5 @@ pub async fn reject_join_request(
         user.sub()?
     );
 
-    audit_branch!(
-        state,
-        user,
-        app_id,
-        "membership.reject",
-        "JoinRequest",
-        request_id
-    );
     Ok(Json(()))
 }
