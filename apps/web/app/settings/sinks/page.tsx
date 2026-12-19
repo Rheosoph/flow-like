@@ -38,6 +38,7 @@ import { i18n as i18next, useTranslation } from "@flow-like/locales";
 import {
 	Clock,
 	ExternalLink,
+	FolderInput,
 	Globe,
 	Link2,
 	Mail,
@@ -68,6 +69,16 @@ const SINK_TYPE_CONFIG: Record<
 		label: "Inbound Email",
 		icon: Mail,
 		color: "bg-red-500/10 text-red-500",
+	},
+	table_rows_added: {
+		label: "Rows Added to Table",
+		icon: Workflow,
+		color: "bg-fuchsia-500/10 text-fuchsia-500",
+	},
+	files_added: {
+		label: "Files Added to Folder",
+		icon: FolderInput,
+		color: "bg-amber-500/10 text-amber-500",
 	},
 	slack: {
 		label: "Slack",

@@ -1287,6 +1287,21 @@
 			"unknown": ""
 		}
 	},
+	"tableRowsAddedTable": "",
+	"tableRowsAddedLoading": "",
+	"tableRowsAddedChoose": "",
+	"tableRowsAddedListFailed": "",
+	"tableRowsAddedNoTables": "",
+	"tableRowsAddedHint": "",
+	"filesAddedFolder": "",
+	"filesAddedRoot": "",
+	"filesAddedBrowse": "",
+	"filesAddedLoading": "",
+	"filesAddedListFailed": "",
+	"filesAddedNoFolders": "",
+	"filesAddedWatch": "",
+	"filesAddedSubfolders": "",
+	"filesAddedHint": "",
 	"yourAppName": "你的应用名称",
 	"yourDiscordBotToken": "你的 Discord 机器人令牌"
 }

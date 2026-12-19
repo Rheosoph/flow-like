@@ -1287,6 +1287,21 @@
 			"unknown": "Result unknown"
 		}
 	},
+	"tableRowsAddedTable": "Table",
+	"tableRowsAddedLoading": "Loading tables…",
+	"tableRowsAddedChoose": "Choose a table",
+	"tableRowsAddedListFailed": "The tables of this app could not be loaded.",
+	"tableRowsAddedNoTables": "This app has no tables yet. Create one in the Data Studio first.",
+	"tableRowsAddedHint": "Rows that flows append to this table, or that someone adds in the Data Studio, start this event on the server. Updates, deletes and upserts do not. Rows a run of this event adds never start it again, and additions made during a run start one follow-up run when it ends.",
+	"filesAddedFolder": "Watched folder",
+	"filesAddedRoot": "App storage",
+	"filesAddedBrowse": "Browse folders",
+	"filesAddedLoading": "Loading folders…",
+	"filesAddedListFailed": "The folders of this app could not be loaded.",
+	"filesAddedNoFolders": "No folders in here.",
+	"filesAddedWatch": "Watch this folder",
+	"filesAddedSubfolders": "Include subfolders",
+	"filesAddedHint": "New or replaced files in this folder start this event on the server, with the files listed. Files added during a run start one follow-up run when it ends. Files that a run of this event writes into the folder start it again, so write results somewhere else.",
 	"yourAppName": "Your App Name",
 	"yourDiscordBotToken": "Your Discord bot token"
 }

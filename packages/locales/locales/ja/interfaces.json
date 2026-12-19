@@ -1287,6 +1287,21 @@
 			"unknown": ""
 		}
 	},
+	"tableRowsAddedTable": "",
+	"tableRowsAddedLoading": "",
+	"tableRowsAddedChoose": "",
+	"tableRowsAddedListFailed": "",
+	"tableRowsAddedNoTables": "",
+	"tableRowsAddedHint": "",
+	"filesAddedFolder": "",
+	"filesAddedRoot": "",
+	"filesAddedBrowse": "",
+	"filesAddedLoading": "",
+	"filesAddedListFailed": "",
+	"filesAddedNoFolders": "",
+	"filesAddedWatch": "",
+	"filesAddedSubfolders": "",
+	"filesAddedHint": "",
 	"yourAppName": "アプリ名",
 	"yourDiscordBotToken": "Discordボットトークン"
 }

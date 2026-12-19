@@ -311,6 +311,16 @@ const TRIGGER_LABELS: Record<
 		blurb:
 			"The generated address and optional alias that receive email for this event.",
 	},
+	table_rows_added: {
+		label: "Watched table",
+		icon: "layers",
+		blurb: "The table whose added rows start this event on the server.",
+	},
+	files_added: {
+		label: "Watched folder",
+		icon: "file-text",
+		blurb: "The storage folder whose new files start this event on the server.",
+	},
 	daemon: {
 		label: "Supervision",
 		icon: "server",
@@ -708,6 +718,50 @@ const EVENT_GUIDES: Record<string, IEventGuideStep[]> = {
 			section: "history",
 		},
 	],
+	table_rows_added: [
+		...FLOW_STEPS,
+		{
+			id: "table",
+			title: "Choose the table to watch",
+			why: "Rows that flows append or the Data Studio adds to it start a run. Updates and deletes do not.",
+			section: "trigger",
+			auto: has("table"),
+		},
+		{
+			id: "activate",
+			title: "Activate the event",
+			why: "Added rows start a server run while the event is active.",
+			auto: (_c, event) => !!event.active,
+		},
+		{
+			id: "add-test-row",
+			title: "Add a test row",
+			why: "Add a row in the Data Studio, then check the run history.",
+			section: "history",
+		},
+	],
+	files_added: [
+		...FLOW_STEPS,
+		{
+			id: "folder",
+			title: "Choose the folder to watch",
+			why: "New or replaced files in it start a run. Deleted files do not.",
+			section: "trigger",
+			auto: has("folder"),
+		},
+		{
+			id: "activate",
+			title: "Activate the event",
+			why: "Added files start a server run while the event is active.",
+			auto: (_c, event) => !!event.active,
+		},
+		{
+			id: "add-test-file",
+			title: "Upload a test file",
+			why: "Upload a file into the folder in Storage, then check the run history.",
+			section: "history",
+		},
+	],
 	email: [
 		{
 			id: "address",
@@ -953,6 +1007,16 @@ const TRIGGER_GUIDANCE: Record<string, ISectionGuidance> = {
 		what: "Email received at either address starts this event on the server.",
 		mistake:
 			"Changing an alias before updating the people and services that send to it.",
+	},
+	table_rows_added: {
+		what: "Rows added to the table start this event on the server, one run at a time.",
+		mistake:
+			"Expecting one run per append. Additions made during a run start one follow-up run, so read every row not handled yet, for example by a status column.",
+	},
+	files_added: {
+		what: "Files added to the folder start this event on the server with the list of new files, one run at a time.",
+		mistake:
+			"Writing results into the watched folder. Those files start the event again, so write them to another folder.",
 	},
 	daemon: {
 		what: "How the long-running process is kept alive.",

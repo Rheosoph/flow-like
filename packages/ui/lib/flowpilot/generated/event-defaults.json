@@ -2,6 +2,15 @@
   "inbound_email": {
     "sink_type": "inbound_email"
   },
+  "table_rows_added": {
+    "sink_type": "table_rows_added",
+    "table": ""
+  },
+  "files_added": {
+    "sink_type": "files_added",
+    "folder": "",
+    "subfolders": false
+  },
   "geolocation": {
     "sink_type": "geolocation",
     "latitude": 0,

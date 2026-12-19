@@ -1321,6 +1321,21 @@
 			"unknown": ""
 		}
 	},
+	"tableRowsAddedTable": "",
+	"tableRowsAddedLoading": "",
+	"tableRowsAddedChoose": "",
+	"tableRowsAddedListFailed": "",
+	"tableRowsAddedNoTables": "",
+	"tableRowsAddedHint": "",
+	"filesAddedFolder": "",
+	"filesAddedRoot": "",
+	"filesAddedBrowse": "",
+	"filesAddedLoading": "",
+	"filesAddedListFailed": "",
+	"filesAddedNoFolders": "",
+	"filesAddedWatch": "",
+	"filesAddedSubfolders": "",
+	"filesAddedHint": "",
 	"yourAppName": "Nombre de tu aplicación",
 	"yourDiscordBotToken": "El token de tu bot de Discord"
 }

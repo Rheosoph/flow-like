@@ -1287,6 +1287,21 @@
 			"unknown": "Ergebnis unbekannt"
 		}
 	},
+	"tableRowsAddedTable": "",
+	"tableRowsAddedLoading": "",
+	"tableRowsAddedChoose": "",
+	"tableRowsAddedListFailed": "",
+	"tableRowsAddedNoTables": "",
+	"tableRowsAddedHint": "",
+	"filesAddedFolder": "",
+	"filesAddedRoot": "",
+	"filesAddedBrowse": "",
+	"filesAddedLoading": "",
+	"filesAddedListFailed": "",
+	"filesAddedNoFolders": "",
+	"filesAddedWatch": "",
+	"filesAddedSubfolders": "",
+	"filesAddedHint": "",
 	"yourAppName": "Dein App-Name",
 	"yourDiscordBotToken": "Dein Discord-Bot-Token"
 }
