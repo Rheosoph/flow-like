@@ -402,6 +402,7 @@ pub async fn validate_event_schedule(
         timezone: extract_cron_timezone(&event.config).unwrap_or_else(|| "UTC".to_string()),
         scheduled_for: extract_scheduled_for(&event.config),
         active: event.active,
+        tenant_key: None,
     };
 
     scheduler.validate_schedule(&cron_expression, &config).await

@@ -21,6 +21,7 @@ use axum::{
 pub mod authority;
 pub mod geofence;
 pub mod management;
+pub mod retarget;
 pub mod service;
 mod telegram_updates;
 pub mod trigger;

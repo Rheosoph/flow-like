@@ -32,6 +32,8 @@ pub use config::{
     CronSinkConfig, HttpSinkConfig, MqttSinkConfig, RssSinkConfig, ScheduledLocal, SinkConfig,
     WebhookSinkConfig,
 };
-pub use scheduler::{ScheduleInfo, SchedulerBackend, SchedulerError, SchedulerResult};
+pub use scheduler::{
+    ScheduleInfo, SchedulerBackend, SchedulerError, SchedulerResult, min_cron_interval_secs,
+};
 pub use traits::{Executor, SinkContext, SinkError, SinkResult, SinkTrait, TriggerResponse};
 pub use types::{SinkAvailability, SinkExecution, SinkRegistration, SinkType};

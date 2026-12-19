@@ -66,6 +66,7 @@ fn schedule_of(task: &bot_task::Model, now: DateTime<Utc>) -> Option<CronSinkCon
                     time: at.format("%H:%M").to_string(),
                 }),
                 active: true,
+                tenant_key: None,
             })
         }
         TaskKind::Cron => Some(CronSinkConfig {
@@ -73,6 +74,7 @@ fn schedule_of(task: &bot_task::Model, now: DateTime<Utc>) -> Option<CronSinkCon
             timezone: task.timezone.clone().unwrap_or_else(|| "UTC".to_string()),
             scheduled_for: None,
             active: true,
+            tenant_key: None,
         }),
         TaskKind::Place => None,
     }

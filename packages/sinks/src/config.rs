@@ -70,6 +70,11 @@ pub struct CronSinkConfig {
     /// call lands).
     #[serde(default = "default_active")]
     pub active: bool,
+
+    /// Identity of the tenant the schedule's runs execute under. Hosted schedulers derive the
+    /// minute offset and the queue message group from it, so one tenant's schedules batch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tenant_key: Option<String>,
 }
 
 fn default_timezone() -> String {
@@ -87,6 +92,7 @@ impl Default for CronSinkConfig {
             timezone: default_timezone(),
             scheduled_for: None,
             active: true,
+            tenant_key: None,
         }
     }
 }

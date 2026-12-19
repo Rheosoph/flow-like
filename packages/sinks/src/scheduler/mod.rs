@@ -12,7 +12,7 @@ pub mod aws;
 pub mod kubernetes;
 pub mod memory;
 
-pub use cron_translator::standard_to_aws_cron;
+pub use cron_translator::{offset_minute_step, standard_to_aws_cron};
 
 pub use aws::{AwsEventBridgeConfig, AwsEventBridgeScheduler};
 pub use kubernetes::{KubernetesConfig, KubernetesScheduler};
@@ -45,6 +45,32 @@ pub fn next_cron_occurrence_utc(expr: &str) -> SchedulerResult<chrono::DateTime<
     schedule.upcoming(chrono::Utc).next().ok_or_else(|| {
         SchedulerError::InvalidCronExpression(format!("cron expression '{expr}' never fires again"))
     })
+}
+
+const INTERVAL_SAMPLE: usize = 64;
+
+/// Smallest gap in seconds between the next occurrences of a recurring cron expression, or
+/// `None` when it does not parse or fires fewer than twice. Gaps are measured on the wall clock
+/// of `timezone` so a daily schedule stays 24 h across a DST shift; where the wall clock stalls
+/// or repeats (fall back) the elapsed time is used instead.
+pub fn min_cron_interval_secs(expr: &str, timezone: &str) -> Option<i64> {
+    let tz = timezone.parse::<chrono_tz::Tz>().unwrap_or(chrono_tz::UTC);
+    min_cron_interval_secs_after(expr, chrono::Utc::now().with_timezone(&tz))
+}
+
+fn min_cron_interval_secs_after(expr: &str, start: chrono::DateTime<chrono_tz::Tz>) -> Option<i64> {
+    use std::str::FromStr;
+
+    let schedule = cron::Schedule::from_str(&normalize_cron_for_crate(expr)).ok()?;
+    let fires: Vec<_> = schedule.after(&start).take(INTERVAL_SAMPLE).collect();
+    fires
+        .windows(2)
+        .map(|pair| {
+            let wall = (pair[1].naive_local() - pair[0].naive_local()).num_seconds();
+            let elapsed = pair[1].timestamp() - pair[0].timestamp();
+            wall.max(elapsed)
+        })
+        .min()
 }
 
 /// Scheduler provider type
@@ -139,4 +165,50 @@ pub async fn create_scheduler_async(
         );
     }
     Ok(Box::new(memory::InMemoryScheduler::new()))
+}
+
+#[cfg(test)]
+mod interval_tests {
+    use super::*;
+    use chrono::TimeZone;
+    use chrono_tz::Europe::Berlin;
+
+    fn berlin(y: i32, mo: u32, d: u32, h: u32) -> chrono::DateTime<chrono_tz::Tz> {
+        Berlin.with_ymd_and_hms(y, mo, d, h, 0, 0).unwrap()
+    }
+
+    #[test]
+    fn minute_schedule_has_a_one_minute_gap() {
+        let gap = min_cron_interval_secs_after("0 * * * * *", berlin(2026, 6, 1, 8));
+        assert_eq!(gap, Some(60));
+    }
+
+    #[test]
+    fn five_field_step_uses_its_step() {
+        let gap = min_cron_interval_secs_after("*/5 * * * *", berlin(2026, 6, 1, 8));
+        assert_eq!(gap, Some(300));
+    }
+
+    #[test]
+    fn weekday_morning_schedule_is_daily() {
+        let gap = min_cron_interval_secs_after("0 0 9 * * 1-5", berlin(2026, 6, 1, 8));
+        assert_eq!(gap, Some(86_400));
+    }
+
+    #[test]
+    fn daily_schedule_stays_24h_across_spring_forward() {
+        let gap = min_cron_interval_secs_after("0 0 9 * * *", berlin(2026, 3, 20, 0));
+        assert_eq!(gap, Some(86_400));
+    }
+
+    #[test]
+    fn hourly_schedule_stays_one_hour_across_fall_back() {
+        let gap = min_cron_interval_secs_after("0 0 * * * *", berlin(2026, 10, 24, 12));
+        assert_eq!(gap, Some(3_600));
+    }
+
+    #[test]
+    fn unparsable_expression_has_no_interval() {
+        assert_eq!(min_cron_interval_secs("not a cron", "UTC"), None);
+    }
 }
