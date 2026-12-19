@@ -67,6 +67,13 @@ vi.mock("@flow-like/locales", () => ({
 			),
 	}),
 }));
+vi.mock("./user-context-map", () => ({
+	default: ({ latitude, longitude }: { latitude: number; longitude: number }) =>
+		createElement("div", {
+			"data-slot": "context-map-stub",
+			"data-center": `${latitude},${longitude}`,
+		}),
+}));
 vi.mock("../../lib/device-bridge", async (original) => ({
 	...(await original<typeof import("../../lib/device-bridge")>()),
 	readLocationForUserContext: state.location,
@@ -371,6 +378,109 @@ describe("participant context cards", () => {
 			location: { place: "Hamburg", precision: "approximate" },
 		});
 		expect(state.location).not.toHaveBeenCalled();
+	});
+
+	test("a settled location share folds to a receipt whose location opens a map", async () => {
+		const value = request({ audience: "direct" });
+		const response: IUserContextResponse = {
+			request_id: value.id,
+			bot_id: value.bot_id,
+			subject_id: value.subject_id,
+			conversation_id: value.conversation_id,
+			decision: "once",
+			captured_at: Date.now(),
+			expires_at: Date.now() + 300_000,
+			source: { session_id: "session", platform: "web" },
+			values: {
+				location: {
+					latitude: 52.52,
+					longitude: 13.41,
+					accuracy_m: 1_500,
+					precision: "approximate",
+				},
+			},
+			unavailable: {},
+		};
+		await act(async () => {
+			root.render(
+				createElement(UserContextCard, {
+					context: { request: value, answer: "once", response },
+				}),
+			);
+		});
+		expect(
+			container.querySelector('[data-slot="approval-receipt"]'),
+		).not.toBeNull();
+		expect(container.textContent).toContain("Context shared for this request");
+		expect(container.textContent).not.toContain("Source: this device");
+		const location = container.querySelector<HTMLButtonElement>(
+			"button[aria-expanded]:not([data-slot])",
+		);
+		expect(location?.textContent).toContain("52.52° N, 13.41° E");
+		expect(location?.getAttribute("aria-expanded")).toBe("false");
+		await act(async () => location?.click());
+		await settle();
+		expect(location?.getAttribute("aria-expanded")).toBe("true");
+		expect(
+			container
+				.querySelector('[data-slot="context-map-stub"]')
+				?.getAttribute("data-center"),
+		).toBe("52.52,13.41");
+		expect(
+			container
+				.querySelector<HTMLAnchorElement>('a[href*="openstreetmap.org"]')
+				?.getAttribute("href"),
+		).toBe(
+			"https://www.openstreetmap.org/?mlat=52.52000&mlon=13.41000#map=13/52.52000/13.41000",
+		);
+		await act(async () =>
+			container
+				.querySelector<HTMLButtonElement>('[data-slot="approval-receipt"]')
+				?.click(),
+		);
+		expect(container.querySelector("section h3")?.textContent).toBe(
+			"bot_1 asks you to share context",
+		);
+		expect(container.textContent).toContain("52.52° N, 13.41° E");
+	});
+
+	test("a typed place links to a map search", async () => {
+		const value = request();
+		await act(async () => {
+			root.render(
+				createElement(UserContextCard, {
+					context: {
+						request: value,
+						answer: "once",
+						response: {
+							request_id: value.id,
+							bot_id: value.bot_id,
+							subject_id: value.subject_id,
+							conversation_id: value.conversation_id,
+							decision: "once",
+							captured_at: Date.now(),
+							expires_at: Date.now() + 300_000,
+							source: { session_id: "session", platform: "web" },
+							values: {
+								location: {
+									place: "St. Martin, Kassel",
+									precision: "approximate",
+								},
+							},
+							unavailable: {},
+						},
+					},
+				}),
+			);
+		});
+		const link = container.querySelector<HTMLAnchorElement>(
+			'a[href*="openstreetmap.org/search"]',
+		);
+		expect(link?.textContent).toContain("St. Martin, Kassel");
+		expect(link?.getAttribute("href")).toBe(
+			"https://www.openstreetmap.org/search?query=St.%20Martin%2C%20Kassel",
+		);
+		expect(link?.getAttribute("rel")).toBe("noopener noreferrer");
 	});
 
 	test("expired cards have no sharing action", async () => {

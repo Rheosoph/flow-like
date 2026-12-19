@@ -347,7 +347,8 @@ function ValidityGlyph({
 	);
 }
 
-function useCoordinates(format: MemoryFormat) {
+/** "52.52° N, 13.41° E", with the compass letters in the reader's language. */
+export function useCoordinates(format: MemoryFormat) {
 	const { t } = useTranslation("bots");
 	return ([lon, lat]: [number, number], digits: number) =>
 		`${format.coordinate(Math.abs(lat), digits)}° ${

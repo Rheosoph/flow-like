@@ -767,12 +767,20 @@ export const MessageComponent = memo(
 		}, [message, onReply, interactionDisabled]);
 
 		const bubbleRef = useRef<HTMLDivElement | null>(null);
+		// An approval or a context request is a request, not an answer: nothing to rate, copy,
+		// edit, reply to or react to.
+		const requestOnly =
+			Boolean(message.approval || message.userContext) && !messageContent.text;
 		const touchOnly = useTouchOnly();
 		const [touchMenuOpen, setTouchMenuOpen] = useState(false);
 		const openTouchMenu = useCallback(() => {
 			setTouchMenuOpen(true);
 		}, []);
-		useLongPress(bubbleRef, touchOnly && !loading, openTouchMenu);
+		useLongPress(
+			bubbleRef,
+			touchOnly && !loading && !requestOnly,
+			openTouchMenu,
+		);
 
 		const handleFeedbackSubmit = useCallback(
 			async (data: {
@@ -897,15 +905,13 @@ export const MessageComponent = memo(
 				};
 			}, [inlineSegments, currentPlanStepId]);
 
-		// An approval is a request, not an answer: nothing to rate, copy or edit.
-		const approvalOnly = Boolean(message.approval) && !messageContent.text;
-		// A failed turn or an approval without text has nothing to render but its card — an empty
+		// A failed turn or a request without text has nothing to render but its card — an empty
 		// prose block would still reserve a line above it.
 		const hideEmptyBody =
 			!isUser &&
 			!loading &&
 			!messageContent.text &&
-			(Boolean(message.error) || approvalOnly);
+			(Boolean(message.error) || requestOnly);
 
 		// Whatever the segments do not place keeps the legacy spot after the text.
 		const segmentsShown = !hideEmptyBody && inlineSegments !== null;
@@ -923,18 +929,20 @@ export const MessageComponent = memo(
 			Boolean(message.interaction) ||
 			processedAttachments.length > 0 ||
 			Boolean(FLOWPILOT_DEBUG_ENABLED && !isUser && message.debug_report);
-		const showActions = !loading && !approvalOnly;
+		const showActions = !loading && !requestOnly;
 		const openEditDialog =
 			onMessageUpdate && (editable ?? !isUser)
 				? () => setShowEditDialog(true)
 				: undefined;
-		const hasReplyAction = !room && !isUser && Boolean(onReply);
+		const hasReplyAction = !room && !isUser && !requestOnly && Boolean(onReply);
 		const hasSelectedReactions = Boolean(
 			message.reactions?.length ||
 				message.workflowReactions?.length ||
 				Object.keys(message.reactionSummary ?? {}).length,
 		);
-		const hasCornerReactions = Boolean(onReaction || hasSelectedReactions);
+		const hasCornerReactions = Boolean(
+			(onReaction && !requestOnly) || hasSelectedReactions,
+		);
 		const readAloud = (variant: "inline" | "room" | "menu") =>
 			isUser ? undefined : (
 				<ReadAloudAction

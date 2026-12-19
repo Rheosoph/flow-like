@@ -863,6 +863,8 @@
 		"away": "Abwesend",
 		"browser": "Browser",
 		"busy": "Beschäftigt",
+		"busyTimes_one": "{{count}} belegte Zeit",
+		"busyTimes_other": "{{count}} belegte Zeiten",
 		"changed": "Die Unterhaltung hat sich geändert. Bitte den Bot um eine neue Anfrage.",
 		"concise": "Kurz",
 		"decline": "Ablehnen",
@@ -871,6 +873,8 @@
 		"device": "Quelle: dieses Gerät ({{platform}}). Kontext wird nur erfasst, während diese App geöffnet ist.",
 		"directAudience": "Wird in dieser direkten Unterhaltung geteilt und kann in den Antworten des Bots verwendet werden.",
 		"expired": "Diese Anfrage ist abgelaufen.",
+		"expiredShort": "Anfrage abgelaufen",
+		"expiresIn": "Läuft in {{time}} ab",
 		"failed": "Dein Kontext konnte nicht geteilt werden. Prüfe die Anfrage und versuche es erneut.",
 		"fields": {
 			"availability": "Verfügbarkeit",
@@ -898,6 +902,7 @@
 		"native": "Flow-Like-App",
 		"once": "Einmal teilen",
 		"onceRetention": "Einmal teilen: Die Momentaufnahme ist bis zu fünf Minuten aktuell und wird nur für die nächste Antwort des Bots verwendet. Geteilte Nachrichten bleiben in dieser Unterhaltung.",
+		"openMap": "In OpenStreetMap öffnen",
 		"place": "Stadt oder Ort",
 		"precise": "Genauer Gerätestandort",
 		"publicStatus": "Andere sehen diesen Status in Flow-Like. Er ersetzt deinen manuellen oder kalenderbasierten Status bis zum Ende des Timers.",
@@ -907,6 +912,7 @@
 		"session": "Für diese Sitzung erlauben",
 		"sessionAccessDirect": "Für diese Sitzung erlauben: Der Bot kann die in dieser Unterhaltung freigegebenen Informationen bis zu 30 Minuten lang weiter nutzen. Dieses Gerät beantwortet neue Anfragen nach diesen Feldern automatisch. Du kannst den Zugriff hier jederzeit widerrufen.",
 		"sessionAccessGroup": "Für diese Sitzung erlauben: Dieses Gerät beantwortet neue Anfragen des Bots nach diesen Feldern in dieser Gruppe bis zu 30 Minuten lang automatisch. Du kannst den Zugriff hier jederzeit widerrufen.",
+		"sessionLeft": "Sitzungszugriff noch {{minutes}} Min.",
 		"sessionShared": "Für diese Sitzung freigegeben",
 		"shared": "Kontext für diese Anfrage geteilt",
 		"sharing": "Wird geteilt…",
@@ -920,6 +926,7 @@
 		"unavailable": "Nicht verfügbar: {{fields}}",
 		"units": "Einheiten",
 		"unspecified": "Keine Präferenz",
+		"until": "bis {{time}}",
 		"you": "dich"
 	},
 	"crew": {

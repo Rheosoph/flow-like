@@ -867,6 +867,8 @@
 		"away": "Away",
 		"browser": "browser",
 		"busy": "Busy",
+		"busyTimes_one": "{{count}} busy time",
+		"busyTimes_other": "{{count}} busy times",
 		"changed": "The conversation changed. Ask the bot for a new request.",
 		"concise": "Concise",
 		"decline": "Decline",
@@ -875,6 +877,8 @@
 		"device": "Source: this device ({{platform}}). Context is collected only while this app is open.",
 		"directAudience": "Shared in this direct conversation and usable in the bot's replies.",
 		"expired": "This request has expired.",
+		"expiredShort": "Request expired",
+		"expiresIn": "Expires in {{time}}",
 		"failed": "Couldn't share your context. Check the request and try again.",
 		"fields": {
 			"availability": "Availability",
@@ -902,6 +906,7 @@
 		"native": "Flow-Like app",
 		"once": "Share once",
 		"onceRetention": "Share once: the snapshot is current for up to five minutes and is used for the bot's next answer only. Shared messages remain in this conversation.",
+		"openMap": "Open in OpenStreetMap",
 		"place": "City or place",
 		"precise": "Precise device location",
 		"publicStatus": "Other people will see this status across Flow-Like. It replaces your current manual or calendar status until the timer ends.",
@@ -911,6 +916,7 @@
 		"session": "Allow for this session",
 		"sessionAccessDirect": "Allow for this session: for up to 30 minutes the bot can keep using what you share in this conversation, and this device answers its new requests for these fields automatically. You can revoke it here at any time.",
 		"sessionAccessGroup": "Allow for this session: for up to 30 minutes this device answers the bot's new requests for these fields in this group automatically. You can revoke it here at any time.",
+		"sessionLeft": "Session access for {{minutes}} more min",
 		"sessionShared": "Shared for this session",
 		"shared": "Context shared for this request",
 		"sharing": "Sharing…",
@@ -924,6 +930,7 @@
 		"unavailable": "Unavailable: {{fields}}",
 		"units": "Units",
 		"unspecified": "No preference",
+		"until": "until {{time}}",
 		"you": "you"
 	},
 	"crew": {

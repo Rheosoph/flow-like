@@ -863,6 +863,8 @@
 		"away": "",
 		"browser": "",
 		"busy": "",
+		"busyTimes_one": "",
+		"busyTimes_other": "",
 		"changed": "",
 		"concise": "",
 		"decline": "",
@@ -871,6 +873,8 @@
 		"device": "",
 		"directAudience": "",
 		"expired": "",
+		"expiredShort": "",
+		"expiresIn": "",
 		"failed": "",
 		"fields": {
 			"availability": "",
@@ -898,6 +902,7 @@
 		"native": "",
 		"once": "",
 		"onceRetention": "",
+		"openMap": "",
 		"place": "",
 		"precise": "",
 		"publicStatus": "",
@@ -907,6 +912,7 @@
 		"session": "",
 		"sessionAccessDirect": "",
 		"sessionAccessGroup": "",
+		"sessionLeft": "",
 		"sessionShared": "",
 		"shared": "",
 		"sharing": "",
@@ -920,6 +926,7 @@
 		"unavailable": "",
 		"units": "",
 		"unspecified": "",
+		"until": "",
 		"you": ""
 	},
 	"crew": {

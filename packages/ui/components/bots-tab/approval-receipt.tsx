@@ -79,7 +79,7 @@ export function ApprovalReceipt({
 	icon: LucideIcon;
 	tone: RequestTone;
 	status: string;
-	statusSlot: "approval-answer" | "approval-closure";
+	statusSlot: "approval-answer" | "approval-closure" | "user-context-answer";
 	line: string;
 	onOpen?: () => void;
 }>) {

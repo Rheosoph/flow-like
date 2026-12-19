@@ -153,7 +153,7 @@ function Framing({
 }
 
 /** The credit stays one tap away instead of covering a small map. */
-function FoldedAttribution() {
+export function FoldedAttribution() {
 	const { map } = useMap();
 	useEffect(() => {
 		if (!map) return;

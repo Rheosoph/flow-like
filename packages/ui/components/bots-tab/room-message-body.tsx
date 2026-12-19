@@ -70,16 +70,17 @@ export function roomChatMessage(
 		...(options.storageBotId ? { storageBotId: options.storageBotId } : {}),
 		inner: {
 			role: message.mine ? IRole.User : IRole.Assistant,
-			content: error
-				? ""
-				: inlineMentions(
-						text,
-						options.mentions ?? [],
-						options.mentionCandidates,
-					) +
-					(message.edited && options.editedLabel
-						? `\n\n*${options.editedLabel}*`
-						: ""),
+			content:
+				error || message.userContext
+					? ""
+					: inlineMentions(
+							text,
+							options.mentions ?? [],
+							options.mentionCandidates,
+						) +
+						(message.edited && options.editedLabel
+							? `\n\n*${options.editedLabel}*`
+							: ""),
 		},
 		...(error ? { error } : {}),
 		...(message.usageStats?.length ? { usage_stats: message.usageStats } : {}),
