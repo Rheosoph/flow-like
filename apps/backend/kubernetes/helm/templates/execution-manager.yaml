@@ -32,6 +32,9 @@ spec:
       labels:
         {{- include "flow-like.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: execution-manager
+        {{- if .Values.executionManager.tiers }}
+        flow-like.io/execution-tier: default
+        {{- end }}
     spec:
       serviceAccountName: {{ include "flow-like.fullname" . }}-execution-manager
       automountServiceAccountToken: true
@@ -153,6 +156,9 @@ spec:
   selector:
     app.kubernetes.io/instance: {{ .Release.Name }}
     app.kubernetes.io/component: execution-manager
+    {{- if .Values.executionManager.tiers }}
+    flow-like.io/execution-tier: default
+    {{- end }}
 ---
 apiVersion: policy/v1
 kind: PodDisruptionBudget
@@ -164,4 +170,7 @@ spec:
     matchLabels:
       app.kubernetes.io/instance: {{ .Release.Name }}
       app.kubernetes.io/component: execution-manager
+      {{- if .Values.executionManager.tiers }}
+      flow-like.io/execution-tier: default
+      {{- end }}
 {{- end }}

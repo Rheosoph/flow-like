@@ -1,0 +1,258 @@
+{{- if and (eq .Values.execution.isolationMode "per_run") .Values.executionManager.tiers }}
+{{- $digest := required "executionManager.image.digest must pin the manager and gateway image" .Values.executionManager.image.digest }}
+{{- $image := include "flow-like.image" (dict "image" .Values.executionManager.image "global" .Values.global) }}
+{{- $sandbox := required "executionManager.sandbox.image must pin the executor image by digest" .Values.executionManager.sandbox.image }}
+{{- $storage := index .Values.storage .Values.storage.provider }}
+{{- $queued := or (eq .Values.execution.backend "redis") (eq .Values.execution.asyncBackend "redis") }}
+{{- range $tier, $class := .Values.executionManager.tiers }}
+{{- $memory := int (required (printf "executionManager.tiers.%s.memoryMb is required" $tier) $class.memoryMb) }}
+{{- $perSlot := int ($class.runsPerSlot | default 1) }}
+{{- $capacity := int ($class.maxConcurrentExecutions | default $.Values.executionManager.maxConcurrentExecutions) }}
+{{- $warm := int ($class.warmPoolSize | default 1) }}
+{{- if lt $memory 256 }}{{ fail (printf "executionManager.tiers.%s.memoryMb must be at least 256" $tier) }}{{- end }}
+{{- if gt $warm $capacity }}{{ fail (printf "executionManager.tiers.%s.warmPoolSize must not exceed maxConcurrentExecutions" $tier) }}{{- end }}
+{{- if or (lt $perSlot 1) (gt $perSlot 32) }}{{ fail (printf "executionManager.tiers.%s.runsPerSlot must be between 1 and 32" $tier) }}{{- end }}
+{{- $name := printf "%s-execution-manager-%s" (include "flow-like.fullname" $) $tier }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "flow-like.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: execution-manager
+    flow-like.io/execution-tier: {{ $tier | quote }}
+spec:
+  replicas: {{ $class.replicaCount | default 1 }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ $.Release.Name }}
+      app.kubernetes.io/component: execution-manager
+      flow-like.io/execution-tier: {{ $tier | quote }}
+  template:
+    metadata:
+      labels:
+        {{- include "flow-like.selectorLabels" $ | nindent 8 }}
+        app.kubernetes.io/component: execution-manager
+        flow-like.io/execution-tier: {{ $tier | quote }}
+    spec:
+      serviceAccountName: {{ include "flow-like.fullname" $ }}-execution-manager
+      automountServiceAccountToken: true
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: {{ add $.Values.executor.timeout $.Values.executionManager.startupGraceSeconds $.Values.executionManager.terminalGraceSeconds $.Values.executionManager.cleanupTimeoutSeconds 60 }}
+      {{- with $.Values.global.imagePullSecrets }}
+      imagePullSecrets: {{ toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $.Values.executionManager.nodeSelector }}
+      nodeSelector: {{ toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $.Values.executionManager.tolerations }}
+      tolerations: {{ toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: manager
+          image: {{ $image | quote }}
+          imagePullPolicy: {{ $.Values.executionManager.image.pullPolicy }}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+            seccompProfile: {type: RuntimeDefault}
+          ports: [{name: http, containerPort: 9000}]
+          readinessProbe:
+            httpGet: {path: /ready, port: http}
+            periodSeconds: 2
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 10
+          resources: {{ toYaml $.Values.executionManager.resources | nindent 12 }}
+          env:
+            {{- include "flow-like.trustEnv" $ | nindent 12 }}
+            - name: NAMESPACE
+              valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+            - name: POD_NAME
+              valueFrom: {fieldRef: {fieldPath: metadata.name}}
+            - name: POD_UID
+              valueFrom: {fieldRef: {fieldPath: metadata.uid}}
+            - name: POD_IP
+              valueFrom: {fieldRef: {fieldPath: status.podIP}}
+            - {name: APP_NAME, value: {{ include "flow-like.name" $ | quote }}}
+            - {name: RUST_LOG, value: info}
+            - {name: EXECUTION_INSTALLATION_ID, value: {{ $.Release.Name | quote }}}
+            - {name: SANDBOX_IMAGE, value: {{ $sandbox | quote }}}
+            - {name: SANDBOX_CA_CONFIGMAP, value: {{ include "flow-like.trustConfigMap" $ | quote }}}
+            - {name: SANDBOX_GATEWAY_IMAGE, value: {{ $image | quote }}}
+            - {name: SANDBOX_RUNTIME_CLASS, value: {{ required "runtimeClass.name is required for per_run isolation" $.Values.runtimeClass.name | quote }}}
+            - {name: MAX_CONCURRENT_EXECUTIONS, value: {{ $capacity | quote }}}
+            - {name: EXECUTION_MANAGER_WORKER_THREADS, value: {{ $.Values.executionManager.workerThreads | quote }}}
+            - {name: WARM_POOL_SIZE, value: {{ $warm | quote }}}
+            - {name: WARM_POOL_MAX_AGE_SECONDS, value: {{ $.Values.executionManager.warmPoolMaxAgeSeconds | quote }}}
+            - {name: WARM_POOL_CREATION_CONCURRENCY, value: {{ $.Values.executionManager.warmPoolCreationConcurrency | quote }}}
+            - {name: EXECUTION_ADMISSION_WAIT_SECONDS, value: {{ $.Values.executionManager.admissionWaitSeconds | default 0 | quote }}}
+            - {name: EXECUTION_TIMEOUT_SECONDS, value: {{ $.Values.executor.timeout | quote }}}
+            - {name: EXECUTION_STARTUP_GRACE_SECONDS, value: {{ $.Values.executionManager.startupGraceSeconds | quote }}}
+            - {name: EXECUTION_TERMINAL_GRACE_SECONDS, value: {{ $.Values.executionManager.terminalGraceSeconds | quote }}}
+            - {name: EXECUTION_CLEANUP_TIMEOUT_SECONDS, value: {{ $.Values.executionManager.cleanupTimeoutSeconds | quote }}}
+            - {name: SANDBOX_MEMORY_MB, value: {{ $memory | quote }}}
+            - {name: SANDBOX_CPUS, value: {{ $class.cpus | default $.Values.executionManager.sandbox.cpus | quote }}}
+            - {name: SANDBOX_TMP_MB, value: {{ $class.tmpMb | default $.Values.executionManager.sandbox.tmpMb | quote }}}
+            - {name: SANDBOX_PACKAGE_CACHE_MB, value: {{ $.Values.executionManager.sandbox.packageCacheMb | default 2048 | quote }}}
+            - {name: SANDBOX_RUNS_PER_SLOT, value: {{ $perSlot | quote }}}
+            - {name: SANDBOX_RUN_MEMORY_MB, value: {{ $memory | quote }}}
+            - {name: SANDBOX_NODE_SELECTOR, value: {{ ($class.nodeSelector | default $.Values.executionManager.sandbox.nodeSelector) | toJson | quote }}}
+            - {name: SANDBOX_TOLERATIONS, value: {{ ($class.tolerations | default $.Values.executionManager.sandbox.tolerations) | toJson | quote }}}
+            - {name: SANDBOX_AFFINITY, value: {{ ($class.affinity | default $.Values.executionManager.sandbox.affinity | default dict) | toJson | quote }}}
+            - {name: SANDBOX_CPU_TARGET, value: {{ $.Values.executionManager.sandbox.cpuTarget | quote }}}
+            - {name: SANDBOX_LANCE_IO_THREADS, value: {{ $.Values.executionManager.sandbox.lanceIoThreads | int | quote }}}
+            - {name: NODE_PRESSURE_CPU, value: {{ $.Values.executionManager.nodePressureCpu | quote }}}
+            - {name: SANDBOX_IMAGE_PULL_SECRETS, value: {{ $.Values.global.imagePullSecrets | toJson | quote }}}
+            - {name: EXECUTION_CALLBACK_URL, value: {{ printf "http://%s-api:%d" (include "flow-like.fullname" $) (int $.Values.api.service.port) | quote }}}
+            {{- if eq $.Values.channels.transport "nats" }}
+            - {name: CHANNEL_NATS_URL, value: {{ default (printf "nats://%s-nats:4222" (include "flow-like.fullname" $)) $.Values.channels.nats.url | quote }}}
+            {{- end }}
+            - {name: EXECUTION_OBJECT_STORE_URL, value: {{ include "flow-like.objectStorePublicEndpoint" $ | quote }}}
+            - {name: EXECUTION_OBJECT_STORE_TLS_GATEWAY, value: {{ $.Values.executionManager.objectStoreTlsGateway | quote }}}
+            - {name: EXECUTION_ALLOWED_HTTPS_HOSTS, value: {{ join "," $.Values.executionManager.allowedHttpsHosts | quote }}}
+            - {name: META_BUCKET, value: {{ default "flow-like-meta" $storage.metaBucket | quote }}}
+            - {name: CONTENT_BUCKET, value: {{ default "flow-like-content" $storage.contentBucket | quote }}}
+            - {name: LOG_BUCKET, value: {{ default "flow-like-logs" $storage.logBucket | quote }}}
+            {{- with $.Values.lockedStorage.bucket }}
+            - {name: LOCKED_BUCKET, value: {{ . | quote }}}
+            {{- end }}
+            - {name: EXECUTION_MANAGER_TOKEN_FILE, value: /secrets/execution/EXECUTION_MANAGER_TOKEN}
+            {{- include "flow-like.redisEnv" $ | nindent 12 }}
+            - name: BACKEND_PUB
+              valueFrom:
+                secretKeyRef: {name: {{ include "flow-like.jwtSecretName" $ }}, key: BACKEND_PUB}
+            - name: BACKEND_KID
+              valueFrom:
+                secretKeyRef: {name: {{ include "flow-like.jwtSecretName" $ }}, key: BACKEND_KID}
+          volumeMounts:
+            {{- include "flow-like.trustMount" $ | nindent 12 }}
+            - {name: execution-token, mountPath: /secrets/execution, readOnly: true}
+      volumes:
+        {{- include "flow-like.trustVolume" $ | nindent 8 }}
+        - name: execution-token
+          secret:
+            secretName: {{ include "flow-like.executionSecretName" $ }}
+            items: [{key: EXECUTION_MANAGER_TOKEN, path: EXECUTION_MANAGER_TOKEN}]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "flow-like.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: execution-manager
+    flow-like.io/execution-tier: {{ $tier | quote }}
+spec:
+  type: ClusterIP
+  ports: [{name: http, port: 9000, targetPort: http}]
+  selector:
+    app.kubernetes.io/instance: {{ $.Release.Name }}
+    app.kubernetes.io/component: execution-manager
+    flow-like.io/execution-tier: {{ $tier | quote }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $name }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ $.Release.Name }}
+      app.kubernetes.io/component: execution-manager
+      flow-like.io/execution-tier: {{ $tier | quote }}
+{{- if $queued }}
+{{- $bridge := $.Values.executionManager.queueBridge }}
+{{- $replicas := max 1 (int ($class.bridgeReplicaCount | default $bridge.replicaCount)) }}
+{{- $concurrency := min 1024 (div (add (mul (int ($class.replicaCount | default 1)) $capacity) (sub $replicas 1)) $replicas) }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "flow-like.fullname" $ }}-queue-bridge-{{ $tier }}
+  labels:
+    {{- include "flow-like.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: queue-bridge
+    flow-like.io/execution-tier: {{ $tier | quote }}
+spec:
+  replicas: {{ $replicas }}
+  strategy:
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ $.Release.Name }}
+      app.kubernetes.io/component: queue-bridge
+      flow-like.io/execution-tier: {{ $tier | quote }}
+  template:
+    metadata:
+      labels:
+        {{- include "flow-like.selectorLabels" $ | nindent 8 }}
+        app.kubernetes.io/component: queue-bridge
+        flow-like.io/execution-tier: {{ $tier | quote }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: {{ add $.Values.executor.timeout $.Values.executionManager.startupGraceSeconds $.Values.executionManager.terminalGraceSeconds $.Values.executionManager.cleanupTimeoutSeconds 60 }}
+      {{- with $.Values.global.imagePullSecrets }}
+      imagePullSecrets: {{ toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: bridge
+          image: {{ include "flow-like.image" (dict "image" $bridge.image "global" $.Values.global) | quote }}
+          imagePullPolicy: {{ $bridge.image.pullPolicy }}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+            seccompProfile: {type: RuntimeDefault}
+          ports: [{name: http, containerPort: 9000}]
+          readinessProbe:
+            httpGet: {path: /ready, port: http}
+            periodSeconds: 2
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+          resources: {{ toYaml $bridge.resources | nindent 12 }}
+          env:
+            {{- include "flow-like.trustEnv" $ | nindent 12 }}
+            - {name: PORT, value: "9000"}
+            - {name: EXECUTION_ISOLATION_MODE, value: per_run}
+            - {name: QUEUE_WORKER_ENABLED, value: "true"}
+            - {name: MAX_CONCURRENT_EXECUTIONS, value: {{ $concurrency | quote }}}
+            - {name: QUEUE_WORKER_CONCURRENCY, value: {{ $concurrency | quote }}}
+            - {name: EXECUTION_TIMEOUT_SECONDS, value: {{ $.Values.executor.timeout | quote }}}
+            - {name: EXECUTION_STARTUP_GRACE_SECONDS, value: {{ $.Values.executionManager.startupGraceSeconds | quote }}}
+            - {name: EXECUTION_TERMINAL_GRACE_SECONDS, value: {{ $.Values.executionManager.terminalGraceSeconds | quote }}}
+            - {name: EXECUTION_CLEANUP_TIMEOUT_SECONDS, value: {{ $.Values.executionManager.cleanupTimeoutSeconds | quote }}}
+            - {name: REDIS_EXECUTION_QUEUE, value: {{ printf "%s-%s" $.Values.execution.queueName $tier | quote }}}
+            - {name: EXECUTION_QUEUE_MAX_WAIT_SECONDS, value: {{ $.Values.execution.queueMaxWaitSeconds | quote }}}
+            - {name: QUEUE_POLL_TIMEOUT_SECS, value: "5"}
+            - {name: EXECUTION_MANAGER_URL, value: {{ printf "http://%s:9000" $name | quote }}}
+            - {name: API_URL, value: {{ printf "http://%s-api:%d" (include "flow-like.fullname" $) (int $.Values.api.service.port) | quote }}}
+            - {name: EXECUTION_MANAGER_TOKEN_FILE, value: /secrets/execution/EXECUTION_MANAGER_TOKEN}
+            {{- include "flow-like.redisEnv" $ | nindent 12 }}
+          volumeMounts:
+            {{- include "flow-like.trustMount" $ | nindent 12 }}
+            - {name: execution-token, mountPath: /secrets/execution, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        {{- include "flow-like.trustVolume" $ | nindent 8 }}
+        - name: execution-token
+          secret:
+            secretName: {{ include "flow-like.executionSecretName" $ }}
+            items: [{key: EXECUTION_MANAGER_TOKEN, path: EXECUTION_MANAGER_TOKEN}]
+        - name: tmp
+          emptyDir: {sizeLimit: 256Mi}
+{{- end }}
+{{- end }}
+{{- end }}

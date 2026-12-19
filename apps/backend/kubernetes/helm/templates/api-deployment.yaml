@@ -223,6 +223,10 @@ spec:
               value: {{ .Values.execution.asyncBackend | quote }}
             - name: EXECUTOR_URL
               value: {{ if .Values.execution.executorUrl }}{{ .Values.execution.executorUrl | quote }}{{ else if eq .Values.execution.isolationMode "per_run" }}{{ printf "http://%s-execution-manager:9000" (include "flow-like.fullname" .) | quote }}{{ else if .Values.executorPool.enabled }}{{ printf "http://%s-executor-pool:%d" (include "flow-like.fullname" .) (int .Values.executorPool.service.port) }}{{ else }}""{{ end }}
+            {{- if and (eq .Values.execution.isolationMode "per_run") .Values.executionManager.tiers }}
+            - name: EXECUTION_TIER_TARGETS
+              value: {{ include "flow-like.executionTierTargets" . | quote }}
+            {{- end }}
             {{- if and (eq .Values.execution.isolationMode "per_run") .Values.toolExecutor.enabled }}
             - name: EXECUTOR_TOOL_URL
               value: {{ printf "http://%s-tool-executor:%d" (include "flow-like.fullname" .) (int .Values.toolExecutor.service.port) | quote }}
