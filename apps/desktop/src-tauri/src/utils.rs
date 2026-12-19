@@ -78,6 +78,20 @@ where
     });
 }
 
+/// Emit an event to one window from any thread; see [`emit_to_ui`].
+pub fn emit_to_window<T>(app: &AppHandle, label: &str, event: &str, payload: T)
+where
+    T: Serialize + Clone + Send + 'static,
+{
+    let label = label.to_string();
+    let event_name = event.to_string();
+    emit_on_main_thread(app, event, move |app| {
+        if let Err(error) = app.emit_to(label.as_str(), &event_name, payload) {
+            tracing::warn!("Failed to emit the UI event '{event_name}' to '{label}': {error}");
+        }
+    });
+}
+
 pub fn emit_throttled<T>(
     app: &AppHandle,
     target: UiEmitTarget,

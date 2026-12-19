@@ -66,8 +66,8 @@ import {
 import { useAuth } from "react-oidc-context";
 import { toast } from "sonner";
 import { usePackageStatus } from "../../hooks/use-package-status";
+import { useRevealLabel } from "../../hooks/use-reveal-label";
 import { fetcher } from "../../lib/api";
-import { desktopPlatform } from "../../lib/platform";
 import {
 	loadIntoCatalog,
 	openInEditor,
@@ -732,14 +732,6 @@ function RemoteActions({
 			)}
 		</>
 	);
-}
-
-export function useRevealLabel(): string {
-	const { t } = useTranslation("common");
-	const platform = desktopPlatform();
-	if (platform === "macos") return t("showInFinder", "Show in Finder");
-	if (platform === "windows") return t("showInExplorer", "Show in Explorer");
-	return t("showInFolder", "Show in folder");
 }
 
 function MenuLink({

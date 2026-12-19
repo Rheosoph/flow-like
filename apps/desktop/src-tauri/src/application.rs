@@ -27,6 +27,8 @@ mod device_models;
 mod device_tunnels;
 #[cfg(desktop)]
 mod diffusion_runtime;
+#[cfg(not(target_os = "android"))]
+mod downloads;
 #[cfg(debug_assertions)]
 mod e2e_isolation;
 mod e2e_runtime;
@@ -758,6 +760,8 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .setup(move |app| {
+            #[cfg(not(target_os = "android"))]
+            downloads::create_main_window(app)?;
             native_auth::initialize(app.handle().clone());
             functions::native::setup(app.handle());
             #[cfg(desktop)]
@@ -1886,6 +1890,8 @@ pub fn run() {
 
     #[cfg(desktop)]
     let context = tray::prepare_start(context);
+    #[cfg(not(target_os = "android"))]
+    let context = downloads::defer_main_window(context);
 
     let app = frontend_assets::register(builder, &context)
         .build(context)

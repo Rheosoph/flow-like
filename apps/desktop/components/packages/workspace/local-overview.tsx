@@ -39,9 +39,10 @@ import {
 	ShieldCheck,
 } from "lucide-react";
 import { useMemo } from "react";
+import { useRevealLabel } from "../../../hooks/use-reveal-label";
 import { type BuildArtifactInfo, buildArtifactInfo } from "../local-projects";
 import type { MineCheckout } from "../mine-model";
-import { type CheckoutActions, useRevealLabel } from "../mine-package-card";
+import type { CheckoutActions } from "../mine-package-card";
 import { type DiffedNode, diffNodes, hasNodeChanges } from "./local-diff";
 import { type NodeDebuggerSession, ReinspectButton } from "./node-debugger";
 
