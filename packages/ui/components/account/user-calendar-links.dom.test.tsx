@@ -134,7 +134,7 @@ test("starting OAuth explains the remaining link step", async () => {
 	mocks.oauth.mockRejectedValue(new Error("OAuth authorization required"));
 	await show();
 	await act(async () => button("Link Google Calendar").click());
-	expect(container.querySelector('[role="status"]')?.textContent).toContain(
+	expect(container.querySelector("output")?.textContent).toContain(
 		"select Link again",
 	);
 	expect(mocks.link).not.toHaveBeenCalled();

@@ -56,6 +56,7 @@ export function UserCalendarLinks() {
 			mounted.current = false;
 		};
 	}, []);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: feedback resets when the account, scope or state changes.
 	useEffect(() => {
 		setPending(undefined);
 		setError(undefined);
@@ -241,9 +242,9 @@ export function UserCalendarLinks() {
 				</p>
 			)}
 			{notice && (
-				<p role="status" className="text-sm text-muted-foreground">
+				<output className="block text-sm text-muted-foreground">
 					{notice}
-				</p>
+				</output>
 			)}
 			{(error || availability.data?.calendar_error) && (
 				<p role="alert" className="text-sm text-destructive">
