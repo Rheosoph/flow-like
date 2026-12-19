@@ -129,6 +129,19 @@
 				"$ref": "#/$defs/UserTier"
 			}
 		},
+		"execution_tiers": {
+			"description": "Instance sizes a hosted run can use, smallest first. A plan's `execution_tier` is the largest one it may use.",
+			"type": "array",
+			"default": [
+				{ "id": "micro", "memory_mb": 1024 },
+				{ "id": "small", "memory_mb": 2048 },
+				{ "id": "medium", "memory_mb": 4096 },
+				{ "id": "max", "memory_mb": 10240 }
+			],
+			"items": {
+				"$ref": "#/$defs/ExecutionTier"
+			}
+		},
 		"lookup": {
 			"$ref": "#/$defs/Lookup",
 			"default": {
@@ -753,6 +766,20 @@
 			"type": "string",
 			"enum": ["Development", "Production", "Staging"]
 		},
+		"ExecutionTier": {
+			"type": "object",
+			"properties": {
+				"id": {
+					"type": "string"
+				},
+				"memory_mb": {
+					"type": "integer",
+					"format": "uint32",
+					"minimum": 0
+				}
+			},
+			"required": ["id", "memory_mb"]
+		},
 		"UserTier": {
 			"type": "object",
 			"properties": {
@@ -780,6 +807,17 @@
 					"type": "integer",
 					"format": "int64",
 					"default": -1
+				},
+				"min_cron_interval_secs": {
+					"description": "Shortest allowed gap between runs of a hosted cron schedule in seconds; zero or less means no minimum.",
+					"type": "integer",
+					"format": "int64",
+					"default": 60
+				},
+				"pause_dormant_schedules": {
+					"description": "Pause the hub schedules of an app nobody has used for 30 days, after a warning at 23.",
+					"type": "boolean",
+					"default": false
 				},
 				"execution_tier": {
 					"type": "string"
@@ -1004,6 +1042,16 @@
 				},
 				"teams": {
 					"description": "Microsoft Teams bot webhook",
+					"type": "boolean",
+					"default": false
+				},
+				"table_rows_added": {
+					"description": "Runs an Event when rows are added to a project table",
+					"type": "boolean",
+					"default": false
+				},
+				"files_added": {
+					"description": "Runs an Event when files are added to a folder of the app's storage",
 					"type": "boolean",
 					"default": false
 				}

@@ -147,7 +147,9 @@
 		"telegram": false,
 		"teams": true,
 		"email": true,
-		"inbound_email": true
+		"inbound_email": true,
+		"table_rows_added": true,
+		"files_added": true
 	},
 	"hubs": [],
 	"cdn": "https://cdn.flow-like.com",
@@ -209,6 +211,12 @@
 			"sas_key_value_env": "AZURE_NOTIFICATION_HUB_SAS_KEY_VALUE"
 		}
 	},
+	"execution_tiers": [
+		{ "id": "micro", "memory_mb": 1024 },
+		{ "id": "small", "memory_mb": 2048 },
+		{ "id": "medium", "memory_mb": 4096 },
+		{ "id": "max", "memory_mb": 10240 }
+	],
 	"tiers": {
 		"FREE": {
 			"max_non_visible_projects": 10,
@@ -221,7 +229,9 @@
 			"product_id": "prod_SMc24OtmYkjXw3",
 			"max_runtime_ms": 1800000,
 			"max_ai_cost_micros": 1000000,
-			"max_concurrent_executions": 2
+			"max_concurrent_executions": 2,
+			"min_cron_interval_secs": 86400,
+			"pause_dormant_schedules": true
 		},
 		"PREMIUM": {
 			"max_non_visible_projects": 200,
@@ -234,7 +244,9 @@
 			"product_id": "prod_SMbz3Vu1QJdaJz",
 			"max_runtime_ms": 72000000,
 			"max_ai_cost_micros": 3000000,
-			"max_concurrent_executions": 5
+			"max_concurrent_executions": 5,
+			"min_cron_interval_secs": 3600,
+			"pause_dormant_schedules": true
 		},
 		"PRO": {
 			"max_non_visible_projects": -1,
@@ -247,7 +259,9 @@
 			"product_id": "prod_SMc0bsZ39gPx3a",
 			"max_runtime_ms": 216000000,
 			"max_ai_cost_micros": 10000000,
-			"max_concurrent_executions": 20
+			"max_concurrent_executions": 20,
+			"min_cron_interval_secs": 300,
+			"pause_dormant_schedules": false
 		},
 		"MAX": {
 			"max_non_visible_projects": -1,
@@ -260,7 +274,9 @@
 			"product_id": "prod_VFng9sftevb9T8",
 			"max_runtime_ms": 540000000,
 			"max_ai_cost_micros": 50000000,
-			"max_concurrent_executions": 50
+			"max_concurrent_executions": 50,
+			"min_cron_interval_secs": 60,
+			"pause_dormant_schedules": false
 		},
 		"ENTERPRISE": {
 			"max_non_visible_projects": -1,
@@ -273,7 +289,9 @@
 			"product_id": "prod_SMcT3OZthxvLk0",
 			"max_runtime_ms": -1,
 			"max_ai_cost_micros": -1,
-			"max_concurrent_executions": -1
+			"max_concurrent_executions": -1,
+			"min_cron_interval_secs": 60,
+			"pause_dormant_schedules": false
 		}
 	},
 	"conversion": {

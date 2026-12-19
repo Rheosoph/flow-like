@@ -47,6 +47,8 @@ export interface IHub {
 	supported_sinks?: ISupportedSinks | null;
 	thumbnail?: null | string;
 	tiers: { [key: string]: IUserTier };
+	/** Instance sizes for hosted runs, smallest first. */
+	execution_tiers?: IExecutionTier[];
 	[property: string]: any;
 }
 
@@ -124,6 +126,10 @@ export interface ISupportedSinks {
 	inbound_email?: boolean;
 	/** Microsoft Teams bot webhook */
 	teams?: boolean;
+	/** Runs an Event when rows are added to a project table */
+	table_rows_added?: boolean;
+	/** Runs an Event when files are added to a folder of the app's storage */
+	files_added?: boolean;
 	[property: string]: any;
 }
 
@@ -286,6 +292,11 @@ export interface ILookup {
 	[property: string]: any;
 }
 
+export interface IExecutionTier {
+	id: string;
+	memory_mb: number;
+}
+
 export interface IUserTier {
 	execution_tier: string;
 	llm_tiers: string[];
@@ -296,6 +307,9 @@ export interface IUserTier {
 	max_runtime_ms?: number;
 	max_concurrent_executions?: number;
 	max_ai_cost_micros?: number;
+	min_cron_interval_secs?: number;
+	/** Pause the hub schedules of an app nobody has used for 30 days, after a warning at 23. */
+	pause_dormant_schedules?: boolean;
 	max_total_size: number;
 	product_id?: string | null;
 	[property: string]: any;

@@ -197,6 +197,7 @@ export interface ITierInfo {
 	max_runtime_ms?: number;
 	max_concurrent_executions?: number;
 	max_ai_cost_micros?: number;
+	min_cron_interval_secs?: number;
 	execution_tier: string;
 	max_total_size: number;
 	max_llm_cost: number;
