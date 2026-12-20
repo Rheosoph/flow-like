@@ -1,21 +1,29 @@
 "use client";
 
-import { BOTS_ROUTE } from "@flow-like/flow-like-ui/components/bots-tab/dock-selection";
-import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect } from "react";
+import { FocusedChatView } from "@flow-like/flow-like-ui/components/global-chat/focused-chat-view";
+import { useSearchParams } from "next/navigation";
+import { Suspense } from "react";
+
+export default function ChatPage() {
+	return (
+		<Suspense fallback={null}>
+			<ChatPageContent />
+		</Suspense>
+	);
+}
 
 /**
- * The Bots tab moved from `/chat` to `/bots`. A static export has no server redirects, so this
- * forwards on the client, keeping `?bot=`, `?conversation=` and anything else the link carried.
+ * `/chat?conversation=` shows one chat, `/chat?bot=` that bot's main chat; without either it is the
+ * Assistant's. `?panel=` opens the bot's panel on that tab.
  */
-export default function Page() {
-	const router = useRouter();
-	const searchParams = useSearchParams();
+function ChatPageContent() {
+	const params = useSearchParams();
+	const conversationId = params.get("conversation")?.trim() || null;
+	const botId = params.get("bot")?.trim() || null;
 
-	useEffect(() => {
-		const query = searchParams.toString();
-		router.replace(`${BOTS_ROUTE}${query ? `?${query}` : ""}`);
-	}, [router, searchParams]);
-
-	return null;
+	return (
+		<main className="flex flex-col flex-1 w-full min-h-0 overflow-hidden bg-background">
+			<FocusedChatView conversationId={conversationId} botId={botId} />
+		</main>
+	);
 }

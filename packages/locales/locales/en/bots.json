@@ -1300,11 +1300,6 @@
 			"width": "Chat width: {{width}} pixels"
 		},
 		"encrypted": "End-to-end encrypted",
-		"eyebrow": "Bots",
-		"header": {
-			"create": "Create",
-			"more": "More"
-		},
 		"invitations": {
 			"aBot": "your bot",
 			"accept": "Accept",
@@ -1611,11 +1606,6 @@
 			"upload": "Upload picture"
 		},
 		"roomTag": "Room",
-		"search": {
-			"empty": "Nothing matches “{{query}}”.",
-			"label": "Search bots, people and chats",
-			"placeholder": "Search bots, people, chats"
-		},
 		"status": {
 			"desktop": "Runs in the desktop app",
 			"device": "Runs on a managed device",
@@ -2047,7 +2037,7 @@
 		"needs": {
 			"empty": "Nothing needs you right now."
 		},
-		"openBots": "Open Bots",
+		"openOrgChart": "Open org chart",
 		"rooms": {
 			"empty": "No rooms yet. Bring people and bots together in one.",
 			"title": "Rooms"
@@ -2358,6 +2348,7 @@
 		"needsYou": "Needs you",
 		"openBots": "Open Bots",
 		"openChat": "Open chat",
+		"openOrgChart": "Open org chart",
 		"pointedAt": "On {{target}}",
 		"prompt": "What should {{name}} do?",
 		"promptHere": "What should {{name}} do here?",
@@ -2938,11 +2929,6 @@
 			"startChat": "Start a chat",
 			"startChatFailed": "Couldn't start the chat. Try again.",
 			"undo": "Undo",
-			"view": {
-				"chats": "Chats",
-				"label": "Bots view",
-				"org": "Org chart"
-			},
 			"waitingFor": "Waiting for {{name}}"
 		},
 		"needs": {

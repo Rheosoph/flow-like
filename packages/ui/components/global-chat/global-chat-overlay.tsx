@@ -18,6 +18,7 @@ import { PAGE_SNAPSHOT_IGNORE_ATTRIBUTE } from "../../lib/page-snapshot";
 import { cn } from "../../lib/utils";
 import { useAssistantSurface } from "../../state/assistant-surface";
 import { useBackend, useSignedIn } from "../../state/backend-state";
+import { isChatPage } from "../../state/global-chat/bot-chats";
 import { migrateFlowPilotHistory } from "../../state/global-chat/global-chat-migration";
 import {
 	readPersistedOverlayMode,
@@ -26,12 +27,11 @@ import {
 } from "../../state/global-chat/global-chat-store";
 import { BotChatFrame, type BotPanelControl } from "../bots-tab/bot-chat-frame";
 import type { BotPanelActions } from "../bots-tab/bot-details";
-import type { BotPanelTab } from "../bots-tab/bot-panel-tabs";
+import type { BotPanelPage } from "../bots-tab/bot-panel-tabs";
 import {
-	BOTS_ROUTE,
 	dockMoveRoute,
 	dockRoute,
-	dockSelectionForChatBot,
+	dockSelectionForSession,
 } from "../bots-tab/dock-selection";
 import { BotEditorDialog } from "../bots-tab/editor/bot-editor-dialog";
 import { Button } from "../ui/button";
@@ -80,10 +80,10 @@ function loadOverlaySize(): OverlaySize | null {
 function useOverlayPanel(botId: string | null, open: boolean): BotPanelControl {
 	const [shown, setShown] = useState<{
 		botId: string | null;
-		tab: BotPanelTab | null;
+		tab: BotPanelPage | null;
 	}>({ botId, tab: null });
 	const onTabChange = useCallback(
-		(tab: BotPanelTab | null) => setShown({ botId, tab }),
+		(tab: BotPanelPage | null) => setShown({ botId, tab }),
 		[botId],
 	);
 	const asking = useGlobalChatStore(selectToolPromptHere);
@@ -94,7 +94,7 @@ function useOverlayPanel(botId: string | null, open: boolean): BotPanelControl {
 	return useMemo(() => ({ tab, onTabChange }), [tab, onTabChange]);
 }
 
-/** Edit opens the editor over the page; a copy and a move continue on the Bots tab. */
+/** Edit opens the editor over the page; a copy continues on the chat page and a move on the org chart. */
 function useOverlayPanelActions(
 	edit: (botId: string) => void,
 ): BotPanelActions {
@@ -111,9 +111,7 @@ function useOverlayPanelActions(
 		return {
 			onEdit: (bot) => edit(bot.id),
 			onDuplicated: (copy) => goTo(dockRoute({ type: "bot", botId: copy.id })),
-			onMove: movable
-				? (bot) => goTo(dockMoveRoute({ type: "bot", botId: bot.id }))
-				: undefined,
+			onMove: movable ? () => goTo(dockMoveRoute()) : undefined,
 		};
 	}, [closeOverlay, edit, movable, router]);
 }
@@ -153,7 +151,7 @@ export function GlobalChatOverlay() {
 		Boolean(s.flowscriptWorkspace),
 	);
 
-	// If the USER navigates away from the Bots tab while a response is streaming, no surface would
+	// If the USER navigates away from the chat page while a response is streaming, no surface would
 	// be left showing it — the reply would silently stream into the store. Dock the overlay on
 	// route changes mid-stream (only on actual navigation, so closing the dock stays possible).
 	const prevPathnameRef = useRef(pathname);
@@ -161,11 +159,7 @@ export function GlobalChatOverlay() {
 		if (prevPathnameRef.current === pathname) return;
 		prevPathnameRef.current = pathname;
 		const state = useGlobalChatStore.getState();
-		if (
-			state.isStreaming &&
-			state.mode === "closed" &&
-			pathname !== BOTS_ROUTE
-		) {
+		if (state.isStreaming && state.mode === "closed" && !isChatPage(pathname)) {
 			openOverlayIfAllowed();
 		}
 	}, [pathname, openOverlayIfAllowed]);
@@ -191,14 +185,14 @@ export function GlobalChatOverlay() {
 		void migrateFlowPilotHistory();
 	}, []);
 
-	// Restore the dock across a hard reload: if it was open before the reload (and we're not on the
-	// Bots tab, whose own dock renders the conversation), re-open it. Re-opening re-mounts the
+	// Restore the dock across a hard reload: if it was open before the reload (and we're not on a
+	// chat page, which renders the conversation itself), re-open it. Re-opening re-mounts the
 	// chat surface, which then restores the transcript from IndexedDB and re-attaches to any run
 	// that was still streaming when the reload hit (global_chat_resume).
 	useEffect(() => {
 		if (
 			readPersistedOverlayMode() === "overlay" &&
-			window.location.pathname !== BOTS_ROUTE
+			!isChatPage(window.location.pathname)
 		) {
 			openOverlay();
 		}
@@ -308,7 +302,12 @@ export function GlobalChatOverlay() {
 				title={t("openFullChat", "Open full chat")}
 				onClick={() => {
 					router.push(
-						dockRoute(dockSelectionForChatBot(chatBot.botId), panel.tab),
+						dockRoute(
+							dockSelectionForSession(
+								useGlobalChatStore.getState().activeConversationId,
+							),
+							panel.tab,
+						),
 					);
 					closeOverlay();
 				}}

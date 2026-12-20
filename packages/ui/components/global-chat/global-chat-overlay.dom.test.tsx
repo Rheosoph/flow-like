@@ -127,6 +127,7 @@ beforeEach(async () => {
 	useBackendStore.setState({
 		backend: {
 			appState: { getApps: async () => [] },
+			userState: { getSettingsProfile: async () => null },
 			botState: {
 				listBots: async () => [scout, pebble],
 				cloneBot,
@@ -192,6 +193,23 @@ function panelButton(label: string) {
 	);
 }
 
+/** Radix menus open on a primary-button pointerdown; their items are portaled to the body. */
+async function chooseFromMore(name: string, item: string) {
+	const trigger = panelButton(`More for ${name}`);
+	expect(trigger).toBeDefined();
+	await act(async () => {
+		trigger?.dispatchEvent(
+			new PointerEvent("pointerdown", { bubbles: true, button: 0 }),
+		);
+	});
+	await settle();
+	await click(
+		Array.from(
+			document.body.querySelectorAll<HTMLElement>("[role='menuitem']"),
+		).find((entry) => entry.textContent === item),
+	);
+}
+
 async function show(conversationId: string) {
 	await act(async () =>
 		useGlobalChatStore.setState({ activeConversationId: conversationId }),
@@ -230,17 +248,17 @@ test("the pill shows the bot the open conversation belongs to", async () => {
 	expect(pillShows().name).toBe("Deleted bot");
 });
 
-test("Open full chat opens that bot's chat on the Bots tab, its panel included", async () => {
-	expect(await openFullChat()).toBe("/bots?bot=flux");
+test("Open full chat opens that bot's chat on the chat page, its panel included", async () => {
+	expect(await openFullChat()).toBe("/chat?bot=flux");
 	await show("bot:bot_scout");
-	expect(await openFullChat()).toBe("/bots?bot=bot_scout");
+	expect(await openFullChat()).toBe("/chat?bot=bot_scout");
 	await show("bot:general");
-	expect(await openFullChat()).toBe("/bots");
+	expect(await openFullChat()).toBe("/chat?bot=general");
 
 	await act(async () => useGlobalChatStore.setState({ mode: "overlay" }));
 	await show("bot:bot_scout");
 	await click(pill());
-	expect(await openFullChat()).toBe("/bots?bot=bot_scout&panel=details");
+	expect(await openFullChat()).toBe("/chat?bot=bot_scout&panel=details");
 });
 
 test("the pill opens the bot's panel as a sheet inside the overlay, the window buttons in reach", async () => {
@@ -248,10 +266,10 @@ test("the pill opens the bot's panel as a sheet inside the overlay, the window b
 	expect(pill()?.getAttribute("aria-expanded")).toBe("true");
 	expect(panel()?.querySelector("h2")?.textContent).toBe("Flux");
 	expect(
-		Array.from(panel()?.querySelectorAll("[role='tab']") ?? []).map(
-			(tab) => tab.textContent,
-		),
-	).toEqual(["Details", "Memory"]);
+		Array.from(
+			panel()?.querySelectorAll("nav[aria-label$='workspace'] button") ?? [],
+		).map((place) => place.textContent),
+	).toEqual(["Memory"]);
 	expect(panel()?.textContent).toContain("FlowPilot");
 	expect(panelButton("Open full chat")).toBeDefined();
 	expect(panelButton("Close chat")).toBeDefined();
@@ -299,7 +317,7 @@ test("Edit opens the bot's settings over the page while the overlay waits behind
 	await show("bot:bot_scout");
 	await click(pill());
 	expect(panel()?.textContent).toContain("Research digest");
-	await click(panelButton("Edit bot"));
+	await click(panelButton("Edit"));
 	expect(controls.editor.open).toBe(true);
 	expect(controls.editor.botId).toBe("bot_scout");
 	expect(pill()?.closest(".invisible")).not.toBeNull();
@@ -310,23 +328,21 @@ test("Edit opens the bot's settings over the page while the overlay waits behind
 	expect(useGlobalChatStore.getState().mode).toBe("overlay");
 });
 
-test("Duplicate opens the copy on the Bots tab", async () => {
+test("Duplicate opens the copy on the chat page", async () => {
 	await show("bot:bot_scout");
 	await click(pill());
-	await click(panelButton("Duplicate"));
+	await chooseFromMore("Scout", "Duplicate");
 	expect(cloneBot).toHaveBeenCalledWith("bot_scout");
-	expect(controls.push).toHaveBeenLastCalledWith("/bots?bot=bot_scout_copy");
+	expect(controls.push).toHaveBeenLastCalledWith("/chat?bot=bot_scout_copy");
 	expect(useGlobalChatStore.getState().mode).toBe("closed");
 });
 
-test("a bot on this computer moves through the Bots tab's review", async () => {
+test("a bot on this computer moves through the org chart's review", async () => {
 	await show("bot:bot_pebble");
 	await click(pill());
 	expect(panel()?.textContent).toContain("Not connected to your account");
 	await click(panelButton("Move to your account"));
-	expect(controls.push).toHaveBeenLastCalledWith(
-		"/bots?bot=bot_pebble&move=local",
-	);
+	expect(controls.push).toHaveBeenLastCalledWith("/bots?move=local");
 });
 
 test("the mounted overlay updates move actions when signing out and back in", async () => {
@@ -343,7 +359,5 @@ test("the mounted overlay updates move actions when signing out and back in", as
 	await act(async () => useAuthStatusStore.setState({ signedIn: true }));
 	expect(pillShows().name).toBe("Pebble");
 	await click(panelButton("Move to your account"));
-	expect(controls.push).toHaveBeenLastCalledWith(
-		"/bots?bot=bot_pebble&move=local",
-	);
+	expect(controls.push).toHaveBeenLastCalledWith("/bots?move=local");
 });

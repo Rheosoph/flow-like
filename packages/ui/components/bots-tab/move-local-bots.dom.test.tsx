@@ -373,16 +373,6 @@ function row(botId: string) {
 const reviewOpen = () => dialog() !== null;
 const listed = (botId: string) => row(botId) !== undefined;
 
-function chatRow(botId: string) {
-	return Array.from(
-		container.querySelectorAll<HTMLButtonElement>("nav button"),
-	).find(
-		(button) =>
-			button.querySelector(".font-semibold span.truncate")?.textContent ===
-			NAMES[botId],
-	);
-}
-
 function buttonIn(scope: ParentNode | null | undefined, label: string) {
 	return Array.from(scope?.querySelectorAll("button") ?? []).find((button) =>
 		button.textContent?.includes(label),
@@ -441,16 +431,9 @@ afterAll(async () => {
 });
 
 describe("moving bots from this computer to the account", () => {
-	test("signed in, a chat from before reads as yours next to the account's", () => {
-		expect(chatRow(PAINTER)?.textContent).toContain("You: Paint the hallway");
-	});
-
 	test("the banner opens a review of every bot on this computer", async () => {
 		const text = container.textContent ?? "";
 		expect(text).toContain("4 bots live only on this computer");
-		for (const botId of [SCOUT, WRITER, PAINTER, HELPER]) {
-			expect(chatRow(botId)).toBeDefined();
-		}
 
 		await click(buttonIn(container, "Review and move"));
 		const review = dialog();
@@ -598,10 +581,6 @@ describe("moving bots from this computer to the account", () => {
 		expect(row(HELPER)?.textContent).toContain("Ready");
 		expect(dialog()?.querySelector("output")?.textContent).toBe("");
 		expect(rebindBotChat.mock.calls).toEqual([[SCOUT, accountIdOf(SCOUT)]]);
-		expect(navigation.replace).toHaveBeenLastCalledWith(
-			`/bots?bot=${accountIdOf(SCOUT)}`,
-			{ scroll: false },
-		);
 		expect(container.textContent).toContain(
 			"3 bots live only on this computer",
 		);
@@ -661,33 +640,6 @@ describe("moving bots from this computer to the account", () => {
 		expect(reviewOpen()).toBe(false);
 	});
 
-	test("a local bot's panel moves just that bot", async () => {
-		await click(chatRow(PAINTER));
-		const pill = container.querySelector<HTMLButtonElement>(
-			"aside [data-slot='bot-pill']",
-		);
-		expect(pill?.textContent).toContain("Local only");
-		expect(
-			container.querySelector("aside [data-testid='global-chat']"),
-		).not.toBeNull();
-		await click(pill);
-		expect(
-			container.querySelector("aside section[aria-label^='About']")
-				?.textContent,
-		).toContain(
-			"Move it to your account to connect it with your other bots. It will still run in the desktop app.",
-		);
-		await click(
-			buttonIn(
-				container.querySelector("aside section[aria-label^='About']"),
-				"Move to your account",
-			),
-		);
-		expect(listed(PAINTER)).toBe(true);
-		expect(listed(HELPER)).toBe(false);
-		await click(buttonIn(dialog(), "Close"));
-	});
-
 	test("a full plan on the server keeps the bot here, with the plan's numbers and the ways out", async () => {
 		serverFull.add(HELPER);
 		const href = `/bots?move=local&bot=${HELPER}`;
@@ -721,7 +673,6 @@ describe("moving bots from this computer to the account", () => {
 			await act(async () => root.render(view()));
 			await settle();
 			await settle(100);
-			expect(chatRow(PAINTER)).toBeDefined();
 			expect(banner()).toBeNull();
 			expect(reviewOpen()).toBe(false);
 		} finally {

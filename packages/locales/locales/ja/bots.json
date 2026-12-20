@@ -1296,11 +1296,6 @@
 			"width": ""
 		},
 		"encrypted": "",
-		"eyebrow": "",
-		"header": {
-			"create": "",
-			"more": ""
-		},
 		"invitations": {
 			"aBot": "",
 			"accept": "",
@@ -1607,11 +1602,6 @@
 			"upload": ""
 		},
 		"roomTag": "",
-		"search": {
-			"empty": "",
-			"label": "",
-			"placeholder": ""
-		},
 		"status": {
 			"desktop": "",
 			"device": "",
@@ -2041,7 +2031,7 @@
 		"needs": {
 			"empty": ""
 		},
-		"openBots": "",
+		"openOrgChart": "",
 		"rooms": {
 			"empty": "",
 			"title": ""
@@ -2352,6 +2342,7 @@
 		"needsYou": "",
 		"openBots": "",
 		"openChat": "",
+		"openOrgChart": "",
 		"pointedAt": "",
 		"prompt": "",
 		"promptHere": "",
@@ -2932,11 +2923,6 @@
 			"startChat": "",
 			"startChatFailed": "",
 			"undo": "",
-			"view": {
-				"chats": "",
-				"label": "",
-				"org": ""
-			},
 			"waitingFor": ""
 		},
 		"needs": {

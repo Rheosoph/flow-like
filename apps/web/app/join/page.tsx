@@ -1,7 +1,7 @@
 "use client";
 
 import { Button, addAppToProfile, useBackend } from "@flow-like/flow-like-ui";
-import { BOTS_ROUTE } from "@flow-like/flow-like-ui/components/bots-tab/dock-selection";
+import { dockRoute } from "@flow-like/flow-like-ui/components/bots-tab/dock-selection";
 import { useJoinRoomLink } from "@flow-like/flow-like-ui/hooks/use-join-room";
 import {
 	attemptJoinWithRetry,
@@ -61,7 +61,7 @@ export default function JoinPage() {
 			window.history.replaceState(null, "", "/");
 			router.push(
 				conversationId
-					? `${BOTS_ROUTE}?conversation=${encodeURIComponent(conversationId)}`
+					? dockRoute({ type: "conversation", conversationId })
 					: "/",
 			);
 		},

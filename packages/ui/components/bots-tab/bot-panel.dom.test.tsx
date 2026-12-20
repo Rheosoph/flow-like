@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, mock, test } from "bun:test";
-import { act, createElement } from "react";
+import { act, createElement, useState } from "react";
 import type { IBot, IBotWorkspace } from "../../state/backend-state/bot-state";
 import type {
 	MemoryEntry,
@@ -14,11 +14,13 @@ import {
 	domWindow as window,
 } from "./testing/dom-harness";
 
+let refresh = () => {};
 const navigation = {
 	params: new URLSearchParams(),
 	replace: mock((href: string) => {
 		navigation.params = new URLSearchParams(href.split("?")[1] ?? "");
 		window.history.replaceState(null, "", href);
+		refresh();
 	}),
 	push: mock((_href: string) => {}),
 };
@@ -135,7 +137,7 @@ mock.module("@flow-like/locales", () => ({
 mock.module("next/navigation", () => ({
 	...actual.navigation,
 	useRouter: () => ({ replace: navigation.replace, push: navigation.push }),
-	usePathname: () => "/bots",
+	usePathname: () => "/chat",
 	useSearchParams: () => navigation.params,
 }));
 mock.module("react-oidc-context", () => ({
@@ -199,7 +201,7 @@ const { useGlobalChatStore } = await import(
 	"../../state/global-chat/global-chat-store"
 );
 const { ApiResponseError } = await import("../../lib/api-error");
-const { BotsView } = await import("./bots-view");
+const { FocusedChatView } = await import("../global-chat/focused-chat-view");
 
 function bot(id: string, overrides: Partial<IBot> = {}): IBot {
 	return {
@@ -256,6 +258,12 @@ const bots = [
 		}),
 	),
 ];
+const mailer = bot("bot_mailer", {
+	name: "Mailer",
+	description: "Mailer's job",
+	capabilities: ["email"],
+});
+bots.push(mailer);
 const scoutCopy = bot("bot_scout_copy", {
 	name: "Scout copy",
 	capabilities: ["internet", "memory", "storage", "data_studio"],
@@ -277,6 +285,42 @@ const downloadStorageItems = mock(async (appId: string, prefixes: string[]) =>
 
 const botState: Record<string, unknown> = {
 	listBots: async () => bots,
+	getMailAddress: async () => ({
+		configured: true,
+		domain: "mail.test",
+		address: "mailer@mail.test",
+		alias: "mailer",
+		enabled: true,
+	}),
+	listMailThreads: async () => [
+		{
+			id: "thread-1",
+			subject: "Quarterly numbers",
+			participants: ["anna@example.com"],
+			last_message_at: "2026-12-19T09:00:00Z",
+			last_snippet: "Here are the numbers",
+			message_count: 1,
+			unread: 1,
+			created_at: "2026-12-19T09:00:00Z",
+		},
+	],
+	getMailThread: async (_botId: string, threadId: string) => ({
+		thread: { id: threadId },
+		mails: [
+			{
+				id: "mail-1",
+				direction: "in",
+				at: "2026-12-19T09:00:00Z",
+				from: [{ name: "Anna Berg", email: "anna@example.com" }],
+				to: [{ email: "mailer@mail.test" }],
+				cc: [{ name: "Ben Ott", email: "ben@example.com" }],
+				subject: "Quarterly numbers",
+				text: "Here are the numbers for Q4.",
+				authenticated: true,
+				attachments: [],
+			},
+		],
+	}),
 	getWorkspace,
 	cloneBot,
 };
@@ -312,17 +356,22 @@ const client = new QueryClient({
 let root: ReturnType<typeof createRoot>;
 let container: HTMLElement;
 
+function Page() {
+	const [, setTick] = useState(0);
+	refresh = () => setTick((tick) => tick + 1);
+	return createElement(FocusedChatView, {
+		conversationId: navigation.params.get("conversation"),
+		botId: navigation.params.get("bot"),
+	});
+}
+
 function view() {
-	return createElement(
-		QueryClientProvider,
-		{ client },
-		createElement(BotsView),
-	);
+	return createElement(QueryClientProvider, { client }, createElement(Page));
 }
 
 beforeAll(async () => {
 	installDomGlobals();
-	window.history.replaceState(null, "", "/bots");
+	window.history.replaceState(null, "", "/chat");
 	useAuthStatusStore.getState().setSignedIn(true);
 	useBackendStore.getState().setBackend(backend as never);
 	container = window.document.createElement("div") as unknown as HTMLElement;
@@ -340,7 +389,7 @@ afterAll(async () => {
 	useAuthStatusStore.setState({ signedIn: previousSignedIn });
 	useGlobalChatStore.setState(previousChat, true);
 	window.sessionStorage.clear();
-	window.history.replaceState(null, "", "/bots");
+	window.history.replaceState(null, "", "/chat");
 	await new Promise((resolve) => setTimeout(resolve, 0));
 	mock.restore();
 	mock.module("@flow-like/locales", () => actual.locales);
@@ -356,7 +405,7 @@ afterAll(async () => {
 });
 
 function dock() {
-	return container.querySelector("aside");
+	return container;
 }
 
 function pill() {
@@ -384,15 +433,25 @@ function dockHas(selector: string) {
 	return dock()?.querySelector(selector) != null;
 }
 
-function tabs() {
-	return Array.from(panel()?.querySelectorAll("[role='tab']") ?? []).map(
-		(tab) => tab.textContent,
+function placeButtons() {
+	return Array.from(
+		panel()?.querySelectorAll<HTMLButtonElement>(
+			"nav[aria-label$='workspace'] button",
+		) ?? [],
 	);
 }
 
-function activeTab() {
-	return panel()?.querySelector("[role='tab'][data-state='active']")
-		?.textContent;
+/** The places of the bot's workspace under its name. */
+function places() {
+	return placeButtons().map((button) => button.textContent);
+}
+
+/** The title of the page over the card; `undefined` while the card is on screen. */
+function page() {
+	return (
+		panel()?.querySelector("[data-slot='bot-panel-page'] h3")?.textContent ??
+		undefined
+	);
 }
 
 /** The chat stays mounted under the sheet; `inert` keeps it out of reach while covered. */
@@ -408,16 +467,6 @@ function lastUrl() {
 
 function workspaceCalls(botId: string) {
 	return getWorkspace.mock.calls.filter(([id]) => id === botId).length;
-}
-
-function chatRow(name: string) {
-	return Array.from(
-		container.querySelectorAll<HTMLButtonElement>("nav button"),
-	).find(
-		(button) =>
-			button.querySelector(".font-semibold span.truncate")?.textContent ===
-			name,
-	);
 }
 
 function panelButton(label: string) {
@@ -442,15 +491,40 @@ async function click(element: { click(): void } | null | undefined) {
 	await settle();
 }
 
-/** Radix tabs switch on a primary-button mousedown. */
-async function openTab(name: string) {
-	const tab = Array.from(panel()?.querySelectorAll("[role='tab']") ?? []).find(
-		(item) => item.textContent === name,
-	);
-	expect(tab).toBeDefined();
+async function openPlace(name: string) {
+	await click(placeButtons().find((button) => button.textContent === name));
+}
+
+/** Radix menus open on a primary-button pointerdown; their items are portaled to the body. */
+async function openMore(name: string) {
+	const trigger = panelButton(`More for ${name}`);
+	expect(trigger).toBeDefined();
 	await act(async () => {
-		tab?.dispatchEvent(
-			new window.MouseEvent("mousedown", { bubbles: true, button: 0 }) as never,
+		trigger?.dispatchEvent(
+			new window.PointerEvent("pointerdown", {
+				bubbles: true,
+				button: 0,
+			}) as never,
+		);
+	});
+	await settle();
+}
+
+function menuItem(text: string) {
+	return Array.from(
+		window.document.querySelectorAll<HTMLElement>("[role='menuitem']"),
+	).find((item) => item.textContent === text) as unknown as
+		| HTMLElement
+		| undefined;
+}
+
+async function closeMenu() {
+	await act(async () => {
+		window.document.dispatchEvent(
+			new window.KeyboardEvent("keydown", {
+				key: "Escape",
+				bubbles: true,
+			}) as never,
 		);
 	});
 	await settle();
@@ -459,7 +533,7 @@ async function openTab(name: string) {
 /** A reload or a link: the URL changes without the dock asking for it. */
 async function visit(query: string) {
 	navigation.params = new URLSearchParams(query);
-	window.history.replaceState(null, "", query ? `/bots?${query}` : "/bots");
+	window.history.replaceState(null, "", query ? `/chat?${query}` : "/chat");
 	await act(async () => root.render(view()));
 	await settle();
 }
@@ -477,44 +551,49 @@ describe("the pill and the bot's panel", () => {
 
 	test("the pill opens the panel on Details; back returns to the chat", async () => {
 		await click(pill());
-		expect(lastUrl()).toBe("/bots?panel=details");
+		expect(lastUrl()).toBe("/chat?panel=details");
 		expect(pill()?.getAttribute("aria-expanded")).toBe("true");
 		expect(pill()?.getAttribute("aria-controls")).toBe(panel()?.id);
 		expect(panel()?.querySelector("h2")?.textContent).toBe("Assistant");
-		expect(tabs()).toEqual(["Details", "Memory", "Calendar"]);
-		expect(activeTab()).toBe("Details");
+		expect(places()).toEqual(["Memory", "Calendar"]);
+		expect(page()).toBeUndefined();
 		expect(chatCovered()).toBe(true);
 
 		await click(panelButton("Back to the chat"));
-		expect(lastUrl()).toBe("/bots");
+		expect(lastUrl()).toBe("/chat");
 		expect(panelOpen()).toBe(false);
 		expect(pill()?.getAttribute("aria-expanded")).toBe("false");
 		expect(chatCovered()).toBe(false);
 	});
 
-	test("its tabs follow the bot's abilities", async () => {
-		await click(chatRow("Scout"));
+	test("its places follow the bot's abilities", async () => {
+		await visit("bot=bot_scout");
 		expect(pillName()).toBe("Scout");
 		expect(pill()?.textContent).toContain("Runs in the cloud");
 		await click(pill());
-		expect(tabs()).toEqual(["Details", "Files", "Data", "Memory", "Calendar"]);
-		expect(panelButton("Open workspace") === undefined).toBe(false);
+		expect(places()).toEqual(["Files", "Data", "Memory", "Calendar"]);
+		await openMore("Scout");
+		expect(menuItem("Open workspace") === undefined).toBe(false);
+		expect(menuItem("Org chart")?.getAttribute("href")).toBe("/bots");
+		await closeMenu();
 
-		await click(chatRow("Writer"));
+		await visit("bot=bot_writer");
 		expect(panelOpen()).toBe(false);
 		await click(pill());
-		expect(tabs()).toEqual(["Details", "Memory", "Calendar"]);
-		expect(panelButton("Open workspace") === undefined).toBe(true);
+		expect(places()).toEqual(["Memory", "Calendar"]);
+		await openMore("Writer");
+		expect(menuItem("Open workspace") === undefined).toBe(true);
+		await closeMenu();
 		expect(getWorkspace).not.toHaveBeenCalled();
 	});
 
 	test("a local bot shows its account communication limit in Details", async () => {
-		await click(chatRow("Pebble"));
+		await visit("bot=bot_pebble");
 		expect(pillName()).toBe("Pebble");
 		expect(pill()?.textContent).toContain("Local only");
 		await click(pill());
-		expect(tabs()).toEqual(["Details", "Files", "Memory", "Calendar"]);
-		expect(panelText()).toContain("Where it runs");
+		expect(places()).toEqual(["Files", "Memory", "Calendar"]);
+		expect(panelText()).toContain("This computer");
 		expect(panelText()).toContain("Not connected to your account");
 		expect(panelText()).toContain(
 			"This bot is saved only on this computer. Bots in your account can't find or message it.",
@@ -525,21 +604,20 @@ describe("the pill and the bot's panel", () => {
 	test("Flux shows FlowPilot as always on and remembers per profile, without a workspace", async () => {
 		await visit("bot=flux&panel=files");
 		expect(pillName()).toBe("Flux");
-		expect(tabs()).toEqual(["Details", "Memory"]);
-		expect(activeTab()).toBe("Details");
+		expect(places()).toEqual(["Memory"]);
+		expect(page()).toBeUndefined();
 		expect(panelText()).toContain("FlowPilot");
 		expect(panelText()).toContain("Always on");
-		expect(panelText()).not.toContain("Where it runs");
-		expect(panelText()).not.toContain("Open workspace");
+		expect(panelText()).not.toContain("Runs on Flow-Like's servers");
+		await openMore("Flux");
+		expect(menuItem("Open workspace") === undefined).toBe(true);
+		await closeMenu();
 		expect(getWorkspace).not.toHaveBeenCalled();
 
-		await openTab("Memory");
+		await openPlace("Memory");
 		const bookmark = new URL(lastUrl() ?? "", window.location.origin);
 		expect(bookmark.searchParams.get("bot")).toBe("flux");
 		expect(bookmark.searchParams.get("panel")).toBe("memory");
-		expect(bookmark.searchParams.get("session")).toBe(
-			useGlobalChatStore.getState().activeConversationId,
-		);
 		expect(memory.list).toHaveBeenLastCalledWith(
 			{ profileId: "profile-1", botId: null },
 			"token",
@@ -561,21 +639,23 @@ describe("Details", () => {
 	});
 
 	test("Edit opens the bot's settings", async () => {
-		await click(panelButton("Edit bot"));
+		await click(panelButton("Edit"));
 		expect(editor).toEqual({ open: true, botId: "bot_scout" });
 	});
 
-	test("Duplicate opens the copy", async () => {
-		await click(panelButton("Duplicate"));
+	test("Duplicate in the menu opens the copy", async () => {
+		await openMore("Scout");
+		await click(menuItem("Duplicate"));
 		await settle();
 		expect(cloneBot).toHaveBeenLastCalledWith("bot_scout");
-		expect(lastUrl()).toBe("/bots?bot=bot_scout_copy");
-		expect(pillName()).toBe("Scout copy");
+		expect(navigation.push).toHaveBeenLastCalledWith(
+			"/chat?bot=bot_scout_copy",
+		);
 	});
 });
 
 describe("the bot's workspace in the panel", () => {
-	test("Files sets up the workspace first, then browses it, and ?panel= remembers the tab", async () => {
+	test("Files sets up the workspace first, then browses it, and ?panel= remembers the place", async () => {
 		let release: (() => void) | undefined;
 		respond = (botId) =>
 			botId === "bot_scout"
@@ -583,12 +663,11 @@ describe("the bot's workspace in the panel", () => {
 						release = () => resolve({ app_id: "ws-scout" });
 					})
 				: workspaceOf(botId);
-		await click(chatRow("Scout"));
-		expect(lastUrl()).toBe("/bots?bot=bot_scout");
+		await visit("bot=bot_scout");
 		await click(pill());
-		await openTab("Files");
-		expect(lastUrl()).toBe("/bots?bot=bot_scout&panel=files");
-		expect(activeTab()).toBe("Files");
+		await openPlace("Files");
+		expect(lastUrl()).toBe("/chat?bot=bot_scout&panel=files");
+		expect(page()).toBe("Files");
 		expect(panelText()).toContain("Setting up Scout's workspace…");
 		expect(workspaceCalls("bot_scout")).toBe(1);
 
@@ -597,9 +676,6 @@ describe("the bot's workspace in the panel", () => {
 		expect(panelText()).toContain("Files of ws-scout");
 		expect(panelLink("Open full view")?.getAttribute("href")).toBe(
 			"/library/config/storage?id=ws-scout",
-		);
-		expect(panelLink("Open workspace")?.getAttribute("href")).toBe(
-			"/library/config?id=ws-scout",
 		);
 		// Write access comes from the role query, which a loaded machine answers after the first settle.
 		for (let tries = 0; tries < 20 && !shown.storage.at(-1)?.canWrite; tries++)
@@ -618,9 +694,15 @@ describe("the bot's workspace in the panel", () => {
 		respond = workspaceOf;
 	});
 
-	test("Data opens the same workspace without asking again, with the chat kept under it", async () => {
-		await openTab("Data");
-		expect(lastUrl()).toBe("/bots?bot=bot_scout&panel=data");
+	test("back returns to the card; Data opens the same workspace without asking again, with the chat kept under it", async () => {
+		await click(panelButton("Back to Scout"));
+		expect(lastUrl()).toBe("/chat?bot=bot_scout&panel=details");
+		expect(page()).toBeUndefined();
+		expect(panel()?.querySelector("h2")?.textContent).toBe("Scout");
+
+		await openPlace("Data");
+		expect(lastUrl()).toBe("/chat?bot=bot_scout&panel=data");
+		expect(page()).toBe("Data");
 		expect(panelText()).toContain("Tables of ws-scout");
 		expect(panelLink("Open full view")?.getAttribute("href")).toBe(
 			"/library/config/explore?id=ws-scout",
@@ -628,38 +710,40 @@ describe("the bot's workspace in the panel", () => {
 		expect(shown.studio.at(-1)).toBe("ws-scout");
 		expect(chatCovered()).toBe(true);
 
-		await openTab("Files");
+		await click(panelButton("Back to Scout"));
 		await click(panelButton("Back to the chat"));
-		expect(lastUrl()).toBe("/bots?bot=bot_scout");
+		expect(lastUrl()).toBe("/chat?bot=bot_scout");
 		expect(chatCovered()).toBe(false);
 		expect(workspaceCalls("bot_scout")).toBe(1);
 	});
 
 	test("the URL brings the panel back; another bot opens with it closed and without Data Studio's place", async () => {
 		await visit("bot=bot_scout&panel=data&table=facts&view=queries");
-		expect(activeTab()).toBe("Data");
+		expect(page()).toBe("Data");
 		expect(panelText()).toContain("Tables of ws-scout");
 
-		await click(chatRow("Writer"));
-		expect(lastUrl()).toBe("/bots?bot=bot_writer");
+		await visit("bot=bot_writer");
 		expect(pillName()).toBe("Writer");
 		expect(panelOpen()).toBe(false);
 		expect(workspaceCalls("bot_writer")).toBe(0);
 	});
 
-	test("the header link sets the workspace up only when followed, then links straight to it", async () => {
+	test("the menu's workspace entry sets it up only when followed, then links straight to it", async () => {
 		await visit("bot=bot_pebble&panel=details");
+		await openMore("Pebble");
 		expect(workspaceCalls("bot_pebble")).toBe(0);
-		expect(panelLink("Open workspace") === undefined).toBe(true);
+		expect(menuItem("Open workspace")?.hasAttribute("href")).toBe(false);
 
-		await click(panelButton("Open workspace"));
+		await click(menuItem("Open workspace"));
 		expect(workspaceCalls("bot_pebble")).toBe(1);
 		expect(navigation.push).toHaveBeenLastCalledWith(
 			"/library/config?id=ws-bot_pebble",
 		);
-		expect(panelLink("Open workspace")?.getAttribute("href")).toBe(
+		await openMore("Pebble");
+		expect(menuItem("Open workspace")?.getAttribute("href")).toBe(
 			"/library/config?id=ws-bot_pebble",
 		);
+		await closeMenu();
 	});
 
 	test("Memory lists the bot's facts with their quote and forgets one", async () => {
@@ -689,15 +773,6 @@ describe("the bot's workspace in the panel", () => {
 		expect(panelText()).toContain(
 			"Writer writes down facts, preferences and decisions here as you chat.",
 		);
-	});
-
-	test("the chat comes back when it needs to be seen", async () => {
-		expect(chatCovered()).toBe(true);
-		await act(async () => useGlobalChatStore.getState().requestReveal());
-		await settle();
-		expect(panelOpen()).toBe(false);
-		expect(chatCovered()).toBe(false);
-		expect(lastUrl()).toBe("/bots?bot=bot_writer");
 	});
 
 	test("a refusal shows the hub's words and a hub without workspaces says so", async () => {
@@ -754,7 +829,7 @@ describe("the bot's workspace in the panel", () => {
 		Reflect.deleteProperty(botState, "getWorkspace");
 		try {
 			await visit("bot=bot_dora&panel=files");
-			expect(activeTab()).toBe("Files");
+			expect(page()).toBe("Files");
 			expect(panelText()).toContain(
 				"Files and data for Dora aren't available here yet.",
 			);
@@ -763,20 +838,23 @@ describe("the bot's workspace in the panel", () => {
 			botState.getWorkspace = hostCall;
 		}
 	});
+});
 
-	test("a reveal request reopens a closed dock on the chat, not under the sheet", async () => {
-		expect(chatCovered()).toBe(true);
-		await click(panelButton("Close chat"));
-		expect(pill() === null || pill() === undefined).toBe(true);
+describe("the bot's mail in the panel", () => {
+	test("Mail opens the bot's threads from the card", async () => {
+		await visit("bot=bot_mailer");
+		await click(pill());
+		expect(places()).toEqual(["Mail"]);
+		await openPlace("Mail");
+		expect(lastUrl()).toBe("/chat?bot=bot_mailer&panel=mail");
+		expect(page()).toBe("Mail");
+		expect(panelText()).toContain("Quarterly numbers");
 
-		await act(async () => {
-			useGlobalChatStore.getState().loadConversation("bot:bot_dora", []);
-			useGlobalChatStore.getState().requestReveal();
-		});
-		await settle();
-		expect(pillName()).toBe("Dora");
-		expect(panelOpen()).toBe(false);
-		expect(chatCovered()).toBe(false);
-		expect(lastUrl()).toBe("/bots?bot=bot_dora");
+		await click(
+			panel()?.querySelector<HTMLButtonElement>(
+				"[data-slot='bot-mail-thread']",
+			),
+		);
+		expect(panelText()).toContain("Here are the numbers for Q4.");
 	});
 });

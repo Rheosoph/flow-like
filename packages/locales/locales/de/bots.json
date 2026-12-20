@@ -1296,11 +1296,6 @@
 			"width": "Chatbreite: {{width}} Pixel"
 		},
 		"encrypted": "Ende-zu-Ende-verschlüsselt",
-		"eyebrow": "Bots",
-		"header": {
-			"create": "Erstellen",
-			"more": "Mehr"
-		},
 		"invitations": {
 			"aBot": "deinen Bot",
 			"accept": "Annehmen",
@@ -1607,11 +1602,6 @@
 			"upload": "Bild hochladen"
 		},
 		"roomTag": "Raum",
-		"search": {
-			"empty": "Nichts passt zu „{{query}}“.",
-			"label": "Bots, Personen und Chats durchsuchen",
-			"placeholder": "Bots, Personen, Chats durchsuchen"
-		},
 		"status": {
 			"desktop": "Läuft in der Desktop-App",
 			"device": "Läuft auf einem verwalteten Gerät",
@@ -2041,7 +2031,7 @@
 		"needs": {
 			"empty": "Gerade wartet nichts auf dich."
 		},
-		"openBots": "Bots öffnen",
+		"openOrgChart": "",
 		"rooms": {
 			"empty": "Noch keine Räume. Bring Personen und Bots in einem Raum zusammen.",
 			"title": "Räume"
@@ -2352,6 +2342,7 @@
 		"needsYou": "Braucht dich",
 		"openBots": "Bots öffnen",
 		"openChat": "Chat öffnen",
+		"openOrgChart": "",
 		"pointedAt": "Auf {{target}}",
 		"prompt": "Was soll {{name}} tun?",
 		"promptHere": "Was soll {{name}} hier tun?",
@@ -2932,11 +2923,6 @@
 			"startChat": "Chat starten",
 			"startChatFailed": "Der Chat konnte nicht gestartet werden. Versuche es erneut.",
 			"undo": "Rückgängig",
-			"view": {
-				"chats": "Chats",
-				"label": "Bots-Ansicht",
-				"org": "Organigramm"
-			},
 			"waitingFor": "Wartet auf {{name}}"
 		},
 		"needs": {
