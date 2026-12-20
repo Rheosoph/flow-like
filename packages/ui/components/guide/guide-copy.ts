@@ -16,18 +16,11 @@ export function useGuideCopy() {
 	const { t } = useTranslation("guide");
 	return useMemo(() => {
 		const use: StepCopy = {
-			bots: {
-				title: t("tours.use.bots.title", "Click Bots in the sidebar."),
+			switcher: {
+				title: t("tours.use.switcher.title", "Pick who you talk to."),
 				body: t(
-					"tours.use.bots.body",
-					"Bots are helpers that do tasks for you. They have their own tab.",
-				),
-			},
-			crew: {
-				title: t("tours.use.crew.title", "Pick a bot from your crew."),
-				body: t(
-					"tours.use.crew.body",
-					"Assistant helps with anything, Flux builds flows with you. The chat opens next to your crew.",
+					"tours.use.switcher.body",
+					"Bots are helpers that do tasks for you. Assistant helps with anything, Flux builds flows with you.",
 				),
 			},
 			send: {

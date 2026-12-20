@@ -189,14 +189,6 @@
 				"body": "Bots fragen, bevor sie deinen Standort nutzen, Nachrichten senden oder Geld ausgeben. Erlaube es einmal, immer oder sag Nein.",
 				"title": "Er fragt zuerst. Beantworte die Anfrage."
 			},
-			"bots": {
-				"body": "Bots sind Helfer, die Aufgaben für dich erledigen. Dafür gibt es einen eigenen Tab.",
-				"title": "Klick in der Seitenleiste auf Bots."
-			},
-			"crew": {
-				"body": "Assistant hilft bei allem, Flux baut Flows mit dir. Der Chat öffnet sich neben deiner Crew.",
-				"title": "Wähl einen Bot aus deiner Crew."
-			},
 			"details": {
 				"body": "Dort siehst du die Details: was der Bot kann und wobei er dich vorher fragen muss.",
 				"title": "Klick über dem Chat auf den Namen des Bots."
@@ -212,6 +204,10 @@
 			"watch": {
 				"body": "Jeder Schritt erscheint, sobald er passiert. Braucht er etwas Heikles, fragt er dich vorher.",
 				"title": "Schau ihm bei der Arbeit zu."
+			},
+			"switcher": {
+				"body": "",
+				"title": ""
 			}
 		}
 	},
