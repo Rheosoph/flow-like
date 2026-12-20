@@ -422,6 +422,50 @@
 	"sortFiles": "Dateien sortieren",
 	"speaking": "Spricht …",
 	"speechRecognitionIsUnavailableTapTheOrbToRecordAudioInstead": "Spracherkennung ist nicht verfügbar. Tippe stattdessen auf die Kugel, um Audio aufzunehmen.",
+	"start": {
+		"apps": {
+			"all": "",
+			"heading": "",
+			"opened_one": "",
+			"opened_other": "",
+			"order": "",
+			"pin": "",
+			"pinFailed": "",
+			"pinned": "",
+			"unpin": ""
+		},
+		"bots": {
+			"heading": "",
+			"new": "",
+			"pin": "",
+			"pinFailed": "",
+			"trigger": "",
+			"unpin": ""
+		},
+		"chat": "",
+		"composer": {
+			"failed": "",
+			"placeholder": ""
+		},
+		"dashboard": "",
+		"disclaimer": "",
+		"greeting": {
+			"afternoon": "",
+			"afternoonName": "",
+			"evening": "",
+			"eveningName": "",
+			"morning": "",
+			"morningName": ""
+		},
+		"modeSwitch": "",
+		"newApp": {
+			"badge": ""
+		},
+		"question": {
+			"named": "",
+			"plain": ""
+		}
+	},
 	"stopAll": "Alle stoppen",
 	"stopAllResponses": "Alle Antworten stoppen",
 	"stopping": "Wird gestoppt…",

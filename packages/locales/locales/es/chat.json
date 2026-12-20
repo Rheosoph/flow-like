@@ -442,6 +442,51 @@
 	"sortFiles": "Ordenar archivos",
 	"speaking": "Hablando…",
 	"speechRecognitionIsUnavailableTapTheOrbToRecordAudioInstead": "El reconocimiento de voz no está disponible. Toca la esfera para grabar audio.",
+	"start": {
+		"apps": {
+			"all": "",
+			"heading": "",
+			"opened_many": "",
+			"opened_one": "",
+			"opened_other": "",
+			"order": "",
+			"pin": "",
+			"pinFailed": "",
+			"pinned": "",
+			"unpin": ""
+		},
+		"bots": {
+			"heading": "",
+			"new": "",
+			"pin": "",
+			"pinFailed": "",
+			"trigger": "",
+			"unpin": ""
+		},
+		"chat": "",
+		"composer": {
+			"failed": "",
+			"placeholder": ""
+		},
+		"dashboard": "",
+		"disclaimer": "",
+		"greeting": {
+			"afternoon": "",
+			"afternoonName": "",
+			"evening": "",
+			"eveningName": "",
+			"morning": "",
+			"morningName": ""
+		},
+		"modeSwitch": "",
+		"newApp": {
+			"badge": ""
+		},
+		"question": {
+			"named": "",
+			"plain": ""
+		}
+	},
 	"stopAll": "",
 	"stopAllResponses": "",
 	"stopping": "Deteniendo —",

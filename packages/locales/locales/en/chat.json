@@ -422,6 +422,50 @@
 	"sortFiles": "Sort files",
 	"speaking": "Speaking…",
 	"speechRecognitionIsUnavailableTapTheOrbToRecordAudioInstead": "Speech recognition is unavailable. Tap the orb to record audio instead.",
+	"start": {
+		"apps": {
+			"all": "All apps",
+			"heading": "Your apps",
+			"opened_one": "Opened once",
+			"opened_other": "Opened {{count}} times",
+			"order": "· pinned first, then most used",
+			"pin": "Pin {{name}}",
+			"pinFailed": "Couldn't change the pin. Try again.",
+			"pinned": "Pinned",
+			"unpin": "Unpin {{name}}"
+		},
+		"bots": {
+			"heading": "Talk to",
+			"new": "New bot",
+			"pin": "Pin {{name}}",
+			"pinFailed": "Couldn't change the pin. Try again.",
+			"trigger": "Choose who you talk to",
+			"unpin": "Unpin {{name}}"
+		},
+		"chat": "Chat",
+		"composer": {
+			"failed": "Couldn't start the chat with {{name}}.",
+			"placeholder": "Ask {{name}}"
+		},
+		"dashboard": "Dashboard",
+		"disclaimer": "{{name}} can make mistakes. Check important answers.",
+		"greeting": {
+			"afternoon": "Good afternoon",
+			"afternoonName": "Good afternoon, {{name}}",
+			"evening": "Good evening",
+			"eveningName": "Good evening, {{name}}",
+			"morning": "Good morning",
+			"morningName": "Good morning, {{name}}"
+		},
+		"modeSwitch": "Start page",
+		"newApp": {
+			"badge": "New app"
+		},
+		"question": {
+			"named": "What should we work on, {{name}}?",
+			"plain": "What should we work on?"
+		}
+	},
 	"stopAll": "Stop all",
 	"stopAllResponses": "Stop all responses",
 	"stopping": "Stopping —",

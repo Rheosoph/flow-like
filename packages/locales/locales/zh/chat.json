@@ -422,6 +422,50 @@
 	"sortFiles": "排序文件",
 	"speaking": "正在说话…",
 	"speechRecognitionIsUnavailableTapTheOrbToRecordAudioInstead": "语音识别不可用. 点击语音球改为录音.",
+	"start": {
+		"apps": {
+			"all": "",
+			"heading": "",
+			"opened_one": "",
+			"opened_other": "",
+			"order": "",
+			"pin": "",
+			"pinFailed": "",
+			"pinned": "",
+			"unpin": ""
+		},
+		"bots": {
+			"heading": "",
+			"new": "",
+			"pin": "",
+			"pinFailed": "",
+			"trigger": "",
+			"unpin": ""
+		},
+		"chat": "",
+		"composer": {
+			"failed": "",
+			"placeholder": ""
+		},
+		"dashboard": "",
+		"disclaimer": "",
+		"greeting": {
+			"afternoon": "",
+			"afternoonName": "",
+			"evening": "",
+			"eveningName": "",
+			"morning": "",
+			"morningName": ""
+		},
+		"modeSwitch": "",
+		"newApp": {
+			"badge": ""
+		},
+		"question": {
+			"named": "",
+			"plain": ""
+		}
+	},
 	"stopAll": "",
 	"stopAllResponses": "",
 	"stopping": "正在停止 —",
