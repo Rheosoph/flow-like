@@ -11,6 +11,7 @@ import {
 	useInvalidateInvoke,
 	useQueryClient,
 } from "@flow-like/flow-like-ui";
+import { isMobileReadyProfile } from "@flow-like/flow-like-ui/components/profile-templates/profile-template-model";
 import { isRecord } from "@flow-like/flow-like-ui/lib/response-shape";
 import {
 	type IBit,
@@ -47,6 +48,7 @@ import {
 import { useAuth } from "react-oidc-context";
 import { useTauriInvoke } from "../../components/useInvoke";
 import { hubAuthOrigin } from "../../lib/hub-auth";
+import { isMobileDevice } from "../../lib/platform";
 import {
 	type OnlineProfile,
 	getDefaultApiBase,
@@ -68,6 +70,15 @@ const usesLocalArtifacts = (bit: IBit): boolean =>
 	(bit.size ?? 0) > 0 ||
 	Boolean(bit.download_link) ||
 	(bit.dependencies?.length ?? 0) > 0;
+
+/** Phones and tablets get only mobile-ready profiles, unless the hub marks none. */
+function mobileProfilesOrAll(profiles: ProfileEntry[]): ProfileEntry[] {
+	if (!isMobileDevice()) return profiles;
+	const mobileReady = profiles.filter(({ profile }) =>
+		isMobileReadyProfile(profile.hub_profile),
+	);
+	return mobileReady.length > 0 ? mobileReady : profiles;
+}
 
 export default function Onboarding() {
 	const { t } = useTranslation("common");
@@ -117,13 +128,18 @@ export default function Onboarding() {
 			}),
 		[defaultProfiles.data, canHostLlamaCPP, canHostMLX],
 	);
-	const availableProfiles = useMemo(
+	const compatibleProfiles = useMemo(
 		() =>
 			processedProfiles.filter(
 				(entry) => !entry.hasUnsupportedModels && entry.profile.hub_profile.id,
 			),
 		[processedProfiles],
 	);
+	const availableProfiles = useMemo(
+		() => mobileProfilesOrAll(compatibleProfiles),
+		[compatibleProfiles],
+	);
+	const desktopOnlyCount = compatibleProfiles.length - availableProfiles.length;
 	const filteredOutCount = processedProfiles.filter(
 		(entry) => entry.hasUnsupportedModels,
 	).length;
@@ -516,14 +532,24 @@ export default function Onboarding() {
 								))}
 							</div>
 						)}
-						{filteredOutCount > 0 && (
+						{desktopOnlyCount > 0 ? (
 							<p className={styles.compatibility}>
 								<Monitor size={14} aria-hidden="true" />
 								{t(
-									"onboarding.compatibility",
-									"Profiles with local models that this device cannot run are hidden.",
+									"onboarding.desktopProfiles",
+									"More profiles are available in the desktop app.",
 								)}
 							</p>
+						) : (
+							filteredOutCount > 0 && (
+								<p className={styles.compatibility}>
+									<Monitor size={14} aria-hidden="true" />
+									{t(
+										"onboarding.compatibility",
+										"Profiles with local models that this device cannot run are hidden.",
+									)}
+								</p>
+							)
 						)}
 					</section>
 

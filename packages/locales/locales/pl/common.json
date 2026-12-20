@@ -2476,6 +2476,7 @@
 		"createdProfiles_many": "",
 		"createdProfiles_other": "",
 		"createFailed": "",
+		"desktopProfiles": "",
 		"downloadSize": "",
 		"emptyFailed": "",
 		"finishSignIn": "",
@@ -3061,6 +3062,7 @@
 			"title": "",
 			"unavailable": ""
 		},
+		"mobileReady": "",
 		"noTemplates": ""
 	},
 	"profileUnavailable": "",

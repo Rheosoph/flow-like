@@ -22,6 +22,7 @@ import {
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { Textarea } from "../ui/textarea";
+import { visibleProfileTags } from "./profile-template-model";
 import { ProfileTemplatePicker } from "./profile-template-picker";
 
 export function formatImportSummaryMessage(
@@ -397,15 +398,17 @@ export function ImportHubProfileDialog({
 										/>
 										{theme.label}
 									</span>
-									{selectedTemplate.tags?.slice(0, 3).map((tag) => (
-										<Badge
-											key={tag}
-											variant="secondary"
-											className="max-w-full whitespace-normal break-all text-[11px] font-medium"
-										>
-											{tag}
-										</Badge>
-									))}
+									{visibleProfileTags(selectedTemplate.tags)
+										.slice(0, 3)
+										.map((tag) => (
+											<Badge
+												key={tag}
+												variant="secondary"
+												className="max-w-full whitespace-normal break-all text-[11px] font-medium"
+											>
+												{tag}
+											</Badge>
+										))}
 								</div>
 								<div className="space-y-1.5">
 									<Label htmlFor="import-profile-name">

@@ -1,17 +1,22 @@
 "use client";
 
 import { useTranslation } from "@flow-like/locales";
-import { Bot, Boxes, Layers3, UserRound } from "lucide-react";
+import { Bot, Boxes, Layers3, Smartphone, UserRound } from "lucide-react";
 import { describeProfileTheme } from "../../lib/profile-themes";
 import type { IProfile } from "../../lib/schema/profile/profile";
 import { Avatar, AvatarFallback, AvatarImage } from "../ui/avatar";
 import { Badge } from "../ui/badge";
+import {
+	isMobileReadyProfile,
+	visibleProfileTags,
+} from "./profile-template-model";
 
 export function ProfileTemplatePreview({
 	profile,
 	compact = false,
 }: { profile: IProfile; compact?: boolean }) {
 	const { t } = useTranslation("common");
+	const tags = visibleProfileTags(profile.tags);
 	return (
 		<div
 			className={`overflow-hidden rounded-2xl border bg-card ${compact ? "flex-1" : ""}`}
@@ -55,9 +60,9 @@ export function ProfileTemplatePreview({
 							"Describe who this profile is for and what they can do with it."}
 					</p>
 				</div>
-				{!!profile.tags?.length && (
+				{tags.length > 0 && (
 					<div className="flex flex-wrap gap-1.5">
-						{profile.tags.slice(0, compact ? 3 : 8).map((tag) => (
+						{tags.slice(0, compact ? 3 : 8).map((tag) => (
 							<Badge
 								key={tag}
 								variant="secondary"
@@ -91,6 +96,12 @@ export function ProfileTemplatePreview({
 								defaultValue_one: "{{count}} bot",
 							})}
 						</span>
+						{isMobileReadyProfile(profile) && (
+							<span className="flex items-center gap-1.5">
+								<Smartphone className="h-3.5 w-3.5" />
+								{t("profileTemplates.mobileReady", "Mobile")}
+							</span>
+						)}
 					</div>
 					{(() => {
 						const themeInfo = describeProfileTheme(profile.theme);

@@ -56,7 +56,10 @@ import {
 } from "./profile-template-drafts";
 import {
 	createProfileTemplate,
+	isMobileReadyProfile,
 	prepareProfileTemplate,
+	visibleProfileTags,
+	withMobileReadyTag,
 } from "./profile-template-model";
 import { ProfileTemplatePreview } from "./profile-template-preview";
 import { ProfileTemplateThemeEditor } from "./profile-template-theme-editor";
@@ -507,10 +510,40 @@ function ProfileTemplateEditor({
 									title="Topics & discovery"
 									description="Help people recognize a profile that matches their interests."
 								>
+									<label
+										htmlFor="template-mobile-ready"
+										className="flex items-start justify-between gap-4 rounded-lg border p-3"
+									>
+										<span className="space-y-1">
+											<span className="block text-sm font-medium">
+												Offer on phones and tablets
+											</span>
+											<span className="block text-xs leading-relaxed text-muted-foreground">
+												Onboarding on iOS and Android lists only profiles with
+												this on. Pick ones that need no local model download.
+											</span>
+										</span>
+										<Switch
+											id="template-mobile-ready"
+											disabled={saving}
+											checked={isMobileReadyProfile(draft)}
+											onCheckedChange={(checked) =>
+												update(
+													"tags",
+													withMobileReadyTag(draft.tags ?? [], checked),
+												)
+											}
+										/>
+									</label>
 									<TokenField
 										label="Tags"
-										value={draft.tags ?? []}
-										onChange={(value) => update("tags", value)}
+										value={visibleProfileTags(draft.tags)}
+										onChange={(value) =>
+											update(
+												"tags",
+												withMobileReadyTag(value, isMobileReadyProfile(draft)),
+											)
+										}
 										placeholder="e.g. Research, Operations"
 										disabled={saving}
 									/>

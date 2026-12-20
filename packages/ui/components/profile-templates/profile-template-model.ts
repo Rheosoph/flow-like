@@ -4,6 +4,35 @@ import {
 	type IProfile,
 } from "../../lib/schema/profile/profile";
 
+/**
+ * Starter profiles carrying this tag are the only ones onboarding offers on iOS and Android.
+ * It is set through the editor's mobile switch and never shown as a tag.
+ */
+export const MOBILE_READY_TAG = "mobile";
+
+const isMobileReadyTag = (tag: string) =>
+	tag.trim().toLowerCase() === MOBILE_READY_TAG;
+
+export function isMobileReadyProfile(
+	profile: Readonly<{ tags?: readonly string[] | null }>,
+): boolean {
+	return (profile.tags ?? []).some(isMobileReadyTag);
+}
+
+export function visibleProfileTags(
+	tags: readonly string[] | null | undefined,
+): string[] {
+	return (tags ?? []).filter((tag) => !isMobileReadyTag(tag));
+}
+
+export function withMobileReadyTag(
+	tags: readonly string[],
+	mobileReady: boolean,
+): string[] {
+	const rest = tags.filter((tag) => !isMobileReadyTag(tag));
+	return mobileReady ? [...rest, MOBILE_READY_TAG] : rest;
+}
+
 export function createProfileTemplate(
 	hub = "",
 	source?: IProfile,

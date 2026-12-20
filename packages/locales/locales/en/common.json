@@ -2334,6 +2334,7 @@
 		"createdProfiles_one": "Created {{count}} workspace profile.",
 		"createdProfiles_other": "Created {{count}} workspace profiles.",
 		"createFailed": "Could not create your selected workspace profiles.",
+		"desktopProfiles": "More profiles are available in the desktop app.",
 		"downloadSize": "{{size}} to download",
 		"emptyFailed": "Could not create empty profile.",
 		"finishSignIn": "Finish signing in in your browser. Your saved profiles will appear here automatically.",
@@ -2893,6 +2894,7 @@
 			"title": "Import hub profile",
 			"unavailable": "Profile template import is not available on this host."
 		},
+		"mobileReady": "Mobile",
 		"noTemplates": "No starter profile templates are available on this hub yet."
 	},
 	"profileUnavailable": "Profile unavailable",

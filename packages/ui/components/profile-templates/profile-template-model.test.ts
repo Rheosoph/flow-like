@@ -5,9 +5,13 @@ import {
 	type IProfile,
 } from "../../lib/schema/profile/profile";
 import {
+	MOBILE_READY_TAG,
 	createProfileTemplate,
 	filterProfileTemplates,
+	isMobileReadyProfile,
 	prepareProfileTemplate,
+	visibleProfileTags,
+	withMobileReadyTag,
 } from "./profile-template-model";
 
 function savedTemplate(): IProfile {
@@ -210,5 +214,36 @@ describe("profile template model", () => {
 		expect(
 			(source.theme as { light: Record<string, string> }).light.primary,
 		).toBe("#0284c7");
+	});
+});
+
+describe("mobile-ready tag", () => {
+	test("matches the tag regardless of case and spacing", () => {
+		expect(isMobileReadyProfile({ tags: ["minimal", " Mobile "] })).toBe(true);
+		expect(isMobileReadyProfile({ tags: ["mobile-first"] })).toBe(false);
+		expect(isMobileReadyProfile({ tags: null })).toBe(false);
+		expect(isMobileReadyProfile({})).toBe(false);
+	});
+
+	test("keeps the tag out of the visible tags", () => {
+		expect(visibleProfileTags(["minimal", "Mobile", "remote"])).toEqual([
+			"minimal",
+			"remote",
+		]);
+		expect(visibleProfileTags(null)).toEqual([]);
+	});
+
+	test("adds the tag once and removes every spelling of it", () => {
+		expect(withMobileReadyTag(["minimal"], true)).toEqual([
+			"minimal",
+			MOBILE_READY_TAG,
+		]);
+		expect(withMobileReadyTag(["Mobile", "minimal"], true)).toEqual([
+			"minimal",
+			MOBILE_READY_TAG,
+		]);
+		expect(withMobileReadyTag(["Mobile", "minimal", "mobile"], false)).toEqual([
+			"minimal",
+		]);
 	});
 });
