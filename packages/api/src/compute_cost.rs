@@ -147,10 +147,7 @@ const REFERENCE_EXECUTOR_MEMORY_GB: f64 = 2.0;
 /// Estimated cost in micro-dollars of one run that took `duration_micros` on an executor instance
 /// with `memory_mb`: the reference estimate with the executor leg billed at the tier's memory
 /// instead of the reference 2 GB. A run without a recorded tier keeps the reference sizing.
-pub fn compute_cost_for_instance(
-    duration_micros: i64,
-    memory_mb: Option<i32>,
-) -> i64 {
+pub fn compute_cost_for_instance(duration_micros: i64, memory_mb: Option<i32>) -> i64 {
     let reference = compute_cost_micro_dollars(duration_micros, 1);
     let Some(memory_mb) = memory_mb.filter(|mb| *mb > 0) else {
         return reference;
@@ -162,7 +159,10 @@ pub fn compute_cost_for_instance(
     let executor = &LEGS[0];
     let delta_gb = f64::from(memory_mb) / 1024.0 - REFERENCE_EXECUTOR_MEMORY_GB;
     let adjusted = reference as f64
-        + seconds * delta_gb * executor.duration_share * executor.micro_dollars_per_gb_second
+        + seconds
+            * delta_gb
+            * executor.duration_share
+            * executor.micro_dollars_per_gb_second
             * compute_cost_multiplier();
     adjusted.round().max(0.0) as i64
 }

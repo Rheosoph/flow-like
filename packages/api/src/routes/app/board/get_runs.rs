@@ -13,9 +13,9 @@ use crate::{
     entity::execution_run,
     error::ApiError,
     execution::run_summary::{RunInstance, log_meta_from_run, without_nodes},
-    routes::app::events::get_event_runs::RunRow,
     middleware::jwt::AppUser,
     permission::role_permission::RolePermissions,
+    routes::app::events::get_event_runs::RunRow,
     state::AppState,
 };
 

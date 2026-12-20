@@ -190,7 +190,9 @@ pub fn log_meta_from_run(run: &execution_run::Model) -> LogMeta {
         version: run.version.clone().unwrap_or_default(),
         nodes,
         logs: run.logs_count.and_then(|count| u64::try_from(count).ok()),
-        logs_not_kept: run.logs_not_kept.and_then(|count| u64::try_from(count).ok()),
+        logs_not_kept: run
+            .logs_not_kept
+            .and_then(|count| u64::try_from(count).ok()),
         node_id: run.node_id.clone().unwrap_or_default(),
         event_version: run.event_version.clone(),
         event_id: run.event_id.clone().unwrap_or_default(),
