@@ -2,6 +2,81 @@
 	"appStore": "アプリストア",
 	"bots": "",
 	"flow": "フロー",
+	"mobile": {
+		"account": {
+			"help": "",
+			"profileHint": "",
+			"theme": ""
+		},
+		"app": {
+			"about": "",
+			"allApps": "",
+			"home": "",
+			"pages": "",
+			"trigger": ""
+		},
+		"apps": {
+			"new": "",
+			"open": "",
+			"options": "",
+			"pinned": "",
+			"search": "",
+			"seeAll": ""
+		},
+		"chat": {
+			"pinBot": "",
+			"pinBotHint": "",
+			"unpinBotHint": "",
+			"with": ""
+		},
+		"ladder": {
+			"done": "",
+			"hide": "",
+			"label": "",
+			"line": "",
+			"progress": "",
+			"try": ""
+		},
+		"launchpad": {
+			"get": "",
+			"learn": "",
+			"minutes_one": "",
+			"minutes_other": "",
+			"noApps": "",
+			"noLearn": "",
+			"noNew": "",
+			"start": "",
+			"title": "",
+			"tourSteps_one": "",
+			"tourSteps_other": ""
+		},
+		"openMenu": "",
+		"picker": {
+			"catalog": "",
+			"catalogCount_one": "",
+			"catalogCount_other": "",
+			"fromCatalog": "",
+			"how": "",
+			"orgChart": "",
+			"title": "",
+			"trigger": "",
+			"triggerBot": "",
+			"who": ""
+		},
+		"plus": {
+			"files": "",
+			"model": "",
+			"title": ""
+		},
+		"tabs": {
+			"apps": "",
+			"appsNew_one": "",
+			"appsNew_other": "",
+			"chat": "",
+			"dashboard": "",
+			"label": ""
+		}
+	},
 	"navigation": "ナビゲーション",
 	"profiles": "プロファイル",
 	"settings": "設定",

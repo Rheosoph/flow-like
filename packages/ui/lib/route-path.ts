@@ -36,3 +36,10 @@ export function normalizeRoutePath(path: unknown): string {
 export function routePathsEqual(left: unknown, right: unknown): boolean {
 	return normalizeRoutePath(left) === normalizeRoutePath(right);
 }
+
+/** A route's name for people: its path as words, `home` for the root. */
+export function routeLabel(path: string, home = "Home"): string {
+	const route = normalizeRoutePath(path);
+	if (route === "/") return home;
+	return route.slice(1).replace(/-/g, " ").replace(/\//g, " / ");
+}

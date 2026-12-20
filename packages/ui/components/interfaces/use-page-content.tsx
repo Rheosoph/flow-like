@@ -71,6 +71,7 @@ import type {
 } from "./interfaces";
 import { NoDefaultInterface } from "./no-default";
 import { PageTransition, type PageView } from "./page-transition";
+import { PhoneAppHeader } from "./phone-app-title";
 
 export {
 	type IRouteResolution,
@@ -1759,6 +1760,15 @@ export function UsePageContent({
 							metadata={metadata.data}
 							appId={appId}
 							switchEvent={switchEvent}
+							phoneTitle={!embedded}
+						/>
+					) : appId && !embedded ? (
+						<PhoneAppHeader
+							active={active}
+							appId={appId}
+							routes={availableRoutes}
+							currentRoutePath={effectiveRouteMapping?.path ?? routePath}
+							onNavigateRoute={switchRoute}
 						/>
 					) : null}
 					<InterfaceApprovalProvider

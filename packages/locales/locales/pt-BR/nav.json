@@ -2,6 +2,84 @@
 	"appStore": "",
 	"bots": "",
 	"flow": "",
+	"mobile": {
+		"account": {
+			"help": "",
+			"profileHint": "",
+			"theme": ""
+		},
+		"app": {
+			"about": "",
+			"allApps": "",
+			"home": "",
+			"pages": "",
+			"trigger": ""
+		},
+		"apps": {
+			"new": "",
+			"open": "",
+			"options": "",
+			"pinned": "",
+			"search": "",
+			"seeAll": ""
+		},
+		"chat": {
+			"pinBot": "",
+			"pinBotHint": "",
+			"unpinBotHint": "",
+			"with": ""
+		},
+		"ladder": {
+			"done": "",
+			"hide": "",
+			"label": "",
+			"line": "",
+			"progress": "",
+			"try": ""
+		},
+		"launchpad": {
+			"get": "",
+			"learn": "",
+			"minutes_many": "",
+			"minutes_one": "",
+			"minutes_other": "",
+			"noApps": "",
+			"noLearn": "",
+			"noNew": "",
+			"start": "",
+			"title": "",
+			"tourSteps_many": "",
+			"tourSteps_one": "",
+			"tourSteps_other": ""
+		},
+		"openMenu": "",
+		"picker": {
+			"catalog": "",
+			"catalogCount_many": "",
+			"catalogCount_one": "",
+			"catalogCount_other": "",
+			"fromCatalog": "",
+			"how": "",
+			"orgChart": "",
+			"title": "",
+			"trigger": "",
+			"triggerBot": "",
+			"who": ""
+		},
+		"plus": {
+			"files": "",
+			"model": "",
+			"title": ""
+		},
+		"tabs": {
+			"apps": "",
+			"appsNew_one": "",
+			"appsNew_other": "",
+			"chat": "",
+			"dashboard": "",
+			"label": ""
+		}
+	},
 	"navigation": "",
 	"profiles": "",
 	"settings": "",
