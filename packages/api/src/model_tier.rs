@@ -55,6 +55,8 @@ mod tests {
             max_runtime_ms: -1,
             max_concurrent_executions: -1,
             max_ai_cost_micros: -1,
+            min_cron_interval_secs: 60,
+            pause_dormant_schedules: false,
             execution_tier: "SHARED".to_string(),
             max_total_size: 0,
             max_llm_cost: 0,

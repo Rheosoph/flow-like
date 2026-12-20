@@ -17,10 +17,6 @@ import {
 	PermissionNotice,
 	RolePermissions,
 	SectionLockedPanel,
-	Tabs,
-	TabsContent,
-	TabsList,
-	TabsTrigger,
 	useAppPermissions,
 	useAssistantSurface,
 	useBackend,
@@ -28,7 +24,6 @@ import {
 	useInvoke,
 } from "@flow-like/flow-like-ui";
 import {
-	DataStudioOverview,
 	ObjectExplorerPanel,
 	OntologyActionsPanel,
 	OntologyModelPanel,
@@ -65,21 +60,13 @@ import {
 	ArrowDownAZ,
 	ArrowLeftIcon,
 	ArrowUpAZ,
-	Box,
 	Cloud,
 	Database,
-	Layers3,
-	LayoutDashboard,
 	Loader2,
-	Network,
 	Plus,
 	RefreshCw,
 	Search,
-	Share2,
-	SquareTerminal,
 	Trash2,
-	TrendingUp,
-	Workflow,
 	X,
 } from "lucide-react";
 import {
@@ -103,6 +90,12 @@ import {
 	setDatabaseSelectorParams,
 } from "../data-studio/database-reference";
 import {
+	DataStudioHome,
+	DataStudioPageBar,
+	type DataStudioSection,
+	type DataStudioSelection,
+} from "./data-studio-home";
+import {
 	type SourceEntry,
 	type SourceFacet,
 	SourceFacetBar,
@@ -114,6 +107,10 @@ import { DEFAULT_TABLE_PAGE_SIZE, TableInspector } from "./table-inspector";
 
 export interface ExploreDataPageProps {
 	appId: string;
+	/** The name of Data Studio's first page in its back buttons; hosts that call it something else pass theirs. */
+	homeLabel?: string;
+	/** Host entries at the end of the home list's ⋯ menu, such as "Open full view". */
+	menuItems?: React.ReactNode;
 }
 
 const READ_DATA = [RolePermissions.ReadFiles, RolePermissions.ReadDatabase];
@@ -130,63 +127,22 @@ function formatList(values: string[]): string {
 	return values.join(", ");
 }
 
-const ScrollableTabStrip: React.FC<{
-	activeValue: string;
-	children: React.ReactNode;
-}> = ({ activeValue, children }) => {
-	const scrollerRef = useRef<HTMLDivElement>(null);
-	const [edges, setEdges] = useState({ start: false, end: false });
+/** From this width the home list stays on the left and the open page fills the rest. */
+const WIDE_STUDIO_PX = 896;
 
-	const measure = useCallback(() => {
-		const el = scrollerRef.current;
-		if (!el) return;
-		const start = el.scrollLeft > 1;
-		const end = el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
-		setEdges((prev) =>
-			prev.start === start && prev.end === end ? prev : { start, end },
-		);
-	}, []);
-
-	// biome-ignore lint/correctness/useExhaustiveDependencies: activeValue re-runs the scroll-into-view on tab change
+function useWideStudio(ref: RefObject<HTMLElement | null>): boolean {
+	const [wide, setWide] = useState(false);
 	useEffect(() => {
-		const el = scrollerRef.current;
-		if (!el) return;
-		const active = el.querySelector<HTMLElement>('[data-state="active"]');
-		if (active) {
-			const left = active.offsetLeft;
-			const right = left + active.offsetWidth;
-			if (left < el.scrollLeft) el.scrollLeft = left;
-			else if (right > el.scrollLeft + el.clientWidth)
-				el.scrollLeft = right - el.clientWidth;
-		}
+		const element = ref.current;
+		if (!element) return;
+		const measure = () => setWide(element.clientWidth >= WIDE_STUDIO_PX);
 		measure();
 		const observer = new ResizeObserver(measure);
-		observer.observe(el);
+		observer.observe(element);
 		return () => observer.disconnect();
-	}, [activeValue, measure]);
-
-	return (
-		<div className="relative px-4 pt-4 @xl/ds:px-6">
-			<div
-				ref={scrollerRef}
-				onScroll={measure}
-				className="no-scrollbar relative overflow-x-auto"
-			>
-				{children}
-			</div>
-			<div
-				aria-hidden
-				className={`pointer-events-none absolute bottom-0 left-4 w-8 rounded-l-lg bg-gradient-to-r from-background to-transparent transition-opacity @xl/ds:left-6 ${edges.start ? "opacity-100" : "opacity-0"}`}
-				style={{ top: "1rem" }}
-			/>
-			<div
-				aria-hidden
-				className={`pointer-events-none absolute bottom-0 right-4 w-8 rounded-r-lg bg-gradient-to-l from-background to-transparent transition-opacity @xl/ds:right-6 ${edges.end ? "opacity-100" : "opacity-0"}`}
-				style={{ top: "1rem" }}
-			/>
-		</div>
-	);
-};
+	}, [ref]);
+	return wide;
+}
 
 const StudioRoot: React.FC<{
 	children: React.ReactNode;
@@ -197,7 +153,11 @@ const StudioRoot: React.FC<{
 	</div>
 );
 
-export const ExploreDataPage: React.FC<ExploreDataPageProps> = ({ appId }) => {
+export const ExploreDataPage: React.FC<ExploreDataPageProps> = ({
+	appId,
+	homeLabel,
+	menuItems,
+}) => {
 	const router = useRouter();
 	const searchParams = useSearchParams();
 	const tableParam = searchParams?.get("table") ?? null;
@@ -281,44 +241,41 @@ export const ExploreDataPage: React.FC<ExploreDataPageProps> = ({ appId }) => {
 	// launcher; DatabaseOverview decides for itself per tab.
 	const studioRootRef = useRef<HTMLDivElement>(null);
 	useRequestBotDen(!!overlayParam || !!table, studioRootRef);
+	const wide = useWideStudio(studioRootRef);
 
-	if (overlayParam) {
-		return (
-			<StudioRoot rootRef={studioRootRef}>
-				<OverlayView
-					appId={appId}
-					overlayId={overlayParam}
-					userScoped={userScoped}
-					onBack={() => {
-						const params = new URLSearchParams(searchParams?.toString() ?? "");
-						params.delete("overlay");
-						params.delete("scope");
-						router.push(`${pathname}?${params.toString()}`);
-					}}
-				/>
-			</StudioRoot>
-		);
-	}
+	const detail = useMemo<StudioDetail>(() => {
+		if (overlayParam) return { kind: "ontology", id: overlayParam, userScoped };
+		if (table) return { kind: "table", name: table, userScoped };
+		return null;
+	}, [overlayParam, table, userScoped]);
+
+	const closeDetail = useCallback(() => {
+		const params = new URLSearchParams(searchParams?.toString() ?? "");
+		for (const name of [
+			"overlay",
+			"table",
+			"scope",
+			"branch",
+			"version",
+			"tag",
+			"page",
+			"pageSize",
+		])
+			params.delete(name);
+		router.push(`${pathname}?${params.toString()}`);
+	}, [router, pathname, searchParams]);
 
 	return (
 		<StudioRoot rootRef={studioRootRef}>
-			{table ? (
-				<TableView
-					table={table}
-					appId={appId}
-					userScoped={userScoped}
-					onBack={() => {
-						const params = new URLSearchParams(searchParams?.toString() ?? "");
-						params.delete("table");
-						params.delete("scope");
-						for (const name of ["branch", "version", "tag", "page"])
-							params.delete(name);
-						router.push(`${pathname}?${params.toString()}`);
-					}}
-				/>
-			) : (
-				<DatabaseOverview appId={appId} searchParams={searchParams} />
-			)}
+			<DatabaseOverview
+				appId={appId}
+				searchParams={searchParams}
+				detail={detail}
+				onCloseDetail={closeDetail}
+				wide={wide}
+				homeLabel={homeLabel}
+				menuItems={menuItems}
+			/>
 		</StudioRoot>
 	);
 };
@@ -330,11 +287,15 @@ function TableView({
 	appId,
 	userScoped,
 	onBack,
+	showBack = true,
 }: Readonly<{
 	table: string;
 	appId: string;
 	userScoped?: boolean;
+	/** Where the page goes when it closes, also after the table is deleted. */
 	onBack: () => void;
+	/** Off while the home list is visible beside the table. */
+	showBack?: boolean;
 }>) {
 	const router = useRouter();
 	const pathname = usePathname();
@@ -410,15 +371,37 @@ function TableView({
 			page={page}
 			pageSize={pageSize}
 			onPageChange={updateUrlParams}
-			onBack={onBack}
+			onBack={showBack ? onBack : undefined}
 		/>
 	);
 }
 
+type StudioDetail =
+	| { kind: "table"; name: string; userScoped?: boolean }
+	| { kind: "ontology"; id: string; userScoped?: boolean }
+	| null;
+
 interface DatabaseOverviewProps {
 	appId: string;
 	searchParams: ReadonlyURLSearchParams;
+	/** A table or ontology opened by URL; it takes the page (or the side beside the list). */
+	detail: StudioDetail;
+	onCloseDetail: () => void;
+	/** Lays the home list and the open page side by side. */
+	wide: boolean;
+	homeLabel?: string;
+	menuItems?: React.ReactNode;
 }
+
+const SECTION_BODY_CLASS: Record<DataStudioSection, string> = {
+	objects: "flex min-h-0 flex-1 flex-col gap-4 p-4 @xl/ds:p-6",
+	model: "flex-1 space-y-4 overflow-y-auto p-4 @xl/ds:p-6",
+	actions: "flex-1 space-y-4 overflow-y-auto p-4 @xl/ds:p-6",
+	sharing: "flex-1 space-y-4 overflow-y-auto p-4 @xl/ds:p-6",
+	sources: "flex-1 overflow-y-auto p-4 @xl/ds:p-6 space-y-4",
+	queries: "min-h-0 flex-1 p-0",
+	forecast: "min-h-0 flex-1 p-0",
+};
 
 const DATA_STUDIO_VIEWS = [
 	"overview",
@@ -433,6 +416,24 @@ const DATA_STUDIO_VIEWS = [
 
 type DataStudioView = (typeof DATA_STUDIO_VIEWS)[number];
 
+/** Everything that says which page is open; the home list clears them all before opening one. */
+const PAGE_PARAMS = [
+	"view",
+	"table",
+	"overlay",
+	"scope",
+	"source",
+	"forecast",
+	"branch",
+	"version",
+	"tag",
+	"page",
+	"pageSize",
+] as const;
+
+/** Up to this many tables, the home list shows their row and column counts. */
+const HOME_SUMMARY_TABLE_LIMIT = 24;
+
 function isDataStudioView(view: string | null): view is DataStudioView {
 	return DATA_STUDIO_VIEWS.includes(view as DataStudioView);
 }
@@ -443,6 +444,11 @@ type Table = SourceEntry;
 const DatabaseOverview: React.FC<DatabaseOverviewProps> = ({
 	appId,
 	searchParams,
+	detail,
+	onCloseDetail,
+	wide,
+	homeLabel,
+	menuItems,
 }) => {
 	const { t } = useTranslation("settings");
 	const backend = useBackend();
@@ -530,20 +536,33 @@ const DatabaseOverview: React.FC<DatabaseOverviewProps> = ({
 		[appId],
 		canReadData,
 	);
-	// Summaries open every table to read its manifest, so they stay behind the
-	// tab that shows them. Names arrive first and the cards hydrate.
+	// Summaries open every table to read its manifest. Sources always shows them; the home list
+	// only for a handful of tables, where their row counts cost little. Names arrive first and the
+	// rows hydrate.
 	const sourcesActive = activeView === "sources";
+	const fewTables =
+		tables.isSuccess &&
+		userTables.isSuccess &&
+		asArray(tables.data).length + asArray(userTables.data).length <=
+			HOME_SUMMARY_TABLE_LIMIT;
+	const summariesWanted = (sourcesActive || fewTables) && canReadData;
 	const tableSummaries = useInvoke(
 		backend.dbState.listTableSummaries,
 		backend.dbState,
 		[appId],
-		sourcesActive && canReadData,
+		summariesWanted,
 	);
 	const userTableSummaries = useInvoke(
 		backend.dbState.listTableSummaries,
 		backend.dbState,
 		[appId, true],
-		sourcesActive && canReadData,
+		summariesWanted,
+	);
+	const savedQueries = useInvoke(
+		backend.queryState.listSavedQueries,
+		backend.queryState,
+		[appId],
+		canReadData,
 	);
 	const ontologies = useInvoke(
 		backend.graphState.listOverlays,
@@ -644,6 +663,34 @@ const DatabaseOverview: React.FC<DatabaseOverviewProps> = ({
 		() => countAttention(processedTables),
 		[processedTables],
 	);
+	// With room for both, the list's first table is open beside it until something else is.
+	const firstTable = useMemo(() => {
+		const collator = new Intl.Collator(undefined, {
+			numeric: true,
+			sensitivity: "base",
+		});
+		return [...processedTables].sort((a, b) =>
+			collator.compare(a.name, b.name),
+		)[0];
+	}, [processedTables]);
+	const sectionTitle = (section: DataStudioSection): string => {
+		switch (section) {
+			case "objects":
+				return t("exploreBusinessObjects", "Explore business objects");
+			case "model":
+				return t("model2", "Model");
+			case "actions":
+				return t("actions", "Actions");
+			case "sharing":
+				return t("sharing", "Sharing");
+			case "sources":
+				return t("sources", "Sources");
+			case "queries":
+				return t("queries", "Queries");
+			case "forecast":
+				return t("forecast", "Forecast");
+		}
+	};
 
 	const navigateToTable = useCallback(
 		(tableName: string, userScoped?: boolean) => {
@@ -664,10 +711,11 @@ const DatabaseOverview: React.FC<DatabaseOverviewProps> = ({
 		tables.refetch();
 		userTables.refetch();
 		ontologies.refetch();
-		if (sourcesActive) {
+		if (summariesWanted) {
 			tableSummaries.refetch();
 			userTableSummaries.refetch();
 		}
+		savedQueries.refetch();
 		if (activeView === "actions") boards.refetch();
 		if (remoteDataNeeded) {
 			appConnections.refetch();
@@ -682,12 +730,13 @@ const DatabaseOverview: React.FC<DatabaseOverviewProps> = ({
 		ontologies.refetch,
 		tableSummaries.refetch,
 		userTableSummaries.refetch,
+		savedQueries.refetch,
 		boards.refetch,
 		appConnections.refetch,
 		installedOntologies.refetch,
 		activeView,
 		remoteDataNeeded,
-		sourcesActive,
+		summariesWanted,
 	]);
 
 	const openRemoteSource = useCallback(
@@ -719,6 +768,42 @@ const DatabaseOverview: React.FC<DatabaseOverviewProps> = ({
 			router.replace(`${pathname}?${params.toString()}`, { scroll: false });
 		},
 		[router, pathname, searchParams],
+	);
+
+	// Rows on the home list open their page fresh: whatever was open before closes, and the
+	// browser's back returns to the list.
+	const openFresh = useCallback(
+		(apply: (params: URLSearchParams) => void) => {
+			const params = new URLSearchParams(searchParams?.toString() ?? "");
+			for (const name of PAGE_PARAMS) params.delete(name);
+			apply(params);
+			router.push(`${pathname}?${params.toString()}`, { scroll: false });
+		},
+		[router, pathname, searchParams],
+	);
+	const openSection = useCallback(
+		(view: DataStudioSection) => {
+			setActiveViewState(view);
+			openFresh((params) => params.set("view", view));
+		},
+		[openFresh],
+	);
+	const goHome = useCallback(() => {
+		setActiveViewState("overview");
+		openFresh(() => {});
+	}, [openFresh]);
+	const openTableFromHome = useCallback(
+		(tableName: string, userScoped?: boolean) =>
+			openFresh((params) => {
+				params.set("table", tableName);
+				if (userScoped) params.set("scope", "user");
+			}),
+		[openFresh],
+	);
+	const openOntologyFromHome = useCallback(
+		(ontologyId: string) =>
+			openFresh((params) => params.set("overlay", ontologyId)),
+		[openFresh],
 	);
 
 	const setQueryScope = useCallback(
@@ -1232,31 +1317,28 @@ const DatabaseOverview: React.FC<DatabaseOverviewProps> = ({
 		!processedTables.length &&
 		!(ontologies.data?.length ?? 0);
 
-	if (isLoading) {
-		return <LoadingState />;
-	}
-
-	// Without this the same screen renders "No tables yet" for a role that is
+	// Without the read check the same screen would say "No tables yet" to a role that is
 	// simply not allowed to look.
-	if (!canReadData) {
-		return (
-			<div className="p-4 @xl/ds:p-6">
-				<SectionLockedPanel
-					feature={t("dataStudio", "Data Studio")}
-					description={t(
-						"yourRoleCannotReadThisProjectsTablesAndOntologies",
-						"Your role cannot read this project's tables and ontologies, so there is nothing to model, explore or query here.",
-					)}
-					missing={READ_DATA}
-					roleName={permissions.roleName}
-				/>
-			</div>
-		);
-	}
-
-	if (tables.error && userTables.error && ontologies.error) {
-		return <ErrorState onRetry={refreshStudio} />;
-	}
+	const lockedPanel = (
+		<div className="p-4 @xl/ds:p-6">
+			<SectionLockedPanel
+				feature={t("dataStudio", "Data Studio")}
+				description={t(
+					"yourRoleCannotReadThisProjectsTablesAndOntologies",
+					"Your role cannot read this project's tables and ontologies, so there is nothing to model, explore or query here.",
+				)}
+				missing={READ_DATA}
+				roleName={permissions.roleName}
+			/>
+		</div>
+	);
+	const gate: React.ReactNode = isLoading ? (
+		<HomeSkeleton />
+	) : !canReadData ? (
+		lockedPanel
+	) : tables.error && userTables.error && ontologies.error ? (
+		<ErrorState onRetry={refreshStudio} />
+	) : null;
 
 	const ontologyData = asArray(ontologies.data);
 	const connections = [
@@ -1291,390 +1373,419 @@ const DatabaseOverview: React.FC<DatabaseOverviewProps> = ({
 		});
 	}
 
-	return (
-		<div ref={overviewRootRef} className="flex flex-col h-full min-w-0">
-			<div className="p-4 pb-0 @xl/ds:p-6 @xl/ds:pb-0">
-				<header className="flex flex-col gap-3 @xl/ds:flex-row @xl/ds:items-center @xl/ds:justify-between @xl/ds:gap-4">
-					<div className="flex min-w-0 items-center gap-3">
-						<div className="shrink-0 rounded-xl bg-primary/10 p-2.5 text-primary">
-							<Layers3 className="h-5 w-5" />
-						</div>
-						<div className="min-w-0">
-							<h1 className="text-xl font-semibold @xl/ds:text-2xl">
-								{t("dataStudio", "Data Studio")}
-							</h1>
-							<p className="text-sm text-muted-foreground">
-								{t(
-									"modelExploreOperateAndShareYourProjectData",
-									"Model, explore, operate, and share your project data.",
+	const sectionBody = (view: DataStudioSection): React.ReactNode => {
+		switch (view) {
+			case "objects":
+				return (
+					<>
+						{!canExecuteEvents && (
+							<PermissionNotice
+								tone="readOnly"
+								title={t(
+									"actionsCannotBeRunHere",
+									"Actions cannot be run here",
 								)}
-							</p>
-						</div>
-					</div>
-					<div className="flex shrink-0 flex-wrap items-center gap-2">
-						<Button variant="outline" size="sm" onClick={refreshStudio}>
-							<RefreshCw className="h-4 w-4" /> {t("refresh", "Refresh")}
-						</Button>
-						<Button
-							size="sm"
-							disabled={!canWriteData}
-							title={canWriteData ? undefined : writeDeniedMessage}
-							onClick={requestOntologySetup}
-						>
-							<Plus className="h-4 w-4" />{" "}
-							{t("setUpOntology", "Set up ontology")}
-						</Button>
-					</div>
-				</header>
-				{failedQueries.length > 0 && (
-					<PartialFailureAlert failures={failedQueries} />
-				)}
-			</div>
-			<Tabs
-				value={activeView}
-				onValueChange={setActiveView}
-				className="flex flex-col flex-1 min-h-0 min-w-0"
-			>
-				<ScrollableTabStrip activeValue={activeView}>
-					<TabsList className="w-max max-w-none justify-start">
-						<TabsTrigger value="overview">
-							<LayoutDashboard className="mr-1.5 h-3.5 w-3.5" />
-							{t("overview", "Overview")}
-						</TabsTrigger>
-						<TabsTrigger value="objects">
-							<Box className="mr-1.5 h-3.5 w-3.5" />
-							{t("explore", "Explore")}
-						</TabsTrigger>
-						<TabsTrigger value="model">
-							<Network className="mr-1.5 h-3.5 w-3.5" />
-							{t("model2", "Model")}
-						</TabsTrigger>
-						<TabsTrigger value="actions">
-							<Workflow className="mr-1.5 h-3.5 w-3.5" />
-							{t("actions", "Actions")}
-						</TabsTrigger>
-						<TabsTrigger value="sharing">
-							<Share2 className="mr-1.5 h-3.5 w-3.5" />
-							{t("sharing", "Sharing")}
-						</TabsTrigger>
-						<TabsTrigger value="sources">
-							<Database className="mr-1.5 h-3.5 w-3.5" />
-							{t("sources", "Sources")}
-						</TabsTrigger>
-						<TabsTrigger value="queries">
-							<SquareTerminal className="mr-1.5 h-3.5 w-3.5" />
-							{t("queries", "Queries")}
-						</TabsTrigger>
-						{showForecasts && (
-							<TabsTrigger value="forecast">
-								<TrendingUp className="mr-1.5 h-3.5 w-3.5" />
-								{t("forecast", "Forecast")}
-							</TabsTrigger>
+								description={t(
+									"browsingObjectsIsReadonlyForYourRole",
+									"You can browse objects, but running an ontology action needs permission to trigger this project's events.",
+								)}
+								missing={[RolePermissions.ExecuteEvents]}
+							/>
 						)}
-					</TabsList>
-				</ScrollableTabStrip>
-				<TabsContent
-					value="overview"
-					className="flex-1 overflow-y-auto p-4 @xl/ds:p-6"
-				>
-					<DataStudioOverview
-						ontologies={ontologyData}
-						tableCount={processedTables.length}
-						remoteCount={installedData.length}
-						onCreateOntology={requestOntologySetup}
-						onOpenOntology={navigateToOntology}
-						onNavigate={setActiveView}
-					/>
-				</TabsContent>
-				<TabsContent
-					value="objects"
-					className="flex min-h-0 flex-1 flex-col gap-4 p-4 @xl/ds:p-6"
-				>
-					{!canExecuteEvents && (
-						<PermissionNotice
-							tone="readOnly"
-							title={t("actionsCannotBeRunHere", "Actions cannot be run here")}
-							description={t(
-								"browsingObjectsIsReadonlyForYourRole",
-								"You can browse objects, but running an ontology action needs permission to trigger this project's events.",
-							)}
-							missing={[RolePermissions.ExecuteEvents]}
-						/>
-					)}
-					{!canWriteData && (
-						<PermissionNotice
-							tone="readOnly"
-							title={t("objectsReadOnly", "Objects are read-only")}
-							description={t(
-								"editingObjectsNeedsWriteAccess",
-								"Editing objects needs write access to this project's data.",
-							)}
-							missing={WRITE_DATA}
-						/>
-					)}
-					<div className="min-h-0 flex-1">
-						<ObjectExplorerPanel
+						{!canWriteData && (
+							<PermissionNotice
+								tone="readOnly"
+								title={t("objectsReadOnly", "Objects are read-only")}
+								description={t(
+									"editingObjectsNeedsWriteAccess",
+									"Editing objects needs write access to this project's data.",
+								)}
+								missing={WRITE_DATA}
+							/>
+						)}
+						<div className="min-h-0 flex-1">
+							<ObjectExplorerPanel
+								appId={appId}
+								ontologies={ontologyData}
+								remoteImports={usableImports}
+								initialSourceValue={searchParams.get("source") ?? undefined}
+								onCreateOntology={requestOntologySetup}
+								onSample={sampleObjects}
+								onSampleRemote={sampleRemoteObjects}
+								onInvokeAction={invokeOntologyAction}
+								onUpdateObject={canWriteData ? updateObject : undefined}
+								resolveSourceName={resolveSourceName}
+							/>
+						</div>
+					</>
+				);
+			case "model":
+				return (
+					<>
+						{!canWriteData && (
+							<PermissionNotice
+								tone="readOnly"
+								title={t(
+									"theModelIsReadonly",
+									"The model is read-only for you",
+								)}
+								description={writeDeniedMessage}
+								missing={WRITE_DATA}
+							/>
+						)}
+						<OntologyModelPanel
 							appId={appId}
 							ontologies={ontologyData}
-							remoteImports={usableImports}
-							initialSourceValue={searchParams.get("source") ?? undefined}
+							installedOntologies={installedData}
 							onCreateOntology={requestOntologySetup}
-							onSample={sampleObjects}
-							onSampleRemote={sampleRemoteObjects}
-							onInvokeAction={invokeOntologyAction}
-							onUpdateObject={canWriteData ? updateObject : undefined}
-							resolveSourceName={resolveSourceName}
+							onOpenOntology={navigateToOntology}
+							onSaveEdges={canWriteData ? saveEdges : undefined}
 						/>
-					</div>
-				</TabsContent>
-				<TabsContent
-					value="model"
-					className="flex-1 space-y-4 overflow-y-auto p-4 @xl/ds:p-6"
-				>
-					{!canWriteData && (
-						<PermissionNotice
-							tone="readOnly"
-							title={t("theModelIsReadonly", "The model is read-only for you")}
-							description={writeDeniedMessage}
-							missing={WRITE_DATA}
-						/>
-					)}
-					<OntologyModelPanel
-						appId={appId}
-						ontologies={ontologyData}
-						installedOntologies={installedData}
-						onCreateOntology={requestOntologySetup}
-						onOpenOntology={navigateToOntology}
-						onSaveEdges={canWriteData ? saveEdges : undefined}
-					/>
-				</TabsContent>
-				<TabsContent
-					value="actions"
-					className="flex-1 space-y-4 overflow-y-auto p-4 @xl/ds:p-6"
-				>
-					{!canWriteActions && (
-						<PermissionNotice
-							tone="readOnly"
-							title={t(
-								"actionBindingsAreReadonly",
-								"Action bindings are read-only for you",
-							)}
-							description={
-								canWriteData ? actionWriteDeniedMessage : writeDeniedMessage
-							}
-							missing={
-								canWriteData ? [RolePermissions.WriteEvents] : WRITE_DATA
-							}
-						/>
-					)}
-					{!canReadBoards && (
-						<PermissionNotice
-							title={t("flowListUnavailable", "Flow list unavailable")}
-							description={t(
-								"bindingAnActionNeedsToReadThisProjectsFlows",
-								"Binding an action needs to read this project's flows, which your role cannot do — the picker stays empty for that reason, not because there are no flows.",
-							)}
-							missing={[RolePermissions.ReadBoards]}
-						/>
-					)}
-					<OntologyActionsPanel
-						ontologies={ontologyData}
-						boards={asArray(boards.data)}
-						appId={appId}
-						onCreateOntology={requestOntologySetup}
-						onNeedBoards={() => setActionBoardsRequested(true)}
-						onSaveActions={saveActions}
-					/>
-				</TabsContent>
-				<TabsContent
-					value="sharing"
-					className="flex-1 space-y-4 overflow-y-auto p-4 @xl/ds:p-6"
-				>
-					{!canWriteData && (
-						<PermissionNotice
-							tone="readOnly"
-							title={t("sharingIsReadonly", "Sharing is read-only for you")}
-							description={writeDeniedMessage}
-							missing={WRITE_DATA}
-						/>
-					)}
-					{!canReadTeam && (
-						<PermissionNotice
-							title={t(
-								"connectedProjectsUnavailable",
-								"Connected projects unavailable",
-							)}
-							description={t(
-								"readingThisProjectsConnectionsNeedsTeamAccess",
-								"Reading this project's connections needs team access, so the connection list is hidden rather than shown as empty.",
-							)}
-							missing={[RolePermissions.ReadTeam]}
-						/>
-					)}
-					<OntologySharingPanel
-						ontologies={ontologyData}
-						connections={connections}
-						remoteConnections={asArray(appConnections.data?.outgoing)}
-						installedOntologies={installedData}
-						installedOntologiesLoading={installedOntologies.isLoading}
-						installedOntologiesError={installedOntologies.error?.message}
-						onCreateOntology={requestOntologySetup}
-						onUpdateOntology={updateSharing}
-						onLoadRemoteOntologies={loadRemoteOntologies}
-						onInstallRemoteOntology={installRemoteOntology}
-						onUninstallRemoteOntology={uninstallRemoteOntology}
-					/>
-				</TabsContent>
-				<TabsContent
-					value="sources"
-					className="flex-1 overflow-y-auto p-4 @xl/ds:p-6 space-y-4"
-				>
-					<div className="flex flex-wrap items-center justify-between gap-3">
-						<div className="min-w-0">
-							<h2 className="font-semibold">
-								{t("nativeTables", "Native tables")}
-							</h2>
-							<p className="text-sm text-muted-foreground">
-								{t(
-									"openASourceToInspectRowsSchemaAndIndexes",
-									"Open a source to inspect rows, schema, and indexes.",
+					</>
+				);
+			case "actions":
+				return (
+					<>
+						{!canWriteActions && (
+							<PermissionNotice
+								tone="readOnly"
+								title={t(
+									"actionBindingsAreReadonly",
+									"Action bindings are read-only for you",
 								)}
-							</p>
-						</div>
-						<div className="flex items-center gap-2">
-							<Button
-								variant="ghost"
-								size="icon"
-								onClick={toggleSort}
-								title={t("sortVal", "Sort {{val}}", {
-									val: sortAsc ? "descending" : "ascending",
-								})}
-							>
-								{sortAsc ? (
-									<ArrowUpAZ className="h-4 w-4" />
-								) : (
-									<ArrowDownAZ className="h-4 w-4" />
+								description={
+									canWriteData ? actionWriteDeniedMessage : writeDeniedMessage
+								}
+								missing={
+									canWriteData ? [RolePermissions.WriteEvents] : WRITE_DATA
+								}
+							/>
+						)}
+						{!canReadBoards && (
+							<PermissionNotice
+								title={t("flowListUnavailable", "Flow list unavailable")}
+								description={t(
+									"bindingAnActionNeedsToReadThisProjectsFlows",
+									"Binding an action needs to read this project's flows, which your role cannot do — the picker stays empty for that reason, not because there are no flows.",
 								)}
-							</Button>
-							<Button
-								size="sm"
-								disabled={!canWriteData}
-								title={canWriteData ? undefined : writeDeniedMessage}
-								onClick={requestTableDesigner}
-							>
-								<Plus className="h-4 w-4" /> {t("newTable", "New table")}
-							</Button>
-						</div>
-					</div>
-					{attentionCount > 0 && facet !== "attention" && (
-						<div className="flex flex-wrap items-center gap-3 rounded-md border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-sm">
-							<AlertTriangle className="size-4 shrink-0 text-amber-500" />
-							<span className="font-semibold">
-								{t("countSourcesNeedAttention", {
-									defaultValue_one: "{{count}} source needs attention",
-									defaultValue_other: "{{count}} sources need attention",
-									count: attentionCount,
-								})}
-							</span>
-							<Button
-								variant="ghost"
-								size="sm"
-								className="ml-auto"
-								onClick={() => setFacet("attention")}
-							>
-								{t("showThem", "Show them")}
-							</Button>
-						</div>
-					)}
-					<SearchInput
-						value={query}
-						onChange={setQuery}
-						onClear={clearSearch}
-					/>
-					<SourceFacetBar
-						entries={processedTables}
-						active={facet}
-						onChange={setFacet}
-					/>
-					<SourceGrid
-						appId={appId}
-						entries={filteredAndSortedTables}
-						loading={tableSummaries.isLoading || userTableSummaries.isLoading}
-						searchQuery={query}
-						onSelectTable={navigateToTable}
-						onRequestDelete={(target) => {
-							if (!canWriteData) {
-								toast.error(writeDeniedMessage);
-								return;
-							}
-							setDeleteConfirm("");
-							setDeleteError(null);
-							setDeleteTarget(target);
-						}}
-						onResolveAlert={(target) =>
-							navigateToTable(target.name, target.userScoped)
-						}
-						onCreate={requestTableDesigner}
-					/>
-					{usableImports.length > 0 && (
-						<div className="space-y-4 pt-4">
-							<div>
-								<h2 className="flex items-center gap-2 font-semibold">
-									<Cloud className="h-4 w-4" />{" "}
-									{t("remoteObjects", "Remote objects")}
+								missing={[RolePermissions.ReadBoards]}
+							/>
+						)}
+						<OntologyActionsPanel
+							ontologies={ontologyData}
+							boards={asArray(boards.data)}
+							appId={appId}
+							onCreateOntology={requestOntologySetup}
+							onNeedBoards={() => setActionBoardsRequested(true)}
+							onSaveActions={saveActions}
+						/>
+					</>
+				);
+			case "sharing":
+				return (
+					<>
+						{!canWriteData && (
+							<PermissionNotice
+								tone="readOnly"
+								title={t("sharingIsReadonly", "Sharing is read-only for you")}
+								description={writeDeniedMessage}
+								missing={WRITE_DATA}
+							/>
+						)}
+						{!canReadTeam && (
+							<PermissionNotice
+								title={t(
+									"connectedProjectsUnavailable",
+									"Connected projects unavailable",
+								)}
+								description={t(
+									"readingThisProjectsConnectionsNeedsTeamAccess",
+									"Reading this project's connections needs team access, so the connection list is hidden rather than shown as empty.",
+								)}
+								missing={[RolePermissions.ReadTeam]}
+							/>
+						)}
+						<OntologySharingPanel
+							ontologies={ontologyData}
+							connections={connections}
+							remoteConnections={asArray(appConnections.data?.outgoing)}
+							installedOntologies={installedData}
+							installedOntologiesLoading={installedOntologies.isLoading}
+							installedOntologiesError={installedOntologies.error?.message}
+							onCreateOntology={requestOntologySetup}
+							onUpdateOntology={updateSharing}
+							onLoadRemoteOntologies={loadRemoteOntologies}
+							onInstallRemoteOntology={installRemoteOntology}
+							onUninstallRemoteOntology={uninstallRemoteOntology}
+						/>
+					</>
+				);
+			case "sources":
+				return (
+					<>
+						<div className="flex flex-wrap items-center justify-between gap-3">
+							<div className="min-w-0">
+								<h2 className="font-semibold">
+									{t("nativeTables", "Native tables")}
 								</h2>
 								<p className="text-sm text-muted-foreground">
-									Installed from connected projects. Read-only previews resolve
-									live against the source.
+									{t(
+										"openASourceToInspectRowsSchemaAndIndexes",
+										"Open a source to inspect rows, schema, and indexes.",
+									)}
 								</p>
 							</div>
-							<div className="grid grid-cols-1 gap-4 @xl/ds:grid-cols-2 @4xl/ds:grid-cols-3">
-								{usableImports.map((imported) => (
-									<RemoteSourceCard
-										key={imported.id}
-										name={imported.contract.name}
-										sourceName={resolveSourceName(imported.target_app_id)}
-										objectCount={imported.contract.nodes.length}
-										onOpen={() => openRemoteSource(imported.id)}
-									/>
-								))}
+							<div className="flex items-center gap-2">
+								<Button
+									variant="ghost"
+									size="icon"
+									onClick={toggleSort}
+									title={t("sortVal", "Sort {{val}}", {
+										val: sortAsc ? "descending" : "ascending",
+									})}
+								>
+									{sortAsc ? (
+										<ArrowUpAZ className="h-4 w-4" />
+									) : (
+										<ArrowDownAZ className="h-4 w-4" />
+									)}
+								</Button>
+								<Button
+									size="sm"
+									disabled={!canWriteData}
+									title={canWriteData ? undefined : writeDeniedMessage}
+									onClick={requestTableDesigner}
+								>
+									<Plus className="h-4 w-4" /> {t("newTable", "New table")}
+								</Button>
 							</div>
 						</div>
-					)}
-					<ExternalDatabasesSection appId={appId} />
-				</TabsContent>
-				<TabsContent value="queries" className="min-h-0 flex-1 p-0">
-					<QueryWorkbench
-						appId={appId}
-						ontologies={
-							searchParams.get("scope") === "user"
-								? asArray(userOntologies.data)
-								: ontologyData
-						}
-						remoteImports={usableImports}
-						resolveSourceName={resolveSourceName}
-						projectTables={asArray(tables.data)}
-						userTables={asArray(userTables.data)}
-						userScoped={searchParams.get("scope") === "user"}
-						onScopeChange={setQueryScope}
-					/>
-				</TabsContent>
-				<TabsContent value="forecast" className="min-h-0 flex-1 p-0">
-					<ForecastWorkspace
-						appId={appId}
-						profileId={backend.profile?.id ?? ""}
-						models={forecastingModels}
-						projectTables={asArray(tables.data)}
-						userTables={asArray(userTables.data)}
-						userScoped={searchParams.get("scope") === "user"}
-						onScopeChange={setForecastScope}
-						canWrite={canWriteData}
-						savedForecastId={searchParams.get("forecast") ?? undefined}
-						onSavedForecastChange={setSavedForecast}
-						onAskFlowPilot={() => requestOpenAssistant()}
-					/>
-				</TabsContent>
-			</Tabs>
+						{attentionCount > 0 && facet !== "attention" && (
+							<div className="flex flex-wrap items-center gap-3 rounded-md border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-sm">
+								<AlertTriangle className="size-4 shrink-0 text-amber-500" />
+								<span className="font-semibold">
+									{t("countSourcesNeedAttention", {
+										defaultValue_one: "{{count}} source needs attention",
+										defaultValue_other: "{{count}} sources need attention",
+										count: attentionCount,
+									})}
+								</span>
+								<Button
+									variant="ghost"
+									size="sm"
+									className="ml-auto"
+									onClick={() => setFacet("attention")}
+								>
+									{t("showThem", "Show them")}
+								</Button>
+							</div>
+						)}
+						<SearchInput
+							value={query}
+							onChange={setQuery}
+							onClear={clearSearch}
+						/>
+						<SourceFacetBar
+							entries={processedTables}
+							active={facet}
+							onChange={setFacet}
+						/>
+						<SourceGrid
+							appId={appId}
+							entries={filteredAndSortedTables}
+							loading={tableSummaries.isLoading || userTableSummaries.isLoading}
+							searchQuery={query}
+							onSelectTable={navigateToTable}
+							onRequestDelete={(target) => {
+								if (!canWriteData) {
+									toast.error(writeDeniedMessage);
+									return;
+								}
+								setDeleteConfirm("");
+								setDeleteError(null);
+								setDeleteTarget(target);
+							}}
+							onResolveAlert={(target) =>
+								navigateToTable(target.name, target.userScoped)
+							}
+							onCreate={requestTableDesigner}
+						/>
+						{usableImports.length > 0 && (
+							<div className="space-y-4 pt-4">
+								<div>
+									<h2 className="flex items-center gap-2 font-semibold">
+										<Cloud className="h-4 w-4" />{" "}
+										{t("remoteObjects", "Remote objects")}
+									</h2>
+									<p className="text-sm text-muted-foreground">
+										Installed from connected projects. Read-only previews
+										resolve live against the source.
+									</p>
+								</div>
+								<div className="grid grid-cols-1 gap-4 @xl/ds:grid-cols-2 @4xl/ds:grid-cols-3">
+									{usableImports.map((imported) => (
+										<RemoteSourceCard
+											key={imported.id}
+											name={imported.contract.name}
+											sourceName={resolveSourceName(imported.target_app_id)}
+											objectCount={imported.contract.nodes.length}
+											onOpen={() => openRemoteSource(imported.id)}
+										/>
+									))}
+								</div>
+							</div>
+						)}
+						<ExternalDatabasesSection appId={appId} />
+					</>
+				);
+			case "queries":
+				return (
+					<>
+						<QueryWorkbench
+							appId={appId}
+							ontologies={
+								searchParams.get("scope") === "user"
+									? asArray(userOntologies.data)
+									: ontologyData
+							}
+							remoteImports={usableImports}
+							resolveSourceName={resolveSourceName}
+							projectTables={asArray(tables.data)}
+							userTables={asArray(userTables.data)}
+							userScoped={searchParams.get("scope") === "user"}
+							onScopeChange={setQueryScope}
+						/>
+					</>
+				);
+			case "forecast":
+				return (
+					<>
+						<ForecastWorkspace
+							appId={appId}
+							profileId={backend.profile?.id ?? ""}
+							models={forecastingModels}
+							projectTables={asArray(tables.data)}
+							userTables={asArray(userTables.data)}
+							userScoped={searchParams.get("scope") === "user"}
+							onScopeChange={setForecastScope}
+							canWrite={canWriteData}
+							savedForecastId={searchParams.get("forecast") ?? undefined}
+							onSavedForecastChange={setSavedForecast}
+							onAskFlowPilot={() => requestOpenAssistant()}
+						/>
+					</>
+				);
+		}
+	};
+
+	const homeTitle = homeLabel ?? t("dataStudio", "Data Studio");
+	const selection: DataStudioSelection = detail
+		? detail.kind === "table"
+			? { kind: "table", name: detail.name, userScoped: detail.userScoped }
+			: { kind: "ontology", id: detail.id }
+		: activeView === "overview"
+			? wide && firstTable
+				? {
+						kind: "table",
+						name: firstTable.name,
+						userScoped: firstTable.userScoped,
+					}
+				: null
+			: { kind: "section", section: activeView };
+	const home = gate ?? (
+		<DataStudioHome
+			title={wide ? homeTitle : undefined}
+			tables={processedTables}
+			ontologies={ontologyData}
+			savedQueryCount={asArray(savedQueries.data).length}
+			attentionCount={attentionCount}
+			showForecasts={showForecasts}
+			canWrite={canWriteData}
+			writeDeniedMessage={writeDeniedMessage}
+			selection={selection}
+			onOpenTable={openTableFromHome}
+			onOpenOntology={openOntologyFromHome}
+			onOpenSection={openSection}
+			onNewTable={requestTableDesigner}
+			onSetUpOntology={requestOntologySetup}
+			onRefresh={refreshStudio}
+			menuItems={menuItems}
+			notice={
+				failedQueries.length > 0 ? (
+					<PartialFailureAlert failures={failedQueries} />
+				) : undefined
+			}
+		/>
+	);
+	const back = wide ? undefined : onCloseDetail;
+	const detailNode =
+		selection?.kind === "table" ? (
+			<div
+				className={`flex min-h-0 min-w-0 flex-1 flex-col ${wide ? "pt-4 pl-4" : "px-3 pt-2 pb-3"}`}
+			>
+				<TableView
+					key={`${selection.userScoped ? "user" : "app"}:${selection.name}`}
+					table={selection.name}
+					appId={appId}
+					userScoped={selection.userScoped}
+					onBack={detail ? onCloseDetail : goHome}
+					showBack={!wide}
+				/>
+			</div>
+		) : selection?.kind === "ontology" ? (
+			<OverlayView
+				appId={appId}
+				overlayId={selection.id}
+				userScoped={detail?.userScoped}
+				onBack={onCloseDetail}
+				showBack={!!back}
+			/>
+		) : null;
+	const sectionNode =
+		selection?.kind === "section" ? (
+			<div className="flex min-h-0 flex-1 flex-col">
+				<DataStudioPageBar
+					homeLabel={homeTitle}
+					title={sectionTitle(selection.section)}
+					onBack={wide ? undefined : goHome}
+				/>
+				<div
+					className={`flex min-h-0 flex-1 flex-col ${SECTION_BODY_CLASS[selection.section]}`}
+				>
+					{gate ?? sectionBody(selection.section)}
+				</div>
+			</div>
+		) : null;
+	const page = detailNode ?? sectionNode;
+
+	return (
+		<div ref={overviewRootRef} className="flex h-full min-h-0 min-w-0">
+			{wide ? (
+				<>
+					<aside
+						aria-label={homeTitle}
+						className="w-88 shrink-0 overflow-y-auto overscroll-contain border-r p-4"
+					>
+						{home}
+					</aside>
+					<div className="flex min-w-0 flex-1 flex-col">
+						{page ??
+							(gate ? null : (
+								<DataStudioWelcome
+									canWrite={canWriteData}
+									onNewTable={requestTableDesigner}
+									onSetUpOntology={requestOntologySetup}
+								/>
+							))}
+					</div>
+				</>
+			) : page ? (
+				<div className="flex min-w-0 flex-1 flex-col">{page}</div>
+			) : (
+				<div className="min-w-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-2 pb-8">
+					{home}
+				</div>
+			)}
 			<OntologySetupDialog
 				open={setupOpen}
 				onOpenChange={setSetupOpen}
@@ -1892,38 +2003,62 @@ const RemoteSourceCard: React.FC<RemoteSourceCardProps> = ({
 	);
 };
 
-const LOADING_CARD_KEYS = ["one", "two", "three", "four", "five", "six"];
+const LOADING_ROW_KEYS = ["one", "two", "three", "four", "five"];
 
-const LoadingState: React.FC = () => (
-	<div className="p-4 @xl/ds:p-6">
-		<div className="flex items-center gap-4 mb-6">
-			<Database className="h-8 w-8 text-muted-foreground animate-pulse" />
-			<div>
-				<div className="h-8 w-48 bg-muted animate-pulse rounded mb-2" />
-				<div className="h-4 w-72 bg-muted animate-pulse rounded" />
-			</div>
-		</div>
-		<div className="grid grid-cols-1 @xl/ds:grid-cols-2 @4xl/ds:grid-cols-3 gap-4">
-			{LOADING_CARD_KEYS.map((key) => (
-				<Card key={key} className="animate-pulse bg-muted/50 p-5 space-y-4">
-					<div className="flex items-center gap-3">
-						<div className="h-10 w-10 rounded-xl bg-muted" />
-						<div className="h-4 w-32 bg-muted rounded" />
+const HomeSkeleton: React.FC = () => (
+	<output
+		aria-label={i18next.t("loading", "Loading")}
+		className="flex flex-col gap-5"
+	>
+		<div className="h-10 animate-pulse rounded-xl bg-muted" />
+		<div className="flex flex-col divide-y overflow-hidden rounded-xl border bg-card">
+			{LOADING_ROW_KEYS.map((key) => (
+				<div key={key} className="flex items-center gap-3 px-3.5 py-3">
+					<div className="size-8 animate-pulse rounded-lg bg-muted" />
+					<div className="flex flex-1 flex-col gap-1.5">
+						<div className="h-3.5 w-32 animate-pulse rounded bg-muted" />
+						<div className="h-3 w-20 animate-pulse rounded bg-muted" />
 					</div>
-					<div className="grid grid-cols-3 gap-2">
-						<div className="h-12 bg-muted rounded-lg" />
-						<div className="h-12 bg-muted rounded-lg" />
-						<div className="h-12 bg-muted rounded-lg" />
-					</div>
-					<div className="flex gap-1.5">
-						<div className="h-5 w-14 bg-muted rounded" />
-						<div className="h-5 w-12 bg-muted rounded" />
-					</div>
-				</Card>
+				</div>
 			))}
 		</div>
-	</div>
+	</output>
 );
+
+/** The right side of a wide Data Studio before the app has any table. */
+const DataStudioWelcome: React.FC<{
+	canWrite: boolean;
+	onNewTable: () => void;
+	onSetUpOntology: () => void;
+}> = ({ canWrite, onNewTable, onSetUpOntology }) => {
+	const { t } = useTranslation("settings");
+	return (
+		<div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
+			<span className="grid size-12 place-items-center rounded-2xl bg-muted text-muted-foreground">
+				<Database className="size-5" aria-hidden />
+			</span>
+			<h2 className="text-lg font-semibold">
+				{t("dataHome.welcomeTitle", "No tables yet")}
+			</h2>
+			<p className="max-w-sm text-sm text-muted-foreground">
+				{t(
+					"dataHome.welcomeBody",
+					"Tables appear here when a flow, a bot or you create one. Business objects, queries and sources are on the left.",
+				)}
+			</p>
+			{canWrite && (
+				<div className="flex flex-wrap justify-center gap-2">
+					<Button onClick={onNewTable}>
+						<Plus className="h-4 w-4" /> {t("newTable", "New table")}
+					</Button>
+					<Button variant="outline" onClick={onSetUpOntology}>
+						{t("dataHome.setUpObjects", "Set up business objects")}
+					</Button>
+				</div>
+			)}
+		</div>
+	);
+};
 
 /**
  * An overlay description is written for a model, not for a header — they run to
@@ -1962,7 +2097,9 @@ const OverlayView: React.FC<{
 	overlayId: string;
 	userScoped?: boolean;
 	onBack: () => void;
-}> = ({ appId, overlayId, userScoped, onBack }) => {
+	/** Off while the home list is visible beside the viewer. */
+	showBack?: boolean;
+}> = ({ appId, overlayId, userScoped, onBack, showBack = true }) => {
 	const { t } = useTranslation("settings");
 	const [overlay, setOverlay] = useState<GraphOverlay | null>(null);
 	const permissions = useAppPermissions(appId);
@@ -1971,14 +2108,17 @@ const OverlayView: React.FC<{
 	return (
 		<div className="flex flex-col h-full min-h-0">
 			<div className="flex items-center gap-3 border-b p-4">
-				<Button
-					variant="ghost"
-					size="icon"
-					className="shrink-0"
-					onClick={onBack}
-				>
-					<ArrowLeftIcon className="h-4 w-4" />
-				</Button>
+				{showBack && (
+					<Button
+						variant="ghost"
+						size="icon"
+						className="shrink-0"
+						onClick={onBack}
+						aria-label={t("goBack", "Go back")}
+					>
+						<ArrowLeftIcon className="h-4 w-4" />
+					</Button>
+				)}
 				<div className="min-w-0 flex-1">
 					<h2 className="truncate text-lg font-semibold">
 						{overlay?.name ?? "Graph Overlay"}

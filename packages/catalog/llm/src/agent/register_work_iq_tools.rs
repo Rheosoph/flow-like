@@ -4,7 +4,7 @@
 use crate::generative::agent::Agent;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeEffect, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -41,16 +41,14 @@ impl NodeLogic for RegisterWorkIqToolsNode {
         node.set_flowscript_name("agent", "registerWorkIqTools");
         node.set_receiver("agent_in");
         node.add_icon("/flow/icons/copilot.svg");
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(6)
-                .set_security(8)
-                .set_performance(6)
-                .set_governance(8)
-                .set_reliability(7)
-                .set_cost(3)
-                .build(),
-        );
+        node.set_effects(&[
+            NodeEffect::ExternalTools,
+            NodeEffect::UsesCredentials,
+            NodeEffect::ReadsData,
+            NodeEffect::WritesData,
+            NodeEffect::SendsMessage,
+            NodeEffect::UntrustedInput,
+        ]);
 
         node.add_input_pin(
             "agent_in",

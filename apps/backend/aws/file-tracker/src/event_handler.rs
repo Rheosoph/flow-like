@@ -5,7 +5,11 @@ use aws_lambda_events::{
 use aws_sdk_dynamodb::{types::AttributeValue, Client as DynamoClient};
 use aws_sdk_s3::Client as S3Client;
 use flow_like_db::DbDialect;
-use flow_like_file_accounting::{self as accounting, Failure, Observation};
+use flow_like_file_accounting::{
+    self as accounting,
+    folder_watch::{self, AddedObject, Reporter},
+    Failure, Observation,
+};
 use lambda_runtime::{tracing, Error, LambdaEvent};
 use sea_orm::{DatabaseConnection, DbErr};
 use std::collections::BTreeMap;
@@ -35,11 +39,14 @@ fn decode(key: &str) -> Result<String, Error> {
     Ok(urlencoding::decode(&key)?.into_owned())
 }
 
-/// The batch's object observations, each with the index of the message it came from, and the
-/// first error of every message that could not be read.
+/// The batch's object observations, each with the index of the message it came from, the files
+/// written into apps' storage with theirs, and the first error of every message that could not
+/// be read.
 struct Batch {
     observations: Vec<Observation>,
     messages: Vec<usize>,
+    added: Vec<AddedObject>,
+    added_messages: Vec<usize>,
     errors: BTreeMap<usize, String>,
 }
 
@@ -50,6 +57,8 @@ impl Batch {
         let mut batch = Self {
             observations: Vec::new(),
             messages: Vec::new(),
+            added: Vec::new(),
+            added_messages: Vec::new(),
             errors: BTreeMap::new(),
         };
         for (message, record) in records.iter().enumerate() {
@@ -66,6 +75,10 @@ impl Batch {
                 }
             };
             for s3_record in &event.records {
+                if let Some(added) = added_object(s3_record) {
+                    batch.added.push(added);
+                    batch.added_messages.push(message);
+                }
                 match observe(s3_record, dataset_sequencer) {
                     Ok(Some(observation)) => {
                         batch.observations.push(observation);
@@ -79,6 +92,21 @@ impl Batch {
             }
         }
         batch
+    }
+
+    /// Reports the batch's files of watched folders. When that fails in a way a redelivery can
+    /// fix, their messages fail; accounting replays them idempotently.
+    async fn report_added(&mut self, reporter: &Reporter, db: &DatabaseConnection) {
+        if self.added.is_empty() {
+            return;
+        }
+        if let Err(error) = reporter.report(db, std::mem::take(&mut self.added)).await {
+            for message in &self.added_messages {
+                self.errors
+                    .entry(*message)
+                    .or_insert_with(|| format!("reporting added files failed: {error}"));
+            }
+        }
     }
 
     /// A message fails when any of its records failed, so SQS redelivers only those messages.
@@ -117,9 +145,10 @@ pub(crate) async fn function_handler(
     legacy: Option<LegacyBaseline>,
     db: DatabaseConnection,
     dialect: DbDialect,
+    files_added: Option<&Reporter>,
 ) -> Result<SqsBatchResponse, Error> {
     let records = event.payload.records;
-    let batch = Batch::parse(
+    let mut batch = Batch::parse(
         &records,
         &accounting::measurement_sequencer(std::time::SystemTime::now()),
     );
@@ -186,8 +215,24 @@ pub(crate) async fn function_handler(
         },
     )
     .await;
+    if let Some(files_added) = files_added {
+        batch.report_added(files_added, &db).await;
+    }
     Ok(SqsBatchResponse {
         batch_item_failures: batch.failures(&records, results),
+    })
+}
+
+/// The file a record reports as written into an app's storage.
+fn added_object(event: &S3EventRecord) -> Option<AddedObject> {
+    if !event.event_name.as_deref()?.starts_with("ObjectCreated:") {
+        return None;
+    }
+    let key = decode(event.s3.object.key.as_deref()?).ok()?;
+    folder_watch::upload(&key)?;
+    Some(AddedObject {
+        key,
+        size: u64::try_from(event.s3.object.size.unwrap_or(0)).unwrap_or(0),
     })
 }
 
@@ -443,6 +488,47 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec!["unreadable", "mixed", "partly-invalid"]
         );
+    }
+
+    #[test]
+    fn only_files_written_into_apps_storage_are_reported_as_added() {
+        let mut upload = record(
+            "ObjectCreated:CompleteMultipartUpload",
+            "apps/a/upload/inbox/%25C3%259Cbersicht+%282%29.pdf",
+            "01",
+        );
+        upload.s3.object.size = Some(42);
+        let records = vec![
+            message("upload", vec![upload]),
+            message(
+                "others",
+                vec![
+                    record("ObjectRemoved:Delete", "apps/a/upload/inbox/old.pdf", "02"),
+                    record("ObjectCreated:Put", "apps/a/storage/node/state.bin", "03"),
+                    record("ObjectCreated:Put", "users/u/apps/a/upload/x.pdf", "04"),
+                ],
+            ),
+            message(
+                "copy",
+                vec![record("ObjectCreated:Copy", "apps/b/upload/x.pdf", "05")],
+            ),
+        ];
+        let batch = Batch::parse(&records, "ff");
+        assert_eq!(
+            batch.added,
+            vec![
+                AddedObject {
+                    key: "apps/a/upload/inbox/%C3%9Cbersicht (2).pdf".into(),
+                    size: 42,
+                },
+                AddedObject {
+                    key: "apps/b/upload/x.pdf".into(),
+                    size: 0,
+                },
+            ]
+        );
+        assert_eq!(batch.added_messages, vec![0, 2]);
+        assert_eq!(batch.messages, vec![0, 1, 1, 1, 2]);
     }
 
     #[test]

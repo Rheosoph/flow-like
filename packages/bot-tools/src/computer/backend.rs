@@ -124,6 +124,85 @@ pub struct ReadText {
     pub method: TextMethod,
 }
 
+/// One element of a window's accessibility tree. `role` and `states` use one vocabulary on
+/// every platform (button, text_field, menu_item, …; focused, selected, checked, …).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UiNode {
+    pub role: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub states: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub children: Vec<UiNode>,
+    /// The platform's opaque handle to the element, to act on it later; empty where the platform
+    /// gives none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// Where the element is, in desktop points.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bounds: Option<UiBounds>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// The accessibility actions it accepts: invoke, focus, select, set_value, expand, collapse.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub actions: Vec<String>,
+    /// A field that hides what is typed into it (a password).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub secure: bool,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UiBounds {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+impl UiBounds {
+    pub fn centre(&self) -> (i32, i32) {
+        (self.x + self.width / 2, self.y + self.height / 2)
+    }
+
+    pub fn contains(&self, point: (i32, i32)) -> bool {
+        point.0 >= self.x
+            && point.0 < self.x + self.width
+            && point.1 >= self.y
+            && point.1 < self.y + self.height
+    }
+
+    pub fn area(&self) -> i64 {
+        i64::from(self.width.max(0)) * i64::from(self.height.max(0))
+    }
+
+    /// Whether `other` is the same frame within `tolerance` points on every edge.
+    pub fn near(&self, other: &Self, tolerance: i32) -> bool {
+        (self.x - other.x).abs() <= tolerance
+            && (self.y - other.y).abs() <= tolerance
+            && (self.width - other.width).abs() <= tolerance
+            && (self.height - other.height).abs() <= tolerance
+    }
+}
+
+/// What `act_element` does to an element.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ElementOp {
+    /// Presses it: the accessibility action where the element has one and the button is the
+    /// left one, once; else a click at its centre.
+    Press {
+        button: PointerButton,
+        count: u32,
+    },
+    Focus,
+    SetValue {
+        text: String,
+    },
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum ComputerAction {
     Click {
@@ -213,5 +292,35 @@ pub trait ComputerBackend: Send + Sync {
     /// The text of the focused field or of the selection, after a click at `at` when given.
     async fn read_text(&self, _source: TextSource, _at: Option<(f64, f64)>) -> Result<ReadText> {
         Err(not_supported("read text from the screen"))
+    }
+
+    /// The focused window, read without input and without waiting for the desk; `None` when
+    /// no window has focus or the computer cannot tell.
+    async fn frontmost(&self) -> Result<Option<WindowSummary>> {
+        Ok(self
+            .windows()
+            .await?
+            .into_iter()
+            .find(|window| window.focused))
+    }
+
+    /// The accessibility tree of `window` (an id or part of a title from `windows`), or of the
+    /// focused window, at most `depth` levels deep. Reads without input.
+    async fn ui_tree(&self, _window: Option<&str>, _depth: usize) -> Result<UiNode> {
+        Err(not_supported("read the controls of a window"))
+    }
+
+    /// Acts on an element of an earlier `ui_tree` through the platform's accessibility where it
+    /// can, which leaves the owner's pointer alone, and otherwise by clicking its centre.
+    async fn act_element(&self, _element: &UiNode, _op: &ElementOp) -> Result<String> {
+        Err(not_supported(
+            "act on a control by its accessibility handle",
+        ))
+    }
+
+    /// Where a pixel of the latest screenshot lies in desktop points; `None` when the computer
+    /// cannot tell.
+    async fn desktop_point(&self, _x: f64, _y: f64) -> Result<Option<(i32, i32)>> {
+        Ok(None)
     }
 }

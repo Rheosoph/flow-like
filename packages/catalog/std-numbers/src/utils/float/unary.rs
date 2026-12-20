@@ -1,12 +1,9 @@
-use crate::utils::pure_scores;
 use flow_like::flow::{execution::context::ExecutionContext, node::Node, variable::VariableType};
 use flow_like_types::json::json;
 
 pub fn unary_node(id: &str, label: &str, description: &str, category: &str) -> Node {
     let mut node = Node::new(id, label, description, category);
     node.add_icon("/flow/icons/sigma.svg");
-    node.set_scores(pure_scores());
-
     node.add_input_pin("float", "Float", "Input Float", VariableType::Float);
     node.add_output_pin("result", "Result", description, VariableType::Float);
 
@@ -36,8 +33,6 @@ pub async fn unary_run(
 pub fn binary_node(id: &str, label: &str, description: &str, category: &str) -> Node {
     let mut node = Node::new(id, label, description, category);
     node.add_icon("/flow/icons/sigma.svg");
-    node.set_scores(pure_scores());
-
     node.add_input_pin("float1", "Float 1", "Input Float", VariableType::Float);
     node.add_input_pin("float2", "Float 2", "Input Float", VariableType::Float);
     node.add_output_pin("result", "Result", description, VariableType::Float);

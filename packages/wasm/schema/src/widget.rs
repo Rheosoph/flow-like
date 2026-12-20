@@ -143,6 +143,16 @@ pub struct WidgetCapabilities {
     pub media: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub microphone: Option<bool>,
+    /// Device tilt and acceleration, read by the host and sent to the widget
+    /// while it is on screen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub motion: Option<bool>,
+    /// The viewer's position, read by the host while the widget is on screen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<bool>,
+    /// Photos the viewer takes in the host's camera view.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub camera: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wasm: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -161,6 +171,23 @@ pub struct WidgetCapabilities {
     /// `workers`; effective only in Chromium-based hosts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub threads: Option<bool>,
+    /// Receive events on app channels through the host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub realtime: Option<bool>,
+    /// Publish events on app channels that permit writes.
+    #[serde(
+        default,
+        rename = "realtimePublish",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub realtime_publish: Option<bool>,
+    /// Exchange data with other participants in app rooms.
+    #[serde(
+        default,
+        rename = "realtimePeers",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub realtime_peers: Option<bool>,
 }
 
 /// Typed contract of a package widget (`contract.json`)
@@ -256,6 +283,16 @@ impl WidgetContract {
         {
             errors.push(format!(
                 "Widget '{}' declares threads and must also declare workers",
+                self.id
+            ));
+        }
+
+        if let Some(capabilities) = &self.capabilities
+            && capabilities.realtime_publish == Some(true)
+            && capabilities.realtime != Some(true)
+        {
+            errors.push(format!(
+                "Widget '{}' declares realtimePublish and must also declare realtime",
                 self.id
             ));
         }
@@ -377,9 +414,12 @@ mod tests {
 
     #[test]
     fn widget_capabilities_roundtrip_and_reject_unknown_fields() {
-        let value = serde_json::json!({"contractVersion":1,"id":"globe","capabilities":{"workers":true,"media":true,"microphone":true,"wasm":true,"downloads":true,"links":true,"uploads":true,"storage":true,"threads":true}});
+        let value = serde_json::json!({"contractVersion":1,"id":"globe","capabilities":{"workers":true,"media":true,"microphone":true,"motion":true,"location":true,"camera":true,"wasm":true,"downloads":true,"links":true,"uploads":true,"storage":true,"threads":true}});
         let contract: WidgetContract = serde_json::from_value(value).unwrap();
         let serialized = serde_json::to_value(contract).unwrap();
+        assert_eq!(serialized["capabilities"]["motion"], true);
+        assert_eq!(serialized["capabilities"]["location"], true);
+        assert_eq!(serialized["capabilities"]["camera"], true);
         assert_eq!(serialized["capabilities"]["downloads"], true);
         assert_eq!(serialized["capabilities"]["links"], true);
         assert_eq!(serialized["capabilities"]["uploads"], true);
@@ -387,6 +427,27 @@ mod tests {
         assert_eq!(serialized["capabilities"]["threads"], true);
         assert!(serde_json::from_value::<WidgetContract>(serde_json::json!({"contractVersion":1,"id":"globe","capabilities":{"sameOrigin":true}})).is_err());
         assert!(serde_json::from_value::<WidgetContract>(serde_json::json!({"contractVersion":1,"id":"globe","capabilities":{"resources":true}})).is_err());
+    }
+
+    #[test]
+    fn widget_realtime_capabilities_roundtrip_independently() {
+        for key in ["realtime", "realtimePublish", "realtimePeers"] {
+            let value = json!({ (key): true });
+            let capabilities: WidgetCapabilities = serde_json::from_value(value.clone()).unwrap();
+            assert_eq!(serde_json::to_value(capabilities).unwrap(), value);
+        }
+    }
+
+    #[test]
+    fn widget_realtime_publishing_requires_a_subscription() {
+        let mut contract = WidgetContract::new("scores");
+        contract.capabilities = Some(WidgetCapabilities {
+            realtime_publish: Some(true),
+            ..WidgetCapabilities::default()
+        });
+        assert!(contract.validate().is_err());
+        contract.capabilities.as_mut().unwrap().realtime = Some(true);
+        assert!(contract.validate().is_ok());
     }
 
     #[test]

@@ -12,9 +12,9 @@ use async_trait::async_trait;
 use flow_like_catalog_code_interpreter::pyodide::network::GuestNetwork;
 use flow_like_catalog_code_interpreter::sandbox::artifact::sha256_hex;
 use flow_like_catalog_code_interpreter::sandbox::{
-    ArtifactSource, ArtifactStore, Language, NOT_AVAILABLE_ON_DEVICE, NetworkPolicy,
-    RuntimeArtifact, SandboxConfig, SandboxFile, SandboxLimits, SandboxRequest, SandboxRuntime,
-    SandboxStatus, validate_relative_path,
+    ArtifactSource, ArtifactStore, Language, NetworkPolicy, RuntimeArtifact, SandboxConfig,
+    SandboxFile, SandboxLimits, SandboxRequest, SandboxRuntime, SandboxStatus,
+    validate_relative_path,
 };
 use serde_json::json;
 
@@ -132,36 +132,12 @@ mod download_integrity {
     }
 }
 
-mod unsupported_device {
+mod platforms {
     use super::*;
 
-    fn ios_runtime() -> SandboxRuntime {
-        let dir = tempfile::tempdir().unwrap();
-        let mut config = SandboxConfig::new(dir.keep());
-        config.platform = "ios";
-        config.source = Arc::new(FailingSource);
-        SandboxRuntime::new(config)
-    }
-
-    #[tokio::test]
-    async fn ios_advertises_no_language_and_refuses_cleanly() {
-        let runtime = ios_runtime();
-        assert!(!runtime.is_supported());
-        assert!(runtime.languages().is_empty());
-
-        let response = runtime
-            .run(SandboxRequest::new(Language::Python, "print(1)"))
-            .await;
-        assert_eq!(response.status, SandboxStatus::Unavailable);
-        assert_eq!(response.error.as_deref(), Some(NOT_AVAILABLE_ON_DEVICE));
-
-        let prepared = runtime.prepare(Language::Python).await;
-        assert_eq!(prepared.unwrap_err().to_string(), NOT_AVAILABLE_ON_DEVICE);
-    }
-
     #[test]
-    fn desktop_platforms_advertise_python_and_javascript() {
-        for platform in ["macos", "windows", "linux", "android"] {
+    fn every_platform_advertises_python_and_javascript() {
+        for platform in ["macos", "windows", "linux", "android", "ios"] {
             let dir = tempfile::tempdir().unwrap();
             let mut config = SandboxConfig::new(dir.path());
             config.platform = platform;

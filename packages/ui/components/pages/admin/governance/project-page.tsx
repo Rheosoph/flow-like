@@ -16,6 +16,7 @@ import { ProjectStatusChip, RiskChip } from "./chips";
 import { GOV_PROJECT_TABS, type GovProjectTab, govHref } from "./links";
 import { ProjectComplianceTab } from "./project-compliance";
 import { ProjectCostTab } from "./project-cost";
+import { ProjectFindingsTab } from "./project-findings";
 import { ProjectOverviewTab } from "./project-overview";
 import { ProjectPeopleTab } from "./project-people";
 import { initialsOf } from "./project-shared";
@@ -57,6 +58,7 @@ function useTabLabels() {
 		() => ({
 			overview: t("govProjectTabOverview", "Overview"),
 			uses: t("govProjectTabUses", "What it uses"),
+			checks: t("govProjectTabChecks", "Board checks"),
 			people: t("govProjectTabPeople", "People"),
 			cost: t("govProjectTabCost", "Cost"),
 			compliance: t("govProjectTabCompliance", "Compliance"),
@@ -198,7 +200,10 @@ function ProjectBody({
 					<ProjectOverviewTab detail={detail} onTab={setTab} />
 				</TabsContent>
 				<TabsContent value="uses">
-					<ProjectUsesTab uses={detail.uses} />
+					<ProjectUsesTab appId={appId} uses={detail.uses} />
+				</TabsContent>
+				<TabsContent value="checks">
+					<ProjectFindingsTab appId={appId} />
 				</TabsContent>
 				<TabsContent value="people">
 					<ProjectPeopleTab people={detail.people} />

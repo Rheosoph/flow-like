@@ -812,7 +812,7 @@ function sortChanges(changes: IBoardChange[], head: IBoard, base: IBoard) {
 /**
  * Structural difference between two states of the same board: what someone reading the
  * canvas would call a change. Pins that only appear through catalog refreshes (no value,
- * no wire) and internal fields (hashes, scores, timestamps) are ignored on purpose.
+ * no wire) and internal fields (hashes, effects, timestamps) are ignored on purpose.
  */
 export function diffBoards(base: IBoard, head: IBoard): IBoardDiff {
 	const baseIndex = indexBoard(base);

@@ -24,8 +24,10 @@ use utoipa::ToSchema;
 const MAX_DOWNLOAD_TTL_SECS: u64 = 60 * 60 * 24 * 31;
 const DEFAULT_DOWNLOAD_TTL_SECS: u64 = 60 * 60 * 24 * 7;
 const UPLOAD_TTL_SECS: u64 = 60 * 15;
-// Client hint only; direct signed PUTs do not enforce a byte limit.
-const DEFAULT_SIZE_LIMIT_BYTES: Option<u64> = Some(1024 * 1024 * 35); // 35 MB
+/// Largest temporary upload. Multipart completion enforces it; a single signed
+/// PUT does not, so for those it is a client hint.
+pub const MAX_TEMPORARY_UPLOAD_BYTES: u64 = 5 * 1024 * 1024 * 1024;
+const DEFAULT_SIZE_LIMIT_BYTES: Option<u64> = Some(MAX_TEMPORARY_UPLOAD_BYTES);
 /// Upper bound on one batch presign request. Folder uploads chunk client-side to this size.
 const MAX_BATCH_FILES: usize = 100;
 
@@ -103,10 +105,19 @@ pub struct ExtensionParams {
     pub filename: Option<String>,
 }
 
+pub mod multipart;
+
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/", get(get_temporary_upload))
         .route("/batch", post(create_temporary_uploads))
+        .route("/multipart", post(multipart::create_multipart_upload))
+        .route("/multipart/parts", post(multipart::sign_multipart_parts))
+        .route(
+            "/multipart/complete",
+            post(multipart::complete_multipart_upload),
+        )
+        .route("/multipart/abort", post(multipart::abort_multipart_upload))
 }
 
 #[utoipa::path(

@@ -215,14 +215,43 @@ duplicate-safe implementation.
 idempotent, and inexpensive. Preserve existing pin IDs whenever possible so
 connections are not needlessly discarded.
 
-## Node scores
+## Node effects
 
-`NodeScores` contains `privacy`, `security`, `performance`, `governance`,
-`reliability`, and `cost`, each from `0` to `10`. These are impact/risk
-indicators: a higher number means greater impact in that category, not “better
-quality.” In particular, a higher `performance` score means worse performance.
+Governance does not grade nodes. It checks boards: which data reaches which
+model or external system, whether untrusted content can steer an agent that
+holds private data and a way out, and whether a person approves before the flow
+acts. For that it needs to know what each node does, declared as
+`NodeEffect` values:
 
-Only add scores you can justify consistently with comparable catalog nodes.
+| Effect | Meaning |
+| --- | --- |
+| `model_call` | Sends its inputs to an AI model. |
+| `network_egress` | Sends data to an external system: HTTP, sockets, SaaS APIs, cloud storage. |
+| `sends_message` | Delivers a message to people: mail, chat, notifications. |
+| `untrusted_input` | Brings in content the organization does not control: web pages, inbound mail, requests, uploads, third-party API responses. |
+| `reads_data` | Reads stored business data. |
+| `writes_data` | Creates, changes or deletes stored data or external records. |
+| `executes_code` | Runs code that is generated or supplied at run time. |
+| `controls_system` | Operates the computer, a browser or a device. |
+| `uses_credentials` | Uses credentials, tokens or OAuth grants. |
+| `external_tools` | Hands an agent tools defined outside the board, such as MCP servers. |
+| `masks_personal_data` | Removes personal data from what it outputs. |
+| `human_approval` | Waits for a person to decide before the flow continues. |
+
+Most nodes need nothing: a node without execution pins is pure and has no
+effects, and an impure node gets the defaults of its category (for example,
+`Data/Database/Insert` writes data, `Web/REST` takes untrusted input). Declare
+effects only where your node differs from its category:
+
+```rust
+node.set_effects(&[NodeEffect::NetworkEgress, NodeEffect::UsesCredentials]);
+```
+
+`node.set_effects(&[])` states that the node has no outside effects. An impure
+node in a category without defaults must declare its effects;
+`cargo test -p flow-like-catalog --test effects_coverage` fails until it does.
+WASM nodes do not declare effects: they are derived from the permissions the
+sandbox enforces.
 
 ## Validate a contribution
 

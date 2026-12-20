@@ -1,8 +1,9 @@
 //! Connectors of local bots: the MCP servers, OAuth accounts and CalDAV calendars the person
 //! attached. The same rules as the API's, except the URL may be http and point anywhere (this is
 //! the person's own machine) and the account's sign-in stays in the desktop's native OAuth store,
-//! so no grant is kept here. A CalDAV password is sealed with the bot secrets' key; its
-//! calendars come from the desktop's discovery ([`LocalBotStore::set_connector_calendars`]).
+//! so no grant is kept here. A CalDAV password, and the sign-in of an MCP server signed in at its
+//! own authorization server, are sealed with the bot secrets' key; a CalDAV account's calendars
+//! come from the desktop's discovery ([`LocalBotStore::set_connector_calendars`]).
 
 use std::collections::BTreeMap;
 
@@ -122,6 +123,31 @@ fn label_free(db: &Connection, bot_id: &str, label: &str, except: Option<&str>) 
     Ok(())
 }
 
+fn room_for_one(db: &Connection, bot_id: &str) -> Result<()> {
+    let count: i64 = db.query_row(
+        "SELECT COUNT(*) FROM bot_connectors WHERE bot_id = ?1",
+        [bot_id],
+        |row| row.get(0),
+    )?;
+    if count >= MAX_CONNECTORS_PER_BOT as i64 {
+        return Err(Error::invalid(format!(
+            "Bot '{bot_id}' already has {MAX_CONNECTORS_PER_BOT} connectors"
+        )));
+    }
+    Ok(())
+}
+
+/// Where a finished MCP sign-in goes.
+pub enum McpSignInTarget {
+    New {
+        label: String,
+        url: String,
+        default_policy: Option<ConnectorPolicy>,
+    },
+    /// The connector signed in again; `url` is the one the sign-in started for.
+    Existing { connector_id: String, url: String },
+}
+
 fn checked_url(raw: &str) -> Result<String> {
     let raw = raw.trim();
     let invalid = |why: &str| Error::invalid(format!("The server URL {why}"));
@@ -179,6 +205,11 @@ impl LocalBotStore {
                     "A CalDAV calendar signs in with a user name and password: use auth type basic",
                 ));
             }
+            (_, ConnectorAuth::McpOauth { .. }) => {
+                return Err(Error::invalid(
+                    "An MCP server is signed in with OAuth through its sign-in, not attached directly",
+                ));
+            }
             (_, ConnectorAuth::Basic { .. }) => {
                 return Err(Error::invalid(
                     "Only a CalDAV calendar signs in with a user name and password",
@@ -222,16 +253,7 @@ impl LocalBotStore {
         };
         self.write(|tx, _changes| {
             require_bot(tx, bot_id)?;
-            let count: i64 = tx.query_row(
-                "SELECT COUNT(*) FROM bot_connectors WHERE bot_id = ?1",
-                [bot_id],
-                |row| row.get(0),
-            )?;
-            if count >= MAX_CONNECTORS_PER_BOT as i64 {
-                return Err(Error::invalid(format!(
-                    "Bot '{bot_id}' already has {MAX_CONNECTORS_PER_BOT} connectors"
-                )));
-            }
+            room_for_one(tx, bot_id)?;
             label_free(tx, bot_id, &label, None)?;
             let now = now_micros();
             tx.execute(
@@ -270,6 +292,28 @@ impl LocalBotStore {
 
     /// The password of a CalDAV connector, opened with this device's key.
     pub fn connector_password(&self, bot_id: &str, connector_id: &str) -> Result<String> {
+        self.open_connector_value(bot_id, connector_id, || {
+            format!(
+                "The password of connector '{connector_id}' can't be read on this device; enter it again"
+            )
+        })
+    }
+
+    /// The sign-in of an MCP server signed in with OAuth, as [`Self::attach_mcp_sign_in`] kept it.
+    pub fn connector_mcp_grant(&self, bot_id: &str, connector_id: &str) -> Result<String> {
+        self.open_connector_value(bot_id, connector_id, || {
+            format!(
+                "The sign-in of connector '{connector_id}' can't be read on this device; sign in again"
+            )
+        })
+    }
+
+    fn open_connector_value(
+        &self,
+        bot_id: &str,
+        connector_id: &str,
+        lost: impl Fn() -> String,
+    ) -> Result<String> {
         let sealed: Option<Vec<u8>> = self.read(|db| {
             find(db, bot_id, connector_id)?;
             Ok(db.query_row(
@@ -278,18 +322,116 @@ impl LocalBotStore {
                 |row| row.get(0),
             )?)
         })?;
-        let lost = || {
-            Error::invalid(format!(
-                "The password of connector '{connector_id}' can't be read on this device; enter it again"
-            ))
-        };
-        let sealed = sealed.ok_or_else(lost)?;
+        let sealed = sealed.ok_or_else(|| Error::invalid(lost()))?;
         let key = self
             .secret_key(false)
             .map_err(|error| sealing_refused(error, 1))?;
         cipher::open(&key, bot_id, &password_name(connector_id), &sealed)
-            .map(|password| password.to_string())
-            .map_err(|_| lost())
+            .map(|value| value.to_string())
+            .map_err(|_| Error::invalid(lost()))
+    }
+
+    /// The label a new connector would get: valid, free on the bot, and room for one more.
+    pub fn check_new_connector(&self, bot_id: &str, label: &str) -> Result<String> {
+        let label = validate_label(label).map_err(Error::invalid)?;
+        self.read(|db| {
+            require_bot(db, bot_id)?;
+            room_for_one(db, bot_id)?;
+            label_free(db, bot_id, &label, None)?;
+            Ok(label.clone())
+        })
+    }
+
+    /// Keeps a finished MCP sign-in: a new connector for `target` New, or the sign-in of an
+    /// existing MCP server replaced. `grant` is sealed with the secrets' key.
+    pub fn attach_mcp_sign_in(
+        &self,
+        bot_id: &str,
+        target: McpSignInTarget,
+        issuer: &str,
+        grant: &str,
+    ) -> Result<BotConnector> {
+        let auth = serde_json::to_string(&ConnectorAuth::McpOauth {
+            issuer: issuer.to_string(),
+        })
+        .unwrap_or_default();
+        match target {
+            McpSignInTarget::New {
+                label,
+                url,
+                default_policy,
+            } => {
+                let label = validate_label(&label).map_err(Error::invalid)?;
+                let url = checked_url(&url)?;
+                let id = format!("bc_{}", create_id());
+                let sealed = self.seal_password(bot_id, &id, grant)?;
+                self.write(|tx, _changes| {
+                    require_bot(tx, bot_id)?;
+                    room_for_one(tx, bot_id)?;
+                    label_free(tx, bot_id, &label, None)?;
+                    let now = now_micros();
+                    tx.execute(
+                        "INSERT INTO bot_connectors (id, bot_id, kind, label, provider_id, url, auth,
+                             scopes, default_policy, created_at, updated_at, password)
+                         VALUES (?1, ?2, ?3, ?4, NULL, ?5, ?6, '[]', ?7, ?8, ?8, ?9)",
+                        params![
+                            id,
+                            bot_id,
+                            ConnectorKind::Mcp.column(),
+                            label,
+                            url,
+                            auth,
+                            default_policy.unwrap_or(ConnectorPolicy::Ask).column(),
+                            now,
+                            sealed
+                        ],
+                    )?;
+                    find(tx, bot_id, &id)
+                })
+            }
+            McpSignInTarget::Existing { connector_id, url } => {
+                let sealed = self.seal_password(bot_id, &connector_id, grant)?;
+                self.write(|tx, _changes| {
+                    let current = find(tx, bot_id, &connector_id)?;
+                    if current.kind != ConnectorKind::Mcp
+                        || current.url.as_deref() != Some(url.as_str())
+                    {
+                        return Err(Error::invalid(format!(
+                            "Connector '{connector_id}' changed while it was signing in; sign in again"
+                        )));
+                    }
+                    tx.execute(
+                        "UPDATE bot_connectors SET auth = ?1, provider_id = NULL, password = ?2,
+                             updated_at = ?3 WHERE id = ?4 AND bot_id = ?5",
+                        params![auth, sealed, now_micros(), connector_id, bot_id],
+                    )?;
+                    find(tx, bot_id, &connector_id)
+                })
+            }
+        }
+    }
+
+    /// Replaces the sealed sign-in of an MCP server signed in with OAuth, after a refresh.
+    pub fn set_connector_mcp_grant(
+        &self,
+        bot_id: &str,
+        connector_id: &str,
+        grant: &str,
+    ) -> Result<()> {
+        let sealed = self.seal_password(bot_id, connector_id, grant)?;
+        self.write(|tx, _changes| {
+            let current = find(tx, bot_id, connector_id)?;
+            if !matches!(current.auth, ConnectorAuth::McpOauth { .. }) {
+                return Err(Error::invalid(format!(
+                    "Connector '{connector_id}' is not signed in with OAuth"
+                )));
+            }
+            tx.execute(
+                "UPDATE bot_connectors SET password = ?1 WHERE id = ?2 AND bot_id = ?3",
+                params![sealed, connector_id, bot_id],
+            )?;
+            Ok(())
+        })
     }
 
     /// Keeps the calendars a CalDAV discovery found. `wanted` picks the calendar (it must be one

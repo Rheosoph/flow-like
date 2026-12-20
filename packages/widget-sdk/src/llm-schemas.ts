@@ -936,6 +936,13 @@ export const LLM_SCHEMAS: Record<
 						format: "uint32",
 						minimum: 0,
 					},
+					cache_write_tokens: {
+						description:
+							"Input tokens written to the provider cache, already included in prompt_tokens.",
+						type: ["integer", "null"],
+						format: "uint32",
+						minimum: 0,
+					},
 				},
 			},
 			CompletionTokenDetails: {
@@ -1339,6 +1346,13 @@ export const LLM_SCHEMAS: Record<
 						minimum: 0,
 					},
 					audio_tokens: {
+						type: ["integer", "null"],
+						format: "uint32",
+						minimum: 0,
+					},
+					cache_write_tokens: {
+						description:
+							"Input tokens written to the provider cache, already included in prompt_tokens.",
 						type: ["integer", "null"],
 						format: "uint32",
 						minimum: 0,

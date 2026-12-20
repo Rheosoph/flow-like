@@ -1,6 +1,7 @@
 import type { GuideTourId, IGuideTour } from "./guide-model";
 
-export const GUIDE_BOTS_ROUTE = "/bots";
+export const GUIDE_HOME_ROUTE = "/";
+export const GUIDE_CHAT_ROUTE = "/chat";
 export const GUIDE_LIBRARY_ROUTE = "/library";
 export const GUIDE_EXPLORE_ROUTE = "/store/explore";
 
@@ -23,18 +24,11 @@ const USE_TOUR: IGuideTour = {
 	flags: { "bots:approval-shown": "approval" },
 	steps: [
 		{
-			id: "bots",
-			target: "nav-bots",
+			id: "switcher",
+			target: "bot-switcher",
 			tag: "click",
 			act: "click",
-			completeOn: [{ route: GUIDE_BOTS_ROUTE }],
-		},
-		{
-			id: "crew",
-			target: "crew-bot",
-			tag: "click",
-			act: "click",
-			route: GUIDE_BOTS_ROUTE,
+			route: GUIDE_HOME_ROUTE,
 			passable: true,
 			completeOn: [{ event: "bots:chat-opened" }],
 		},
@@ -42,7 +36,6 @@ const USE_TOUR: IGuideTour = {
 			id: "send",
 			target: "chat-composer",
 			tag: "type",
-			route: GUIDE_BOTS_ROUTE,
 			completeOn: [{ event: "bots:message-sent" }],
 		},
 		{
@@ -64,7 +57,7 @@ const USE_TOUR: IGuideTour = {
 			target: "bot-pill",
 			tag: "click",
 			act: "click",
-			route: GUIDE_BOTS_ROUTE,
+			route: GUIDE_CHAT_ROUTE,
 			completeOn: [{ event: "bots:details-opened" }],
 		},
 		{
@@ -182,7 +175,8 @@ export const GUIDE_TOURS: Readonly<Record<GuideTourId, IGuideTour>> = {
 /** Where "Take me there" goes for steps that start on a fixed page. */
 export function guideStepHref(route: string | undefined): string | undefined {
 	if (
-		route === GUIDE_BOTS_ROUTE ||
+		route === GUIDE_HOME_ROUTE ||
+		route === GUIDE_CHAT_ROUTE ||
 		route === GUIDE_LIBRARY_ROUTE ||
 		route === GUIDE_EXPLORE_ROUTE
 	) {
@@ -193,7 +187,6 @@ export function guideStepHref(route: string | undefined): string | undefined {
 
 /** `data-guide` ids for sidebar destinations, so each app's sidebar marks the same targets. */
 export function guideTargetForNav(url: string): string | undefined {
-	if (url === GUIDE_BOTS_ROUTE) return "nav-bots";
 	if (url === GUIDE_LIBRARY_ROUTE) return "nav-library";
 	if (url === GUIDE_EXPLORE_ROUTE) return "nav-explore";
 	return undefined;

@@ -23,7 +23,8 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use crate::{
-    audit_branch, ensure_permission,
+    audit::TxnAudit,
+    audit_branch_in, ensure_permission,
     entity::{event_alias, prelude::EventAlias},
     error::ApiError,
     middleware::jwt::AppUser,
@@ -211,61 +212,65 @@ pub async fn upsert_alias(
     let sub = permission.sub().ok();
     let now = chrono::Utc::now().fixed_offset();
 
-    let existing = EventAlias::find_by_id(&storage_slug).one(&state.db).await?;
+    let audit = TxnAudit::resolve(&state, &user).await;
 
-    let model = match existing {
-        Some(row) if row.app_id == app_id && row.event_id == event_id => {
-            // Touch updated_at — keep created_by/created_at intact.
-            let mut am: event_alias::ActiveModel = row.into();
-            am.updated_at = Set(now);
-            am.update(&state.db).await?
-        }
-        Some(_) => {
-            return Err(ApiError::conflict(format!(
-                "Alias '{}' is not available. Choose a different public alias.",
-                slug
-            )));
-        }
-        None => {
-            state
-                .transaction(|txn| {
-                    let storage_slug = storage_slug.clone();
-                    let app_id = app_id.clone();
-                    let event_id = event_id.clone();
-                    let sub = sub.clone();
-                    Box::pin(async move {
+    let model = state
+        .transaction(|txn| {
+            let storage_slug = storage_slug.clone();
+            let app_id = app_id.clone();
+            let event_id = event_id.clone();
+            let sub = sub.clone();
+            let slug = slug.clone();
+            let audit = audit.clone();
+            Box::pin(async move {
+                let existing = EventAlias::find_by_id(&storage_slug).one(txn).await?;
+
+                let model = match existing {
+                    Some(row) if row.app_id == app_id && row.event_id == event_id => {
+                        // Touch updated_at — keep created_by/created_at intact.
+                        let mut am: event_alias::ActiveModel = row.into();
+                        am.updated_at = Set(now);
+                        am.update(txn).await?
+                    }
+                    Some(_) => {
+                        return Err(ApiError::conflict(format!(
+                            "Alias '{}' is not available. Choose a different public alias.",
+                            slug
+                        )));
+                    }
+                    None => {
                         event_alias::Entity::delete_many()
                             .filter(event_alias::Column::AppId.eq(&app_id))
                             .filter(event_alias::Column::EventId.eq(&event_id))
                             .exec(txn)
                             .await?;
 
-                        let model = event_alias::ActiveModel {
+                        event_alias::ActiveModel {
                             slug: Set(storage_slug),
-                            app_id: Set(app_id),
-                            event_id: Set(event_id),
+                            app_id: Set(app_id.clone()),
+                            event_id: Set(event_id.clone()),
                             created_by: Set(sub),
                             created_at: Set(now),
                             updated_at: Set(now),
                         }
                         .insert(txn)
-                        .await?;
-                        Ok::<_, ApiError>(model)
-                    })
-                })
-                .await?
-        }
-    };
+                        .await?
+                    }
+                };
 
-    audit_branch!(
-        state,
-        user,
-        app_id,
-        "event.alias.upsert",
-        "Event",
-        event_id,
-        serde_json::json!({ "slug": slug })
-    );
+                audit_branch_in!(
+                    txn,
+                    audit,
+                    app_id,
+                    "event.alias.upsert",
+                    "Event",
+                    event_id,
+                    serde_json::json!({ "slug": slug })
+                )?;
+                Ok::<_, ApiError>(model)
+            })
+        })
+        .await?;
 
     Ok(Json(model.into()))
 }
@@ -301,35 +306,49 @@ pub async fn delete_alias(
         alias_util::alias_event_type(&event.event_type, event.default_page_id.as_deref()),
         &slug,
     );
-    let row = EventAlias::find()
-        .filter(event_alias::Column::Slug.is_in([
-            storage_slug.clone(),
-            slug.clone(),
-            alias_util::storage_slug_for_event_type("simple_chat", &slug),
-            alias_util::storage_slug_for_event_type("generic_form", &slug),
-            alias_util::storage_slug_for_event_type("page", &slug),
-        ]))
-        .filter(event_alias::Column::AppId.eq(&app_id))
-        .filter(event_alias::Column::EventId.eq(&event_id))
-        .one(&state.db)
-        .await?
-        .ok_or_else(|| ApiError::not_found(format!("alias '{slug}' not found")))?;
-    if row.app_id != app_id || row.event_id != event_id {
-        return Err(ApiError::not_found(format!(
-            "alias '{slug}' does not belong to this event"
-        )));
-    }
-    EventAlias::delete_by_id(row.slug).exec(&state.db).await?;
+    let audit = TxnAudit::resolve(&state, &user).await;
 
-    audit_branch!(
-        state,
-        user,
-        app_id,
-        "event.alias.delete",
-        "Event",
-        event_id,
-        serde_json::json!({ "slug": slug })
-    );
+    state
+        .transaction(|txn| {
+            let storage_slug = storage_slug.clone();
+            let app_id = app_id.clone();
+            let event_id = event_id.clone();
+            let slug = slug.clone();
+            let audit = audit.clone();
+            Box::pin(async move {
+                let row = EventAlias::find()
+                    .filter(event_alias::Column::Slug.is_in([
+                        storage_slug.clone(),
+                        slug.clone(),
+                        alias_util::storage_slug_for_event_type("simple_chat", &slug),
+                        alias_util::storage_slug_for_event_type("generic_form", &slug),
+                        alias_util::storage_slug_for_event_type("page", &slug),
+                    ]))
+                    .filter(event_alias::Column::AppId.eq(&app_id))
+                    .filter(event_alias::Column::EventId.eq(&event_id))
+                    .one(txn)
+                    .await?
+                    .ok_or_else(|| ApiError::not_found(format!("alias '{slug}' not found")))?;
+                if row.app_id != app_id || row.event_id != event_id {
+                    return Err(ApiError::not_found(format!(
+                        "alias '{slug}' does not belong to this event"
+                    )));
+                }
+                EventAlias::delete_by_id(row.slug).exec(txn).await?;
+
+                audit_branch_in!(
+                    txn,
+                    audit,
+                    app_id,
+                    "event.alias.delete",
+                    "Event",
+                    event_id,
+                    serde_json::json!({ "slug": slug })
+                )?;
+                Ok::<_, ApiError>(())
+            })
+        })
+        .await?;
 
     Ok(axum::http::StatusCode::NO_CONTENT)
 }

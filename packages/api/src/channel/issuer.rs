@@ -213,6 +213,22 @@ impl ChannelIssuer {
             .await
     }
 
+    pub async fn connect_app_channel(
+        &self,
+        channel: &str,
+        sub: &str,
+        prefer_http: bool,
+    ) -> Result<flow_like_types::realtime::RealtimeConnectResponse> {
+        self.realtime_connect_scope(app_channel_scope(channel, sub), prefer_http)
+            .await
+    }
+
+    /// The provider carries only a wakeup. Access to messages is checked again on replay.
+    pub async fn publish_app_wakeup(&self, channel: &str, sub: &str) {
+        self.publish_realtime_wakeup(app_channel_scope(channel, sub), true)
+            .await;
+    }
+
     #[allow(unused_variables)]
     async fn realtime_connect_scope(
         &self,
@@ -729,6 +745,28 @@ fn realtime_scope(sub: &str) -> String {
     let mut hash = blake3::Hasher::new_derive_key("flow-like realtime account scope v1");
     hash.update(sub.as_bytes());
     hash.finalize().to_hex().to_string()
+}
+
+fn app_channel_scope(channel: &str, sub: &str) -> String {
+    let mut hash = blake3::Hasher::new_derive_key("flow-like app channel wakeup v1");
+    hash.update(&(channel.len() as u64).to_be_bytes());
+    hash.update(channel.as_bytes());
+    hash.update(sub.as_bytes());
+    hash.finalize().to_hex().to_string()
+}
+
+#[test]
+fn realtime_channel_wakeups_are_private_to_one_resource_and_recipient() {
+    let scope = app_channel_scope("a", "bc");
+    for other in [
+        app_channel_scope("ab", "c"),
+        app_channel_scope("a", "d"),
+        app_channel_scope("b", "bc"),
+        realtime_scope("abc"),
+        realtime_device_scope("abc"),
+    ] {
+        assert_ne!(scope, other);
+    }
 }
 
 /// A device's wakeup scope. Its own derivation key keeps it apart from every account scope.

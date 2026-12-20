@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { act, createElement } from "react";
-import { createRoot, type Root } from "react-dom/client";
+import { type Root, createRoot } from "react-dom/client";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
 const { setDraft } = vi.hoisted(() => ({ setDraft: vi.fn() }));

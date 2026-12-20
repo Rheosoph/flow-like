@@ -1415,6 +1415,25 @@ async fn dispatch_mcp_operation(
     client: Value,
     caller: &ProxyCallerContext,
 ) -> Result<Value, ApiError> {
+    let (served, config) = served_mcp(state, event_row).await?;
+    let response = dispatch_mcp_json_rpc(
+        state,
+        event_row,
+        &served.target,
+        &config,
+        &json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}),
+        &client,
+        caller,
+    )
+    .await?;
+    member_mcp_result(response)
+}
+
+/// What an active MCP event serves: its stable target and the configuration its setup registered.
+async fn served_mcp(
+    state: &AppState,
+    event_row: &event::Model,
+) -> Result<(StableServing, Value), ApiError> {
     if !event_row.active || event_row.event_type != "mcp" {
         return Err(ApiError::not_found("MCP event not found or inactive"));
     }
@@ -1431,18 +1450,38 @@ async fn dispatch_mcp_operation(
         .one(&state.db)
         .await?
         .ok_or_else(|| ApiError::not_found("No MCP registration found"))?;
-    let config = registration.extras_json.unwrap_or_else(|| json!({}));
-    let response = dispatch_mcp_json_rpc(
-        state,
-        event_row,
-        &served.target,
-        &config,
-        &json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}),
-        &client,
-        caller,
-    )
-    .await?;
-    member_mcp_result(response)
+    Ok((
+        served,
+        registration.extras_json.unwrap_or_else(|| json!({})),
+    ))
+}
+
+/// Where a bot's call of the MCP tool `name` starts its run: the served board and the tool's
+/// function node. `None` when the event serves no tool of that name.
+pub(crate) async fn bot_mcp_tool_start(
+    state: &AppState,
+    event_row: &event::Model,
+    name: &str,
+) -> Result<Option<(std::sync::Arc<crate::state::CachedBoard>, String)>, ApiError> {
+    let (served, config) = served_mcp(state, event_row).await?;
+    let function_refs = mcp_function_refs(&config);
+    if function_refs.is_empty() {
+        return Ok(None);
+    }
+    let cached = state
+        .master_board_shared(
+            &event_row.app_id,
+            &served.target.board_id,
+            state,
+            served.target.board_version,
+        )
+        .await
+        .map_err(mcp_board_load_error)?;
+    let node_id = mcp_tool_entries(&cached.board, &function_refs)
+        .into_iter()
+        .find(|tool| tool.name == name)
+        .map(|tool| tool.node_id);
+    Ok(node_id.map(|node_id| (cached, node_id)))
 }
 
 fn member_mcp_result(response: Option<Value>) -> Result<Value, ApiError> {
@@ -3338,6 +3377,15 @@ async fn dispatch_event_stream(
         ))),
         nodes: Set(None),
         logs_count: Set(None),
+        logs_not_kept: Set(None),
+        execution_tier: Set(None),
+        host_kind: Set(None),
+        memory_peak_mb: Set(None),
+        memory_limit_mb: Set(None),
+        memory_exhausted: Set(None),
+        retry_of_run_id: Set(None),
+        retried_as_run_id: Set(None),
+        tier_change: Set(None),
     };
     let run_model = crate::entity::caller_apps::insert_run_with_caller_apps(&state.db, run)
         .await
@@ -4281,15 +4329,7 @@ async fn mcp_tools_for_event(
     config: &Value,
     target: &ResolvedTarget,
 ) -> Result<Vec<McpToolEntry>, ApiError> {
-    let function_refs: Vec<String> = config
-        .get("function_refs")
-        .and_then(|v| v.as_array())
-        .map(|refs| {
-            refs.iter()
-                .filter_map(|v| v.as_str().map(ToString::to_string))
-                .collect()
-        })
-        .unwrap_or_default();
+    let function_refs = mcp_function_refs(config);
     if function_refs.is_empty() {
         return Ok(Vec::new());
     }
@@ -4307,6 +4347,18 @@ async fn mcp_tools_for_event(
         .await
         .map_err(mcp_board_load_error)?;
     Ok(mcp_tool_entries(&board, &function_refs))
+}
+
+fn mcp_function_refs(config: &Value) -> Vec<String> {
+    config
+        .get("function_refs")
+        .and_then(|v| v.as_array())
+        .map(|refs| {
+            refs.iter()
+                .filter_map(|v| v.as_str().map(ToString::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// MCP's Streamable HTTP transport reserves 404 for an expired session, which clients answer by
@@ -5964,6 +6016,7 @@ mod tests {
             method: None,
             run_as_user_id: (!released).then(|| "run-as".into()),
             run_as_released_at: released.then_some(now),
+            paused_reason: None,
         }
     }
 

@@ -96,6 +96,7 @@ fn conversations_serialize_like_the_api_plus_local() {
             "created_at",
             "created_by",
             "encryption",
+            "extra_chat",
             "id",
             "image_url",
             "kind",
@@ -226,13 +227,6 @@ fn a_group_writes_a_join_event_per_bot_and_adding_skips_members() {
     let direct = f.direct(&a);
     assert_eq!(
         code(f.store.add_members(&direct.id, vec![b.id.clone()])),
-        codes::INBOX_DIRECT_FIXED
-    );
-    assert_eq!(
-        code(
-            f.store
-                .rename_conversation(&direct.id, Some("Named".into()))
-        ),
         codes::INBOX_DIRECT_FIXED
     );
     let renamed = f
@@ -1382,4 +1376,123 @@ fn a_bots_at_name_for_another_bot_becomes_a_mention() {
             "{message_id}"
         );
     }
+}
+
+#[test]
+fn a_new_chat_is_the_main_chat_when_there_is_none_and_a_further_chat_after() {
+    let f = fixture();
+    let bot = f.bot("Scout");
+    let first = f.further_chat(&bot, Some("ignored"));
+    assert!(!first.extra_chat);
+    assert_eq!(first.title, None);
+    assert_eq!(f.direct(&bot).id, first.id);
+
+    let second = f.further_chat(&bot, Some("  Trip plans  "));
+    let third = f.further_chat(&bot, None);
+    assert!(second.extra_chat && third.extra_chat);
+    assert_ne!(second.id, first.id);
+    assert_ne!(third.id, second.id);
+    assert_eq!(second.title.as_deref(), Some("Trip plans"));
+    assert_eq!(third.title, None);
+    assert_eq!(member_ids(&second), ids(&["local", &bot.id]));
+    assert!(f.all_entries(&second.id).is_empty());
+    assert!(!f.visible(&first.id).extra_chat);
+    assert_eq!(f.direct(&bot).id, first.id);
+    assert_eq!(
+        f.store
+            .conversations()
+            .unwrap()
+            .iter()
+            .filter(|conversation| conversation.extra_chat)
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn a_further_chat_title_is_cut_to_80_characters() {
+    let f = fixture();
+    let bot = f.bot("Scout");
+    f.direct(&bot);
+    let long = "x".repeat(200);
+    let chat = f.further_chat(&bot, Some(&long));
+    assert_eq!(chat.title.unwrap().chars().count(), 80);
+}
+
+#[test]
+fn a_new_chat_restores_a_hidden_main_chat_and_never_a_hidden_further_chat() {
+    let f = fixture();
+    let bot = f.bot("Scout");
+    let main = f.direct(&bot);
+    let further = f.further_chat(&bot, Some("Side"));
+    f.store.delete_conversation(&further.id).unwrap();
+    f.store.delete_conversation(&main.id).unwrap();
+
+    let reopened = f.further_chat(&bot, Some("again"));
+    assert_eq!(reopened.id, main.id);
+    assert!(!reopened.extra_chat);
+
+    let next = f.further_chat(&bot, Some("Fresh"));
+    assert_ne!(next.id, further.id);
+    assert!(next.extra_chat);
+    assert!(
+        f.store.conversation(&further.id).unwrap().is_none() || {
+            !f.store
+                .conversations()
+                .unwrap()
+                .iter()
+                .any(|conversation| conversation.id == further.id)
+        }
+    );
+    assert_eq!(f.direct(&bot).id, main.id);
+}
+
+#[test]
+fn a_one_to_one_chat_can_be_renamed_without_a_member_event() {
+    let f = fixture();
+    let bot = f.bot("Scout");
+    let main = f.direct(&bot);
+    let further = f.further_chat(&bot, None);
+    for chat in [&main, &further] {
+        let renamed = f
+            .store
+            .rename_conversation(&chat.id, Some(" Ideas ".into()))
+            .unwrap();
+        assert_eq!(renamed.title.as_deref(), Some("Ideas"));
+        assert!(f.all_entries(&chat.id).is_empty());
+        let cleared = f.store.rename_conversation(&chat.id, None).unwrap();
+        assert_eq!(cleared.title, None);
+    }
+    assert_eq!(
+        code(f.store.set_conversation_image(&further.id, None)),
+        codes::INBOX_DIRECT_FIXED
+    );
+    assert_eq!(
+        code(f.store.add_members(&further.id, vec![bot.id.clone()])),
+        codes::INBOX_DIRECT_FIXED
+    );
+}
+
+#[test]
+fn a_bot_notice_stays_quiet_in_any_chat_with_the_owner() {
+    let f = fixture();
+    let bot = f.bot("Scout");
+    let main = f.direct(&bot);
+    let further = f.further_chat(&bot, None);
+    for chat in [&main, &further] {
+        let refused = f
+            .store
+            .send_to_owner(&bot.id, Some(&chat.id), owner_message("mo-x", "Hi"))
+            .unwrap();
+        assert!(refused.is_none());
+    }
+    assert!(f.all_entries(&main.id).is_empty());
+    assert!(f.all_entries(&further.id).is_empty());
+    let group = f.group(&[&bot]);
+    let written = f
+        .store
+        .send_to_owner(&bot.id, Some(&group.id), owner_message("mo-y", "Hi"))
+        .unwrap()
+        .expect("written");
+    assert_eq!(written.conversation_id, main.id);
 }

@@ -1,7 +1,7 @@
 use crate::generative::embedding::{CachedEmbeddingModel, CachedEmbeddingModelObject};
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::{PinOptions, ValueType},
     variable::VariableType,
 };
@@ -29,16 +29,7 @@ impl NodeLogic for ChunkText {
         node.set_version(1);
         node.set_flowscript_name("ai.processing", "chunkText");
 
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(9)
-                .set_security(9)
-                .set_performance(8)
-                .set_governance(9)
-                .set_reliability(8)
-                .set_cost(10)
-                .build(),
-        );
+        node.set_effects(&[]);
 
         node.set_long_running(true);
         node.add_icon("/flow/icons/bot-invoke.svg");

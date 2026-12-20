@@ -1,11 +1,7 @@
 use crate::data::path::FlowPath;
 #[cfg(feature = "execute")]
 use flow_like::flow::execution::{LogLevel, context::ExecutionContext};
-use flow_like::flow::{
-    node::{Node, NodeScores},
-    pin::PinOptions,
-    variable::VariableType,
-};
+use flow_like::flow::{node::Node, pin::PinOptions, variable::VariableType};
 #[cfg(feature = "execute")]
 use flow_like_types::json::json;
 #[cfg(any(feature = "execute", test))]
@@ -63,16 +59,6 @@ pub(crate) fn node(id: &str, title: &str, description: &str, script: &str) -> No
         "Error Message",
         "Failure details, empty on success",
         VariableType::String,
-    );
-    node.set_scores(
-        NodeScores::new()
-            .set_privacy(5)
-            .set_security(5)
-            .set_performance(7)
-            .set_governance(5)
-            .set_reliability(7)
-            .set_cost(10)
-            .build(),
     );
     node
 }

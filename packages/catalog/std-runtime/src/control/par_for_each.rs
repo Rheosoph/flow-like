@@ -1,5 +1,6 @@
 use flow_like::flow::{
     board::Board,
+    cell::ArrayItems,
     execution::{LogLevel, context::ExecutionContext, internal_node::InternalNode},
     node::{Node, NodeLogic},
     pin::{PinOptions, ValueType},
@@ -81,7 +82,6 @@ impl NodeLogic for ParLoopNode {
         let done = context.get_pin_by_name("done").await?;
         context.deactivate_exec_pin_ref(&done).await?;
 
-        let array = context.get_pin_by_name("array").await?;
         let value_pin = context.get_pin_by_name("value").await?;
         let index_pin = context.get_pin_by_name("index").await?;
         let exec_item = context.get_pin_by_name("exec_out").await?;
@@ -95,9 +95,9 @@ impl NodeLogic for ParLoopNode {
         let value_pin_id = value_pin.id.clone();
         let index_pin_id = index_pin.id.clone();
 
-        let array_value: Value = context.evaluate_pin_ref(array).await?;
-        let array_value = array_value
-            .as_array()
+        let items = context
+            .evaluate_array_items("array")
+            .await?
             .ok_or(flow_like_types::anyhow!("Array value is not an array"))?;
 
         context.activate_exec_pin_ref(&exec_item).await?;
@@ -105,7 +105,7 @@ impl NodeLogic for ParLoopNode {
         let results = if max_concurrent > 0 {
             self.run_with_bounded_concurrency(
                 context,
-                array_value,
+                items,
                 &connected,
                 &value_pin_id,
                 &index_pin_id,
@@ -115,7 +115,7 @@ impl NodeLogic for ParLoopNode {
         } else {
             self.run_with_unlimited_concurrency(
                 context,
-                array_value,
+                items,
                 &connected,
                 &value_pin_id,
                 &index_pin_id,
@@ -166,7 +166,7 @@ impl ParLoopNode {
     async fn run_with_bounded_concurrency(
         &self,
         context: &ExecutionContext,
-        array_value: &[Value],
+        mut items: ArrayItems,
         connected: &[Arc<InternalNode>],
         value_pin_id: &str,
         index_pin_id: &str,
@@ -175,12 +175,12 @@ impl ParLoopNode {
         let mut stream = FuturesUnordered::new();
         let mut results = Vec::new();
 
-        for (i, item) in array_value.iter().enumerate() {
+        for i in 0..items.len() {
             if context.is_cancelled() {
                 break;
             }
 
-            let item = item.to_owned();
+            let item = items.take(i).unwrap_or(Value::Null);
 
             for node in connected.iter() {
                 let mut sub_context = context.create_sub_context(node).await;
@@ -215,19 +215,19 @@ impl ParLoopNode {
     async fn run_with_unlimited_concurrency(
         &self,
         context: &ExecutionContext,
-        array_value: &[Value],
+        mut items: ArrayItems,
         connected: &[Arc<InternalNode>],
         value_pin_id: &str,
         index_pin_id: &str,
     ) -> flow_like_types::Result<Vec<(ExecutionContext, Result<(), String>, usize)>> {
-        let mut parallel_tasks = Vec::with_capacity(array_value.len() * connected.len());
+        let mut parallel_tasks = Vec::with_capacity(items.len() * connected.len());
 
-        for (i, item) in array_value.iter().enumerate() {
+        for i in 0..items.len() {
             if context.is_cancelled() {
                 break;
             }
 
-            let item = item.to_owned();
+            let item = items.take(i).unwrap_or(Value::Null);
 
             for node in connected.iter() {
                 let mut sub_context = context.create_sub_context(node).await;

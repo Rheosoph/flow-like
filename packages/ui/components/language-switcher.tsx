@@ -39,35 +39,51 @@ function tile(code: string): string {
 }
 
 /**
- * Sidebar footer entry that switches the UI language. Non-source catalogs are
- * separate chunks, so a pick is asynchronous — the row it happened on owns the
- * spinner until its catalog is in memory.
+ * The UI language and a pick that loads its catalog. Non-source catalogs are separate chunks, so
+ * a pick is asynchronous: `pending` names the language loading, and `select` resolves true once it
+ * is in use (failures are toasted).
  */
-export function LanguageSwitcher() {
+export function useLanguagePicker() {
 	const { t } = useTranslation("common");
 	const { current, available, setLanguage } = useLanguage();
-	const [open, setOpen] = useState(false);
 	const [pending, setPending] = useState<string | undefined>(undefined);
 
 	const select = useCallback(
-		async (code: string) => {
-			if (code === current.code) {
-				setOpen(false);
-				return;
-			}
+		async (code: string): Promise<boolean> => {
+			if (code === current.code) return true;
 			setPending(code);
 			try {
 				await setLanguage(code);
-				setOpen(false);
+				return true;
 			} catch (error) {
 				toast.error(
 					`${t("language")}: ${error instanceof Error ? error.message : String(error)}`,
 				);
+				return false;
 			} finally {
 				setPending(undefined);
 			}
 		},
 		[current.code, setLanguage, t],
+	);
+
+	return { current, available, pending, select };
+}
+
+/**
+ * Sidebar footer entry that switches the UI language. The row a pick happened on owns the
+ * spinner until its catalog is in memory.
+ */
+export function LanguageSwitcher() {
+	const { t } = useTranslation("common");
+	const { current, available, pending, select: pick } = useLanguagePicker();
+	const [open, setOpen] = useState(false);
+
+	const select = useCallback(
+		async (code: string) => {
+			if (await pick(code)) setOpen(false);
+		},
+		[pick],
 	);
 
 	return (

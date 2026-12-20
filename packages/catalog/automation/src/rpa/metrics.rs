@@ -24,19 +24,10 @@ impl NodeLogic for StartTimerNode {
             "Returns the current timestamp for measuring action duration",
             "Automation/RPA",
         );
+        node.set_effects(&[]);
         node.set_flowscript_name("rpa", "startTimer");
         node.add_icon("/flow/icons/rpa.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(8)
-                .set_security(8)
-                .set_performance(10)
-                .set_governance(6)
-                .set_reliability(9)
-                .set_cost(10)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
@@ -91,19 +82,10 @@ impl NodeLogic for CalculateElapsedNode {
             "Calculates elapsed time from a start timestamp",
             "Automation/RPA",
         );
+        node.set_effects(&[]);
         node.set_flowscript_name("rpa", "calculateElapsed");
         node.add_icon("/flow/icons/rpa.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(8)
-                .set_security(8)
-                .set_performance(10)
-                .set_governance(6)
-                .set_reliability(9)
-                .set_cost(10)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);

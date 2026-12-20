@@ -274,6 +274,11 @@ async fn inbound_email_groups_break_into_typed_scalar_date_and_file_pins() {
             (VariableType::String, ValueType::Normal),
         ),
         (
+            "addresses",
+            "recipient_tag",
+            (VariableType::String, ValueType::Normal),
+        ),
+        (
             "content",
             "subject",
             (VariableType::String, ValueType::Normal),

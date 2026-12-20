@@ -1,6 +1,6 @@
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -33,16 +33,7 @@ impl NodeLogic for KgSummarizeNode {
         node.set_receiver("graph");
         node.add_icon("/flow/icons/bot-invoke.svg");
 
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(6)
-                .set_security(8)
-                .set_performance(8)
-                .set_governance(7)
-                .set_reliability(9)
-                .set_cost(1)
-                .build(),
-        );
+        node.set_effects(&[]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 

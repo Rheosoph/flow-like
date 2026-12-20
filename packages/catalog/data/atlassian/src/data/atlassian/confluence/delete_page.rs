@@ -29,6 +29,7 @@ impl NodeLogic for DeleteConfluencePageNode {
             "Data/Atlassian/Confluence",
         );
         node.set_flowscript_name("confluence", "deletePage");
+        node.set_effects(crate::data::atlassian::WRITE_EFFECTS);
         node.add_icon("/flow/icons/confluence.svg");
         node.set_version(1);
 

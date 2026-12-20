@@ -40,6 +40,8 @@ pub mod open_remote;
 pub mod optimize;
 pub mod purge;
 pub mod references;
+#[cfg(feature = "execute")]
+mod rows;
 pub mod schema;
 pub mod set_column_metadata;
 pub mod set_primary_key;

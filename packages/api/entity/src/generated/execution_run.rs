@@ -72,6 +72,24 @@ pub struct Model {
     pub nodes: Option<Json>,
     #[sea_orm(column_name = "logsCount")]
     pub logs_count: Option<i64>,
+    #[sea_orm(column_name = "logsNotKept")]
+    pub logs_not_kept: Option<i64>,
+    #[sea_orm(column_name = "executionTier", column_type = "Text", nullable)]
+    pub execution_tier: Option<String>,
+    #[sea_orm(column_name = "hostKind", column_type = "Text", nullable)]
+    pub host_kind: Option<String>,
+    #[sea_orm(column_name = "memoryPeakMb")]
+    pub memory_peak_mb: Option<i32>,
+    #[sea_orm(column_name = "memoryLimitMb")]
+    pub memory_limit_mb: Option<i32>,
+    #[sea_orm(column_name = "memoryExhausted")]
+    pub memory_exhausted: Option<bool>,
+    #[sea_orm(column_name = "retryOfRunId", column_type = "Text", nullable)]
+    pub retry_of_run_id: Option<String>,
+    #[sea_orm(column_name = "retriedAsRunId", column_type = "Text", nullable)]
+    pub retried_as_run_id: Option<String>,
+    #[sea_orm(column_name = "tierChange", column_type = "JsonBinary", nullable)]
+    pub tier_change: Option<Json>,
     #[sea_orm(
         belongs_to,
         from = "app_id",

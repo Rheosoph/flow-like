@@ -1233,16 +1233,6 @@ impl NodeLogic for BrowserSnapshotNode {
         );
         node.category = "Automation/Browser/Snapshot".to_string();
         node.set_flowscript_name("browser", "snapshot");
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(4)
-                .set_security(6)
-                .set_performance(6)
-                .set_governance(6)
-                .set_reliability(8)
-                .set_cost(9)
-                .build(),
-        );
         node.add_input_pin(
             "interactive_only",
             "Interactive Only",
@@ -1382,16 +1372,6 @@ impl NodeLogic for BrowserFindElementsNode {
         );
         node.category = "Automation/Browser/Snapshot".to_string();
         node.set_flowscript_name("browser", "findElements");
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(4)
-                .set_security(6)
-                .set_performance(7)
-                .set_governance(6)
-                .set_reliability(8)
-                .set_cost(9)
-                .build(),
-        );
         node.add_input_pin(
             "role",
             "Role",

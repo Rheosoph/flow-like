@@ -1,7 +1,7 @@
 use crate::data::atlassian::provider::{ATLASSIAN_PROVIDER_ID, AtlassianProvider};
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -144,16 +144,7 @@ impl NodeLogic for GetMeNode {
 
         // read:me is the only scope needed for this endpoint
         node.add_required_oauth_scopes(ATLASSIAN_PROVIDER_ID, vec!["read:me"]);
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(7)
-                .set_security(9)
-                .set_performance(9)
-                .set_governance(7)
-                .set_reliability(9)
-                .set_cost(10)
-                .build(),
-        );
+        node.set_effects(crate::data::atlassian::READ_EFFECTS);
 
         node
     }

@@ -47,6 +47,9 @@ pub struct SessionOptions {
     pub model: Option<String>,
     /// Groups keep their history and learned statements apart from the owner's direct chat.
     pub room_key: Option<String>,
+    /// A further 1:1 chat with the owner keeps its own history positions, summaries and state,
+    /// and reads and writes the owner's facts and entities. Ignored for a room.
+    pub chat_key: Option<String>,
     /// Whether this group may recall the owner's private facts.
     pub use_owner_memory: bool,
     /// Group sources whose saved facts the host permits this conversation to recall.
@@ -63,6 +66,7 @@ impl SessionOptions {
             mine_after: 6,
             model: None,
             room_key: None,
+            chat_key: None,
             use_owner_memory: false,
             shared_room_keys: Vec::new(),
         }
@@ -170,11 +174,14 @@ impl MemorySession {
     ) -> Self {
         let llm = Arc::new(SwitchLlm::new(llm));
         let embedder = Arc::new(SwitchEmbedder::new(embedder));
-        let stores = match options.room_key.as_deref() {
-            Some(key) => {
+        let stores = match (options.room_key.as_deref(), options.chat_key.as_deref()) {
+            (Some(key), _) => {
                 MemoryStores::open_room(connection, embedder.clone(), write_options, key).await
             }
-            None => MemoryStores::open(connection, embedder.clone(), write_options).await,
+            (None, Some(key)) => {
+                MemoryStores::open_chat(connection, embedder.clone(), write_options, key).await
+            }
+            (None, None) => MemoryStores::open(connection, embedder.clone(), write_options).await,
         }
         .with_recall_sources(options.use_owner_memory, &options.shared_room_keys)
         .await;
@@ -395,16 +402,19 @@ impl MemorySession {
         reader: &dyn HistoryReader,
         request: &TurnRequest<'_>,
     ) -> Result<PreparedTurn> {
+        let mut laps = Laps::start();
         let trigger = reader
             .message(request.trigger_seq)
             .await?
             .filter(|item| !item.deleted)
             .ok_or_else(|| anyhow!("The message #{} is gone", request.trigger_seq))?;
+        laps.lap("message");
         if let Err(error) = self.sweep_deletions(reader, request.now).await
             && !is_busy(&error)
         {
             tracing::warn!("Following deletions failed: {error:#}");
         }
+        laps.lap("sweep");
         let compacted = match self
             .compact(reader, request.trigger_seq, request, TurnPhase::BeforeCall)
             .await
@@ -417,12 +427,21 @@ impl MemorySession {
                 false
             }
         };
-        let state = self.engine.stores().state.load().await?;
+        laps.lap("compact");
+        let stores = self.engine.stores();
+        let (state, shared) =
+            flow_like_types::tokio::join!(stores.state.load(), stores.refresh_shared());
+        if let Err(error) = shared {
+            tracing::warn!("Refreshing the owner's shared facts failed: {error:#}");
+        }
+        let state = state?;
+        laps.lap("state");
         let mut items = self
             .engine
             .live_items(reader, &state, request.trigger_seq)
             .await?;
         items.retain(|item| item.seq != request.trigger_seq);
+        laps.lap("items");
         let plan = self
             .engine
             .plan(
@@ -433,7 +452,9 @@ impl MemorySession {
                 TurnPhase::BeforeCall,
             )
             .await?;
+        laps.lap("plan");
         let summaries = self.engine.stores().segments.active().await?;
+        laps.lap("summaries");
         let facts = self
             .engine
             .recall(&trigger.text, &self.options.budget, request.now)
@@ -442,6 +463,7 @@ impl MemorySession {
                 tracing::warn!("Recalling facts failed: {error:#}");
                 Vec::new()
             });
+        laps.lap("facts");
         let recall_query = FactQuery {
             text: trigger.text.clone(),
             filter: FactFilter::default(),
@@ -455,7 +477,6 @@ impl MemorySession {
             radius_m: None,
             area: None,
         };
-        let stores = self.engine.stores();
         let owner_budget = if stores.shared_facts.is_empty() {
             self.options.budget.about_state
         } else {
@@ -479,6 +500,7 @@ impl MemorySession {
             tracing::warn!("Recalling owner memory failed: {error:#}");
             Default::default()
         });
+        laps.lap("owner");
         let shared_memory = super::recall::shared_memory(
             stores,
             &recall_query,
@@ -491,6 +513,7 @@ impl MemorySession {
             tracing::warn!("Recalling shared memory failed: {error:#}");
             Default::default()
         });
+        laps.lap("shared");
         let about_you = [request.about_you, &owner_memory.text, &shared_memory.text]
             .into_iter()
             .filter(|part| !part.is_empty())
@@ -514,6 +537,7 @@ impl MemorySession {
                 open_task_seqs: request.open_task_seqs,
                 masking: &plan.masking,
                 facts: &facts,
+                chat: stores.facts.chat(),
                 user_message: &user_message,
                 timezone: self.options.timezone,
             },
@@ -552,6 +576,12 @@ impl MemorySession {
                 text: render_message(item, &plan.masking, self.options.timezone),
             })
             .collect();
+        laps.lap("assemble");
+        tracing::info!(
+            total_ms = laps.total_ms(),
+            phases = %laps,
+            "bot_memory_prepare"
+        );
         Ok(PreparedTurn {
             context,
             history,
@@ -689,5 +719,46 @@ fn attributed_message(item: &HistoryItem) -> String {
             item.text
         ),
         None => item.text.clone(),
+    }
+}
+
+/// How long each phase of a turn's preparation took, logged as `bot_memory_prepare`.
+struct Laps {
+    started: Instant,
+    last: Instant,
+    phases: Vec<(&'static str, u128)>,
+}
+
+impl Laps {
+    fn start() -> Self {
+        let now = Instant::now();
+        Self {
+            started: now,
+            last: now,
+            phases: Vec::new(),
+        }
+    }
+
+    fn lap(&mut self, phase: &'static str) {
+        let now = Instant::now();
+        self.phases
+            .push((phase, now.duration_since(self.last).as_millis()));
+        self.last = now;
+    }
+
+    fn total_ms(&self) -> u64 {
+        self.started.elapsed().as_millis() as u64
+    }
+}
+
+impl std::fmt::Display for Laps {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for (index, (phase, ms)) in self.phases.iter().enumerate() {
+            if index > 0 {
+                f.write_str(" ")?;
+            }
+            write!(f, "{phase}={ms}")?;
+        }
+        Ok(())
     }
 }

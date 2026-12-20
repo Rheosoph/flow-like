@@ -253,8 +253,8 @@ pub(super) async fn upsert_members<C: ConnectionTrait>(
             conversation_member::Column::HiddenAt,
             conversation_member::Column::Status,
             conversation_member::Column::Limits,
-            conversation_member::Column::UnreadCount,
-            conversation_member::Column::LastEntryId,
+            // A rejoining member may still have visible history. Keep their
+            // existing summary or let the backfill compute a missing one.
         ])
         .to_owned(),
     )

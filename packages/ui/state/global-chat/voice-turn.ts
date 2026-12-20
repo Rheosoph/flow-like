@@ -94,6 +94,21 @@ export function runVoiceTurn(
 export interface VoiceRunSnapshot {
 	text: string;
 	toolRunning: boolean;
+	/** The server's holding phrase for this turn; spoken, never part of `text`. */
+	hold?: string;
+}
+
+const callHolds = new Map<string, string>();
+
+/** Keeps a run's `call_hold` phrase out of the transcript; the voice follower reads it. */
+export function noteCallHold(runId: string, text: string) {
+	if (!callHolds.has(runId)) callHolds.set(runId, text);
+}
+
+export const callHoldOf = (runId: string) => callHolds.get(runId);
+
+export function clearCallHold(runId: string) {
+	callHolds.delete(runId);
 }
 
 export interface VoiceRunSource {
@@ -118,9 +133,14 @@ export function followVoiceReply(
 	let settled = false;
 	let lastText = "";
 	let seenText = false;
+	let heldPhrase = false;
 	const check = () => {
 		const snapshot = source.read();
 		if (settled || !snapshot) return;
+		if (snapshot.hold && !heldPhrase) {
+			heldPhrase = true;
+			reply?.hold?.(snapshot.hold);
+		}
 		if (snapshot.text !== lastText) {
 			lastText = snapshot.text;
 			if (!seenText && lastText.trim() !== "") {

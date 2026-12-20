@@ -105,6 +105,8 @@ export interface MicroWidgetGrantInput {
 	widgetId: string;
 	preview: boolean;
 	appId: string | null | undefined;
+	/** Platform approval for the interface currently displaying this app. */
+	interfaceApproved?: boolean;
 	/** Page JSON contract. Read only to decide the fallback when the backend cannot describe. */
 	contract: WidgetContract | null | undefined;
 	/** The instance's props; runtime sources are extracted from what the widget receives. */
@@ -817,6 +819,7 @@ export interface MicroWidgetGrantControllerInputs {
 	widgetId: string;
 	preview: boolean;
 	appId: string | null;
+	interfaceApproved?: boolean;
 	legacyAllowed: boolean;
 	legacyPolicy: WidgetPolicy;
 	/** `publicWidgetProps` of the instance props, as plain JSON data. */
@@ -1086,6 +1089,7 @@ export class MicroWidgetGrantController {
 					inputs.widgetId,
 					inputs.preview,
 					inputs.appId,
+					inputs.interfaceApproved === true,
 					inputs.legacyAllowed,
 				])
 			: null;
@@ -1197,11 +1201,42 @@ export class MicroWidgetGrantController {
 		return declared ? this.candidateFor(declared, NO_RUNTIME) : null;
 	}
 
+	private hasInterfaceApproval(descriptor: WidgetPolicyDescriptor): boolean {
+		return (
+			this.inputs?.interfaceApproved === true &&
+			// Joining a room, using app channels or reading where the viewer is
+			// always needs the viewer's own consent.
+			!descriptor.policy.realtime &&
+			!descriptor.policy.realtimePublish &&
+			!descriptor.policy.realtimePeers &&
+			!descriptor.policy.location &&
+			Boolean(this.inputs.appId) &&
+			this.inputs.preview === false &&
+			descriptor.preview === false &&
+			descriptor.status === "ok"
+		);
+	}
+
 	private evaluate(candidate: Candidate): MicroWidgetConsentEvaluation {
-		return evaluateMicroWidgetConsent(
+		const evaluation = evaluateMicroWidgetConsent(
 			this.targetFor(candidate.descriptor),
 			consentRequestOf(candidate),
 		);
+		// Approval covers only the policy the backend described. A viewer's
+		// refusal still applies, and the backend must still mint the grant.
+		if (
+			evaluation.status !== "pending" ||
+			!this.hasInterfaceApproval(candidate.descriptor)
+		) {
+			return evaluation;
+		}
+		return {
+			...evaluation,
+			status: "granted",
+			declaredCovered: true,
+			coveredRuntime: candidate.split.runtime,
+			uncoveredRuntime: [],
+		};
 	}
 
 	private mintKey(candidate: Candidate): string {
@@ -1797,7 +1832,9 @@ export class MicroWidgetGrantController {
 						deadline,
 						forgotten,
 					});
-					refreshMicroWidgetRuntimeConsent(target, candidate.split.runtime);
+					if (!this.hasInterfaceApproval(descriptor)) {
+						refreshMicroWidgetRuntimeConsent(target, candidate.split.runtime);
+					}
 					this.reconcile();
 				},
 				(error) => {
@@ -2494,6 +2531,7 @@ export function useMicroWidgetGrant({
 	widgetId,
 	preview,
 	appId,
+	interfaceApproved,
 	contract,
 	props,
 	enabled,
@@ -2536,6 +2574,7 @@ export function useMicroWidgetGrant({
 			widgetId,
 			preview,
 			appId: appId ?? null,
+			interfaceApproved,
 			legacyAllowed,
 			legacyPolicy,
 			props: propsValue,
@@ -2551,6 +2590,7 @@ export function useMicroWidgetGrant({
 		widgetId,
 		preview,
 		appId,
+		interfaceApproved,
 		legacyAllowed,
 		legacyPolicy,
 		propsValue,

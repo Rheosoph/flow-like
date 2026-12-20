@@ -3,7 +3,8 @@ use super::{
     register::{self, Register, Registry, load_observations, load_usage, utc},
 };
 use crate::{
-    audit,
+    audit::TxnAudit,
+    audit_in,
     entity::{
         ai_act_model_observation, ai_act_model_registry, sea_orm_active_enums::AiGpaiPosture,
     },
@@ -304,66 +305,82 @@ pub async fn save_model(
         .filter(|n| !n.is_empty())
         .map(str::to_string);
     let now = Utc::now().fixed_offset();
-    let existing = ai_act_model_registry::Entity::find()
-        .filter(ai_act_model_registry::Column::Provider.eq(&provider))
-        .filter(ai_act_model_registry::Column::ModelId.eq(&model_id))
-        .one(&state.db)
-        .await?;
-    let stored = match existing {
-        Some(row) => {
-            let mut active: ai_act_model_registry::ActiveModel = row.into();
-            active.approval = Set(Some(approval.clone()));
-            active.allowed_data = Set(Some(allowed.clone().into()));
-            active.vetted = Set(true);
-            active.note = Set(note);
-            active.updated_at = Set(now);
-            active.update(&state.db).await?
-        }
-        None => {
-            ai_act_model_registry::ActiveModel {
-                id: Set(flow_like_types::create_id()),
-                provider: Set(provider.clone()),
-                model_id: Set(model_id.clone()),
-                posture: Set(AiGpaiPosture::Unknown),
-                hosted: Set(false),
-                open_licence: Set(false),
-                systemic_risk: Set(false),
-                vetted: Set(true),
-                note: Set(note),
-                approval: Set(Some(approval.clone())),
-                allowed_data: Set(Some(allowed.clone().into())),
-                created_at: Set(now),
-                updated_at: Set(now),
-            }
-            .insert(&state.db)
-            .await?
-        }
-    };
-    ai_act_model_observation::Entity::update_many()
-        .filter(observation_registry_condition(
-            &stored.provider,
-            &stored.model_id,
-        ))
-        .set(ai_act_model_observation::ActiveModel {
-            vetted: Set(true),
-            ..Default::default()
+    let audit = TxnAudit::resolve(&state, &user).await;
+    let new_id = flow_like_types::create_id();
+    let stored = state
+        .transaction(|txn| {
+            let provider = provider.clone();
+            let model_id = model_id.clone();
+            let approval = approval.clone();
+            let allowed = allowed.clone();
+            let note = note.clone();
+            let new_id = new_id.clone();
+            let audit = audit.clone();
+            Box::pin(async move {
+                let existing = ai_act_model_registry::Entity::find()
+                    .filter(ai_act_model_registry::Column::Provider.eq(&provider))
+                    .filter(ai_act_model_registry::Column::ModelId.eq(&model_id))
+                    .one(txn)
+                    .await?;
+                let stored = match existing {
+                    Some(row) => {
+                        let mut active: ai_act_model_registry::ActiveModel = row.into();
+                        active.approval = Set(Some(approval.clone()));
+                        active.allowed_data = Set(Some(allowed.clone().into()));
+                        active.vetted = Set(true);
+                        active.note = Set(note);
+                        active.updated_at = Set(now);
+                        active.update(txn).await?
+                    }
+                    None => {
+                        ai_act_model_registry::ActiveModel {
+                            id: Set(new_id),
+                            provider: Set(provider.clone()),
+                            model_id: Set(model_id.clone()),
+                            posture: Set(AiGpaiPosture::Unknown),
+                            hosted: Set(false),
+                            open_licence: Set(false),
+                            systemic_risk: Set(false),
+                            vetted: Set(true),
+                            note: Set(note),
+                            approval: Set(Some(approval.clone())),
+                            allowed_data: Set(Some(allowed.clone().into())),
+                            created_at: Set(now),
+                            updated_at: Set(now),
+                        }
+                        .insert(txn)
+                        .await?
+                    }
+                };
+                ai_act_model_observation::Entity::update_many()
+                    .filter(observation_registry_condition(
+                        &stored.provider,
+                        &stored.model_id,
+                    ))
+                    .set(ai_act_model_observation::ActiveModel {
+                        vetted: Set(true),
+                        ..Default::default()
+                    })
+                    .exec(txn)
+                    .await?;
+                audit_in!(
+                    txn,
+                    audit,
+                    "admin.model.approval",
+                    "ai_act_model_registry",
+                    stored.id,
+                    json!({
+                        "provider": provider,
+                        "model": model_id,
+                        "approval": approval,
+                        "allowedData": allowed,
+                    })
+                )?;
+                Ok::<_, ApiError>(stored)
+            })
         })
-        .exec(&state.db)
         .await?;
     register::invalidate(&state).await;
-    audit!(
-        state,
-        user,
-        "admin.model.approval",
-        "ai_act_model_registry",
-        stored.id,
-        json!({
-            "provider": provider,
-            "model": model_id,
-            "approval": approval,
-            "allowedData": allowed,
-        })
-    );
     let register = register::load(&state).await?;
     let model = load_catalog(&state, &register)
         .await?

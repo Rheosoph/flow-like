@@ -46,7 +46,7 @@ impl NodeLogic for LockedUploadItemNode {
             "Upload Locked File",
             "Stores a file write-once and revision-safe: once committed nobody can change or delete it until its retention ends. Fails when storage is full",
             "upload",
-            6,
+            super::READS_WRITES,
         );
         node.set_long_running(true);
         add_source_pin(&mut node);

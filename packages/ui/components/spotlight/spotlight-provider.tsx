@@ -4,7 +4,6 @@ import { useTranslation } from "@flow-like/locales";
 import { useQuery } from "@tanstack/react-query";
 import {
 	BookOpen,
-	Bot,
 	Bug,
 	Code,
 	Compass,
@@ -17,6 +16,7 @@ import {
 	MessageCircle,
 	Monitor,
 	Moon,
+	Network,
 	Package,
 	Palette,
 	Play,
@@ -44,7 +44,11 @@ import {
 	type SpotlightItem,
 	useSpotlightStore,
 } from "../../state/spotlight-state";
-import { BOTS_ROUTE, parseDockSelection } from "../bots-tab/dock-selection";
+import {
+	BOTS_ROUTE,
+	CHAT_PAGE_ROUTE,
+	parseDockSelection,
+} from "../bots-tab/dock-selection";
 import { SpotlightDialog } from "./spotlight-dialog";
 import { BotFaceIcon, appScope, botScope } from "./spotlight-sources";
 import { type AskBot, useAskBots } from "./use-ask-bots";
@@ -233,7 +237,7 @@ function selectedAskBot(
 	searchParams: string | undefined,
 	bots: readonly AskBot[],
 ): AskBot | undefined {
-	if (pathname !== BOTS_ROUTE) return undefined;
+	if (pathname?.replace(/\/$/, "") !== CHAT_PAGE_ROUTE) return undefined;
 	const selection = parseDockSelection(new URLSearchParams(searchParams ?? ""));
 	if (selection.type === "conversation") return undefined;
 	if (selection.type === "system")
@@ -352,10 +356,10 @@ export function SpotlightProvider({
 			),
 			navItem(
 				"nav-bots",
-				t("palette.nav.bots", "Bots"),
+				t("bots:chats.orgChart", "Org chart"),
 				BOTS_ROUTE,
-				Bot,
-				["bots", "chat", "assistant", "inbox", "messages"],
+				Network,
+				["bots", "org", "team", "crew", "hierarchy"],
 				navigate,
 			),
 			navItem(

@@ -41,7 +41,8 @@ use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
 use crate::{
-    audit_branch, ensure_permission,
+    audit::TxnAudit,
+    audit_branch, audit_branch_in, ensure_permission,
     entity::{
         event_sink, execution_run, regression_case_result, regression_suite, regression_suite_run,
     },
@@ -1209,60 +1210,84 @@ pub async fn put_regression_suite(
 
     let now_stamp = chrono::Utc::now().fixed_offset();
     let created = existing.is_none();
-    match existing {
-        Some(row) => {
-            let mut active: regression_suite::ActiveModel = row.into();
-            active.board_id = Set(board_id);
-            active.node_id = Set(event.node_id.clone());
-            active.trigger_on_publish = Set(body.trigger_on_publish);
-            active.schedule = Set(schedule);
-            active.gate_mode = Set(gate_mode_as_str(gate_mode).to_string());
-            active.allow_live_side_effects = Set(body.allow_live_side_effects);
-            active.next_run_at = Set(next_run_at);
-            active.updated_at = Set(now_stamp);
-            active.update(&state.db).await.map_err(|e| {
-                ApiError::internal_error(anyhow!("Failed to update suite projection row: {e}"))
-            })?;
-        }
-        None => {
-            let active = regression_suite::ActiveModel {
-                id: Set(suite_id.clone()),
-                app_id: Set(app_id.clone()),
-                board_id: Set(board_id),
-                event_id: Set(Some(event_id.clone())),
-                node_id: Set(event.node_id.clone()),
-                trigger_on_publish: Set(body.trigger_on_publish),
-                schedule: Set(schedule),
-                gate_mode: Set(gate_mode_as_str(gate_mode).to_string()),
-                allow_live_side_effects: Set(body.allow_live_side_effects),
-                next_run_at: Set(next_run_at),
-                created_at: Set(now_stamp),
-                updated_at: Set(now_stamp),
-            };
-            active.insert(&state.db).await.map_err(|e| {
-                ApiError::internal_error(anyhow!("Failed to insert suite projection row: {e}"))
-            })?;
-        }
-    }
+    let details = serde_json::json!({
+        "suite_id": suite.id,
+        "board_id": suite.board_id,
+        "created": created,
+        "gate_mode": gate_mode_as_str(gate_mode),
+        "trigger_on_publish": suite.trigger_on_publish,
+        "scheduled": suite.schedule.is_some(),
+        "allow_live_side_effects": suite.allow_live_side_effects,
+        "fixtures": fixtures.len(),
+    });
+    let audit = TxnAudit::resolve(&state, &user).await;
+    state
+        .transaction(|txn| {
+            let existing = existing.clone();
+            let board_id = board_id.clone();
+            let node_id = event.node_id.clone();
+            let schedule = schedule.clone();
+            let suite_id = suite_id.clone();
+            let app_id = app_id.clone();
+            let event_id = event_id.clone();
+            let details = details.clone();
+            let audit = audit.clone();
+            let trigger_on_publish = body.trigger_on_publish;
+            let allow_live_side_effects = body.allow_live_side_effects;
+            Box::pin(async move {
+                match existing {
+                    Some(row) => {
+                        let mut active: regression_suite::ActiveModel = row.into();
+                        active.board_id = Set(board_id);
+                        active.node_id = Set(node_id);
+                        active.trigger_on_publish = Set(trigger_on_publish);
+                        active.schedule = Set(schedule);
+                        active.gate_mode = Set(gate_mode_as_str(gate_mode).to_string());
+                        active.allow_live_side_effects = Set(allow_live_side_effects);
+                        active.next_run_at = Set(next_run_at);
+                        active.updated_at = Set(now_stamp);
+                        active.update(txn).await.map_err(|e| {
+                            ApiError::internal_error(anyhow!(
+                                "Failed to update suite projection row: {e}"
+                            ))
+                        })?;
+                    }
+                    None => {
+                        let active = regression_suite::ActiveModel {
+                            id: Set(suite_id),
+                            app_id: Set(app_id.clone()),
+                            board_id: Set(board_id),
+                            event_id: Set(Some(event_id.clone())),
+                            node_id: Set(node_id),
+                            trigger_on_publish: Set(trigger_on_publish),
+                            schedule: Set(schedule),
+                            gate_mode: Set(gate_mode_as_str(gate_mode).to_string()),
+                            allow_live_side_effects: Set(allow_live_side_effects),
+                            next_run_at: Set(next_run_at),
+                            created_at: Set(now_stamp),
+                            updated_at: Set(now_stamp),
+                        };
+                        active.insert(txn).await.map_err(|e| {
+                            ApiError::internal_error(anyhow!(
+                                "Failed to insert suite projection row: {e}"
+                            ))
+                        })?;
+                    }
+                }
 
-    audit_branch!(
-        state,
-        user,
-        app_id,
-        "event.regression.suite.update",
-        "Event",
-        event_id,
-        serde_json::json!({
-            "suite_id": suite.id,
-            "board_id": suite.board_id,
-            "created": created,
-            "gate_mode": gate_mode_as_str(gate_mode),
-            "trigger_on_publish": suite.trigger_on_publish,
-            "scheduled": suite.schedule.is_some(),
-            "allow_live_side_effects": suite.allow_live_side_effects,
-            "fixtures": fixtures.len(),
+                audit_branch_in!(
+                    txn,
+                    audit,
+                    app_id,
+                    "event.regression.suite.update",
+                    "Event",
+                    event_id,
+                    details
+                )?;
+                Ok::<_, ApiError>(())
+            })
         })
-    );
+        .await?;
 
     Ok(Json(RegressionSuiteResponse {
         suite,

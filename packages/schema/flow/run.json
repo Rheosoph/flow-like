@@ -394,15 +394,12 @@
 				"category": {
 					"type": "string"
 				},
-				"scores": {
-					"anyOf": [
-						{
-							"$ref": "#/definitions/NodeScores"
-						},
-						{
-							"type": "null"
-						}
-					]
+				"effects": {
+					"description": "What the node does to data or the outside world when it runs. Absent on nodes that never declared any.",
+					"type": ["array", "null"],
+					"items": {
+						"$ref": "#/definitions/NodeEffect"
+					}
 				},
 				"pins": {
 					"type": "object",
@@ -436,32 +433,70 @@
 				}
 			}
 		},
-		"NodeScores": {
-			"description": "Represents quality metrics for a node, with scores ranging from 0 to 10. Higher scores indicate worse performance in each category.\n\n# Score Categories * `privacy` - Measures data protection and confidentiality level * `security` - Assesses resistance against potential attacks * `performance` - Evaluates computational efficiency and speed * `governance` - Indicates compliance with policies and regulations",
-			"type": "object",
-			"required": ["governance", "performance", "privacy", "security"],
-			"properties": {
-				"privacy": {
-					"type": "integer",
-					"format": "uint8",
-					"minimum": 0.0
+		"NodeEffect": {
+			"description": "What a node does to data or the outside world when it runs. Declared once per node type in `get_node()`; governance derives every board finding from these facts plus context (which model, which data, which controls), never from per-node grades.",
+			"oneOf": [
+				{
+					"description": "Sends its inputs to an AI model.",
+					"type": "string",
+					"const": "model_call"
 				},
-				"security": {
-					"type": "integer",
-					"format": "uint8",
-					"minimum": 0.0
+				{
+					"description": "Sends data to an external system: HTTP, sockets, SaaS APIs, cloud storage.",
+					"type": "string",
+					"const": "network_egress"
 				},
-				"performance": {
-					"type": "integer",
-					"format": "uint8",
-					"minimum": 0.0
+				{
+					"description": "Delivers a message to people: mail, chat, Teams, Telegram, Discord, notifications.",
+					"type": "string",
+					"const": "sends_message"
 				},
-				"governance": {
-					"type": "integer",
-					"format": "uint8",
-					"minimum": 0.0
+				{
+					"description": "Brings content the organization does not control into the flow: web pages, inbound mail, chat or HTTP requests, uploaded files, third-party API responses.",
+					"type": "string",
+					"const": "untrusted_input"
+				},
+				{
+					"description": "Reads stored business data: tables, databases, files, SaaS records.",
+					"type": "string",
+					"const": "reads_data"
+				},
+				{
+					"description": "Creates, changes or deletes stored data or external records.",
+					"type": "string",
+					"const": "writes_data"
+				},
+				{
+					"description": "Runs code that is generated or supplied at run time.",
+					"type": "string",
+					"const": "executes_code"
+				},
+				{
+					"description": "Operates the computer, a browser or a device.",
+					"type": "string",
+					"const": "controls_system"
+				},
+				{
+					"description": "Uses credentials, tokens or OAuth grants.",
+					"type": "string",
+					"const": "uses_credentials"
+				},
+				{
+					"description": "Hands an agent tools whose behaviour is defined outside the board (MCP servers).",
+					"type": "string",
+					"const": "external_tools"
+				},
+				{
+					"description": "Removes personal data from what it outputs.",
+					"type": "string",
+					"const": "masks_personal_data"
+				},
+				{
+					"description": "Waits for a person to decide before the flow continues.",
+					"type": "string",
+					"const": "human_approval"
 				}
-			}
+			]
 		},
 		"Pin": {
 			"type": "object",

@@ -1,5 +1,4 @@
 use super::sort::{generic_array_pin, harmonized_element_type};
-use crate::utils::pure_scores;
 use flow_like::flow::{
     board::Board,
     execution::context::ExecutionContext,
@@ -31,8 +30,6 @@ impl NodeLogic for ChunkArrayNode {
         node.set_flowscript_name("array", "chunk");
         node.set_receiver("array_in");
         node.add_icon("/flow/icons/grip.svg");
-        node.set_scores(pure_scores());
-
         generic_array_pin(&mut node, "array_in", "Array", "Your Array", false);
         node.add_input_pin("size", "Size", "Elements per batch", VariableType::Integer)
             .set_default_value(Some(json!(10)));
@@ -108,8 +105,6 @@ impl NodeLogic for FlattenArrayNode {
         node.set_flowscript_name("array", "flatten");
         node.set_receiver("array_in");
         node.add_icon("/flow/icons/grip.svg");
-        node.set_scores(pure_scores());
-
         generic_array_pin(&mut node, "array_in", "Array", "Your Array", false);
         node.add_input_pin(
             "depth",

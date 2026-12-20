@@ -94,7 +94,7 @@ function cacheConversation(index: number, unread = 1) {
 
 function load(index: number, windowed = false) {
 	useBotHistoryStore.getState().show(
-		BOT,
+		CHAT,
 		{
 			messages: [],
 			seqs: {},

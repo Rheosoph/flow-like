@@ -1,7 +1,7 @@
 use crate::types::handles::AutomationSession;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic},
+    node::{Node, NodeEffect, NodeLogic},
     variable::VariableType,
 };
 use flow_like_catalog_core::FlowPath;
@@ -26,20 +26,11 @@ impl NodeLogic for ClickTemplateNode {
             "Finds a template image on screen and clicks on it. Fails instead of guessing when two matches score within 0.01 of each other; use Find All Templates to choose one",
             "Automation/Vision",
         );
+        node.set_effects(&[NodeEffect::ControlsSystem, NodeEffect::UntrustedInput]);
         node.set_version(2);
         node.set_flowscript_name("automation.vision", "clickTemplate");
         node.add_icon("/flow/icons/vision.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(2)
-                .set_security(4)
-                .set_performance(6)
-                .set_governance(5)
-                .set_reliability(7)
-                .set_cost(9)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);

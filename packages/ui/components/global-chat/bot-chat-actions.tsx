@@ -7,6 +7,7 @@ import {
 	selectAutoMode,
 	useGlobalChatStore,
 } from "../../state/global-chat/global-chat-store";
+import { ModelModeChip } from "../models/model-mode-chip";
 import { Button } from "../ui/button";
 import {
 	Dialog,
@@ -68,12 +69,15 @@ function AutoModeToggle() {
 export function BotChatActions({
 	chatBot,
 	defaultModelLabel,
+	chooseModel = false,
 	onOpenSettings,
 	canCompact,
 }: Readonly<{
 	chatBot: GlobalChatBotView;
 	/** The chat's default model, for a bot that pins none; null until it is known. */
 	defaultModelLabel: string | null;
+	/** The chat picks among the profile's models, so the model chip can change it here. */
+	chooseModel?: boolean;
 	onOpenSettings: () => void;
 	/** The chat runs the bot's turns itself, so a compaction request reaches the next one. */
 	canCompact: boolean;
@@ -82,9 +86,23 @@ export function BotChatActions({
 	const options = t("conversationOptions", "Conversation options");
 	return (
 		<>
-			{!pinnedBotModel(chatBot) && defaultModelLabel && (
-				<DefaultModelChip botName={chatBot.name} label={defaultModelLabel} />
-			)}
+			{!pinnedBotModel(chatBot) &&
+				(chooseModel ? (
+					<ModelModeChip
+						bot={chatBot.bot}
+						botName={chatBot.name}
+						side="top"
+						align="start"
+						namesModel
+					/>
+				) : (
+					defaultModelLabel && (
+						<DefaultModelChip
+							botName={chatBot.name}
+							label={defaultModelLabel}
+						/>
+					)
+				))}
 			<AutoModeToggle />
 			<ContextMeter canCompact={canCompact} />
 			<Popover>

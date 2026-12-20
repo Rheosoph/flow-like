@@ -158,6 +158,26 @@ impl PlatformToolBridge for MemoryBridge {
     async fn is_cancelled(&self) -> bool {
         self.inner.is_cancelled().await
     }
+
+    fn cancel_poll_interval(&self) -> std::time::Duration {
+        self.inner.cancel_poll_interval()
+    }
+
+    async fn prewarm(&self, tool_name: &str) {
+        self.inner.prewarm(tool_name).await
+    }
+
+    async fn prewarm_call(&self, tool_name: &str, arguments: &Value) {
+        self.inner.prewarm_call(tool_name, arguments).await
+    }
+
+    async fn side_by_side_reads(&self, tool_name: &str, arguments: &Value) -> usize {
+        self.inner.side_by_side_reads(tool_name, arguments).await
+    }
+
+    async fn drain_surface_events(&self) -> Vec<String> {
+        self.inner.drain_surface_events().await
+    }
 }
 
 /// What a host knows about the conversation a turn answers.
@@ -171,6 +191,9 @@ pub struct MemoryTurnSource {
     pub key: String,
     /// Group history has its own positions and stores.
     pub room: bool,
+    /// A further 1:1 chat with the owner: its own positions, summaries and state, the owner's
+    /// facts and entities. The main chat and groups leave it false.
+    pub chat: bool,
     /// Whether this conversation may recall the bot owner's private memory.
     pub use_owner_memory: bool,
     /// Group stores that currently allow this bot to reuse their facts here.

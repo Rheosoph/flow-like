@@ -25,6 +25,11 @@ vi.mock("./chat-activity", () => ({ ChatActivityMenu: () => null }));
 vi.mock("./global-chat-history", () => ({ GlobalChatHistory: () => null }));
 vi.mock("./chat-memory-settings", () => ({ ChatMemorySettings: () => null }));
 vi.mock("./chat-model-settings", () => ({ ChatModelSettings: () => null }));
+vi.mock("../models/model-mode-chip", () => ({
+	ModelModeChip: ({ botName }: { botName?: string }) => (
+		<span data-model-chip>{botName}</span>
+	),
+}));
 
 let root: Root;
 let host: HTMLDivElement;
@@ -56,6 +61,7 @@ async function render(
 	chatBot: GlobalChatBotView,
 	conversationId: string,
 	defaultModelLabel: string | null = null,
+	chooseModel = false,
 ) {
 	await act(async () => {
 		useGlobalChatStore.setState({ activeConversationId: conversationId });
@@ -63,6 +69,7 @@ async function render(
 			<BotChatActions
 				chatBot={chatBot}
 				defaultModelLabel={defaultModelLabel}
+				chooseModel={chooseModel}
 				onOpenSettings={() => {}}
 				canCompact
 			/>,
@@ -100,6 +107,17 @@ describe("a bot's composer actions", () => {
 	test("show no model while the chat's default isn't known", async () => {
 		await render(view("bot_scout", null), "bot:bot_scout", null);
 		expect(host.textContent).not.toContain("no model of its own");
+	});
+
+	test("offer the model chip instead of the label where the chat picks among the profile's models", async () => {
+		await render(view("bot_scout", null), "bot:bot_scout", "GPT Test", true);
+		expect(host.querySelector("[data-model-chip]")?.textContent).toBe("Scout");
+		expect(host.textContent).not.toContain("no model of its own");
+	});
+
+	test("offer no model chip for a bot that pins its model", async () => {
+		await render(view("bot_scout", "bit-sonnet"), "bot:bot_scout", null, true);
+		expect(host.querySelector("[data-model-chip]")).toBeNull();
 	});
 
 	test("Auto switches the open chat's owner only", async () => {

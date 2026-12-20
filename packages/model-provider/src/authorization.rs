@@ -15,9 +15,12 @@ use rig::{
 use crate::egress::ProviderEgress;
 use crate::{provider::ModelProvider, request_params::RequestParams};
 
+mod hosted_stream;
 mod retry;
 #[cfg(test)]
 mod retry_tests;
+
+pub use hosted_stream::{HOSTED_ABANDON_ROUTE, HOSTED_OPERATION_HEADER};
 
 #[derive(Clone)]
 pub struct ScopedRequestAuthorizer {
@@ -116,6 +119,8 @@ pub struct AuthorizedHttpClient<H = rig::http_client::ReqwestClient> {
     authorizer: Option<ScopedRequestAuthorizer>,
     egress: ProviderEgress,
     request_params: RequestParams,
+    /// Streams come from the Flow-Like API's hosted model relay; see [`Self::hosted_relay`].
+    hosted_relay: bool,
 }
 
 impl<H> std::fmt::Debug for AuthorizedHttpClient<H> {
@@ -124,6 +129,7 @@ impl<H> std::fmt::Debug for AuthorizedHttpClient<H> {
             .debug_struct("AuthorizedHttpClient")
             .field("has_authorizer", &self.authorizer.is_some())
             .field("egress", &self.egress)
+            .field("hosted_relay", &self.hosted_relay)
             .finish_non_exhaustive()
     }
 }
@@ -135,6 +141,7 @@ impl Default for AuthorizedHttpClient {
             authorizer: None,
             egress: ProviderEgress::Open,
             request_params: RequestParams::default(),
+            hosted_relay: false,
         }
     }
 }
@@ -153,6 +160,7 @@ impl AuthorizedHttpClient {
             authorizer: Some(ScopedRequestAuthorizer::new(provider, audience, base_url)?),
             egress: ProviderEgress::Open,
             request_params: RequestParams::default(),
+            hosted_relay: false,
         })
     }
 
@@ -170,6 +178,7 @@ impl AuthorizedHttpClient {
             authorizer: None,
             egress,
             request_params: RequestParams::default(),
+            hosted_relay: false,
         })
     }
 
@@ -182,18 +191,37 @@ impl AuthorizedHttpClient {
 }
 
 impl<H> AuthorizedHttpClient<H> {
+    /// For a hosted Bit through the Flow-Like API: a stream ends with the API's in-band error,
+    /// and a reply the caller stops reading before its end is abandoned at the API.
+    pub fn hosted_relay(mut self) -> Self {
+        self.hosted_relay = true;
+        self
+    }
+
+    /// Asks for the media the current [`crate::media_capture::MediaCapture`] wants, then applies
+    /// the Bit's native request parameters, which win over generated fields.
     fn configure_body(&self, request: &mut Request<Bytes>) -> http_client::Result<()> {
-        if self.request_params.is_empty() || request.method() != http::Method::POST {
+        let media = crate::media_capture::current().filter(|media| media.asks());
+        if (self.request_params.is_empty() && media.is_none())
+            || request.method() != http::Method::POST
+        {
             return Ok(());
         }
-        let mut body: serde_json::Value = serde_json::from_slice(request.body())
-            .map_err(|error| http_client::Error::Instance(Box::new(error)))?;
-        if !body.is_object() {
-            return Err(http_client::Error::Instance(Box::new(
-                std::io::Error::other(
-                    "Custom request parameters require a JSON object request body",
-                ),
-            )));
+        let mut body = match serde_json::from_slice::<serde_json::Value>(request.body()) {
+            Ok(body) if body.is_object() => body,
+            _ if self.request_params.is_empty() => return Ok(()),
+            Ok(_) => {
+                return Err(http_client::Error::Instance(Box::new(
+                    std::io::Error::other(
+                        "Custom request parameters require a JSON object request body",
+                    ),
+                )));
+            }
+            Err(error) => return Err(http_client::Error::Instance(Box::new(error))),
+        };
+        let asked = media.is_some_and(|media| media.ask_in(&mut body));
+        if !asked && self.request_params.is_empty() {
+            return Ok(());
         }
         self.request_params.apply(&mut body);
         *request.body_mut() = Bytes::from(
@@ -238,6 +266,7 @@ impl<H: HttpClientExt + Clone + 'static> HttpClientExt for AuthorizedHttpClient<
             client.admit(&request)?;
             client.configure_body(&mut request)?;
             let meter = crate::cost_meter::current();
+            let media = crate::media_capture::current();
             let response = retry::send(&request, || {
                 let mut attempt = request.clone();
                 let client = &client;
@@ -252,6 +281,9 @@ impl<H: HttpClientExt + Clone + 'static> HttpClientExt for AuthorizedHttpClient<
                 let body = body.await?;
                 if let Some(meter) = &meter {
                     crate::cost_meter::record_body(meter, &body);
+                }
+                if let Some(media) = &media {
+                    crate::media_capture::record_body(media, &body);
                 }
                 Ok(U::from(body))
             });
@@ -287,6 +319,7 @@ impl<H: HttpClientExt + Clone + 'static> HttpClientExt for AuthorizedHttpClient<
             client.admit(&request)?;
             client.configure_body(&mut request)?;
             let meter = crate::cost_meter::current();
+            let media = crate::media_capture::current();
             let response = retry::send(&request, || {
                 let mut attempt = request.clone();
                 let client = &client;
@@ -296,10 +329,21 @@ impl<H: HttpClientExt + Clone + 'static> HttpClientExt for AuthorizedHttpClient<
                 }
             })
             .await?;
-            Ok(match meter {
+            let response = match meter {
                 Some(meter) => response.map(|body| crate::cost_meter::record_stream(meter, body)),
                 None => response,
-            })
+            };
+            let response = match media {
+                Some(media) => {
+                    response.map(|body| crate::media_capture::record_stream(media, body))
+                }
+                None => response,
+            };
+            if !client.hosted_relay || !response.status().is_success() {
+                return Ok(response);
+            }
+            let abandon = hosted_stream::abandon_call(&client, &request, response.headers());
+            Ok(response.map(|body| hosted_stream::guard(body, abandon)))
         }
     }
 }
@@ -450,6 +494,7 @@ mod tests {
             ),
             egress: ProviderEgress::Open,
             request_params: RequestParams::default(),
+            hosted_relay: false,
         };
         let rig_client = rig::providers::openai::CompletionsClient::builder()
             .api_key("obsolete-startup-token")
@@ -622,6 +667,7 @@ mod tests {
             authorizer: None,
             egress: ProviderEgress::Public,
             request_params: RequestParams::default(),
+            hosted_relay: false,
         };
         let request = |url: &str| Request::post(url).body(Bytes::new()).unwrap();
         for url in [
@@ -669,6 +715,7 @@ mod tests {
             authorizer: None,
             egress: ProviderEgress::Private,
             request_params: RequestParams::default(),
+            hosted_relay: false,
         };
         let request = Request::post(format!(
             "http://models.test:{}/v1/chat/completions",

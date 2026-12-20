@@ -1,5 +1,4 @@
 use super::util::read_date;
-use crate::utils::pure_scores;
 use chrono::{DateTime, Datelike, Duration, NaiveDate, TimeZone, Timelike, Utc};
 use flow_like::flow::{
     execution::context::ExecutionContext,
@@ -106,8 +105,6 @@ pub fn days_in_month(year: i32, month: u32) -> u32 {
 fn boundary_node(id: &str, label: &str, description: &str) -> Node {
     let mut node = Node::new(id, label, description, "Utils/DateTime");
     node.add_icon("/flow/icons/calendar.svg");
-    node.set_scores(pure_scores());
-
     node.add_input_pin("date", "Date", "Input Date", VariableType::Date);
     node.add_input_pin("unit", "Unit", "Unit to snap to", VariableType::String)
         .set_default_value(Some(json!("Day")))
@@ -209,8 +206,6 @@ impl NodeLogic for DateShiftNode {
         node.set_flowscript_name("datetime", "shiftCalendar");
         node.set_receiver("date");
         node.add_icon("/flow/icons/calendar.svg");
-        node.set_scores(pure_scores());
-
         node.add_input_pin("date", "Date", "Input Date", VariableType::Date);
         node.add_input_pin(
             "months",

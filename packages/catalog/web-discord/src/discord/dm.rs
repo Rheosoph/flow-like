@@ -6,7 +6,7 @@ use super::session::get_discord_client;
 use super::user::DiscordUser;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic},
+    node::{Node, NodeEffect, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -40,6 +40,7 @@ impl NodeLogic for SendDMNode {
             "Discord",
         );
         node.add_icon("/flow/icons/discord.svg");
+        node.set_effects(&[NodeEffect::SendsMessage, NodeEffect::UsesCredentials]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 
@@ -138,6 +139,7 @@ impl NodeLogic for SendDMByIdNode {
             "Discord",
         );
         node.add_icon("/flow/icons/discord.svg");
+        node.set_effects(&[NodeEffect::SendsMessage, NodeEffect::UsesCredentials]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 

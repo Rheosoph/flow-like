@@ -17,6 +17,9 @@ pub const MAX_TOOL_NAME_CHARS: usize = 128;
 /// Skills named in the prompt, and the bytes their lines may take together.
 pub const MAX_PROMPT_SKILLS: usize = 50;
 pub const MAX_PROMPT_BYTES: usize = 4 * 1024;
+/// The skill whose body is the owner's notes per app. Hosts deliver a section only while that
+/// app is frontmost, so the skill is neither named in the prompt nor loadable.
+pub const APP_NOTES_SKILL: &str = "app-notes";
 pub const SKILL_FILE: &str = "SKILL.md";
 pub const SKILLS_DIR: &str = "bot/skills";
 
@@ -481,6 +484,10 @@ pub fn prompt_index(skills: &[SkillIndexEntry]) -> (Vec<String>, usize) {
 
 /// Apply the usual prompt budget after a host has ranked the approved skills for this turn.
 pub fn prompt_index_in_order(skills: &[SkillIndexEntry]) -> (Vec<String>, usize) {
+    let skills: Vec<&SkillIndexEntry> = skills
+        .iter()
+        .filter(|skill| skill.name != APP_NOTES_SKILL)
+        .collect();
     let mut lines = Vec::new();
     let mut bytes = 0;
     for skill in skills.iter().take(MAX_PROMPT_SKILLS) {

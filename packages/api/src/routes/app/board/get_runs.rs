@@ -2,7 +2,6 @@ use axum::{
     Extension, Json,
     extract::{Path, Query, State},
 };
-use flow_like::flow::execution::LogMeta;
 use flow_like::flow::execution::run_index::summary_row;
 use flow_like_types::anyhow;
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
@@ -13,9 +12,10 @@ use crate::{
     ensure_permission,
     entity::execution_run,
     error::ApiError,
-    execution::run_summary::{log_meta_from_run, without_nodes},
+    execution::run_summary::{RunInstance, log_meta_from_run, without_nodes},
     middleware::jwt::AppUser,
     permission::role_permission::RolePermissions,
+    routes::app::events::get_event_runs::RunRow,
     state::AppState,
 };
 
@@ -56,7 +56,7 @@ pub async fn get_runs(
     Extension(user): Extension<AppUser>,
     Path((app_id, board_id)): Path<(String, String)>,
     Query(query): Query<ListRunsQuery>,
-) -> Result<Json<Vec<LogMeta>>, ApiError> {
+) -> Result<Json<Vec<RunRow>>, ApiError> {
     let _permission = ensure_permission!(user, &app_id, &state, RolePermissions::ReadBoards);
 
     let limit = query.limit.unwrap_or(100);
@@ -117,9 +117,13 @@ pub async fn get_runs(
             ApiError::internal_error(anyhow!("Failed to query runs: {}", e))
         })?;
 
-    let log_metas: Vec<LogMeta> = runs
+    let log_metas: Vec<RunRow> = runs
         .iter()
-        .map(|run| summary_row(&log_meta_from_run(run), include_nodes))
+        .map(|run| RunRow {
+            meta: summary_row(&log_meta_from_run(run), include_nodes),
+            actor: None,
+            instance: RunInstance::of_run(run),
+        })
         .collect();
 
     tracing::debug!("Returning {} runs for board {}", log_metas.len(), board_id);

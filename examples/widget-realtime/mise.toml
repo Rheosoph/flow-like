@@ -1,0 +1,14 @@
+[tasks.build]
+description = "Build both widgets and pack widgets.flwb"
+run = """
+bun run --cwd widgets/vanilla build
+bunx flow-like-widgets pack --project . --out widgets.flwb
+"""
+
+[tasks.validate]
+description = "Validate both contracts and the packed widgets"
+depends = ["build"]
+run = """
+bunx flow-like-widgets validate .
+bunx flow-like-widgets validate widgets.flwb
+"""

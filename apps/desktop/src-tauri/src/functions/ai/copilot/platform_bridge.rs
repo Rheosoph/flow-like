@@ -3,8 +3,12 @@
 use super::runtime::steering_messages;
 use async_trait::async_trait;
 use flow_like::flow::copilot::platform::{Clearance, PlatformToolBridge};
+use flow_like_bot_tools::code::CODE_RUN;
 use flow_like_types::{channel::Channel as _, tokio_util::sync::CancellationToken};
 use std::time::Duration;
+
+#[path = "platform_surface.rs"]
+mod surface;
 
 /// Select which shared tool-spec surface validates and authorizes calls before they cross the
 /// desktop frontend bridge. Board copilots intentionally use the scoped runtime definitions:
@@ -135,10 +139,68 @@ impl DesktopPlatformBridge {
         }
         Ok(spec)
     }
+
+    fn advertised(&self, tool_name: &str) -> bool {
+        global_orchestrator_tool_scope_error(self.tool_set, tool_name).is_none()
+            && frontend_platform_tool_spec_for_bot(
+                self.tool_set,
+                tool_name,
+                self.bridge.bot_context(),
+            )
+            .is_some()
+    }
+
+    /// Loads the code sandbox for a `code_run` a bot runs on this device.
+    fn prewarm_code(&self, tool_name: &str, arguments: Option<&serde_json::Value>) {
+        if tool_name == CODE_RUN
+            && self
+                .bridge
+                .bot_context()
+                .is_some_and(|bot| bot.host_tools.runs(CODE_RUN))
+        {
+            flow_like_bot_tools::code::prewarm(
+                flow_like_bot_tools::code::default_backend(),
+                arguments,
+            );
+        }
+    }
 }
 
 #[async_trait]
 impl PlatformToolBridge for DesktopPlatformBridge {
+    async fn prewarm(&self, tool_name: &str) {
+        if !self.cancellation.is_cancelled() && self.advertised(tool_name) {
+            self.prewarm_code(tool_name, None);
+        }
+    }
+
+    /// Warms what the call runs on and starts the headless gate's inferred authorization of a
+    /// call that would ask the owner.
+    async fn prewarm_call(&self, tool_name: &str, arguments: &serde_json::Value) {
+        if self.cancellation.is_cancelled() {
+            return;
+        }
+        let Ok(spec) = self.checked_spec(tool_name, arguments) else {
+            return;
+        };
+        self.prewarm_code(tool_name, Some(arguments));
+        crate::functions::ai::native_platform_tools::prewarm_call(
+            self.bridge.app_handle(),
+            self.bridge.tool_context(),
+            tool_name,
+            arguments,
+        );
+        self.bridge.prefetch_authorization(
+            tool_name,
+            arguments,
+            crate::functions::ai::copilot_sdk_tools::approval_from_spec(&spec, arguments),
+        );
+    }
+
+    async fn drain_surface_events(&self) -> Vec<String> {
+        surface::drain(self.bridge.app_handle(), self.bridge.tool_context()).await
+    }
+
     async fn clearance(&self, tool_name: &str, arguments: &serde_json::Value) -> Clearance {
         let Ok(spec) = self.checked_spec(tool_name, arguments) else {
             return Clearance::Clear;
@@ -288,6 +350,7 @@ mod configuration_tests {
             discussion_hops: None,
             discussion_limit: flow_like_types::bot_turn::MAX_DISCUSSION_HOPS,
             room_bots: Vec::new(),
+            named_bots: Vec::new(),
         });
         for name in [BOT_CONFIGURATION, BOT_MODELS, BOT_UPDATE_CONFIGURATION] {
             assert!(

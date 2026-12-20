@@ -3,12 +3,13 @@
 //! none usable and never overwrites it afterwards.
 
 use crate::{
+    db::{DSQL_MAX_ROWS_PER_TRANSACTION, DbDialect, RetryPolicy, retry_transaction, savepoint},
     entity::user,
     routes::user::identity::{derive_handle, is_email_like, public_handle},
 };
 use sea_orm::{
-    ColumnTrait, Condition, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder,
-    QuerySelect, SqlErr,
+    ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbErr,
+    EntityTrait, QueryFilter, QueryOrder, QuerySelect, SqlErr,
     sea_query::{Expr, ExprTrait, Func, SimpleExpr},
 };
 use serde::Serialize;
@@ -139,8 +140,32 @@ type AccountRow = (String, Option<String>, Option<String>, Option<String>);
 /// accounts after `after` (by id), deriving a username where one can be derived.
 /// Returns the cursor of the next page, if there may be one. Each write is guarded by
 /// the values it read, so a change made meanwhile (a person choosing a username) wins.
-pub(crate) async fn repair_identities<C: ConnectionTrait>(
-    db: &C,
+/// The page commits as one transaction, with each account's write in a savepoint so one
+/// that loses its username to another account is undone alone. A page writes at most one
+/// row per account, so `limit` is capped at what one Aurora DSQL transaction may write.
+/// A page that loses a commit race reruns whole.
+pub(crate) async fn repair_identities(
+    db: &DatabaseConnection,
+    dialect: DbDialect,
+    after: Option<&str>,
+    limit: u64,
+    dry_run: bool,
+) -> Result<(IdentityRepairReport, Option<String>), DbErr> {
+    let limit = std::cmp::min(limit, DSQL_MAX_ROWS_PER_TRANSACTION as u64);
+    let after = after.map(str::to_owned);
+    let policy = RetryPolicy {
+        max_total: std::time::Duration::from_secs(30),
+        ..RetryPolicy::default()
+    };
+    retry_transaction(db, dialect, None, &policy, |txn| {
+        let after = after.clone();
+        Box::pin(async move { repair_page(txn, after.as_deref(), limit, dry_run).await })
+    })
+    .await
+}
+
+async fn repair_page(
+    txn: &DatabaseTransaction,
     after: Option<&str>,
     limit: u64,
     dry_run: bool,
@@ -158,7 +183,7 @@ pub(crate) async fn repair_identities<C: ConnectionTrait>(
         .order_by_asc(user::Column::Id)
         .limit(limit)
         .into_tuple::<AccountRow>()
-        .all(db)
+        .all(txn)
         .await?;
     let next_cursor = (rows.len() as u64 == limit)
         .then(|| rows.last().map(|(id, ..)| id.clone()))
@@ -172,7 +197,7 @@ pub(crate) async fn repair_identities<C: ConnectionTrait>(
         let new_handle = if usable_handle(handle.as_deref()) {
             handle.clone()
         } else {
-            handle_for(db, &id, None, name.as_deref(), email.as_deref(), &claimed).await?
+            handle_for(txn, &id, None, name.as_deref(), email.as_deref(), &claimed).await?
         };
         if !clear_name && new_handle == handle {
             continue;
@@ -202,7 +227,10 @@ pub(crate) async fn repair_identities<C: ConnectionTrait>(
                     Expr::value(new_handle.clone()),
                 );
             }
-            match update.exec(db).await {
+            let written =
+                savepoint::<_, _, DbErr>(txn, |sp| Box::pin(async move { update.exec(sp).await }))
+                    .await?;
+            match written {
                 Ok(result) if result.rows_affected == 1 => {}
                 Ok(_) => {
                     report.skipped += 1;
@@ -395,13 +423,17 @@ mod tests {
         ])
         .await;
 
-        let (dry, _) = repair_identities(&db, None, 100, true).await.unwrap();
+        let (dry, _) = repair_identities(&db, DbDialect::Postgres, None, 100, true)
+            .await
+            .unwrap();
         assert_eq!(
             row(&db, "1-google").await.1.as_deref(),
             Some("felix.schultz@gmail.com")
         );
 
-        let (report, next) = repair_identities(&db, None, 100, false).await.unwrap();
+        let (report, next) = repair_identities(&db, DbDialect::Postgres, None, 100, false)
+            .await
+            .unwrap();
         assert_eq!(report, dry);
         assert_eq!(
             report,
@@ -433,7 +465,9 @@ mod tests {
         );
         assert_eq!(row(&db, "6-empty").await, (None, None));
 
-        let (again, _) = repair_identities(&db, None, 100, false).await.unwrap();
+        let (again, _) = repair_identities(&db, DbDialect::Postgres, None, 100, false)
+            .await
+            .unwrap();
         assert_eq!(
             again,
             IdentityRepairReport {
@@ -444,6 +478,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_repair_pass_skips_a_username_taken_meanwhile_and_commits_the_rest() {
+        let db = database(&[
+            ("a", None, Some("anna.berg@example.com"), None),
+            ("b", None, Some("bernd.berg@example.com"), None),
+            ("c", None, Some("carla.berg@example.com"), None),
+        ])
+        .await;
+        // Stands in for an account that takes `bernd-berg` after the pass read the page.
+        for statement in [
+            r#"CREATE TABLE public."TakenElsewhere" ("handle" TEXT PRIMARY KEY)"#,
+            r#"INSERT INTO public."TakenElsewhere" VALUES ('bernd-berg')"#,
+            r#"CREATE TRIGGER public."takes_handle" AFTER UPDATE OF "preferredUsername" ON "User"
+                WHEN NEW."preferredUsername" IS NOT NULL
+                BEGIN INSERT INTO "TakenElsewhere" VALUES (NEW."preferredUsername"); END"#,
+        ] {
+            db.execute_unprepared(statement).await.unwrap();
+        }
+
+        let (report, next) = repair_identities(&db, DbDialect::Postgres, None, 100, false)
+            .await
+            .unwrap();
+        assert_eq!(
+            report,
+            IdentityRepairReport {
+                scanned: 3,
+                handles_set: 2,
+                skipped: 1,
+                ..Default::default()
+            }
+        );
+        assert_eq!(next, None);
+        assert_eq!(row(&db, "a").await.1.as_deref(), Some("anna-berg"));
+        assert_eq!(row(&db, "b").await.1, None);
+        assert_eq!(row(&db, "c").await.1.as_deref(), Some("carla-berg"));
+    }
+
+    #[tokio::test]
     async fn a_repair_pass_pages_by_id() {
         let db = database(&[
             ("a", None, Some("anna.berg@example.com"), None),
@@ -451,10 +522,14 @@ mod tests {
             ("c", None, Some("carla.berg@example.com"), None),
         ])
         .await;
-        let (first, cursor) = repair_identities(&db, None, 2, false).await.unwrap();
+        let (first, cursor) = repair_identities(&db, DbDialect::Postgres, None, 2, false)
+            .await
+            .unwrap();
         assert_eq!((first.scanned, first.handles_set), (2, 2));
         assert_eq!(cursor.as_deref(), Some("b"));
-        let (second, cursor) = repair_identities(&db, Some("b"), 2, false).await.unwrap();
+        let (second, cursor) = repair_identities(&db, DbDialect::Postgres, Some("b"), 2, false)
+            .await
+            .unwrap();
         assert_eq!((second.scanned, second.handles_set), (1, 1));
         assert_eq!(cursor, None);
         assert_eq!(row(&db, "c").await.1.as_deref(), Some("carla-berg"));

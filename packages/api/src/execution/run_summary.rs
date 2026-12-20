@@ -47,6 +47,21 @@ pub struct RunSummary {
     /// Number of log messages the run wrote.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub logs: Option<u64>,
+    /// Log messages the run counted but did not store because it stayed quiet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub logs_not_kept: Option<u64>,
+    /// Peak resident memory the run reached, in MB.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub memory_peak_mb: Option<u32>,
+    /// Memory limit of the instance the run ran on, in MB.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub memory_limit_mb: Option<u32>,
+    /// The executor's memory watchdog cancelled the run.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub memory_exhausted: Option<bool>,
+    /// Where the run executed, e.g. `aws-lambda-arm64`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub host_kind: Option<String>,
 }
 
 impl RunSummary {
@@ -55,6 +70,11 @@ impl RunSummary {
             && self.event_version.is_none()
             && self.nodes.is_none()
             && self.logs.is_none()
+            && self.logs_not_kept.is_none()
+            && self.memory_peak_mb.is_none()
+            && self.memory_limit_mb.is_none()
+            && self.memory_exhausted.is_none()
+            && self.host_kind.is_none()
     }
 
     /// Sets the columns this summary carries on `model`; unreported fields
@@ -82,6 +102,21 @@ impl RunSummary {
         }
         if let Some(logs) = self.logs {
             model.logs_count = Set(Some(i64::try_from(logs).unwrap_or(i64::MAX)));
+        }
+        if let Some(not_kept) = self.logs_not_kept {
+            model.logs_not_kept = Set(Some(i64::try_from(not_kept).unwrap_or(i64::MAX)));
+        }
+        if let Some(peak) = self.memory_peak_mb {
+            model.memory_peak_mb = Set(Some(i32::try_from(peak).unwrap_or(i32::MAX)));
+        }
+        if let Some(limit) = self.memory_limit_mb {
+            model.memory_limit_mb = Set(Some(i32::try_from(limit).unwrap_or(i32::MAX)));
+        }
+        if let Some(exhausted) = self.memory_exhausted {
+            model.memory_exhausted = Set(Some(exhausted));
+        }
+        if let Some(host) = &self.host_kind {
+            model.host_kind = Set(Some(host.clone()));
         }
     }
 }
@@ -155,6 +190,9 @@ pub fn log_meta_from_run(run: &execution_run::Model) -> LogMeta {
         version: run.version.clone().unwrap_or_default(),
         nodes,
         logs: run.logs_count.and_then(|count| u64::try_from(count).ok()),
+        logs_not_kept: run
+            .logs_not_kept
+            .and_then(|count| u64::try_from(count).ok()),
         node_id: run.node_id.clone().unwrap_or_default(),
         event_version: run.event_version.clone(),
         event_id: run.event_id.clone().unwrap_or_default(),
@@ -230,6 +268,15 @@ mod tests {
             event_version: Set(Some("1.0.3".into())),
             nodes: Set(nodes),
             logs_count: Set(Some(7)),
+            logs_not_kept: Set(None),
+            execution_tier: Set(None),
+            host_kind: Set(None),
+            memory_peak_mb: Set(None),
+            memory_limit_mb: Set(None),
+            memory_exhausted: Set(None),
+            retry_of_run_id: Set(None),
+            retried_as_run_id: Set(None),
+            tier_change: Set(None),
         }
         .try_into_model()
         .unwrap()
@@ -279,6 +326,7 @@ mod tests {
                 event_version: Some("1.0.3".into()),
                 nodes: Some(vec![("n1".into(), 1), ("n2".into(), 3)]),
                 logs: Some(12),
+                ..Default::default()
             }
         );
     }
@@ -413,5 +461,43 @@ mod tests {
         let meta = log_meta_from_run(&run(true, Some("node:abc"), None));
         assert_ne!(meta.end, meta.start);
         assert_eq!(meta.nodes, None);
+    }
+}
+
+/// Where a run ran and what it used, for the run log. Read from the run row next to its `LogMeta`.
+#[derive(Clone, Debug, Default, Serialize, PartialEq, ToSchema)]
+pub struct RunInstance {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tier: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub memory_mb: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub peak_mb: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retry_of: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retried_as: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub memory_exhausted: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<Object>)]
+    pub change: Option<serde_json::Value>,
+}
+
+impl RunInstance {
+    pub fn of_run(run: &execution_run::Model) -> Option<Self> {
+        let instance = Self {
+            tier: run.execution_tier.clone(),
+            memory_mb: run.memory_limit_mb,
+            peak_mb: run.memory_peak_mb,
+            host: run.host_kind.clone(),
+            retry_of: run.retry_of_run_id.clone(),
+            retried_as: run.retried_as_run_id.clone(),
+            memory_exhausted: run.memory_exhausted.filter(|exhausted| *exhausted),
+            change: run.tier_change.clone(),
+        };
+        (instance != Self::default()).then_some(instance)
     }
 }

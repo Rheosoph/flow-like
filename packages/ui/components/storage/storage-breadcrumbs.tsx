@@ -1,87 +1,96 @@
-import { Fragment } from "react";
-import { decodeStorageSegment } from "../../lib/storage-tree";
-import { cn } from "../../lib/utils";
-import {
-	Breadcrumb,
-	BreadcrumbEllipsis,
-	BreadcrumbItem,
-	BreadcrumbLink,
-	BreadcrumbList,
-	BreadcrumbPage,
-	BreadcrumbSeparator,
-} from "../ui";
+"use client";
 
-export function StorageBreadcrumbs({
-	appId,
+import { useTranslation } from "@flow-like/locales";
+import {
+	ChevronDownIcon,
+	ChevronLeftIcon,
+	FolderIcon,
+	HardDriveIcon,
+} from "lucide-react";
+import { decodeStorageSegment } from "../../lib/storage-tree";
+import { Button } from "../ui/button";
+import {
+	DropdownMenu,
+	DropdownMenuContent,
+	DropdownMenuItem,
+	DropdownMenuTrigger,
+} from "../ui/dropdown-menu";
+
+/**
+ * Inside a folder: "‹ parent" goes up one level, and the folder's name opens the
+ * path above it. At the root it shows nothing.
+ */
+export function StorageFolderBar({
 	prefix,
-	updatePrefix,
+	rootLabel,
+	onNavigate,
 }: Readonly<{
-	appId: string;
 	prefix: string;
-	updatePrefix: (prefix: string) => void;
+	rootLabel: string;
+	onNavigate: (prefix: string) => void;
 }>) {
+	const { t } = useTranslation("common");
 	const segments = prefix.split("/").filter((segment) => segment !== "");
-	const parentIndex = segments.length - 2;
+	if (segments.length === 0) return null;
+
+	const current = decodeStorageSegment(segments[segments.length - 1]);
+	const ancestors = segments.slice(0, -1).map((segment, index) => ({
+		prefix: segments.slice(0, index + 1).join("/"),
+		label: decodeStorageSegment(segment),
+	}));
+	const parent = ancestors[ancestors.length - 1];
 
 	return (
-		<Breadcrumb>
-			<BreadcrumbList className="flex-nowrap">
-				<BreadcrumbItem>
-					<BreadcrumbLink
-						className="cursor-pointer"
-						onClick={(e) => {
-							e.preventDefault();
-							updatePrefix("");
+		<div className="flex shrink-0 flex-col gap-0.5 px-2 pb-1">
+			<Button
+				variant="ghost"
+				size="sm"
+				className="h-8 max-w-full justify-start gap-0.5 self-start px-1.5 text-primary hover:text-primary"
+				onClick={() => onNavigate(parent?.prefix ?? "")}
+			>
+				<ChevronLeftIcon className="size-4 shrink-0" aria-hidden />
+				<span className="truncate">{parent?.label ?? rootLabel}</span>
+			</Button>
+			<DropdownMenu>
+				<DropdownMenuTrigger asChild>
+					<button
+						type="button"
+						aria-label={t("storageBrowser.folderPath", "Folder path")}
+						className="flex max-w-full items-center gap-1 self-start rounded-md px-2 text-left text-lg font-semibold hover:bg-muted/60 focus-visible:bg-muted/60 focus-visible:outline-none"
+					>
+						<span className="truncate">{current}</span>
+						<ChevronDownIcon
+							className="size-4 shrink-0 text-muted-foreground"
+							aria-hidden
+						/>
+					</button>
+				</DropdownMenuTrigger>
+				<DropdownMenuContent align="start" className="max-w-72 min-w-52">
+					<DropdownMenuItem onSelect={() => onNavigate("")}>
+						<HardDriveIcon className="size-4" aria-hidden />
+						<span className="truncate">{rootLabel}</span>
+					</DropdownMenuItem>
+					{ancestors.map((ancestor, index) => (
+						<DropdownMenuItem
+							key={ancestor.prefix}
+							onSelect={() => onNavigate(ancestor.prefix)}
+							style={{ paddingLeft: `${0.5 + (index + 1) * 0.75}rem` }}
+						>
+							<FolderIcon className="size-4" aria-hidden />
+							<span className="truncate">{ancestor.label}</span>
+						</DropdownMenuItem>
+					))}
+					<DropdownMenuItem
+						disabled
+						style={{
+							paddingLeft: `${0.5 + (ancestors.length + 1) * 0.75}rem`,
 						}}
 					>
-						Uploads
-					</BreadcrumbLink>
-				</BreadcrumbItem>
-				{parentIndex > 0 && (
-					<>
-						<BreadcrumbSeparator className="hidden @max-xl/storage:block" />
-						<BreadcrumbItem className="hidden @max-xl/storage:inline-flex">
-							<BreadcrumbEllipsis className="size-5" />
-						</BreadcrumbItem>
-					</>
-				)}
-				{segments.slice(0, -1).map((part, index) => (
-					<Fragment key={segments.slice(0, index + 1).join("/")}>
-						<BreadcrumbSeparator
-							className={
-								index < parentIndex ? "@max-xl/storage:hidden" : undefined
-							}
-						/>
-						<BreadcrumbItem
-							className={cn(
-								"min-w-0",
-								index < parentIndex && "@max-xl/storage:hidden",
-							)}
-						>
-							<BreadcrumbLink
-								className="max-w-40 cursor-pointer truncate"
-								onClick={(e) => {
-									e.preventDefault();
-									const newPrefix = segments.slice(0, index + 1).join("/");
-									updatePrefix(newPrefix);
-								}}
-							>
-								{decodeStorageSegment(part)}
-							</BreadcrumbLink>
-						</BreadcrumbItem>
-					</Fragment>
-				))}
-				{segments.length > 0 && (
-					<>
-						<BreadcrumbSeparator />
-						<BreadcrumbItem className="min-w-0">
-							<BreadcrumbPage className="block max-w-48 truncate">
-								{decodeStorageSegment(segments[segments.length - 1])}
-							</BreadcrumbPage>
-						</BreadcrumbItem>
-					</>
-				)}
-			</BreadcrumbList>
-		</Breadcrumb>
+						<FolderIcon className="size-4" aria-hidden />
+						<span className="truncate font-medium">{current}</span>
+					</DropdownMenuItem>
+				</DropdownMenuContent>
+			</DropdownMenu>
+		</div>
 	);
 }

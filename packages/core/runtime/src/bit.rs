@@ -2292,6 +2292,42 @@ impl Bit {
                     }))
     }
 
+    /// Whether this chat model can answer with images. An `output_modalities` list in the
+    /// parameters' `capabilities` (as catalog Bits carry it) or at their top level decides;
+    /// without one, a model id with `image` as a word does, as in `gemini-2.5-flash-image` or
+    /// `openai/gpt-5-image`.
+    pub fn draws_images(&self) -> bool {
+        if !matches!(self.bit_type, BitTypes::Llm | BitTypes::Vlm) {
+            return false;
+        }
+        if let Some(modalities) = self
+            .parameters
+            .pointer("/capabilities/output_modalities")
+            .or_else(|| self.parameters.get("output_modalities"))
+            .and_then(|modalities| modalities.as_array())
+        {
+            return modalities
+                .iter()
+                .any(|modality| modality.as_str() == Some("image"));
+        }
+        self.try_to_provider()
+            .and_then(|provider| {
+                provider.model_id.or_else(|| {
+                    provider
+                        .params?
+                        .get("model_id")?
+                        .as_str()
+                        .map(str::to_string)
+                })
+            })
+            .is_some_and(|model_id| {
+                model_id
+                    .to_ascii_lowercase()
+                    .split(|character: char| !character.is_ascii_alphanumeric())
+                    .any(|word| word == "image")
+            })
+    }
+
     pub fn to_path(&self, file_system: &Arc<LocalObjectStore>) -> Option<PathBuf> {
         let file_name = self.file_name.clone()?;
         let bit_path = Path::from(self.hash.clone()).join(file_name);
@@ -3465,6 +3501,50 @@ mod tests {
             parameters: flow_like_types::json::to_value(parameters).unwrap(),
             ..Bit::default()
         }
+    }
+
+    #[test]
+    fn image_models_draw_by_name_unless_their_output_modalities_say_otherwise() {
+        for model in [
+            "gemini-2.5-flash-image",
+            "google/gemini-3-pro-image-preview",
+            "openai/gpt-5-image-mini",
+        ] {
+            assert!(
+                llm_bit("b", "openrouter", Some(model)).draws_images(),
+                "{model}"
+            );
+        }
+        for model in [
+            "gemini-2.5-flash",
+            "anthropic/claude-sonnet-4.5",
+            "imagery-7b",
+        ] {
+            assert!(
+                !llm_bit("b", "openrouter", Some(model)).draws_images(),
+                "{model}"
+            );
+        }
+
+        let mut declared = llm_bit("b", "openai", Some("gpt-5"));
+        declared.parameters["output_modalities"] = flow_like_types::json::json!(["text", "image"]);
+        assert!(declared.draws_images());
+        let mut text_only = llm_bit("b", "gemini", Some("gemini-2.5-flash-image"));
+        text_only.parameters["output_modalities"] = flow_like_types::json::json!(["text"]);
+        assert!(!text_only.draws_images());
+
+        let mut catalog = llm_bit("b", "openrouter", Some("google/gemini-3-pro"));
+        catalog.parameters["capabilities"] =
+            flow_like_types::json::json!({"output_modalities": ["image", "text"]});
+        assert!(catalog.draws_images());
+        catalog.parameters["capabilities"]["output_modalities"] =
+            flow_like_types::json::json!(["text"]);
+        catalog.parameters["output_modalities"] = flow_like_types::json::json!(["image"]);
+        assert!(!catalog.draws_images());
+
+        let mut generator = llm_bit("b", "openai", Some("gpt-5-image"));
+        generator.bit_type = BitTypes::ImageGeneration;
+        assert!(!generator.draws_images());
     }
 
     #[test]

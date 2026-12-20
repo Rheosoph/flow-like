@@ -2,16 +2,21 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CloudOff, RefreshCw } from "lucide-react";
-import { useMemo, useState } from "react";
+import { type ReactNode, Suspense, lazy, useMemo, useState } from "react";
 import { useAuth } from "react-oidc-context";
+import { useIsMobile } from "../../hooks/use-mobile";
 import { adaptiveRefetchInterval } from "../../lib/adaptive-polling";
 import { getApiOrigin } from "../../lib/api-url";
 import type { IProfile } from "../../lib/schema/profile/profile";
 import { useBackend, useBackendReady } from "../../state/backend-state";
 import { useRequestBotDen } from "../../state/bot-den";
+import { visibleProfileTags } from "../profile-templates/profile-template-model";
 import { Button } from "../ui/button";
 import { Skeleton } from "../ui/skeleton";
 import { createDefaultHomeLayout } from "./catalog";
+import type { PhoneHomeTab } from "./chat-start/home-mode";
+import { HomeModeSwitch } from "./chat-start/home-mode-switch";
+import { useHomeMode } from "./chat-start/use-home-mode";
 import { HomeEditor } from "./home-editor";
 import { normalizeHomeLayout, resolveHomeLayout } from "./home-layout";
 import type { IHomeDefaults, IHomeLayout } from "./types";
@@ -72,7 +77,58 @@ function keepNewerProfile(current: IProfile | undefined, incoming: IProfile) {
 
 const HOME_POLL = adaptiveRefetchInterval({ baseMs: 60_000 });
 
+const ChatStartPage = lazy(() =>
+	import("./chat-start/chat-start-page").then((module) => ({
+		default: module.ChatStartPage,
+	})),
+);
+
+const PhoneAppsHub = lazy(() =>
+	import("./chat-start/phone-apps-hub").then((module) => ({
+		default: module.PhoneAppsHub,
+	})),
+);
+
 export function HomePage() {
+	return (
+		<Suspense fallback={<HomeLoading />}>
+			<HomeModes />
+		</Suspense>
+	);
+}
+
+/**
+ * Home opens on the chat start page or the dashboard. On a wide screen the switch sits top right;
+ * on a phone the shell's bottom tabs pick Chat, Dashboard or Apps (`PhoneTabs`).
+ */
+function HomeModes() {
+	const ready = useBackendReady();
+	const phone = useIsMobile();
+	const { mode, tab, setMode, botParam } = useHomeMode();
+	if (!ready || !mode || !tab) return <HomeLoading />;
+	if (phone) return <PhoneHome tab={tab} botParam={botParam} />;
+	const modeSwitch = <HomeModeSwitch mode={mode} onModeChange={setMode} />;
+	if (mode === "chat")
+		return <ChatStartPage botParam={botParam} modeSwitch={modeSwitch} />;
+	return <DashboardHome modeSwitch={modeSwitch} />;
+}
+
+function PhoneHome({
+	tab,
+	botParam,
+}: Readonly<{ tab: PhoneHomeTab; botParam: string | null }>) {
+	return (
+		<div className="flex min-h-0 min-w-0 flex-1 flex-col">
+			<Suspense fallback={<HomeLoading />}>
+				{tab === "chat" && <ChatStartPage botParam={botParam} />}
+				{tab === "dashboard" && <DashboardHome />}
+				{tab === "apps" && <PhoneAppsHub />}
+			</Suspense>
+		</div>
+	);
+}
+
+function DashboardHome({ modeSwitch }: Readonly<{ modeSwitch?: ReactNode }>) {
 	const backend = useBackend();
 	const auth = useAuth();
 	const viewer = auth?.user?.profile?.sub
@@ -162,7 +218,15 @@ export function HomePage() {
 	};
 	if (!ready || profile.isLoading) return <HomeLoading />;
 	return (
-		<main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+		<main
+			data-home-mode="dashboard"
+			className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+		>
+			{!editing && modeSwitch && (
+				<div className="flex shrink-0 justify-end px-4 pt-3 sm:px-7">
+					{modeSwitch}
+				</div>
+			)}
 			{profile.isError && (
 				<div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/50 bg-muted/40 px-5 py-3 text-xs text-muted-foreground">
 					<span className="flex items-center gap-2">
@@ -198,7 +262,7 @@ export function HomePage() {
 				profileName={profile.data?.name ?? ""}
 				profileDescription={profile.data?.description ?? undefined}
 				profileInterests={profile.data?.interests ?? []}
-				profileTags={profile.data?.tags ?? []}
+				profileTags={visibleProfileTags(profile.data?.tags)}
 				layoutSource={resolved.source}
 				layout={resolved.layout}
 				defaultLayout={inherited.layout}

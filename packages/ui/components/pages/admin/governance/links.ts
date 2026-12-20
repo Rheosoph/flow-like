@@ -1,6 +1,7 @@
 export type GovProjectTab =
 	| "overview"
 	| "uses"
+	| "checks"
 	| "people"
 	| "cost"
 	| "compliance";
@@ -8,10 +9,14 @@ export type GovProjectTab =
 export const GOV_PROJECT_TABS: readonly GovProjectTab[] = [
 	"overview",
 	"uses",
+	"checks",
 	"people",
 	"cost",
 	"compliance",
 ];
+
+/** Search param that scrolls the Board checks tab to one board. */
+export const GOV_BOARD_PARAM = "board";
 
 const BASE = "/admin/governance";
 
@@ -24,6 +29,11 @@ export const govHref = {
 	project: (appId: string, tab?: GovProjectTab) => {
 		const params = new URLSearchParams({ id: appId });
 		if (tab && tab !== "overview") params.set("tab", tab);
+		return `${BASE}/projects?${params.toString()}`;
+	},
+	boardChecks: (appId: string, boardId?: string) => {
+		const params = new URLSearchParams({ id: appId, tab: "checks" });
+		if (boardId) params.set(GOV_BOARD_PARAM, boardId);
 		return `${BASE}/projects?${params.toString()}`;
 	},
 	models: (key?: string) =>

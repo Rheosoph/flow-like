@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>Shared whiteboard</title>
+		<link rel="stylesheet" href="../../common.css" />
+		<style>
+			svg {
+				width: 100%;
+				background: radial-gradient(circle, #ccd5e5 1px, transparent 1px) 0 0/18px 18px #fbfcff;
+				border: 1px solid var(--border);
+				border-radius: var(--radius);
+				cursor: crosshair;
+				touch-action: none;
+				user-select: none;
+			}
+			polyline { fill: none; stroke-width: 5; stroke-linecap: round; stroke-linejoin: round; }
+			#ink { display: inline-block; width: 12px; height: 12px; border-radius: 50%; }
+			#notice { color: var(--muted-foreground); font-size: 12px; }
+		</style>
+	</head>
+	<body>
+		<main>
+			<header>
+				<h1>Shared whiteboard</h1>
+				<div class="actions">
+					<span id="status" role="status">Connecting…</span>
+					<button type="button" id="retry" hidden>Reconnect</button>
+				</div>
+			</header>
+			<svg viewBox="0 0 1000 500" aria-label="Draw here with a pointer or a finger">
+				<g id="layers"></g>
+				<g id="cursors"></g>
+			</svg>
+			<footer>
+				<div class="actions"><span id="ink"></span><span id="people"></span></div>
+				<div class="actions">
+					<button type="button" id="undo">Undo</button>
+					<button type="button" id="clear">Clear mine</button>
+				</div>
+			</footer>
+			<p id="notice" role="status"></p>
+		</main>
+		<script type="module" src="./index.ts"></script>
+	</body>
+</html>

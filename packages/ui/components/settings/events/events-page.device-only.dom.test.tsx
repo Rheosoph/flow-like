@@ -147,6 +147,7 @@ async function mountEditor(
 					getInfo: async () => ({ id: fake.hub.me, dev_mode: false }),
 					updateUser: async () => undefined,
 					getPATs: async () => [],
+					getPricing: async () => ({ tiers: {}, current_tier: "FREE" }),
 					lookupUsers: async (ids: string[]) =>
 						ids.map((id) => ({ id, name: `Person ${id}` })),
 				},

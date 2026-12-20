@@ -131,16 +131,28 @@ async fn apply_deltas<C: ConnectionTrait>(
     db: &C,
     deltas: &BTreeMap<String, Delta>,
 ) -> Result<(), DbErr> {
-    let entries = deltas
+    apply_deltas_with_expiries(db, deltas, &BTreeMap::new()).await
+}
+
+async fn apply_deltas_with_expiries<C: ConnectionTrait>(
+    db: &C,
+    deltas: &BTreeMap<String, Delta>,
+    expiries: &BTreeMap<String, i64>,
+) -> Result<(), DbErr> {
+    let mut changes = deltas.clone();
+    for id in expiries.keys() {
+        changes.entry(id.clone()).or_default();
+    }
+    let entries = changes
         .iter()
-        .filter(|(_, delta)| !delta.is_zero())
+        .filter(|(id, delta)| !delta.is_zero() || expiries.contains_key(*id))
         .collect::<Vec<_>>();
     if entries.is_empty() {
         return Ok(());
     }
-    let mut values = Vec::with_capacity(entries.len() * 4);
+    let mut values = Vec::with_capacity(entries.len() * 5);
     let mut ids = Vec::new();
-    let mut cases = [String::new(), String::new(), String::new()];
+    let mut cases = [String::new(), String::new(), String::new(), String::new()];
     for (id, delta) in entries {
         let n = values.len() + 1;
         ids.push(format!("${n}"));
@@ -149,12 +161,13 @@ async fn apply_deltas<C: ConnectionTrait>(
             delta.cost.into(),
             delta.tokens.into(),
             delta.calls.into(),
+            expiries.get(id).copied().unwrap_or(i64::MAX).into(),
         ]);
         for (offset, case) in cases.iter_mut().enumerate() {
             case.push_str(&format!(" WHEN ${n} THEN ${}::BIGINT", n + offset + 1));
         }
     }
-    db.execute_raw(statement(format!(r#"UPDATE "AppRollingUsage" SET cost=cost+CASE id {} ELSE 0 END,tokens=tokens+CASE id {} ELSE 0 END,calls=calls+CASE id {} ELSE 0 END WHERE id IN ({})"#, cases[0],cases[1],cases[2],ids.join(",")), values)).await?;
+    db.execute_raw(statement(format!(r#"UPDATE "AppRollingUsage" SET cost=cost+CASE id {} ELSE 0 END,tokens=tokens+CASE id {} ELSE 0 END,calls=calls+CASE id {} ELSE 0 END,"nextSweepAt"=LEAST(COALESCE("nextSweepAt",0),CASE id {} ELSE "nextSweepAt" END) WHERE id IN ({})"#, cases[0],cases[1],cases[2],cases[3],ids.join(",")), values)).await?;
     Ok(())
 }
 
@@ -194,6 +207,7 @@ async fn contribute_batch<C: ConnectionTrait>(
     let mut insert_values = Vec::new();
     let mut deletes: Vec<sea_orm::Value> = Vec::new();
     let mut deltas: BTreeMap<String, Delta> = BTreeMap::new();
+    let mut expiries: BTreeMap<String, i64> = BTreeMap::new();
     for (id, target) in targets {
         let old = previous.get(&id);
         if old.is_some() && !replace {
@@ -232,6 +246,10 @@ async fn contribute_batch<C: ConnectionTrait>(
                 tokens.into(),
                 calls.into(),
             ]);
+            expiries
+                .entry(target.counter.id.clone())
+                .and_modify(|next| *next = (*next).min(expiry))
+                .or_insert(expiry);
         } else if old.is_some() {
             deletes.push(id.into());
         } else {
@@ -256,7 +274,7 @@ async fn contribute_batch<C: ConnectionTrait>(
         ))
         .await?;
     }
-    apply_deltas(db, &deltas).await?;
+    apply_deltas_with_expiries(db, &deltas, &expiries).await?;
     Ok(deltas)
 }
 
@@ -597,6 +615,31 @@ async fn maintain_with_db(
     .await
 }
 
+fn due_counters(now: i64) -> Statement {
+    statement(
+        // DSQL adds nullable columns without backfilling existing rows. Each
+        // branch has an indexed bound; legacy rows get scheduled on their first pass.
+        format!(
+            r#"SELECT * FROM (
+            (SELECT * FROM "AppRollingUsage" WHERE "nextSweepAt" IS NULL ORDER BY "sweptAt",id LIMIT {MAINTENANCE_COUNTERS})
+            UNION ALL
+            (SELECT * FROM "AppRollingUsage" WHERE "nextSweepAt"<$1 ORDER BY "nextSweepAt","sweptAt",id LIMIT {MAINTENANCE_COUNTERS})
+        ) AS due ORDER BY "nextSweepAt" NULLS FIRST,"sweptAt",id LIMIT {MAINTENANCE_COUNTERS}"#
+        ),
+        vec![now.into()],
+    )
+}
+
+/// Called under app coordination after a counter is fully caught up. New
+/// contributions bring this deadline forward in the same write as their totals.
+async fn schedule_next_sweep<C: ConnectionTrait>(db: &C, id: &str) -> Result<(), DbErr> {
+    db.execute_raw(statement(
+        r#"UPDATE "AppRollingUsage" SET "nextSweepAt"=COALESCE((SELECT "expiresAt" FROM "AppRollingContribution" WHERE "counterId"=$1 ORDER BY "expiresAt",id LIMIT 1),9223372036854775807) WHERE id=$1"#,
+        vec![id.into()],
+    )).await?;
+    Ok(())
+}
+
 async fn maintain_batch_with_db(
     db: &sea_orm::DatabaseConnection,
     dialect: crate::db::DbDialect,
@@ -606,16 +649,9 @@ async fn maintain_batch_with_db(
     let deadline = tokio::time::Instant::now() + budget;
     let work = async {
         let now = Utc::now().timestamp_millis();
-        // Skip counters that are already ready with no expired contributions so idle
-        // sweeps do not update sweptAt and open transactions on every tick.
-        let rows = Counter::find_by_statement(statement(
-            format!(
-                r#"SELECT u.* FROM "AppRollingUsage" u WHERE u.ready = FALSE OR EXISTS (SELECT 1 FROM "AppRollingContribution" c WHERE c."counterId" = u.id AND c."expiresAt" < $1) ORDER BY u."sweptAt", u.id LIMIT {MAINTENANCE_COUNTERS}"#
-            ),
-            vec![now.into()],
-        ))
-        .all(db)
-        .await?;
+        let rows = Counter::find_by_statement(due_counters(now))
+            .all(db)
+            .await?;
         let mut queue = VecDeque::from(rows);
         for _ in 0..MAINTENANCE_COUNTERS {
             let Some(counter) = queue.pop_front() else {
@@ -629,7 +665,7 @@ async fn maintain_batch_with_db(
             let work = async {
                 let claimed = db
                     .execute_raw(statement(
-                        r#"UPDATE "AppRollingUsage" SET "sweptAt"=$2 WHERE id=$1 AND "sweptAt"=$3"#,
+                        r#"UPDATE "AppRollingUsage" SET "sweptAt"=$2,"nextSweepAt"=$2 WHERE id=$1 AND "sweptAt"=$3"#,
                         vec![
                             counter.id.clone().into(),
                             Utc::now()
@@ -666,6 +702,7 @@ async fn maintain_batch_with_db(
                                 if !expired || !filled {
                                     return Ok(Some(current));
                                 }
+                                schedule_next_sweep(txn, &current.id).await?;
                             }
                             Ok::<_, DbErr>(None)
                         })

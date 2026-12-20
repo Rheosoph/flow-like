@@ -67,6 +67,10 @@ pub struct MailItem {
     pub to: Value,
     #[schema(value_type = Object)]
     pub cc: Value,
+    /// This bot's SMTP envelope recipient, which can differ from the To header.
+    pub recipient: Option<String>,
+    /// The sender's plus tag with its original capitalization.
+    pub recipient_tag: Option<String>,
     pub subject: String,
     pub text: String,
     /// False when the sender could not be verified.
@@ -74,6 +78,12 @@ pub struct MailItem {
     /// File names, types, sizes and workspace handles; a handle opens the file in Files.
     #[schema(value_type = Object)]
     pub attachments: Value,
+    /// The whole plain text in the bot's workspace, when `text` is shortened.
+    #[schema(value_type = Object)]
+    pub text_file: Value,
+    /// The HTML body in the bot's workspace, for received mail that had one.
+    #[schema(value_type = Object)]
+    pub html_file: Value,
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -268,6 +278,13 @@ pub(crate) fn mail_item(entry: &inbox_entry::Model) -> Option<MailItem> {
         _ => return None,
     };
     let field = |name: &str| source.get(name).cloned().unwrap_or(Value::Null);
+    let inbound = |name: &str| {
+        if direction == "in" {
+            source.get(name)?.as_str().map(str::to_owned)
+        } else {
+            None
+        }
+    };
     let text = if direction == "in" {
         source
             .get("text")
@@ -289,6 +306,8 @@ pub(crate) fn mail_item(entry: &inbox_entry::Model) -> Option<MailItem> {
         },
         to: field("to"),
         cc: field("cc"),
+        recipient: inbound("recipient"),
+        recipient_tag: inbound("recipient_tag"),
         subject: source
             .get("subject")
             .and_then(Value::as_str)
@@ -301,6 +320,8 @@ pub(crate) fn mail_item(entry: &inbox_entry::Model) -> Option<MailItem> {
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
         attachments: field("attachments"),
+        text_file: field("text_file"),
+        html_file: field("html_file"),
     })
 }
 

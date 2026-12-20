@@ -1,0 +1,19 @@
+use log::{ info }
+
+@description("Vector results") @category("Parity")
+let vectors = [0.0]
+@description("Vector scalars") @category("Parity")
+let scalars = [0.0]
+
+eventsSimple() {
+    const sum = math::vector::add({ vector1: [1.0, 2.5, -4.0], vector2: [3, 0.5, 4.0] })
+    const scaled = math::vector::multiply({ vector1: sum, vector2: [0.5, 2.0, 1.0] })
+    const unit = math::vector::normalize({ vector: scaled })
+    vectors = math::vector::subtract({ vector1: unit, vector2: [0.0, 1.0, 0.0] })
+    scalars = [
+        math::vector::dot({ vector1: sum, vector2: scaled }),
+        math::vector::cosineSimilarity({ vector1: sum, vector2: scaled }),
+    ]
+    info(`zero ${math::vector::cosineSimilarity({ vector1: [0.0, 0.0], vector2: [1.0, 2.0] })}`)
+    info(`cross ${math::vector::cross({ vector1: [1.0, 0.0, 0.0], vector2: [0.0, 1.0, 0.0] })}`)
+}

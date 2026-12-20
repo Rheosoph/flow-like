@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>Live orders</title>
+		<link rel="stylesheet" href="../../common.css" />
+		<style>
+			#summary {
+				display: grid;
+				grid-template-columns: minmax(0, 2fr) 1fr;
+				background: var(--secondary);
+				gap: 12px;
+				padding: 14px;
+				border-radius: var(--radius);
+			}
+			strong { display: block; font-size: clamp(18px, 4vw, 26px); letter-spacing: -0.035em; overflow-wrap: anywhere; }
+			table { width: 100%; border-collapse: collapse; }
+			th, td { text-align: left; padding: 8px 4px; border-bottom: 1px solid var(--border); }
+			th { color: var(--muted-foreground); font-size: 12px; font-weight: 500; }
+			th:last-child, td:last-child { text-align: right; }
+			td:first-child { overflow-wrap: anywhere; max-width: 20ch; }
+			td[data-state] { text-transform: capitalize; }
+			td[data-state]::before { content: ""; display: inline-block; margin-right: 6px; width: 7px; height: 7px; border-radius: 50%; background: #e6a438; }
+			td[data-state="paid"]::before { background: #15af85; }
+			td[data-state="refunded"]::before { background: #9876da; }
+			#empty { padding: 18px 0; color: var(--muted-foreground); text-align: center; }
+			@media (max-width: 400px) { :is(th,td):nth-child(3) {display: none;} }
+		</style>
+	</head>
+	<body>
+		<main>
+			<header>
+				<h1>Live orders</h1>
+				<div class="actions">
+					<span id="status" role="status">Connecting…</span>
+					<button type="button" id="retry" hidden>Reconnect</button>
+				</div>
+			</header>
+			<div id="summary" aria-live="polite">
+				<div><small>Paid total · USD</small><strong id="paid">$0.00</strong></div>
+				<div><small>Orders</small><strong id="count">0</strong></div>
+			</div>
+			<table aria-label="Recent orders">
+				<thead><tr><th>Order</th><th>Status</th><th>Updated</th><th>Amount</th></tr></thead>
+				<tbody></tbody>
+			</table>
+			<p id="empty">Waiting for the first order…</p>
+			<footer>
+				<p id="note">Totals cover up to 50 recent orders.</p>
+				<button type="button" id="sample" hidden>Show sample orders</button>
+			</footer>
+		</main>
+		<script type="module" src="./index.ts"></script>
+	</body>
+</html>

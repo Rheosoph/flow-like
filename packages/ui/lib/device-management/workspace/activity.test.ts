@@ -211,9 +211,16 @@ describe("persistence", () => {
 		};
 		const id = tray.start(item({ label }));
 		expect(
-			h.create().list().find((entry) => entry.id === id)?.label,
+			h
+				.create()
+				.list()
+				.find((entry) => entry.id === id)?.label,
 		).toEqual(label);
-		for (const value of [{ secret: "private" }, "x".repeat(513), Infinity]) {
+		for (const value of [
+			{ secret: "private" },
+			"x".repeat(513),
+			Number.POSITIVE_INFINITY,
+		]) {
 			expect(() =>
 				tray.start(
 					item({

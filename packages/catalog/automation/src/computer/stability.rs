@@ -2,7 +2,7 @@ use crate::types::handles::AutomationSession;
 use crate::types::screen_frame::ScreenFrame;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -251,17 +251,6 @@ fn add_threshold_pin(node: &mut Node, description: &str, default: f64) {
         .set_default_value(Some(json!(default)));
 }
 
-fn watch_scores() -> NodeScores {
-    NodeScores::new()
-        .set_privacy(3)
-        .set_security(5)
-        .set_performance(5)
-        .set_governance(5)
-        .set_reliability(8)
-        .set_cost(9)
-        .build()
-}
-
 #[cfg(feature = "execute")]
 async fn timing(
     context: &ExecutionContext,
@@ -312,10 +301,10 @@ impl NodeLogic for ComputerWaitScreenStableNode {
             "Captures a display or desktop region repeatedly until consecutive frames stop changing for Stable (ms), e.g. after a page load or animation. Frames are compared on a downsampled grayscale copy",
             "Automation/Computer/Wait",
         );
+        node.set_effects(&[]);
         node.set_version(1);
         node.set_flowscript_name("computer", "waitScreenStable");
         node.add_icon("/flow/icons/computer.svg");
-        node.set_scores(watch_scores());
         node.set_only_offline(true);
 
         add_watch_pins(&mut node);
@@ -466,10 +455,10 @@ impl NodeLogic for ComputerWaitScreenChangeNode {
             "Verifies that an action had a visible effect: compares a display or desktop region against a baseline until at least Threshold of it has changed, or times out. Connect Baseline to a screenshot of the same area taken before the action to also catch instant changes; otherwise the baseline is captured when this node starts",
             "Automation/Computer/Wait",
         );
+        node.set_effects(&[]);
         node.set_version(1);
         node.set_flowscript_name("computer", "waitScreenChange");
         node.add_icon("/flow/icons/computer.svg");
-        node.set_scores(watch_scores());
         node.set_only_offline(true);
 
         add_watch_pins(&mut node);

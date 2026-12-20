@@ -2,6 +2,8 @@
 
 use std::sync::Arc;
 
+use bytes::Bytes;
+use futures::stream::BoxStream;
 use google_cloud_auth::credentials::{CacheableResource, Credentials};
 use http::{Extensions, HeaderMap};
 use reqwest::{StatusCode, Url, header::CONTENT_TYPE};
@@ -222,14 +224,47 @@ impl VertexClient {
         url: &Url,
         body: &GenerateContentRequest,
     ) -> Result<Result<reqwest::Response, Rejection>, CompletionError> {
-        let headers = self.auth_headers().await?;
-        let payload = if self.request_params.is_empty() {
+        let media = crate::media_capture::current().filter(|media| media.asks());
+        let payload = if self.request_params.is_empty() && media.is_none() {
             serde_json::to_vec(body)?
         } else {
             let mut body = serde_json::to_value(body)?;
+            if let Some(media) = &media {
+                media.ask_in(&mut body);
+            }
             self.request_params.apply(&mut body);
             serde_json::to_vec(&body)?
         };
+        self.send_payload(url, payload).await
+    }
+
+    /// Posts `body` to `model` as written, for requests Rig's types cannot describe, and
+    /// returns the answer.
+    pub(crate) async fn generate_json(
+        &self,
+        model: &str,
+        body: &Value,
+    ) -> Result<Value, CompletionError> {
+        let url = self.endpoint(model, false)?;
+        let response = self
+            .send_payload(&url, serde_json::to_vec(body)?)
+            .await?
+            .map_err(Rejection::into_error)?;
+        let bytes = response.bytes().await.map_err(|error| {
+            CompletionError::ProviderError(format!(
+                "Reading the Vertex AI response failed: {}",
+                describe_http_error(error)
+            ))
+        })?;
+        Ok(serde_json::from_slice(&bytes)?)
+    }
+
+    async fn send_payload(
+        &self,
+        url: &Url,
+        payload: Vec<u8>,
+    ) -> Result<Result<reqwest::Response, Rejection>, CompletionError> {
+        let headers = self.auth_headers().await?;
         let response = self
             .inner
             .http
@@ -337,8 +372,16 @@ impl CompletionModel for VertexCompletionModel {
         request: CompletionRequest,
     ) -> Result<StreamingCompletionResponse<Self::StreamingResponse>, CompletionError> {
         let response = self.send(request, true).await?;
+        let body: BoxStream<'static, reqwest::Result<Bytes>> = match crate::media_capture::current()
+        {
+            Some(media) => Box::pin(crate::media_capture::tap_stream(
+                media,
+                Box::pin(response.bytes_stream()),
+            )),
+            None => Box::pin(response.bytes_stream()),
+        };
         Ok(StreamingCompletionResponse::stream(Box::pin(sse_items(
-            response.bytes_stream(),
+            body,
         ))))
     }
 }

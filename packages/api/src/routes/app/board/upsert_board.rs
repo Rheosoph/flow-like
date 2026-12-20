@@ -208,10 +208,10 @@ async fn save_metadata(
 
 async fn record_board_score(state: &AppState, app_id: &str, board: &Board) {
     if let Err(err) =
-        crate::routes::app::board::scoring::persist_board_score(&state.db, app_id, board).await
+        crate::routes::app::board::summary_row::persist_board_summary(state, app_id, board).await
     {
         tracing::warn!(
-            "failed to persist board score for {app_id}/{}: {err:?}",
+            "failed to persist board summary for {app_id}/{}: {err:?}",
             board.id
         );
     }

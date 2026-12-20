@@ -1,6 +1,6 @@
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::{PinOptions, ValueType},
     variable::VariableType,
 };
@@ -152,16 +152,6 @@ impl NodeLogic for PlanRouteNode {
             Some(GeometryKind::LineString),
         )
         .set_value_type(ValueType::Array);
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(7)
-                .set_security(9)
-                .set_performance(7)
-                .set_reliability(8)
-                .set_cost(10)
-                .build(),
-        );
 
         node
     }

@@ -5,13 +5,13 @@
  * Every token is opaque: the client stores what the server sent and echoes it back. It never
  * derives one.
  */
+import type { INodeEffect } from "../board-assessment";
 import type {
 	IComment,
 	IExecutionMode,
 	IExecutionStage,
 	ILayer,
 	ILogLevel,
-	INodeScores,
 	INodeWasm,
 	IPinOptions,
 	IPinType,
@@ -120,7 +120,7 @@ export interface ISyncNode {
 	category?: string | null;
 	icon?: string | null;
 	docs?: string | null;
-	scores?: INodeScores | null;
+	effects?: INodeEffect[] | null;
 	long_running?: boolean | null;
 	event_callback?: boolean | null;
 	only_offline?: boolean | null;

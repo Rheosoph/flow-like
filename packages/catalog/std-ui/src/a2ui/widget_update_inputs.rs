@@ -11,7 +11,7 @@ use flow_like::a2ui::micro_widget::{
 use flow_like::flow::{
     board::Board,
     execution::{LogLevel, context::ExecutionContext},
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     variable::VariableType,
 };
 use flow_like_types::{Value, async_trait, json::json};
@@ -60,16 +60,6 @@ impl NodeLogic for WidgetUpdateInputs {
         );
         node.set_flowscript_name("ui", "widgetUpdateInputs");
         node.add_icon("/flow/icons/a2ui.svg");
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(8)
-                .set_security(8)
-                .set_performance(8)
-                .set_governance(7)
-                .set_reliability(8)
-                .set_cost(9)
-                .build(),
-        );
 
         node.add_input_pin("exec_in", "▶", "Execution input", VariableType::Execution);
 

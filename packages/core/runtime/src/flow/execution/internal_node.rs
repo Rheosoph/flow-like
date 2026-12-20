@@ -1,19 +1,29 @@
 use crate::flow::{
+    compiled::{format::NONE_IDX, plan::PlanNode},
     node::{Node, NodeLogic, NodeState},
     pin::PinType,
-    utils::{InlineVisitedPins, evaluate_pin_value},
+    utils::{InlineKeySet, InlineVisitedPins, evaluate_pin_value, guard_set},
     variable::VariableType,
 };
 use ahash::{AHashMap, AHashSet};
 use flow_like_types::{Value, json::json, sync::Mutex, utils::ptr_key};
-use std::sync::{Arc, Weak, atomic::AtomicU64};
+use std::sync::{Arc, OnceLock, Weak, atomic::AtomicU64};
 
-use super::{LogLevel, context::ExecutionContext, internal_pin::InternalPin, log::LogMessage};
+use super::{
+    LogLevel,
+    context::{DetachedSubContext, ExecutionContext, LentSubContext},
+    drive::Parked,
+    inline::{Inline, InlineIo, node_logs},
+    internal_pin::InternalPin,
+    log::LogMessage,
+    plan_run::RunPlan,
+    trace::VisitTime,
+};
 
 #[cfg(test)]
 mod offline_tests;
 
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InternalNodeError {
     DependencyFailed(String),
     ExecutionFailed(String),
@@ -360,17 +370,88 @@ mod tests {
 pub struct ExecutionTarget {
     pub node: Arc<InternalNode>,
     pub through_pins: Vec<Arc<InternalPin>>,
+    /// The node's frames when it drives its chains on the engine's steps and has not ended.
+    pub(crate) parked: Option<Arc<ParkedFrames>>,
+}
+
+/// A strand's driving node between two steps: see [`Frames`].
+pub(crate) struct ParkedFrames {
+    /// How many units the frames have run, which tells two of their states apart.
+    pub(crate) units: u64,
+    pub(crate) frames: std::sync::Mutex<Option<Parked>>,
+}
+
+/// How [`InternalNode::trigger_node`] left its node.
+pub(crate) enum Triggered {
+    /// The node ran; the targets of its active exec outputs follow.
+    Ran,
+    /// The node failed and its error branch took the failure.
+    Handled,
+    /// The node drives its chains and parked in its context for the engine to step.
+    Parked,
+}
+
+/// A node of a walk that parked as a driving node, with its child context.
+pub(crate) struct ParkedNode {
+    pub(crate) target: ExecutionTarget,
+    pub(crate) context: Box<DetachedSubContext>,
+    pub(crate) guard: Option<AHashSet<String>>,
+}
+
+/// A successor walk: depth first, each node at most once. A walk started after a node
+/// never holds that node in `seen`.
+pub(crate) struct Walk {
+    pub(crate) stack: Vec<ExecutionTarget>,
+    pub(crate) seen: InlineKeySet<32>,
+}
+
+impl Walk {
+    pub(crate) fn new(stack: Vec<ExecutionTarget>, seen: InlineKeySet<32>) -> Self {
+        Self { stack, seen }
+    }
+
+    /// Drops the targets on top of the stack the walk already ran. `false` when none is
+    /// left to run.
+    pub(crate) fn skip_seen(&mut self) -> bool {
+        while let Some(top) = self.stack.last() {
+            if !self.seen.contains(Arc::as_ptr(&top.node) as usize) {
+                return true;
+            }
+            self.stack.pop();
+        }
+        false
+    }
+
+    /// The next target the walk has not run, now counted as run.
+    pub(crate) fn next_target(&mut self) -> Option<ExecutionTarget> {
+        while let Some(next) = self.stack.pop() {
+            if self.seen.insert(Arc::as_ptr(&next.node) as usize) {
+                return Some(next);
+            }
+        }
+        None
+    }
 }
 
 impl ExecutionTarget {
     async fn to_sub_context(&self, ctx: &mut ExecutionContext) -> ExecutionContext {
         let mut sub = ctx.create_sub_context(&self.node).await;
-        sub.started_by = if self.through_pins.is_empty() {
+        sub.started_by = self.started_by();
+        sub
+    }
+
+    pub(crate) fn lend_sub_context<'a>(&self, ctx: &'a mut ExecutionContext) -> LentSubContext<'a> {
+        let mut sub = ctx.lend_sub_context(&self.node);
+        sub.child().started_by = self.started_by();
+        sub
+    }
+
+    fn started_by(&self) -> Option<Vec<Arc<InternalPin>>> {
+        if self.through_pins.is_empty() {
             None
         } else {
             Some(self.through_pins.clone())
-        };
-        sub
+        }
     }
 }
 
@@ -415,6 +496,7 @@ fn push_execution_target(
     targets.push(ExecutionTarget {
         node,
         through_pins: vec![through_pin],
+        parked: None,
     });
 }
 
@@ -438,7 +520,7 @@ fn visit_execution_connection(
 /// The common case has one active execution output and direct connections. It needs only
 /// the returned target vectors; relay traversal and cycle tracking stay allocation-free for
 /// short chains.
-fn targets_for_single_exec_output(pin: &Arc<InternalPin>) -> Vec<ExecutionTarget> {
+pub(crate) fn targets_for_single_exec_output(pin: &Arc<InternalPin>) -> Vec<ExecutionTarget> {
     let connections = pin.connected_to();
     let mut targets = Vec::with_capacity(connections.len());
     let mut visited = InlineVisitedPins::<16>::new();
@@ -457,6 +539,66 @@ fn targets_for_single_exec_output(pin: &Arc<InternalPin>) -> Vec<ExecutionTarget
     }
 
     targets
+}
+
+/// Targets when several execution outputs fired: each output's connections are walked as a
+/// stack, and targets are grouped by node in the order they are first reached.
+pub(crate) fn targets_for_exec_outputs(outputs: &[Arc<InternalPin>]) -> Vec<ExecutionTarget> {
+    // node_ptr -> (node_arc, pins_vec, seen_pin_ptrs)
+    type ExecTargetGroups =
+        AHashMap<usize, (Arc<InternalNode>, Vec<Arc<InternalPin>>, AHashSet<usize>)>;
+    let mut groups: ExecTargetGroups = AHashMap::with_capacity(outputs.len().saturating_mul(2));
+    let mut group_order: Vec<usize> = Vec::with_capacity(groups.len());
+    let mut visited_pins: AHashSet<usize> = AHashSet::with_capacity(64);
+    let mut stack: Vec<Weak<InternalPin>> = Vec::with_capacity(64);
+
+    for pin in outputs {
+        visited_pins.clear();
+        stack.clear();
+        stack.extend(pin.connected_to().iter().cloned());
+
+        while let Some(next_weak) = stack.pop() {
+            let Some(pin_arc) = next_weak.upgrade() else {
+                continue;
+            };
+            let pkey = ptr_key(&pin_arc);
+            if !visited_pins.insert(pkey) {
+                continue;
+            }
+
+            if let Some(node_w) = pin_arc.node() {
+                if let Some(parent) = node_w.upgrade() {
+                    let nkey = ptr_key(&parent);
+                    let entry = groups.entry(nkey).or_insert_with(|| {
+                        group_order.push(nkey);
+                        (
+                            parent.clone(),
+                            Vec::with_capacity(2),
+                            AHashSet::with_capacity(4),
+                        )
+                    });
+                    if entry.2.insert(pkey) {
+                        entry.1.push(pin_arc.clone());
+                    }
+                }
+            } else {
+                stack.extend(pin_arc.connected_to().iter().cloned());
+            }
+        }
+    }
+
+    let mut out = Vec::with_capacity(groups.len());
+    for nkey in group_order {
+        let Some((node, pins, _seen)) = groups.remove(&nkey) else {
+            continue;
+        };
+        out.push(ExecutionTarget {
+            node,
+            through_pins: pins,
+            parked: None,
+        });
+    }
+    out
 }
 
 async fn exec_deps_from_map(
@@ -478,15 +620,15 @@ async fn exec_deps_from_map(
         }
     }
 
-    let mut scheduled: AHashSet<usize> = AHashSet::with_capacity(stack.len().saturating_mul(2));
-    let mut visiting: AHashSet<usize> = AHashSet::with_capacity(stack.len().saturating_mul(2));
+    let mut scheduled = InlineKeySet::<32>::new();
+    let mut visiting = InlineKeySet::<32>::new();
 
     while let Some((n, phase)) = stack.pop() {
         let n_ptr = ptr_key(&n);
 
         match phase {
             Phase::Enter => {
-                if scheduled.contains(&n_ptr) {
+                if scheduled.contains(n_ptr) {
                     continue;
                 }
                 if !visiting.insert(n_ptr) {
@@ -499,7 +641,7 @@ async fn exec_deps_from_map(
                 if let Some(children) = dependencies.get(n.node_id()) {
                     for c in children.iter() {
                         let c_ptr = ptr_key(c);
-                        if scheduled.contains(&c_ptr) {
+                        if scheduled.contains(c_ptr) {
                             continue;
                         }
                         stack.push((c.clone(), Phase::Enter));
@@ -507,8 +649,8 @@ async fn exec_deps_from_map(
                 }
             }
             Phase::Exit => {
-                visiting.remove(&n_ptr);
-                if scheduled.contains(&n_ptr) {
+                visiting.remove(n_ptr);
+                if scheduled.contains(n_ptr) {
                     continue;
                 }
 
@@ -525,17 +667,17 @@ async fn exec_deps_from_map(
                     continue;
                 }
 
-                let mut sub = ctx.create_sub_context(&n).await;
                 let mut log_message = start_debug_log(ctx, || {
                     format!("Triggering mapped dependency: {}", n.node_name())
                 });
-
-                // Reuse your non-recursive single-node runner
-                let res = run_node_logic_only(&mut sub, recursion_guard).await;
-
-                finish_debug_log(ctx, &mut log_message);
-                sub.end_trace();
-                ctx.push_sub_context(&mut sub);
+                let mut sub = ctx.lend_sub_context(&n);
+                sub.capture_debug_variables().await;
+                let res = run_node_logic_only(sub.child(), recursion_guard).await;
+                finish_debug_log(sub.parent(), &mut log_message);
+                if res.is_err() {
+                    sub.child().end_trace();
+                }
+                sub.finish();
 
                 if let Err(err) = res {
                     let message = format!(
@@ -555,10 +697,17 @@ async fn exec_deps_from_map(
     Ok(())
 }
 
-async fn run_node_logic_only(
+/// A node between the start and the end of its run: see [`begin_node`].
+pub(crate) struct NodeStart {
+    pub(crate) debug_log: Option<LogMessage>,
+}
+
+/// The part of a node's run before its logic. `None` when the recursion guard holds the
+/// node, which then counts as run without running.
+async fn begin_node(
     ctx: &mut ExecutionContext,
     recursion_guard: &mut Option<AHashSet<String>>,
-) -> flow_like_types::Result<(), InternalNodeError> {
+) -> flow_like_types::Result<Option<NodeStart>, InternalNodeError> {
     // Check for cancellation before starting
     if ctx.is_cancelled() {
         ctx.log_message("Execution cancelled before node started", LogLevel::Warn);
@@ -585,7 +734,7 @@ async fn run_node_logic_only(
     }
 
     if recursion_guard.is_none() {
-        *recursion_guard = Some(AHashSet::new());
+        *recursion_guard = Some(guard_set());
     }
     if let Some(guard) = recursion_guard {
         if guard.contains(node.node_id()) {
@@ -593,13 +742,12 @@ async fn run_node_logic_only(
                 format!("Recursion detected for: {}", node.node_id())
             });
             ctx.end_trace();
-            return Ok(());
+            return Ok(None);
         }
         guard.insert(node.node_id().to_string());
     }
 
-    let logic = node.logic.clone();
-    let mut log_message = start_debug_log(ctx, || {
+    let debug_log = start_debug_log(ctx, || {
         format!(
             "Starting Node Execution: {} [{}]",
             node.node_name(),
@@ -608,7 +756,16 @@ async fn run_node_logic_only(
     });
 
     ctx.increment_nodes_executed();
-    let result = logic.run(ctx).await;
+    Ok(Some(NodeStart { debug_log }))
+}
+
+/// The part of a node's run after its logic, which ended with `result`.
+pub(crate) async fn end_node(
+    ctx: &mut ExecutionContext,
+    start: NodeStart,
+    result: flow_like_types::Result<()>,
+) -> flow_like_types::Result<(), InternalNodeError> {
+    let mut log_message = start.debug_log;
 
     // Check for cancellation after node execution
     if ctx.is_cancelled() {
@@ -637,6 +794,205 @@ async fn run_node_logic_only(
     Ok(())
 }
 
+/// Runs the node of `ctx`. A driving node that parks (see [`ExecutionContext::drive_frames`])
+/// leaves its run open: `ctx.parked_drive` holds it, and [`end_node`] ends it later.
+async fn run_node_logic_only(
+    ctx: &mut ExecutionContext,
+    recursion_guard: &mut Option<AHashSet<String>>,
+) -> flow_like_types::Result<(), InternalNodeError> {
+    let Some(start) = begin_node(ctx, recursion_guard).await? else {
+        return Ok(());
+    };
+    let node = ctx.node.clone();
+    let inlined = ctx
+        .plan
+        .clone()
+        .and_then(|plan| try_inline(ctx, &plan, &node));
+    let result = match inlined {
+        Some(logs) => {
+            ctx.push_logs(logs);
+            Ok(())
+        }
+        None => node.logic.run(ctx).await,
+    };
+    if result.is_ok()
+        && let Some(parked) = ctx.parked_drive.0.as_mut()
+    {
+        parked.start = Some(start);
+        return Ok(());
+    }
+    end_node(ctx, start, result).await
+}
+
+/// Whether inline ops may stand in for sub contexts of `context`: no debug trace, no
+/// streamed node states, no byte scope to promote into, not cancelled.
+fn inline_allowed(context: &ExecutionContext) -> bool {
+    context.log_level > LogLevel::Debug
+        && !context.stream_state
+        && !context.has_byte_scope()
+        && !context.is_cancelled()
+}
+
+fn inline_io<'a>(
+    context: &'a mut ExecutionContext,
+    plan: &'a RunPlan,
+    node: &'a InternalNode,
+) -> InlineIo<'a> {
+    let scope = context.inline_scope();
+    let variables = plan.inline_variables(&context.variables, context.local_variables.as_deref());
+    InlineIo::new(
+        node,
+        context.context_pin_overrides.as_mut(),
+        variables,
+        scope,
+    )
+}
+
+/// Runs `node`'s inline op against `context`'s pins: the lines it logged, or `None` when it
+/// has to run through its logic.
+fn try_inline(
+    context: &mut ExecutionContext,
+    plan: &RunPlan,
+    node: &InternalNode,
+) -> Option<Vec<LogMessage>> {
+    let op = plan.plan_node(node)?.inline.clone()?;
+    if !inline_allowed(context) {
+        return None;
+    }
+    let mut io = inline_io(context, plan, node);
+    match op.run(&mut io) {
+        Inline::Done => Some(node_logs(&mut io.take_logs(), &node.meta.id)),
+        Inline::Fallback => None,
+    }
+}
+
+/// Runs pure `node` through its inline op in place of a sub context of `context`. `false`
+/// when it has to run through its logic.
+fn run_inline(
+    context: &mut ExecutionContext,
+    plan: &RunPlan,
+    node: &Arc<InternalNode>,
+    at: &mut VisitTime,
+) -> bool {
+    let Some(logs) = try_inline(context, plan, node) else {
+        return false;
+    };
+    context.increment_nodes_executed();
+    context.record_node(&node.meta.id, logs, at);
+    true
+}
+
+/// Runs `node`'s activation, its pure program and then the node, through inline ops in
+/// `context`'s scope, and records it the way merging the node's sub context would: the
+/// node's trace first, then its pure parents'. `false` when a node needs its logic.
+fn activate_planned(
+    context: &mut ExecutionContext,
+    plan: &RunPlan,
+    planned: &PlanNode,
+    node: &InternalNode,
+) -> bool {
+    if !planned.inline_activation || !inline_allowed(context) {
+        return false;
+    }
+    let mut io = inline_io(context, plan, node);
+    if !plan.run_activation(planned, node, &mut io) {
+        return false;
+    }
+    let logs = io.take_logs();
+    record_activation(context, plan, planned, node, logs);
+    true
+}
+
+/// Records an activation of `node` as merging its sub context would: the node's trace first,
+/// then its pure parents'.
+fn record_activation(
+    context: &mut ExecutionContext,
+    plan: &RunPlan,
+    planned: &PlanNode,
+    node: &InternalNode,
+    mut logs: Vec<(Arc<str>, LogMessage)>,
+) {
+    let mut at = VisitTime::default();
+    context.record_node(&node.meta.id, node_logs(&mut logs, &node.meta.id), &mut at);
+    for &parent in planned.pure_program.iter() {
+        let parent = &plan.node(parent).meta.id;
+        context.record_node(parent, node_logs(&mut logs, parent), &mut at);
+    }
+    context.add_nodes_executed(planned.pure_program.len() as u64 + 1);
+}
+
+/// The update `node` and the variable write after it as one fused update (see
+/// [`RunPlan::run_fused`]), recorded as a successor walk records the two activations. The
+/// write joins `seen`, as the walk would have taken it in next. `None` when the two have to
+/// run apart, among others when the walk has already seen the write and would skip it.
+fn activate_fused(
+    context: &mut ExecutionContext,
+    plan: &RunPlan,
+    planned: &PlanNode,
+    node: &InternalNode,
+    seen: &mut InlineKeySet<32>,
+) -> Option<Vec<ExecutionTarget>> {
+    let fused = planned.fused.as_ref()?;
+    let write = plan.node(fused.write);
+    let write_key = Arc::as_ptr(write) as usize;
+    let write_planned = plan.plan_node(write)?;
+    if seen.contains(write_key) || !inline_allowed(context) {
+        return None;
+    }
+    let mut io = inline_io(context, plan, node);
+    if !plan.run_fused(planned, node, &mut io) {
+        return None;
+    }
+    let logs = io.take_logs();
+    record_activation(context, plan, planned, node, logs);
+    record_activation(context, plan, write_planned, write, Vec::new());
+    seen.insert(write_key);
+    Some(plan.exec_targets(write_planned, context.context_pin_overrides.as_ref()))
+}
+
+/// The activation of `target` in a trigger's successor walk, on inline ops alone. Returns
+/// the successors, or `None` for the generic activation.
+fn activate_inline(
+    context: &mut ExecutionContext,
+    target: &ExecutionTarget,
+    seen: &mut InlineKeySet<32>,
+) -> Option<Vec<ExecutionTarget>> {
+    let plan = context.plan.clone()?;
+    let planned = plan.plan_node(&target.node)?;
+    if let Some(successors) = activate_fused(context, &plan, planned, &target.node, seen) {
+        return Some(successors);
+    }
+    activate_planned(context, &plan, planned, &target.node)
+        .then(|| plan.exec_targets(planned, context.context_pin_overrides.as_ref()))
+}
+
+/// The entry activation of [`InternalNode::trigger_child`] on inline ops alone, recorded in
+/// `context` itself, which is what the child context would have merged back. `None` when
+/// the node needs a child: no inline activation, or a node of it already in `guard`.
+pub(crate) fn activate_child_inline(
+    context: &mut ExecutionContext,
+    node: &InternalNode,
+    guard: Option<&AHashSet<String>>,
+    seen: &mut InlineKeySet<32>,
+) -> Option<Vec<ExecutionTarget>> {
+    let plan = context.plan.clone()?;
+    let planned = plan.plan_node(node)?;
+    if let Some(guard) = guard
+        && (guard.contains(node.node_id())
+            || planned
+                .pure_program
+                .iter()
+                .any(|&parent| guard.contains(plan.node(parent).node_id())))
+    {
+        return None;
+    }
+    if let Some(successors) = activate_fused(context, &plan, planned, node, seen) {
+        return Some(successors);
+    }
+    activate_planned(context, &plan, planned, node)
+        .then(|| plan.exec_targets(planned, context.context_pin_overrides.as_ref()))
+}
+
 async fn ensure_node_execution(
     context: &mut ExecutionContext,
 ) -> flow_like_types::Result<(), InternalNodeError> {
@@ -652,69 +1008,191 @@ async fn ensure_node_execution(
     Ok(())
 }
 
-// --- Helper: collect *pure* parent nodes for a given InternalNode ------------------
-async fn pure_parents_for_memo(
-    node: &Arc<InternalNode>,
-    memo: &mut AHashMap<usize, Vec<Arc<InternalNode>>>,
-) -> flow_like_types::Result<Vec<Arc<InternalNode>>> {
-    let key = ptr_key(node);
-    if let Some(v) = memo.get(&key) {
-        return Ok(v.clone());
+/// Pure nodes feeding `node`'s data inputs, following relay pins, deduplicated in first-seen
+/// order. The graph is immutable once a run is built, so this is computed once per node.
+/// A graph the pure-dependency walk can run over: the run's nodes, or a plan's node indices.
+pub(crate) trait PureGraph {
+    type Node: Clone;
+    fn key(&self, node: &Self::Node) -> usize;
+    fn for_each_pure_parent(&self, node: &Self::Node, visit: impl FnMut(Self::Node));
+}
+
+pub(crate) enum PureStep<N> {
+    Run(N),
+    Cycle,
+}
+
+/// The order in which a node's pure dependencies run: depth first, every node after its own
+/// pure parents and at most once. The interpreter and the execution plan both use this walk,
+/// so they schedule pure nodes identically, including how far a cycle lets them get.
+pub(crate) struct PureWalk<N> {
+    stack: Vec<(N, bool)>,
+    scheduled: InlineKeySet<32>,
+    visiting: InlineKeySet<32>,
+}
+
+impl<N: Clone> PureWalk<N> {
+    pub(crate) fn new(roots: impl IntoIterator<Item = N>) -> Self {
+        let stack: Vec<(N, bool)> = roots.into_iter().map(|root| (root, false)).collect();
+        Self {
+            stack,
+            scheduled: InlineKeySet::new(),
+            visiting: InlineKeySet::new(),
+        }
     }
 
+    pub(crate) fn next<G: PureGraph<Node = N>>(&mut self, graph: &G) -> Option<PureStep<N>> {
+        while let Some((node, exiting)) = self.stack.pop() {
+            let key = graph.key(&node);
+            if exiting {
+                self.visiting.remove(key);
+                if self.scheduled.insert(key) {
+                    return Some(PureStep::Run(node));
+                }
+                continue;
+            }
+            if self.scheduled.contains(key) {
+                continue;
+            }
+            if !self.visiting.insert(key) {
+                return Some(PureStep::Cycle);
+            }
+            self.stack.push((node.clone(), true));
+            let scheduled = &self.scheduled;
+            let stack = &mut self.stack;
+            graph.for_each_pure_parent(&node, |parent| {
+                if !scheduled.contains(graph.key(&parent)) {
+                    stack.push((parent, false));
+                }
+            });
+        }
+        None
+    }
+}
+
+/// The pure nodes an activation runs before its node: planned, or walked from the graph.
+/// Lives on the stack for one dependency walk, so boxing the walk would only add an
+/// allocation to the interpreter path.
+#[allow(clippy::large_enum_variant)]
+enum PureSchedule<'a> {
+    Planned {
+        plan: &'a RunPlan,
+        program: std::slice::Iter<'a, u32>,
+        cycle: bool,
+    },
+    Walk(PureWalk<Arc<InternalNode>>),
+}
+
+impl<'a> PureSchedule<'a> {
+    /// `None` when `node` has no pure parents.
+    fn of(node: &Arc<InternalNode>, plan: Option<&'a RunPlan>) -> Option<Self> {
+        if let Some(plan) = plan
+            && let Some(planned) = plan.plan_node(node)
+        {
+            let empty = planned.pure_program.is_empty() && !planned.pure_cycle;
+            return (!empty).then(|| Self::Planned {
+                plan,
+                program: planned.pure_program.iter(),
+                cycle: planned.pure_cycle,
+            });
+        }
+        let roots = node.pure_parents();
+        (!roots.is_empty())
+            .then(|| Self::Walk(PureWalk::new(roots.iter().filter_map(Weak::upgrade))))
+    }
+
+    fn next(&mut self) -> Option<PureStep<Arc<InternalNode>>> {
+        match self {
+            Self::Planned {
+                plan,
+                program,
+                cycle,
+            } => match program.next() {
+                Some(&node) => Some(PureStep::Run(plan.node(node).clone())),
+                None => std::mem::take(cycle).then_some(PureStep::Cycle),
+            },
+            Self::Walk(walk) => walk.next(&RunPureGraph),
+        }
+    }
+}
+
+struct RunPureGraph;
+
+impl PureGraph for RunPureGraph {
+    type Node = Arc<InternalNode>;
+
+    fn key(&self, node: &Arc<InternalNode>) -> usize {
+        ptr_key(node)
+    }
+
+    fn for_each_pure_parent(
+        &self,
+        node: &Arc<InternalNode>,
+        mut visit: impl FnMut(Arc<InternalNode>),
+    ) {
+        for parent in node.pure_parents() {
+            if let Some(parent) = parent.upgrade() {
+                visit(parent);
+            }
+        }
+    }
+}
+
+/// The pure nodes `node`'s activation runs, in the interpreter's order, and whether a
+/// cycle stops the walk after them.
+pub(crate) fn pure_schedule(node: &Arc<InternalNode>) -> (Vec<Arc<InternalNode>>, bool) {
+    let mut walk = PureWalk::new(node.pure_parents().iter().filter_map(Weak::upgrade));
+    let mut scheduled = Vec::new();
+    while let Some(step) = walk.next(&RunPureGraph) {
+        match step {
+            PureStep::Run(node) => scheduled.push(node),
+            PureStep::Cycle => return (scheduled, true),
+        }
+    }
+    (scheduled, false)
+}
+
+fn collect_pure_parents(node: &InternalNode) -> Box<[Weak<InternalNode>]> {
     let mut result: Vec<Arc<InternalNode>> = Vec::new();
 
-    // Iterate only input, non-exec pins. Relay through standalone pins.
     for pin in node.pins.iter() {
-        // Direct access to immutable fields - no lock needed
-        let is_input = pin.pin_type == PinType::Input;
-        let is_exec = pin.data_type == VariableType::Execution;
-
-        if !is_input || is_exec {
+        if pin.pin_type != PinType::Input || pin.data_type == VariableType::Execution {
             continue;
         }
-
-        // Pointer-keyed visited for pins; reserve generously to avoid rehash
-        let deps = pin.depends_on();
-        let depends_on_len = deps.len();
-        let mut visited_pins: AHashSet<usize> =
-            AHashSet::with_capacity(depends_on_len.saturating_mul(4));
-        let mut stack: Vec<Weak<InternalPin>> = deps.to_vec();
-
-        while let Some(dep_weak) = stack.pop() {
-            let Some(dep_arc) = dep_weak.upgrade() else {
-                continue;
-            };
-            let pin_key = ptr_key(&dep_arc);
-            if !visited_pins.insert(pin_key) {
-                continue;
-            }
-
-            // Direct access - no lock needed
-            if let Some(node_weak) = dep_arc.node() {
-                if let Some(parent) = node_weak.upgrade()
-                    && parent.is_pure().await
-                {
-                    result.push(parent);
-                }
-            } else {
-                // standalone/relay pin => follow further upstream
-                let dep_deps = dep_arc.depends_on();
-                if !dep_deps.is_empty() {
-                    stack.extend(dep_deps.iter().cloned());
-                }
-            }
-        }
+        pin_pure_parents(pin, &mut result);
     }
 
-    // (Optional) de-dup parents by pointer to avoid re-executing same pure node.
     if result.len() > 1 {
-        let mut seen: AHashSet<usize> = AHashSet::with_capacity(result.len());
+        let mut seen = InlineKeySet::<16>::new();
         result.retain(|n| seen.insert(ptr_key(n)));
     }
 
-    memo.insert(key, result.clone());
-    Ok(result)
+    result.iter().map(Arc::downgrade).collect()
+}
+
+/// Pure nodes feeding `pin`, following relay pins, pushed in first-seen order.
+fn pin_pure_parents(pin: &InternalPin, result: &mut Vec<Arc<InternalNode>>) {
+    let mut visited_pins = InlineKeySet::<16>::new();
+    let mut stack: Vec<Weak<InternalPin>> = pin.depends_on().to_vec();
+
+    while let Some(dep_weak) = stack.pop() {
+        let Some(dep_arc) = dep_weak.upgrade() else {
+            continue;
+        };
+        if !visited_pins.insert(ptr_key(&dep_arc)) {
+            continue;
+        }
+
+        if let Some(node_weak) = dep_arc.node() {
+            if let Some(parent) = node_weak.upgrade()
+                && parent.is_pure_cached()
+            {
+                result.push(parent);
+            }
+        } else {
+            stack.extend(dep_arc.depends_on().iter().cloned());
+        }
+    }
 }
 
 /// Cached immutable metadata from Node to avoid locking
@@ -782,6 +1260,9 @@ pub struct InternalNode {
     only_offline: bool,
     pub exec_calls: AtomicU64,
     lookup: Arc<NodePinLookup>,
+    pure_parents: OnceLock<Box<[Weak<InternalNode>]>>,
+    /// Index of this node in its template and execution plan; `NONE_IDX` outside a template.
+    plan_index: u32,
 }
 
 impl InternalNode {
@@ -805,6 +1286,8 @@ impl InternalNode {
             only_offline,
             lookup,
             exec_calls: AtomicU64::new(0),
+            pure_parents: OnceLock::new(),
+            plan_index: NONE_IDX,
         }
     }
 
@@ -818,7 +1301,7 @@ impl InternalNode {
         logic: Arc<dyn NodeLogic>,
     ) -> Self {
         let only_offline = logic.get_node().only_offline;
-        Self::from_trusted_parts(node, meta, pins, lookup, logic, only_offline)
+        Self::from_trusted_parts(node, meta, pins, lookup, logic, only_offline, NONE_IDX)
     }
 
     /// Reuse the catalog restriction already resolved by a compiled template.
@@ -829,6 +1312,7 @@ impl InternalNode {
         lookup: Arc<NodePinLookup>,
         logic: Arc<dyn NodeLogic>,
         only_offline: bool,
+        plan_index: u32,
     ) -> Self {
         InternalNode {
             node,
@@ -838,7 +1322,19 @@ impl InternalNode {
             only_offline,
             lookup,
             exec_calls: AtomicU64::new(0),
+            pure_parents: OnceLock::new(),
+            plan_index,
         }
+    }
+
+    #[inline]
+    pub(crate) fn plan_index(&self) -> Option<u32> {
+        (self.plan_index != NONE_IDX).then_some(self.plan_index)
+    }
+
+    #[inline]
+    pub(crate) fn pure_parents(&self) -> &[Weak<InternalNode>] {
+        self.pure_parents.get_or_init(|| collect_pure_parents(self))
     }
 
     /// Get cached node ID without locking
@@ -956,7 +1452,7 @@ impl InternalNode {
                     .ok_or_else(|| flow_like_types::anyhow!("Failed to lock Pin"))?;
 
                 // Only value access needs locking
-                let has_value = depends_on_pin.value.read().is_some();
+                let has_value = depends_on_pin.holds_value();
 
                 // non execution pins need all inputs to be valid
                 if !has_value && !is_execution {
@@ -1029,6 +1525,13 @@ impl InternalNode {
         filter_valid: bool,
         context: &ExecutionContext,
     ) -> flow_like_types::Result<Vec<ExecutionTarget>> {
+        if filter_valid
+            && let Some(plan) = &context.plan
+            && let Some(planned) = plan.plan_node(self)
+        {
+            return Ok(plan.exec_targets(planned, context.context_pin_overrides.as_ref()));
+        }
+
         let mut first_active_output = None;
         let mut additional_active_outputs = Vec::new();
 
@@ -1060,70 +1563,8 @@ impl InternalNode {
             return Ok(targets_for_single_exec_output(&first_active_output));
         }
 
-        // node_ptr -> (node_arc, pins_vec, seen_pin_ptrs)
-        type ExecTargetGroups =
-            AHashMap<usize, (Arc<InternalNode>, Vec<Arc<InternalPin>>, AHashSet<usize>)>;
-        let mut groups: ExecTargetGroups = AHashMap::with_capacity(
-            first_active_output
-                .connected_to()
-                .len()
-                .saturating_add(additional_active_outputs.len()),
-        );
-
-        let mut group_order: Vec<usize> = Vec::with_capacity(groups.len());
-        let mut visited_pins: AHashSet<usize> = AHashSet::with_capacity(64);
-        let mut stack: Vec<Weak<InternalPin>> = Vec::with_capacity(64);
-
-        for pin in std::iter::once(first_active_output).chain(additional_active_outputs) {
-            visited_pins.clear();
-            stack.clear();
-            stack.extend(pin.connected_to().iter().cloned());
-
-            while let Some(next_weak) = stack.pop() {
-                let Some(pin_arc) = next_weak.upgrade() else {
-                    continue;
-                };
-                let pkey = ptr_key(&pin_arc);
-                if !visited_pins.insert(pkey) {
-                    continue;
-                }
-
-                // Direct access - no lock needed
-                if let Some(node_w) = pin_arc.node() {
-                    if let Some(parent) = node_w.upgrade() {
-                        let nkey = ptr_key(&parent);
-                        let entry = groups.entry(nkey).or_insert_with(|| {
-                            group_order.push(nkey);
-                            (
-                                parent.clone(),
-                                Vec::with_capacity(2),
-                                AHashSet::with_capacity(4),
-                            )
-                        });
-                        // dedup pin within the node group
-                        if entry.2.insert(pkey) {
-                            entry.1.push(pin_arc.clone());
-                        }
-                    }
-                } else {
-                    // relay pin; keep walking
-                    stack.extend(pin_arc.connected_to().iter().cloned());
-                }
-            }
-        }
-
-        // materialize
-        let mut out = Vec::with_capacity(groups.len());
-        for nkey in group_order {
-            let Some((node, pins, _seen)) = groups.remove(&nkey) else {
-                continue;
-            };
-            out.push(ExecutionTarget {
-                node,
-                through_pins: pins,
-            });
-        }
-        Ok(out)
+        additional_active_outputs.insert(0, first_active_output);
+        Ok(targets_for_exec_outputs(&additional_active_outputs))
     }
 
     /// Nodes wired to this node's `auto_handle_error` pin.
@@ -1246,118 +1687,100 @@ impl InternalNode {
             .is_ok()
     }
 
+    /// Runs the pure nodes `pin` reads through again, so its next read sees their current
+    /// inputs. A node's activation runs those of all its inputs once; a driving node that
+    /// reads a pin again between its chains refreshes it first.
+    pub async fn refresh_pin_dependencies(
+        context: &mut ExecutionContext,
+        pin: &InternalPin,
+    ) -> flow_like_types::Result<()> {
+        let mut roots = Vec::new();
+        pin_pure_parents(pin, &mut roots);
+        if roots.is_empty() {
+            return Ok(());
+        }
+        let plan = context.plan.clone();
+        let schedule = PureSchedule::Walk(PureWalk::new(roots));
+        Self::run_pure_schedule(context, &mut None, plan.as_deref(), schedule)
+            .await
+            .map_err(|error| flow_like_types::anyhow!(error.into_message()))
+    }
+
     async fn resolve_missing_dependencies(
         context: &mut ExecutionContext,
         recursion_guard: &mut Option<AHashSet<String>>,
     ) -> Result<(), InternalNodeError> {
-        #[derive(Clone, Copy, PartialEq, Eq)]
-        enum Phase {
-            Enter,
-            Exit,
-        }
+        let node = context.node.clone();
+        let plan = context.plan.clone();
+        let Some(schedule) = PureSchedule::of(&node, plan.as_deref()) else {
+            return Ok(());
+        };
+        Self::run_pure_schedule(context, recursion_guard, plan.as_deref(), schedule).await
+    }
 
-        let mut parents_memo: AHashMap<usize, Vec<Arc<InternalNode>>> = AHashMap::with_capacity(16);
+    /// Runs the pure nodes `schedule` gives, in its order: inline where the plan can, else
+    /// in a lent child context. The first that fails ends the schedule.
+    async fn run_pure_schedule(
+        context: &mut ExecutionContext,
+        recursion_guard: &mut Option<AHashSet<String>>,
+        plan: Option<&RunPlan>,
+        mut schedule: PureSchedule<'_>,
+    ) -> Result<(), InternalNodeError> {
+        let mut at = VisitTime::default();
 
-        // Seed: pure parents of the current node. Dedup by pointer.
-        let mut roots = match pure_parents_for_memo(&context.node, &mut parents_memo).await {
-            Ok(v) => v,
-            Err(error) => {
-                let message = format!("Failed to collect dependencies: {error:?}");
+        while let Some(step) = schedule.next() {
+            let node_arc = match step {
+                PureStep::Run(node) => node,
+                PureStep::Cycle => {
+                    let message = "Cycle detected while resolving dependencies".to_string();
+                    context.log_message(&message, LogLevel::Error);
+                    return Err(InternalNodeError::DependencyFailed(message));
+                }
+            };
+
+            if let Some(guard) = recursion_guard
+                && guard.contains(node_arc.node_id())
+            {
+                log_debug(context, || {
+                    format!(
+                        "Recursion detected for: {}, skipping execution",
+                        node_arc.node_id()
+                    )
+                });
+                continue;
+            }
+
+            if let Some(plan) = plan
+                && run_inline(context, plan, &node_arc, &mut at)
+            {
+                recursion_guard
+                    .get_or_insert_with(guard_set)
+                    .insert(node_arc.node_id().to_string());
+                continue;
+            }
+
+            // Execute dependency (no successors)
+            let mut log_message = start_debug_log(context, || {
+                format!("Triggering missing dependency: {}", node_arc.node_name())
+            });
+            let mut sub = context.lend_sub_context(&node_arc);
+            sub.capture_debug_variables().await;
+            let res = run_node_logic_only(sub.child(), recursion_guard).await;
+            finish_debug_log(sub.parent(), &mut log_message);
+            if res.is_err() {
+                sub.child().end_trace();
+            }
+            sub.finish();
+            at = VisitTime::default();
+
+            if let Err(err) = res {
+                let message = format!(
+                    "Failed to trigger dependency '{}': {}",
+                    node_arc.node_name(),
+                    err.into_message()
+                );
                 context.log_message(&message, LogLevel::Error);
                 return Err(InternalNodeError::DependencyFailed(message));
-            }
-        };
-        if roots.len() > 1 {
-            let mut seen: AHashSet<usize> = AHashSet::with_capacity(roots.len());
-            roots.retain(|n| seen.insert(ptr_key(n)));
-        }
-
-        let mut stack: Vec<(Arc<InternalNode>, Phase)> =
-            Vec::with_capacity(roots.len().saturating_mul(2));
-        for n in roots {
-            stack.push((n, Phase::Enter));
-        }
-
-        let mut scheduled: AHashSet<usize> = AHashSet::with_capacity(stack.len().saturating_mul(2));
-        let mut visiting: AHashSet<usize> = AHashSet::with_capacity(stack.len().saturating_mul(2));
-
-        while let Some((node_arc, phase)) = stack.pop() {
-            let node_ptr = ptr_key(&node_arc);
-
-            match phase {
-                Phase::Enter => {
-                    if scheduled.contains(&node_ptr) {
-                        continue;
-                    }
-                    if !visiting.insert(node_ptr) {
-                        let message = "Cycle detected while resolving dependencies".to_string();
-                        context.log_message(&message, LogLevel::Error);
-                        return Err(InternalNodeError::DependencyFailed(message));
-                    }
-
-                    // Post-order: revisit on Exit
-                    stack.push((node_arc.clone(), Phase::Exit));
-
-                    // Push this node's pure parents first (dedup against scheduled for cheap)
-                    match pure_parents_for_memo(&node_arc, &mut parents_memo).await {
-                        Ok(parents) => {
-                            // Iterate parents in natural order; for more cache locality you could reverse.
-                            for p in parents {
-                                let p_ptr = ptr_key(&p);
-                                if scheduled.contains(&p_ptr) {
-                                    continue;
-                                }
-                                stack.push((p, Phase::Enter));
-                            }
-                        }
-                        Err(e) => {
-                            let message = format!("Failed to collect parents: {e:?}");
-                            context.log_message(&message, LogLevel::Error);
-                            return Err(InternalNodeError::DependencyFailed(message));
-                        }
-                    }
-                }
-                Phase::Exit => {
-                    visiting.remove(&node_ptr);
-                    if scheduled.contains(&node_ptr) {
-                        continue;
-                    }
-
-                    if let Some(guard) = recursion_guard
-                        && guard.contains(node_arc.node_id())
-                    {
-                        log_debug(context, || {
-                            format!(
-                                "Recursion detected for: {}, skipping execution",
-                                node_arc.node_id()
-                            )
-                        });
-                        scheduled.insert(node_ptr);
-                        continue;
-                    }
-
-                    // Execute dependency (no successors)
-                    let mut sub = context.create_sub_context(&node_arc).await;
-                    let mut log_message = start_debug_log(context, || {
-                        format!("Triggering missing dependency: {}", node_arc.node_name())
-                    });
-                    let res = run_node_logic_only(&mut sub, recursion_guard).await;
-                    finish_debug_log(context, &mut log_message);
-                    sub.end_trace();
-                    context.push_sub_context(&mut sub);
-
-                    if let Err(err) = res {
-                        let message = format!(
-                            "Failed to trigger dependency '{}': {}",
-                            node_arc.node_name(),
-                            err.into_message()
-                        );
-                        context.log_message(&message, LogLevel::Error);
-                        return Err(InternalNodeError::DependencyFailed(message));
-                    }
-
-                    scheduled.insert(node_ptr);
-                }
             }
         }
 
@@ -1451,8 +1874,7 @@ impl InternalNode {
                     }
                 };
 
-            let mut seen_exec_ptrs: ahash::AHashSet<usize> =
-                ahash::AHashSet::with_capacity(stack.len().saturating_mul(2));
+            let mut seen_exec_ptrs = InlineKeySet::<32>::new();
 
             while let Some(next) = stack.pop() {
                 let key = Arc::as_ptr(&next.node) as usize;
@@ -1531,109 +1953,199 @@ impl InternalNode {
         Ok(())
     }
 
+    /// Runs `node` and the exec path it starts as a child of `context`, then merges the
+    /// child's traces back: `create_sub_context`, `trigger` with a copy of
+    /// `recursion_guard`, `end_trace` and `push_sub_context` in one call. The run-wide
+    /// fields are lent instead of copied, and when the plan runs the node inline there is
+    /// no child at all: its exec path is walked from `context` directly.
+    pub async fn trigger_child(
+        context: &mut ExecutionContext,
+        node: &Arc<InternalNode>,
+        recursion_guard: Option<&AHashSet<String>>,
+    ) -> flow_like_types::Result<(), InternalNodeError> {
+        let mut seen = InlineKeySet::<32>::new();
+        if let Some(successors) = activate_child_inline(context, node, recursion_guard, &mut seen) {
+            return Self::walk_successors(context, successors, seen, false).await;
+        }
+        let mut guard = recursion_guard.cloned();
+        let mut sub = context.lend_sub_context(node);
+        sub.capture_debug_variables().await;
+        let run = Self::trigger(sub.child(), &mut guard, true).await;
+        sub.child().end_trace();
+        sub.finish();
+        run
+    }
+
     pub async fn trigger(
         context: &mut ExecutionContext,
         recursion_guard: &mut Option<AHashSet<String>>,
         with_successors: bool,
     ) -> flow_like_types::Result<(), InternalNodeError> {
-        // deps
+        let triggered = Self::trigger_node(context, recursion_guard).await?;
+        if with_successors
+            && matches!(triggered, Triggered::Ran)
+            && let Some(successors) = Self::successors_after(context, recursion_guard).await?
+        {
+            Self::walk_successors(context, successors, InlineKeySet::new(), false).await?;
+        }
+        Ok(())
+    }
+
+    /// `trigger` without the successor walk: the node's missing dependencies, then the node,
+    /// with its error branch taking a failure.
+    pub(crate) async fn trigger_node(
+        context: &mut ExecutionContext,
+        recursion_guard: &mut Option<AHashSet<String>>,
+    ) -> flow_like_types::Result<Triggered, InternalNodeError> {
         if let Err(error) = Self::resolve_missing_dependencies(context, recursion_guard).await {
             let message = error.into_message();
             context.end_trace();
             return InternalNode::handle_error(context, &message, recursion_guard)
                 .await
+                .map(|()| Triggered::Handled)
                 .map_err(|error| InternalNodeError::DependencyFailed(error.into_message()));
         }
-
-        // this node
-        if let Err(e) = run_node_logic_only(context, recursion_guard).await {
-            let err_string = e.into_message();
-            context.log_message(
-                &format!("Failed to execute node: {}", err_string),
-                LogLevel::Error,
-            );
-            return InternalNode::handle_error(context, &err_string, recursion_guard).await;
+        let run = run_node_logic_only(context, recursion_guard).await;
+        if run.is_ok() && context.parked_drive.0.is_some() {
+            return Ok(Triggered::Parked);
         }
+        Self::after_run(context, run, recursion_guard).await
+    }
 
-        // successors (DFS; fresh guard per successor to mirror old semantics)
-        if with_successors {
-            let successors = match context.node.get_connected_exec(true, context).await {
-                Ok(nodes) => nodes,
-                Err(err) => {
-                    let err_string = format!("{:?}", err);
-                    context.log_message(
-                        &format!("Failed to get successors: {}", err_string),
-                        LogLevel::Error,
-                    );
-                    return InternalNode::handle_error(context, &err_string, recursion_guard).await;
-                }
-            };
+    /// What `trigger` makes of how the node's run ended: a failure goes to its error branch.
+    pub(crate) async fn after_run(
+        context: &mut ExecutionContext,
+        run: flow_like_types::Result<(), InternalNodeError>,
+        recursion_guard: &mut Option<AHashSet<String>>,
+    ) -> flow_like_types::Result<Triggered, InternalNodeError> {
+        let Err(error) = run else {
+            return Ok(Triggered::Ran);
+        };
+        let err_string = error.into_message();
+        context.log_message(
+            &format!("Failed to execute node: {}", err_string),
+            LogLevel::Error,
+        );
+        InternalNode::handle_error(context, &err_string, recursion_guard)
+            .await
+            .map(|()| Triggered::Handled)
+    }
 
-            let mut stack: Vec<ExecutionTarget> = Vec::with_capacity(successors.len());
-            stack.extend(successors);
-
-            let mut seen_exec_ptrs: ahash::AHashSet<usize> =
-                ahash::AHashSet::with_capacity(stack.len().saturating_mul(2));
-
-            while let Some(next) = stack.pop() {
-                let key = Arc::as_ptr(&next.node) as usize;
-                if !seen_exec_ptrs.insert(key) {
-                    continue;
-                }
-
-                let mut sub = next.to_sub_context(context).await;
-                let mut local_guard: Option<AHashSet<String>> = None;
-
-                if let Err(error) =
-                    Self::resolve_missing_dependencies(&mut sub, &mut local_guard).await
-                {
-                    let err_string = format!(
-                        "Failed to trigger dependencies of successor '{}': {}",
-                        next.node.node_name(),
-                        error.into_message()
-                    );
-                    let handled =
-                        InternalNode::handle_error(&mut sub, &err_string, &mut local_guard).await;
-                    sub.end_trace();
-                    context.push_sub_context(&mut sub);
-                    handled?;
-                    continue;
-                }
-
-                if let Err(e) = run_node_logic_only(&mut sub, &mut local_guard).await {
-                    let err_string = e.into_message();
-                    let handled =
-                        InternalNode::handle_error(&mut sub, &err_string, &mut local_guard).await;
-                    sub.end_trace();
-                    context.push_sub_context(&mut sub);
-                    handled?;
-                    continue;
-                }
-
-                match next.node.get_connected_exec(true, context).await {
-                    Ok(more) => {
-                        for s in more {
-                            stack.push(s);
-                        }
-                    }
-                    Err(err) => {
-                        let err_string = format!("{:?}", err);
-                        let handled =
-                            InternalNode::handle_error(&mut sub, &err_string, &mut local_guard)
-                                .await;
-                        sub.end_trace();
-                        context.push_sub_context(&mut sub);
-                        handled?;
-                        continue;
-                    }
-                }
-
-                sub.end_trace();
-                context.push_sub_context(&mut sub);
+    /// The targets of the exec outputs the node of `context` left active. `None` when they
+    /// cannot be read and the node's error branch took that failure.
+    pub(crate) async fn successors_after(
+        context: &mut ExecutionContext,
+        recursion_guard: &mut Option<AHashSet<String>>,
+    ) -> flow_like_types::Result<Option<Vec<ExecutionTarget>>, InternalNodeError> {
+        match context.node.get_connected_exec(true, context).await {
+            Ok(nodes) => Ok(Some(nodes)),
+            Err(err) => {
+                let err_string = format!("{:?}", err);
+                context.log_message(
+                    &format!("Failed to get successors: {}", err_string),
+                    LogLevel::Error,
+                );
+                InternalNode::handle_error(context, &err_string, recursion_guard)
+                    .await
+                    .map(|()| None)
             }
         }
+    }
 
+    /// Runs `successors` and what they start, depth first, each node once: `seen` holds the
+    /// nodes this walk has already run. Every successor runs with a fresh recursion guard.
+    async fn walk_successors(
+        context: &mut ExecutionContext,
+        successors: Vec<ExecutionTarget>,
+        seen: InlineKeySet<32>,
+        drive_frames: bool,
+    ) -> flow_like_types::Result<(), InternalNodeError> {
+        let mut walk = Walk::new(successors, seen);
+        while let Some(next) = walk.next_target() {
+            if let Some(parked) = Self::walk_node(context, &mut walk, next, drive_frames).await? {
+                return Err(InternalNodeError::ExecutionFailed(format!(
+                    "Node '{}' parked where no engine steps it",
+                    parked.target.node.node_name()
+                )));
+            }
+        }
         Ok(())
+    }
+
+    /// One unit of a successor walk: runs `next`, which [`Walk::next_target`] gave, in a
+    /// child of `context`, and adds the targets it activates to the walk. A failure its error
+    /// branch did not take ends the walk. With `drive_frames`, a driving node parks instead of
+    /// driving to its end and comes back with its child context.
+    pub(crate) async fn walk_node(
+        context: &mut ExecutionContext,
+        walk: &mut Walk,
+        next: ExecutionTarget,
+        drive_frames: bool,
+    ) -> flow_like_types::Result<Option<ParkedNode>, InternalNodeError> {
+        if let Some(successors) = activate_inline(context, &next, &mut walk.seen) {
+            walk.stack.extend(successors);
+            return Ok(None);
+        }
+
+        let mut sub = next.lend_sub_context(context);
+        sub.child().drive_frames = drive_frames;
+        sub.capture_debug_variables().await;
+        let mut local_guard: Option<AHashSet<String>> = None;
+
+        if let Err(error) = Self::resolve_missing_dependencies(sub.child(), &mut local_guard).await
+        {
+            let err_string = format!(
+                "Failed to trigger dependencies of successor '{}': {}",
+                next.node.node_name(),
+                error.into_message()
+            );
+            let handled =
+                InternalNode::handle_error(sub.child(), &err_string, &mut local_guard).await;
+            sub.child().end_trace();
+            sub.finish();
+            return handled.map(|()| None);
+        }
+
+        let run = run_node_logic_only(sub.child(), &mut local_guard).await;
+        if run.is_ok() && sub.child().parked_drive.0.is_some() {
+            return Ok(Some(ParkedNode {
+                target: next,
+                context: sub.detach(),
+                guard: local_guard,
+            }));
+        }
+        Self::walk_node_ran(sub, walk, &next, run, local_guard)
+            .await
+            .map(|()| None)
+    }
+
+    /// The rest of `next`'s walk unit once its run ended with `run`.
+    pub(crate) async fn walk_node_ran(
+        mut sub: LentSubContext<'_>,
+        walk: &mut Walk,
+        next: &ExecutionTarget,
+        run: flow_like_types::Result<(), InternalNodeError>,
+        mut local_guard: Option<AHashSet<String>>,
+    ) -> flow_like_types::Result<(), InternalNodeError> {
+        let failure = match run {
+            Err(error) => Some(error.into_message()),
+            Ok(()) => match next.node.get_connected_exec(true, sub.parent()).await {
+                Ok(more) => {
+                    walk.stack.extend(more);
+                    None
+                }
+                Err(err) => Some(format!("{:?}", err)),
+            },
+        };
+        let handled = match failure {
+            Some(err_string) => {
+                InternalNode::handle_error(sub.child(), &err_string, &mut local_guard).await
+            }
+            None => Ok(()),
+        };
+        sub.child().end_trace();
+        sub.finish();
+        handled
     }
 
     pub async fn trigger_with_dependencies(
@@ -1648,7 +2160,7 @@ impl InternalNode {
         let node = context.node.clone();
 
         if recursion_guard.is_none() {
-            *recursion_guard = Some(AHashSet::new());
+            *recursion_guard = Some(guard_set());
         }
         if let Some(guard) = recursion_guard {
             if guard.contains(node.node_id()) {
@@ -1714,8 +2226,7 @@ impl InternalNode {
             let mut stack: Vec<ExecutionTarget> = Vec::with_capacity(successors.len());
             stack.extend(successors);
 
-            let mut seen_exec_ptrs: ahash::AHashSet<usize> =
-                ahash::AHashSet::with_capacity(stack.len().saturating_mul(2));
+            let mut seen_exec_ptrs = InlineKeySet::<32>::new();
 
             while let Some(next) = stack.pop() {
                 let key = Arc::as_ptr(&next.node) as usize;
@@ -1723,14 +2234,15 @@ impl InternalNode {
                     continue;
                 }
 
-                let mut sub = next.to_sub_context(context).await;
+                let mut sub = next.lend_sub_context(context);
+                sub.capture_debug_variables().await;
 
                 // Fresh recursion guard per successor to mirror original semantics
                 let mut local_guard: Option<AHashSet<String>> = None;
 
                 // Execute *its* mapped deps (fresh executed set semantics like before)
                 if let Err(error) =
-                    exec_deps_from_map(&mut sub, &mut local_guard, dependencies).await
+                    exec_deps_from_map(sub.child(), &mut local_guard, dependencies).await
                 {
                     let err_string = format!(
                         "Failed to trigger mapped dependencies of successor '{}': {}",
@@ -1738,26 +2250,28 @@ impl InternalNode {
                         error.into_message()
                     );
                     let handled =
-                        InternalNode::handle_error(&mut sub, &err_string, &mut local_guard).await;
-                    sub.end_trace();
-                    context.push_sub_context(&mut sub);
+                        InternalNode::handle_error(sub.child(), &err_string, &mut local_guard)
+                            .await;
+                    sub.child().end_trace();
+                    sub.finish();
                     handled?;
                     continue;
                 }
 
                 // Run successor node
-                if let Err(e) = run_node_logic_only(&mut sub, &mut local_guard).await {
+                if let Err(e) = run_node_logic_only(sub.child(), &mut local_guard).await {
                     let err_string = e.into_message();
                     let handled =
-                        InternalNode::handle_error(&mut sub, &err_string, &mut local_guard).await;
-                    sub.end_trace();
-                    context.push_sub_context(&mut sub);
+                        InternalNode::handle_error(sub.child(), &err_string, &mut local_guard)
+                            .await;
+                    sub.child().end_trace();
+                    sub.finish();
                     handled?;
                     continue;
                 }
 
                 // Enqueue its successors (DFS)
-                match next.node.get_connected_exec(true, context).await {
+                match next.node.get_connected_exec(true, sub.parent()).await {
                     Ok(more) => {
                         for s in more {
                             stack.push(s);
@@ -1766,17 +2280,17 @@ impl InternalNode {
                     Err(err) => {
                         let err_string = format!("{:?}", err);
                         let handled =
-                            InternalNode::handle_error(&mut sub, &err_string, &mut local_guard)
+                            InternalNode::handle_error(sub.child(), &err_string, &mut local_guard)
                                 .await;
-                        sub.end_trace();
-                        context.push_sub_context(&mut sub);
+                        sub.child().end_trace();
+                        sub.finish();
                         handled?;
                         continue;
                     }
                 }
 
-                sub.end_trace();
-                context.push_sub_context(&mut sub);
+                sub.child().end_trace();
+                sub.finish();
             }
         }
 

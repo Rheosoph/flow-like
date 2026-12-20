@@ -202,7 +202,7 @@ impl NodeLogic for ImageOverlayNode {
             let mut base_rgba = base_guard.to_rgba8();
             let overlay_rgba = overlay_img.to_rgba8();
             flow_like_types::image::imageops::overlay(&mut base_rgba, &overlay_rgba, x, y);
-            *base_guard = DynamicImage::ImageRgba8(base_rgba);
+            base_guard.replace(DynamicImage::ImageRgba8(base_rgba));
         }
 
         context

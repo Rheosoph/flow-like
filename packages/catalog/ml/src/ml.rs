@@ -2074,8 +2074,8 @@ pub fn make_new_field(value: &Value, attr: &str) -> Result<Field> {
     if let Some(v) = value.get(attr) {
         match v {
             Value::Number(n) if n.is_f64() => Ok(Field::new(attr, DataType::Float64, true)),
-            Value::Number(n) if n.is_u64() => Ok(Field::new(attr, DataType::UInt64, true)),
             Value::Number(n) if n.is_i64() => Ok(Field::new(attr, DataType::Int64, true)),
+            Value::Number(n) if n.is_u64() => Ok(Field::new(attr, DataType::UInt64, true)),
             Value::String(_) => Ok(Field::new(attr, DataType::LargeUtf8, true)),
             other => Err(anyhow!("Unknown type for attr `{}`: {:?}", attr, other)),
         }

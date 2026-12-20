@@ -63,6 +63,7 @@ impl NodeLogic for ToDiscordUserNode {
             "Discord",
         );
         node.add_icon("/flow/icons/discord.svg");
+        node.set_effects(&[]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 

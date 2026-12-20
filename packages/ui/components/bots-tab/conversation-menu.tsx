@@ -13,13 +13,17 @@ import {
 	Trash2Icon,
 	UsersIcon,
 } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import { toast } from "sonner";
+import { useBotLabels, useBots } from "../../hooks/use-bots";
 import { useSetConversationMuted } from "../../hooks/use-inbox";
 import { useInboxBlocks } from "../../hooks/use-inbox-blocks";
 import { useSetConversationPinned } from "../../hooks/use-inbox-marks";
 import { cn } from "../../lib/utils";
+import type { IBot } from "../../state/backend-state/bot-state";
 import type { IConversation } from "../../state/backend-state/inbox-state";
+import { botChatOf, ownChatBots } from "../../state/global-chat/bot-chats";
+import { RenameChatDialog } from "../global-chat/rename-chat-dialog";
 import { isSelfPrincipal } from "./crew-model";
 import { DeleteConversationDialog } from "./delete-conversation-dialog";
 import { LeaveRoomDialog } from "./leave-room-dialog";
@@ -47,6 +51,19 @@ function useFailedToast() {
 			t("crew.messages.actionFailed", "That didn't go through. Try again."),
 		);
 	};
+}
+
+/** The own bot a 1:1 chat is with, whose chats the reader can rename; undefined for any other. */
+function useOwnChatBot(
+	conversation: IConversation,
+	me?: string | null,
+): IBot | undefined {
+	const bots = useBots().data;
+	return useMemo(() => {
+		const own = ownChatBots(bots, me);
+		const chat = botChatOf(conversation, own);
+		return chat ? own.get(chat.botId) : undefined;
+	}, [bots, conversation, me]);
 }
 
 export interface ConversationMenuOptions {
@@ -86,6 +103,7 @@ export function useConversationMenu({
 	const mute = useSetConversationMuted();
 	const failed = useFailedToast();
 	const [editing, setEditing] = useState(false);
+	const [renaming, setRenaming] = useState(false);
 	const [leaving, setLeaving] = useState(false);
 	const [deleting, setDeleting] = useState(false);
 	const [blocking, setBlocking] = useState(false);
@@ -96,6 +114,8 @@ export function useConversationMenu({
 	const pinned = Boolean(conversation.pinned_at);
 	const muted = Boolean(conversation.muted);
 	const group = conversation.kind === "group";
+	const chatBot = useOwnChatBot(conversation, me);
+	const labels = useBotLabels();
 	const self = conversation.members.find(
 		(member) =>
 			member.kind === "user" && isSelfPrincipal(member.principal_id, me),
@@ -148,6 +168,12 @@ export function useConversationMenu({
 					{t("crew.roomSettings.open", "Edit name and picture")}
 				</Item>
 			)}
+			{chatBot && (
+				<Item onSelect={() => setRenaming(true)}>
+					<PencilIcon aria-hidden />
+					{t("chats.rename.action", "Rename chat")}
+				</Item>
+			)}
 			{blockTarget && (
 				<Item
 					disabled={!blocks.data || Boolean(inheritedBlock)}
@@ -198,6 +224,14 @@ export function useConversationMenu({
 					principal={blockTarget}
 					blocked={Boolean(existingBlock)}
 					onOpenChange={setBlocking}
+				/>
+			)}
+			{chatBot && renaming && (
+				<RenameChatDialog
+					open
+					onOpenChange={setRenaming}
+					conversation={conversation}
+					botName={labels(chatBot).name}
 				/>
 			)}
 			{group && (

@@ -5,7 +5,7 @@ use super::{
 use flow_like::flow::execution::egress::GuardedHttpClient;
 use flow_like::flow::{
     execution::{LogLevel, context::ExecutionContext},
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::{PinOptions, ValueType},
     variable::VariableType,
 };
@@ -151,17 +151,6 @@ impl NodeLogic for CreateGitHubIssueNode {
         );
 
         node.add_required_oauth_scopes(GITHUB_PROVIDER_ID, vec!["repo"]);
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(6)
-                .set_security(7)
-                .set_performance(8)
-                .set_governance(6)
-                .set_reliability(9)
-                .set_cost(8)
-                .build(),
-        );
-
         node
     }
 

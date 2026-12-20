@@ -63,9 +63,9 @@ const RULES: [BuiltIn; 10] = [
         kinds: &[IssueKind::RereviewDue],
     },
     BuiltIn {
-        id: "board_scores",
-        enforcement: Enforcement::Warns,
-        kinds: &[IssueKind::LowScore],
+        id: "board_checks",
+        enforcement: Enforcement::StopsPublishing,
+        kinds: &[IssueKind::BoardFindings],
     },
     BuiltIn {
         id: "budget",
@@ -166,7 +166,7 @@ mod tests {
             IssueKind::ModelChanged,
             IssueKind::OversightMissing,
             IssueKind::TransparencyOpen,
-            IssueKind::LowScore,
+            IssueKind::BoardFindings,
             IssueKind::OverBudget,
             IssueKind::NearBudget,
             IssueKind::RereviewDue,
@@ -178,11 +178,12 @@ mod tests {
     }
 
     #[test]
-    fn only_blocking_kinds_stop_publishing() {
+    fn only_kinds_that_can_block_stop_publishing() {
         let blocking = [
             IssueKind::ProhibitedPractice,
             IssueKind::ModelBlocked,
             IssueKind::ModelDataNotAllowed,
+            IssueKind::BoardFindings,
         ];
         for rule in &RULES {
             let stops = rule.enforcement == Enforcement::StopsPublishing;

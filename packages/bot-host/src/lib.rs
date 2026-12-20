@@ -21,6 +21,7 @@ pub mod secrets;
 pub mod taint;
 pub mod tasks;
 pub mod transcript;
+pub mod triage;
 
 pub use account::{AccountConfig, AccountHost};
 pub use gate::ApprovalGate;

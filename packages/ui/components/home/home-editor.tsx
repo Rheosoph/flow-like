@@ -1022,7 +1022,7 @@ export function HomeEditor({
 	return (
 		<div
 			ref={editorRef}
-			className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background"
+			className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
 			data-home-editor
 			data-editing={editing}
 			onPointerMove={(event) => {
@@ -1046,7 +1046,7 @@ export function HomeEditor({
 				className={cn(
 					"z-20 flex items-center gap-1.5",
 					floatingControls
-						? "absolute right-4 top-3 rounded-xl border border-border/50 bg-background/90 p-1 shadow-sm backdrop-blur-xl transition-opacity duration-200 motion-reduce:transition-none sm:right-7"
+						? "absolute right-4 top-3 rounded-xl border border-border/50 bg-background/90 p-1 shadow-sm backdrop-blur-xl transition-opacity duration-200 motion-reduce:transition-none max-md:right-2 max-md:top-1 max-md:border-0 max-md:bg-transparent max-md:shadow-none max-md:backdrop-blur-none sm:right-7"
 						: "sticky top-0 min-h-14 shrink-0 flex-wrap justify-between gap-x-4 gap-y-2 border-b border-border/40 bg-background/95 px-4 py-2.5 backdrop-blur-xl sm:px-7",
 					floatingControls &&
 						!controlsRevealed &&

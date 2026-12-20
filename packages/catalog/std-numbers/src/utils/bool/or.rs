@@ -1,9 +1,14 @@
 use flow_like::flow::{
-    execution::{LogLevel, context::ExecutionContext},
+    execution::{
+        LogLevel,
+        context::ExecutionContext,
+        inline::{InlineBinder, InlineOp},
+    },
     node::{Node, NodeLogic},
     variable::VariableType,
 };
 use flow_like_types::{async_trait, json::json};
+use std::sync::Arc;
 
 #[crate::register_node]
 #[derive(Default)]
@@ -47,6 +52,10 @@ impl NodeLogic for BoolOr {
         );
 
         node
+    }
+
+    fn inline(&self, pins: &InlineBinder<'_>) -> Option<Arc<dyn InlineOp>> {
+        super::inline::BoolFold::bind(pins, "boolean", "result", true)
     }
 
     async fn run(&self, context: &mut ExecutionContext) -> flow_like_types::Result<()> {

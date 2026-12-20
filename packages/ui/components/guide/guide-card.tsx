@@ -46,7 +46,10 @@ function Shell({
 	);
 }
 
-function ActiveCard({ variant }: Readonly<{ variant: GuideCardVariant }>) {
+function ActiveCard({
+	variant,
+	onMinimize,
+}: Readonly<{ variant: GuideCardVariant; onMinimize?: () => void }>) {
 	const { t } = useTranslation("guide");
 	const copy = useGuideCopy();
 	const pathname = usePathname() ?? "/";
@@ -109,7 +112,7 @@ function ActiveCard({ variant }: Readonly<{ variant: GuideCardVariant }>) {
 				</span>
 				<button
 					type="button"
-					onClick={() => setMinimized(true)}
+					onClick={() => (onMinimize ? onMinimize() : setMinimized(true))}
 					className="-mr-1 rounded p-1 text-background/70 hover:bg-background/10 hover:text-background"
 					aria-label={t("card.minimize", "Minimize guide")}
 				>
@@ -219,13 +222,17 @@ function FinishedCard({
 	);
 }
 
-/** The guide's card: the active step, or a short wrap-up once a tour is done. */
+/**
+ * The guide's card: the active step, or a short wrap-up once a tour is done. With `onMinimize`
+ * the host folds the card away itself instead of the card shrinking to a pill.
+ */
 export function GuideCard({
 	variant,
-}: Readonly<{ variant: GuideCardVariant }>) {
+	onMinimize,
+}: Readonly<{ variant: GuideCardVariant; onMinimize?: () => void }>) {
 	const running = useGuideStore((state) => state.run !== null);
 	const finished = useGuideStore((state) => state.finished);
-	if (running) return <ActiveCard variant={variant} />;
+	if (running) return <ActiveCard variant={variant} onMinimize={onMinimize} />;
 	if (finished) return <FinishedCard tour={finished} variant={variant} />;
 	return null;
 }

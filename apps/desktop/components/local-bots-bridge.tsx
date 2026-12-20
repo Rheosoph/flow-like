@@ -1,6 +1,6 @@
 "use client";
 
-import { BOTS_ROUTE } from "@flow-like/flow-like-ui/components/bots-tab/dock-selection";
+import { dockMoveRoute } from "@flow-like/flow-like-ui/components/bots-tab/dock-selection";
 import { botKeys } from "@flow-like/flow-like-ui/hooks/use-bots";
 import {
 	inboxKeys,
@@ -9,7 +9,10 @@ import {
 import { useClientRouter } from "@flow-like/flow-like-ui/lib/client-navigation";
 import { compareInboxCursors } from "@flow-like/flow-like-ui/lib/inbox-cursor";
 import { registerConversationFeed } from "@flow-like/flow-like-ui/lib/realtime/conversation-feed";
-import { useBackend } from "@flow-like/flow-like-ui/state/backend-state";
+import {
+	useBackend,
+	useSignInRestoring,
+} from "@flow-like/flow-like-ui/state/backend-state";
 import { useTranslation } from "@flow-like/locales";
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
@@ -82,6 +85,7 @@ export function LocalBotsBridge() {
 	const router = useClientRouter();
 	const { t } = useTranslation("bots");
 	const watch = useRef(new SessionWatch());
+	const restoring = useSignInRestoring();
 	const desktop = backend instanceof TauriBackend ? backend : undefined;
 
 	useEffect(() => {
@@ -121,7 +125,7 @@ export function LocalBotsBridge() {
 					id: MOVE_TOAST_ID,
 					action: {
 						label: t("bots:move.toast.action", "Review"),
-						onClick: () => router.push(`${BOTS_ROUTE}?move=local`),
+						onClick: () => router.push(dockMoveRoute()),
 					},
 				},
 			);
@@ -129,7 +133,7 @@ export function LocalBotsBridge() {
 		[desktop, router, t],
 	);
 
-	// biome-ignore lint/correctness/useExhaustiveDependencies: auth changes are the trigger; the session is read from the backend, which AuthInner updated earlier in the same commit.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: auth changes and the end of a restore are the trigger; the session is read from the backend, which AuthInner updated earlier in the same commit.
 	useEffect(() => {
 		if (!desktop) return;
 		const { refetch, signedIn } = watch.current.observe(
@@ -149,6 +153,7 @@ export function LocalBotsBridge() {
 		auth.isLoading,
 		auth.isAuthenticated,
 		auth.user,
+		restoring,
 		queryClient,
 		offerMove,
 	]);

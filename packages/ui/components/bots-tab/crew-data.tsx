@@ -5,13 +5,20 @@ import { useApiAccountId } from "../../hooks/use-api-account-id";
 import { useBotAvatarSync, useBots } from "../../hooks/use-bots";
 import { useConversations, useInvitations } from "../../hooks/use-inbox";
 import { LocalPrincipalsProvider } from "../../hooks/use-user-lookup";
-import { useBackend, useSignedIn } from "../../state/backend-state";
+import {
+	useBackend,
+	useSignInRestoring,
+	useSignedIn,
+} from "../../state/backend-state";
 import { type IBot, LOCAL_OWNER_ID } from "../../state/backend-state/bot-state";
 import type {
 	IConversation,
 	IInvitation,
 } from "../../state/backend-state/inbox-state";
-import { conversationBotId } from "../../state/global-chat/global-chat-bots";
+import {
+	conversationBotId,
+	conversationChatId,
+} from "../../state/global-chat/global-chat-bots";
 import {
 	selectActiveBotId,
 	selectToolPromptConversationId,
@@ -31,6 +38,8 @@ import type { CrewDirectory } from "./use-crew-directory";
 export interface CrewData {
 	me: string | null;
 	mode: CrewMode;
+	/** A stored session still restores: `me` may be unknown, so own bots can't be told apart yet. */
+	restoring: boolean;
 	bots?: IBot[];
 	/** Visibility keys of the bots the current profile hides; `bots` still holds them for the chats that name them. */
 	hiddenBots: ReadonlySet<string>;
@@ -52,6 +61,7 @@ const noop = () => undefined;
 const GUEST_CREW: CrewData = {
 	me: null,
 	mode: "guest",
+	restoring: false,
 	hiddenBots: NO_HIDDEN_BOTS,
 	botsLoading: false,
 	botsFailed: false,
@@ -62,25 +72,38 @@ const GUEST_CREW: CrewData = {
 	retryConversations: noop,
 };
 
-/** Who reads the crew: the account's sub, `local` where bots live on this device signed out, else a guest. */
-export function useCrewAccount(): { me: string | null; mode: CrewMode } {
+/**
+ * Who reads the crew: the account's sub, `local` where bots live on this device signed out, else a
+ * guest. While this device restores a stored session the reader counts as the account, whose id
+ * isn't known yet, so a start doesn't show this computer's crew and then remount as the account's.
+ */
+export function useCrewAccount(): {
+	me: string | null;
+	mode: CrewMode;
+	restoring: boolean;
+} {
 	const signedIn = useSignedIn();
+	const restoring = useSignInRestoring();
 	const sub = useApiAccountId() ?? null;
 	const keepsLocalBots = Boolean(useBackend().botState?.local);
-	if (signedIn) return { me: sub, mode: "account" };
+	if (keepsLocalBots && restoring)
+		return { me: sub, mode: "account", restoring };
+	if (signedIn) return { me: sub, mode: "account", restoring: false };
 	return keepsLocalBots
-		? { me: LOCAL_OWNER_ID, mode: "local" }
-		: { me: null, mode: "guest" };
+		? { me: LOCAL_OWNER_ID, mode: "local", restoring: false }
+		: { me: null, mode: "guest", restoring: false };
 }
 
 /** Bots and conversations from the routed states; local ones resolve without the directory. */
 function ConnectedCrewData({
 	me,
 	mode,
+	restoring,
 	children,
 }: Readonly<{
 	me: string | null;
 	mode: Exclude<CrewMode, "guest">;
+	restoring: boolean;
 	children: (data: CrewData) => ReactNode;
 }>) {
 	const bots = useBots();
@@ -94,6 +117,7 @@ function ConnectedCrewData({
 			{children({
 				me,
 				mode,
+				restoring,
 				bots: bots.data,
 				hiddenBots,
 				botsLoading: bots.isPending && bots.fetchStatus !== "idle",
@@ -116,10 +140,10 @@ function ConnectedCrewData({
 export function CrewDataScope({
 	children,
 }: Readonly<{ children: (data: CrewData) => ReactNode }>) {
-	const { me, mode } = useCrewAccount();
+	const { me, mode, restoring } = useCrewAccount();
 	if (mode === "guest") return children(GUEST_CREW);
 	return (
-		<ConnectedCrewData key={mode} me={me} mode={mode}>
+		<ConnectedCrewData key={mode} me={me} mode={mode} restoring={restoring}>
 			{children}
 		</ConnectedCrewData>
 	);
@@ -158,22 +182,25 @@ function usePromptNeed(showingGlobalChat: boolean): NeedsYouItem | null {
 }
 
 /**
- * Shows the asking chat itself, which for Flux may be another of its chats than the last one:
- * `show` gets the bot whose chat to open once that chat is the active one.
+ * Shows the asking chat itself, which may be another of its bot's chats than the one on screen:
+ * `show` gets the bot and further chat (null: its main chat) to open once that chat is active.
  */
-export function revealPromptChat(show: (botId: string | null) => void) {
+export function revealPromptChat(
+	show: (botId: string | null, chatId: string | null) => void,
+) {
 	const state = useGlobalChatStore.getState();
 	const promptChat = selectPromptChat(state);
 	if (promptChat === null) return;
 	const botId = conversationBotId(promptChat);
+	const chatId = conversationChatId(promptChat);
 	if (promptChat === state.activeConversationId) {
-		show(botId);
+		show(botId, chatId);
 		return;
 	}
 	void restoreGlobalChatConversation(promptChat)
 		.catch(() => false)
 		.then((shown) => {
-			if (shown) show(botId);
+			if (shown) show(botId, chatId);
 		});
 }
 
@@ -191,7 +218,9 @@ export function useNeedsYou(
 	const invitations = useInvitations().data ?? NO_INVITATIONS;
 	const promptNeed = usePromptNeed(showingGlobalChat);
 	const openBotId = useGlobalChatStore((state) =>
-		showingGlobalChat && !state.conversationLoading
+		showingGlobalChat &&
+		!state.conversationLoading &&
+		conversationChatId(state.activeConversationId) === null
 			? selectActiveBotId(state)
 			: null,
 	);

@@ -571,8 +571,8 @@ impl NodeLogic for BoundedNode {
                         .limit("draft test scoped pin value limit exceeded")
                 })?;
             }
-            if let Some(value) = pin.value.read().as_ref() {
-                check_value(value)
+            if let Some(value) = pin.get_shared_value() {
+                check_value(&value)
                     .map_err(|_| self.evidence.limit("draft test pin value limit exceeded"))?;
             }
         }
@@ -734,9 +734,9 @@ impl NodeLogic for BoundedNode {
                 })?;
             }
             if pin.pin_type == PinType::Output
-                && let Some(value) = pin.value.read().as_ref()
+                && let Some(value) = pin.get_shared_value()
             {
-                check_value(value)
+                check_value(&value)
                     .map_err(|_| self.evidence.limit("draft test output pin limit exceeded"))?;
             }
         }

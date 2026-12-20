@@ -1,6 +1,6 @@
 use flow_like::flow::{
     execution::{ExecutionPrincipal, UserExecutionContext, context::ExecutionContext},
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     variable::VariableType,
 };
 use flow_like_types::{async_trait, json::json};
@@ -69,17 +69,6 @@ impl NodeLogic for IsTechnicalUserNode {
             "On Behalf Of",
             "The user the caller reported as the initiator: an API key's creator, the user an app connection passed through, or the bot's owner. Attribution only — never authorize against it",
             VariableType::String,
-        );
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(5) // Returns minimal user info
-                .set_security(9) // Read-only, useful for security checks
-                .set_performance(10) // Very fast
-                .set_governance(9) // Good for audit trails
-                .set_reliability(10) // Always succeeds
-                .set_cost(10) // No external calls
-                .build(),
         );
 
         node

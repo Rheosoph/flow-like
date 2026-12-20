@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import type { IRegistryState } from "../../state/backend-state/registry-state";
 import {
 	type MicroWidgetConsentTarget,
+	blockMicroWidgetConsent,
 	blockMicroWidgetRuntimeSources,
 	grantMicroWidgetConsent,
 	microWidgetConsentKey,
@@ -370,6 +371,122 @@ beforeEach(() => {
 afterEach(() => {
 	for (const controller of controllers.splice(0)) controller.deactivate();
 	for (const restore of restorers.splice(0).reverse()) restore();
+});
+
+describe("platform approval of an app interface", () => {
+	test("still asks the viewer before connecting to app channels or peer rooms, or reading their location", async () => {
+		for (const policy of [
+			{ realtime: true },
+			{ realtimePeers: true },
+			{ location: true },
+		]) {
+			const backend = stubBackend();
+			backend.registry.describeWidgetPolicy = async (request) => {
+				const descriptor = describeResponse(request, {});
+				const updated = { ...descriptor.policy, ...policy };
+				return parseWidgetPolicyDescriptor(
+					{
+						...descriptor,
+						networkInputs: [],
+						policy: updated,
+						policyDigest: digest(updated),
+						runtime: { ...descriptor.runtime, declaredDigest: digest(updated) },
+					},
+					{ packageId: PACKAGE },
+				);
+			};
+			const view = mount(backend, {}, { interfaceApproved: true });
+			await flush();
+			expect(view.grant.state.status).toBe("pending");
+			expect(view.grant.prompt?.subject.policy).toMatchObject(policy);
+			expect(backend.calls.mint).toHaveLength(0);
+		}
+	});
+
+	test("mints the described policy and updates it only with accepted runtime sources", async () => {
+		const backend = stubBackend({ reject: { [B]: "reserved-host" } });
+		const view = mount(backend, layers(A, B), { interfaceApproved: true });
+		await flush();
+
+		expect(view.grant.prompt).toBeNull();
+		expect(frameOf(view.grant)).toMatchObject({
+			grant: "h.p1.s",
+			policy: { ...DECLARED, csp: { ...DECLARED.csp, imgSrc: [A] } },
+		});
+		expect(backend.calls.mint[0].policyDigest).toBe(
+			digest(frameOf(view.grant).policy),
+		);
+		expect(view.grant.notices[0]?.kind).toBe("runtime-skipped");
+
+		view.setProps(layers(A, B, C));
+		await clock.advance(250);
+		expect(view.grant.runtimeRequest).toBeNull();
+		expect(runtimeSourcesOf(backend.calls.mint[1])).toEqual([A, C]);
+		expect(frameOf(view.grant).policy.csp?.imgSrc).toEqual([A, C]);
+	});
+
+	test("revoking approval restores the prompt even with a cached grant", async () => {
+		const storage = installLocalStorage();
+		const backend = stubBackend();
+		const view = mount(backend, layers(A));
+		await flush();
+		expect(view.grant.state.status).toBe("pending");
+		view.controller.setInputs(
+			inputsFor(backend.registry, layers(A), { interfaceApproved: true }),
+		);
+		await flush();
+		expect(frameOf(view.grant).grant).toBe("h.p1.s");
+		expect(storage.size).toBe(0);
+
+		view.controller.setInputs(inputsFor(backend.registry, layers(A)));
+		await flush();
+		expect(view.grant.state.status).toBe("pending");
+		expect(view.grant.prompt?.declared.covered).toBe(false);
+		expect(view.grant.prompt?.runtime.pending[0].source).toBe(A);
+	});
+
+	test("respects refused runtime sites and a viewer's later decline", async () => {
+		blockMicroWidgetRuntimeSources(TARGET, [A]);
+		const backend = stubBackend();
+		const view = mount(backend, layers(A, B), { interfaceApproved: true });
+		await flush();
+		expect(runtimeSourcesOf(backend.calls.mint[0])).toEqual([B]);
+
+		blockMicroWidgetConsent(TARGET, DECLARED);
+		await flush();
+		expect(view.grant.consent).toBe("blocked");
+		expect(frameOf(view.grant)).toMatchObject({ grant: null, policy: {} });
+		expect(backend.calls.mint).toHaveLength(1);
+	});
+
+	test("keeps viewer consent for previews, missing apps and legacy contracts", async () => {
+		const backend = stubBackend();
+		const preview = mount(backend, layers(A), {
+			preview: true,
+			interfaceApproved: true,
+		});
+		const noApp = mount(backend, layers(A), {
+			appId: null,
+			interfaceApproved: true,
+		});
+		const legacyBackend = stubBackend();
+		legacyBackend.registry.describeWidgetPolicy = undefined;
+		const legacy = mount(
+			legacyBackend,
+			{},
+			{
+				legacyAllowed: true,
+				legacyPolicy: { downloads: true },
+				interfaceApproved: true,
+			},
+		);
+		await flush();
+		for (const view of [preview, noApp, legacy]) {
+			expect(view.grant.state.status).toBe("pending");
+			expect(view.grant.prompt?.mode).toBe("mount");
+		}
+		expect(backend.calls.mint).toEqual([]);
+	});
 });
 
 describe("mount", () => {

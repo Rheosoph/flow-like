@@ -15,6 +15,11 @@ import { BUILTIN_RUNTIME_EVENT_TYPES } from "./runtime-route";
  */
 export const USE_EVENT_CONFIG: IUseEventMapping = {
 	events_inbound_email: { eventTypes: ["inbound_email"], useInterfaces: {} },
+	events_table_rows_added: {
+		eventTypes: ["table_rows_added"],
+		useInterfaces: {},
+	},
+	events_files_added: { eventTypes: ["files_added"], useInterfaces: {} },
 	events_location: { eventTypes: ["geolocation"], useInterfaces: {} },
 	events_chat: {
 		eventTypes: ["simple_chat", "discord", "telegram", "teams"],

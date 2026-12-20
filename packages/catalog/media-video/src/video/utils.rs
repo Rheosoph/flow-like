@@ -2,7 +2,7 @@
 use bytes::Bytes;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::{PinOptions, ValueType},
     variable::VariableType,
 };
@@ -352,16 +352,6 @@ fn add_flow_path_output(node: &mut Node, id: &str, name: &str, description: &str
 
 fn add_video_icon_and_scores(node: &mut Node) {
     node.add_icon("/flow/icons/video.svg");
-    node.set_scores(
-        NodeScores::new()
-            .set_privacy(8)
-            .set_security(7)
-            .set_performance(7)
-            .set_governance(8)
-            .set_reliability(7)
-            .set_cost(10)
-            .build(),
-    );
 }
 
 #[cfg(not(feature = "execute"))]
@@ -1146,15 +1136,49 @@ struct VideoProcessResult {
     dropped_packets: usize,
 }
 
+/// Decode a packet into pictures with their own timestamps. A decoder that reorders or
+/// delays hands out pictures of earlier packets.
 #[cfg(feature = "execute")]
-fn process_video_transform(
+fn decode_with_pts(
+    decoder: &mut dyn VideoDecoder,
+    packet: &video_utils_rs::EncodedPacket,
+) -> flow_like_types::Result<Vec<(i64, video_utils_rs::RgbaFrame)>> {
+    #[cfg(feature = "film-render")]
+    let frames = decoder.decode_packet_timed(packet)?;
+    #[cfg(not(feature = "film-render"))]
+    let frames = decoder
+        .decode_packet(packet)?
+        .into_iter()
+        .map(|frame| (packet.pts, frame))
+        .collect();
+    Ok(frames)
+}
+
+/// The pictures a decoder still holds at the end, with their timestamps.
+#[cfg(feature = "execute")]
+fn flush_with_pts(
+    decoder: &mut dyn VideoDecoder,
+) -> flow_like_types::Result<Vec<(i64, video_utils_rs::RgbaFrame)>> {
+    #[cfg(feature = "film-render")]
+    let frames = decoder.flush_timed()?;
+    #[cfg(not(feature = "film-render"))]
+    let frames = decoder
+        .flush()?
+        .into_iter()
+        .map(|frame| (0, frame))
+        .collect();
+    Ok(frames)
+}
+
+#[cfg(feature = "execute")]
+fn process_video_transform<E: VideoEncoder>(
     demuxed: &video_utils_rs::DemuxedMedia,
     video_track_id: u32,
     preserve_non_video: bool,
     pipeline: &video_utils_rs::FrameTransformPipeline,
     decoder: &mut dyn VideoDecoder,
-    encoder: &mut dyn VideoEncoder,
-    output_codec_config: Option<Bytes>,
+    encoder: &mut E,
+    codec_config: impl FnOnce(&E) -> Option<Bytes>,
 ) -> flow_like_types::Result<VideoProcessResult> {
     let output_codec = encoder.codec_id();
     let mut output_media = demuxed.media.clone();
@@ -1177,11 +1201,11 @@ fn process_video_transform(
             continue;
         }
 
-        for frame in decoder.decode_packet(packet)? {
+        for (pts, frame) in decode_with_pts(decoder, packet)? {
             decoded_frames += 1;
             let transformed = pipeline.apply(&frame)?;
             output_dimensions = Some((transformed.width, transformed.height));
-            let encoded = encoder.encode_frame(&transformed, packet.pts)?;
+            let encoded = encoder.encode_frame(&transformed, pts)?;
             if let Some(packet) = encoded.first() {
                 output_time_base = Some(packet.time_base);
             }
@@ -1190,11 +1214,11 @@ fn process_video_transform(
         }
     }
 
-    for frame in decoder.flush()? {
+    for (pts, frame) in flush_with_pts(decoder)? {
         decoded_frames += 1;
         let transformed = pipeline.apply(&frame)?;
         output_dimensions = Some((transformed.width, transformed.height));
-        let encoded = encoder.encode_frame(&transformed, 0)?;
+        let encoded = encoder.encode_frame(&transformed, pts)?;
         if let Some(packet) = encoded.first() {
             output_time_base = Some(packet.time_base);
         }
@@ -1207,6 +1231,8 @@ fn process_video_transform(
     }
     encoded_video_packets += finished.len();
     output_packets.extend(finished);
+    // Some encoders only know their header once they have encoded.
+    let output_codec_config = codec_config(encoder);
 
     update_video_stream(
         &mut output_media,
@@ -1233,15 +1259,15 @@ fn process_video_transform(
 
 #[cfg(feature = "execute")]
 #[allow(clippy::too_many_arguments)]
-fn process_subtitle_burn(
+fn process_subtitle_burn<E: VideoEncoder>(
     demuxed: &video_utils_rs::DemuxedMedia,
     video_track_id: u32,
     preserve_non_video: bool,
     events: &[video_utils_rs::SubtitleEvent],
     style: &video_utils_rs::SubtitleStyle,
     decoder: &mut dyn VideoDecoder,
-    encoder: &mut dyn VideoEncoder,
-    output_codec_config: Option<Bytes>,
+    encoder: &mut E,
+    codec_config: impl FnOnce(&E) -> Option<Bytes>,
 ) -> flow_like_types::Result<VideoProcessResult> {
     let output_codec = encoder.codec_id();
     let mut output_media = demuxed.media.clone();
@@ -1251,6 +1277,7 @@ fn process_subtitle_burn(
     let mut copied_packets = 0usize;
     let mut dropped_packets = 0usize;
     let mut output_dimensions = None::<(u32, u32)>;
+    let mut time_base = video_utils_rs::TimeBase::milliseconds();
     let mut output_time_base = None;
 
     for packet in &demuxed.packets {
@@ -1264,14 +1291,13 @@ fn process_subtitle_burn(
             continue;
         }
 
-        for mut frame in decoder.decode_packet(packet)? {
+        time_base = packet.time_base;
+        for (pts, mut frame) in decode_with_pts(decoder, packet)? {
             decoded_frames += 1;
-            let time_ms = packet
-                .time_base
-                .rescale(packet.pts, video_utils_rs::TimeBase::milliseconds());
+            let time_ms = time_base.rescale(pts, video_utils_rs::TimeBase::milliseconds());
             video_utils_rs::burn_subtitles_onto_frame(&mut frame, events, time_ms, style)?;
             output_dimensions = Some((frame.width, frame.height));
-            let encoded = encoder.encode_frame(&frame, packet.pts)?;
+            let encoded = encoder.encode_frame(&frame, pts)?;
             if let Some(packet) = encoded.first() {
                 output_time_base = Some(packet.time_base);
             }
@@ -1280,11 +1306,12 @@ fn process_subtitle_burn(
         }
     }
 
-    for mut frame in decoder.flush()? {
+    for (pts, mut frame) in flush_with_pts(decoder)? {
         decoded_frames += 1;
-        video_utils_rs::burn_subtitles_onto_frame(&mut frame, events, 0, style)?;
+        let time_ms = time_base.rescale(pts, video_utils_rs::TimeBase::milliseconds());
+        video_utils_rs::burn_subtitles_onto_frame(&mut frame, events, time_ms, style)?;
         output_dimensions = Some((frame.width, frame.height));
-        let encoded = encoder.encode_frame(&frame, 0)?;
+        let encoded = encoder.encode_frame(&frame, pts)?;
         if let Some(packet) = encoded.first() {
             output_time_base = Some(packet.time_base);
         }
@@ -1297,6 +1324,8 @@ fn process_subtitle_burn(
     }
     encoded_video_packets += finished.len();
     output_packets.extend(finished);
+    // Some encoders only know their header once they have encoded.
+    let output_codec_config = codec_config(encoder);
 
     update_video_stream(
         &mut output_media,
@@ -1341,7 +1370,6 @@ fn update_video_stream(
         .iter_mut()
         .find(|stream| stream.track_id == video_track_id)
         .ok_or_else(|| flow_like_types::anyhow!("Selected video track is missing from media"))?;
-    let codec_changed = stream.codec != codec;
     stream.codec = codec;
     if let Some((width, height)) = dimensions {
         stream.width = Some(width);
@@ -1350,11 +1378,8 @@ fn update_video_stream(
     if let Some(time_base) = time_base {
         stream.time_base = time_base;
     }
-    if let Some(codec_config) = codec_config {
-        stream.codec_config = Some(codec_config);
-    } else if codec_changed {
-        stream.codec_config = None;
-    }
+    // The header of the source does not fit a track that was encoded again.
+    stream.codec_config = codec_config;
     Ok(())
 }
 
@@ -1395,6 +1420,7 @@ pub mod probe_codec_backends;
 pub mod probe_media_info;
 pub mod probe_platform_codec;
 pub mod remux;
+pub mod render_film;
 pub mod shift_subtitle_file;
 pub mod transcode_video;
 pub mod transform_audio;

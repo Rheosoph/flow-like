@@ -12,12 +12,15 @@ import type {
 import { useConversationActivity } from "./use-conversation-activity";
 import {
 	inboxKeys,
+	usePersonUnreadTotal,
 	useSendInboxEntry,
 	useSendMessageWithFiles,
 } from "./use-inbox";
 
 const backend = vi.hoisted(() => ({
 	listConversationTurns: vi.fn(),
+	getPersonUnreadTotal: vi.fn(),
+	listConversations: vi.fn(),
 	sendEntry: vi.fn(),
 }));
 vi.mock("../state/backend-state", () => ({
@@ -124,3 +127,31 @@ test.each([false, true])(
 		expect(host.textContent).toBe("queued");
 	},
 );
+
+function Badge() {
+	return <output>{usePersonUnreadTotal()}</output>;
+}
+
+test("the navigation badge fetches only the total and observes newer inbox data", async () => {
+	backend.getPersonUnreadTotal.mockResolvedValue(7);
+	await act(async () => {
+		root.render(
+			<QueryClientProvider client={client}>
+				<Badge />
+			</QueryClientProvider>,
+		);
+	});
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 10));
+	});
+	expect(host.textContent).toBe("7");
+	expect(backend.listConversations).not.toHaveBeenCalled();
+	await act(async () => {
+		client.setQueryData(inboxKeys.conversations(), [
+			{ members: [{ kind: "user" }, { kind: "user" }], unread_count: 2 },
+		]);
+		await new Promise((resolve) => setTimeout(resolve, 10));
+	});
+	expect(host.textContent).toBe("2");
+	expect(backend.getPersonUnreadTotal).toHaveBeenCalledOnce();
+});

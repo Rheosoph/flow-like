@@ -97,9 +97,9 @@ describe("geometry wire contract", () => {
 
 	test("rejects non-finite, projected, 3D, malformed, unclosed, and wrapped values", () => {
 		for (const coordinates of [
-			[NaN, 0],
-			[Infinity, 0],
-			[0, -Infinity],
+			[Number.NaN, 0],
+			[Number.POSITIVE_INFINITY, 0],
+			[0, Number.NEGATIVE_INFINITY],
 			[181, 0],
 			[0, 91],
 			[1, 2, 3],
@@ -164,9 +164,9 @@ describe("geometry wire contract", () => {
 		expect(() =>
 			normalizeGeometryValue({ ...point, bbox: [0, 20, 1, -20] }),
 		).toThrow();
-		expect(() => normalizeGeometryValue({ ...point, foreign: NaN })).toThrow(
-			"finite",
-		);
+		expect(() =>
+			normalizeGeometryValue({ ...point, foreign: Number.NaN }),
+		).toThrow("finite");
 	});
 
 	test("enforces depth and byte limits before accepting untrusted values", () => {

@@ -25,6 +25,8 @@ export interface WidgetUploadOptions {
 	/** Defaults to the File's name. */
 	name?: string;
 	signal?: AbortSignal;
+	/** Called as the host reports transfer progress; a throwing callback is ignored. */
+	onProgress?: (loaded: number, total: number) => void;
 }
 
 export interface FileUploadPayload {
@@ -51,6 +53,12 @@ export interface FileResultPayload {
 	error?: WidgetUploadErrorCode;
 }
 
+export interface FileProgressPayload {
+	requestId: string;
+	loaded: number;
+	total: number;
+}
+
 export class WidgetUploadError extends Error {
 	readonly code: WidgetUploadErrorCode;
 
@@ -61,15 +69,15 @@ export class WidgetUploadError extends Error {
 	}
 }
 
-export const MAX_WIDGET_UPLOAD_BYTES = 25 * 1024 * 1024;
+export const MAX_WIDGET_UPLOAD_BYTES = 5 * 1024 * 1024 * 1024;
 export const MAX_WIDGET_UPLOADS_IN_FLIGHT = 4;
 export const WIDGET_FILE_HANDLE_PATTERN = "^flwf_[A-Za-z0-9_-]{16,64}$";
-const UPLOAD_TIMEOUT_MS = 10 * 60_000;
+const UPLOAD_STALL_TIMEOUT_MS = 10 * 60_000;
 const HANDLE = new RegExp(WIDGET_FILE_HANDLE_PATTERN);
 
 const ERROR_MESSAGES: Record<WidgetUploadErrorCode, string> = {
 	"not-granted": "Uploads are not granted to this widget",
-	"too-large": "Files must be 25 MB or smaller",
+	"too-large": "Files must be 5 GB or smaller",
 	busy: "Too many uploads in progress",
 	"sign-in-required": "Sign in to upload files",
 	unavailable: "Uploads are unavailable here",
@@ -77,6 +85,9 @@ const ERROR_MESSAGES: Record<WidgetUploadErrorCode, string> = {
 	timeout: "Upload timed out",
 	disposed: "Widget is disposed",
 };
+
+const isByteCount = (value: unknown): value is number =>
+	typeof value === "number" && Number.isFinite(value) && value >= 0;
 
 const uploadError = (code: WidgetUploadErrorCode) =>
 	new WidgetUploadError(code, ERROR_MESSAGES[code]);
@@ -131,6 +142,7 @@ export function createWidgetUploadClient(
 			resolve: (value: WidgetFile) => void;
 			reject: (reason: Error) => void;
 			cleanup: () => void;
+			progress: (loaded: number, total: number) => void;
 		}
 	>();
 	function settle(id: string, value: Error | WidgetFile) {
@@ -171,15 +183,28 @@ export function createWidgetUploadClient(
 					post("file:cancel", { requestId });
 					settle(requestId, new DOMException("Request aborted", "AbortError"));
 				};
-				const timer = setTimeout(() => {
-					post("file:cancel", { requestId });
-					settle(requestId, uploadError("timeout"));
-				}, UPLOAD_TIMEOUT_MS);
+				let timer: ReturnType<typeof setTimeout>;
+				const arm = () => {
+					clearTimeout(timer);
+					timer = setTimeout(() => {
+						post("file:cancel", { requestId });
+						settle(requestId, uploadError("timeout"));
+					}, UPLOAD_STALL_TIMEOUT_MS);
+				};
+				const progress = (loaded: number, total: number) => {
+					arm();
+					try {
+						options.onProgress?.(loaded, total);
+					} catch {
+						// a widget's callback must not break its own upload
+					}
+				};
 				const cleanup = () => {
 					clearTimeout(timer);
 					signal?.removeEventListener("abort", cancel);
 				};
-				pending.set(requestId, { resolve, reject, cleanup });
+				arm();
+				pending.set(requestId, { resolve, reject, cleanup, progress });
 				signal?.addEventListener("abort", cancel, { once: true });
 				post("file:upload", {
 					requestId,
@@ -190,6 +215,17 @@ export function createWidgetUploadClient(
 			});
 		},
 		handle(envelope: FlwEnvelope) {
+			if (envelope.type === "file:progress") {
+				const value = envelope.payload as FileProgressPayload | null;
+				if (
+					value &&
+					typeof value.requestId === "string" &&
+					isByteCount(value.loaded) &&
+					isByteCount(value.total)
+				)
+					pending.get(value.requestId)?.progress(value.loaded, value.total);
+				return;
+			}
 			if (envelope.type !== "file:result") return;
 			const value = envelope.payload as FileResultPayload;
 			if (!value || typeof value.requestId !== "string") return;

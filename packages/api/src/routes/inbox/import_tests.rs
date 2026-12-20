@@ -1231,3 +1231,105 @@ async fn delayed_import_does_not_restore_history_cleared_on_the_account() {
         .unwrap();
     assert_eq!(bot.entries.len(), 3);
 }
+
+fn extra_chat(local_id: &str, entries: Vec<Value>) -> ImportPlan {
+    let request = serde_json::from_value(json!({
+        "local_id": local_id,
+        "kind": "direct",
+        "title": "Trip plans",
+        "members": ["user-a", "bot_1"],
+        "entries": entries,
+        "extra_chat": true,
+    }))
+    .unwrap();
+    plan("user-a", request)
+}
+
+#[tokio::test]
+async fn an_extra_chat_import_stays_apart_from_the_main_chat_and_is_found_by_its_key() {
+    let db = database().await;
+    insert_bot(&db, "bot_1", "user-a", false).await;
+    let main = import(&db, "user-a", &direct(vec![message("m_1", "bot_1", 10)]))
+        .await
+        .unwrap();
+    let first = import(
+        &db,
+        "user-a",
+        &extra_chat("other-local", vec![message("e_1", "bot_1", 20)]),
+    )
+    .await
+    .unwrap();
+    assert!(first.created);
+    assert_ne!(first.conversation_id, main.conversation_id);
+    let stored = stored_conversation(&db, &first.conversation_id).await;
+    assert_eq!(
+        (stored.direct_key, stored.title.as_deref()),
+        (None, Some("Trip plans"))
+    );
+    assert_eq!(conversation_count(&db).await, 2);
+
+    let again = import(
+        &db,
+        "user-a",
+        &extra_chat(
+            "other-local",
+            vec![message("e_1", "bot_1", 20), message("e_2", "user-a", 30)],
+        ),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        (
+            again.created,
+            again.conversation_id,
+            again.imported,
+            again.skipped
+        ),
+        (false, first.conversation_id.clone(), 1, 1)
+    );
+    assert_eq!(conversation_count(&db).await, 2);
+
+    let second = import(&db, "user-a", &extra_chat("third-local", Vec::new()))
+        .await
+        .unwrap();
+    assert_ne!(second.conversation_id, first.conversation_id);
+    assert_eq!(conversation_count(&db).await, 3);
+    let listed = conversations_for(&db, &Reader::own("user-a"), None)
+        .await
+        .unwrap();
+    let flags: BTreeSet<(String, bool)> = listed
+        .into_iter()
+        .map(|conversation| (conversation.id, conversation.extra_chat))
+        .collect();
+    assert_eq!(
+        flags,
+        BTreeSet::from([
+            (main.conversation_id, false),
+            (first.conversation_id, true),
+            (second.conversation_id, true),
+        ])
+    );
+}
+
+#[tokio::test]
+async fn an_extra_chat_import_never_joins_a_main_chat_under_its_key() {
+    let db = database().await;
+    insert_bot(&db, "bot_1", "user-a", false).await;
+    import(&db, "user-a", &direct(Vec::new())).await.unwrap();
+    let clash = import(&db, "user-a", &extra_chat(LOCAL, Vec::new()))
+        .await
+        .unwrap_err();
+    assert_eq!(clash.status(), StatusCode::CONFLICT, "{clash:?}");
+}
+
+#[test]
+fn extra_chat_applies_to_direct_conversations_only() {
+    let request = serde_json::from_value(json!({
+        "local_id": LOCAL,
+        "kind": "group",
+        "members": ["user-a", "bot_1"],
+        "extra_chat": true,
+    }))
+    .unwrap();
+    assert!(validate_import("user-a", request, now()).is_err());
+}

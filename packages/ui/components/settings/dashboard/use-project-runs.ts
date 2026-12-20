@@ -108,11 +108,15 @@ function percentile(sorted: number[], p: number): number | null {
  * Without it the query never fires and {@link ProjectRunHealth.denied} is set:
  * the per-board `catch` below cannot tell a 403 from a board that has simply
  * never run, so a denial has to be decided before the request, not after it.
+ *
+ * `poll` keeps the numbers live while a dashboard shows them; the section bar
+ * only needs them when it mounts, and shares the cache with the dashboard.
  */
 export function useProjectRuns(
 	appId: string | undefined,
 	boards: readonly { id: string; name: string }[] | undefined,
 	canRead = true,
+	poll = true,
 ): ProjectRunHealth {
 	const backend = useBackend();
 	const boardIds = useMemo(
@@ -133,7 +137,7 @@ export function useProjectRuns(
 		queryKey: ["project-runs", appId, boardIds],
 		enabled: canRead && !!appId && boardIds.length > 0,
 		staleTime: 30_000,
-		refetchInterval: 60_000,
+		refetchInterval: poll ? 60_000 : false,
 		queryFn: async () => {
 			if (!appId) return [];
 			const perBoard = await Promise.all(

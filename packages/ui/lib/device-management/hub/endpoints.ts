@@ -235,40 +235,35 @@ const inventoryScope = z.discriminatedUnion("kind", [
 	}),
 ]);
 
-const enrollmentSchema: z.ZodType<HubEnrollment, unknown> =
-	z.object({
-		enrollment_id: id,
-		device_id: id,
-		name: z.string(),
-		state: z.enum(["pending", "expired", "cancelled"]),
-		created_at: time,
-		expires_at: time,
-		controller_key_thumbprint: z.string(),
-	});
+const enrollmentSchema: z.ZodType<HubEnrollment, unknown> = z.object({
+	enrollment_id: id,
+	device_id: id,
+	name: z.string(),
+	state: z.enum(["pending", "expired", "cancelled"]),
+	created_at: time,
+	expires_at: time,
+	controller_key_thumbprint: z.string(),
+});
 
-const usageSchema: z.ZodType<DeviceUsageResponse, unknown> =
-	z.object({
-		server_time: time,
-		limits: z.object({
-			max_devices: count,
-			max_pending_enrollments: count,
-			enrollment_ttl_seconds: count,
-			max_enrollments_per_day: count,
-			max_account_backups: count,
-		}),
-		usage: z.object({
-			active_devices: count,
-			revoked_devices: count,
-			pending_enrollments: count,
-			enrollments_last_24h: count,
-			account_backups: count,
-		}),
-	});
+const usageSchema: z.ZodType<DeviceUsageResponse, unknown> = z.object({
+	server_time: time,
+	limits: z.object({
+		max_devices: count,
+		max_pending_enrollments: count,
+		enrollment_ttl_seconds: count,
+		max_enrollments_per_day: count,
+		max_account_backups: count,
+	}),
+	usage: z.object({
+		active_devices: count,
+		revoked_devices: count,
+		pending_enrollments: count,
+		enrollments_last_24h: count,
+		account_backups: count,
+	}),
+});
 
-const accountBackupsSchema: z.ZodType<
-	AccountBackupList,
-	unknown
-> = z.object({
+const accountBackupsSchema: z.ZodType<AccountBackupList, unknown> = z.object({
 	vaults: z
 		.array(
 			z.object({
@@ -319,25 +314,21 @@ const publicCertificatesSchema = z.object({
 		)
 		.max(32),
 });
-const fleetCertificateSchema: z.ZodType<
-	FleetCertificateInventoryRow,
-	unknown
-> = publicCertificatesSchema.extend({ device_id: id });
+const fleetCertificateSchema: z.ZodType<FleetCertificateInventoryRow, unknown> =
+	publicCertificatesSchema.extend({ device_id: id });
 
-const policyViewSchema: z.ZodType<PolicyView, unknown> = z.object(
-	{
-		policy_jws: z.string().nullable(),
-		supported_capabilities: z
-			.array(z.string())
-			.max(128)
-			.optional()
-			.catch(undefined),
-		version: count,
-		digest: z.string().nullable(),
-		applied_version: count,
-		applied_digest: z.string().nullable(),
-	},
-);
+const policyViewSchema: z.ZodType<PolicyView, unknown> = z.object({
+	policy_jws: z.string().nullable(),
+	supported_capabilities: z
+		.array(z.string())
+		.max(128)
+		.optional()
+		.catch(undefined),
+	version: count,
+	digest: z.string().nullable(),
+	applied_version: count,
+	applied_digest: z.string().nullable(),
+});
 
 export interface CertificateNotice {
 	certificate_id: string;
@@ -351,18 +342,17 @@ export interface CertificateNotice {
 	completed_at: number | null;
 	next_attempt_at: number | null;
 }
-const noticeSchema: z.ZodType<CertificateNotice, unknown> =
-	z.object({
-		certificate_id: z.string().uuid(),
-		certificate_revision: count,
-		not_after: time,
-		stage: z.string(),
-		channel: z.string(),
-		status: z.string(),
-		attempts: count,
-		completed_at: nullable(time),
-		next_attempt_at: nullable(time),
-	});
+const noticeSchema: z.ZodType<CertificateNotice, unknown> = z.object({
+	certificate_id: z.string().uuid(),
+	certificate_revision: count,
+	not_after: time,
+	stage: z.string(),
+	channel: z.string(),
+	status: z.string(),
+	attempts: count,
+	completed_at: nullable(time),
+	next_attempt_at: nullable(time),
+});
 
 export interface CertificateNoticeMute {
 	/** `null` mutes every certificate of the device. */
@@ -370,40 +360,40 @@ export interface CertificateNoticeMute {
 	/** `null` mutes until unmuted. */
 	until: number | null;
 }
-const muteSchema: z.ZodType<CertificateNoticeMute, unknown> =
-	z.object({ certificate_id: nullable(z.string()), until: nullable(time) });
+const muteSchema: z.ZodType<CertificateNoticeMute, unknown> = z.object({
+	certificate_id: nullable(z.string()),
+	until: nullable(time),
+});
 
 export type NoticeChannel = "push" | "email" | "both";
 export interface TestNoticeResult {
 	sent: string[];
 	skipped: { channel: string; reason: string }[];
 }
-const testNoticeSchema: z.ZodType<TestNoticeResult, unknown> =
-	z.object({
-		sent: z.array(z.string()).max(8),
-		skipped: z
-			.array(z.object({ channel: z.string(), reason: z.string() }))
-			.max(8),
-	});
+const testNoticeSchema: z.ZodType<TestNoticeResult, unknown> = z.object({
+	sent: z.array(z.string()).max(8),
+	skipped: z
+		.array(z.object({ channel: z.string(), reason: z.string() }))
+		.max(8),
+});
 
-const archiveUsageSchema: z.ZodType<ArchiveUsage, unknown> =
-	z.object({
-		tier: z.string(),
-		max_bytes: count,
-		retention_seconds: count,
-		used_bytes: count,
-		devices: z
-			.array(
-				z.object({
-					device_id: id,
-					used_bytes: count,
-					segments: count,
-					oldest_created_at: nullable(time),
-					newest_expires_at: nullable(time),
-				}),
-			)
-			.max(1000),
-	});
+const archiveUsageSchema: z.ZodType<ArchiveUsage, unknown> = z.object({
+	tier: z.string(),
+	max_bytes: count,
+	retention_seconds: count,
+	used_bytes: count,
+	devices: z
+		.array(
+			z.object({
+				device_id: id,
+				used_bytes: count,
+				segments: count,
+				oldest_created_at: nullable(time),
+				newest_expires_at: nullable(time),
+			}),
+		)
+		.max(1000),
+});
 
 const grantStatus = z.enum(["active", "revoked"]);
 const effectiveLimit = z.enum(["approval", "sharing_grant", "access_rules"]);
@@ -428,51 +418,51 @@ const withEffective = <
 	effective_limit: row.effective_limit ?? ("approval" as const),
 });
 
-const resourceSummarySchema: z.ZodType<ResourceSummary, unknown> =
-	z.object({
-		server_time: time,
-		devices: z
-			.array(
-				z.object({
-					device_id: id,
-					approvals: z.array(
-						z
-							.object({
-								grant_id: id,
-								placement_id: id,
-								app_id: nullable(id),
-								status: grantStatus,
-								expires_at: time,
-								...effectiveBounds,
-								online_access: onlineAccess,
-								online_write_blocked: writeBlocked,
-								payer_is_me: z.boolean(),
-								approver_is_me: z.boolean(),
-							})
-							.transform(withEffective),
-					),
-					billing: z.array(
-						z.object({
-							billing_grant_id: id,
+const resourceSummarySchema: z.ZodType<ResourceSummary, unknown> = z.object({
+	server_time: time,
+	devices: z
+		.array(
+			z.object({
+				device_id: id,
+				approvals: z.array(
+					z
+						.object({
 							grant_id: id,
-							limit_micros: micros,
-							used_micros: micros,
-							reserved_micros: micros,
+							placement_id: id,
+							app_id: nullable(id),
+							status: grantStatus,
 							expires_at: time,
+							...effectiveBounds,
+							online_access: onlineAccess,
+							online_write_blocked: writeBlocked,
 							payer_is_me: z.boolean(),
-						}),
-					),
-				}),
-			)
-			.max(1000),
-	});
+							approver_is_me: z.boolean(),
+						})
+						.transform(withEffective),
+				),
+				billing: z.array(
+					z.object({
+						billing_grant_id: id,
+						grant_id: id,
+						limit_micros: micros,
+						used_micros: micros,
+						reserved_micros: micros,
+						expires_at: time,
+						payer_is_me: z.boolean(),
+					}),
+				),
+			}),
+		)
+		.max(1000),
+});
 
 const scheduleService = {
 	device_id: id.optional(),
 	placement_id: id.optional(),
 };
-const scheduleRow: z.ZodType<AppScheduleRow, unknown> =
-	z.discriminatedUnion("state", [
+const scheduleRow: z.ZodType<AppScheduleRow, unknown> = z.discriminatedUnion(
+	"state",
+	[
 		z.object({
 			event_id: id,
 			state: z.literal("device"),
@@ -493,7 +483,8 @@ const scheduleRow: z.ZodType<AppScheduleRow, unknown> =
 			state: z.literal("returning"),
 			hub_resumes_at: time,
 		}),
-	]);
+	],
+);
 /** A newer hub may list a state this client does not know: that entry is dropped, not the list. */
 const scheduleRows = z
 	.array(z.unknown())
@@ -518,10 +509,7 @@ const eventTypes = z
 	.optional()
 	.catch(undefined);
 
-const appPlacementsSchema: z.ZodType<
-	AppDevicePlacements,
-	unknown
-> = z.object({
+const appPlacementsSchema: z.ZodType<AppDevicePlacements, unknown> = z.object({
 	// Absent on a hub that can't hand schedules to devices: its presence is that capability.
 	schedules: scheduleRows.optional(),
 	// Absent on a hub before Endpoints, forms and bots on devices: its presence is that capability.
@@ -574,21 +562,20 @@ export interface BillingEligibility {
 	eligible: boolean;
 	models: { model_id: string; tier: string | null; allowed: boolean }[];
 }
-const eligibilitySchema: z.ZodType<BillingEligibility, unknown> =
-	z.object({
-		payer_id: z.string(),
-		plan: nullable(z.string()),
-		eligible: z.boolean(),
-		models: z
-			.array(
-				z.object({
-					model_id: z.string(),
-					tier: nullable(z.string()),
-					allowed: z.boolean(),
-				}),
-			)
-			.max(64),
-	});
+const eligibilitySchema: z.ZodType<BillingEligibility, unknown> = z.object({
+	payer_id: z.string(),
+	plan: nullable(z.string()),
+	eligible: z.boolean(),
+	models: z
+		.array(
+			z.object({
+				model_id: z.string(),
+				tier: nullable(z.string()),
+				allowed: z.boolean(),
+			}),
+		)
+		.max(64),
+});
 
 /** E18: spend on one spending approval, per instance. */
 export interface BillingUsage {
@@ -603,27 +590,26 @@ export interface BillingUsage {
 		last_at: number;
 	}[];
 }
-const billingUsageSchema: z.ZodType<BillingUsage, unknown> =
-	z.object({
-		billing_grant_id: id,
-		totals: z.object({
-			used_micros: micros,
-			reserved_micros: micros,
-			operations: count,
-		}),
-		instances: z
-			.array(
-				z.object({
-					instance_id: id,
-					used_micros: micros,
-					reserved_micros: micros,
-					operations: count,
-					first_at: time,
-					last_at: time,
-				}),
-			)
-			.max(100),
-	});
+const billingUsageSchema: z.ZodType<BillingUsage, unknown> = z.object({
+	billing_grant_id: id,
+	totals: z.object({
+		used_micros: micros,
+		reserved_micros: micros,
+		operations: count,
+	}),
+	instances: z
+		.array(
+			z.object({
+				instance_id: id,
+				used_micros: micros,
+				reserved_micros: micros,
+				operations: count,
+				first_at: time,
+				last_at: time,
+			}),
+		)
+		.max(100),
+});
 
 function sameId<T>(field: keyof T & string, expected: string, what: string) {
 	return (value: T): T => {
@@ -1141,7 +1127,10 @@ const standaloneSchema = z.object({
 	enrollment_ttl_seconds: lenient(count),
 	api_base_url: lenient(z.string().nullable()),
 	telemetry_tiers: lenient(
-		z.record(z.string(), z.object({ max_bytes: count, retention_seconds: count })),
+		z.record(
+			z.string(),
+			z.object({ max_bytes: count, retention_seconds: count }),
+		),
 	),
 	release_trust: lenient(
 		z

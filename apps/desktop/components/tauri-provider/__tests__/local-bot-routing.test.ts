@@ -287,6 +287,43 @@ describe("bots signed in", () => {
 		expect(await new BotState(signedIn()).listBots()).toEqual([bot("bot_b")]);
 	});
 
+	test("bots and chats asked for while the session restores come from the account", async () => {
+		mocks.get.mockImplementation(async (_profile, path: string) =>
+			path === "bots"
+				? { bots: [bot("bot_b")] }
+				: {
+						conversations: [
+							conversation("c-remote", "2026-11-02T09:00:00Z", [
+								"user-1",
+								"bot_b",
+							]),
+						],
+					},
+		);
+		localStore({
+			local_bots_list: () => [],
+			local_inbox_conversations: () => [],
+		});
+		let settle = () => {};
+		const settled = new Promise<void>((resolve) => {
+			settle = resolve;
+		});
+		const restoring = {
+			profile,
+			auth: undefined as unknown,
+			sessionSettled: () => settled,
+		};
+		const backend = restoring as unknown as TauriBackend;
+		const bots = new BotState(backend).listBots();
+		const chats = new InboxState(backend).listConversations();
+		await Promise.resolve();
+		expect(mocks.get).not.toHaveBeenCalled();
+		restoring.auth = signedInAuth;
+		settle();
+		expect((await bots).map((entry) => entry.id)).toEqual(["bot_b"]);
+		expect((await chats).map((entry) => entry.id)).toEqual(["c-remote"]);
+	});
+
 	test("an unreachable hub keeps the account's last list beside fresh local bots", async () => {
 		const local = [bot("bot_local", true)];
 		localStore({ local_bots_list: () => [...local] });
@@ -997,4 +1034,42 @@ describe("inbox signed in", () => {
 		);
 		expect(mocks.post).not.toHaveBeenCalled();
 	});
+});
+
+test("task summaries keep local ids off the hub and local tasks available offline", async () => {
+	const state = new BotState(signedIn());
+	mocks.get.mockResolvedValue({ bots: [bot("first"), bot("second")] });
+	localStore({
+		local_bots_list: () => [bot("local", true)],
+		local_bot_tasks: () => [
+			{
+				id: "private",
+				title: "Local",
+				kind: "once",
+				enabled: true,
+				instruction: "private input",
+			},
+			{ id: "place", kind: "place" },
+		],
+	});
+	await state.listBots();
+	mocks.post.mockResolvedValueOnce([
+		{ id: "job", bot_id: "first", title: "Remote", enabled: true },
+	]);
+	const summaries = await state.listTaskSummaries(["local", "first", "second"]);
+	expect(mocks.post).toHaveBeenCalledExactlyOnceWith(
+		profile,
+		"bots/task-summaries",
+		{ bot_ids: ["first", "second"] },
+		signedInAuth,
+	);
+	expect(summaries.get("first")?.[0].id).toBe("job");
+	expect(summaries.get("second")).toEqual([]);
+	expect(summaries.get("local")).toEqual([
+		{ id: "private", bot_id: "local", title: "Local", enabled: true },
+	]);
+	mocks.post.mockRejectedValueOnce({ status: 503 });
+	const offline = await state.listTaskSummaries(["local", "first"]);
+	expect(offline.has("first")).toBe(false);
+	expect(offline.get("local")).toEqual(summaries.get("local"));
 });

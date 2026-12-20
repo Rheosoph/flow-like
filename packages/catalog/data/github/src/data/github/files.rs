@@ -3,7 +3,7 @@ use crate::data::path::FlowPath;
 use flow_like::flow::execution::egress::GuardedHttpClient;
 use flow_like::flow::{
     execution::{LogLevel, context::ExecutionContext},
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -140,16 +140,7 @@ impl NodeLogic for GetGitHubFileContentsNode {
 
         node.add_required_oauth_scopes(GITHUB_PROVIDER_ID, vec!["repo"]);
 
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(7)
-                .set_security(8)
-                .set_performance(8)
-                .set_governance(7)
-                .set_reliability(9)
-                .set_cost(9)
-                .build(),
-        );
+        node.set_effects(super::READ_EFFECTS);
 
         node
     }
@@ -406,16 +397,7 @@ impl NodeLogic for CreateOrUpdateGitHubFileNode {
 
         node.add_required_oauth_scopes(GITHUB_PROVIDER_ID, vec!["repo"]);
 
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(5)
-                .set_security(6)
-                .set_performance(8)
-                .set_governance(5)
-                .set_reliability(8)
-                .set_cost(8)
-                .build(),
-        );
+        node.set_effects(super::WRITE_EFFECTS);
 
         node
     }
@@ -682,16 +664,7 @@ impl NodeLogic for DeleteGitHubFileNode {
 
         node.add_required_oauth_scopes(GITHUB_PROVIDER_ID, vec!["repo"]);
 
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(5)
-                .set_security(6)
-                .set_performance(9)
-                .set_governance(5)
-                .set_reliability(8)
-                .set_cost(9)
-                .build(),
-        );
+        node.set_effects(super::WRITE_EFFECTS);
 
         node
     }
@@ -910,17 +883,6 @@ impl NodeLogic for DownloadGitHubFileNode {
         node.add_output_pin("size", "Size", "File size in bytes", VariableType::Integer);
 
         node.add_required_oauth_scopes(GITHUB_PROVIDER_ID, vec!["repo"]);
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(7)
-                .set_security(8)
-                .set_performance(7)
-                .set_governance(7)
-                .set_reliability(9)
-                .set_cost(8)
-                .build(),
-        );
 
         node
     }

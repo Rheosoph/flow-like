@@ -20,6 +20,7 @@ members = [
     "packages/local-bots",
     "packages/bot-memory",
     "packages/bot-tools",
+    "packages/frame-gate",
     "packages/bot-tools-host",
     "packages/wasix",
     "packages/bot-machine",
@@ -247,6 +248,7 @@ flow-like-bots = { path = "packages/bots", default-features = false }
 flow-like-local-bots = { path = "packages/local-bots" }
 flow-like-bot-memory = { path = "packages/bot-memory" }
 flow-like-bot-tools = { path = "packages/bot-tools" }
+flow-like-frame-gate = { path = "packages/frame-gate" }
 flow-like-bot-tools-host = { path = "packages/bot-tools-host" }
 flow-like-wasix = { path = "packages/wasix" }
 flow-like-bot-machine = { path = "packages/bot-machine" }

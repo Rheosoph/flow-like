@@ -10,18 +10,10 @@ import {
 	type LucideIcon,
 	MailIcon,
 	MessagesSquareIcon,
-	ShieldAlertIcon,
-	ShieldCheckIcon,
 	WebhookIcon,
 	WorkflowIcon,
 } from "lucide-react";
-import {
-	Fragment,
-	type ReactNode,
-	useCallback,
-	useMemo,
-	useState,
-} from "react";
+import { type ReactNode, useCallback, useMemo, useState } from "react";
 import { useUserIdentity } from "../../hooks/use-user-lookup";
 import { useClientRouter } from "../../lib/client-navigation";
 import { humanFileSize } from "../../lib/utils";
@@ -40,20 +32,19 @@ import {
 	HoverCardContent,
 	HoverCardTrigger,
 } from "../ui/hover-card";
-import { BOTS_ROUTE, dockSelectionQuery } from "./dock-selection";
+import { dockRoute } from "./dock-selection";
 import type {
 	ConversationBotAsk,
 	ConversationNote,
 	ConversationTrigger,
 	TriggerSource,
 } from "./fold-entries";
+import { MailMessage } from "./mail/mail-message";
+import { type MailPerson, personAddress, personName } from "./mail/mail-model";
 import {
-	type MailAddress,
-	type MailFacts,
-	addressLabel,
 	channelFacts,
-	mailFacts,
 	payloadText,
+	triggerMail,
 	triggerPreview,
 	webhookFacts,
 } from "./note-facts";
@@ -72,8 +63,8 @@ const PILL =
 
 const CHANNEL_PREVIEW = 80;
 
-function senderOf(address: MailAddress | undefined): string | undefined {
-	return address ? (address.name ?? address.email) : undefined;
+function senderOf(person: MailPerson | undefined): string | undefined {
+	return person ? personName(person) : undefined;
 }
 
 function useProviderName() {
@@ -123,7 +114,7 @@ export function useNoteText() {
 			}
 			const title = note.title || t("crew.note.untitled", "Untitled");
 			if (note.source === "email") {
-				const from = senderOf(mailFacts(note)?.from[0]);
+				const from = senderOf(triggerMail(note)?.from[0]);
 				return from
 					? t("crew.trigger.emailFrom", "Email from {{from}}: {{title}}", {
 							from,
@@ -182,18 +173,12 @@ function useNoteTime(time: number, style: "short" | "long" = "short"): string {
 	);
 }
 
-/** Opens a conversation in the Bots tab, from the tab itself or from any chat. */
+/** Opens a conversation on the chat page, from any chat. */
 export function useOpenConversation() {
 	const router = useClientRouter();
 	return useCallback(
 		(conversationId: string) => {
-			const current =
-				window.location.pathname === BOTS_ROUTE ? window.location.search : "";
-			const query = dockSelectionQuery(
-				{ type: "conversation", conversationId },
-				current,
-			);
-			router.push(`${BOTS_ROUTE}?${query}`);
+			router.push(dockRoute({ type: "conversation", conversationId }));
 		},
 		[router],
 	);
@@ -303,78 +288,13 @@ function PayloadSection({
 	);
 }
 
-function MailSection({ mail }: Readonly<{ mail: MailFacts }>) {
-	const { t } = useTranslation("bots");
-	const rows = [
-		{ term: t("crew.note.mail.from", "From"), list: mail.from },
-		{ term: t("crew.note.mail.to", "To"), list: mail.to },
-		{ term: t("crew.note.mail.cc", "Cc"), list: mail.cc },
-	].filter((row) => row.list.length > 0);
-	const ShieldIcon = mail.authenticated ? ShieldCheckIcon : ShieldAlertIcon;
-	return (
-		<div className="flex flex-col gap-4">
-			<dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
-				{rows.map((row) => (
-					<Fragment key={row.term}>
-						<dt className="text-muted-foreground">{row.term}</dt>
-						<dd className="min-w-0 break-words">
-							{row.list.map(addressLabel).join(", ")}
-						</dd>
-					</Fragment>
-				))}
-			</dl>
-			<p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-				<ShieldIcon className="size-3.5 shrink-0" aria-hidden />
-				{mail.authenticated
-					? t("crew.note.mail.verified", "The sender's domain is verified")
-					: t(
-							"crew.note.mail.unverified",
-							"The sender's domain is not verified; the mail may not come from who it claims",
-						)}
-			</p>
-			{mail.body.trim() && (
-				<DetailSection title={t("crew.note.mail.body", "Message")}>
-					<p className="whitespace-pre-wrap break-words text-sm">{mail.body}</p>
-				</DetailSection>
-			)}
-			{mail.attachments.length > 0 && (
-				<DetailSection title={t("crew.note.mail.attachments", "Attachments")}>
-					<ul className="flex flex-col gap-1 text-sm">
-						{mail.attachments.map((file) => (
-							<li key={file.name} className="flex min-w-0 items-center gap-1.5">
-								<FileIcon
-									className="size-3.5 shrink-0 text-muted-foreground"
-									aria-hidden
-								/>
-								<span className="truncate">{file.name}</span>
-								{file.size !== undefined && (
-									<span className="shrink-0 text-xs text-muted-foreground">
-										{humanFileSize(file.size)}
-									</span>
-								)}
-								{file.skipped && (
-									<span className="shrink-0 text-xs text-muted-foreground">
-										{t("crew.note.mail.notKept", "not kept: {{reason}}", {
-											reason: file.skipped,
-										})}
-									</span>
-								)}
-							</li>
-						))}
-					</ul>
-				</DetailSection>
-			)}
-		</div>
-	);
-}
-
 function TriggerSummary({
 	trigger,
 }: Readonly<{ trigger: ConversationTrigger }>) {
 	const { t } = useTranslation("bots");
 	const sourceName = useSourceName()(trigger.source);
 	const time = useNoteTime(trigger.time);
-	const mail = mailFacts(trigger);
+	const mail = triggerMail(trigger);
 	const sender = mail?.from[0];
 	const heading = mail?.subject || trigger.title;
 	const preview = triggerPreview(trigger).trim();
@@ -390,7 +310,7 @@ function TriggerSummary({
 			{sender && (
 				<p className="truncate text-xs text-muted-foreground">
 					{t("crew.note.from", "From {{sender}}", {
-						sender: addressLabel(sender),
+						sender: personAddress(sender),
 					})}
 				</p>
 			)}
@@ -422,7 +342,7 @@ function TriggerDetails({
 	const { t } = useTranslation("bots");
 	const sourceName = useSourceName()(trigger.source);
 	const when = useNoteTime(trigger.time, "long");
-	const mail = mailFacts(trigger);
+	const mail = triggerMail(trigger);
 	const hook = webhookFacts(trigger);
 	const Icon = SOURCE_ICONS[trigger.source];
 	const chat = channelFacts(trigger);
@@ -438,7 +358,11 @@ function TriggerDetails({
 					<DialogDescription>{`${sourceName} · ${when}`}</DialogDescription>
 				</DialogHeader>
 				<div className="flex max-h-[65vh] flex-col gap-4 overflow-y-auto">
-					{mail && <MailSection mail={mail} />}
+					{mail && (
+						<div className="shrink-0 rounded-xl border">
+							<MailMessage mail={mail} detailsShown />
+						</div>
+					)}
 					{!mail && trigger.text.trim() && (
 						<DetailSection
 							title={

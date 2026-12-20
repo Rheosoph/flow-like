@@ -217,9 +217,11 @@ mod tests {
                 !Arc::ptr_eq(&cached, &updated),
                 "stale cache hit for {field}"
             );
+            let mut registered = repaired.clone();
+            registered.effects = flow_like::flow::assessment::effects::catalog_effects(&registered);
             assert_eq!(
                 serde_json::to_value(updated.get_node(&repaired.name).unwrap()).unwrap(),
-                serde_json::to_value(&repaired).unwrap(),
+                serde_json::to_value(&registered).unwrap(),
                 "registry must contain the repaired {field}"
             );
             assert_eq!(

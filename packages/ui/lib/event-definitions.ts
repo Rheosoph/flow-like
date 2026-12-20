@@ -43,6 +43,8 @@ export function isChatEventType(eventType: string): boolean {
 const SERVER_ONLY_EVENT_TYPES: ReadonlySet<string> = new Set([
 	"inbound_email",
 	"teams",
+	"table_rows_added",
+	"files_added",
 ]);
 
 /** Event types received by a hosted endpoint; they only ever execute on the server. */
@@ -85,6 +87,26 @@ export function serverEventBlockerMessage(
 	eventType: string,
 ): string {
 	const teams = eventType === "teams";
+	if (eventType === "table_rows_added")
+		return blocker === "offline"
+			? t(
+					"common:tableTriggersNeedAnOnlineSyncedApp",
+					"Table triggers need an online, synced app. Sync this app to an online profile first.",
+				)
+			: t(
+					"common:tableTriggersNeedARemoteOrHybridFlow",
+					"Table triggers run on the server. Set this flow's execution mode to Remote or Hybrid.",
+				);
+	if (eventType === "files_added")
+		return blocker === "offline"
+			? t(
+					"common:folderTriggersNeedAnOnlineSyncedApp",
+					"Folder triggers need an online, synced app. Sync this app to an online profile first.",
+				)
+			: t(
+					"common:folderTriggersNeedARemoteOrHybridFlow",
+					"Folder triggers run on the server. Set this flow's execution mode to Remote or Hybrid.",
+				);
 	if (blocker === "offline")
 		return teams
 			? t(
@@ -121,6 +143,36 @@ export const EVENT_DEFINITIONS: EventDefinitionMapping = {
 				availability: "remote",
 				description:
 					"Receives email at a generated address and runs on the server.",
+			},
+		},
+	},
+	events_table_rows_added: {
+		defaultEventType: "table_rows_added",
+		eventTypes: ["table_rows_added"],
+		withSink: ["table_rows_added"],
+		configs: {
+			table_rows_added: { sink_type: "table_rows_added", table: "" },
+		},
+		sinkAvailability: {
+			table_rows_added: {
+				availability: "remote",
+				description:
+					"Runs on the server when rows are added to a table of this app.",
+			},
+		},
+	},
+	events_files_added: {
+		defaultEventType: "files_added",
+		eventTypes: ["files_added"],
+		withSink: ["files_added"],
+		configs: {
+			files_added: { sink_type: "files_added", folder: "", subfolders: false },
+		},
+		sinkAvailability: {
+			files_added: {
+				availability: "remote",
+				description:
+					"Runs on the server when files are added to a folder of this app's storage.",
 			},
 		},
 	},

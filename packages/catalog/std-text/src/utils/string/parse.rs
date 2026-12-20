@@ -1,4 +1,3 @@
-use crate::utils::pure_scores;
 use flow_like::flow::{
     execution::context::ExecutionContext,
     node::{Node, NodeLogic},
@@ -28,8 +27,6 @@ impl NodeLogic for StringToIntNode {
         node.set_flowscript_name("string", "toInt");
         node.set_receiver("string");
         node.add_icon("/flow/icons/convert.svg");
-        node.set_scores(pure_scores());
-
         node.add_input_pin("string", "String", "String to parse", VariableType::String);
         node.add_input_pin(
             "fallback",
@@ -92,8 +89,6 @@ impl NodeLogic for StringToFloatNode {
         node.set_flowscript_name("string", "toFloat");
         node.set_receiver("string");
         node.add_icon("/flow/icons/convert.svg");
-        node.set_scores(pure_scores());
-
         node.add_input_pin("string", "String", "String to parse", VariableType::String);
         node.add_input_pin(
             "fallback",
@@ -155,8 +150,6 @@ impl NodeLogic for StringToBoolNode {
         node.set_flowscript_name("string", "toBool");
         node.set_receiver("string");
         node.add_icon("/flow/icons/convert.svg");
-        node.set_scores(pure_scores());
-
         node.add_input_pin("string", "String", "String to parse", VariableType::String);
         node.add_input_pin(
             "fallback",

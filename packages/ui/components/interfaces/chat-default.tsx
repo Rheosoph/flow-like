@@ -1698,6 +1698,7 @@ export const ChatInterfaceMemoized = memo(function ChatInterface({
 					path: `${pathname}?id=${appId}&eventId=${event.id}&sessionId=${sessionIdParameter}`,
 					title: event.name || "Chat",
 					interfaceType: "chat",
+					fromInterface: true,
 					skipConsentCheck,
 					// Save to Dexie every 10 events and on completion for robustness
 					onIncrementalSave: incrementalSave,

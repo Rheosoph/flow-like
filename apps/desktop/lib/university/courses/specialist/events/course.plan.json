@@ -11,13 +11,7 @@
 		"isPublished": true,
 		"iconUrl": null,
 		"bannerUrl": null,
-		"tags": [
-			"events",
-			"triggers",
-			"routes",
-			"api",
-			"automation"
-		],
+		"tags": ["events", "triggers", "routes", "api", "automation"],
 		"position": 4,
 		"description": "Expose a flow through a button or form and verify the invocation.",
 		"longDescription": "30 minutes required. Start after Thinking in Flows. Build a Quick Action, choose an entry contract and open a routed form. Optional classes add 7 minutes for schedules and 8 minutes for messaging and device Events. Release and Rollback owns production version changes; API Integrations owns HTTP reliability.",
@@ -82,9 +76,7 @@
 											"label": "A frozen copy of the flow owned by the deleted Event."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							}
 						],
@@ -123,9 +115,7 @@
 											"label": "The selected hub capabilities and the Event configuration, checked together."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							}
 						],
@@ -164,9 +154,7 @@
 											"label": "A duplicate copy of the Page in app storage."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							}
 						],
@@ -213,9 +201,7 @@
 											"label": "Whether renaming the flow creates the missed run."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							}
 						],
@@ -254,9 +240,7 @@
 											"label": "Inbound Email with server support, rather than assuming the local IMAP Mail Event provides that address."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							}
 						],
@@ -303,9 +287,7 @@
 											"label": "Rename the Simple Event to Generic Form."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							},
 							{
@@ -330,9 +312,7 @@
 											"label": "The color of the flow comments."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							},
 							{
@@ -357,9 +337,7 @@
 											"label": "Invocation succeeded, but the intended outcome still needs investigation."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							}
 						],

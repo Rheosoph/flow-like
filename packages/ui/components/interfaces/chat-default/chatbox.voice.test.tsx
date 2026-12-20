@@ -496,6 +496,80 @@ describe("ChatBox voice regressions", () => {
 			await view.close();
 		}
 	});
+
+	test("dictates through the speech model into the draft instead of Web Speech or an attachment", async () => {
+		const browser = installVoiceBrowser({ speechRecognition: true });
+		const clips: Blob[] = [];
+		let finish!: (text: string) => void;
+		const view = await renderChatBox(browser.window, {
+			voiceMode: "stt",
+			dictate: (clip) => {
+				clips.push(clip);
+				return new Promise<string>((resolve) => {
+					finish = resolve;
+				});
+			},
+		});
+
+		try {
+			expect(
+				hasButton(view.container, "Start voice transcription"),
+			).toBeFalse();
+			await act(async () => view.ref.current?.setInput("Note:"));
+			await click(button(view.container, "Dictate a message"));
+			await act(async () => {
+				browser.recorders[0].stop();
+				await Promise.resolve();
+			});
+
+			expect(clips).toHaveLength(1);
+			expect(
+				button(view.container, "Turning your speech into text…").disabled,
+			).toBeTrue();
+			expect(button(view.container, "Send message").disabled).toBeTrue();
+
+			await act(async () => {
+				finish("hello there");
+				await Promise.resolve();
+			});
+			expect(view.container.querySelector("textarea")?.value).toBe(
+				"Note: hello there",
+			);
+			expect(view.container.textContent).not.toContain("Audio Recording");
+			expect(button(view.container, "Send message").disabled).toBeFalse();
+		} finally {
+			await view.close();
+		}
+	});
+
+	test("keeps the draft and says so when dictation fails", async () => {
+		const browser = installVoiceBrowser();
+		const view = await renderChatBox(browser.window, {
+			dictate: async () => {
+				throw new Error("relay down");
+			},
+		});
+		const originalConsoleError = console.error;
+		console.error = mock(() => {});
+
+		try {
+			await act(async () => view.ref.current?.setInput("keep me"));
+			await click(button(view.container, "Dictate a message"));
+			await act(async () => {
+				browser.recorders[0].stop();
+				await Promise.resolve();
+			});
+
+			expect(view.container.querySelector("textarea")?.value).toBe("keep me");
+			expect(view.container.textContent).toContain(
+				"Couldn't turn that into text",
+			);
+			expect(hasButton(view.container, "Dictate a message")).toBeTrue();
+		} finally {
+			console.error = originalConsoleError;
+			await view.close();
+		}
+	});
 });
 
 describe("ChatBox while responses are live", () => {

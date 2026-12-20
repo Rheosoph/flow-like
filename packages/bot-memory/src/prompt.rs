@@ -171,6 +171,8 @@ pub struct PromptInput<'a> {
     pub masking: &'a Masking,
     /// Recalled facts, best first.
     pub facts: &'a [Fact],
+    /// The further chat the prompt is for: fact pointers into other chats are left out.
+    pub chat: Option<&'a str>,
     pub user_message: &'a str,
     pub timezone: Tz,
 }
@@ -362,7 +364,7 @@ pub fn assemble(input: &PromptInput<'_>, budget: &ModelBudget) -> AssembledPromp
     let summaries = section(SectionKind::Summaries, summaries_text, 0);
 
     let shown_facts = &input.facts[..input.facts.len().min(budget.facts_count)];
-    let memory_text = memory_block(shown_facts, tz, budget.facts_tokens);
+    let memory_text = memory_block(shown_facts, tz, input.chat, budget.facts_tokens);
     let shown = memory_text.lines().count().saturating_sub(2);
     report.dropped_facts = input.facts.len() - shown;
     let memory = section(SectionKind::Memory, memory_text, 0);
@@ -502,6 +504,7 @@ mod tests {
             open_task_seqs: &[],
             masking,
             facts,
+            chat: None,
             user_message: "What's next?",
             timezone: Tz::UTC,
         }

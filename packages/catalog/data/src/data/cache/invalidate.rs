@@ -1,6 +1,6 @@
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -60,17 +60,6 @@ impl NodeLogic for InvalidateNamespaceNode {
             "Deleted",
             "How many entries were removed",
             VariableType::Integer,
-        );
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(8)
-                .set_security(8)
-                .set_performance(8)
-                .set_governance(8)
-                .set_reliability(8)
-                .set_cost(8)
-                .build(),
         );
 
         node

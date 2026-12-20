@@ -1,11 +1,11 @@
+import { validateComponents } from "../../components/flowpilot/validateComponents";
+import { collectRunnableWorkflowEventEntries } from "../../components/global-chat/workflow-event-entries";
 import type { IBackendState } from "../../state/backend-state";
 import { EVENT_DEFINITIONS } from "../event-definitions";
 import { parseUint8ArrayToJson } from "../uint8";
-import { validateComponents } from "../../components/flowpilot/validateComponents";
-import { collectRunnableWorkflowEventEntries } from "../../components/global-chat/workflow-event-entries";
 import type { CompiledAppResource, CompiledAppSpec } from "./compiler";
 import { appBuildFingerprint } from "./fingerprint";
-import { resourceId, resolveBuildEntry } from "./resource-links";
+import { resolveBuildEntry, resourceId } from "./resource-links";
 import { schemaFields, tableSchemaIssues } from "./table-schema-readback";
 
 export interface ResourceReadback {

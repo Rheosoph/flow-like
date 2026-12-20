@@ -11,13 +11,7 @@
 		"isPublished": true,
 		"iconUrl": null,
 		"bannerUrl": null,
-		"tags": [
-			"store",
-			"templates",
-			"packages",
-			"sharing",
-			"forking"
-		],
+		"tags": ["store", "templates", "packages", "sharing", "forking"],
 		"position": 11,
 		"description": "Evaluate a dependency and reuse a tested Flow as a versioned template.",
 		"longDescription": "Prerequisite: Thinking in Flows or an existing tested Flow. Use Desktop for local package management; registry browsing needs network access. Core: 20 minutes. Optional sharing and publication planning: 12 minutes; those classes require an online App and suitable permissions. Create a template and verify its behavior in another Flow. Checks are manual.",
@@ -70,9 +64,7 @@
 											"label": "The package listing alone, because registry availability proves App linkage"
 										}
 									],
-									"correct": [
-										"answer-0"
-									]
+									"correct": ["answer-0"]
 								},
 								"position": 0
 							}
@@ -107,9 +99,7 @@
 											"label": "Check why that access is required before installing"
 										}
 									],
-									"correct": [
-										"answer-0"
-									]
+									"correct": ["answer-0"]
 								},
 								"position": 0
 							}
@@ -151,9 +141,7 @@
 											"label": "Wait for the June snapshot to update itself"
 										}
 									],
-									"correct": [
-										"answer-0"
-									]
+									"correct": ["answer-0"]
 								},
 								"position": 0
 							}
@@ -188,9 +176,7 @@
 											"label": "All private User Storage"
 										}
 									],
-									"correct": [
-										"answer-0"
-									]
+									"correct": ["answer-0"]
 								},
 								"position": 0
 							}
@@ -225,9 +211,7 @@
 											"label": "Updates release metadata"
 										}
 									],
-									"correct": [
-										"answer-0"
-									]
+									"correct": ["answer-0"]
 								},
 								"position": 0
 							}
@@ -269,9 +253,7 @@
 											"label": "Expect the template to contain the secret"
 										}
 									],
-									"correct": [
-										"answer-0"
-									]
+									"correct": ["answer-0"]
 								},
 								"position": 0
 							},
@@ -296,9 +278,7 @@
 											"label": "Replace every existing copy without testing its current contract"
 										}
 									],
-									"correct": [
-										"answer-0"
-									]
+									"correct": ["answer-0"]
 								},
 								"position": 1
 							},
@@ -328,10 +308,7 @@
 											"label": "Changing the App display version proves the Flow was snapshotted"
 										}
 									],
-									"correct": [
-										"evidence-0",
-										"evidence-1"
-									]
+									"correct": ["evidence-0", "evidence-1"]
 								}
 							}
 						],

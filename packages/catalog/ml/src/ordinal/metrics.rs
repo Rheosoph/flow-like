@@ -21,7 +21,7 @@ use crate::ml::OrdinalOrdering;
 use crate::ml::{MAX_ML_PREDICTION_RECORDS, values_to_array1_ordinal};
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -98,17 +98,6 @@ impl NodeLogic for OrdinalMetricsNode {
         node.set_flowscript_name("ml", "ordinalMetrics");
         node.set_version(2);
         node.add_icon("/flow/icons/chart-network.svg");
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(8)
-                .set_security(8)
-                .set_performance(7)
-                .set_governance(8)
-                .set_reliability(9)
-                .set_cost(9)
-                .build(),
-        );
 
         node.add_input_pin(
             "exec_in",

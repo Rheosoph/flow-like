@@ -976,12 +976,7 @@ pub(crate) async fn schedule_runtime_receipt_retry(
 
 async fn read_runtime_receipt(state: &AppState, id: &str) -> Result<Option<Value>, ApiError> {
     let read = async {
-        let result = match state
-            .ephemeral_bucket()
-            .as_generic()
-            .get(&receipt_path(id))
-            .await
-        {
+        let result = match state.meta_bucket.as_generic().get(&receipt_path(id)).await {
             Ok(value) => value,
             Err(flow_like_storage::object_store::Error::NotFound { .. }) => return Ok(None),
             Err(error) => return Err(ApiError::from(error)),
@@ -1137,11 +1132,15 @@ pub async fn finish_cloud(
     runtime_ms: u64,
     status: &str,
 ) -> Result<(), ApiError> {
-    finish_cloud_with_compute(state, run_id, attempt_id, runtime_ms, status, None).await
+    finish_cloud_with_compute(state, run_id, attempt_id, runtime_ms, status, None)
+        .await
+        .map(|_| ())
 }
 
 /// Settles a cloud workflow run and optionally records its bundled compute attempt
 /// inside the same transaction, avoiding a second `QuotaOperation` lookup and DSQL commit.
+/// Refused evidence does not hold back the settlement: the result is `Some(false)` then,
+/// `Some(true)` when it was recorded and `None` without evidence.
 pub async fn finish_cloud_with_compute(
     state: &AppState,
     run_id: &str,
@@ -1149,7 +1148,7 @@ pub async fn finish_cloud_with_compute(
     runtime_ms: u64,
     status: &str,
     mut compute_attempt: Option<AttemptReport>,
-) -> Result<(), ApiError> {
+) -> Result<Option<bool>, ApiError> {
     let row = state
         .db
         .query_one_raw(sql(
@@ -1255,7 +1254,9 @@ async fn settle_terminal(
     dialect: DbDialect,
     terminal: Terminal<'_>,
 ) -> Result<(), ApiError> {
-    settle_terminal_with_compute(db, dialect, terminal, None).await
+    settle_terminal_with_compute(db, dialect, terminal, None)
+        .await
+        .map(|_| ())
 }
 
 async fn settle_terminal_with_compute(
@@ -1263,7 +1264,7 @@ async fn settle_terminal_with_compute(
     dialect: DbDialect,
     terminal: Terminal<'_>,
     compute_attempt: Option<AttemptReport>,
-) -> Result<(), ApiError> {
+) -> Result<Option<bool>, ApiError> {
     settle_for_payer_with_compute(
         db,
         dialect,
@@ -1479,8 +1480,11 @@ async fn settle_for_payer(
         None,
     )
     .await
+    .map(|_| ())
 }
 
+/// The quota commits whether or not `compute_attempt` is accepted; the result says
+/// which, as [`crate::compute_attempts::record_in_savepoint`] does.
 #[allow(clippy::too_many_arguments)]
 async fn settle_for_payer_with_compute(
     db: &DatabaseConnection,
@@ -1493,7 +1497,7 @@ async fn settle_for_payer_with_compute(
     detail: Value,
     overrun: Overrun,
     compute_attempt: Option<AttemptReport>,
-) -> Result<(), ApiError> {
+) -> Result<Option<bool>, ApiError> {
     let operation_id = operation_id.to_owned();
     let event_id = format!("{operation_id}:{revision}");
     retry_transaction(db, dialect, None, &RetryPolicy::idempotent(), move |txn| {
@@ -1501,19 +1505,13 @@ async fn settle_for_payer_with_compute(
         Box::pin(async move {
             coordinate(txn, "account-quota", &[&payer]).await?;
             if txn.query_one_raw(sql("SELECT id FROM \"QuotaEvent\" WHERE id=$1", vec![event_id.clone().into()])).await?.is_some() {
-                if let Some(report) = compute_attempt {
-                    crate::compute_attempts::record_in(txn, report).await?;
-                }
-                return Ok(());
+                return crate::compute_attempts::record_in_savepoint(txn, compute_attempt).await;
             }
             let op = operation(txn, &operation_id).await?.ok_or_else(|| ApiError::internal("quota operation missing"))?;
             if let Some(owner) = detail.get("workerOwnerId").and_then(Value::as_str)
                 && op.owner_id.as_deref() != Some(owner) { return Err(ApiError::forbidden("A reconciled operation rejects stale worker settlement")); }
             if op.status == "finalized" && !finalized {
-                if let Some(report) = compute_attempt {
-                    crate::compute_attempts::record_in(txn, report).await?;
-                }
-                return Ok(());
+                return crate::compute_attempts::record_in_savepoint(txn, compute_attempt).await;
             }
             let period = period(txn, &op.period_id).await?;
             let used_before = decode(&op.used)?;
@@ -1539,7 +1537,8 @@ async fn settle_for_payer_with_compute(
             crate::scoped_usage::settle(txn, &operation_id, delta, reserved_delta).await?;
             let now = Utc::now().timestamp_millis();
             txn.execute_raw(sql("UPDATE \"QuotaPeriod\" SET used=$2,reserved=$3,\"updatedAt\"=$4 WHERE id=$1", vec![period.id.into(), encode(period_used).into(), encode(period_reserved).into(), now.into()])).await?;
-            txn.execute_raw(sql("UPDATE \"QuotaOperation\" SET used=$2,reserved=$3,status=$4,\"updatedAt\"=$5 WHERE id=$1", vec![operation_id.clone().into(), encode(used).into(), encode(reserved).into(), if is_final { "finalized" } else { "unknown" }.into(), now.into()])).await?;
+            // Finalization makes retained receipts eligible for cleanup after private inputs expired.
+            txn.execute_raw(sql("UPDATE \"QuotaOperation\" SET used=$2,reserved=$3,\"payloadsDeletedAt\"=CASE WHEN $4='finalized' AND status!='finalized' THEN NULL ELSE \"payloadsDeletedAt\" END,status=$4,\"updatedAt\"=$5 WHERE id=$1", vec![operation_id.clone().into(), encode(used).into(), encode(reserved).into(), if is_final { "finalized" } else { "unknown" }.into(), now.into()])).await?;
             if detail.get("administrative").and_then(Value::as_bool)==Some(true) {
                 txn.execute_raw(sql("UPDATE \"QuotaOperation\" SET \"ownerId\"=$2,generation=generation+1 WHERE id=$1",vec![operation_id.clone().into(),format!("adjusted:{event_id}").into()])).await?;
             }
@@ -1553,10 +1552,7 @@ async fn settle_for_payer_with_compute(
             let old = txn.query_one_raw(sql("SELECT used FROM \"QuotaDailyUsage\" WHERE id=$1", vec![rollup_id.clone().into()])).await?;
             let new = match old { Some(row) => decode(&row.try_get::<String>("", "used")?)?.checked_add(delta)?, None => QuotaAmounts::default().checked_add(delta)? };
             txn.execute_raw(sql("INSERT INTO \"QuotaDailyUsage\" (id,\"payerId\",day,\"appId\",\"modelId\",provider,\"fundingClass\",\"executionMode\",used,\"updatedAt\") VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT (id) DO UPDATE SET used=EXCLUDED.used,\"updatedAt\"=EXCLUDED.\"updatedAt\"", vec![rollup_id.into(), payer.into(), day.into(), op.app_id.into(), op.model_id.into(), op.provider.into(), op.funding_class.into(), op.execution_mode.into(), encode(new).into(), now.into()])).await?;
-            if let Some(report) = compute_attempt {
-                crate::compute_attempts::record_in(txn, report).await?;
-            }
-            Ok(())
+            crate::compute_attempts::record_in_savepoint(txn, compute_attempt).await
         })
     }).await
 }
@@ -2118,6 +2114,189 @@ mod tests {
         assert_eq!(resource_usage("runtime", 90, 10, 100, "ms").threshold, 90);
         assert_eq!(resource_usage("runtime", 100, 0, 100, "ms").threshold, 100);
         assert_eq!(resource_usage("runtime", 100, 0, -1, "ms").threshold, 0);
+    }
+
+    async fn seed_running_run(db: &DatabaseConnection, id: &str) {
+        let zero = encode(QuotaAmounts::default());
+        let ceiling = encode(QuotaAmounts {
+            runtime_ms: 1_000,
+            cloud_starts: 1,
+            ..Default::default()
+        });
+        let now = Utc::now().timestamp_millis();
+        for (statement, values) in [
+            (
+                "INSERT INTO \"QuotaPeriod\" (id,\"payerId\",\"periodStart\",\"periodEnd\",used,reserved,\"updatedAt\") VALUES ($1,$1,$2,$3,$4,$5,$2)",
+                vec![
+                    id.into(),
+                    now.into(),
+                    (now + 86_400_000).into(),
+                    zero.clone().into(),
+                    ceiling.clone().into(),
+                ],
+            ),
+            (
+                "INSERT INTO \"QuotaAccount\" (\"payerId\",active) VALUES ($1,1)",
+                vec![id.into()],
+            ),
+            (
+                "INSERT INTO \"QuotaOperation\" (id,\"payerId\",\"periodId\",\"actorId\",kind,\"fundingClass\",\"executionMode\",status,\"ownerId\",ceiling,used,reserved,deadline,\"createdAt\",\"updatedAt\") VALUES ($1,$1,$1,'actor','workflow','hosted','cloud','running','worker',$2,$3,$2,$4,$5,$5)",
+                vec![
+                    id.into(),
+                    ceiling.into(),
+                    zero.into(),
+                    (now + 60_000).into(),
+                    now.into(),
+                ],
+            ),
+        ] {
+            db.execute_raw(sql(statement, values)).await.unwrap();
+        }
+    }
+
+    fn finished_attempt(run_id: &str, request_id: &str) -> AttemptReport {
+        AttemptReport {
+            function_name: "executor".into(),
+            request_id: request_id.into(),
+            operation_id: Some(run_id.into()),
+            payer_id: Some(run_id.into()),
+            role: "executor".into(),
+            cost_class: "workflow_compute".into(),
+            memory_mb: 2048,
+            architecture: "arm64".into(),
+            region: "eu-west-1".into(),
+            measured_duration_ms: Some(812),
+            billed_duration_ms: None,
+            cost_micro_usd: None,
+            evidence: "measured_estimate".into(),
+            rate_version: crate::compute_attempts::RATE_VERSION.into(),
+            status: "completed".into(),
+            started_at: Utc::now(),
+            revision: "executor-finished".into(),
+        }
+    }
+
+    async fn settle_run(
+        db: &DatabaseConnection,
+        run_id: &str,
+        owner_id: &str,
+        attempt: AttemptReport,
+    ) -> Result<Option<bool>, ApiError> {
+        settle_terminal_with_compute(
+            db,
+            DbDialect::Postgres,
+            Terminal {
+                run_id,
+                owner_id,
+                payer_id: run_id.into(),
+                runtime_ms: 400,
+                status: "completed",
+                measured_by: "worker",
+            },
+            Some(attempt),
+        )
+        .await
+    }
+
+    async fn count(db: &DatabaseConnection, query: &str, id: &str) -> i64 {
+        db.query_one_raw(sql(query, vec![id.into()]))
+            .await
+            .unwrap()
+            .unwrap()
+            .try_get("", "n")
+            .unwrap()
+    }
+
+    async fn settled(db: &DatabaseConnection, run_id: &str) -> bool {
+        count(
+            db,
+            "SELECT COUNT(*) AS n FROM \"QuotaOperation\" WHERE id=$1 AND status='finalized'",
+            run_id,
+        )
+        .await
+            == 1
+            && count(
+                db,
+                "SELECT COUNT(*) AS n FROM \"QuotaEvent\" WHERE \"operationId\"=$1",
+                run_id,
+            )
+            .await
+                == 1
+    }
+
+    async fn evidence(db: &DatabaseConnection, request_id: &str) -> i64 {
+        let attempt = crate::compute_attempts::attempt_id("executor", request_id);
+        count(
+            db,
+            "SELECT COUNT(*) AS n FROM \"ComputeAttemptRevision\" WHERE \"attemptId\"=$1",
+            &attempt,
+        )
+        .await
+            + count(
+                db,
+                "SELECT COUNT(*) AS n FROM \"ComputeAttempt\" WHERE id=$1",
+                &attempt,
+            )
+            .await
+    }
+
+    #[flow_like_types::tokio::test]
+    #[ignore = "requires FLOW_LIKE_QUOTA_TEST_DATABASE_URL pointing to a disposable PostgreSQL database"]
+    async fn refused_compute_evidence_still_settles_the_quota() {
+        let db = crate::quota_integration_tests::fixture().await;
+        db.execute_unprepared(r#"ALTER TABLE "ComputeAttempt" ADD CONSTRAINT refuse_rejected CHECK ("requestId" <> 'rejected')"#)
+            .await
+            .unwrap();
+
+        seed_running_run(&db, "accepted-run").await;
+        let accepted = finished_attempt("accepted-run", "accepted");
+        assert_eq!(
+            settle_run(&db, "accepted-run", "worker", accepted.clone())
+                .await
+                .unwrap(),
+            Some(true)
+        );
+        assert!(settled(&db, "accepted-run").await);
+        assert_eq!(evidence(&db, "accepted").await, 2);
+        assert_eq!(
+            settle_run(&db, "accepted-run", "worker", accepted)
+                .await
+                .unwrap(),
+            Some(true),
+            "a retried settlement confirms the evidence it already holds"
+        );
+
+        // The revision row lands, the attempt row is refused: the savepoint undoes both.
+        seed_running_run(&db, "refused-run").await;
+        assert_eq!(
+            settle_run(
+                &db,
+                "refused-run",
+                "worker",
+                finished_attempt("refused-run", "rejected")
+            )
+            .await
+            .unwrap(),
+            Some(false)
+        );
+        assert!(settled(&db, "refused-run").await);
+        assert_eq!(evidence(&db, "rejected").await, 0);
+
+        // A settlement the quota refuses commits nothing, its evidence included.
+        seed_running_run(&db, "stale-run").await;
+        assert!(
+            settle_run(
+                &db,
+                "stale-run",
+                "another-worker",
+                finished_attempt("stale-run", "stale")
+            )
+            .await
+            .is_err()
+        );
+        assert!(!settled(&db, "stale-run").await);
+        assert_eq!(evidence(&db, "stale").await, 0);
+        db.close().await.unwrap();
     }
 
     #[test]

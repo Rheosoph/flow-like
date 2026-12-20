@@ -474,6 +474,15 @@ model App {
   /// (`ShowcaseSettings`). NULL = nothing; the owner opts sections in.
   showcase     Json?
 
+  /// Only a platform admin can waive interface permission prompts for this app.
+  /// A missing approval keeps the prompts enabled.
+  interfaceApproved Boolean?
+
+  /// Last time a person used the app (opened it, started a run, saved an event). Throttled to
+  /// one write per 6 h; NULL until the dormancy sweep backfills it. Drives the auto-pause of
+  /// the schedules of apps nobody uses.
+  lastActiveAt DateTime? @db.Timestamptz(3)
+
   technicalUsers TechnicalUser[]
   botApps        BotApp[]
   teamPins       BotTeamApp[]
@@ -494,6 +503,8 @@ model App {
 
   syncs       BoardSync[]
   boardScores AppBoardScore[]
+  findingAcceptances GovernanceFindingAcceptance[]
+  eventExecutionProfiles EventExecutionProfile[]
   bits        Json?           @default("[]")
   events      Event[]
   sinks       EventSink[]
@@ -759,15 +770,14 @@ model AppBoardScore {
 
   boardId String
 
-  security    Int
-  privacy     Int
-  performance Int
-  governance  Int
-  reliability Int
-  cost        Int
-
-  /// Minimum across all six categories - single sortable "how bad" value.
-  worstScore Int
+  /// Retired node-score columns, no longer written: grades come from `facts`.
+  security    Int?
+  privacy     Int?
+  performance Int?
+  governance  Int?
+  reliability Int?
+  cost        Int?
+  worstScore  Int?
 
   nodeCount       Int @default(0)
   scoredNodeCount Int @default(0)
@@ -779,6 +789,11 @@ model AppBoardScore {
   /// Cached lightweight board summary metadata (name, stage, counts, ...) used
   /// to serve board summaries without reading every board from object storage.
   summary Json?
+
+  /// What the board does with data, extracted on save (`FlowFacts`); assessed on read.
+  facts        Json?
+  /// `FACTS_VERSION` the facts were extracted with; older rows are re-extracted.
+  factsVersion Int?
 
   computedAt DateTime @default(now()) @db.Timestamptz(3)
   updatedAt  DateTime @updatedAt @db.Timestamptz(3)
@@ -862,6 +877,13 @@ model Event {
   /// automatically on every run so cases group by business object without
   /// callers having to pass correlation explicitly.
   correlationMappings Json?
+
+  /// Keep the full per-run log table for automatic hosted runs. NULL and false keep it only for
+  /// runs with a warning, an error or a failure.
+  keepFullLogs Boolean?
+
+  /// Instance size hosted runs use (hub execution tier id). NULL lets the platform choose and learn.
+  executionTier String?
 
   sink EventSink?
 
@@ -1118,6 +1140,10 @@ model EventSink {
   /// triggers continue. Turning the sink on or off clears it, so a person's switch-off
   /// stops every run.
   runAsReleasedAt DateTime? @db.Timestamptz(3)
+
+  /// Why the sink is off without a person's switch-off (`dormant`: nobody used the app for
+  /// 30 days). Turning the sink on clears it. Run-as and credentials are kept.
+  pausedReason String?
 
   /// Encrypted OAuth tokens JSON (optional - for provider-specific access like Google, GitHub, etc.)
   oauthTokensEncrypted String?
@@ -3011,6 +3037,63 @@ model PublicationLog {
   @@index([authorId])
 }
 
+/// What the platform learned about one event's memory use: the instance size its hosted runs
+/// start on and the recent runs behind it. Event syncs never write it.
+model EventExecutionProfile {
+  /// The event's id
+  id String @id
+
+  app   App    @relation(fields: [appId], references: [id], onDelete: Cascade)
+  appId String
+
+  learnedTier String?
+  /// Recent runs, newest last: `[{tier, peak_mb, duration_ms, ok}, …]`
+  recentRuns  Json?
+  /// Consecutive successful runs that fit the next smaller tier
+  okStreak    Int     @default(0)
+  lastChangeAt DateTime? @db.Timestamptz(3)
+  lastReason  String?
+  /// No step down before this time
+  holdUntil   DateTime? @db.Timestamptz(3)
+
+  updatedAt DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([appId])
+}
+
+/// A reviewer's decision on one board finding. Revoking sets `revokedAt` and keeps the row.
+model GovernanceFindingAcceptance {
+  id String @id
+
+  app   App    @relation(fields: [appId], references: [id], onDelete: Cascade)
+  appId String
+
+  boardId     String
+  /// The finding's stable fingerprint (rule, board, node, discriminator).
+  fingerprint String
+  rule        String
+  /// accepted_risk | false_positive
+  kind        String
+  reason      String
+  acceptedBy  String
+
+  createdAt DateTime  @default(now()) @db.Timestamptz(3)
+  expiresAt DateTime? @db.Timestamptz(3)
+  revokedAt DateTime? @db.Timestamptz(3)
+
+  @@index([appId])
+  @@index([appId, fingerprint])
+}
+
+/// Platform board-check policy (`AssessmentPolicy`): rule switches, severity overrides and
+/// thresholds. One row, id `default`.
+model GovernanceAssessmentPolicy {
+  id        String   @id
+  policy    Json
+  updatedAt DateTime @db.Timestamptz(3)
+  updatedBy String?
+}
+
 // ---- home-default.prisma
 model HomeDefault {
   id       String @id
@@ -4631,6 +4714,39 @@ model UsageBudgetReservation {
   @@index([operationId])
 }
 
+// ---- realtime.prisma
+/// Changing the policy revision isolates previous subscriptions and their replay history.
+model AppRealtimePolicy {
+  appId    String @id
+  revision String
+  policy   String
+}
+
+model AppRealtimeUsage {
+  appId  String
+  scope  String
+  minute BigInt
+  units  BigInt
+
+  @@id([appId, scope])
+}
+
+/// Each recipient has a bounded ring of messages. Sequence orders commits within the ring.
+model AppRealtimeMessage {
+  appId     String
+  channel   String
+  userId    String
+  slot      BigInt
+  sequence  BigInt
+  expiresAt BigInt
+  message   String
+
+  @@id([appId, channel, userId, slot])
+  @@index([appId, channel, userId, sequence])
+  @@index([expiresAt])
+  @@index([userId])
+}
+
 // ---- regression.prisma
 /// Postgres projection of a regression suite. The bucket
 /// (apps/{appId}/regression/) owns the suite config + fixtures + payloads;
@@ -4774,9 +4890,11 @@ model AppRollingUsage {
   cursorAt       DateTime @db.Timestamptz(3)
   cursorId       String   @default("")
   sweptAt        BigInt   @default(0)
+  nextSweepAt    BigInt?  @default(0)
 
   @@unique([appId, userId, period], map: "AppRollingUsage_scope_key")
   @@index([sweptAt, id])
+  @@index([nextSweepAt, sweptAt, id])
 }
 
 model AppRollingContribution {
@@ -5422,6 +5540,8 @@ model Profile {
   hubs          Json?
   // Bots the profile hides from its crew: a custom bot's ID or a built-in bot's system key.
   hiddenBots    Json?
+  // Bots the profile pins to the menu, in order: a custom bot's ID or a built-in bot's system key.
+  pinnedBots    Json?
 
   userId String
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -5858,6 +5978,25 @@ model ExecutionRun {
   nodes        Json?
   /// Number of log messages the run wrote
   logsCount    BigInt?
+  /// Log messages a quiet run counted but did not store; NULL when every message was kept
+  logsNotKept  BigInt?
+
+  /// Instance size (hub execution tier id) the run used
+  executionTier   String?
+  /// Where the run executed: aws-lambda-arm64, kubernetes, azure, gcp, docker
+  hostKind        String?
+  /// Peak resident memory the run reached, in MB
+  memoryPeakMb    Int?
+  /// Memory limit of the instance, in MB
+  memoryLimitMb   Int?
+  /// The run was cancelled by the executor's memory watchdog
+  memoryExhausted Boolean?
+  /// Run this one retries after it ran out of memory
+  retryOfRunId    String?
+  /// Retry started after this run ran out of memory
+  retriedAsRunId  String?
+  /// Tier change decided after this run: `{kind, from, to, peak_mb?, runs?, retry_run_id?}`
+  tierChange      Json?
 
   /// Streaming events for this run
   events ExecutionEvent[]

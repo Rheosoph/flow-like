@@ -1,5 +1,11 @@
+use super::for_each::{body, finish_loop};
 use flow_like::flow::{
-    execution::{LogLevel, context::ExecutionContext, internal_node::InternalNode},
+    execution::{
+        LogLevel,
+        context::ExecutionContext,
+        drive::{self, Drive, DriveEvent, DriveState, Driving},
+        internal_node::InternalNode,
+    },
     node::{Node, NodeLogic},
     variable::VariableType,
 };
@@ -12,6 +18,37 @@ pub struct WhileLoopNode {}
 impl WhileLoopNode {
     pub fn new() -> Self {
         WhileLoopNode {}
+    }
+}
+
+impl Driving for WhileLoopNode {
+    async fn drive(
+        &self,
+        context: &mut ExecutionContext,
+        state: &mut DriveState,
+        event: DriveEvent,
+    ) -> flow_like_types::Result<Drive> {
+        match event {
+            DriveEvent::Start => {
+                context.deactivate_exec_pin("done").await?;
+                state.limit = context.evaluate_pin("max_iter").await?;
+                context.activate_exec_pin("exec_out").await?;
+                Self::iteration(context, state).await
+            }
+            DriveEvent::Chain(result) => {
+                if let Err(error) = result {
+                    context.log_message(
+                        &format!("Error: {:?} in iteration {}", error, state.step),
+                        LogLevel::Error,
+                    );
+                }
+                Ok(Drive::Continue)
+            }
+            DriveEvent::ChainsDone => {
+                state.step += 1;
+                Self::iteration(context, state).await
+            }
+        }
     }
 }
 
@@ -72,67 +109,51 @@ impl NodeLogic for WhileLoopNode {
     }
 
     async fn run(&self, context: &mut ExecutionContext) -> flow_like_types::Result<()> {
-        let exec_item = context.get_pin_by_name("exec_out").await?;
-        let iter = context.get_pin_by_name("iter").await?;
-        let done = context.get_pin_by_name("done").await?;
-        context.deactivate_exec_pin_ref(&done).await?;
-        let max_iter: u64 = context.evaluate_pin("max_iter").await?;
-        let condition_pin = context.get_pin_by_name("condition").await?;
+        drive::run(self, context).await
+    }
 
-        context.activate_exec_pin_ref(&exec_item).await?;
-        let flow = exec_item.get_connected_nodes();
+    async fn drive(
+        &self,
+        context: &mut ExecutionContext,
+        state: &mut DriveState,
+        event: DriveEvent,
+    ) -> flow_like_types::Result<Drive> {
+        Driving::drive(self, context, state, event).await
+    }
+}
 
-        let mut cancelled = false;
-        for i in 0..max_iter {
-            if context.is_cancelled() {
-                context.log_message(
-                    &format!("Execution cancelled, stopping loop at iteration {}", i),
-                    LogLevel::Warn,
-                );
-                cancelled = true;
-                break;
-            }
-
-            if !InternalNode::trigger_missing_dependencies(context, &mut None, false).await {
-                context.log_message(
-                    "Failed to re-trigger condition dependencies",
-                    LogLevel::Error,
-                );
-                break;
-            }
-
-            let condition = context
-                .evaluate_pin_ref::<bool>(condition_pin.clone())
-                .await?;
-            if !condition {
-                break;
-            }
-            let iter_value = flow_like_types::json::json!(i);
-            context.override_pin_value_if_active(&iter.id, &iter_value);
-            iter.set_value(iter_value).await;
-            for node in &flow {
-                let mut sub_context = context.create_sub_context(node).await;
-                let run = InternalNode::trigger(&mut sub_context, &mut None, true).await;
-                sub_context.end_trace();
-                context.push_sub_context(&mut sub_context);
-
-                if run.is_err() {
-                    let error = run.err().unwrap();
-                    context.log_message(
-                        &format!("Error: {:?} in iteration {}", error, i),
-                        LogLevel::Error,
-                    );
-                }
-            }
+impl WhileLoopNode {
+    async fn iteration(
+        context: &mut ExecutionContext,
+        state: &mut DriveState,
+    ) -> flow_like_types::Result<Drive> {
+        let i = state.step;
+        if i >= state.limit {
+            return finish_loop(context).await;
         }
-
-        context.deactivate_exec_pin_ref(&exec_item).await?;
-
-        if cancelled {
+        if context.is_cancelled() {
+            context.log_message(
+                &format!("Execution cancelled, stopping loop at iteration {}", i),
+                LogLevel::Warn,
+            );
+            context.deactivate_exec_pin("exec_out").await?;
             return Err(flow_like_types::anyhow!("Execution was cancelled"));
         }
-
-        context.activate_exec_pin_ref(&done).await?;
-        Ok(())
+        if !InternalNode::trigger_missing_dependencies(context, &mut None, false).await {
+            context.log_message(
+                "Failed to re-trigger condition dependencies",
+                LogLevel::Error,
+            );
+            return finish_loop(context).await;
+        }
+        let condition = state.pin(context, "condition").await?;
+        if !context.evaluate_pin_ref::<bool>(condition).await? {
+            return finish_loop(context).await;
+        }
+        let iter = state.pin(context, "iter").await?;
+        let iter_value = json!(i);
+        context.override_pin_value_if_active(&iter.id, &iter_value);
+        iter.set_value(iter_value).await;
+        body(context, state, false).await
     }
 }

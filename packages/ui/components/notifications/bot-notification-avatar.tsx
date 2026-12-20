@@ -3,12 +3,13 @@
 import { useBot } from "../../hooks/use-bots";
 import { BotAvatar } from "../bots/bot-avatar";
 
-const BOT_CHAT_LINK = "/bots?bot=";
+const BOT_CHAT_LINKS = ["/chat?bot=", "/bots?bot="] as const;
 
 /** The bot a notification came from: its chat is the link, so the link names it. */
 export function notificationBotId(link?: string | null): string | null {
-	if (!link?.startsWith(BOT_CHAT_LINK)) return null;
-	const id = link.slice(BOT_CHAT_LINK.length).split(/[&#]/)[0];
+	const prefix = BOT_CHAT_LINKS.find((item) => link?.startsWith(item));
+	if (!link || !prefix) return null;
+	const id = link.slice(prefix.length).split(/[&#]/)[0];
 	return id ? id : null;
 }
 

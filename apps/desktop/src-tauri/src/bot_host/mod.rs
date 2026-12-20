@@ -31,6 +31,7 @@ pub(crate) mod grant_commands;
 mod host;
 pub(crate) mod hub;
 pub(crate) mod interactive;
+pub(crate) mod mcp_sign_in;
 mod memory;
 mod notes;
 mod notify;

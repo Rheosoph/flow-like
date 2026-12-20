@@ -3,6 +3,7 @@
 //! reference for every source) and `knowledge` (on-demand RAG indexes in the workspace).
 //! Contract: `todo/bots-capabilities/lanes/BOT-TOOLS.md`.
 
+pub mod app_notes;
 pub mod barcode;
 pub mod browser;
 pub mod calendar;
@@ -22,6 +23,7 @@ pub mod embed;
 pub mod env;
 pub mod error;
 pub mod files;
+pub mod frame_gate;
 pub mod image;
 mod interaction_image;
 pub mod knowledge;
@@ -30,6 +32,7 @@ pub mod notify;
 pub mod outcome;
 pub mod people;
 pub mod places;
+pub mod risk;
 pub mod rooms;
 pub mod schedule;
 pub mod secret_text;
@@ -40,6 +43,7 @@ pub mod skills;
 pub mod spec;
 pub mod tables;
 pub mod user_context;
+pub mod warm;
 pub mod web;
 
 #[cfg(test)]
@@ -212,6 +216,9 @@ async fn dispatch(tool: &str, args: Value, env: &dyn ToolEnv) -> ToolResult<Tool
         }
         services::CONNECTOR_REQUEST => {
             services::connector_request(env, parse_args(tool, args)?).await
+        }
+        services::mcp_auth::MCP_OAUTH_JOB => {
+            services::mcp_auth::mcp_oauth_job(env, parse_args(tool, args)?).await
         }
         web::WEB_REQUEST => web::web_request(env, parse_args(tool, args)?).await,
         other => Err(ToolError::new(

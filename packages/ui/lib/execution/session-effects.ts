@@ -5,6 +5,7 @@ import { handleWidgetQueryMessage } from "../../components/a2ui/widget-query-han
 import { chatDb } from "../../components/interfaces/chat-default/chat-db";
 import { addSessionInteractions } from "../../components/interfaces/chat-default/session-interactions";
 import { dispatchPaymentRequest } from "../../components/payments/payment-events";
+import { showFlowToastEvent } from "../../components/ui/flow-toast";
 import {
 	type ProgressToastData,
 	getActiveProgressToasts,
@@ -71,14 +72,7 @@ export function attachExecutionEffects(client: EffectClient): () => void {
 		if (!current || current.status === "cancelled") return;
 		const payload = event.payload;
 		if (event.event_type === "toast") {
-			const message =
-				typeof payload?.message === "string" ? payload.message : "";
-			if (!message) return;
-			const kind = payload?.level ?? payload?.variant ?? payload?.type;
-			if (kind === "error") toast.error(message);
-			else if (kind === "success") toast.success(message);
-			else if (kind === "warning") toast.warning(message);
-			else toast(message);
+			showFlowToastEvent(payload);
 		} else if (
 			event.event_type === "progress" &&
 			typeof payload?.id === "string" &&

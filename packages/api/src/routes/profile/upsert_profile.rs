@@ -52,6 +52,8 @@ pub struct ProfileBody {
     pub shortcuts: Option<Vec<ProfileShortcut>>,
     /// Bots this profile hides: a custom bot's ID or a built-in bot's system key. Omit to keep the list.
     pub hidden_bots: Option<Vec<String>>,
+    /// Bots this profile pins to the menu, in order. Omit to keep the list.
+    pub pinned_bots: Option<Vec<String>>,
     #[serde(
         default,
         deserialize_with = "super::deserialize_nullable",
@@ -128,6 +130,7 @@ pub async fn upsert_profile(
     }
     super::validate_home_patch(&profile_body.home_layout, &profile_body.home_default_id)?;
     profile_body.hidden_bots = super::validate_hidden_bots(profile_body.hidden_bots.take())?;
+    profile_body.pinned_bots = super::validate_pinned_bots(profile_body.pinned_bots.take())?;
     if profile_id.trim().is_empty() {
         return Err(ApiError::bad_request("Profile ID is required"));
     }
@@ -213,6 +216,9 @@ pub async fn upsert_profile(
         }
         if let Some(hidden_bots) = profile_body.hidden_bots {
             active_model.hidden_bots = Set(Some(hidden_bots.into()));
+        }
+        if let Some(pinned_bots) = profile_body.pinned_bots {
+            active_model.pinned_bots = Set(Some(pinned_bots.into()));
         }
         if let Some(settings) = profile_body.settings {
             let settings = to_value(&settings)?;
@@ -350,6 +356,7 @@ pub async fn upsert_profile(
         apps,
         shortcuts,
         hidden_bots,
+        pinned_bots,
         home_layout,
         home_default_id,
         hub,
@@ -397,6 +404,7 @@ pub async fn upsert_profile(
             apps: Set(apps.clone()),
             shortcuts: Set(shortcuts.clone()),
             hidden_bots: Set(hidden_bots.clone().map(Into::into)),
+            pinned_bots: Set(pinned_bots.clone().map(Into::into)),
             home_layout: Set(home_layout.clone().flatten()),
             home_default_id: Set(home_default_id.clone().flatten()),
             settings: Set(settings.clone()),

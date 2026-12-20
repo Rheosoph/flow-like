@@ -29,16 +29,6 @@ impl NodeLogic for StartSessionNode {
         node.set_flowscript_name("automation", "startSession");
         node.add_icon("/flow/icons/automation.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(2)
-                .set_security(3)
-                .set_performance(8)
-                .set_governance(5)
-                .set_reliability(8)
-                .set_cost(10)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
@@ -138,16 +128,6 @@ impl NodeLogic for StopSessionNode {
         node.set_flowscript_name("automation", "stopSession");
         node.add_icon("/flow/icons/automation.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(2)
-                .set_security(3)
-                .set_performance(9)
-                .set_governance(5)
-                .set_reliability(9)
-                .set_cost(10)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);

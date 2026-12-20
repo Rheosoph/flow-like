@@ -486,3 +486,44 @@ describe("reply widget frames", () => {
 		expect(acc.steps.size).toBe(0);
 	});
 });
+
+describe("tool end server timing", () => {
+	const start = (acc: ReturnType<typeof createStreamAccumulator>) =>
+		applyStreamEvent(acc, {
+			type: "tool_start",
+			data: { tool_call_id: "t-1", tool: "read_file" },
+			raw: "",
+		});
+
+	test("prefers the server duration over the client clock and keeps dispatch", () => {
+		const acc = createStreamAccumulator();
+		start(acc);
+		applyStreamEvent(acc, {
+			type: "tool_end",
+			data: {
+				tool_call_id: "t-1",
+				status: "ok",
+				duration_ms: 1234,
+				dispatch_ms: 7,
+			},
+			raw: "",
+		});
+		const step = acc.steps.get("t-1");
+		expect(step?.durationMs).toBe(1234);
+		expect(step?.dispatchMs).toBe(7);
+		expect((step?.endTime ?? 0) - (step?.startTime ?? 0)).toBe(1234);
+	});
+
+	test("falls back to the client clock without server fields", () => {
+		const acc = createStreamAccumulator();
+		start(acc);
+		applyStreamEvent(acc, {
+			type: "tool_end",
+			data: { tool_call_id: "t-1", status: "ok", duration_ms: "x" },
+			raw: "",
+		});
+		const step = acc.steps.get("t-1");
+		expect(step?.durationMs).toBeUndefined();
+		expect(step?.endTime).toBeGreaterThanOrEqual(step?.startTime ?? 0);
+	});
+});

@@ -12,7 +12,8 @@ use super::{
     validation::{self, NAME_MAX_CHARS},
 };
 use crate::{
-    audit, audit_branch,
+    audit::TxnAudit,
+    audit_branch_in, audit_in,
     db::coordination::coordinate,
     entity::{bot, bot_app},
     error::ApiError,
@@ -27,7 +28,9 @@ use axum::{
 use chrono::{DateTime, FixedOffset};
 use flow_like::flow::copilot::{FLUX_BOT_NAME, GENERAL_BOT_NAME};
 use flow_like_types::bot::BotSystemKind;
-use sea_orm::{ActiveModelTrait, ActiveValue::Set, ConnectionTrait, EntityTrait};
+use sea_orm::{
+    ActiveModelTrait, ActiveValue::Set, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait,
+};
 
 const COPY_MARKER: &str = " copy";
 
@@ -119,31 +122,34 @@ pub async fn clone_bot(
     Path(bot_id): Path<String>,
 ) -> Result<(StatusCode, Json<Bot>), ApiError> {
     let sub = user.sub()?;
-    let Cloned { bot, app_ids } = state
+    let audit = TxnAudit::resolve(&state, &user).await;
+    let bot = state
         .transaction(|txn| {
-            let (sub, bot_id) = (sub.clone(), bot_id.clone());
+            let (sub, bot_id, audit) = (sub.clone(), bot_id.clone(), audit.clone());
             Box::pin(async move {
                 coordinate(txn, "bot-owner", &[&sub]).await?;
-                clone_in(txn, &sub, &bot_id, chrono::Utc::now().fixed_offset()).await
+                let Cloned { bot, app_ids } =
+                    clone_in(txn, &sub, &bot_id, chrono::Utc::now().fixed_offset()).await?;
+                let bot = Bot::from(bot);
+                record_clone(txn, &audit, &bot, &bot_id, &app_ids).await?;
+                Ok::<_, ApiError>(bot)
             })
         })
         .await?;
-    let bot = Bot::from(bot);
-    record_clone(&state, &user, &bot, &bot_id, &app_ids).await;
     Ok((StatusCode::CREATED, Json(bot)))
 }
 
 /// `bot.clone` on the person's chain and, like attaching, `bot.app.attach` on each app's.
 async fn record_clone(
-    state: &AppState,
-    user: &AppUser,
+    txn: &DatabaseTransaction,
+    audit: &TxnAudit,
     bot: &Bot,
     source_id: &str,
     app_ids: &[String],
-) {
-    audit!(
-        state,
-        user,
+) -> Result<(), DbErr> {
+    audit_in!(
+        txn,
+        audit,
         "bot.clone",
         "Bot",
         bot.id,
@@ -154,8 +160,9 @@ async fn record_clone(
             "location": bot.location,
             "preset_id": bot.preset_id,
         })
-    );
+    )?;
     for app_id in app_ids {
-        audit_branch!(state, user, app_id, "bot.app.attach", "Bot", bot.id);
+        audit_branch_in!(txn, audit, app_id, "bot.app.attach", "Bot", bot.id)?;
     }
+    Ok(())
 }

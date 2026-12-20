@@ -1,4 +1,3 @@
-use crate::utils::pure_scores;
 use flow_like::flow::{
     execution::context::ExecutionContext,
     node::{Node, NodeLogic},
@@ -10,8 +9,6 @@ use flow_like_types::{async_trait, json::json};
 fn aggregate_node(id: &str, label: &str, description: &str) -> Node {
     let mut node = Node::new(id, label, description, "Math/Float/Aggregate");
     node.add_icon("/flow/icons/sigma.svg");
-    node.set_scores(pure_scores());
-
     node.add_input_pin("floats", "Floats", "Input Floats", VariableType::Float)
         .set_value_type(ValueType::Array);
     node.add_output_pin("result", "Result", description, VariableType::Float);
@@ -26,7 +23,7 @@ fn aggregate_node(id: &str, label: &str, description: &str) -> Node {
 }
 
 async fn floats(context: &mut ExecutionContext) -> flow_like_types::Result<Vec<f64>> {
-    let values: Vec<f64> = context.evaluate_pin("floats").await?;
+    let values = context.evaluate_f64s("floats").await?;
     context
         .set_pin_value("empty", json!(values.is_empty()))
         .await?;

@@ -6,7 +6,7 @@
 use super::CopilotSessionHandle;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -67,17 +67,6 @@ impl NodeLogic for CopilotSendAndWaitNode {
         node.set_receiver("session");
         node.add_icon("/flow/icons/github.svg");
         node.set_version(2);
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(5)
-                .set_security(7)
-                .set_performance(5)
-                .set_governance(7)
-                .set_reliability(8)
-                .set_cost(6)
-                .build(),
-        );
 
         node.add_input_pin("exec_in", "Input", "Trigger Pin", VariableType::Execution);
 
@@ -233,17 +222,6 @@ impl NodeLogic for CopilotSendStreamingNode {
         node.set_receiver("session");
         node.add_icon("/flow/icons/github.svg");
         node.set_version(2);
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(5)
-                .set_security(7)
-                .set_performance(6)
-                .set_governance(7)
-                .set_reliability(7)
-                .set_cost(6)
-                .build(),
-        );
 
         node.add_input_pin("exec_in", "Input", "Trigger Pin", VariableType::Execution);
 
@@ -441,16 +419,7 @@ impl NodeLogic for CopilotAbortNode {
         node.set_receiver("session");
         node.add_icon("/flow/icons/github.svg");
 
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(10)
-                .set_security(10)
-                .set_performance(9)
-                .set_governance(10)
-                .set_reliability(8)
-                .set_cost(10)
-                .build(),
-        );
+        node.set_effects(&[]);
 
         node.add_input_pin("exec_in", "Input", "Trigger Pin", VariableType::Execution);
 

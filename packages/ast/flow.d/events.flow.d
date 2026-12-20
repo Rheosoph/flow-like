@@ -262,6 +262,16 @@ declare namespace events {
     function chat(): { history: Struct, localSession: Struct, globalSession: Struct, tools: string[], actions: Struct[], attachments: Struct[], user: Struct };
 
     /**
+     * Run a server workflow when files are added to a folder of this app's storage, instead of checking the folder on a schedule. Uploads, files flows write and files written again under the same name start it. While a run is queued or running, files added meanwhile start one follow-up run when it ends that lists them, and an Event that starts more than 120 runs in an hour pauses until the hour ends. Storage does not say which run wrote a file, so files a run of this Event writes into its own folder start it once more: write results to another folder. On self-hosted Docker and Kubernetes servers new files are found every 15 minutes.
+     * @node events_files_added @alias eventsFilesAdded
+     * @returns folder — The watched folder below the storage root; empty for the root
+     * @returns files — The added files, oldest first. For a follow-up run, every file added while the previous run ran
+     * @returns truncated — True when more files were added than one run lists (500); list the folder to find the rest
+     * @impure has side effects / drives control flow
+     */
+    function filesAdded(): { folder: string, files: Struct[], truncated: bool };
+
+    /**
      * A generic event without input or output
      * @node events_generic @alias eventsGeneric
      * @returns payload — The payload of the event
@@ -301,6 +311,16 @@ declare namespace events {
      * @impure has side effects / drives control flow
      */
     function simple(): void;
+
+    /**
+     * Run a server workflow when rows are added to a table of this app, instead of checking the table on a schedule. Rows appended by flows and added in the Data Studio start it; updates, deletes, upserts and direct file writes do not. Rows a run of this Event adds never start it again. While a run is queued or running, further additions start one follow-up run when it ends, and an Event that starts more than 120 runs in an hour pauses until the hour ends. Read the rows you have not handled yet from the table, for example by a status column.
+     * @node events_table_rows_added @alias eventsTableRowsAdded
+     * @returns table — Name of the table the rows were added to
+     * @returns rows — How many rows were added. For a follow-up run, the rows added while the previous run ran (best effort)
+     * @returns version — Table version that contains the added rows, or 0 when unknown
+     * @impure has side effects / drives control flow
+     */
+    function tableRowsAdded(): { table: string, rows: int, version: int };
 
     /**
      * Entry point for component events and widget actions. Provides action context data.

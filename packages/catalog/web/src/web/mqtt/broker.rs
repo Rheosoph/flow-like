@@ -2,6 +2,7 @@
 use flow_like::flow::execution::context::ExecutionContext;
 #[cfg(feature = "execute")]
 use flow_like::flow::execution::{LogLevel, context::ExecutionContext};
+use flow_like::flow::node::NodeEffect;
 use flow_like::flow::{
     node::{Node, NodeLogic},
     pin::PinOptions,
@@ -104,20 +105,11 @@ impl NodeLogic for MqttBrokerNode {
             "Binds a clean-session MQTT 3.1.1 broker with QoS 0/1, wildcard subscriptions, retained messages in memory, and Last Will delivery. QoS 2 and persistent sessions are refused. Published messages reach the referenced on-message handler.",
             "Web/MQTT",
         );
+        node.set_effects(&[NodeEffect::UntrustedInput]);
         node.set_flowscript_name("mqtt", "broker");
         node.add_icon("/flow/icons/web.svg");
         node.set_long_running(true);
         node.set_can_reference_fns(true);
-        node.scores = Some(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(8)
-                .set_security(7)
-                .set_performance(6)
-                .set_governance(6)
-                .set_reliability(6)
-                .set_cost(10)
-                .build(),
-        );
 
         node.add_input_pin(
             "exec_in",

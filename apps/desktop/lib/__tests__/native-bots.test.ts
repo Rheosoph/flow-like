@@ -14,9 +14,11 @@ import {
 } from "../native-bot-activities";
 import {
 	type NativeBotIconCache,
+	type NativeCatalogReads,
 	type NativeConversationCache,
 	isNativeDeliveryRetryable,
 	loadNativeBotCatalog,
+	nativeBotUrl,
 	refreshNativeBotIcons,
 	withNativeBotIcons,
 	withNativeBotTurns,
@@ -360,6 +362,78 @@ describe("native bot delivery", () => {
 });
 
 describe("native bot display cache", () => {
+	test("batches eligible bots and reuses their tasks on inbox changes", async () => {
+		const { backend, context } = fixture();
+		const bulk = vi.fn(
+			async (ids: string[]) =>
+				new Map(
+					ids.map((bot_id) => [
+						bot_id,
+						[
+							{
+								id: `${bot_id}-task`,
+								bot_id,
+								title: "Reminder",
+								enabled: true,
+							},
+						],
+					]),
+				),
+		);
+		Object.assign(backend.botState, { listTaskSummaries: bulk });
+		const reads: NativeCatalogReads = {
+			bots: [
+				bot,
+				{ ...bot, id: "second" },
+				{ ...bot, id: "encrypted", capabilities: ["scheduling", "encryption"] },
+			],
+			conversations: [],
+			turns: [],
+		};
+		const load = () =>
+			loadNativeBotCatalog(
+				context.backend,
+				undefined,
+				"owner",
+				undefined,
+				reads,
+			);
+		expect((await load()).botTasks.map((task) => task.botId)).toEqual([
+			"bot",
+			"second",
+		]);
+		expect(bulk).toHaveBeenCalledWith(["bot", "second"]);
+		reads.conversations = [conversation];
+		await load();
+		expect(bulk).toHaveBeenCalledTimes(1);
+		reads.tasks?.delete("bot");
+		await load();
+		expect(bulk).toHaveBeenLastCalledWith(["bot"]);
+		expect(backend.botState.listTasks).not.toHaveBeenCalled();
+		expect(backend.botState.listBots).not.toHaveBeenCalled();
+		expect(backend.inboxState.listConversations).not.toHaveBeenCalled();
+		expect(backend.botState.getMobileStatus).not.toHaveBeenCalled();
+	});
+
+	test("only falls back to per-bot reads for an older hub", async () => {
+		const { backend, context } = fixture();
+		const bulk = vi
+			.fn()
+			.mockRejectedValueOnce({ status: 503 })
+			.mockRejectedValueOnce({ status: 404 });
+		Object.assign(backend.botState, { listTaskSummaries: bulk });
+		backend.botState.getMobileStatus.mockResolvedValue([]);
+		const unavailable = await loadNativeBotCatalog(context.backend);
+		expect(
+			unavailable.sections.find((section) => section.kind === "bot_tasks")
+				?.state,
+		).toBe("unavailable");
+		expect(backend.botState.listTasks).not.toHaveBeenCalled();
+		const legacy = await loadNativeBotCatalog(context.backend);
+		expect(legacy.botTasks).toHaveLength(1);
+		expect(backend.botState.listTasks).toHaveBeenCalledTimes(1);
+	});
+
 	test("publishes display labels and pending approvals without private message/tool data", async () => {
 		const { context } = fixture();
 		const catalog = await loadNativeBotCatalog(context.backend);
@@ -444,9 +518,9 @@ describe("native bot display cache", () => {
 				?.items.map((item) => item.id),
 		).toEqual(["task"]);
 		expect(
-			withNativeActivePage(snapshot, "/bots", "bot=bot", "https://app.test")
+			withNativeActivePage(snapshot, "/chat", "bot=bot", "https://app.test")
 				.activePage,
-		).toEqual({ title: "Scout", url: "https://app.test/bots?bot=bot" });
+		).toEqual({ title: "Scout", url: "https://app.test/chat?bot=bot" });
 	});
 
 	test("authoritative sync removes absent turns while incremental updates retain them", async () => {
@@ -891,4 +965,16 @@ test("the native catalog reports only successful authoritative turn reads", asyn
 	backend.botState.getMobileStatus.mockResolvedValueOnce([]);
 	await loadNativeBotCatalog(context.backend, onTurnsRead);
 	expect(onTurnsRead).toHaveBeenCalledExactlyOnceWith([]);
+});
+
+describe("a native action's link", () => {
+	test("opens the bot's chat, and its calendar for a task", () => {
+		expect(nativeBotUrl({ botId: "bot_1" })).toBe("/chat?bot=bot_1");
+		expect(nativeBotUrl({ botId: "bot_1", taskId: "task_1" })).toBe(
+			"/chat?bot=bot_1&panel=calendar",
+		);
+		expect(nativeBotUrl({ conversationId: "dm", approvalId: "ap_1" })).toBe(
+			"/chat?conversation=dm&approval=ap_1",
+		);
+	});
 });

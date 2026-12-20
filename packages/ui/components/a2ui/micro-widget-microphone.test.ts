@@ -1,10 +1,51 @@
 import { expect, test } from "bun:test";
 import {
+	MAX_WIDGET_AUDIO_BYTES,
 	type MicrophoneResultPayload,
 	createEnvelope,
 } from "@flow-like/widget-sdk";
 import { createMicroWidgetMicrophone } from "./micro-widget-microphone";
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+const bytesOf = (result: MicrophoneResultPayload) =>
+	new Uint8Array(result.bytes ?? new ArrayBuffer(0));
+function startRecording(maxDurationMs: number, finalChunk: number[]) {
+	let stopped = 0;
+	const results: MicrophoneResultPayload[] = [];
+	const states: boolean[] = [];
+	const recorder = {
+		state: "inactive",
+		mimeType: "audio/webm",
+		ondataavailable: (_event: { data: { size: number } }) => {},
+		onstop: () => {},
+		start() {
+			this.state = "recording";
+		},
+		stop() {
+			this.state = "inactive";
+			this.ondataavailable({ data: new Blob([new Uint8Array(finalChunk)]) });
+			this.onstop();
+		},
+	};
+	const controller = createMicroWidgetMicrophone({
+		enabled: () => true,
+		result: (v) => results.push(v),
+		recording: (v) => states.push(v),
+		getUserMedia: async () =>
+			({
+				getTracks: () => [{ stop: () => stopped++ }],
+			}) as unknown as MediaStream,
+		createRecorder: () => recorder as unknown as MediaRecorder,
+	});
+	controller.handle(
+		createEnvelope(
+			"microphone:request",
+			{ requestId: "a", maxDurationMs },
+			"n",
+			"i",
+		),
+	);
+	return { recorder, controller, results, states, stopped: () => stopped };
+}
 test("undeclared microphone capability never asks the device", () => {
 	let calls = 0;
 	const results: MicrophoneResultPayload[] = [];
@@ -39,7 +80,10 @@ test("disposal while permission is pending stops the late stream", async () => {
 			throw Error("must not publish");
 		},
 		recording: () => {},
-		getUserMedia: () => new Promise((r) => (resolve = r)),
+		getUserMedia: () =>
+			new Promise((r) => {
+				resolve = r;
+			}),
 		createRecorder: () => {
 			recorder++;
 			throw Error();
@@ -62,48 +106,32 @@ test("disposal while permission is pending stops the late stream", async () => {
 	expect(recorder).toBe(0);
 });
 test("stop returns audio bytes and releases the microphone", async () => {
-	let stopped = 0;
-	const results: MicrophoneResultPayload[] = [];
-	const states: boolean[] = [];
-	const recorder = {
-		state: "inactive",
-		mimeType: "audio/webm",
-		ondataavailable: null as any,
-		onstop: null as any,
-		start() {
-			this.state = "recording";
-		},
-		stop() {
-			this.state = "inactive";
-			this.ondataavailable({ data: new Blob([new Uint8Array([1, 2])]) });
-			this.onstop();
-		},
-	};
-	const controller = createMicroWidgetMicrophone({
-		enabled: () => true,
-		result: (v) => results.push(v),
-		recording: (v) => states.push(v),
-		getUserMedia: async () =>
-			({
-				getTracks: () => [{ stop: () => stopped++ }],
-			}) as unknown as MediaStream,
-		createRecorder: () => recorder as unknown as MediaRecorder,
-	});
-	controller.handle(
-		createEnvelope(
-			"microphone:request",
-			{ requestId: "a", maxDurationMs: 1000 },
-			"n",
-			"i",
-		),
-	);
+	const { controller, results, states, stopped } = startRecording(1000, [1, 2]);
 	await tick();
 	controller.stop();
 	await tick();
 	expect(results[0].ok).toBe(true);
 	expect(results[0].mimeType).toBe("audio/webm");
-	expect(new Uint8Array(results[0].bytes!)).toEqual(new Uint8Array([1, 2]));
-	expect(stopped).toBe(1);
+	expect(bytesOf(results[0])).toEqual(new Uint8Array([1, 2]));
+	expect(stopped()).toBe(1);
+	expect(states).toEqual([true, false]);
+	controller.dispose();
+});
+
+test("reaching the byte budget stops and returns what was recorded", async () => {
+	const { recorder, controller, results, states, stopped } = startRecording(
+		60 * 60_000,
+		[3],
+	);
+	await tick();
+	recorder.ondataavailable({ data: new Blob([new Uint8Array([1, 2])]) });
+	recorder.ondataavailable({ data: { size: MAX_WIDGET_AUDIO_BYTES } });
+	await tick();
+	expect(recorder.state).toBe("inactive");
+	expect(results).toHaveLength(1);
+	expect(results[0].ok).toBe(true);
+	expect(bytesOf(results[0])).toEqual(new Uint8Array([1, 2]));
+	expect(stopped()).toBe(1);
 	expect(states).toEqual([true, false]);
 	controller.dispose();
 });

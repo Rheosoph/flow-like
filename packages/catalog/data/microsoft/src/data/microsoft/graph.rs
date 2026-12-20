@@ -2,7 +2,7 @@ use super::provider::{MICROSOFT_PROVIDER_ID, MicrosoftGraphProvider};
 use flow_like::flow::execution::egress::GuardedHttpClient;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic},
+    node::{Node, NodeEffect, NodeLogic},
     pin::{PinOptions, ValueType},
     variable::VariableType,
 };
@@ -322,6 +322,13 @@ impl NodeLogic for MicrosoftGraphRequestNode {
             "Data/Microsoft",
         );
         node.set_flowscript_name("microsoft", "graphRequest");
+        node.set_effects(&[
+            NodeEffect::ReadsData,
+            NodeEffect::WritesData,
+            NodeEffect::SendsMessage,
+            NodeEffect::UntrustedInput,
+            NodeEffect::UsesCredentials,
+        ]);
         node.set_version(1);
         node.add_icon("/flow/icons/microsoft.svg");
 

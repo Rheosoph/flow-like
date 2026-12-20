@@ -15,7 +15,7 @@ use flow_like::flow::board::Board;
 use flow_like::flow::execution::LogLevel;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -86,17 +86,6 @@ impl NodeLogic for FitOrdinalRidgeNode {
         node.set_flowscript_name("ml", "fitOrdinalRidge");
         node.set_version(1);
         node.add_icon("/flow/icons/chart-network.svg");
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(6)
-                .set_security(6)
-                .set_performance(7) // Closed form, but the solve is O(features^3)
-                .set_governance(8) // One coefficient per feature, sign included, is inspectable
-                .set_reliability(8) // No iterative solver to stall
-                .set_cost(8)
-                .build(),
-        );
 
         node.add_input_pin(
             "exec_in",

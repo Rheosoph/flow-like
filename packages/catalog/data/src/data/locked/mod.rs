@@ -1,6 +1,6 @@
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeScores},
+    node::{Node, NodeEffect},
     pin::{PinOptions, ValueType},
     variable::VariableType,
 };
@@ -30,28 +30,23 @@ use types::{
 
 const SCOPES: [&str; 2] = ["project", "user"];
 
+pub(crate) const READS: &[NodeEffect] = &[NodeEffect::ReadsData];
+pub(crate) const WRITES: &[NodeEffect] = &[NodeEffect::WritesData];
+pub(crate) const READS_WRITES: &[NodeEffect] = &[NodeEffect::ReadsData, NodeEffect::WritesData];
+
 pub(crate) fn locked_node(
     name: &str,
     label: &str,
     description: &str,
     alias: &str,
-    performance: u8,
+    effects: &[NodeEffect],
 ) -> Node {
     let mut node = Node::new(name, label, description, "Data/Files/Locked");
     node.set_version(2);
     node.set_flowscript_name("lockedFiles", alias);
     node.set_receiver("");
     node.add_icon("/flow/icons/lock.svg");
-    node.set_scores(
-        NodeScores::new()
-            .set_privacy(5)
-            .set_security(3)
-            .set_performance(performance)
-            .set_governance(2)
-            .set_reliability(3)
-            .set_cost(4)
-            .build(),
-    );
+    node.set_effects(effects);
     node.add_input_pin(
         "exec_in",
         "In",

@@ -189,6 +189,21 @@ describe("drafts", () => {
 		expect(draft.capabilities).toEqual(["memory", "webhook"]);
 	});
 
+	test("workflows switch on only next to skills and go off with them", () => {
+		const blank = createEmptyBotDraft();
+		expect(setBotDraftCapability(blank, "workflows", true)).toBe(blank);
+
+		let draft = setBotDraftCapability(blank, "skills", true);
+		draft = setBotDraftCapability(draft, "workflows", true);
+		expect(draft.capabilities).toEqual(["memory", "skills", "workflows"]);
+		expect(
+			setBotDraftCapability(draft, "workflows", false).capabilities,
+		).toEqual(["memory", "skills"]);
+		expect(setBotDraftCapability(draft, "skills", false).capabilities).toEqual([
+			"memory",
+		]);
+	});
+
 	test("flowpilot is never switched, and a bot that has it keeps every ability", () => {
 		const blank = createEmptyBotDraft();
 		expect(setBotDraftCapability(blank, "flowpilot", true)).toBe(blank);

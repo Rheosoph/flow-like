@@ -4,6 +4,7 @@ import { act, createElement } from "react";
 import type { RuntimeVariablesPromptProps } from "../components/flow/runtime-variables-prompt";
 import type { WasmSandboxWarningDialogProps } from "../components/flow/wasm-sandbox-warning-dialog";
 import type { ILogMetadata, IRunPayload } from "../lib";
+import { EXECUTION_METADATA } from "../lib/execution/types";
 import type { PageTrigger } from "../lib/schema/flow/page-trigger";
 import type { IEventState } from "./backend-state/event-state";
 import type { IPrerunEventResponse } from "./backend-state/types";
@@ -87,11 +88,18 @@ const LOAD: PageTrigger = {
 };
 
 const prerunByEvent = new Map<string, Partial<IPrerunEventResponse>>();
+const approvedApps = new Set<string>();
+const readApproval = mock(async (_profile: unknown, path: string) => ({
+	approved: approvedApps.has(path),
+}));
 const executeEventRemote = mock(
 	async (appId: string, eventId: string, payload: IRunPayload) =>
 		({ app_id: appId, event_id: eventId, payload }) as unknown as ILogMetadata,
 );
 const backend = {
+	profile: { id: "profile", hub: "hub.test" },
+	apiState: { fetch: readApproval },
+	isOffline: async () => false,
 	boardState: {},
 	eventState: {
 		alwaysRemote: true,
@@ -225,6 +233,8 @@ beforeEach(async () => {
 		});
 	browser.localStorage.clear();
 	prerunByEvent.clear();
+	approvedApps.clear();
+	readApproval.mockClear();
 	stored.clear();
 	saveGate = undefined;
 	runtimePrompt = undefined;
@@ -416,6 +426,76 @@ test("cancelling also declines runs already waiting with the same question; a la
 	);
 	expect(later.status).toBe("resolved");
 	expect(dispatchedEvents()).toEqual(["tick"]);
+});
+
+test("Page approval skips only WASM, without remembering access on the device", async () => {
+	approvedApps.add("apps/app-a/interface-approval");
+	needsInput("load", "name");
+	prerunByEvent.set("load", {
+		...prerunByEvent.get("load"),
+		has_wasm_nodes: true,
+		wasm_package_ids: ["shared"],
+	});
+	const run = await start("app-a", "load");
+	expect(wasmPrompt?.open).toBe(false);
+	expect(runtimePrompt?.open).toBe(true);
+	expect(dispatchedEvents()).toEqual([]);
+	await answer(() =>
+		runtimePrompt?.onSave([{ variableId: "name", value: [49] }]),
+	);
+	expect(run.status).toBe("resolved");
+	expect(dispatchedEvents()).toEqual(["load"]);
+	expect(browser.localStorage.length).toBe(0);
+
+	await start("app-b", "load");
+	expect(wasmPrompt?.open).toBe(true);
+	await answer(() => wasmPrompt?.onCancel());
+	approvedApps.clear();
+	await start("app-a", "load");
+	expect(wasmPrompt?.open).toBe(true);
+	await answer(() => wasmPrompt?.onCancel());
+	expect(dispatchedEvents()).toEqual(["load"]);
+});
+
+test("only an interface run can use approval, even with cached Event requirements", async () => {
+	approvedApps.add("apps/app-a/interface-approval");
+	needsWasmConsent("form", "shared");
+	const run = async (payload: IRunPayload) => {
+		await act(async () => {
+			track(service.executeEvent("app-a", "form", payload));
+		});
+		await settle();
+	};
+	await run({ id: "node", fromInterface: true });
+	expect(wasmPrompt?.open).toBe(true);
+	expect(readApproval).not.toHaveBeenCalled();
+	await answer(() => wasmPrompt?.onCancel());
+
+	const payload = {
+		id: "node",
+		[EXECUTION_METADATA]: {
+			appId: "app-a",
+			eventId: "form",
+			fromInterface: true,
+		},
+	};
+	await run(payload);
+	expect(wasmPrompt?.open).toBe(false);
+	expect(dispatchedEvents()).toEqual(["form"]);
+	approvedApps.clear();
+	await run(payload);
+	expect(wasmPrompt?.open).toBe(true);
+	await answer(() => wasmPrompt?.onCancel());
+	expect(dispatchedEvents()).toEqual(["form"]);
+});
+
+test("a failed approval lookup leaves the WASM prompt in place", async () => {
+	needsWasmConsent("load", "pkg-a");
+	readApproval.mockRejectedValueOnce(new Error("No connection"));
+	await start("app-a", "load");
+	expect(wasmPrompt?.open).toBe(true);
+	await answer(() => wasmPrompt?.onCancel());
+	expect(dispatchedEvents()).toEqual([]);
 });
 
 test("cancelling WASM consent also declines the same run already waiting; a later run asks again", async () => {

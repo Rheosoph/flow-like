@@ -1,4 +1,3 @@
-use crate::utils::pure_scores;
 use flow_like::flow::{
     execution::context::ExecutionContext,
     node::{Node, NodeLogic},
@@ -75,8 +74,6 @@ impl NodeLogic for StringIndexOfNode {
         node.set_flowscript_name("string", "indexOf");
         node.set_receiver("string");
         node.add_icon("/flow/icons/text-search.svg");
-        node.set_scores(pure_scores());
-
         node.add_input_pin("string", "String", "Input String", VariableType::String);
         node.add_input_pin(
             "substring",
@@ -143,8 +140,6 @@ impl NodeLogic for StringLastIndexOfNode {
         node.set_flowscript_name("string", "lastIndexOf");
         node.set_receiver("string");
         node.add_icon("/flow/icons/text-search.svg");
-        node.set_scores(pure_scores());
-
         node.add_input_pin("string", "String", "Input String", VariableType::String);
         node.add_input_pin(
             "substring",
@@ -211,8 +206,6 @@ impl NodeLogic for StringCountMatchesNode {
         node.set_flowscript_name("string", "countMatches");
         node.set_receiver("string");
         node.add_icon("/flow/icons/text-search.svg");
-        node.set_scores(pure_scores());
-
         node.add_input_pin("string", "String", "Input String", VariableType::String);
         node.add_input_pin(
             "substring",
@@ -279,8 +272,6 @@ impl NodeLogic for StringContainsAnyNode {
         node.set_flowscript_name("string", "containsAny");
         node.set_receiver("string");
         node.add_icon("/flow/icons/text-search.svg");
-        node.set_scores(pure_scores());
-
         node.add_input_pin("string", "String", "Input String", VariableType::String);
         node.add_input_pin(
             "substrings",
@@ -350,8 +341,6 @@ impl NodeLogic for StringStartsWithAnyNode {
         node.set_flowscript_name("string", "startsWithAny");
         node.set_receiver("string");
         node.add_icon("/flow/icons/text-search.svg");
-        node.set_scores(pure_scores());
-
         node.add_input_pin("string", "String", "Input String", VariableType::String);
         node.add_input_pin(
             "prefixes",

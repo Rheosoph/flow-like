@@ -1,6 +1,6 @@
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -79,17 +79,6 @@ impl NodeLogic for MicrosoftGraphTokenProviderNode {
         .set_schema::<MicrosoftGraphProvider>()
         .set_options(PinOptions::new().set_enforce_schema(true).build());
 
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(6)
-                .set_security(7)
-                .set_performance(9)
-                .set_governance(6)
-                .set_reliability(9)
-                .set_cost(10)
-                .build(),
-        );
-
         node
     }
 
@@ -162,17 +151,6 @@ impl NodeLogic for MicrosoftGraphOAuthProviderNode {
         // Add OAuth provider reference - full config comes from Hub
         node.add_oauth_provider(MICROSOFT_PROVIDER_ID);
         node.add_required_oauth_scopes(MICROSOFT_PROVIDER_ID, vec!["User.Read", "offline_access"]);
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(6)
-                .set_security(9)
-                .set_performance(8)
-                .set_governance(7)
-                .set_reliability(9)
-                .set_cost(7)
-                .build(),
-        );
 
         node
     }

@@ -30,6 +30,7 @@ pub mod baseline;
 pub mod codes;
 pub mod compile;
 pub mod format;
+pub mod plan;
 pub mod prerun;
 pub mod resolver;
 pub mod template;
@@ -39,6 +40,7 @@ pub mod widget_snapshot;
 pub use baseline::{BaselineFacts, append_baseline_facts, decode_baseline_facts};
 pub use compile::{compile_board, compile_board_with_catalog};
 pub use format::{CompiledBoard, FORMAT_VERSION, MAGIC};
+pub use plan::ExecutionPlan;
 pub use prerun::{
     MANIFEST_FORMAT_VERSION, PrerunManifest, PrerunOAuthRequirement, PrerunVariable,
     decode_manifest, draft_manifest_path, draft_page_manifest_path, encode_manifest,

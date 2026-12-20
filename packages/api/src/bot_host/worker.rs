@@ -47,12 +47,13 @@ use flow_like::{
         ToolTrail,
         bot_discussion::DiscussionReply,
         bot_platform_context,
+        bot_run::run_bot_chat_with_triage,
         bot_talk::{AnsweredRound, BotPresence, BotTalk},
+        decision::Triage,
         decision_event::{self, EventDecision},
         find_bot_tool_spec,
         memory::{AssistantMemory, MemoryScope},
         platform::{Clearance, PlatformToolBridge, RoomUpdatesBridge},
-        run_bot_chat_with_talk,
         run_recovery::resumes_held_round,
         tool_grants::{ParkedBatch, clear_tokens, resume_note},
         tool_spec::{MEMORY_STORE_TOOL, ToolEffect},
@@ -382,11 +383,7 @@ pub(crate) fn refuse_tool(tool_name: &str, mutating: &AtomicBool) -> String {
 #[async_trait]
 impl PlatformToolBridge for HeadlessBridge {
     async fn call(&self, tool_name: &str, arguments: Value) -> String {
-        if let Some(bot_tools) = self
-            .bot_tools
-            .as_ref()
-            .filter(|bot_tools| bot_tools.handles(tool_name))
-        {
+        if let Some(bot_tools) = self.handler(tool_name) {
             return bot_tools
                 .run_unattended(&self.mutating, tool_name, arguments)
                 .await;
@@ -395,11 +392,7 @@ impl PlatformToolBridge for HeadlessBridge {
     }
 
     async fn clearance(&self, tool_name: &str, arguments: &Value) -> Clearance {
-        match self
-            .bot_tools
-            .as_ref()
-            .filter(|bot_tools| bot_tools.handles(tool_name))
-        {
+        match self.handler(tool_name) {
             Some(bot_tools) => bot_tools.clearance(tool_name, arguments).await,
             None => Clearance::Clear,
         }
@@ -413,6 +406,33 @@ impl PlatformToolBridge for HeadlessBridge {
 
     async fn bot_secret(&self, name: &str) -> Option<String> {
         self.bot_tools.as_ref()?.secret(name).await
+    }
+
+    async fn prewarm(&self, tool_name: &str) {
+        if let Some(bot_tools) = self.handler(tool_name) {
+            bot_tools.prewarm(tool_name);
+        }
+    }
+
+    async fn prewarm_call(&self, tool_name: &str, arguments: &Value) {
+        if let Some(bot_tools) = self.handler(tool_name) {
+            bot_tools.prewarm_call(tool_name, arguments);
+        }
+    }
+
+    async fn side_by_side_reads(&self, tool_name: &str, arguments: &Value) -> usize {
+        match self.handler(tool_name) {
+            Some(bot_tools) => bot_tools.side_by_side_reads(tool_name, arguments).await,
+            None => 1,
+        }
+    }
+}
+
+impl HeadlessBridge {
+    fn handler(&self, tool_name: &str) -> Option<&Arc<crate::bot_tools::BotToolsHost>> {
+        self.bot_tools
+            .as_ref()
+            .filter(|bot_tools| bot_tools.handles(tool_name))
     }
 }
 
@@ -462,12 +482,23 @@ async fn turn_requester(
         .collect();
     let names = history::sender_names(db, &ids).await?;
     let in_room = kind == ConversationKind::Group && discussion;
-    let room_bots = if in_room {
-        history::room_bot_names(db, &turn.conversation_id, &turn.bot_id).await?
-    } else {
-        Vec::new()
-    };
     let hops = u32::try_from(turn.hops).unwrap_or(0);
+    let (room_bots, named_bots) = if in_room {
+        let bots = history::room_bot_members(db, &turn.conversation_id).await?;
+        let named = if hops == 0 {
+            named_bots(db, turn, &bots).await?
+        } else {
+            Vec::new()
+        };
+        let others = bots
+            .into_iter()
+            .filter(|(id, _)| *id != turn.bot_id)
+            .map(|(_, name)| name)
+            .collect();
+        (others, named)
+    } else {
+        (Vec::new(), Vec::new())
+    };
     Ok(flow_like::flow::copilot::TurnRequester {
         discussion_hops: (in_room && hops > 0).then_some(hops),
         discussion_limit: flow_like_types::bot_turn::hop_limit(
@@ -476,6 +507,7 @@ async fn turn_requester(
                 .and_then(|hops| u32::try_from(hops).ok()),
         ),
         room_bots,
+        named_bots,
         requester_name: names.get(&requester_id).cloned(),
         owner_name: names.get(&turn.owner_id).cloned(),
         requester_id,
@@ -488,6 +520,33 @@ async fn turn_requester(
             flow_like::flow::copilot::TalkingWith::of(partner, &turn.bot_id, &names)
         }),
     })
+}
+
+/// [`flow_like::flow::copilot::TurnRequester::named_bots`] from the bot's copy of the person's
+/// message that woke the turn.
+async fn named_bots(
+    db: &DatabaseConnection,
+    turn: &bot_turn::Model,
+    bots: &[(String, String)],
+) -> Result<Vec<flow_like::flow::copilot::TalkingWith>, ApiError> {
+    let trigger = crate::entity::inbox_entry::Entity::find()
+        .filter(crate::entity::inbox_entry::Column::InboxId.eq(&turn.bot_id))
+        .filter(crate::entity::inbox_entry::Column::ConversationId.eq(&turn.conversation_id))
+        .filter(crate::entity::inbox_entry::Column::MessageId.eq(&turn.trigger_message_id))
+        .one(db)
+        .await?;
+    let Some(body) = trigger
+        .and_then(|entry| entry.envelope.get("body").cloned())
+        .and_then(|body| flow_like_types::bot_message::MessageBody::parse(&body).ok())
+    else {
+        return Ok(Vec::new());
+    };
+    Ok(flow_like::flow::copilot::TalkingWith::named_bots(
+        &turn.bot_id,
+        &body.text,
+        &body.mentions,
+        bots,
+    ))
 }
 
 fn host_id() -> String {
@@ -749,6 +808,7 @@ fn decision_label(decision: &DecisionResult) -> &'static str {
         Some(Ok(Decision::Acknowledge)) => "acknowledge",
         Some(Ok(Decision::NoAnswer)) => "no_answer",
         Some(Ok(Decision::WaitFor(_))) => "wait_for",
+        Some(Ok(Decision::React(_))) => "react",
         Some(Err(_)) => "error",
         None => "timeout",
     }
@@ -760,6 +820,7 @@ fn lets_reply_through(decision: &DecisionResult) -> bool {
         decision,
         Some(Ok(Decision::NoAnswer
             | Decision::WaitFor(_)
+            | Decision::React(_)
             | Decision::Acknowledge))
     )
 }
@@ -833,7 +894,47 @@ async fn apply_decision(
         }
         Decision::Acknowledge => Ok(Verdict::Acknowledge),
         Decision::AnswerNow => Ok(Verdict::Proceed),
+        Decision::React(emoji) => match post_reaction(state, turn, host_id, &emoji).await {
+            Ok(()) => Ok(Verdict::Done(silent_answer(true))),
+            Err(error) => {
+                tracing::warn!(%error, turn_id = %turn.id, "Bot turn: the reaction was refused; the bot answers instead");
+                Ok(Verdict::Proceed)
+            }
+        },
     }
+}
+
+/// The bot's emoji reaction on the message that woke `bot_id`'s turn, sent instead of a reply.
+pub(crate) fn reaction_request(
+    bot_id: &str,
+    trigger_message_id: &str,
+    emoji: &str,
+) -> SendEntryRequest {
+    SendEntryRequest {
+        message_id: flow_like_types::bot_turn::reaction_message_id(bot_id, trigger_message_id),
+        kind: InboxEntryKind::Reaction,
+        envelope: Some(plain_envelope(flow_like_types::bot_turn::reaction_body(
+            trigger_message_id,
+            emoji,
+        ))),
+        envelopes: None,
+        interactive: None,
+        turn: None,
+    }
+}
+
+/// Ends the turn with a reaction on its trigger and no model call. A reaction never wakes a bot.
+async fn post_reaction(
+    state: &AppState,
+    turn: &bot_turn::Model,
+    host_id: &str,
+    emoji: &str,
+) -> Result<(), ApiError> {
+    let request = reaction_request(&turn.bot_id, &turn.trigger_message_id, emoji);
+    let sent = commit_reply(&state.db, state.db_dialect, turn, host_id, request, None).await?;
+    wake(state, sent.wake).await;
+    super::dispatch(state, &sent.bots).await;
+    Ok(())
 }
 
 /// What the decision model said. A call that failed or timed out says nothing, so the turn goes
@@ -1351,6 +1452,7 @@ async fn attempt_with(
     bot.context.live_call = live_call;
     let mut decision_task = None;
     let mut tool_gate_opener = None;
+    let mut host_triage = None;
     match &preset {
         Some(Verdict::Acknowledge) => bot.context.acknowledgement = live_call,
         Some(_) => {}
@@ -1397,19 +1499,35 @@ async fn attempt_with(
                     }));
                 } else {
                     let started = Instant::now();
-                    let decision = tokio::time::timeout(
+                    let offer = bot.context.triages_turn().then(|| {
+                        bot.context.triage_offer(
+                            bot.context
+                                .ranking_conversation(&profile.id, &chat_conversation)
+                                .as_deref(),
+                        )
+                    });
+                    let evaluated = tokio::time::timeout(
                         Duration::from_secs(TIMEOUT_SECS),
-                        super::decision::evaluate(
+                        super::decision::evaluate_with_triage(
                             state,
                             turn,
                             &bot.context,
                             bit_id,
                             &transcript,
                             addressed,
+                            offer.as_ref(),
                         ),
                     )
                     .await
                     .ok();
+                    let decision = match evaluated {
+                        Some(Ok((decided, triage))) => {
+                            host_triage = triage;
+                            Some(Ok(decided))
+                        }
+                        Some(Err(error)) => Some(Err(error)),
+                        None => None,
+                    };
                     {
                         let mut trace = trace
                             .lock()
@@ -1550,7 +1668,9 @@ async fn attempt_with(
         .shared(),
         transcript.topic_at,
     );
-    bot.context.host_tools = std::mem::take(&mut bot.context.host_tools).with_notes(notes.clone());
+    bot.context.host_tools = std::mem::take(&mut bot.context.host_tools)
+        .with_notes(notes.clone())
+        .with_last_turn(transcript.last_turn.clone());
     let owner_direct = kind == ConversationKind::Direct
         && answered_round.is_none()
         && asker.is_none()
@@ -1678,9 +1798,9 @@ async fn attempt_with(
     if let Some(bot_tools) = &bot_tools
         && let Some(model) = decision_bit.as_deref()
     {
-        bot_tools.set_inference(Arc::new(super::authorization::ServerInference::new(
+        bot_tools.set_inference(super::authorization::ServerInference::new(
             state, turn, model,
-        )));
+        ));
     }
     let bridge: Arc<dyn PlatformToolBridge> = Arc::new(HeadlessBridge {
         state: state.clone(),
@@ -1730,7 +1850,14 @@ async fn attempt_with(
         bot.context.recovery = Some(usage_stats.with_recovery(recovery.as_store()).into());
     }
     bot.context.spoken_drafts = reply_stream.is_some();
-    let chat = run_bot_chat_with_talk(
+    if let Some(ranked) = host_triage
+        .as_mut()
+        .and_then(|triage: &mut Triage| triage.skills.take())
+    {
+        bot.context.skills = ranked;
+        bot.context.skills_ranked = true;
+    }
+    let chat = run_bot_chat_with_triage(
         flow_like_state,
         Some(profile),
         Arc::new(bot.context),
@@ -1750,6 +1877,7 @@ async fn attempt_with(
             }
         }),
         Some(talk),
+        host_triage,
     );
     let chat = tokio::time::timeout(Duration::from_millis(remaining as u64), chat);
     let outcome = match (decision_task, tool_gate_opener) {

@@ -502,7 +502,8 @@ async fn pending_days(
 }
 
 /// Deletes the days before `first_kept`, one key range per day, then their
-/// markers.
+/// markers. Raw executions remain: history reads them, and lifetime totals
+/// return to counting them once their daily rollups expire.
 async fn expire(
     db: &DatabaseConnection,
     dialect: DbDialect,
@@ -538,50 +539,6 @@ async fn expire(
             .await?;
     }
     Ok(deleted)
-}
-
-const RAW_PRUNE_MAX_CHUNKS: usize = 20;
-
-/// Off unless `EXECUTION_USAGE_RAW_RETENTION_DAYS` is a positive number of days: the raw rows
-/// are the execution history users page through, and app analytics, event-filtered overviews
-/// and admin period windows still read them for days the rollup already covers.
-fn raw_retention_days() -> Option<i64> {
-    std::env::var("EXECUTION_USAGE_RAW_RETENTION_DAYS")
-        .ok()
-        .and_then(|v| v.trim().parse::<i64>().ok())
-        .filter(|days| *days > 0)
-}
-
-/// Removes raw `ExecutionUsageTracking` rows strictly inside the already rolled-up
-/// `[first_kept, min(live_from, today - EXECUTION_USAGE_RAW_RETENTION_DAYS))` window.
-/// Days outside the rollup window or not yet rolled up are left untouched so
-/// `lifetime_executions` stays exact.
-pub(crate) async fn prune_rolled_raw(
-    db: &DatabaseConnection,
-    dialect: DbDialect,
-    now: DateTime<FixedOffset>,
-) -> Result<u64, DbErr> {
-    let Some(raw_days) = raw_retention_days() else {
-        return Ok(0);
-    };
-    let first_kept = first_kept_day(now, retention_days());
-    let live_from = first_unrolled_day(db, first_kept, last_closed_day(now)).await;
-    let raw_cutoff_day = std::cmp::Ord::min(now.date_naive() - Duration::days(raw_days), live_from);
-    if raw_cutoff_day <= first_kept {
-        return Ok(0);
-    }
-    let condition = Condition::all()
-        .add(execution_usage_tracking::Column::CreatedAt.gte(utc_midnight(first_kept)))
-        .add(execution_usage_tracking::Column::CreatedAt.lt(utc_midnight(raw_cutoff_day)));
-    let outcome = crate::db::delete_in_batches::<execution_usage_tracking::Entity>(
-        db,
-        dialect,
-        condition,
-        DELETE_CHUNK,
-        Some(RAW_PRUNE_MAX_CHUNKS),
-    )
-    .await?;
-    Ok(outcome.rows)
 }
 
 enum DayOutcome {
@@ -1084,6 +1041,45 @@ mod tests {
             6,
             "rolled days are read from the rollup, not re-counted from raw rows"
         );
+    }
+
+    #[tokio::test]
+    async fn lifetime_totals_and_history_survive_rollup_expiration() {
+        let db = database().await;
+        let now = at("2026-10-22T12:00:00Z");
+        insert(
+            &db,
+            "retained",
+            "alice",
+            Some("a"),
+            at("2026-10-20T08:00:00Z"),
+            ExecutionStatus::Info,
+            10,
+        )
+        .await;
+        maintain_with(&db, DbDialect::Postgres, now, &settings(10))
+            .await
+            .unwrap();
+        assert_eq!(rolled(&db, day(2026, 10, 20)).await, [(1, 10)]);
+        assert_eq!(
+            lifetime_executions_kept(&db, "alice", now, 5)
+                .await
+                .unwrap(),
+            1
+        );
+
+        let later = now + Duration::days(7);
+        maintain_with(&db, DbDialect::Postgres, later, &settings(10))
+            .await
+            .unwrap();
+        assert!(rolled(&db, day(2026, 10, 20)).await.is_empty());
+        assert_eq!(
+            lifetime_executions_kept(&db, "alice", later, 5)
+                .await
+                .unwrap(),
+            1
+        );
+        assert_eq!(execution(&db, "retained").await.microseconds, 10);
     }
 
     #[tokio::test]

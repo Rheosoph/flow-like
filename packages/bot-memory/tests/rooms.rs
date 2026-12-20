@@ -294,6 +294,8 @@ async fn owner_only_search_results_remain_pageable_from_a_room() {
                 quote: word.to_string(),
                 at: now,
                 partial: false,
+                chat: None,
+                trust: None,
             }],
             segment_id: None,
             source: FactSource::UserStated,

@@ -1,5 +1,6 @@
 use crate::{
-    audit_branch, ensure_permission,
+    audit::TxnAudit,
+    audit_branch_in, ensure_permission,
     entity::{app, membership, role},
     error::ApiError,
     middleware::jwt::AppUser,
@@ -13,11 +14,6 @@ use axum::{
 };
 use flow_like_types::anyhow;
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, prelude::Expr};
-
-enum Assignment {
-    OwnerTransferred,
-    Assigned,
-}
 
 #[utoipa::path(
     post,
@@ -65,13 +61,15 @@ pub async fn assign_role(
     crate::capacity::prepare_account(&state, &caller_sub).await?;
     crate::capacity::prepare_account(&state, &sub).await?;
     let (target_plan, target_tier) = crate::quota::payer_plan(&state, &sub).await?;
-    let (assignment, demoted) = state
+    let audit = TxnAudit::resolve(&state, &user).await;
+    let demoted = state
         .transaction(|txn| {
             let app_id = app_id.clone();
             let role_id = role_id.clone();
             let sub = sub.clone();
             let caller_sub = caller_sub.clone();
             let target_plan = target_plan.clone();
+            let audit = audit.clone();
             Box::pin(async move {
                 flow_like_db::coordination::app_capacity(txn, &app_id).await?;
                 let target_role = role::Entity::find_by_id(role_id.clone())
@@ -196,10 +194,16 @@ pub async fn assign_role(
                     let previous_owner_demoted =
                         RolePermissions::from_bits(new_role_for_owner.permissions)
                             .is_some_and(|after| loses_execute_events(caller_permissions, after));
-                    return Ok((
-                        Assignment::OwnerTransferred,
-                        previous_owner_demoted.then_some(caller_sub),
-                    ));
+                    audit_branch_in!(
+                        txn,
+                        audit,
+                        app_id,
+                        "role.assign",
+                        "Role",
+                        role_id,
+                        serde_json::json!({ "user_id": sub, "owner_transferred": true })
+                    )?;
+                    return Ok(previous_owner_demoted.then_some(caller_sub));
                 }
 
                 tracing::info!(
@@ -220,8 +224,18 @@ pub async fn assign_role(
                     .exec(txn)
                     .await?;
 
+                audit_branch_in!(
+                    txn,
+                    audit,
+                    app_id,
+                    "role.assign",
+                    "Role",
+                    role_id,
+                    serde_json::json!({ "user_id": sub, "owner_transferred": false })
+                )?;
+
                 let demoted = loses_execute_events(target_current_permission, target_permission);
-                Ok::<_, ApiError>((Assignment::Assigned, demoted.then_some(sub)))
+                Ok::<_, ApiError>(demoted.then_some(sub))
             })
         })
         .await?;
@@ -231,17 +245,5 @@ pub async fn assign_role(
         release_demoted_members(&state, &app_id, &[member]).await;
     }
 
-    audit_branch!(
-        state,
-        user,
-        app_id,
-        "role.assign",
-        "Role",
-        role_id,
-        serde_json::json!({
-            "user_id": sub,
-            "owner_transferred": matches!(assignment, Assignment::OwnerTransferred),
-        })
-    );
     Ok(Json(()))
 }

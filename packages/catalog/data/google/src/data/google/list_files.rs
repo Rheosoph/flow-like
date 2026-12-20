@@ -1,7 +1,7 @@
 use super::provider::{GOOGLE_PROVIDER_ID, GoogleProvider};
 use flow_like::flow::{
     execution::{LogLevel, context::ExecutionContext},
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeEffect, NodeLogic},
     pin::{PinOptions, ValueType},
     variable::VariableType,
 };
@@ -144,17 +144,11 @@ impl NodeLogic for ListGoogleDriveFilesNode {
             GOOGLE_PROVIDER_ID,
             vec!["https://www.googleapis.com/auth/drive.metadata.readonly"],
         );
-        // Set scores
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(5)
-                .set_security(8)
-                .set_performance(7)
-                .set_governance(6)
-                .set_reliability(9)
-                .set_cost(5)
-                .build(),
-        );
+        node.set_effects(&[
+            NodeEffect::ReadsData,
+            NodeEffect::UntrustedInput,
+            NodeEffect::UsesCredentials,
+        ]);
 
         node
     }

@@ -20,7 +20,9 @@ use axum::{
     extract::{Path, State},
 };
 use flow_like_types::{anyhow, create_id};
-use sea_orm::{ActiveModelTrait, EntityTrait, PaginatorTrait};
+use sea_orm::{
+    ActiveModelTrait, ActiveValue, DatabaseTransaction, DbErr, EntityTrait, PaginatorTrait,
+};
 
 /// Sometimes when the user still has an old jwt, the user info is not updated correctly.
 /// In these cases, we want to update the value correctly.
@@ -183,56 +185,95 @@ pub async fn user_info(
         &HashSet::new(),
     )
     .await?;
-    let mut user = user::ActiveModel {
-        id: sea_orm::ActiveValue::Set(sub.clone()),
-        tracking_id: sea_orm::ActiveValue::Set(Some(create_id())),
-        email: sea_orm::ActiveValue::Set(email.clone()),
-        stripe_id: sea_orm::ActiveValue::Set(None),
-        username: sea_orm::ActiveValue::Set(username),
-        preferred_username: sea_orm::ActiveValue::Set(handle.clone()),
-        name: sea_orm::ActiveValue::Set(display_name),
-        created_at: sea_orm::ActiveValue::Set(chrono::Utc::now().fixed_offset()),
-        updated_at: sea_orm::ActiveValue::Set(chrono::Utc::now().fixed_offset()),
-        last_seen_at: sea_orm::ActiveValue::Set(Some(chrono::Utc::now().fixed_offset())),
-        ..Default::default()
+    let account = new_account(&sub, email.clone(), username, handle, display_name);
+
+    // Leave the choice to onboarding unless the hub confirms there are no templates.
+    let profile_domain = match template_profile::Entity::find().count(&state.db).await {
+        Ok(0) => Some(state.platform_config.domain.clone()),
+        Ok(_) => None,
+        Err(e) => {
+            tracing::warn!("Could not check for starter profiles: {}", e);
+            None
+        }
     };
 
-    let mut new_user = match user::Entity::insert(user.clone())
-        .exec_with_returning(&state.db)
-        .await
-    {
-        Ok(new_user) => new_user,
-        // Another account took the username between the check and the insert; the
-        // account starts without one and is asked to choose.
-        Err(err) if handle.is_some() && is_unique_violation(&err) => {
-            user.preferred_username = sea_orm::ActiveValue::Set(None);
-            user::Entity::insert(user)
-                .exec_with_returning(&state.db)
+    let mut new_user = state
+        .transaction(|txn| {
+            let (account, profile_domain) = (account.clone(), profile_domain.clone());
+            Box::pin(async move { create_account(txn, account, profile_domain).await })
+        })
+        .await?;
+
+    new_user = ensure_stripe_user(&state, new_user, email.clone()).await?;
+
+    Ok(Json(new_user))
+}
+
+fn new_account(
+    sub: &str,
+    email: Option<String>,
+    username: Option<String>,
+    handle: Option<String>,
+    display_name: Option<String>,
+) -> user::ActiveModel {
+    let now = chrono::Utc::now().fixed_offset();
+    user::ActiveModel {
+        id: ActiveValue::Set(sub.to_owned()),
+        tracking_id: ActiveValue::Set(Some(create_id())),
+        email: ActiveValue::Set(email),
+        stripe_id: ActiveValue::Set(None),
+        username: ActiveValue::Set(username),
+        preferred_username: ActiveValue::Set(handle),
+        name: ActiveValue::Set(display_name),
+        created_at: ActiveValue::Set(now),
+        updated_at: ActiveValue::Set(now),
+        last_seen_at: ActiveValue::Set(Some(now)),
+        ..Default::default()
+    }
+}
+
+/// Stores a new account and, for a `profile_domain`, its starter profile. A username
+/// another account took since it was chosen leaves the account without one, and a
+/// profile that cannot be stored is left to onboarding: neither fails the sign-up.
+async fn create_account(
+    txn: &DatabaseTransaction,
+    mut account: user::ActiveModel,
+    profile_domain: Option<String>,
+) -> Result<user::Model, ApiError> {
+    let inserted = crate::db::savepoint::<_, _, DbErr>(txn, |sp| {
+        let account = account.clone();
+        Box::pin(async move { user::Entity::insert(account).exec_with_returning(sp).await })
+    })
+    .await?;
+    let created = match inserted {
+        Ok(created) => created,
+        Err(err)
+            if matches!(account.preferred_username, ActiveValue::Set(Some(_)))
+                && is_unique_violation(&err) =>
+        {
+            account.preferred_username = ActiveValue::Set(None);
+            user::Entity::insert(account)
+                .exec_with_returning(txn)
                 .await?
         }
         Err(err) => return Err(err.into()),
     };
 
-    // Create default profile only when the hub defines no starter templates;
-    // hubs with starter profiles let first-run onboarding instantiate one.
-    let template_count = template_profile::Entity::find()
-        .count(&state.db)
-        .await
-        .unwrap_or(0);
-    if template_count == 0
-        && let Err(e) = create_default_profile(&state, &sub).await
-    {
-        tracing::warn!(
-            "Failed to create default profile for new user {}: {}",
-            sub,
-            e
-        );
-        // Don't fail user creation if profile creation fails
+    if let Some(domain) = profile_domain {
+        let user_id = created.id.clone();
+        let profile = crate::db::savepoint::<_, _, DbErr>(txn, |sp| {
+            Box::pin(async move { create_default_profile(sp, &user_id, &domain).await })
+        })
+        .await?;
+        if let Err(e) = profile {
+            tracing::warn!(
+                "Failed to create default profile for new user {}: {}",
+                created.id,
+                e
+            );
+        }
     }
-
-    new_user = ensure_stripe_user(&state, new_user, email.clone()).await?;
-
-    Ok(Json(new_user))
+    Ok(created)
 }
 
 /// The account a human token belongs to. `/user/info` returns the whole account row, so a run
@@ -558,6 +599,110 @@ mod tests {
                 < position("find_by_id(sub)")
         );
         assert!(position("find_by_id(sub)") < position("UserLookupResponse::parse("));
+    }
+
+    async fn accounts(with_profiles: bool) -> sea_orm::DatabaseConnection {
+        use sea_orm::{ConnectOptions, ConnectionTrait, Database, Schema, sea_query::Table};
+        let mut options = ConnectOptions::new("sqlite::memory:");
+        options.max_connections(1);
+        let db = Database::connect(options).await.unwrap();
+        db.execute_unprepared("ATTACH DATABASE ':memory:' AS public")
+            .await
+            .unwrap();
+        db.execute_unprepared(
+            r#"CREATE TABLE public."User" (
+                "id" TEXT PRIMARY KEY, "stripeId" TEXT UNIQUE, "subscriptionPeriodStart" TEXT,
+                "subscriptionPeriodEnd" TEXT, "billingPeriodAnchor" TEXT, "subscriptionId" TEXT,
+                "subscriptionEventCreatedAt" INTEGER, "subscriptionEventId" TEXT,
+                "subscriptionSyncRevision" INTEGER, "trackingId" TEXT UNIQUE, "email" TEXT,
+                "username" TEXT UNIQUE, "preferredUsername" TEXT UNIQUE, "name" TEXT,
+                "description" TEXT, "avatar" TEXT, "additionalInformation" TEXT,
+                "permission" INTEGER NOT NULL DEFAULT 0, "acceptedTermsVersion" TEXT,
+                "tutorialCompleted" BOOLEAN NOT NULL DEFAULT false,
+                "totalSize" INTEGER NOT NULL DEFAULT 0, "totalLLMPrice" INTEGER NOT NULL DEFAULT 0,
+                "totalEmbeddingPrice" INTEGER NOT NULL DEFAULT 0, "llmPriceTrackingMonth" TEXT,
+                "createdAt" TEXT NOT NULL, "updatedAt" TEXT NOT NULL,
+                "devMode" BOOLEAN NOT NULL DEFAULT false, "status" TEXT NOT NULL DEFAULT 'ACTIVE',
+                "tier" TEXT NOT NULL DEFAULT 'FREE', "shareEmail" BOOLEAN DEFAULT false,
+                "lastSeenAt" TEXT)"#,
+        )
+        .await
+        .unwrap();
+        if with_profiles {
+            let source = Schema::new(db.get_database_backend())
+                .create_table_from_entity(crate::entity::profile::Entity);
+            let mut table = Table::create();
+            table.table(source.get_table_name().unwrap().clone());
+            for column in source.get_columns() {
+                table.col(column.clone());
+            }
+            db.execute(&table).await.unwrap();
+        }
+        db
+    }
+
+    async fn sign_up(
+        db: &sea_orm::DatabaseConnection,
+        sub: &str,
+        handle: Option<&str>,
+    ) -> Result<user::Model, ApiError> {
+        use sea_orm::TransactionTrait;
+        let account = new_account(
+            sub,
+            Some(format!("{sub}@example.com")),
+            None,
+            handle.map(str::to_owned),
+            Some("Ada Lovelace".into()),
+        );
+        let txn = db.begin().await.unwrap();
+        let created = create_account(&txn, account, Some("hub.example.com".into())).await?;
+        txn.commit().await.unwrap();
+        Ok(created)
+    }
+
+    async fn profiles_of(db: &sea_orm::DatabaseConnection, sub: &str) -> Vec<String> {
+        use sea_orm::{ColumnTrait, QueryFilter};
+        crate::entity::profile::Entity::find()
+            .filter(crate::entity::profile::Column::UserId.eq(sub))
+            .all(db)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|profile| profile.hub)
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_username_taken_meanwhile_leaves_the_new_account_without_one() {
+        let db = accounts(true).await;
+        sign_up(&db, "first", Some("ada")).await.unwrap();
+
+        let created = sign_up(&db, "second", Some("ada")).await.unwrap();
+        assert_eq!(created.preferred_username, None);
+        let stored = user::Entity::find_by_id("second")
+            .one(&db)
+            .await
+            .unwrap()
+            .expect("the account is stored");
+        assert_eq!(
+            (stored.preferred_username, stored.name.as_deref()),
+            (None, Some("Ada Lovelace"))
+        );
+        assert_eq!(profiles_of(&db, "second").await, ["hub.example.com"]);
+    }
+
+    #[tokio::test]
+    async fn a_starter_profile_that_cannot_be_stored_keeps_the_account() {
+        let db = accounts(false).await;
+        let created = sign_up(&db, "first", Some("ada")).await.unwrap();
+        assert_eq!(created.preferred_username.as_deref(), Some("ada"));
+        assert!(
+            user::Entity::find_by_id("first")
+                .one(&db)
+                .await
+                .unwrap()
+                .is_some()
+        );
     }
 
     #[test]

@@ -201,7 +201,11 @@ function clamp(value: number, min: number, max: number): number {
 	return Math.min(max, Math.max(min, Math.round(value)));
 }
 
-function delay(ms: number, signal?: AbortSignal): Promise<void> {
+/** Resolves after `ms`, or rejects with {@link BulkUploadAbortError} on abort. */
+export function abortableDelay(
+	ms: number,
+	signal?: AbortSignal,
+): Promise<void> {
 	return new Promise((resolve, reject) => {
 		if (signal?.aborted) {
 			reject(new BulkUploadAbortError());
@@ -507,7 +511,7 @@ export async function runBulkUpload<TTarget>(
 			}
 			if (attempt >= maxAttempts || !isRetryable(sendError)) break;
 
-			await delay(backoffDelay(attempt), signal);
+			await abortableDelay(backoffDelay(attempt), signal);
 
 			if (refreshTargetOnRetry) {
 				try {

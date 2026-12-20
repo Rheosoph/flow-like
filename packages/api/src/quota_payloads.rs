@@ -1,13 +1,17 @@
 //! Private execution inputs have a shorter lifetime than the billing ledger.
 //! Expiring a prompt or staged request never releases an unknown reservation.
 
-use flow_like_storage::object_store::{ObjectStore, path::Path};
+use flow_like_storage::object_store::{ObjectStore, ObjectStoreExt, path::Path};
+use flow_like_types::tokio::time::{Duration, Instant, timeout_at};
 use futures_util::{StreamExt, TryStreamExt, stream};
 use sea_orm::{ConnectionTrait, Statement};
 
 use crate::{error::ApiError, state::AppState};
 
-const MAX_OPERATIONS: usize = 25;
+const MAX_OPERATIONS: usize = 100;
+const CLEANUP_CONCURRENCY: usize = 8;
+const PASS_BUDGET: Duration = Duration::from_secs(5);
+const PREFIX_TIMEOUT: Duration = Duration::from_secs(3);
 const MAX_OBJECTS: usize = 250;
 const READER_GRACE_MS: i64 = 300_000;
 const UNKNOWN_INPUT_RETENTION_MS: i64 = 86_400_000;
@@ -36,33 +40,22 @@ impl Scope<'_> {
 /// retained quota rows still allow their terminal receipts to be reconciled.
 pub async fn request_cancellation(state: &AppState, scope: Scope<'_>) -> Result<bool, ApiError> {
     let sql = format!(
-        r#"SELECT id FROM "QuotaOperation" WHERE "{}" = $1 AND status != 'finalized' AND "cancelRequested" = false ORDER BY id LIMIT 100"#,
+        r#"SELECT id FROM "QuotaOperation" WHERE "{}" = $1 AND status != 'finalized' AND "cancelRequested" = false ORDER BY id LIMIT {MAX_OPERATIONS}"#,
         scope.column()
     );
-    let rows = state
+    let update = format!(
+        r#"UPDATE "QuotaOperation" SET "cancelRequested" = true
+        WHERE id IN ({sql}) AND status != 'finalized' AND "cancelRequested" = false"#
+    );
+    let changed = state
         .db
-        .query_all_raw(Statement::from_sql_and_values(
+        .execute_raw(Statement::from_sql_and_values(
             state.db.get_database_backend(),
-            sql,
+            update,
             [scope.value().into()],
         ))
         .await?;
-    for row in &rows {
-        let id: String = row.try_get("", "id")?;
-        state.db.execute_raw(Statement::from_sql_and_values(state.db.get_database_backend(),
-            r#"UPDATE "QuotaOperation" SET "cancelRequested" = true WHERE id = $1 AND status != 'finalized'"#,[id.into()])).await?;
-    }
-    Ok(rows.len() < 100)
-}
-
-/// The operator states that an S3 Lifecycle Expiration rule on the separate ephemeral bucket
-/// removes `system/dispatch/`, `system/hosted-ai/` and `system/quota/`. Its expiration must
-/// outlast the longest time an operation can stay unsettled: a billing receipt it deletes early
-/// is gone before the operation that needs it is finalized.
-fn ephemeral_lifecycle_managed() -> bool {
-    std::env::var("EPHEMERAL_BUCKET_LIFECYCLE_MANAGED")
-        .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
-        .unwrap_or(false)
+    Ok(changed.rows_affected() < MAX_OPERATIONS as u64)
 }
 
 fn private_prefixes(operation_id: &str, kind: &str, finalized: bool) -> Vec<String> {
@@ -88,7 +81,22 @@ fn private_prefixes(operation_id: &str, kind: &str, finalized: bool) -> Vec<Stri
 /// budgets and resumes from retained markers. Unknown operations retain billing
 /// evidence and reservations even after their private input has expired.
 pub async fn cleanup(state: &AppState, scope: Option<Scope<'_>>) -> Result<u64, ApiError> {
-    let now = chrono::Utc::now().timestamp_millis();
+    let store = state.meta_bucket.as_generic();
+    cleanup_in(
+        &state.db,
+        store.as_ref(),
+        scope,
+        chrono::Utc::now().timestamp_millis(),
+    )
+    .await
+}
+
+async fn cleanup_in<C: ConnectionTrait>(
+    db: &C,
+    store: &dyn ObjectStore,
+    scope: Option<Scope<'_>>,
+    now: i64,
+) -> Result<u64, ApiError> {
     let filter = scope
         .as_ref()
         .map(|scope| format!(r#" AND "{}" = $3"#, scope.column()))
@@ -101,7 +109,7 @@ pub async fn cleanup(state: &AppState, scope: Option<Scope<'_>>) -> Result<u64, 
         )
     };
     let sql = format!(
-        r#"SELECT id,status,kind FROM ({} UNION ALL {} UNION ALL {}) AS due ORDER BY deadline LIMIT {MAX_OPERATIONS}"#,
+        r#"SELECT id,status,kind,deadline FROM ({} UNION ALL {} UNION ALL {}) AS due ORDER BY deadline LIMIT {MAX_OPERATIONS}"#,
         due(
             "= 'finalized'",
             r#"$1 AND (kind != 'workflow' OR "createdAt" < $2)"#
@@ -116,50 +124,125 @@ pub async fn cleanup(state: &AppState, scope: Option<Scope<'_>>) -> Result<u64, 
     if let Some(scope) = scope {
         values.push(scope.value().into());
     }
-    let rows = state
-        .db
+    let rows = db
         .query_all_raw(Statement::from_sql_and_values(
-            state.db.get_database_backend(),
+            db.get_database_backend(),
             sql,
             values,
         ))
         .await?;
-    let mut completed = 0;
-    let started = std::time::Instant::now();
-    // A lifecycle rule replaces per-operation List/Delete calls only on a separate ephemeral
-    // bucket: without one these objects live in the meta bucket, which no rule covers. Scoped
-    // deletions (app or payer removal) always erase at once.
-    let skip_s3_delete =
-        scope.is_none() && ephemeral_lifecycle_managed() && state.has_separate_ephemeral_bucket();
-    let store = state.ephemeral_bucket().as_generic();
-    for row in rows {
-        let operation_id: String = row.try_get("", "id")?;
-        let finalized = row.try_get::<String>("", "status")? == "finalized";
-        let kind: String = row.try_get("", "kind")?;
-        let mut done = true;
-        if !skip_s3_delete {
-            for prefix in private_prefixes(&operation_id, &kind, finalized) {
-                if started.elapsed() >= std::time::Duration::from_secs(5) {
-                    return Ok(completed);
-                }
-                let result = flow_like_types::tokio::time::timeout(
-                    std::time::Duration::from_secs(3),
-                    cleanup_prefix(store.as_ref(), &prefix),
-                )
-                .await;
-                match result {
-                    Ok(result) => done &= result?,
-                    Err(_) => return Ok(completed),
-                }
-            }
-        }
-        if done {
-            state.db.execute_raw(Statement::from_sql_and_values(state.db.get_database_backend(),
-                r#"UPDATE "QuotaOperation" SET "payloadsDeletedAt" = $2 WHERE id = $1 AND "payloadsDeletedAt" IS NULL"#,[operation_id.into(),now.into()])).await?;
-            completed += 1;
+    let oldest = rows
+        .first()
+        .map(|row| row.try_get::<i64>("", "deadline"))
+        .transpose()?;
+    let operations = rows
+        .into_iter()
+        .map(|row| {
+            Ok((
+                row.try_get::<String>("", "id")?,
+                row.try_get::<String>("", "kind")?,
+                row.try_get::<String>("", "status")? == "finalized",
+            ))
+        })
+        .collect::<Result<Vec<_>, sea_orm::DbErr>>()?;
+    let selected = operations.len();
+    let until = Instant::now() + PASS_BUDGET;
+    let pending = stream::iter(operations)
+        .map(|(id, kind, finalized)| async move {
+            let done = clean_operation(store, &id, &kind, finalized, until).await?;
+            Ok::<_, ApiError>(done.then_some((id, finalized)))
+        })
+        .buffer_unordered(CLEANUP_CONCURRENCY);
+    futures_util::pin_mut!(pending);
+
+    // Keep progress on other operations if a prefix fails or the pass times out.
+    let mut settled = Vec::new();
+    let mut unsettled = Vec::new();
+    let mut failure = None;
+    while let Ok(Some(result)) = timeout_at(until, pending.next()).await {
+        match result {
+            Ok(Some((id, true))) => settled.push(id),
+            Ok(Some((id, false))) => unsettled.push(id),
+            Ok(None) => {}
+            Err(error) => failure = Some(error),
         }
     }
+    let completed = mark_cleaned(db, settled, true, now).await?
+        + mark_cleaned(db, unsettled, false, now).await?;
+    if scope.is_none()
+        && let Some(oldest) = oldest
+    {
+        tracing::info!(target: "quota_cleanup", selected, completed,
+            oldest_deadline_age_seconds = now.saturating_sub(oldest) / 1000,
+            "Quota payload cleanup");
+    }
+    if let Some(error) = failure {
+        return Err(error);
+    }
     Ok(completed)
+}
+
+async fn mark_cleaned<C: ConnectionTrait>(
+    db: &C,
+    ids: Vec<String>,
+    finalized: bool,
+    now: i64,
+) -> Result<u64, sea_orm::DbErr> {
+    if ids.is_empty() {
+        return Ok(0);
+    }
+    // A concurrent settlement resets the marker. An input-only pass must never
+    // overwrite that reset and strand the newly eligible receipt.
+    let comparison = if finalized { "=" } else { "!=" };
+    let slots = crate::rolling_usage::placeholders(2, ids.len());
+    let sql = format!(
+        r#"UPDATE "QuotaOperation" SET "payloadsDeletedAt" = $1
+        WHERE id IN ({slots}) AND "payloadsDeletedAt" IS NULL AND status {comparison} 'finalized'"#
+    );
+    let mut values = vec![sea_orm::Value::from(now)];
+    values.extend(ids.into_iter().map(sea_orm::Value::from));
+    Ok(db
+        .execute_raw(Statement::from_sql_and_values(
+            db.get_database_backend(),
+            sql,
+            values,
+        ))
+        .await?
+        .rows_affected())
+}
+
+async fn clean_operation(
+    store: &dyn ObjectStore,
+    id: &str,
+    kind: &str,
+    finalized: bool,
+    until: Instant,
+) -> Result<bool, ApiError> {
+    // Workflow receipts have one known key. Hosted operations can have several
+    // usage records, and dispatch inputs have per-attempt keys.
+    let workflow_receipt = finalized && kind == "workflow";
+    for prefix in private_prefixes(id, kind, finalized && !workflow_receipt) {
+        let deadline = until.min(Instant::now() + PREFIX_TIMEOUT);
+        match timeout_at(deadline, cleanup_prefix(store, &prefix)).await {
+            Ok(Err(error)) => return Err(error),
+            Ok(Ok(true)) => {}
+            _ => return Ok(false),
+        }
+    }
+    if workflow_receipt {
+        let path = crate::quota::receipt_path(id);
+        match timeout_at(
+            until.min(Instant::now() + PREFIX_TIMEOUT),
+            store.delete(&path),
+        )
+        .await
+        {
+            Ok(Ok(()) | Err(flow_like_storage::object_store::Error::NotFound { .. })) => {}
+            Ok(Err(error)) => return Err(error.into()),
+            Err(_) => return Ok(false),
+        }
+    }
+    Ok(true)
 }
 
 async fn cleanup_prefix(store: &dyn ObjectStore, prefix: &str) -> Result<bool, ApiError> {
@@ -191,6 +274,75 @@ async fn cleanup_prefix(store: &dyn ObjectStore, prefix: &str) -> Result<bool, A
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn passes_are_bounded_and_resume_with_the_oldest_remaining_operation() {
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        db.execute_unprepared(r#"CREATE TABLE "QuotaOperation" (
+            id TEXT PRIMARY KEY, status TEXT, kind TEXT, "createdAt" BIGINT, deadline BIGINT, "payloadsDeletedAt" BIGINT, "payerId" TEXT);
+            WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<101)
+            INSERT INTO "QuotaOperation" SELECT 'op'||i, 'finalized','workflow',0,i,NULL,'owner' FROM n;
+            INSERT INTO "QuotaOperation" VALUES ('recent','finalized','workflow',172800000,1,NULL,'owner'),
+                ('other','finalized','hosted_ai',0,1,NULL,'other');"#).await.unwrap();
+        let store = flow_like_storage::object_store::memory::InMemory::new();
+        let last = crate::quota::receipt_path("op101");
+        store.put(&last, vec![1u8].into()).await.unwrap();
+        let scope = Some(Scope::Payer("owner"));
+        let now = 172_800_000;
+        assert_eq!(cleanup_in(&db, &store, scope, now).await.unwrap(), 100);
+        assert!(store.head(&last).await.is_ok());
+        assert_eq!(cleanup_in(&db, &store, scope, now).await.unwrap(), 1);
+        assert!(store.head(&last).await.is_err());
+        assert_eq!(cleanup_in(&db, &store, scope, now).await.unwrap(), 0);
+        assert_eq!(cleanup_in(&db, &store, None, now).await.unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn input_only_cleanup_cannot_mark_a_concurrently_finalized_receipt() {
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        db.execute_unprepared(r#"CREATE TABLE "QuotaOperation" (id TEXT PRIMARY KEY, status TEXT, "payloadsDeletedAt" BIGINT);
+            INSERT INTO "QuotaOperation" VALUES ('unknown','unknown',NULL), ('settled','finalized',NULL), ('done','finalized',1)"#).await.unwrap();
+        assert_eq!(
+            mark_cleaned(&db, vec!["unknown".into(), "settled".into()], false, 10)
+                .await
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            mark_cleaned(&db, vec!["done".into(), "settled".into()], true, 11)
+                .await
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            mark_cleaned(&db, vec!["settled".into()], true, 12)
+                .await
+                .unwrap(),
+            0
+        );
+    }
+
+    #[tokio::test]
+    async fn workflow_receipt_deletion_is_idempotent_and_requires_settlement() {
+        let store = flow_like_storage::object_store::memory::InMemory::new();
+        let receipt = crate::quota::receipt_path("operation");
+        store.put(&receipt, vec![1u8].into()).await.unwrap();
+        let until = Instant::now() + PASS_BUDGET;
+        assert!(
+            clean_operation(&store, "operation", "workflow", false, until)
+                .await
+                .unwrap()
+        );
+        assert!(store.head(&receipt).await.is_ok());
+        for _ in 0..2 {
+            assert!(
+                clean_operation(&store, "operation", "workflow", true, until)
+                    .await
+                    .unwrap()
+            );
+            assert!(store.head(&receipt).await.is_err());
+        }
+    }
+
     #[tokio::test]
     async fn private_cleanup_is_bounded_and_does_not_cross_an_operation_boundary() {
         use flow_like_storage::object_store::{ObjectStoreExt, memory::InMemory};

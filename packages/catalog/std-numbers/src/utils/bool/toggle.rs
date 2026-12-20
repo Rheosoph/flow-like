@@ -1,4 +1,3 @@
-use crate::utils::pure_scores;
 use flow_like::flow::{
     execution::context::ExecutionContext,
     node::{Node, NodeLogic},
@@ -27,8 +26,6 @@ impl NodeLogic for BoolToggleNode {
         );
         node.set_flowscript_name("bool", "toggle");
         node.add_icon("/flow/icons/bool.svg");
-        node.set_scores(pure_scores());
-
         node.add_input_pin("exec_in", "In", "", VariableType::Execution);
         node.add_input_pin(
             "var_ref",

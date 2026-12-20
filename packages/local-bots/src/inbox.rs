@@ -47,6 +47,7 @@ pub(crate) use files::{FILES_DIR, sweep_files};
 pub(crate) const DEFAULT_PAGE_SIZE: u64 = 50;
 pub(crate) const MAX_PAGE_SIZE: u64 = 100;
 pub(crate) const TITLE_MAX_CHARS: usize = 120;
+const FURTHER_CHAT_TITLE_MAX_CHARS: usize = 80;
 pub(crate) const MAX_LISTED_CONVERSATIONS: i64 = 200;
 
 const MEMBER_COLUMNS: &str = "principal_id, principal_kind, added_by, joined_at, last_read_at";
@@ -74,11 +75,13 @@ struct ConversationRow {
     created_by: String,
     created_at: i64,
     last_activity_at: i64,
+    keyed: bool,
 }
 
 impl ConversationRow {
     fn read(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
+            keyed: row.get::<_, Option<String>>("direct_key")?.is_some(),
             kind: wire(row, "kind", ConversationKind::parse)?,
             title: row.get("title")?,
             image: row.get("image")?,
@@ -161,7 +164,7 @@ fn bot_not_in_room(bot_id: &str, conversation_id: &str) -> Error {
 fn direct_fixed() -> Error {
     Error::new(
         codes::INBOX_DIRECT_FIXED,
-        "A direct conversation has no title or picture and its members don't change; start a group instead",
+        "A direct conversation has no picture and its members don't change; start a group instead",
     )
 }
 
@@ -172,6 +175,71 @@ fn member_group(db: &Connection, conversation_id: &str) -> Result<ConversationRo
         return Err(direct_fixed());
     }
     Ok(conversation)
+}
+
+/// The bot of a direct conversation whose only active members are the person and that bot.
+pub(crate) fn owner_direct_bot(db: &Connection, conversation_id: &str) -> Result<Option<String>> {
+    let kind: Option<String> = db
+        .prepare_cached("SELECT kind FROM conversations WHERE id = ?1")?
+        .query_row([conversation_id], |row| row.get(0))
+        .optional()?;
+    if kind.as_deref().and_then(ConversationKind::parse) != Some(ConversationKind::Direct) {
+        return Ok(None);
+    }
+    let members = active_members(db, conversation_id)?;
+    let [first, second] = members.as_slice() else {
+        return Ok(None);
+    };
+    let (person, bot) = if first.principal_id == LOCAL_OWNER_ID {
+        (first, second)
+    } else {
+        (second, first)
+    };
+    Ok((person.principal_id == LOCAL_OWNER_ID
+        && person.kind == PrincipalKind::User
+        && bot.kind == PrincipalKind::Bot)
+        .then(|| bot.principal_id.clone()))
+}
+
+/// Whether `conversation_id` is one of the person's 1:1 chats with `bot_id`, the main one or a
+/// further one.
+pub(crate) fn is_owner_direct(
+    db: &Connection,
+    conversation_id: &str,
+    bot_id: &str,
+) -> Result<bool> {
+    Ok(owner_direct_bot(db, conversation_id)?.as_deref() == Some(bot_id))
+}
+
+/// Whether the person's 1:1 chat with `bot_id` still shows in their list.
+pub(crate) fn is_live_owner_direct(
+    db: &Connection,
+    conversation_id: &str,
+    bot_id: &str,
+) -> Result<bool> {
+    if !is_owner_direct(db, conversation_id, bot_id)? {
+        return Ok(false);
+    }
+    let hidden: bool = db.query_row(
+        "SELECT owner_hidden FROM conversations WHERE id = ?1",
+        [conversation_id],
+        |row| row.get(0),
+    )?;
+    Ok(!hidden)
+}
+
+/// Where a bot's approval card, answer and expiry notice of a turn in `conversation_id` go: that
+/// conversation when it is a 1:1 chat with the bot, the main chat otherwise.
+pub(crate) fn turn_chat(
+    tx: &Connection,
+    bot_id: &str,
+    conversation_id: &str,
+    changes: &mut Changes,
+) -> Result<String> {
+    if is_owner_direct(tx, conversation_id, bot_id)? {
+        return Ok(conversation_id.to_string());
+    }
+    open_direct(tx, bot_id, changes)
 }
 
 /// A group picture as stored: the image re-encoded as a PNG data URL of at most 256 px.
@@ -209,7 +277,7 @@ fn active_membership(
 
 fn conversation_row(db: &Connection, conversation_id: &str) -> Result<ConversationRow> {
     db.prepare_cached(
-        "SELECT kind, title, image, encryption, created_by, created_at, last_activity_at
+        "SELECT kind, title, image, encryption, created_by, created_at, last_activity_at, direct_key
          FROM conversations WHERE id = ?1",
     )?
     .query_row([conversation_id], ConversationRow::read)
@@ -287,6 +355,7 @@ fn view_as(
         .optional()?;
     Ok(Some(Conversation {
         id: conversation_id.to_string(),
+        extra_chat: row.kind == ConversationKind::Direct && !row.keyed,
         kind: row.kind,
         title: row.title,
         image_url: row.image,
@@ -550,6 +619,7 @@ fn normalize_title(title: Option<String>) -> Result<Option<String>> {
 
 struct NewConversation {
     kind: ConversationKind,
+    new_chat: bool,
     title: Option<String>,
     members: Vec<String>,
     bot_limits: BTreeMap<String, BotRoomLimits>,
@@ -568,13 +638,24 @@ fn validate_new_conversation(request: CreateConversationRequest) -> Result<NewCo
             "Bot setup applies only to group conversations",
         ));
     }
-    let title = normalize_title(request.title)?;
+    let new_chat = request.new_chat && request.kind == ConversationKind::Direct;
+    let title = if new_chat {
+        normalize_title(request.title.map(|title| {
+            title
+                .trim()
+                .chars()
+                .take(FURTHER_CHAT_TITLE_MAX_CHARS)
+                .collect()
+        }))?
+    } else {
+        normalize_title(request.title)?
+    };
     match request.kind {
         ConversationKind::Direct if members.len() != 1 => Err(Error::invalid(format!(
             "A direct conversation has exactly one other member; got {}",
             members.len()
         ))),
-        ConversationKind::Direct if title.is_some() => Err(Error::invalid(
+        ConversationKind::Direct if title.is_some() && !new_chat => Err(Error::invalid(
             "A direct conversation has no title; start a group to name it",
         )),
         ConversationKind::Group if members.is_empty() => Err(Error::invalid(
@@ -588,6 +669,7 @@ fn validate_new_conversation(request: CreateConversationRequest) -> Result<NewCo
         }
         kind => Ok(NewConversation {
             kind,
+            new_chat,
             title,
             members,
             bot_limits: request.bot_limits,
@@ -658,6 +740,30 @@ fn open_direct(tx: &Connection, other: &str, changes: &mut Changes) -> Result<St
         ConversationKind::Direct,
         None,
         Some(&key),
+        now,
+    )?;
+    insert_member(tx, &conversation_id, &Principal::person(), None, now)?;
+    join_bot(tx, &conversation_id, &others[0], now, changes)?;
+    changes.conversation(&conversation_id);
+    Ok(conversation_id)
+}
+
+/// Starts a further 1:1 chat with `other`: a direct conversation without the pair key.
+fn start_further_chat(
+    tx: &Connection,
+    other: &str,
+    title: Option<&str>,
+    changes: &mut Changes,
+) -> Result<String> {
+    let others = local_bots(tx, &[other.to_string()])?;
+    let conversation_id = create_id();
+    let now = now_micros();
+    insert_conversation(
+        tx,
+        &conversation_id,
+        ConversationKind::Direct,
+        title,
+        None,
         now,
     )?;
     insert_member(tx, &conversation_id, &Principal::person(), None, now)?;
@@ -766,6 +872,23 @@ pub(crate) fn write_group_trigger(
 ) -> Result<Option<InboxEntry>> {
     check_trigger_id(message_id)?;
     if !in_group(tx, conversation_id, bot_id)? {
+        return Ok(None);
+    }
+    insert_trigger(tx, changes, conversation_id, message_id, body).map(Some)
+}
+
+/// The trigger entry of `body` in `conversation_id`, a further 1:1 chat of the person with
+/// `bot_id` that is not deleted. `None` when it is gone or hidden.
+pub(crate) fn write_chat_trigger(
+    tx: &Connection,
+    changes: &mut Changes,
+    conversation_id: &str,
+    bot_id: &str,
+    message_id: &str,
+    body: &TriggerBody,
+) -> Result<Option<InboxEntry>> {
+    check_trigger_id(message_id)?;
+    if !is_live_owner_direct(tx, conversation_id, bot_id)? {
         return Ok(None);
     }
     insert_trigger(tx, changes, conversation_id, message_id, body).map(Some)
@@ -1308,11 +1431,20 @@ impl LocalBotStore {
         self.write(|tx, changes| {
             let conversation_id = match plan.kind {
                 ConversationKind::Direct => {
-                    let id = open_direct(tx, &plan.members[0], changes)?;
-                    if deletion::restore(tx, &id)? {
-                        changes.conversation(&id);
+                    let other = &plan.members[0];
+                    let live_main = match existing_direct(tx, other)? {
+                        Some(main) => !deletion::is_hidden(tx, &main)?,
+                        None => false,
+                    };
+                    if plan.new_chat && live_main {
+                        start_further_chat(tx, other, plan.title.as_deref(), changes)?
+                    } else {
+                        let id = open_direct(tx, other, changes)?;
+                        if deletion::restore(tx, &id)? {
+                            changes.conversation(&id);
+                        }
+                        id
                     }
-                    id
                 }
                 ConversationKind::Group => start_group(tx, &plan, changes)?,
             };
@@ -1320,7 +1452,7 @@ impl LocalBotStore {
         })
     }
 
-    /// Renames a group; an empty or missing title removes it.
+    /// Renames a group or a 1:1 chat with a bot; an empty or missing title removes it.
     pub fn rename_conversation(
         &self,
         conversation_id: &str,
@@ -1328,17 +1460,24 @@ impl LocalBotStore {
     ) -> Result<Conversation> {
         let title = normalize_title(title)?;
         self.write(|tx, changes| {
-            let current = member_group(tx, conversation_id)?;
+            let current = member_conversation(tx, conversation_id, LOCAL_OWNER_ID)?;
+            let one_to_one = current.kind == ConversationKind::Direct
+                && owner_direct_bot(tx, conversation_id)?.is_some();
+            if current.kind != ConversationKind::Group && !one_to_one {
+                return Err(direct_fixed());
+            }
             if current.title != title {
                 tx.execute(
                     "UPDATE conversations SET title = ?2, updated_at = ?3 WHERE id = ?1",
                     params![conversation_id, title, now_micros()],
                 )?;
-                room_event(
-                    tx,
-                    conversation_id,
-                    &RoomEventBody::title(title.clone(), LOCAL_OWNER_ID),
-                )?;
+                if !one_to_one {
+                    room_event(
+                        tx,
+                        conversation_id,
+                        &RoomEventBody::title(title.clone(), LOCAL_OWNER_ID),
+                    )?;
+                }
                 changes.conversation(conversation_id);
             }
             visible(tx, conversation_id)
@@ -1574,7 +1713,8 @@ impl LocalBotStore {
     }
 
     /// Stores a message `bot_id` writes into the person's direct conversation with it, started
-    /// when missing. `None` when `from_conversation` is that conversation: nothing is written.
+    /// when missing. `None` when `from_conversation` is any 1:1 chat of the person with that bot:
+    /// nothing is written.
     pub fn send_to_owner(
         &self,
         bot_id: &str,
@@ -1583,10 +1723,12 @@ impl LocalBotStore {
     ) -> Result<Option<InboxEntry>> {
         let outgoing = validate_send(request)?;
         self.write(|tx, changes| {
-            let conversation_id = open_direct(tx, bot_id, changes)?;
-            if from_conversation == Some(conversation_id.as_str()) {
+            if let Some(from) = from_conversation
+                && is_owner_direct(tx, from, bot_id)?
+            {
                 return Ok(None);
             }
+            let conversation_id = open_direct(tx, bot_id, changes)?;
             send_in(tx, changes, &conversation_id, bot_id, &outgoing).map(Some)
         })
     }

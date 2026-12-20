@@ -1,10 +1,13 @@
 use super::model::{Issue, IssueKind, ModelApproval, Severity, params};
 use crate::entity::sea_orm_active_enums::{AiActAssessmentStatus, AiRiskCategory};
 use chrono::{DateTime, Duration, Utc};
+use flow_like::flow::assessment::{
+    AcceptanceKind, BoardAssessment, Dimension, FindingCounts, Grade,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
-pub const LOW_SCORE: i32 = 4;
 pub const HIGH_RISK_REVIEW_DAYS: i64 = 90;
 pub const LIMITED_RISK_REVIEW_DAYS: i64 = 180;
 const UPCOMING_WINDOW_DAYS: i64 = 30;
@@ -48,13 +51,59 @@ pub struct ModelUse {
     pub first_seen_at: Option<DateTime<Utc>>,
 }
 
+/// Open, accepted and false-positive findings of one rule on one board.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RuleTally {
+    pub open: u32,
+    pub accepted: u32,
+    pub false_positives: u32,
+}
+
+/// One board's assessment as the register keeps it: grades and counts, not the findings.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct BoardFacts {
     pub board_id: String,
     pub name: Option<String>,
-    pub worst_score: i32,
-    pub worst_dimension: String,
+    pub grade: Grade,
+    pub grades: BTreeMap<Dimension, Grade>,
+    pub counts: FindingCounts,
+    /// The rule of the most severe open finding.
+    pub top_rule: Option<String>,
+    pub rules: BTreeMap<String, RuleTally>,
     pub computed_at: DateTime<Utc>,
+}
+
+impl BoardFacts {
+    pub fn new(
+        board_id: String,
+        name: Option<String>,
+        computed_at: DateTime<Utc>,
+        assessment: &BoardAssessment,
+    ) -> Self {
+        let mut rules: BTreeMap<String, RuleTally> = BTreeMap::new();
+        for finding in &assessment.findings {
+            let tally = rules.entry(finding.rule.clone()).or_default();
+            match finding.accepted {
+                None => tally.open += 1,
+                Some(AcceptanceKind::AcceptedRisk) => tally.accepted += 1,
+                Some(AcceptanceKind::FalsePositive) => tally.false_positives += 1,
+            }
+        }
+        Self {
+            board_id,
+            name,
+            grade: assessment.grade,
+            grades: assessment.grades.clone(),
+            counts: assessment.counts.clone(),
+            top_rule: assessment
+                .findings
+                .iter()
+                .find(|finding| finding.accepted.is_none())
+                .map(|finding| finding.rule.clone()),
+            rules,
+            computed_at,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -311,36 +360,48 @@ fn model_issues(out: &mut Collector<'_>, input: &IssueInput<'_>) {
     }
 }
 
+type OpenFindings = fn(&FindingCounts) -> u32;
+
+/// One issue per project for its board findings: blocking findings stop publishing, otherwise
+/// high findings need action. It names the board with the most of them; `count` is the number
+/// of open findings at that severity across the project.
 fn board_issues(out: &mut Collector<'_>, input: &IssueInput<'_>) {
-    let low: Vec<&BoardFacts> = input
-        .boards
-        .iter()
-        .filter(|board| board.worst_score < LOW_SCORE)
-        .collect();
-    let Some(worst) = low.iter().min_by(|a, b| {
-        a.worst_score
-            .cmp(&b.worst_score)
-            .then(a.board_id.cmp(&b.board_id))
-    }) else {
+    let levels: [(Severity, OpenFindings); 2] = [
+        (Severity::Blocking, |counts| counts.blocking),
+        (Severity::Action, |counts| counts.high),
+    ];
+    for (severity, open) in levels {
+        let count: u32 = input.boards.iter().map(|board| open(&board.counts)).sum();
+        let Some(worst) = input
+            .boards
+            .iter()
+            .filter(|board| open(&board.counts) > 0)
+            .max_by(|a, b| {
+                open(&a.counts)
+                    .cmp(&open(&b.counts))
+                    .then(b.board_id.cmp(&a.board_id))
+            })
+        else {
+            continue;
+        };
+        out.push(
+            IssueKind::BoardFindings,
+            severity,
+            &worst.board_id,
+            Some(worst.computed_at),
+            None,
+            params([
+                (
+                    "board",
+                    json!(worst.name.clone().unwrap_or_else(|| worst.board_id.clone())),
+                ),
+                ("boardId", json!(worst.board_id)),
+                ("rule", json!(worst.top_rule)),
+                ("count", json!(count)),
+            ]),
+        );
         return;
-    };
-    out.push(
-        IssueKind::LowScore,
-        Severity::Action,
-        &worst.board_id,
-        Some(worst.computed_at),
-        None,
-        params([
-            (
-                "board",
-                json!(worst.name.clone().unwrap_or_else(|| worst.board_id.clone())),
-            ),
-            ("boardId", json!(worst.board_id)),
-            ("score", json!(worst.worst_score)),
-            ("dimension", json!(worst.worst_dimension)),
-            ("count", json!(low.len())),
-        ]),
-    );
+    }
 }
 
 fn budget_issues(out: &mut Collector<'_>, input: &IssueInput<'_>) {
@@ -544,21 +605,96 @@ mod tests {
         assert!(compute(&input(Some(&facts), &allowed, &[], None)).is_empty());
     }
 
-    #[test]
-    fn only_the_worst_low_board_is_reported_with_a_count() {
-        let board = |id: &str, score: i32| BoardFacts {
-            board_id: id.into(),
-            name: Some(format!("Board {id}")),
-            worst_score: score,
-            worst_dimension: "privacy".into(),
-            computed_at: now(),
+    fn board(id: &str, blocking: u32, high: u32, medium: u32) -> BoardFacts {
+        let finding = |rule: &str, severity| flow_like::flow::assessment::Finding {
+            rule: rule.into(),
+            dimension: Dimension::Privacy,
+            severity,
+            fingerprint: format!("{id}-{rule}"),
+            node: None,
+            sources: Vec::new(),
+            params: BTreeMap::new(),
+            accepted: None,
         };
-        let boards = [board("a", 3), board("b", 2), board("c", 6)];
+        use flow_like::flow::assessment::Severity as Level;
+        let mut findings = Vec::new();
+        findings
+            .extend((0..blocking).map(|_| finding("data_to_unapproved_model", Level::Blocking)));
+        findings.extend((0..high).map(|_| finding("personal_data_egress", Level::High)));
+        findings.extend((0..medium).map(|_| finding("model_call_in_loop", Level::Medium)));
+        findings.push(flow_like::flow::assessment::Finding {
+            accepted: Some(AcceptanceKind::FalsePositive),
+            ..finding("dynamic_model", Level::Low)
+        });
+        let assessment = BoardAssessment {
+            grade: Grade::A,
+            grades: BTreeMap::new(),
+            findings,
+            counts: FindingCounts {
+                blocking,
+                high,
+                medium,
+                low: 0,
+                accepted: 1,
+            },
+            profile: Default::default(),
+            known_nodes: 1,
+            node_count: 1,
+        };
+        BoardFacts::new(id.into(), Some(format!("Board {id}")), now(), &assessment)
+    }
+
+    #[test]
+    fn blocking_board_findings_stop_publishing_and_name_the_worst_board() {
+        let boards = [
+            board("a", 1, 2, 0),
+            board("b", 2, 0, 0),
+            board("c", 0, 0, 4),
+        ];
         let facts = assessment(AiRiskCategory::Minimal, AiActAssessmentStatus::Approved);
         let issues = compute(&input(Some(&facts), &[], &boards, None));
-        assert_eq!(kinds(&issues), vec![IssueKind::LowScore]);
+        assert_eq!(kinds(&issues), vec![IssueKind::BoardFindings]);
+        assert_eq!(issues[0].severity, Severity::Blocking);
         assert_eq!(issues[0].params["boardId"], json!("b"));
+        assert_eq!(issues[0].params["rule"], json!("data_to_unapproved_model"));
+        assert_eq!(issues[0].params["count"], json!(3));
+    }
+
+    #[test]
+    fn high_board_findings_need_action_and_medium_ones_raise_nothing() {
+        let facts = assessment(AiRiskCategory::Minimal, AiActAssessmentStatus::Approved);
+        let boards = [board("a", 0, 1, 0), board("b", 0, 1, 3)];
+        let issues = compute(&input(Some(&facts), &[], &boards, None));
+        assert_eq!(kinds(&issues), vec![IssueKind::BoardFindings]);
+        assert_eq!(issues[0].severity, Severity::Action);
+        assert_eq!(issues[0].params["boardId"], json!("a"));
+        assert_eq!(issues[0].params["rule"], json!("personal_data_egress"));
         assert_eq!(issues[0].params["count"], json!(2));
+
+        let quiet = [board("a", 0, 0, 5)];
+        assert!(compute(&input(Some(&facts), &[], &quiet, None)).is_empty());
+    }
+
+    #[test]
+    fn board_facts_tally_open_and_accepted_findings_per_rule() {
+        let facts = board("a", 1, 2, 0);
+        assert_eq!(facts.top_rule.as_deref(), Some("data_to_unapproved_model"));
+        assert_eq!(
+            facts.rules["personal_data_egress"],
+            RuleTally {
+                open: 2,
+                accepted: 0,
+                false_positives: 0
+            }
+        );
+        assert_eq!(
+            facts.rules["dynamic_model"],
+            RuleTally {
+                open: 0,
+                accepted: 0,
+                false_positives: 1
+            }
+        );
     }
 
     #[test]

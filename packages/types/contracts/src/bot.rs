@@ -58,6 +58,8 @@ pub enum BotCapability {
     Channels,
     /// Follows and runs installed skills.
     Skills,
+    /// Proposes workflows from tool sequences it repeats; the owner approves each one. Needs Skills.
+    Workflows,
     /// Creates images with the bot's image model.
     ImageGeneration,
     /// Splits work into parallel sub-tasks.
@@ -78,7 +80,7 @@ pub enum BotCapability {
 
 impl BotCapability {
     /// Every capability, in the order the settings list them.
-    pub const ALL: [Self; 29] = [
+    pub const ALL: [Self; 30] = [
         Self::Internet,
         Self::WebRequests,
         Self::ProfileApps,
@@ -101,6 +103,7 @@ impl BotCapability {
         Self::Connectors,
         Self::Channels,
         Self::Skills,
+        Self::Workflows,
         Self::ImageGeneration,
         Self::Delegation,
         Self::CommandLine,
@@ -134,6 +137,7 @@ impl BotCapability {
             Self::Connectors => "connectors",
             Self::Channels => "channels",
             Self::Skills => "skills",
+            Self::Workflows => "workflows",
             Self::ImageGeneration => "image_generation",
             Self::Delegation => "delegation",
             Self::CommandLine => "command_line",
@@ -329,6 +333,7 @@ mod tests {
                 "connectors",
                 "channels",
                 "skills",
+                "workflows",
                 "image_generation",
                 "delegation",
                 "command_line",
@@ -480,6 +485,7 @@ mod tests {
             (BotCapability::Connectors, "connectors"),
             (BotCapability::Channels, "channels"),
             (BotCapability::Skills, "skills"),
+            (BotCapability::Workflows, "workflows"),
             (BotCapability::ImageGeneration, "image_generation"),
             (BotCapability::Delegation, "delegation"),
             (BotCapability::WebRequests, "web_requests"),

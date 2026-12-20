@@ -33,6 +33,7 @@ import { ASSISTANT_BOT_ID } from "../../state/global-chat/global-chat-bots";
 import { useGlobalChatStore } from "../../state/global-chat/global-chat-store";
 import { MemoryList } from "../global-chat/memory-list";
 import { Button } from "../ui/button";
+import { DropdownMenuItem } from "../ui/dropdown-menu";
 import { BotFactsList } from "./bot-facts-list";
 import { BotHistoryPanel } from "./bot-history-panel";
 import { BotMemoryNotice, useBotMemoryOff } from "./bot-memory-notice";
@@ -54,22 +55,16 @@ export function workspaceFullViewRoute(
 	return `${path}?${new URLSearchParams({ id: appId })}`;
 }
 
-function FullViewLink({ href }: Readonly<{ href: string }>) {
+/** The ⋯ menu entry of Files and Data that opens the same place as the app's own page. */
+function FullViewItem({ href }: Readonly<{ href: string }>) {
 	const { t } = useTranslation("bots");
 	return (
-		<div className="flex shrink-0 justify-end px-3 pb-1">
-			<Button
-				asChild
-				variant="ghost"
-				size="sm"
-				className="h-7 gap-1 px-2 text-xs text-muted-foreground"
-			>
-				<Link href={href}>
-					{t("panel.openFull", "Open full view")}
-					<ArrowUpRightIcon className="size-3.5" aria-hidden />
-				</Link>
-			</Button>
-		</div>
+		<DropdownMenuItem asChild>
+			<Link href={href}>
+				<ArrowUpRightIcon aria-hidden />
+				{t("panel.openFull", "Open full view")}
+			</Link>
+		</DropdownMenuItem>
 	);
 }
 
@@ -185,10 +180,7 @@ function WorkspaceGate({
 	return <PaneBody>{children(query.data.app_id)}</PaneBody>;
 }
 
-function WorkspaceFiles({
-	appId,
-	name,
-}: Readonly<{ appId: string; name: string }>) {
+function WorkspaceFiles({ appId }: Readonly<{ appId: string }>) {
 	const { t } = useTranslation("bots");
 	const storage = useBackend().storageState;
 	const permissions = useAppPermissions(appId);
@@ -209,7 +201,10 @@ function WorkspaceFiles({
 			prefix={prefix}
 			updatePrefix={setPrefix}
 			fileToUrl={fileToUrl}
-			title={t("workspace.filesTitle", "{{name}}'s files", { name })}
+			rootLabel={t("workspace.tabs.files", "Files")}
+			menuItems={
+				<FullViewItem href={workspaceFullViewRoute(appId, "storage")} />
+			}
 			enableCraftEditors
 			canWrite={
 				!permissions.isLoading && permissions.can(RolePermissions.WriteFiles)
@@ -223,18 +218,13 @@ export function BotFilesPane({ bot, name }: Readonly<PaneProps>) {
 	return (
 		<WorkspaceGate bot={bot} name={name}>
 			{(appId) => (
-				<>
-					<FullViewLink href={workspaceFullViewRoute(appId, "storage")} />
-					<Suspense
-						fallback={
-							<PaneLoading label={t("crew.dock.loading", "Loading…")} />
-						}
-					>
-						<div className="min-h-0 min-w-0 flex-1">
-							<WorkspaceFiles appId={appId} name={name} />
-						</div>
-					</Suspense>
-				</>
+				<Suspense
+					fallback={<PaneLoading label={t("crew.dock.loading", "Loading…")} />}
+				>
+					<div className="min-h-0 min-w-0 flex-1">
+						<WorkspaceFiles appId={appId} />
+					</div>
+				</Suspense>
 			)}
 		</WorkspaceGate>
 	);
@@ -245,18 +235,19 @@ export function BotDataPane({ bot, name }: Readonly<PaneProps>) {
 	return (
 		<WorkspaceGate bot={bot} name={name}>
 			{(appId) => (
-				<>
-					<FullViewLink href={workspaceFullViewRoute(appId, "explore")} />
-					<Suspense
-						fallback={
-							<PaneLoading label={t("crew.dock.loading", "Loading…")} />
-						}
-					>
-						<div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overflow-x-hidden">
-							<WorkspaceDataStudio appId={appId} />
-						</div>
-					</Suspense>
-				</>
+				<Suspense
+					fallback={<PaneLoading label={t("crew.dock.loading", "Loading…")} />}
+				>
+					<div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+						<WorkspaceDataStudio
+							appId={appId}
+							homeLabel={t("workspace.tabs.data", "Data")}
+							menuItems={
+								<FullViewItem href={workspaceFullViewRoute(appId, "explore")} />
+							}
+						/>
+					</div>
+				</Suspense>
 			)}
 		</WorkspaceGate>
 	);

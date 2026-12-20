@@ -6,6 +6,7 @@ use flow_like::flow::execution::context::ExecutionContext;
 use flow_like::flow::execution::internal_node::InternalNode;
 #[cfg(feature = "execute")]
 use flow_like::flow::execution::{LogLevel, context::ExecutionContext};
+use flow_like::flow::node::NodeEffect;
 use flow_like::flow::{
     node::{Node, NodeLogic},
     pin::PinOptions,
@@ -187,6 +188,7 @@ impl NodeLogic for CreateMcpServerConfigNode {
             "Creates an MCP server config that function, resource, prompt, auth, and server nodes can compose.",
             "Web/MCP",
         );
+        node.set_effects(&[]);
         node.set_flowscript_name("mcp", "serverConfig");
         node.add_icon("/flow/icons/web.svg");
         node.add_input_pin("host", "Host", "Bind host", NodeVariableType::String)
@@ -337,6 +339,7 @@ impl NodeLogic for RegisterMcpAuthNode {
             "Registers MCP server authentication settings.",
             "Web/MCP",
         );
+        node.set_effects(&[NodeEffect::UsesCredentials]);
         node.set_flowscript_name("mcp", "registerAuth");
         node.set_receiver("config_in");
         node.set_version(1);

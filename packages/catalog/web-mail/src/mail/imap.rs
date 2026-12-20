@@ -1,3 +1,4 @@
+use flow_like::flow::node::NodeEffect;
 use flow_like::flow::{
     execution::context::ExecutionContext,
     node::{Node, NodeLogic},
@@ -217,6 +218,7 @@ impl NodeLogic for ImapConnectNode {
             "Connects to an IMAP server and caches the session. For Gmail: use host 'imap.gmail.com', port 993, encryption 'Tls', your Gmail address as username, and an App Password (not your regular password). Generate an App Password at: https://support.google.com/mail/answer/185833",
             "Email/IMAP",
         );
+        node.set_effects(&[NodeEffect::UsesCredentials]);
         node.set_flowscript_name("imap", "connect");
         node.add_icon("/flow/icons/mail.svg");
 

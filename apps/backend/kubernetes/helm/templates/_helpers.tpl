@@ -359,3 +359,11 @@ Comma-joined global.imagePullSecrets names for controllers that create Pods.
 {{- $annotations := mergeOverwrite (dict "nginx.ingress.kubernetes.io/proxy-read-timeout" "3660" "nginx.ingress.kubernetes.io/proxy-send-timeout" "3660" "nginx.ingress.kubernetes.io/proxy-buffering" "off" "nginx.ingress.kubernetes.io/proxy-buffer-size" "16k" "nginx.ingress.kubernetes.io/proxy-next-upstream" "off" "nginx.ingress.kubernetes.io/enable-access-log" "false") .Values.ingress.annotations -}}
 {{- toYaml $annotations -}}
 {{- end -}}
+
+{{- define "flow-like.executionTierTargets" -}}
+{{- $targets := dict -}}
+{{- range $tier, $class := .Values.executionManager.tiers -}}
+{{- $_ := set $targets $tier (printf "http://%s-execution-manager-%s:9000" (include "flow-like.fullname" $) $tier) -}}
+{{- end -}}
+{{- $targets | toJson -}}
+{{- end }}

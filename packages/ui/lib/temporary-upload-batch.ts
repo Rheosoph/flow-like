@@ -14,9 +14,19 @@ import {
 	type BulkUploadProgressCallback,
 	type IBulkUploadTask,
 	isAbortError,
+	isRetryableUploadError,
 	runBulkUpload,
 } from "./bulk-upload";
 import { uploadToSignedUrl } from "./signed-upload";
+import {
+	type ITemporaryMultipartApi,
+	type ITemporaryMultipartSession,
+	type ITemporaryMultipartStart,
+	TEMPORARY_MULTIPART_THRESHOLD_BYTES,
+	TemporaryMultipartError,
+	isMultipartStart,
+	sendTemporaryMultipart,
+} from "./temporary-multipart";
 import {
 	readTemporaryUploadCache,
 	temporaryUploadMetadataKey,
@@ -55,11 +65,23 @@ export interface ITemporaryUploadBatchOptions {
 		files: File[],
 		signal: AbortSignal,
 	) => Promise<ITemporaryPresignedUpload[]>;
+	/** Files of {@link TEMPORARY_MULTIPART_THRESHOLD_BYTES} and more go up in parts through this. */
+	multipart?: ITemporaryMultipartApi;
 	onProgress?: BulkUploadProgressCallback;
 	signal?: AbortSignal;
 	concurrency?: number;
 	batchSize?: number;
 }
+
+type TemporaryUploadTarget =
+	| { kind: "single"; upload: ITemporaryPresignedUpload }
+	| {
+			kind: "multipart";
+			upload: ITemporaryMultipartStart & {
+				key: string;
+				multipart: ITemporaryMultipartSession;
+			};
+	  };
 
 export function buildContentDisposition(
 	filename: string,
@@ -169,37 +191,92 @@ export async function uploadTemporaryFilesInBatches(
 	const prepared = prepareBatch(files, options.scope);
 	if (prepared.tasks.length === 0) return prepared.results;
 
+	const fileAt = (path: string) =>
+		files[prepared.indexByPath.get(path) as number];
+	const { multipart } = options;
+	const inParts = (file: File) =>
+		Boolean(multipart) && file.size >= TEMPORARY_MULTIPART_THRESHOLD_BYTES;
+	/** Why a large file got no upload; the orchestrator only knows that it got none. */
+	const startErrors = new Map<string, string>();
+
+	const presignSingles = async (
+		paths: string[],
+		signal: AbortSignal,
+		targets: Map<string, TemporaryUploadTarget>,
+	) => {
+		if (paths.length === 0) return;
+		const presigned = await options.presign(paths.map(fileAt), signal);
+		paths.forEach((path, position) => {
+			const slot = presigned[position];
+			if (slot?.uploadUrl && typeof slot.downloadUrl === "string")
+				targets.set(path, { kind: "single", upload: slot });
+		});
+	};
+
+	const startLarge = async (
+		api: ITemporaryMultipartApi,
+		path: string,
+		signal: AbortSignal,
+		targets: Map<string, TemporaryUploadTarget>,
+	) => {
+		try {
+			const start = await api.start(fileAt(path));
+			startErrors.delete(path);
+			if (isMultipartStart(start))
+				targets.set(path, { kind: "multipart", upload: start });
+			else if (start.uploadUrl && typeof start.downloadUrl === "string")
+				targets.set(path, { kind: "single", upload: start });
+		} catch (error) {
+			if (isAbortError(error) || signal.aborted) throw error;
+			startErrors.set(path, errorMessage(error));
+		}
+	};
+
 	try {
-		const outcome = await runBulkUpload<ITemporaryPresignedUpload>(
+		const outcome = await runBulkUpload<TemporaryUploadTarget>(
 			prepared.tasks,
 			{
 				prepare: async (paths, signal) => {
-					const batch = paths.map(
-						(path) => files[prepared.indexByPath.get(path) as number],
-					);
-					const presigned = await options.presign(batch, signal);
-					const targets = new Map<string, ITemporaryPresignedUpload>();
-					paths.forEach((path, position) => {
-						const slot = presigned[position];
-						if (slot?.uploadUrl && typeof slot.downloadUrl === "string")
-							targets.set(path, slot);
-					});
+					const targets = new Map<string, TemporaryUploadTarget>();
+					const large = paths.filter((path) => inParts(fileAt(path)));
+					const small = paths.filter((path) => !inParts(fileAt(path)));
+					await Promise.all([
+						presignSingles(small, signal, targets),
+						...(multipart
+							? large.map((path) =>
+									startLarge(multipart, path, signal, targets),
+								)
+							: []),
+					]);
 					return targets;
 				},
 				send: async (target, task, onBytes, signal) => {
-					await uploadToSignedUrl(target.uploadUrl, task.file, {
-						onBytes,
-						signal,
-						contentType: task.file.type || target.contentType,
-						contentDisposition: buildContentDisposition(task.file.name),
-					});
+					if (target.kind === "multipart" && multipart) {
+						await sendTemporaryMultipart(
+							multipart,
+							target.upload,
+							task.file,
+							onBytes,
+							signal,
+						);
+					} else {
+						await uploadToSignedUrl(target.upload.uploadUrl, task.file, {
+							onBytes,
+							signal,
+							contentType: task.file.type || target.upload.contentType,
+							contentDisposition: buildContentDisposition(task.file.name),
+						});
+					}
 
 					const index = prepared.indexByPath.get(task.path) as number;
-					const uploaded = toUploadedFile(target);
+					const uploaded = toUploadedFile(target.upload);
 					prepared.results[index].uploaded = uploaded;
 					prepared.results[index].error = undefined;
 					writeTemporaryUploadCache(prepared.cacheKeys[index], uploaded);
 				},
+				isRetryable: (error) =>
+					!(error instanceof TemporaryMultipartError) &&
+					isRetryableUploadError(error),
 			},
 			{
 				onProgress: options.onProgress,
@@ -210,6 +287,10 @@ export async function uploadTemporaryFilesInBatches(
 		);
 
 		applyFailures(prepared, outcome.failed);
+		for (const [path, message] of startErrors) {
+			const result = prepared.results[prepared.indexByPath.get(path) as number];
+			if (!result.uploaded) result.error = message;
+		}
 	} catch (error) {
 		if (isAbortError(error)) throw error;
 		// A `prepare` failure condemns the run - auth, network, a rejected batch.

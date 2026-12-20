@@ -1,4 +1,3 @@
-use crate::utils::pure_scores;
 use flow_like::flow::{
     execution::context::ExecutionContext,
     node::{Node, NodeLogic},
@@ -42,8 +41,6 @@ impl NodeLogic for StringSubstringNode {
         node.set_flowscript_name("string", "substring");
         node.set_receiver("string");
         node.add_icon("/flow/icons/string.svg");
-        node.set_scores(pure_scores());
-
         node.add_input_pin("string", "String", "Input String", VariableType::String);
         node.add_input_pin(
             "start",
@@ -106,8 +103,6 @@ impl NodeLogic for StringTruncateNode {
         node.set_flowscript_name("string", "truncate");
         node.set_receiver("string");
         node.add_icon("/flow/icons/string.svg");
-        node.set_scores(pure_scores());
-
         node.add_input_pin("string", "String", "Input String", VariableType::String);
         node.add_input_pin(
             "max_length",
@@ -188,8 +183,6 @@ impl NodeLogic for StringSplitAtNode {
         node.set_flowscript_name("string", "splitAt");
         node.set_receiver("string");
         node.add_icon("/flow/icons/split.svg");
-        node.set_scores(pure_scores());
-
         node.add_input_pin("string", "String", "Input String", VariableType::String);
         node.add_input_pin(
             "index",

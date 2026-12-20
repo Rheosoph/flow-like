@@ -1,0 +1,79 @@
+* {
+	box-sizing: border-box;
+}
+body {
+	margin: 0;
+	background: var(--background);
+	color: var(--foreground);
+	font: 14px / 1.5 var(--font-sans, system-ui, sans-serif);
+	font-variant-numeric: tabular-nums;
+}
+main {
+	display: grid;
+	gap: 16px;
+	padding: 18px;
+}
+header,
+footer,
+.actions {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-wrap: wrap;
+}
+header,
+footer {
+	justify-content: space-between;
+}
+h1,
+p {
+	margin: 0;
+}
+h1 {
+	font-size: 19px;
+	letter-spacing: -0.035em;
+}
+footer,
+small {
+	color: var(--muted-foreground);
+	font-size: 12px;
+}
+#status {
+	display: inline-flex;
+	align-items: center;
+	gap: 7px;
+	color: var(--muted-foreground);
+	font-size: 12px;
+}
+#status::before {
+	content: "";
+	width: 8px;
+	height: 8px;
+	background: currentColor;
+	border-radius: 50%;
+}
+#status.live::before {
+	background: #15af85;
+}
+button {
+	font: inherit;
+	font-size: 13px;
+	font-weight: 500;
+	color: var(--foreground);
+	background: var(--card);
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	padding: 6px 12px;
+	cursor: pointer;
+}
+button:disabled {
+	opacity: 0.5;
+	cursor: default;
+}
+button:hover:enabled {
+	background: var(--secondary);
+}
+button:focus-visible {
+	outline: 2px solid var(--ring);
+	outline-offset: 2px;
+}

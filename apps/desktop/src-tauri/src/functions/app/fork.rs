@@ -24,6 +24,10 @@
 //! Per-file failures are non-fatal: they are collected into the response so
 //! the UI can show "12 files copied, 1 failed".
 
+use flow_like::app::{
+    App,
+    upstream::{UpstreamRequest, UpstreamReview, merge_offline, record_initial_base},
+};
 use flow_like::flow_like_storage::object_store::ObjectStoreExt;
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
@@ -320,6 +324,12 @@ pub async fn apply_fork_bundle(
     )
     .await;
 
+    if failures.is_empty()
+        && let Err(error) = record_initial_base(dst_meta_store, &args.app_id).await
+    {
+        tracing::warn!(app_id = %args.app_id, %error, "Could not record the fork's initial state");
+    }
+
     add_app_to_profile(&app_handle, &profile_id, &args.app_id).await?;
 
     Ok(ApplyForkBundleResponse {
@@ -328,6 +338,44 @@ pub async fn apply_fork_bundle(
         db_tables_created,
         failures,
     })
+}
+
+/// A hosted original arrives as a signed snapshot. A local original must
+/// belong to the current profile, even if another profile cached its files.
+#[tauri::command(async)]
+pub async fn merge_upstream(
+    app_handle: AppHandle,
+    app_id: String,
+    request: UpstreamRequest,
+    file: Option<SignedFileInput>,
+) -> Result<UpstreamReview, TauriFunctionError> {
+    let state = TauriFlowLikeState::construct(&app_handle).await?;
+    let profile = TauriSettingsState::current_profile(&app_handle).await?;
+    let in_profile = |id: &str| {
+        profile
+            .hub_profile
+            .apps
+            .iter()
+            .flatten()
+            .any(|entry| entry.app_id == id)
+    };
+    if !in_profile(&app_id) {
+        return Err(TauriFunctionError::new(
+            "This fork is outside the current profile.",
+        ));
+    }
+    let download = if let Some(file) = file {
+        Some(send_signed(&transfer_client()?, reqwest::Method::GET, &file, None).await?)
+    } else {
+        let app = App::load(app_id.clone(), state.clone()).await?;
+        if !app.forked_from.as_deref().is_some_and(in_profile) {
+            return Err(TauriFunctionError::new(
+                "The local original is outside the current profile.",
+            ));
+        }
+        None
+    };
+    Ok(merge_offline(state, &app_id, request, download).await?)
 }
 
 /// Write one page of an offline fork's content files into the local content
@@ -412,7 +460,7 @@ async fn send_signed(
     let response = request
         .send()
         .await
-        .map_err(|e| anyhow!("{method} request: {e}"))?;
+        .map_err(|e| anyhow!("{method} request: {}", e.without_url()))?;
     let status = response.status();
     if !status.is_success() {
         return Err(anyhow!("{method} answered HTTP {status}"));
@@ -420,7 +468,7 @@ async fn send_signed(
     Ok(response
         .bytes()
         .await
-        .map_err(|e| anyhow!("read {method} response: {e}"))?
+        .map_err(|e| anyhow!("read {method} response: {}", e.without_url()))?
         .to_vec())
 }
 
@@ -584,10 +632,12 @@ pub(crate) fn is_uploaded_content_path(relative_path: &str) -> bool {
     is_content_blob_path(relative_path) && !is_device_local_path(relative_path)
 }
 
-/// The legacy training ledger under `storage/inspection/`. Training state
-/// never leaves this device implicitly, and never lands on it from a fork.
+/// A new fork records its own baseline. A transfer must never replace it
+/// with the source's baseline or copy the device's training ledger.
 fn is_device_local_path(relative_path: &str) -> bool {
-    is_legacy_training_ledger_path(relative_path)
+    relative_path == "fork-base"
+        || relative_path.starts_with("fork-base/")
+        || is_legacy_training_ledger_path(relative_path)
 }
 
 /// The project LanceDB. Excluded from the fork's object count (never
@@ -624,8 +674,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_the_legacy_training_ledger_is_device_local() {
+    fn fork_history_and_the_legacy_training_ledger_stay_local() {
         for path in [
+            "fork-base",
+            "fork-base/snapshot.pb",
             "storage/inspection/jobs.sqlite",
             "storage/inspection/jobs.sqlite-wal",
             "storage/inspection/jobs.artifacts/x.blob",

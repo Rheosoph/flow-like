@@ -54,12 +54,44 @@ pub(crate) async fn answers_card<C: ConnectionTrait>(
         .is_some())
 }
 
-fn pair_key(owner_id: &str, bot_id: &str) -> String {
-    direct_pair_key(owner_id, bot_id)
+/// Whether `row` is the bot's main chat with its owner: the direct conversation under their pair
+/// key.
+pub(crate) fn is_main_chat(row: &conversation::Model, owner_id: &str, bot_id: &str) -> bool {
+    row.direct_key.as_deref() == Some(direct_pair_key(owner_id, bot_id).as_str())
 }
 
-/// The conversation an approval card of this bot goes to, started when missing. `None` when the
-/// pair's conversation is end-to-end encrypted: the server cannot write into it.
+/// Whether `row` is a direct conversation of the owner and their bot alone, the main chat or a
+/// further one.
+pub(crate) async fn is_owner_bot_direct<C: ConnectionTrait>(
+    db: &C,
+    row: &conversation::Model,
+    owner_id: &str,
+    bot_id: &str,
+) -> Result<bool, ApiError> {
+    Ok(is_main_chat(row, owner_id, bot_id)
+        || crate::bot_host::memory::is_owner_direct(db, &row.id, owner_id, bot_id).await?)
+}
+
+async fn owner_chat_row<C: ConnectionTrait>(
+    db: &C,
+    owner_id: &str,
+    bot_id: &str,
+    conversation_id: &str,
+) -> Result<Option<conversation::Model>, ApiError> {
+    let Some(row) = conversation::Entity::find_by_id(conversation_id)
+        .one(db)
+        .await?
+    else {
+        return Ok(None);
+    };
+    Ok(is_owner_bot_direct(db, &row, owner_id, bot_id)
+        .await?
+        .then_some(row))
+}
+
+/// The conversation an approval card of this bot goes to, started when missing: the turn's own
+/// when it is a direct chat of the owner and the bot, else the pair's main chat. `None` when that
+/// conversation is end-to-end encrypted: the server cannot write into it.
 pub(crate) async fn open_conversation<C: ConnectionTrait>(
     db: &C,
     owner_id: &str,
@@ -67,13 +99,9 @@ pub(crate) async fn open_conversation<C: ConnectionTrait>(
     turn_conversation_id: &str,
     now: DateTime<FixedOffset>,
 ) -> Result<Option<String>, ApiError> {
-    let key = pair_key(owner_id, bot_id);
-    let turn_conversation = conversation::Entity::find_by_id(turn_conversation_id)
-        .one(db)
-        .await?;
-    let id = match turn_conversation {
-        Some(row) if row.direct_key.as_deref() == Some(key.as_str()) => row.id,
-        _ => {
+    let id = match owner_chat_row(db, owner_id, bot_id, turn_conversation_id).await? {
+        Some(row) => row.id,
+        None => {
             let bot = Principal {
                 id: bot_id.to_string(),
                 kind: PrincipalKind::Bot,
@@ -88,38 +116,34 @@ pub(crate) async fn open_conversation<C: ConnectionTrait>(
     Ok(plain.then_some(id))
 }
 
-/// The turn's conversation when it is the owner's end-to-end encrypted direct chat with the bot:
-/// the one place a host-sealed card can go. `None` for any other conversation.
+/// The turn's conversation when it is a direct chat of the owner and the bot (main or further)
+/// that is end-to-end encrypted: the one place a host-sealed card can go. `None` for any other
+/// conversation.
 pub(crate) async fn sealed_owner_chat<C: ConnectionTrait>(
     db: &C,
     owner_id: &str,
     bot_id: &str,
     turn_conversation_id: &str,
 ) -> Result<Option<String>, ApiError> {
-    let key = pair_key(owner_id, bot_id);
-    Ok(conversation::Entity::find_by_id(turn_conversation_id)
-        .one(db)
+    Ok(owner_chat_row(db, owner_id, bot_id, turn_conversation_id)
         .await?
         .filter(|row| {
-            row.direct_key.as_deref() == Some(key.as_str())
-                && ConversationEncryption::parse(&row.encryption)
-                    == Some(ConversationEncryption::E2e)
+            ConversationEncryption::parse(&row.encryption) == Some(ConversationEncryption::E2e)
         })
         .map(|row| row.id))
 }
 
-/// Whether `conversation_id` is the direct conversation of `owner_id` and `bot_id`.
+/// Whether `conversation_id` is a direct conversation of `owner_id` and `bot_id`, the main chat or
+/// a further one.
 pub(crate) async fn is_owner_chat<C: ConnectionTrait>(
     db: &C,
     owner_id: &str,
     bot_id: &str,
     conversation_id: &str,
 ) -> Result<bool, ApiError> {
-    let key = pair_key(owner_id, bot_id);
-    let row = conversation::Entity::find_by_id(conversation_id)
-        .one(db)
-        .await?;
-    Ok(row.is_some_and(|row| row.direct_key.as_deref() == Some(key.as_str())))
+    Ok(owner_chat_row(db, owner_id, bot_id, conversation_id)
+        .await?
+        .is_some())
 }
 
 fn message(message_id: String, body: Value) -> SendEntryRequest {
@@ -143,11 +167,8 @@ pub(crate) async fn post_card_in<C: ConnectionTrait>(
     card: &ApprovalRequest,
     now: DateTime<FixedOffset>,
 ) -> Result<Sent, ApiError> {
-    if let Some(sent) = repeat_of(txn, conversation_id, bot_id, &card.id).await? {
-        return Ok(sent);
-    }
-    let outgoing = validate_send(message(card.id.clone(), card.message_body(hops)))?;
-    fan_out(txn, conversation_id, bot_id, hops, &outgoing, now).await
+    let request = message(card.id.clone(), card.message_body(hops));
+    post_in(txn, conversation_id, bot_id, hops, request, now).await
 }
 
 /// Posts a message a device sealed in an end-to-end encrypted chat (a host's card, the owner's
@@ -161,18 +182,15 @@ pub(crate) async fn post_sealed_in<C: ConnectionTrait>(
     envelopes: &BTreeMap<String, Value>,
     now: DateTime<FixedOffset>,
 ) -> Result<Sent, ApiError> {
-    if let Some(sent) = repeat_of(txn, conversation_id, sender, message_id).await? {
-        return Ok(sent);
-    }
-    let outgoing = validate_send(SendEntryRequest {
+    let request = SendEntryRequest {
         message_id: message_id.to_string(),
         kind: InboxEntryKind::Message,
         envelope: None,
         envelopes: Some(envelopes.clone()),
         interactive: None,
         turn: None,
-    })?;
-    fan_out(txn, conversation_id, sender, hops, &outgoing, now).await
+    };
+    post_in(txn, conversation_id, sender, hops, request, now).await
 }
 
 /// Whether the owner's copy of `conversation_id` holds the bot's sealed card `approval_id`.
@@ -202,17 +220,13 @@ pub(crate) async fn post_answer_in<C: ConnectionTrait>(
     response: &ApprovalResponse,
     now: DateTime<FixedOffset>,
 ) -> Result<Sent, ApiError> {
-    let message_id = approval_response_message_id(&response.approval_id);
-    if let Some(sent) = repeat_of(txn, conversation_id, owner_id, &message_id).await? {
-        return Ok(sent);
-    }
     let body = json!({
         "text": "",
         "reply_to": response.approval_id,
         "approval_response": response,
     });
-    let outgoing = validate_send(message(message_id, body))?;
-    fan_out(txn, conversation_id, owner_id, 0, &outgoing, now).await
+    let request = message(approval_response_message_id(&response.approval_id), body);
+    post_in(txn, conversation_id, owner_id, 0, request, now).await
 }
 
 /// Posts a plain note as the bot, e.g. that a wait ended unanswered.
@@ -224,14 +238,25 @@ pub(crate) async fn post_notice_in<C: ConnectionTrait>(
     text: &str,
     now: DateTime<FixedOffset>,
 ) -> Result<Sent, ApiError> {
-    if let Some(sent) = repeat_of(txn, conversation_id, bot_id, message_id).await? {
+    let request = message(message_id.to_string(), json!({ "text": text, "hops": 0 }));
+    post_in(txn, conversation_id, bot_id, 0, request, now).await
+}
+
+/// Posts `request` as `sender` outside the send route, in the caller's transaction. A repeat
+/// returns the first copy.
+pub(crate) async fn post_in<C: ConnectionTrait>(
+    txn: &C,
+    conversation_id: &str,
+    sender: &str,
+    hops: u32,
+    request: SendEntryRequest,
+    now: DateTime<FixedOffset>,
+) -> Result<Sent, ApiError> {
+    if let Some(sent) = repeat_of(txn, conversation_id, sender, &request.message_id).await? {
         return Ok(sent);
     }
-    let outgoing = validate_send(message(
-        message_id.to_string(),
-        json!({ "text": text, "hops": 0 }),
-    ))?;
-    fan_out(txn, conversation_id, bot_id, 0, &outgoing, now).await
+    let outgoing = validate_send(request)?;
+    fan_out(txn, conversation_id, sender, hops, &outgoing, now).await
 }
 
 /// Serializes the writes of one conversation; call first in the transaction.

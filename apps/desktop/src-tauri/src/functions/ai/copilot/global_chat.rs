@@ -2,6 +2,10 @@
 
 mod bot_chat;
 mod bot_talk;
+mod bot_warm;
+
+pub(crate) use bot_chat::local_triage_context;
+pub use bot_warm::{__cmd__bot_warm_turn, __tauri_command_name_bot_warm_turn, bot_warm_turn};
 
 use super::attachments::{resolve_attachment_images, with_chat_file_handles};
 use super::backend_types::{
@@ -31,9 +35,10 @@ use flow_like::{
     flow::copilot::{
         AttachmentManifestEntry, BotToolHost, GlobalDataStudioContext, GlobalOpenBoardContext,
         GlobalPointedAt, PlatformContextInput, bot_platform_context,
+        bot_run::run_bot_chat_with_triage,
         memory::{AssistantMemory, MemoryEntry, MemoryScope, MemoryStatus},
         platform::{PlatformToolBridge, RoomUpdatesBridge},
-        run_bot_chat_with_talk, run_platform_chat,
+        run_platform_chat,
     },
     models::llm::ModelUsageContext,
 };
@@ -490,15 +495,25 @@ pub async fn global_chat(
         // loading them so a background host cannot claim it before generation starts.
         let hold = run.hold();
         inbox_conversation_id = Some(run.conversation_id().to_owned());
-        ephemeral_user_context = run.ephemeral_user_context().await?;
-        live_call = run.live_call().await?;
-        trigger_files = run.trigger_files().await;
-        let access = run.legacy_memory_access().await;
+        let reads_started = std::time::Instant::now();
+        let entries = run.entries().await?;
+        ephemeral_user_context = run.ephemeral_user_context(&entries);
+        live_call = run.live_call(&entries);
+        trigger_files = run.trigger_files(&entries);
+        let (access, source) = futures::join!(run.legacy_memory_access(), run.memory());
         legacy_memory_allowed = Some(access.is_some());
         legacy_memory_read_only = access.unwrap_or(true);
-        bot_memory = run.memory().await;
+        bot_memory = source;
         if bot_memory.is_some() {
-            shared_context = run.shared_context().await;
+            shared_context = run.shared_context(&entries);
+        }
+        if live_call {
+            tracing::info!(
+                target: "bot_call_latency",
+                route = "interactive",
+                reads_ms = reads_started.elapsed().as_millis() as u64,
+                "voice call turn reads"
+            );
         }
         if !ephemeral_user_context {
             recovery = run
@@ -509,10 +524,47 @@ pub async fn global_chat(
                 )
                 .await?;
             notes = run.notes().await;
-            trail = run.trail().await;
+            trail = Some(run.trail(&entries));
             reply_files = Some(run.reply_files());
         }
         usage = run.usage.clone();
+        if !live_call && !ephemeral_user_context {
+            let extra_attachments = attachments_manifest
+                .as_ref()
+                .is_some_and(|manifest| !manifest.is_empty())
+                || current_images
+                    .as_ref()
+                    .is_some_and(|images| !images.is_empty())
+                || attachment_urls
+                    .as_ref()
+                    .is_some_and(|urls| !urls.is_empty());
+            let outcome = Box::pin(run.quick_reply(&app_handle, &entries, extra_attachments)).await;
+            if outcome != crate::bot_host::interactive::QuickOutcome::Answer {
+                if let crate::bot_host::interactive::QuickOutcome::Reacted(emoji) = &outcome {
+                    let _ = channel.send(flow_like::flow::copilot::stream::stream_frame(
+                        "reaction",
+                        &serde_json::json!({
+                            "emoji": emoji,
+                            "target": run.trigger_message_id(),
+                        }),
+                    ));
+                }
+                if let Some(hold) = &hold {
+                    hold.abort();
+                }
+                return Ok(UnifiedCopilotResponse {
+                    message: String::new(),
+                    commands: Vec::new(),
+                    suggestions: Vec::new(),
+                    components: Vec::new(),
+                    canvas_settings: None,
+                    root_component_id: None,
+                    flowscript_workspace: None,
+                    flow_ir_commit: None,
+                    active_scope: scope,
+                });
+            }
+        }
         finish = Some(crate::bot_host::interactive::Finish {
             memory: bot_memory.clone(),
             run,
@@ -735,6 +787,7 @@ pub async fn global_chat_native(
     let shared_context = options.shared_context.take();
     let suppress_owner_notifications = options.suppress_owner_notifications;
     let compaction_requested = options.compaction_requested;
+    let host_triage = options.triage.take();
     let legacy_memory_allowed = allows_legacy_owner_memory(
         options.legacy_memory_allowed,
         bot_memory.as_ref().map(|source| source.use_owner_memory),
@@ -1375,8 +1428,15 @@ pub async fn global_chat_native(
                 // Model and tool state must not inflate the enclosing native run's future.
                 let platform_chat = async {
                     match bot {
-                        Some(bot) => {
-                            Box::pin(run_bot_chat_with_talk(
+                        Some(mut bot) => {
+                            let triage = host_triage.and_then(|triage| {
+                                flow_like_bot_host::triage::accept(
+                                    std::sync::Arc::make_mut(&mut bot.context),
+                                    profile.as_deref().map_or("", |profile| profile.id.as_str()),
+                                    Some(triage),
+                                )
+                            });
+                            Box::pin(run_bot_chat_with_triage(
                                 model_state.clone(),
                                 profile,
                                 bot.context,
@@ -1391,6 +1451,7 @@ pub async fn global_chat_native(
                                 memory,
                                 Some(on_token),
                                 talk,
+                                triage,
                             ))
                             .await
                         }

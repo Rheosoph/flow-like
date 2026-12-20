@@ -4,12 +4,15 @@ import { IBitTypes } from "../../lib/schema/bit/bit";
 import type { IApiState } from "../../state/backend-state/api-state";
 import type { IProfile } from "../../types";
 import {
+	applyListedMediaPricing,
 	clone,
 	coreChanged,
 	emptyMetadata,
+	listedMediaPricing,
 	microUsdToUsd,
 	saveAdminBit,
 	splitBitSecrets,
+	updateBitMediaPricingField,
 	updateBitPricingField,
 	usdToMicroUsd,
 	validateBitDraft,
@@ -358,6 +361,105 @@ describe("bit editor persistence", () => {
 			"0.0000001",
 		);
 		expect(validateBitDraft(draft, "admin")).toContain("USD per request");
+	});
+	test("media rates nest under their medium and vanish when cleared", () => {
+		const draft = fixture();
+		draft.parameters.pricing = {
+			input_micro_usd_per_million_tokens: 1,
+			output_micro_usd_per_million_tokens: 4,
+		};
+		const audioOutput = {
+			modality: "audio",
+			key: "output_micro_usd_per_million_tokens",
+		} as const;
+		draft.parameters = updateBitMediaPricingField(
+			draft.parameters,
+			audioOutput,
+			"64",
+		);
+		draft.parameters = updateBitMediaPricingField(
+			draft.parameters,
+			{ modality: "image", key: "output_micro_usd_per_million_tokens" },
+			"30",
+		);
+		expect(draft.parameters.pricing.modalities).toEqual({
+			audio: { output_micro_usd_per_million_tokens: 64_000_000 },
+			image: { output_micro_usd_per_million_tokens: 30_000_000 },
+		});
+		expect(validateBitDraft(draft, "admin")).toBeNull();
+		draft.parameters = updateBitMediaPricingField(
+			draft.parameters,
+			audioOutput,
+			"-1",
+		);
+		expect(validateBitDraft(draft, "admin")).toContain(
+			"USD per 1M audio output tokens",
+		);
+		draft.parameters = updateBitMediaPricingField(
+			draft.parameters,
+			audioOutput,
+			"",
+		);
+		expect(draft.parameters.pricing.modalities).toEqual({
+			image: { output_micro_usd_per_million_tokens: 30_000_000 },
+		});
+		draft.parameters = updateBitMediaPricingField(
+			draft.parameters,
+			{ modality: "image", key: "output_micro_usd_per_million_tokens" },
+			" ",
+		);
+		expect(draft.parameters.pricing.modalities).toBeUndefined();
+		expect(draft.parameters.pricing.output_micro_usd_per_million_tokens).toBe(
+			4,
+		);
+		for (const modalities of [
+			[],
+			{ video: { output_micro_usd_per_million_tokens: 1 } },
+			{ image: { output_micro_usd_per_million_tokens: 0.5 } },
+		]) {
+			draft.parameters.pricing.modalities = modalities;
+			expect(validateBitDraft(draft, "admin")).not.toBeNull();
+		}
+	});
+	test("OpenRouter's listed media rates become rates only when an admin takes them", () => {
+		const draft = fixture();
+		draft.parameters.pricing = {
+			input_micro_usd_per_million_tokens: 300_000,
+			output_micro_usd_per_million_tokens: 2_500_000,
+			modalities: { audio: { output_micro_usd_per_million_tokens: 7 } },
+		};
+		expect(listedMediaPricing(draft.parameters)).toBeNull();
+		draft.parameters.pricing_reference = {
+			status: "listed",
+			display: {
+				kind: "tokens",
+				input: 0.3,
+				output: 2.5,
+				request: 0,
+				media: { audio_input: 1, image_output: 30.000000000000004 },
+			},
+		};
+		expect(listedMediaPricing(draft.parameters)).toEqual({
+			audio: { input_micro_usd_per_million_tokens: 1_000_000 },
+			image: { output_micro_usd_per_million_tokens: 30_000_000 },
+		});
+		expect(draft.parameters.pricing.modalities).toEqual({
+			audio: { output_micro_usd_per_million_tokens: 7 },
+		});
+		draft.parameters = applyListedMediaPricing(draft.parameters);
+		expect(draft.parameters.pricing.modalities).toEqual({
+			audio: {
+				input_micro_usd_per_million_tokens: 1_000_000,
+				output_micro_usd_per_million_tokens: 7,
+			},
+			image: { output_micro_usd_per_million_tokens: 30_000_000 },
+		});
+		expect(draft.parameters.pricing.input_micro_usd_per_million_tokens).toBe(
+			300_000,
+		);
+		expect(validateBitDraft(draft, "admin")).toBeNull();
+		draft.parameters.pricing_reference.status = "unavailable";
+		expect(listedMediaPricing(draft.parameters)).toBeNull();
 	});
 	test("USD conversion keeps micro-USD precision and rejects unsupported amounts", () => {
 		for (const amount of [

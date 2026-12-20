@@ -60,4 +60,10 @@ pub trait SandboxBackend: Send + Sync {
     fn languages(&self) -> Vec<LanguageSupport>;
 
     async fn run(&self, request: RunRequest) -> RunResponse;
+
+    /// Loads what `language` needs (its library set too with `packages`) so the next run starts
+    /// warm. Only what is installed already: nothing is downloaded, and no code runs.
+    async fn prewarm(&self, _language: &str, _packages: bool) -> Result<(), String> {
+        Ok(())
+    }
 }

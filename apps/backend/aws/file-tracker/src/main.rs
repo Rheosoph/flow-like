@@ -12,6 +12,7 @@ use lambda_runtime::{run, service_fn, Error, LambdaEvent};
 use sea_orm::{ConnectOptions, Database, DatabaseConnection};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 mod event_handler;
+mod files_added;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -117,12 +118,14 @@ async fn main() -> Result<(), Error> {
     let s3 = S3Client::new(&config);
     let legacy = event_handler::LegacyBaseline::from_env()
         .expect("invalid legacy file accounting configuration");
+    let files_added = files_added::reporter_from_env().await.map(Arc::new);
 
     run(service_fn(|event: LambdaEvent<SqsEvent>| {
         let db = db.clone();
         let dynamo = dynamo.clone();
         let s3 = s3.clone();
         let legacy = legacy.clone();
+        let files_added = files_added.clone();
         async move {
             // A frozen Lambda's timers do not tick, so the token is checked per
             // invocation; a failed mint surfaces on the query if it matters.
@@ -131,8 +134,16 @@ async fn main() -> Result<(), Error> {
                     tracing::warn!(%error, "Aurora DSQL token refresh failed before invocation");
                 }
             }
-            event_handler::function_handler(event, dynamo, s3, legacy, db.connection, db.dialect)
-                .await
+            event_handler::function_handler(
+                event,
+                dynamo,
+                s3,
+                legacy,
+                db.connection,
+                db.dialect,
+                files_added.as_deref(),
+            )
+            .await
         }
     }))
     .await

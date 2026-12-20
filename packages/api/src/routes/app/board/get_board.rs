@@ -42,6 +42,7 @@ pub async fn get_board(
     Query(params): Query<VersionQuery>,
 ) -> Result<Json<Board>, ApiError> {
     let permission = ensure_permission!(user, &app_id, &state, RolePermissions::ReadBoards);
+    crate::app_activity::touch_for_person(&state, &user, &app_id);
     let sub = permission.sub()?;
 
     let version_opt = super::sync_board::parse_version(params.version.as_deref())?;

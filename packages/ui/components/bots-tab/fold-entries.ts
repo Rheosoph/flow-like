@@ -31,6 +31,8 @@ import {
 	readDiscussionProposal,
 } from "./discussion-proposal-model";
 import {
+	type DiscussionAsk,
+	readAsk,
 	readDiscussionHops,
 	readDiscussionOutcome,
 	readHops,
@@ -245,6 +247,8 @@ export interface ConversationMessage {
 	discussion?: IInboxDiscussionGrant;
 	/** A bot message's bot turns behind it: its place in a discussion. */
 	hops?: number;
+	/** A bot's `ask_bot` question to another bot: its place in their exchange. */
+	ask?: DiscussionAsk;
 	/** The bot turns the discussion a bot's message belongs to may reach. */
 	discussionHops?: number;
 	/** How the discussion a bot's message ended went. */
@@ -690,6 +694,7 @@ export function foldInboxEntries(
 			);
 			const discussion = readDiscussionGrant(plainBody(entry)?.discussion);
 			const hops = readHops(plainBody(entry)?.hops);
+			const ask = readAsk(plainBody(entry)?.ask);
 			const discussionHops = readDiscussionHops(
 				plainBody(entry)?.discussion_hops,
 			);
@@ -734,6 +739,7 @@ export function foldInboxEntries(
 				...(discussionProposal ? { discussionProposal } : {}),
 				...(discussion ? { discussion } : {}),
 				...(hops ? { hops } : {}),
+				...(ask ? { ask } : {}),
 				...(discussionHops ? { discussionHops } : {}),
 				...(discussionOutcome ? { discussionOutcome } : {}),
 				...(pointedAt ? { pointedAt } : {}),

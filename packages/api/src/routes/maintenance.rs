@@ -178,6 +178,9 @@ async fn run_maintenance_job(
             // rides the cache job. They are swept before the state store is
             // resolved so a store that cannot be built cannot skip them.
             let deleted_tombstones = sweep_accounting_tombstones(&state).await;
+            if let Err(error) = crate::routes::inbox::summary::backfill(&state.db).await {
+                tracing::warn!(%error, "Inbox summary backfill failed");
+            }
 
             let store = crate::routes::execution::progress::get_state_store(&state).await?;
 
@@ -229,21 +232,6 @@ async fn run_maintenance_job(
                 Ok(0) => {}
                 Ok(n) => tracing::info!(deleted = n, "Pruned finalized QuotaOperation rows"),
                 Err(error) => tracing::warn!(%error, "QuotaOperation retention prune failed"),
-            }
-            match crate::execution_usage_rollup::prune_rolled_raw(
-                &state.db,
-                state.db_dialect,
-                chrono::Utc::now().fixed_offset(),
-            )
-            .await
-            {
-                Ok(0) => {}
-                Ok(n) => {
-                    tracing::info!(deleted = n, "Pruned rolled-up ExecutionUsageTracking rows")
-                }
-                Err(error) => {
-                    tracing::warn!(%error, "ExecutionUsageTracking retention prune failed")
-                }
             }
             if !crate::telemetry::rollup::rollup_disabled() {
                 let rollup_cfg = crate::telemetry::rollup::TelemetryRollupConfig::from_env();
@@ -496,6 +484,26 @@ async fn run_sweep(state: &AppState) -> Result<RunSweepMaintenanceResult, ApiErr
         Err(error) => {
             tracing::warn!(error = %error, "Silent device notice pass incomplete")
         }
+    }
+    match traced!(
+        "maintenance.dormant_schedules",
+        crate::app_activity::sweep(state)
+    )
+    .await
+    {
+        Ok(pass) if pass == crate::app_activity::DormancyPass::default() => {}
+        Ok(pass) => tracing::info!(?pass, "Dormant schedule pass completed"),
+        Err(error) => tracing::warn!(error = %error, "Dormant schedule pass incomplete"),
+    }
+    match traced!(
+        "maintenance.schedule_retarget",
+        crate::routes::sink::retarget::sweep(state)
+    )
+    .await
+    {
+        Ok(pass) if pass == crate::routes::sink::retarget::RetargetPass::default() => {}
+        Ok(pass) => tracing::info!(?pass, "Schedule retarget pass completed"),
+        Err(error) => tracing::warn!(error = %error, "Schedule retarget pass incomplete"),
     }
     traced!(
         "maintenance.execution_usage_rollup",

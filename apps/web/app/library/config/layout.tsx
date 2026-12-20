@@ -1,32 +1,8 @@
 "use client";
 
 import {
-	Breadcrumb,
-	BreadcrumbItem,
-	BreadcrumbLink,
-	BreadcrumbList,
-	BreadcrumbPage,
-	BreadcrumbSeparator,
-	Button,
-	Card,
-	CardContent,
-	Dialog,
-	DialogContent,
-	DialogDescription,
-	DialogTitle,
-	HoverCard,
-	HoverCardContent,
-	HoverCardTrigger,
 	IAppVisibility,
 	RolePermissions,
-	ScrollArea,
-	Separator,
-	Skeleton,
-	Tooltip,
-	TooltipContent,
-	TooltipProvider,
-	TooltipTrigger,
-	VisibilityIcon,
 	toastError,
 	useAppPermissions,
 	useBackend,
@@ -34,64 +10,35 @@ import {
 	useExecutionService,
 	useHub,
 	useInvoke,
-	useMobileHeader,
 } from "@flow-like/flow-like-ui";
 import {
-	BotWorkspaceAvatar,
-	BotWorkspaceBlock,
-	useWorkspaceBot,
-} from "@flow-like/flow-like-ui/components/identity/bot-workspace-brand";
-import {
-	ConfigNavRow,
-	PermissionLockDialog,
-	SectionLockedPanel,
-} from "@flow-like/flow-like-ui/components/settings/permission";
+	ConfigShell,
+	QuickActionsMenu,
+} from "@flow-like/flow-like-ui/components/settings/config-shell";
 import { AppPublicationBanner } from "@flow-like/flow-like-ui/components/settings/visibility-status/app-publication-banner";
 import {
 	type AppPublicationRequestItem,
 	type RawAppPublicationRequestItem,
 	normalizeAppPublicationRequests,
 } from "@flow-like/flow-like-ui/components/settings/visibility-status/app-publication-review-card";
-import { VisibilityUpgradeDialog } from "@flow-like/flow-like-ui/components/settings/visibility-status/visibility-upgrade-dialog";
 import { useQuickAction } from "@flow-like/flow-like-ui/hooks/use-quick-action";
-import { appDenProps } from "@flow-like/flow-like-ui/lib/bot-den/app-targets";
 import {
+	CONFIG_ROUTES,
 	type INavigationItem,
-	type INavigationItemState,
 	buildNavigationItems,
-	isConfigRouteActive,
+	configHref,
 	resolveNavigationItems,
 } from "@flow-like/flow-like-ui/lib/config-nav";
-import {
-	configRouteFillsHeight,
-	configRouteOpensMaximized,
-} from "@flow-like/flow-like-ui/lib/config-route";
-import { useRequestBotDen } from "@flow-like/flow-like-ui/state/bot-den";
 import { useTranslation } from "@flow-like/locales";
 import { useQuery } from "@tanstack/react-query";
 import { useLiveQuery } from "dexie-react-hooks";
-import {
-	LayoutGridIcon,
-	Loader2Icon,
-	Maximize2Icon,
-	MenuIcon,
-	Minimize2Icon,
-	PlayCircleIcon,
-	SparklesIcon,
-	ZapIcon,
-} from "lucide-react";
-import Link from "next/link";
+import { PlayCircleIcon } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import {
-	Suspense,
-	useCallback,
-	useEffect,
-	useMemo,
-	useRef,
-	useState,
-} from "react";
+import { useCallback, useMemo } from "react";
 import { appsDB } from "../../../lib/apps-db";
 import { EVENT_CONFIG } from "../../../lib/event-config";
+
+const PUBLISHING_MARK = [CONFIG_ROUTES.publishing];
 
 export default function Id({
 	children,
@@ -101,8 +48,6 @@ export default function Id({
 	const executionService = useExecutionService();
 	const searchParams = useSearchParams();
 	const id = searchParams.get("id");
-	const contentRef = useRef<HTMLDivElement>(null);
-	useRequestBotDen(true, contentRef);
 	const online = useLiveQuery(
 		() =>
 			appsDB.visibility
@@ -126,25 +71,6 @@ export default function Id({
 		typeof id === "string",
 	);
 
-	const workspaceBot = useWorkspaceBot(app.data);
-
-	const [cardMaximized, setCardMaximized] = useState(false);
-	// The deploy wizard opens maximized; its toggle is a choice of its own, so
-	// leaving the wizard hands the card back as the user left it.
-	const wizardOpen = configRouteOpensMaximized(
-		currentRoute,
-		searchParams.get("flow"),
-	);
-	const [wizardMaximized, setWizardMaximized] = useState(true);
-	const isMaximized = wizardOpen ? wizardMaximized : cardMaximized;
-	const setIsMaximized = wizardOpen ? setWizardMaximized : setCardMaximized;
-	useEffect(() => {
-		if (!wizardOpen) setWizardMaximized(true);
-	}, [wizardOpen]);
-	const [mobileNavOpen, setMobileNavOpen] = useState(false);
-	const [lockedItem, setLockedItem] = useState<INavigationItemState | null>(
-		null,
-	);
 	const { developerMode } = useDeveloperMode();
 
 	const permissions = useAppPermissions(id);
@@ -212,9 +138,8 @@ export default function Id({
 		[devicesEnabled],
 	);
 
-	// Nav items visible for this app's visibility, paywall, dev-mode and role —
-	// shared by the sidebar card and the mobile nav dialog (no double filtering).
-	// Items behind a gate stay in the list carrying a `lock`.
+	// Sections visible for this app's visibility, paywall, dev-mode and role.
+	// Sections behind a gate stay in the list carrying a `lock`.
 	const visibleNavItems = useMemo(
 		() =>
 			resolveNavigationItems(buildNavigationItems(t), {
@@ -236,19 +161,6 @@ export default function Id({
 		],
 	);
 
-	const activeItem = useMemo(
-		() =>
-			visibleNavItems.find((item) =>
-				isConfigRouteActive(item.href, currentRoute),
-			),
-		[visibleNavItems, currentRoute],
-	);
-
-	const openLockedItem = useCallback((item: INavigationItemState) => {
-		setMobileNavOpen(false);
-		setLockedItem(item);
-	}, []);
-
 	// The nav reads the locally cached visibility, so mirror the new value right
 	// away instead of waiting for the background app refetch to land, then take
 	// the user to the section they originally clicked.
@@ -261,24 +173,6 @@ export default function Id({
 		[id, router],
 	);
 
-	// Lock page scroll on desktop (md+) so only the right card scrolls
-	useEffect(() => {
-		if (typeof window === "undefined") return;
-		const apply = () => {
-			const isDesktop = window.matchMedia("(min-width: 768px)").matches;
-			// Only lock on desktop; keep mobile natural scrolling
-			document.body.style.overflowY = isDesktop ? "hidden" : "";
-			document.documentElement.style.overflowY = isDesktop ? "hidden" : "";
-		};
-		apply();
-		window.addEventListener("resize", apply);
-		return () => {
-			window.removeEventListener("resize", apply);
-			document.body.style.overflowY = "";
-			document.documentElement.style.overflowY = "";
-		};
-	}, []);
-
 	const events = useInvoke(
 		backend.eventState.getEvents,
 		backend.eventState,
@@ -286,37 +180,11 @@ export default function Id({
 		(id ?? "") !== "",
 	);
 
-	// Fetch configured routes for this app
 	const routes = useInvoke(
 		backend.routeState.getRoutes,
 		backend.routeState,
 		[id ?? ""],
 		(id ?? "") !== "",
-	);
-
-	const { update } = useMobileHeader(
-		{
-			title:
-				metadata.data?.name ??
-				(metadata.isFetching ? (
-					<Skeleton className="h-4 w-24" />
-				) : (
-					"Unknown App"
-				)),
-			right: (
-				<Button
-					key={"open-menu"}
-					variant="outline"
-					size="sm"
-					className="md:hidden"
-					onClick={() => setMobileNavOpen(true)}
-					aria-label={t("openMenu", "Open menu")}
-				>
-					<MenuIcon className="w-4 h-4" />
-				</Button>
-			),
-		},
-		[events.data],
 	);
 
 	const usableEvents = useMemo(() => {
@@ -357,46 +225,6 @@ export default function Id({
 		return `/use?id=${id}&eventId=${fallbackEvent.id}`;
 	}, [id, events.data, routes.data, usableEvents]);
 
-	useEffect(() => {
-		const canUseApp = !!useAppHref;
-
-		update({
-			title:
-				metadata.data?.name ??
-				(metadata.isFetching ? (
-					<Skeleton className="h-4 w-24" />
-				) : (
-					"Unknown App"
-				)),
-			right: [
-				<Button
-					key={"open-menu"}
-					variant="outline"
-					size="sm"
-					className="md:hidden"
-					onClick={() => setMobileNavOpen(true)}
-					aria-label={t("openMenu", "Open menu")}
-				>
-					<MenuIcon className="w-4 h-4" />
-				</Button>,
-				...(canUseApp
-					? [
-							<Link key={"use-app"} href={useAppHref} className="md:hidden">
-								<Button
-									variant="default"
-									size="sm"
-									aria-label={t("useApp", "Use App")}
-								>
-									<SparklesIcon className="w-4 h-4" />
-									{t("useApp", "Use App")}
-								</Button>
-							</Link>,
-						]
-					: []),
-			],
-		});
-	}, [metadata.data?.name, metadata.isFetching, useAppHref, update, t]);
-
 	const { execute: executeEventHandler, isRunning: isQuickActionRunning } =
 		useQuickAction({
 			appId: id,
@@ -411,391 +239,38 @@ export default function Id({
 			},
 		});
 
-	// Storage and Data Studio own their vertical space; every other section scrolls.
-	const contentFillsHeight = configRouteFillsHeight(currentRoute);
-
-	// Rendered exactly once — a second copy for mobile would mount the whole page
-	// A section the nav locks must stay locked when reached another way — a
-	// pasted URL, the spotlight palette, a deep link from Home. The nav already
-	// resolved the gate for this route, so reuse its verdict here instead of
-	// letting the page mount and 403 its way to an empty screen.
-	const lockedSection = activeItem?.lock ? (
-		<SectionLockedPanel
-			feature={activeItem.label}
-			kind={activeItem.lock.kind}
-			description={activeItem.lock.reason}
-			missing={
-				activeItem.lock.kind === "permission" ? activeItem.lock.missing : []
+	return (
+		<ConfigShell
+			appId={id}
+			app={app.data}
+			metadata={metadata.data}
+			metadataLoading={metadata.isFetching}
+			items={visibleNavItems}
+			visibility={visibility}
+			useAppHref={useAppHref}
+			markedSections={hasActivePublicationRequest ? PUBLISHING_MARK : undefined}
+			onVisibilityChanged={unlockSection}
+			quickActions={
+				<QuickActionsMenu
+					events={events.data ?? []}
+					isRunning={isQuickActionRunning}
+					onRun={(event) => void executeEventHandler(event)}
+				/>
 			}
-			roleName={permissions.roleName}
-			action={
-				activeItem.lock.kind === "visibility" ? (
-					<Button onClick={() => openLockedItem(activeItem)}>
-						{t("unlockLabel", "Unlock {{label}}", { label: activeItem.label })}
-					</Button>
+			banner={
+				hasActivePublicationRequest &&
+				!currentRoute?.includes("/publication") &&
+				id ? (
+					<AppPublicationBanner
+						requests={publicationRequests.data ?? []}
+						onNavigate={() => {
+							router.push(configHref(CONFIG_ROUTES.publishing, id));
+						}}
+					/>
 				) : undefined
 			}
-		/>
-	) : null;
-
-	// twice, duplicating its effects, URL writes and IndexedDB persistence.
-	const pageContent = (
-		<Suspense
-			fallback={
-				<div className="space-y-4">
-					<Skeleton className="h-8 w-full" />
-					<Skeleton className="h-32 w-full" />
-					<Skeleton className="h-24 w-full" />
-				</div>
-			}
 		>
-			<div key={id ?? "missing-app"} className="contents">
-				{lockedSection ?? children}
-			</div>
-		</Suspense>
-	);
-
-	return (
-		<TooltipProvider>
-			<main className="flex overflow-hidden flex-col w-full p-4 sm:p-6 gap-4 sm:gap-6 flex-1 min-h-0 h-full">
-				{!isMaximized && (
-					<Card className="border-0 shadow-sm bg-gradient-to-r from-background to-muted/20 h-fit py-3 sm:py-4 hidden md:flex">
-						<CardContent className="p-4 py-0 flex flex-row items-center justify-between">
-							<Breadcrumb>
-								<BreadcrumbList>
-									<BreadcrumbItem>
-										<BreadcrumbLink
-											href="/library"
-											className="flex items-center gap-1"
-										>
-											<LayoutGridIcon className="w-3 h-3" />
-											{t("home", "Home")}
-										</BreadcrumbLink>
-									</BreadcrumbItem>
-									<BreadcrumbSeparator />
-									<BreadcrumbItem>
-										<BreadcrumbPage
-											className="font-medium flex flex-row items-center gap-2"
-											{...appDenProps({
-												kind: "app",
-												appId: id,
-												id,
-												label: metadata.data?.name,
-											})}
-										>
-											{workspaceBot && (
-												<BotWorkspaceAvatar bot={workspaceBot} size={22} />
-											)}
-											{metadata.isFetching ? (
-												<Skeleton className="h-4 w-24" />
-											) : (
-												metadata.data?.name
-											)}
-											{app.data?.visibility && (
-												<div className="bg-gray-600/40 dark:bg-background rounded-full">
-													<VisibilityIcon visibility={app.data?.visibility} />
-												</div>
-											)}
-										</BreadcrumbPage>
-									</BreadcrumbItem>
-								</BreadcrumbList>
-							</Breadcrumb>
-							<div className="flex items-center gap-2">
-								{useAppHref && (
-									<div className="hidden md:block">
-										<Link href={useAppHref} className="w-full">
-											<Button
-												size="sm"
-												className="flex items-center gap-2 w-full rounded-full px-4"
-											>
-												<SparklesIcon className="w-4 h-4" />
-												<h4 className="text-sm font-medium">
-													{t("useApp", "Use App")}
-												</h4>
-											</Button>
-										</Link>
-									</div>
-								)}
-
-								{/* Mobile "Use App" quick action */}
-								{useAppHref && (
-									<Link href={useAppHref} className="md:hidden">
-										<Button
-											variant="default"
-											size="sm"
-											aria-label={t("useApp", "Use App")}
-										>
-											<SparklesIcon className="w-4 h-4" />
-											{t("useApp", "Use App")}
-										</Button>
-									</Link>
-								)}
-
-								<Button
-									variant="outline"
-									size="sm"
-									className="md:hidden"
-									onClick={() => setMobileNavOpen(true)}
-									aria-label={t("openMenu", "Open menu")}
-								>
-									<MenuIcon className="w-4 h-4" />
-								</Button>
-							</div>
-						</CardContent>
-					</Card>
-				)}
-
-				{/* Mobile navigation dialog */}
-				<Dialog open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
-					<DialogContent className="sm:max-w-[480px] p-0 overflow-hidden">
-						<div className="p-4 border-b">
-							<DialogTitle>{t("navigation", "Navigation")}</DialogTitle>
-							<DialogDescription>
-								{t(
-									"quicklyJumpToSettingsSections",
-									"Quickly jump to settings sections",
-								)}
-							</DialogDescription>
-						</div>
-						<ScrollArea className="max-h-[70vh]">
-							<nav
-								className="flex flex-col gap-1 p-3"
-								key={id + (effectiveVisibility ?? "")}
-							>
-								{visibleNavItems.map((item) => (
-									<ConfigNavRow
-										key={item.href}
-										item={item}
-										appId={id ?? ""}
-										variant="mobile"
-										active={isConfigRouteActive(item.href, currentRoute)}
-										trailing={
-											item.href === "/library/config/publication" &&
-											hasActivePublicationRequest ? (
-												<span className="ml-auto w-2 h-2 rounded-full bg-primary shrink-0" />
-											) : undefined
-										}
-										onNavigate={() => setMobileNavOpen(false)}
-										onLockClick={openLockedItem}
-									/>
-								))}
-							</nav>
-						</ScrollArea>
-					</DialogContent>
-				</Dialog>
-
-				{/* A visibility lock is a door this account can open; a permission
-				    lock belongs to someone else, so it only explains itself. */}
-				{id && lockedItem?.lock?.kind === "visibility" && (
-					<VisibilityUpgradeDialog
-						appId={id}
-						open
-						onOpenChange={(open) => {
-							if (!open) setLockedItem(null);
-						}}
-						feature={lockedItem.label}
-						reason={lockedItem.lock.reason}
-						current={visibility}
-						target={lockedItem.lock.target}
-						onChanged={(next) => unlockSection(lockedItem, next)}
-					/>
-				)}
-
-				{lockedItem?.lock?.kind === "permission" && (
-					<PermissionLockDialog
-						open
-						onOpenChange={(open) => {
-							if (!open) setLockedItem(null);
-						}}
-						feature={lockedItem.label}
-						reason={lockedItem.lock.reason}
-						missing={lockedItem.lock.missing}
-						roleName={permissions.roleName}
-					/>
-				)}
-
-				<div
-					className={`grid w-full items-stretch gap-6 flex-1 overflow-hidden min-h-0 transition-all duration-300 ${isMaximized ? "grid-cols-1" : "md:grid-cols-[240px_1fr] lg:grid-cols-[260px_1fr]"}`}
-				>
-					{!isMaximized && (
-						<Card className="h-full max-h-full overflow-hidden py-2 hidden md:flex md:flex-col md:flex-grow order-2 md:order-1">
-							<CardContent className="flex-1 p-0 overflow-hidden">
-								<ScrollArea className="h-full px-3 flex-1">
-									{workspaceBot && (
-										<BotWorkspaceBlock
-											bot={workspaceBot}
-											onNavigate={(href) => router.push(href)}
-										/>
-									)}
-									<nav
-										className="flex flex-col gap-0.5 py-3"
-										key={id + (effectiveVisibility ?? "")}
-									>
-										{(() => {
-											let lastGroup = "";
-											return visibleNavItems.map((item) => {
-												const showGroupHeader = item.group !== lastGroup;
-												lastGroup = item.group;
-												return (
-													<div key={item.href}>
-														{showGroupHeader && (
-															<div className="text-[11px] font-semibold text-muted-foreground/70 uppercase tracking-wider px-3 pt-4 pb-1 first:pt-0">
-																{item.group}
-															</div>
-														)}
-														<ConfigNavRow
-															item={item}
-															appId={id ?? ""}
-															variant="sidebar"
-															withTooltip
-															active={isConfigRouteActive(
-																item.href,
-																currentRoute,
-															)}
-															trailing={
-																item.href === "/library/config/publication" &&
-																hasActivePublicationRequest ? (
-																	<span className="ml-auto w-2 h-2 rounded-full bg-primary shrink-0" />
-																) : undefined
-															}
-															onLockClick={openLockedItem}
-														/>
-													</div>
-												);
-											});
-										})()}
-									</nav>
-
-									<Separator className="my-4 mx-3" />
-
-									<div className="px-3">
-										<div className="flex items-center gap-2 mb-3">
-											<ZapIcon className="w-4 h-4 text-primary" />
-											<h4 className="text-sm font-medium">
-												{t("quickActions", "Quick Actions")}
-											</h4>
-										</div>
-										<div className="flex flex-col gap-2 pb-4">
-											{events.data &&
-											events.data.filter(
-												(e) => e.event_type === "quick_action" && e.active,
-											).length > 0 ? (
-												events.data
-													.filter(
-														(e) => e.event_type === "quick_action" && e.active,
-													)
-													.map((event) => (
-														<HoverCard
-															key={event.id}
-															openDelay={100}
-															closeDelay={100}
-														>
-															<HoverCardTrigger asChild>
-																<Button
-																	variant="outline"
-																	size="sm"
-																	className="justify-start gap-2 h-auto py-2 px-3"
-																	disabled={isQuickActionRunning(event.id)}
-																	aria-busy={isQuickActionRunning(event.id)}
-																	onClick={async () => {
-																		await executeEventHandler(event);
-																	}}
-																>
-																	{isQuickActionRunning(event.id) ? (
-																		<Loader2Icon className="w-3 h-3 animate-spin" />
-																	) : (
-																		<PlayCircleIcon className="w-3 h-3 text-green-600" />
-																	)}
-																	<span className="truncate text-xs">
-																		{event.name}
-																	</span>
-																</Button>
-															</HoverCardTrigger>
-															<HoverCardContent side="right" className="w-80">
-																<div className="space-y-2">
-																	<div>
-																		<h4 className="text-base font-medium">
-																			{event.name}
-																		</h4>
-																		<p className="text-sm text-muted-foreground">
-																			{event.description}
-																		</p>
-																	</div>
-																</div>
-															</HoverCardContent>
-														</HoverCard>
-													))
-											) : (
-												<p className="text-xs text-muted-foreground py-2">
-													{t(
-														"noQuickActionsAvailable",
-														"No quick actions available",
-													)}
-												</p>
-											)}
-										</div>
-									</div>
-								</ScrollArea>
-							</CardContent>
-						</Card>
-					)}
-
-					<Card
-						ref={contentRef}
-						className={`relative h-full max-h-full flex flex-col grow overflow-hidden min-h-0 transition-all duration-300 bg-transparent border-0 rounded-none py-0 shadow-none backdrop-blur-none md:border md:rounded-xl md:py-6 md:shadow-sm md:backdrop-blur-sm ${isMaximized ? "md:shadow-2xl" : ""} order-1 md:order-2`}
-					>
-						<div className="pointer-events-none absolute right-4 top-4 z-20 hidden md:block">
-							<div className="pointer-events-auto">
-								<Tooltip>
-									<TooltipTrigger asChild>
-										<Button
-											variant="ghost"
-											size="sm"
-											onClick={() => setIsMaximized(!isMaximized)}
-											className="h-8 w-8 p-0 bg-background/80 backdrop-blur-sm"
-										>
-											{isMaximized ? (
-												<Minimize2Icon className="w-4 h-4" />
-											) : (
-												<Maximize2Icon className="w-4 h-4" />
-											)}
-										</Button>
-									</TooltipTrigger>
-									<TooltipContent>
-										{isMaximized ? "Minimize" : "Maximize"}
-									</TooltipContent>
-								</Tooltip>
-							</div>
-						</div>
-						<CardContent className="flex-1 p-0 overflow-hidden min-h-0">
-							{hasActivePublicationRequest &&
-								!currentRoute?.includes("/publication") && (
-									<div className="px-3 pt-4 md:px-6 md:pr-16">
-										<AppPublicationBanner
-											requests={publicationRequests.data ?? []}
-											onNavigate={() => {
-												window.location.href = `/library/config/publication?id=${id}`;
-											}}
-										/>
-									</div>
-								)}
-							{contentFillsHeight ? (
-								<div className="h-full flex flex-col">
-									<div className="flex-1 min-h-0 overflow-hidden px-3 pb-4 md:p-6 md:pt-4 md:pr-16">
-										{pageContent}
-									</div>
-								</div>
-							) : (
-								<div className="h-full overflow-y-auto">
-									<div className="px-3 pb-4 md:p-6 md:pt-4 md:pr-16">
-										{pageContent}
-									</div>
-								</div>
-							)}
-						</CardContent>
-					</Card>
-				</div>
-			</main>
-		</TooltipProvider>
+			{children}
+		</ConfigShell>
 	);
 }

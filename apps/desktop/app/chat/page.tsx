@@ -1,22 +1,56 @@
 "use client";
 
-import { BOTS_ROUTE } from "@flow-like/flow-like-ui/components/bots-tab/dock-selection";
-import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect } from "react";
+import { FocusedChatView } from "@flow-like/flow-like-ui/components/global-chat/focused-chat-view";
+import { getApiOrigin } from "@flow-like/flow-like-ui/lib/api-url";
+import { useBackend } from "@flow-like/flow-like-ui/state/backend-state";
+import { useSearchParams } from "next/navigation";
+import { Suspense } from "react";
+import { useAuth } from "react-oidc-context";
+import { NativeVoiceInput } from "../../components/native-voice-input";
+
+export default function ChatPage() {
+	return (
+		<Suspense fallback={null}>
+			<ChatPageContent />
+		</Suspense>
+	);
+}
+
+/** Drops only `?voice=`, so the chat stays open. */
+function closeVoiceInput() {
+	const params = new URLSearchParams(window.location.search);
+	params.delete("voice");
+	const query = params.toString();
+	const { pathname } = window.location;
+	window.history.replaceState(
+		null,
+		"",
+		query ? `${pathname}?${query}` : pathname,
+	);
+}
 
 /**
- * The Bots tab moved from `/chat` to `/bots`. A static export has no server redirects, so this
- * forwards on the client, keeping `?voice=`, `?bot=`, `?conversation=` and anything else the
- * link carried.
+ * `/chat?conversation=` shows one chat, `/chat?bot=` that bot's main chat; without either it is the
+ * Assistant's. `?panel=` opens the bot's panel on that tab.
  */
-export default function Page() {
-	const router = useRouter();
-	const searchParams = useSearchParams();
+function ChatPageContent() {
+	const params = useSearchParams();
+	const backend = useBackend();
+	const auth = useAuth();
+	const conversationId = params.get("conversation")?.trim() || null;
+	const botId = params.get("bot")?.trim() || null;
 
-	useEffect(() => {
-		const query = searchParams.toString();
-		router.replace(`${BOTS_ROUTE}${query ? `?${query}` : ""}`);
-	}, [router, searchParams]);
-
-	return null;
+	const scope = JSON.stringify([
+		getApiOrigin(backend.profile),
+		backend.profile?.id ?? "",
+		(auth.isAuthenticated ? auth.user?.profile.sub : undefined) ?? "local",
+	]);
+	return (
+		<main className="flex flex-col flex-1 w-full min-h-0 overflow-hidden bg-background">
+			{params.get("voice") === "1" && (
+				<NativeVoiceInput key={scope} scope={scope} onClose={closeVoiceInput} />
+			)}
+			<FocusedChatView conversationId={conversationId} botId={botId} />
+		</main>
+	);
 }

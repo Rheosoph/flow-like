@@ -12,8 +12,8 @@
 //! the optional scientific CPython build) and JavaScript (QuickJS-NG for WASI). Interpreters are
 //! not bundled: [`SandboxRuntime::prepare`] downloads a pinned, sha256-verified copy into
 //! `<data_dir>` (default: the app cache dir, see [`default_data_dir`]) on first use and
-//! precompiles it for the host. iOS refuses with [`NOT_AVAILABLE_ON_DEVICE`] until a pulley64
-//! artifact exists.
+//! precompiles it for the host. iOS may not map executable memory, so there it compiles to Pulley
+//! bytecode, which Wasmtime interprets.
 
 pub mod artifact;
 mod files;
@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::{OnceCell, Semaphore};
@@ -46,8 +46,6 @@ pub use artifact::{
     PYTHON_ARTIFACT, QUICKJS_ARTIFACT, RuntimeArtifact, RuntimeBundle, SCIENTIFIC_PYTHON_BUNDLE,
 };
 pub use files::validate_relative_path;
-
-pub const NOT_AVAILABLE_ON_DEVICE: &str = "Code execution is not available on this device yet.";
 
 const JS_BOOTSTRAP_SCRIPT: &str = include_str!("bootstrap.js");
 
@@ -168,6 +166,8 @@ pub enum NetworkPolicy {
 pub struct SandboxLimits {
     pub wall_time: Duration,
     pub memory_bytes: usize,
+    /// Not metered on iOS: fuel checks cost Pulley a quarter of its speed. `wall_time` still
+    /// stops a run there.
     pub fuel: Option<u64>,
     pub max_output_bytes: usize,
     pub max_input_bytes: u64,
@@ -317,13 +317,6 @@ pub fn shared_runtime() -> Arc<SandboxRuntime> {
         .clone()
 }
 
-pub fn platform_support(platform: &str) -> std::result::Result<(), &'static str> {
-    match platform {
-        "ios" => Err(NOT_AVAILABLE_ON_DEVICE),
-        _ => Ok(()),
-    }
-}
-
 struct Prepared {
     runtime: Arc<PyodideRuntime>,
     spec: GuestSpec,
@@ -363,14 +356,7 @@ impl SandboxRuntime {
         }
     }
 
-    pub fn is_supported(&self) -> bool {
-        platform_support(self.config.platform).is_ok()
-    }
-
     pub fn languages(&self) -> Vec<LanguageInfo> {
-        if !self.is_supported() {
-            return Vec::new();
-        }
         vec![
             LanguageInfo {
                 language: Language::Python,
@@ -402,7 +388,6 @@ impl SandboxRuntime {
     }
 
     pub async fn prepare(&self, language: Language) -> Result<()> {
-        platform_support(self.config.platform).map_err(|reason| anyhow!(reason))?;
         let interpreter = match language {
             Language::Python => Interpreter::Python,
             Language::JavaScript => Interpreter::JavaScript,
@@ -411,7 +396,6 @@ impl SandboxRuntime {
     }
 
     pub async fn prepare_packages(&self) -> Result<()> {
-        platform_support(self.config.platform).map_err(|reason| anyhow!(reason))?;
         self.prepared(Interpreter::Scientific).await.map(|_| ())
     }
 
@@ -471,10 +455,16 @@ impl SandboxRuntime {
                     )
                 }
             };
+            let pulley = self.config.platform == "ios";
             let runtime = PyodideRuntime::new(RuntimeConfig {
                 wasm_binary_path: Some(wasm),
-                aot_cache_dir: Some(self.config.data_dir.join("aot")),
-                fuel_metering: true,
+                aot_cache_dir: Some(self.config.data_dir.join(if pulley {
+                    "aot-pulley64"
+                } else {
+                    "aot"
+                })),
+                fuel_metering: !pulley,
+                pulley,
             })?;
             runtime.compiled_module().await?;
             Ok(Arc::new(Prepared {
@@ -489,9 +479,6 @@ impl SandboxRuntime {
 
     pub async fn run(&self, mut request: SandboxRequest) -> SandboxResponse {
         let started = Instant::now();
-        if let Err(reason) = platform_support(self.config.platform) {
-            return SandboxResponse::failed(SandboxStatus::Unavailable, reason, started);
-        }
         let interpreter = match resolve_interpreter(&request) {
             Ok(interpreter) => interpreter,
             Err(message) => return SandboxResponse::failed(SandboxStatus::Error, message, started),

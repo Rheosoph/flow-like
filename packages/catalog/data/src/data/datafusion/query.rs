@@ -1,17 +1,19 @@
 use crate::data::datafusion::session::DataFusionSession;
 use crate::data::excel::CSVTable;
 use crate::data::query_params as params;
-#[cfg(feature = "execute")]
-use flow_like::flow::execution::LogLevel;
 use flow_like::flow::{
     board::Board,
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeEffect, NodeLogic},
     pin::ValueType,
     variable::VariableType,
 };
+#[cfg(feature = "execute")]
+use flow_like::flow::{cell::Cell, execution::LogLevel};
 pub use flow_like_catalog_data_support::data::datafusion::query::*;
 use flow_like_types::{async_trait, json::json};
+#[cfg(feature = "execute")]
+use std::sync::Arc;
 
 #[crate::register_node]
 #[derive(Default)]
@@ -93,14 +95,7 @@ impl NodeLogic for SqlQueryNode {
             VariableType::Integer,
         );
 
-        node.scores = Some(NodeScores {
-            privacy: 10,
-            security: 10,
-            performance: 8,
-            governance: 9,
-            reliability: 8,
-            cost: 10,
-        });
+        node.set_effects(&[NodeEffect::ReadsData, NodeEffect::ExecutesCode]);
 
         node
     }
@@ -133,11 +128,24 @@ impl NodeLogic for SqlQueryNode {
         let df = params::bind(df, &query_params)?;
         let batches = df.collect().await?;
 
-        let (csv_table, rows) = batches_to_table_and_rows(&batches)?;
-        let row_count = csv_table.row_count() as i64;
-
-        context.set_pin_value("table", json!(csv_table)).await?;
-        context.set_pin_value("rows", json!(rows)).await?;
+        let row_count = match QueryResultCell::pair(&batches)? {
+            Some((table, rows)) => {
+                let row_count = rows.row_count() as i64;
+                context
+                    .set_pin_cell("table", Cell::Table(Arc::new(table)))
+                    .await?;
+                context
+                    .set_pin_cell("rows", Cell::Table(Arc::new(rows)))
+                    .await?;
+                row_count
+            }
+            None => {
+                let (csv_table, rows) = batches_to_table_and_row_values(&batches)?;
+                context.set_pin_value("table", json!(csv_table)).await?;
+                context.set_pin_value("rows", rows).await?;
+                csv_table.row_count() as i64
+            }
+        };
         context.set_pin_value("row_count", json!(row_count)).await?;
 
         context.activate_exec_pin("exec_out").await?;

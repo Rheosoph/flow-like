@@ -1182,6 +1182,7 @@ pub(crate) async fn ask_result_transcript<C: ConnectionTrait>(
         addressed: true,
         topic_at: None,
         trail: None,
+        last_turn: None,
         reads: Default::default(),
         talking_with: None,
     })

@@ -4,7 +4,7 @@ use super::{
     ModelLogic, UsageReportingMode, extract_headers,
     media::{self, MediaDialect},
     merge_additional_params, output_budget_as_body_param,
-    prompt_cache::{CacheBreakpoints, CacheDialect, is_openrouter_claude},
+    prompt_cache::{CacheBreakpoints, CacheDialect},
     user_media::{self, leading_bytes},
 };
 use crate::authorization::AuthorizedHttpClient;
@@ -74,12 +74,12 @@ impl OpenRouterModel {
         )
     }
 
-    /// A hosted Bit through the Flow-Like API. Its requests name the Bit, so `upstream_model`,
-    /// the model its catalog entry names, decides whether a stable system head is cached.
+    /// A hosted Bit through the Flow-Like API. Its requests name the Bit, not its model, so
+    /// `claude` (see `prompt_cache::hosted_routes_to_claude`) decides whether a stable system head is cached.
     pub async fn from_provider_with_authorizer(
         provider: &ModelProvider,
         authorizer: Option<Arc<dyn RequestAuthorizer>>,
-        upstream_model: Option<&str>,
+        claude: bool,
     ) -> anyhow::Result<Self> {
         let http_client = match authorizer {
             Some(authorizer) => AuthorizedHttpClient::new(
@@ -95,8 +95,8 @@ impl OpenRouterModel {
                     })?,
             )?,
             None => AuthorizedHttpClient::default(),
-        };
-        let claude = upstream_model.is_some_and(is_openrouter_claude);
+        }
+        .hosted_relay();
         Self::with_http_client(
             provider,
             CacheBreakpoints::new(http_client, CacheDialect::OpenRouter { claude }),
@@ -231,6 +231,7 @@ mod tests {
     use super::*;
     use crate::history::{Content, ContentType, HistoryMessage, MessageContent, Role};
     use crate::llm::LLMCallback;
+    use crate::llm::prompt_cache::hosted_routes_to_claude;
     use crate::llm::test_support::{chat_completion, json_response, serve_once, sse_response};
     use crate::response_chunk::ResponseChunk;
     use rig::completion::Completion;
@@ -416,6 +417,128 @@ mod tests {
         wire_body(&server.await.unwrap());
         assert_eq!(response.choices[0].finish_reason, "stop");
         assert_eq!(response.content().as_deref(), Some("Done."));
+    }
+
+    fn media_parts(response: &crate::response::Response) -> Vec<Content> {
+        response.choices[0]
+            .message
+            .content_parts
+            .iter()
+            .filter(|part| !matches!(part, Content::Text { .. }))
+            .cloned()
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_spoken_answer_streams_back_as_one_wav_part_and_its_transcript() {
+        use crate::history::OutputModality;
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+
+        let pcm: Vec<u8> = (0..4_800i16).flat_map(i16::to_le_bytes).collect();
+        let (first, second) = pcm.split_at(4_000);
+        let (endpoint, server) = serve_once(sse_response(&[
+            stream_chunk(
+                json!({"role": "assistant", "content": null, "audio": {
+                    "id": "audio_or", "transcript": "Hel", "data": STANDARD.encode(first),
+                }}),
+                Value::Null,
+            ),
+            stream_chunk(
+                json!({"audio": {"transcript": "lo.", "data": STANDARD.encode(second)}}),
+                json!("stop"),
+            ),
+            stream_usage(42),
+        ]))
+        .await;
+        let (callback, chunks) = recording_callback();
+        let mut history = budgeted_history();
+        history.stream = Some(false);
+        history.set_output_modalities(&[OutputModality::Audio], Some("nova".to_string()));
+
+        let response = model(&endpoint)
+            .await
+            .invoke(&history, Some(callback))
+            .await
+            .unwrap();
+
+        let body = wire_body(&server.await.unwrap());
+        assert_eq!(body["stream"], true);
+        assert_eq!(body["modalities"], json!(["text", "audio"]));
+        assert_eq!(body["audio"], json!({"voice": "nova", "format": "pcm16"}));
+        assert_eq!(response.content().as_deref(), Some("Hello."));
+        let media = media_parts(&response);
+        let [
+            Content::Audio {
+                audio_url,
+                media_type,
+                additional_params,
+                ..
+            },
+        ] = media.as_slice()
+        else {
+            panic!("one spoken part: {media:?}");
+        };
+        assert_eq!(media_type.as_deref(), Some("audio/wav"));
+        assert_eq!(
+            crate::media_capture::pcm16_of_wav_data_url(audio_url),
+            Some(STANDARD.encode(&pcm))
+        );
+        assert_eq!(
+            additional_params.clone().unwrap(),
+            json!({"transcript": "Hello.", "id": "audio_or"})
+        );
+        let chunks = chunks.lock().unwrap();
+        let streamed_audio = chunks
+            .iter()
+            .flat_map(|chunk| &chunk.choices)
+            .filter_map(|choice| choice.delta.as_ref()?.content_parts.as_ref())
+            .flatten()
+            .filter(|part| matches!(part, Content::Audio { .. }))
+            .count();
+        assert_eq!(streamed_audio, 1, "the caller hears the answer once");
+        assert_eq!(
+            chunks
+                .last()
+                .and_then(ResponseChunk::finish_reason)
+                .as_deref(),
+            Some("stop")
+        );
+    }
+
+    #[tokio::test]
+    async fn drawn_images_stream_back_as_image_parts() {
+        use crate::history::OutputModality;
+
+        const DRAWING: &str = "data:image/png;base64,iVBORw0KGgo=";
+        let (endpoint, server) = serve_once(sse_response(&[
+            stream_chunk(
+                json!({"role": "assistant", "content": "Here is the cat."}),
+                Value::Null,
+            ),
+            stream_chunk(
+                json!({"images": [{"type": "image_url", "image_url": {"url": DRAWING}}]}),
+                json!("stop"),
+            ),
+            stream_usage(42),
+        ]))
+        .await;
+        let mut history = budgeted_history();
+        history.stream = Some(false);
+        history.set_output_modalities(&[OutputModality::Image], None);
+
+        let response = model(&endpoint).await.invoke(&history, None).await.unwrap();
+
+        let body = wire_body(&server.await.unwrap());
+        assert_eq!(body["stream"], true, "a drawn answer always streams");
+        assert_eq!(body["modalities"], json!(["text", "image"]));
+        assert!(body.get("audio").is_none());
+        assert_eq!(response.content().as_deref(), Some("Here is the cat."));
+        let media = media_parts(&response);
+        let [Content::Image { image_url, .. }] = media.as_slice() else {
+            panic!("one drawing: {media:?}");
+        };
+        assert_eq!(image_url.url, DRAWING);
+        assert_eq!(image_url.media_type.as_deref(), Some("image/png"));
     }
 
     fn priced(mut frame: Value, cost: f64) -> Value {
@@ -681,9 +804,13 @@ mod tests {
     const STABLE: &str = "You are Ada, one of your owner's bots.\n\n## WHAT YOU CAN DO\nSearch.";
     const CONTEXT: &str = "## CONTEXT\nIt is Friday, 09:30.";
 
-    /// The body of one bot-turn call. `upstream` builds the client for a hosted Bit whose catalog
-    /// names that model; `stable` runs the call with that stable system head.
-    async fn bot_turn_body(upstream: Option<&str>, model_id: &str, stable: Option<&str>) -> String {
+    /// The body of one bot-turn call. `hosted_claude` builds the client for a hosted Bit that
+    /// routes to Claude or not; `stable` runs the call with that stable system head.
+    async fn bot_turn_body(
+        hosted_claude: Option<bool>,
+        model_id: &str,
+        stable: Option<&str>,
+    ) -> String {
         let (endpoint, server) =
             serve_once(json_response(chat_completion(model_id, "stop", 1))).await;
         let provider = ModelProvider {
@@ -697,12 +824,10 @@ mod tests {
                 ("endpoint".to_string(), json!(endpoint)),
             ])),
         };
-        let model = match upstream {
-            Some(upstream) => {
-                OpenRouterModel::from_provider_with_authorizer(&provider, None, Some(upstream))
-                    .await
-                    .unwrap()
-            }
+        let model = match hosted_claude {
+            Some(claude) => OpenRouterModel::from_provider_with_authorizer(&provider, None, claude)
+                .await
+                .unwrap(),
             None => OpenRouterModel::from_provider(&provider, ProviderEgress::Open)
                 .await
                 .unwrap(),
@@ -736,9 +861,10 @@ mod tests {
 
     #[tokio::test]
     async fn claude_bot_turns_cache_the_stable_head_direct_and_hosted() {
-        for (upstream, model_id) in [(None, MODEL), (Some(MODEL), "bit-id")] {
+        let hosted = hosted_routes_to_claude(None, Some(MODEL), None);
+        for (hosted_claude, model_id) in [(None, MODEL), (Some(hosted), "bit-id")] {
             let body: Value =
-                serde_json::from_str(&bot_turn_body(upstream, model_id, Some(STABLE)).await)
+                serde_json::from_str(&bot_turn_body(hosted_claude, model_id, Some(STABLE)).await)
                     .unwrap();
 
             assert_eq!(body["model"], model_id);
@@ -762,15 +888,35 @@ mod tests {
 
     #[tokio::test]
     async fn other_models_send_the_same_bytes_with_or_without_a_stable_head() {
-        for (upstream, model_id) in [
+        let gpt_preset = hosted_routes_to_claude(None, Some("@preset/gpt-fast"), Some("gpt-6-2"));
+        assert!(!gpt_preset);
+        for (hosted_claude, model_id) in [
             (None, "openai/gpt-4o-mini"),
-            (Some("openai/gpt-4o-mini"), "bit-id"),
+            (Some(false), "bit-id"),
+            (Some(gpt_preset), "bit-id"),
             (None, "bit-id"),
         ] {
-            let plain = bot_turn_body(upstream, model_id, None).await;
-            let scoped = bot_turn_body(upstream, model_id, Some(STABLE)).await;
-            assert_eq!(plain, scoped, "{model_id} upstream={upstream:?}");
+            let plain = bot_turn_body(hosted_claude, model_id, None).await;
+            let scoped = bot_turn_body(hosted_claude, model_id, Some(STABLE)).await;
+            assert_eq!(plain, scoped, "{model_id} hosted={hosted_claude:?}");
             assert!(!plain.contains("cache_control"), "{plain}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_claude_preset_bit_caches_the_stable_head() {
+        let params = HashMap::new();
+        for (params, slug) in [
+            (Some(&params), Some("claude-sonnet-5-5")),
+            (
+                Some(&HashMap::from([("routes_to_claude".into(), json!(true))])),
+                None,
+            ),
+        ] {
+            let claude = hosted_routes_to_claude(params, Some("@preset/claude-sonnet"), slug);
+            assert!(claude, "{slug:?}");
+            let body = bot_turn_body(Some(claude), "bit-id", Some(STABLE)).await;
+            assert_eq!(body.matches("cache_control").count(), 2, "{body}");
         }
     }
 }

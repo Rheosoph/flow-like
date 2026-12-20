@@ -28,6 +28,7 @@ chrono.workspace = true
 chrono-tz.workspace = true
 parking_lot = "0.12"
 cron = "0.15"
+blake3.workspace = true
 tokio = { workspace = true, features = ["sync"] }
 
 # AWS SDK (optional)

@@ -16,7 +16,7 @@ chrono.workspace = true
 flow-like = { workspace = true, features = ["flow-runtime", "model"] }
 flow-like-azure-data = { workspace = true, features = ["postgres"] }
 flow-like-db.workspace = true
-flow-like-file-accounting.workspace = true
+flow-like-file-accounting = { workspace = true, features = ["forward"] }
 flow-like-storage.workspace = true
 flow-like-catalog = { workspace = true, default-features = false, features = ["server"] }
 flow-like-compiler.workspace = true

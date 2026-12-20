@@ -287,6 +287,7 @@ fn profile_model_to_core(model: profile::Model) -> Profile {
             .shortcuts
             .and_then(|value| serde_json::from_value(value).ok()),
         hidden_bots: model.hidden_bots.unwrap_or_default().into(),
+        pinned_bots: model.pinned_bots.unwrap_or_default().into(),
         theme: model.theme,
         home_layout: model.home_layout,
         home_default_id: model.home_default_id,
@@ -602,6 +603,8 @@ mod profile_model_access_tests {
             max_runtime_ms: -1,
             max_concurrent_executions: -1,
             max_ai_cost_micros: -1,
+            min_cron_interval_secs: 60,
+            pause_dormant_schedules: false,
             execution_tier: "SHARED".to_string(),
             max_total_size: 0,
             max_llm_cost: 0,
@@ -895,6 +898,13 @@ impl ServerPlatformBridge {
                 ))
             }
         }
+    }
+
+    /// The bot tools a bot turn's call of `tool_name` runs on, for warming what it will use.
+    fn warmed_bot_tools(&self, tool_name: &str) -> Option<&Arc<crate::bot_tools::BotToolsHost>> {
+        self.bot_tools
+            .as_ref()
+            .filter(|host| self.bot && host.handles(tool_name))
     }
 
     fn tool_spec(&self, tool_name: &str) -> Option<PlatformToolSpec> {
@@ -1307,6 +1317,18 @@ impl PlatformToolBridge for ServerPlatformBridge {
         self.bot_tools.as_ref()?.secret(name).await
     }
 
+    async fn prewarm(&self, tool_name: &str) {
+        if let Some(bot_tools) = self.warmed_bot_tools(tool_name) {
+            bot_tools.prewarm(tool_name);
+        }
+    }
+
+    async fn prewarm_call(&self, tool_name: &str, arguments: &Value) {
+        if let Some(bot_tools) = self.warmed_bot_tools(tool_name) {
+            bot_tools.prewarm_call(tool_name, arguments);
+        }
+    }
+
     async fn call(&self, tool_name: &str, arguments: Value) -> String {
         let Some(spec) = self.tool_spec(tool_name) else {
             return json!({
@@ -1614,6 +1636,7 @@ pub(crate) fn assistant_rate(
         serving_request_micro_usd: 1,
         max_request_ms: max_runtime_ms,
         routed_models: Default::default(),
+        modalities: Default::default(),
     };
     if use_worker {
         crate::routes::chat::hosted_worker::apply_worker_tariff(&mut rate);
@@ -1831,22 +1854,66 @@ pub(crate) async fn run_global_chat(
         return Err(answers_on_its_host(bot));
     }
     let mut live_call = false;
+    let mut trigger_files = Vec::new();
+    let mut trigger_entry = None;
     if let (Some(bot), Some(interactive)) = (&mut bot, &mut interactive_turn) {
-        let facts = interactive.trigger_facts(&state).await?;
+        interactive.ensure_owner(&sub)?;
+        let (trigger, (trail, last_turn)) = flow_like_types::tokio::join!(
+            interactive.trigger_entry(&state),
+            interactive.read_trail(&state)
+        );
+        let trigger = trigger?;
+        let facts = interactive.facts_of(trigger.as_ref());
+        trigger_files = interactive.files_of(trigger.as_ref());
         bot.context.ephemeral_user_context = facts.ephemeral_user_context;
         bot.context.live_call = facts.live_call;
         bot.context.host_tools = std::mem::take(&mut bot.context.host_tools)
             .with_conversation_key(interactive.turn.conversation_id.clone())
+            .with_last_turn(last_turn)
             .with_compaction_requested(payload.compact_context);
         live_call = facts.live_call;
         if !bot.context.ephemeral_user_context
-            && let Some(trail) = interactive.open_trail(&state).await
+            && let Some(trail) = trail
         {
+            interactive.trail = Some(trail.clone());
             bot.context.host_tools = std::mem::take(&mut bot.context.host_tools).with_trail(trail);
         }
         if !bot.context.ephemeral_user_context {
             bot.context.host_tools = std::mem::take(&mut bot.context.host_tools)
                 .with_reply_files(interactive.reply_files.clone());
+        }
+        trigger_entry = trigger;
+    }
+    if let (Some(bot), Some(interactive)) = (&bot, &interactive_turn)
+        && !live_call
+        && reserved.is_none()
+        && !bot.context.ephemeral_user_context
+    {
+        let extra_attachments = payload
+            .attachments_manifest
+            .as_ref()
+            .is_some_and(|manifest| !manifest.is_empty())
+            || payload
+                .current_images
+                .as_ref()
+                .is_some_and(|images| !images.is_empty())
+            || payload
+                .attachment_urls
+                .as_ref()
+                .is_some_and(|urls| !urls.is_empty());
+        let outcome = interactive
+            .quick_reply(&state, trigger_entry.as_ref(), bot, extra_attachments)
+            .await;
+        if outcome != crate::bot_host::interactive::QuickOutcome::Answer {
+            return quick_reply_response(
+                &state,
+                &sub,
+                bot.model.decision.as_deref().unwrap_or_default(),
+                &interactive.turn.trigger_message_id,
+                payload.scope,
+                outcome,
+            )
+            .await;
         }
     }
     if let Some(bot) = &mut bot {
@@ -2021,42 +2088,61 @@ pub(crate) async fn run_global_chat(
     let hold = interactive_turn
         .as_ref()
         .map(|interactive| interactive.hold(&state));
-    let memory_turn = match (&mut bot, &interactive_turn) {
-        (Some(bot), Some(interactive)) => {
-            let wrote = Arc::new(std::sync::atomic::AtomicBool::new(false));
-            let opened = crate::bot_host::memory::open_turn(
-                &state,
-                &flow_like_state,
-                &profile,
-                &bot.context,
-                &selected_model,
-                &interactive.turn,
-                &token,
-                &wrote,
-            )
-            .await;
-            if let Some(opened) = &opened {
-                bot.context.host_tools =
-                    opened.host_tools(std::mem::take(&mut bot.context.host_tools));
+    let reads_started = std::time::Instant::now();
+    let attachments_manifest = flow_like::flow::copilot::with_stored_files(
+        payload.attachments_manifest.as_deref().unwrap_or_default(),
+        &trigger_files,
+    );
+    let wrote = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (opened, legacy_memory_policy, (attachments_manifest, attached_files)) = flow_like_types::tokio::join!(
+        async {
+            match (&bot, &interactive_turn) {
+                (Some(bot), Some(interactive)) => {
+                    crate::bot_host::memory::open_turn(
+                        &state,
+                        &flow_like_state,
+                        &profile,
+                        &bot.context,
+                        &selected_model,
+                        &interactive.turn,
+                        &token,
+                        &wrote,
+                    )
+                    .await
+                }
+                _ => None,
             }
-            opened
+        },
+        async {
+            match (&bot, &interactive_turn) {
+                (Some(bot), Some(interactive)) => crate::bot_host::memory::memory_policy(
+                    &state.db,
+                    &interactive.turn.conversation_id,
+                    &interactive.turn.owner_id,
+                    &bot.context.bot_id,
+                )
+                .await
+                .ok()
+                .flatten()
+                .map(|policy| (policy.use_owner_memory, policy.room))
+                .unwrap_or((false, false)),
+                _ => (true, false),
+            }
+        },
+        async {
+            match &bot {
+                Some(_) => attachments::with_turn_files(&state, &sub, attachments_manifest).await,
+                None => (attachments_manifest, Default::default()),
+            }
+        }
+    );
+    let reads_ms = reads_started.elapsed().as_millis() as u64;
+    let memory_turn = match (&mut bot, opened) {
+        (Some(bot), Some(opened)) => {
+            bot.context.host_tools = opened.host_tools(std::mem::take(&mut bot.context.host_tools));
+            Some(opened)
         }
         _ => None,
-    };
-
-    let legacy_memory_policy = match (&bot, &interactive_turn) {
-        (Some(bot), Some(interactive)) => crate::bot_host::memory::memory_policy(
-            &state.db,
-            &interactive.turn.conversation_id,
-            &interactive.turn.owner_id,
-            &bot.context.bot_id,
-        )
-        .await
-        .ok()
-        .flatten()
-        .map(|policy| (policy.use_owner_memory, policy.room))
-        .unwrap_or((false, false)),
-        _ => (true, false),
     };
 
     // Profile-scoped semantic memory, enabled only when the client selected an embedding model.
@@ -2111,18 +2197,6 @@ pub(crate) async fn run_global_chat(
         _ => None,
     };
 
-    let trigger_files = match &interactive_turn {
-        Some(interactive) => interactive.trigger_files(&state).await?,
-        None => Vec::new(),
-    };
-    let attachments_manifest = flow_like::flow::copilot::with_stored_files(
-        payload.attachments_manifest.as_deref().unwrap_or_default(),
-        &trigger_files,
-    );
-    let (attachments_manifest, attached_files) = match &bot {
-        Some(_) => attachments::with_turn_files(&state, &sub, attachments_manifest).await,
-        None => (attachments_manifest, Default::default()),
-    };
     let context_input = PlatformContextInput {
         user_context: payload.user_context.as_deref(),
         active_profile: Some((profile.name.as_str(), profile.id.as_str())),
@@ -2179,38 +2253,42 @@ pub(crate) async fn run_global_chat(
     let bridge: Arc<dyn PlatformToolBridge> = Arc::new(match &bot {
         Some(bot) => {
             let principal = metered_bot.as_ref();
-            let bot_tools = crate::bot_tools::turn_host(
-                &state,
-                &sub,
-                principal.map_or(run_id.as_str(), |principal| principal.turn_id.as_str()),
-                &bot.context,
-                &profile,
-                &flow_like_state,
-                &selected_model,
-                token.clone(),
-                crate::routes::bots::tool_grants::rows_for_owner(&state, &bot.context.bot_id, &sub),
-                principal.and_then(|principal| principal.conv_id.as_deref()),
-                interactive_turn
-                    .as_ref()
-                    .map(|turn| turn.turn.conversation_id.as_str()),
-                Some(flow_like_bot_tools::TurnSite::OwnerLive),
-                attached_files,
-            )
-            .await;
+            let (bot_tools, assistant_model) = flow_like_types::tokio::join!(
+                crate::bot_tools::turn_host(
+                    &state,
+                    &sub,
+                    principal.map_or(run_id.as_str(), |principal| principal.turn_id.as_str()),
+                    &bot.context,
+                    &profile,
+                    &flow_like_state,
+                    &selected_model,
+                    token.clone(),
+                    crate::routes::bots::tool_grants::rows_for_owner(
+                        &state,
+                        &bot.context.bot_id,
+                        &sub
+                    ),
+                    principal.and_then(|principal| principal.conv_id.as_deref()),
+                    interactive_turn
+                        .as_ref()
+                        .map(|turn| turn.turn.conversation_id.as_str()),
+                    Some(flow_like_bot_tools::TurnSite::OwnerLive),
+                    attached_files,
+                ),
+                crate::routes::bots::runtime::server_assistant_model(
+                    &state,
+                    &sub,
+                    &flow_like_state,
+                    &profile,
+                    bot.context.subtask_model.as_deref(),
+                    &selected_model.id,
+                )
+            );
             let bridge = if bot.context.toolset == BotToolset::Capabilities {
                 ServerPlatformBridge::bot(channel.clone(), frames_tx.clone())
             } else {
                 ServerPlatformBridge::orchestrator(channel.clone(), frames_tx.clone())
             };
-            let assistant_model = crate::routes::bots::runtime::server_assistant_model(
-                &state,
-                &sub,
-                &flow_like_state,
-                &profile,
-                bot.context.subtask_model.as_deref(),
-                &selected_model.id,
-            )
-            .await;
             bridge
                 .with_bot_tools(bot_tools)
                 .with_assistant_model(assistant_model)
@@ -2337,7 +2415,11 @@ pub(crate) async fn run_global_chat(
                 route = "interactive",
                 turn_id = %interactive.turn.id,
                 bot_id = %interactive.turn.bot_id,
+                queued_ms = chrono::Utc::now().timestamp_millis()
+                    - interactive.turn.created_at.timestamp_millis()
+                    - request_started.elapsed().as_millis() as i64,
                 prep_ms,
+                reads_ms,
                 first_token_ms = (first_token != u64::MAX).then_some(first_token),
                 total_ms = request_started.elapsed().as_millis() as u64,
                 model = %model_label,
@@ -2439,6 +2521,53 @@ pub(crate) async fn run_global_chat(
             .interval(Duration::from_secs(15)),
     );
     Ok(<Sse<_> as axum::response::IntoResponse>::into_response(sse))
+}
+
+/// The stream of a 1:1 turn the cheap decision ended without the main model: a reaction frame
+/// the chat shows on the user's message, or nothing at all, then an empty final answer.
+async fn quick_reply_response(
+    state: &AppState,
+    sub: &str,
+    model_id: &str,
+    trigger_message_id: &str,
+    scope: CopilotScope,
+    outcome: crate::bot_host::interactive::QuickOutcome,
+) -> Result<axum::response::Response, ApiError> {
+    let run_id = next_run_id();
+    let channel = build_chat_channel(state, &run_id, sub).await?;
+    let run = run_event_payload(&run_id, &channel.handle(), model_id).to_string();
+    channel.close().await;
+    let reaction = match outcome {
+        crate::bot_host::interactive::QuickOutcome::Reacted(emoji) => {
+            Some(flow_like::flow::copilot::stream::stream_frame(
+                "reaction",
+                &json!({ "emoji": emoji, "target": trigger_message_id }),
+            ))
+        }
+        _ => None,
+    };
+    let done = serde_json::to_string(&UnifiedCopilotResponse {
+        message: String::new(),
+        commands: Vec::new(),
+        components: Vec::new(),
+        canvas_settings: None,
+        root_component_id: None,
+        flowscript_workspace: None,
+        flow_ir_commit: None,
+        suggestions: Vec::new(),
+        active_scope: scope,
+    })
+    .unwrap_or_else(|_| "{}".to_owned());
+    let stream = async_stream::stream! {
+        yield Ok::<Event, Infallible>(Event::default().event("run").data(run));
+        if let Some(frame) = reaction {
+            yield Ok::<Event, Infallible>(Event::default().event("token").data(frame));
+        }
+        yield Ok::<Event, Infallible>(Event::default().event("final").data(done));
+    };
+    Ok(<Sse<_> as axum::response::IntoResponse>::into_response(
+        Sse::new(stream),
+    ))
 }
 
 /// Query for the memory endpoints: FlowPilot's memory of `profile_id`, or with `bot_id` the

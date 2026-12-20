@@ -1,13 +1,14 @@
 "use client";
 
 import { useTranslation } from "@flow-like/locales";
-import { Loader2 } from "lucide-react";
+import { Loader2, XIcon } from "lucide-react";
 import { useCallback, useRef, useState } from "react";
 import { useBot } from "../../../hooks/use-bots";
 import { useBackend } from "../../../state/backend-state";
 import type { IBot } from "../../../state/backend-state/bot-state";
 import {
 	Dialog,
+	DialogClose,
 	DialogContent,
 	DialogDescription,
 	DialogTitle,
@@ -84,10 +85,25 @@ export function BotEditorDialog({
 	};
 	return (
 		<Dialog open={open} onOpenChange={handleOpenChange}>
-			<DialogContent className="flex h-[calc(100dvh-1rem-var(--fl-safe-top,0px)-var(--fl-safe-bottom,0px))] max-h-[calc(100dvh-1rem-var(--fl-safe-top,0px)-var(--fl-safe-bottom,0px))] w-[calc(100%-1rem)] max-w-[calc(100%-1rem)] flex-col gap-0 overflow-hidden p-0 sm:h-[min(58rem,calc(100dvh-2rem))] sm:max-w-6xl">
+			<DialogContent
+				showCloseButton={false}
+				className="flex h-[min(58rem,calc(100dvh-2rem))] w-[calc(100%-1rem)] max-w-[calc(100%-1rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-6xl max-sm:inset-0 max-sm:h-dvh max-sm:max-h-dvh max-sm:w-full max-sm:max-w-full max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-none max-sm:border-0 max-sm:pt-[var(--fl-safe-top,0px)] max-sm:pb-[var(--fl-safe-bottom,0px)]"
+			>
 				<BotEditorBody botId={botId ?? null} {...body} />
+				<BotEditorClose />
 			</DialogContent>
 		</Dialog>
+	);
+}
+
+/** Below the status bar on a full-screen phone sheet, with a finger-sized target. */
+function BotEditorClose() {
+	const { t } = useTranslation("common");
+	return (
+		<DialogClose className="absolute top-[calc(var(--fl-safe-top,0px)+0.5rem)] right-2 z-20 grid size-10 place-items-center rounded-lg text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring sm:top-3 sm:right-3">
+			<XIcon className="size-4" aria-hidden />
+			<span className="sr-only">{t("close", "Close")}</span>
+		</DialogClose>
 	);
 }
 

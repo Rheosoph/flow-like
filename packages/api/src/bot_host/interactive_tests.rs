@@ -379,3 +379,25 @@ async fn a_transcript_that_does_not_name_the_bot_queues_no_turn() {
         .unwrap();
     assert!(queued.is_none());
 }
+
+#[tokio::test]
+async fn the_reads_a_turn_starts_are_guarded_by_its_owner_and_derive_from_one_entry() {
+    let db = database().await;
+    chat(&db).await;
+    queue(&db, true, at(100)).await;
+    let held = interactive(&turn(&db).await);
+
+    assert!(held.ensure_owner("user-a").is_ok());
+    let refused = held.ensure_owner("user-b").unwrap_err();
+    assert_eq!(refused.status(), StatusCode::NOT_FOUND);
+
+    let trigger = inbox_entry::Entity::find()
+        .filter(inbox_entry::Column::MessageId.eq("m1"))
+        .one(&db)
+        .await
+        .unwrap();
+    let facts = held.facts_of(trigger.as_ref());
+    assert!(!facts.live_call);
+    assert!(held.files_of(trigger.as_ref()).is_empty());
+    assert_eq!(held.facts_of(None), Default::default());
+}

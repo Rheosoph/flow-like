@@ -150,25 +150,11 @@ export default function DesktopLibraryPage() {
 		[pickImportFile, t],
 	);
 
-	const mobileImportButton = useMemo(
-		() => (
-			<Button
-				key="import"
-				size="icon"
-				variant="outline"
-				onClick={pickImportFile}
-			>
-				<ImportIcon className="h-4 w-4" />
-			</Button>
-		),
-		[pickImportFile],
-	);
-
 	return (
 		<LibraryPage
 			onAppClick={handleAppClick}
 			extraToolbarActions={importButton}
-			extraMobileActions={[mobileImportButton]}
+			onImport={pickImportFile}
 			isAuthenticated={auth.isAuthenticated}
 			renderExtras={({ refetchApps }) => (
 				<ImportArchiveDialog

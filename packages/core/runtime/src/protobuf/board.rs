@@ -494,4 +494,29 @@ mod tests {
         assert_ne!(off.hash, on.hash);
         assert_ne!(on.hash, relabelled.hash);
     }
+
+    #[test]
+    fn every_log_level_survives_a_board_proto_roundtrip() {
+        for level in [
+            LogLevel::Debug,
+            LogLevel::Info,
+            LogLevel::Warn,
+            LogLevel::Error,
+            LogLevel::Fatal,
+        ] {
+            let mut board = Board::new_detached(Some("board-1".to_string()), Path::default());
+            board.log_level = level;
+            assert_eq!(Board::from_proto(board.to_proto()).log_level, level);
+        }
+    }
+
+    #[test]
+    fn new_boards_start_at_info_and_stored_boards_keep_debug() {
+        let board = Board::new_detached(Some("board-1".to_string()), Path::default());
+        assert_eq!(board.log_level, LogLevel::Info);
+
+        let mut proto = board.to_proto();
+        proto.log_level = 0;
+        assert_eq!(Board::from_proto(proto).log_level, LogLevel::Debug);
+    }
 }

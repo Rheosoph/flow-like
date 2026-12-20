@@ -1,0 +1,33 @@
+@description("Grown in place after others read it") @category("Parity")
+let base: int[] = [1, 2]
+@description("Assigned from base before the fused push") @category("Parity")
+let alias: int[] = []
+@description("Assigned from base before pushRef") @category("Parity")
+let refAlias: int[] = []
+@description("Fields set in place after others read it") @category("Parity")
+let record: Struct = {}
+@description("Assigned from record before the fused set") @category("Parity")
+let recordAlias: Struct = {}
+@description("Rewritten slot by slot after others read it") @category("Parity")
+let grid: int[] = [0, 0, 0]
+@description("Assigned from grid before the fused setIndex") @category("Parity")
+let gridAlias: int[] = []
+@description("A counter written as an integer cell") @category("Parity")
+let count = 0
+@description("Assigned from count before it grows") @category("Parity")
+let countAlias = 0
+
+eventsSimple() {
+    alias = base
+    base = array::push({ arrayIn: base, value: 3 })
+    refAlias = base
+    array::pushRef({ varRef: "base", value: 4 })
+    record = struct::set({ structIn: record, field: "a", value: 1 })
+    recordAlias = record
+    record = struct::set({ structIn: record, field: "b", value: 2 })
+    gridAlias = grid
+    grid = array::setIndex({ arrayIn: grid, index: 1, value: 7 })
+    count = count + 1
+    countAlias = count
+    count = count + 1
+}

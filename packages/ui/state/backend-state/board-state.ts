@@ -20,6 +20,7 @@ import type {
 	IVersionType,
 } from "../../lib";
 import type { IJwks, IRealtimeAccess } from "../../lib";
+import type { IBoardAssessment } from "../../lib/board-assessment";
 import type { BoardFormatCapabilities } from "../../lib/board-format";
 import type { FlowVersionState } from "../../lib/device-management/hub/endpoints";
 import type { FlowScriptApplyOrigin } from "../../lib/flowscript-apply-failure";
@@ -248,8 +249,9 @@ export interface IBoardState {
 	 */
 	getBoards(appId: string): Promise<IBoard[]>;
 	/**
-	 * Board metadata, counts, scores and pages for every board of the app, served from a
-	 * database cache. `include: ["node_types"]` adds distinct node types and entry nodes.
+	 * Board metadata, counts and pages for every board of the app, served from a database cache.
+	 * `include: ["node_types"]` adds distinct node types and entry nodes, `["metrics"]` the
+	 * structural metrics and `["assessment"]` the governance assessment.
 	 */
 	getBoardSummaries(
 		appId: string,
@@ -263,6 +265,12 @@ export interface IBoardState {
 		appId: string,
 		include?: IBoardSummaryInclude[],
 	): Promise<IBoardSummary[]>;
+	/**
+	 * The governance assessment of the live board: findings over what its nodes do with data,
+	 * judged against the app's context. Hosted apps assess on the server; local apps on the
+	 * device, without registry or run context.
+	 */
+	getBoardAssessment(appId: string, boardId: string): Promise<IBoardAssessment>;
 	/** Every board's variables (secret values stripped) without the boards themselves. */
 	getBoardVariables(appId: string): Promise<IBoardVariables[]>;
 	getCatalog(appId: string): Promise<INode[]>;

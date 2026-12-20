@@ -2,7 +2,7 @@ use flow_like::{
     bit::BitModelPreference,
     flow::{
         execution::{LogLevel, context::ExecutionContext},
-        node::{Node, NodeLogic, NodeScores},
+        node::{Node, NodeLogic},
         variable::VariableType,
     },
 };
@@ -29,17 +29,6 @@ impl NodeLogic for MakePreferencesNode {
         );
         node.set_flowscript_name("ai.preferences", "make");
         node.add_icon("/flow/icons/struct.svg");
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(10)
-                .set_security(10)
-                .set_performance(9)
-                .set_reliability(10)
-                .set_governance(9)
-                .set_cost(10)
-                .build(),
-        );
-
         node.add_input_pin(
             "multimodal",
             "Multimodal",

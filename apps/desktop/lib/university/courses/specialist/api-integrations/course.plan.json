@@ -11,13 +11,7 @@
 		"isPublished": true,
 		"iconUrl": null,
 		"bannerUrl": null,
-		"tags": [
-			"api",
-			"http",
-			"webhooks",
-			"endpoints",
-			"secrets"
-		],
+		"tags": ["api", "http", "webhooks", "endpoints", "secrets"],
 		"position": 15,
 		"description": "Call, authenticate and test an HTTP integration with a local practice API.",
 		"longDescription": "45 minutes required in two modules. Prerequisites: Events and basic typed pins. Python 3 runs the supplied local mock service; use local Desktop execution for localhost URLs. Optional classes add 10 minutes for service credentials and 12 minutes for partial-failure recovery. The fixture token is deliberately public practice data. Use deployment-specific credentials for a real hosted service.",
@@ -76,9 +70,7 @@
 											"label": "The request-building nodes, before API Call runs."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							}
 						],
@@ -117,9 +109,7 @@
 											"label": "Provision the credential through a supported server-side mechanism and test that runtime."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							}
 						],
@@ -158,9 +148,7 @@
 											"label": "A GET-like assumption that every retry is harmless."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							}
 						],
@@ -199,9 +187,7 @@
 											"label": "A fresh random key for the same intended note."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							}
 						],
@@ -248,9 +234,7 @@
 											"label": "Invent a different business identifier on each retry."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							}
 						],
@@ -289,9 +273,7 @@
 											"label": "An app-scoped technical user with only the needed access."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							}
 						],
@@ -330,9 +312,7 @@
 											"label": "Retry page 1 until the count looks large enough."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							},
 							{
@@ -357,9 +337,7 @@
 											"label": "Uniqueness enforced by the receiver or an appropriate atomic claim."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							},
 							{
@@ -384,9 +362,7 @@
 											"label": "Change the course completion badge."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							},
 							{
@@ -415,10 +391,7 @@
 											"label": "Apply the same three-retry policy to every failure, including 401."
 										}
 									],
-									"correct": [
-										"bounded-read",
-										"reconcile-write"
-									]
+									"correct": ["bounded-read", "reconcile-write"]
 								}
 							}
 						],

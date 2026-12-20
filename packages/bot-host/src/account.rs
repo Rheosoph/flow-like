@@ -809,6 +809,19 @@ impl Inner {
             } else {
                 Vec::new()
             },
+            named_bots: match entries
+                .iter()
+                .find(|entry| entry.message_id == lead.trigger_message_id)
+                .and_then(crate::rule::parse_body)
+            {
+                Some(body) if in_room && lead.hops == 0 => TalkingWith::named_bots(
+                    bot_id,
+                    &body.text,
+                    &body.mentions,
+                    &room_bot_members(room.as_ref()),
+                ),
+                _ => Vec::new(),
+            },
         };
         let discussion = (in_room && !asks && !ephemeral_user_context).then(DiscussionReply::new);
         if reacting && no_prompt {
@@ -970,6 +983,7 @@ impl Inner {
             claim,
             recovery,
             reply_stream: None,
+            triage: None,
         };
         gate.set_inference(Some(RunnerInference::new(
             self.runner.clone(),
@@ -1100,20 +1114,33 @@ impl Inner {
                 ));
             }
             trace.decision_started();
+            let triages = parallel.is_none();
             let decide = async {
-                let room = match room {
-                    Some(room) => room,
-                    None => hub
-                        .read(
-                            &format!("inbox/conversations/{conversation_id}"),
-                            vec![("as", bot_id.clone())],
-                        )
-                        .await
-                        .map_err(|error| RunError::Retry {
-                            code: CODE_HUB.into(),
-                            message: error.to_string(),
-                        })?,
-                };
+                let (room, offer) = tokio::join!(
+                    async {
+                        match room {
+                            Some(room) => Ok(room),
+                            None => hub
+                                .read(
+                                    &format!("inbox/conversations/{conversation_id}"),
+                                    vec![("as", bot_id.clone())],
+                                )
+                                .await
+                                .map_err(|error| RunError::Retry {
+                                    code: CODE_HUB.into(),
+                                    message: error.to_string(),
+                                }),
+                        }
+                    },
+                    async {
+                        if triages {
+                            self.runner.triage_offer(&job).await
+                        } else {
+                            None
+                        }
+                    },
+                );
+                let room = room?;
                 let participants = room
                     .get("members")
                     .and_then(serde_json::Value::as_array)
@@ -1153,7 +1180,7 @@ impl Inner {
                     code: CODE_SETUP.into(),
                     message: error.to_string(),
                 })?;
-                self.runner.decide(&job, &request).await
+                crate::triage::decide(self.runner.as_ref(), &job, &request, offer.as_ref()).await
             };
             let mut decide = Box::pin(tokio::time::timeout(
                 Duration::from_secs(decision::TIMEOUT_SECS),
@@ -1181,10 +1208,22 @@ impl Inner {
                 }
             };
             drop(decide);
+            let (decision, triage) = crate::triage::split(decision);
+            job.triage = triage;
             let decision = decision.map(|result| {
                 result.map(|choice| choice.answering_addressed(requester.addressed, call_utterance))
             });
             trace.decided(latency::decision_label(&decision));
+            let decision = match decision {
+                Ok(Ok(Decision::React(_))) if sealed || call_utterance => {
+                    tracing::debug!(
+                        bot_id,
+                        "Bot host: no reaction in an encrypted room or a call; answering"
+                    );
+                    Ok(Ok(Decision::AnswerNow))
+                }
+                other => other,
+            };
             let answers = matches!(&decision, Ok(Ok(Decision::AnswerNow)) | Err(_) | Ok(Err(_)))
                 && !matches!(&decision, Ok(Err(RunError::SessionChanged)));
             match parallel.take() {
@@ -1203,6 +1242,11 @@ impl Inner {
             }
             match decision {
                 Ok(Ok(Decision::NoAnswer)) => return self.stay_silent(lead).await,
+                Ok(Ok(Decision::React(emoji))) => {
+                    if let Some(end) = self.react(lead, &hub, &emoji).await {
+                        return end;
+                    }
+                }
                 Ok(Ok(Decision::WaitFor(participant))) => {
                     if kind != ConversationKind::Group {
                         return self.stay_silent(lead).await;
@@ -1608,6 +1652,50 @@ impl Inner {
         }
     }
 
+    /// Ends the turn with an emoji reaction on its trigger and no model call. `None`: the hub
+    /// refused it, and the bot answers instead.
+    async fn react(&self, lead: &BotTurn, hub: &Arc<dyn TurnHub>, emoji: &str) -> Option<End> {
+        let message_id =
+            flow_like_types::bot_turn::reaction_message_id(&lead.bot_id, &lead.trigger_message_id);
+        let message = json!({
+            "message_id": message_id,
+            "kind": "reaction",
+            "envelope": plain_envelope(flow_like_types::bot_turn::reaction_body(
+                &lead.trigger_message_id,
+                emoji,
+            )),
+        });
+        for attempt in 0..=self.config.send_retries {
+            match hub
+                .send(
+                    &lead.bot_id,
+                    &lead.conversation_id,
+                    message.clone(),
+                    &lead.id,
+                    &self.config.host_id,
+                )
+                .await
+            {
+                Ok(()) => {
+                    return Some(End {
+                        status: TurnStatus::Done,
+                        error_code: String::new(),
+                        reply: Some(message_id),
+                    });
+                }
+                Err(failure) if failure.lease_lost() => return Some(End::lease_lost()),
+                Err(failure) if failure.status.is_none() && attempt < self.config.send_retries => {
+                    tokio::time::sleep(self.config.send_retry_delay).await;
+                }
+                Err(failure) => {
+                    tracing::warn!(%failure, "Bot host: the hub refused a reaction; answering instead");
+                    return None;
+                }
+            }
+        }
+        None
+    }
+
     #[allow(clippy::too_many_arguments)]
     async fn post(
         &self,
@@ -1845,8 +1933,8 @@ impl Inner {
     }
 }
 
-/// The display names of a room's other bots, from the members the hub lists for it.
-fn room_bots(room: Option<&serde_json::Value>, bot_id: &str) -> Vec<String> {
+/// A room's bots as (id, display name), from the members the hub lists for it.
+fn room_bot_members(room: Option<&serde_json::Value>) -> Vec<(String, String)> {
     room.and_then(|room| room.get("members"))
         .and_then(serde_json::Value::as_array)
         .into_iter()
@@ -1856,12 +1944,22 @@ fn room_bots(room: Option<&serde_json::Value>, bot_id: &str) -> Vec<String> {
                 .get("kind")
                 .and_then(serde_json::Value::as_str)
                 .is_some_and(|kind| kind.eq_ignore_ascii_case("bot"))
-                && member
-                    .get("principal_id")
-                    .and_then(serde_json::Value::as_str)
-                    != Some(bot_id)
         })
-        .filter_map(|member| Some(member.get("name")?.as_str()?.to_owned()))
+        .filter_map(|member| {
+            Some((
+                member.get("principal_id")?.as_str()?.to_owned(),
+                member.get("name")?.as_str()?.to_owned(),
+            ))
+        })
+        .collect()
+}
+
+/// The display names of a room's other bots.
+fn room_bots(room: Option<&serde_json::Value>, bot_id: &str) -> Vec<String> {
+    room_bot_members(room)
+        .into_iter()
+        .filter(|(id, _)| id != bot_id)
+        .map(|(_, name)| name)
         .collect()
 }
 

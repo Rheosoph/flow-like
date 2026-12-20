@@ -43,6 +43,7 @@ use crate::{
             page_trigger::{resolve_authorized_page_trigger, resolve_page_contract_for_bootstrap},
             prerun_event::{PrerunEventResponse, PrerunPageEventRequest, build_response},
         },
+        interface_approval,
         internal::change_legal::LegalLinksResponse,
         page::bootstrap::{
             BootstrapResponse, bootstrap_event, canonical_route, normalize_route_path,
@@ -102,6 +103,8 @@ struct FrontendResponse {
     app_id: String,
     kind: &'static str,
     auth_proxy: bool,
+    #[serde(rename = "interfaceApproved")]
+    interface_approved: bool,
     legal: LegalLinksResponse,
     bootstrap: BootstrapResponse,
 }
@@ -444,7 +447,15 @@ async fn bootstrap(
         .map(|page| serde_json::to_vec(page).map(|bytes| blake3::hash(&bytes).to_hex().to_string()))
         .transpose()
         .map_err(ApiError::from)?;
-    let app = state.master_app(&subject, &app_id, &state).await?;
+    let (app, interface_approved) = flow_like_types::tokio::join!(
+        state.master_app(&subject, &app_id, &state),
+        interface_approval::load(&state.db, &app_id),
+    );
+    let app = app?;
+    let interface_approved = interface_approved.unwrap_or_else(|error| {
+        tracing::warn!(%app_id, ?error, "Could not load interface approval, keeping viewer prompts");
+        false
+    });
     let canonical_route = canonical_route(event.route.as_deref(), event.is_default);
     let mut event = bootstrap_event(event);
     event.board_id.clear();
@@ -458,6 +469,7 @@ async fn bootstrap(
         app_id,
         kind,
         auth_proxy: config.requires_auth(),
+        interface_approved,
         legal: LegalLinksResponse::from_frontend(app.frontend.as_ref()),
         bootstrap: BootstrapResponse {
             canonical_route,
@@ -921,6 +933,8 @@ mod tests {
             execution_mode: EventExecutionMode::Remote,
             exposure: EventExposure::Public,
             correlation_mappings: None,
+            keep_full_logs: false,
+            execution_tier: None,
         }
     }
 

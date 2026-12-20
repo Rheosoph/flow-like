@@ -62,6 +62,10 @@ pub fn routes() -> Router<AppState> {
             )),
         )
         .route(
+            "/apps/{app_id}/realtime/publish",
+            post(crate::routes::app::realtime::publish).layer(DefaultBodyLimit::max(64 * 1024)),
+        )
+        .route(
             "/apps/{app_id}/bots/ask",
             post(crate::routes::bots::ask::executor_ask_bot),
         )
@@ -77,6 +81,7 @@ pub fn routes() -> Router<AppState> {
             "/apps/{app_id}/locked",
             crate::routes::app::locked::executor_routes(),
         )
+        .nest("/apps/{app_id}/cache", crate::routes::app::cache::routes())
         .route("/result", get(progress::executor_result))
         .route(
             "/apps/{app_id}/user",

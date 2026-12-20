@@ -91,10 +91,8 @@ async function renderRow(step: IPlanStep) {
 			<ToolActivityRow
 				step={step}
 				detail={detail}
-				isActive={false}
 				isExpanded={false}
 				onToggle={() => {}}
-				statusIcon={null}
 				duration={null}
 			/>,
 		),

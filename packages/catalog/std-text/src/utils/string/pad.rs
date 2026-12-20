@@ -1,4 +1,3 @@
-use crate::utils::pure_scores;
 use flow_like::flow::{
     execution::context::ExecutionContext,
     node::{Node, NodeLogic},
@@ -64,7 +63,6 @@ impl NodeLogic for StringPadStartNode {
         node.set_flowscript_name("string", "padStart");
         node.set_receiver("string");
         node.add_icon("/flow/icons/string.svg");
-        node.set_scores(pure_scores());
         pad_pins(&mut node);
 
         node
@@ -105,7 +103,6 @@ impl NodeLogic for StringPadEndNode {
         node.set_flowscript_name("string", "padEnd");
         node.set_receiver("string");
         node.add_icon("/flow/icons/string.svg");
-        node.set_scores(pure_scores());
         pad_pins(&mut node);
 
         node
@@ -146,8 +143,6 @@ impl NodeLogic for StringNormalizeWhitespaceNode {
         node.set_flowscript_name("string", "normalizeWhitespace");
         node.set_receiver("string");
         node.add_icon("/flow/icons/string.svg");
-        node.set_scores(pure_scores());
-
         node.add_input_pin("string", "String", "Input String", VariableType::String);
         node.add_output_pin(
             "normalized",

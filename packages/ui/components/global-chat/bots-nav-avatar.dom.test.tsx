@@ -181,14 +181,14 @@ function BotsLink() {
 test("the link opens where the shown bot last talked, the Assistant before any", async () => {
 	const link = () => host.querySelector("a");
 	await act(async () => root.render(<BotsLink />));
-	expect(link()?.getAttribute("href")).toBe("/bots");
+	expect(link()?.getAttribute("href")).toBe("/chat?bot=general");
 	expect(link()?.firstElementChild?.getAttribute("data-kind")).toBe("general");
 	source.conversations = [conversation("scout", 2000)];
 	await act(async () => root.render(<BotsLink />));
-	expect(link()?.getAttribute("href")).toBe("/bots?conversation=scout");
+	expect(link()?.getAttribute("href")).toBe("/chat?conversation=scout");
 	expect(link()?.firstElementChild?.getAttribute("data-kind")).toBe("scout");
 	source.history = { botId: null, at: 3000 };
 	await act(async () => root.render(<BotsLink />));
-	expect(link()?.getAttribute("href")).toBe("/bots?bot=flux");
+	expect(link()?.getAttribute("href")).toBe("/chat?bot=flux");
 	expect(link()?.firstElementChild?.getAttribute("data-kind")).toBe("flux");
 });

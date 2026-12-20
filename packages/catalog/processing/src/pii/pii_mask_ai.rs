@@ -9,7 +9,7 @@ use flow_like::{
     bit::Bit,
     flow::{
         execution::context::ExecutionContext,
-        node::{Node, NodeLogic, NodeScores},
+        node::{Node, NodeEffect, NodeLogic},
         pin::{PinOptions, ValueType},
         variable::VariableType,
     },
@@ -178,20 +178,10 @@ impl NodeLogic for PiiMaskAiNode {
             "Masks Personally Identifiable Information using an LLM. Can detect contextual PII like names, addresses, and sensitive information that regex patterns might miss.",
             "AI/Processing",
         );
+        node.set_effects(&[NodeEffect::ModelCall, NodeEffect::MasksPersonalData]);
         node.set_flowscript_name("ai.processing", "maskPii");
         node.add_icon("/flow/icons/shield-ai.svg");
         node.set_version(4);
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(8)
-                .set_security(7)
-                .set_performance(5)
-                .set_governance(7)
-                .set_reliability(7)
-                .set_cost(3)
-                .build(),
-        );
 
         node.add_input_pin(
             "exec_in",

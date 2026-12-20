@@ -26,6 +26,7 @@ import {
 	notifyPageContractRejected,
 	scheduleConfigFromEvent,
 	serializePageTrigger,
+	showFlowToastEvent,
 	showProgressToast,
 	withCurrentManifestRevision,
 } from "@flow-like/flow-like-ui";
@@ -209,6 +210,7 @@ function mergeHybridSinkStatus(
 			? {
 					run_as_user_id: onHub.run_as_user_id,
 					legacy_token: onHub.legacy_token,
+					paused_reason: onHub.paused_reason,
 				}
 			: {}),
 	};
@@ -1932,25 +1934,7 @@ export class EventState implements IEventState {
 				onEvent: (event) => {
 					dispatchPaymentRequest(event);
 					if (event.event_type === "toast") {
-						const payload = event.payload as {
-							message: string;
-							level: "success" | "error" | "info" | "warning";
-						};
-						if (payload?.message) {
-							switch (payload.level) {
-								case "success":
-									toast.success(payload.message);
-									break;
-								case "error":
-									toast.error(payload.message);
-									break;
-								case "warning":
-									toast.warning(payload.message);
-									break;
-								default:
-									toast.info(payload.message);
-							}
-						}
+						showFlowToastEvent(event.payload);
 					}
 
 					if (event.event_type === "progress") {
@@ -2063,6 +2047,7 @@ export class EventState implements IEventState {
 					active: boolean;
 					run_as_user_id?: string | null;
 					legacy_token?: boolean;
+					paused_reason?: string | null;
 				}>(
 					this.backend.profile,
 					`sink/${eventId}`,
@@ -2073,6 +2058,7 @@ export class EventState implements IEventState {
 					active: result.active,
 					run_as_user_id: result.run_as_user_id,
 					legacy_token: result.legacy_token,
+					paused_reason: result.paused_reason,
 				};
 			} catch (error) {
 				if (isMissingResourceError(error)) return { active: false };

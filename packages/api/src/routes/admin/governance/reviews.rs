@@ -1,5 +1,4 @@
 use super::{
-    issues::LOW_SCORE,
     model::{
         AssessmentState, Issue, IssueKind, ModelApproval, Risk, Severity, params, visibility_str,
     },
@@ -390,7 +389,7 @@ pub enum CheckId {
     ModelsApproved,
     DataAllowed,
     NoBlockingIssues,
-    ScoresOk,
+    BoardChecksOk,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -571,11 +570,16 @@ fn checks(projects: &[&ProjectEntry], ai_act_enabled: bool) -> Vec<Check> {
         passed: blocking == 0,
         params: params([("count", json!(blocking))]),
     });
-    let low = has(&issues, &[IssueKind::LowScore]);
+    let (blocking, high) = projects
+        .iter()
+        .flat_map(|project| project.boards.iter())
+        .fold((0u32, 0u32), |(blocking, high), board| {
+            (blocking + board.counts.blocking, high + board.counts.high)
+        });
     out.push(Check {
-        id: CheckId::ScoresOk,
-        passed: low == 0,
-        params: params([("count", json!(low)), ("minimum", json!(LOW_SCORE))]),
+        id: CheckId::BoardChecksOk,
+        passed: blocking == 0 && high == 0,
+        params: params([("blocking", json!(blocking)), ("high", json!(high))]),
     });
     out
 }
@@ -671,7 +675,11 @@ async fn content_refs(
 ) -> Result<(Vec<BoardRef>, Vec<PageRef>), ApiError> {
     let (boards, pages) = flow_like_types::tokio::join!(
         app_board_score::Entity::find()
+            .select_only()
+            .column(app_board_score::Column::BoardId)
+            .column(app_board_score::Column::Summary)
             .filter(app_board_score::Column::AppId.eq(app_id))
+            .into_tuple::<(String, Option<serde_json::Value>)>()
             .all(&state.db),
         page::Entity::find()
             .filter(page::Column::AppId.eq(app_id))
@@ -684,9 +692,9 @@ async fn content_refs(
     );
     let mut boards: Vec<BoardRef> = boards?
         .into_iter()
-        .map(|b| BoardRef {
-            name: board_name(b.summary.as_ref()),
-            board_id: b.board_id,
+        .map(|(board_id, summary)| BoardRef {
+            name: board_name(summary.as_ref()),
+            board_id,
         })
         .collect();
     boards.sort_by(|a, b| a.name.cmp(&b.name));

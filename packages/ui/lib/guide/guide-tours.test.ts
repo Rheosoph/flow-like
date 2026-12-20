@@ -30,9 +30,8 @@ function walk(
 describe("the bots and apps tour", () => {
 	const tour = GUIDE_TOURS.use;
 
-	test("goes from the sidebar to an app without an approval", () => {
+	test("goes from the bot switcher to an app without an approval", () => {
 		const run = walk(tour, [
-			"/bots",
 			event("bots:chat-opened"),
 			event("bots:message-sent"),
 			event("bots:reply-finished"),
@@ -44,13 +43,12 @@ describe("the bots and apps tour", () => {
 	});
 
 	test("typing straight into the open chat passes the crew step", () => {
-		const run = walk(tour, ["/bots", event("bots:message-sent")]);
+		const run = walk(tour, [event("bots:message-sent")]);
 		expect(currentStep(tour, run)?.id).toBe("watch");
 	});
 
 	test("an approval inserts its own step", () => {
 		const run = walk(tour, [
-			"/bots",
 			event("bots:message-sent"),
 			event("bots:approval-shown"),
 		]);
@@ -93,7 +91,7 @@ describe("the builder tour", () => {
 });
 
 test("sidebar destinations map to the tour's targets", () => {
-	expect(guideTargetForNav("/bots")).toBe("nav-bots");
+	expect(guideTargetForNav("/bots")).toBeUndefined();
 	expect(guideTargetForNav("/library")).toBe("nav-library");
 	expect(guideTargetForNav("/store/explore")).toBe("nav-explore");
 	expect(guideTargetForNav("/")).toBeUndefined();

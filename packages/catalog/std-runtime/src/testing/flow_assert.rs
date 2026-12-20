@@ -2,7 +2,7 @@ use flow_like::flow::pin::ValueType;
 use flow_like::flow::{
     board::Board,
     execution::{LogLevel, context::ExecutionContext},
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     variable::VariableType,
 };
 use flow_like_types::{Value, async_trait};
@@ -29,16 +29,6 @@ impl NodeLogic for FlowAssertNode {
         node.set_flowscript_name("test", "assert");
         node.add_icon("/flow/icons/shield.svg");
         node.set_version(1);
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(10)
-                .set_security(10)
-                .set_performance(10)
-                .set_governance(8)
-                .set_reliability(9)
-                .set_cost(10)
-                .build(),
-        );
 
         node.add_input_pin("exec_in", "Input", "Trigger Pin", VariableType::Execution);
 

@@ -189,22 +189,8 @@ pub(crate) async fn object_store_inspect(
     }
 }
 
-/// `Content-Disposition` that keeps the original name for every browser.
 pub(crate) fn attachment_disposition(file_name: &str) -> String {
-    let fallback: String = file_name
-        .chars()
-        .map(|c| {
-            if (c.is_ascii_graphic() && c != '"' && c != '\\') || c == ' ' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    format!(
-        "attachment; filename=\"{fallback}\"; filename*=UTF-8''{}",
-        urlencoding::encode(file_name)
-    )
+    crate::utils::content_disposition::content_disposition("attachment", file_name)
 }
 
 /// Test double with the provider semantics the service relies on: retained

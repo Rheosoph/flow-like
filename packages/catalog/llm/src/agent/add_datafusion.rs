@@ -3,7 +3,7 @@ use crate::generative::agent::Agent;
 use crate::generative::agent::DataFusionContext;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeEffect, NodeLogic},
     variable::VariableType,
 };
 use flow_like_catalog_data_support::data::datafusion::session::DataFusionSession;
@@ -36,16 +36,7 @@ impl NodeLogic for AddDataFusionNode {
         node.set_version(3);
         node.add_icon("/flow/icons/database.svg");
 
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(8)
-                .set_security(8)
-                .set_performance(7)
-                .set_governance(8)
-                .set_reliability(8)
-                .set_cost(9)
-                .build(),
-        );
+        node.set_effects(&[NodeEffect::ReadsData, NodeEffect::ExecutesCode]);
 
         node.add_input_pin(
             "exec_in",

@@ -59,7 +59,11 @@ function valuesOf(board: IBoard): BoardMetaValues {
  * fields it does not own. One patch function reads them off the board, which is
  * also what makes the settings safe to scatter across the status bar.
  */
-function useBoardMetaPatch(appId: string, boardId: string, board: IBoard) {
+export function useBoardMetaPatch(
+	appId: string,
+	boardId: string,
+	board: IBoard,
+) {
 	const backend = useBackend();
 	const invalidate = useInvalidateInvoke();
 
@@ -180,6 +184,10 @@ export const BoardRuntimeForm = memo(function BoardRuntimeForm({
 	const { t } = useTranslation("flow");
 	const patch = useBoardMetaPatch(appId, boardId, board);
 	const values = valuesOf(board);
+	const logLevelHint = t(
+		"theLowestLevelThisBoardRecordsWhileItRuns",
+		"The lowest level this board records while it runs.",
+	);
 
 	// What each mode actually does. Choosing between them is consequential —
 	// Remote is what a board with secrets needs — so the copy stays with the control.
@@ -235,10 +243,14 @@ export const BoardRuntimeForm = memo(function BoardRuntimeForm({
 			</Field>
 			<Field
 				label={t("logLevel", "Log Level")}
-				hint={t(
-					"theLowestLevelThisBoardRecordsWhileItRuns",
-					"The lowest level this board records while it runs.",
-				)}
+				hint={
+					values.logLevel === ILogLevel.Debug
+						? `${logLevelHint} ${t(
+								"logLevelDebugSlowHint",
+								"Debug turns off fast execution, so runs are several times slower.",
+							)}`
+						: logLevelHint
+				}
 			>
 				<Select
 					value={values.logLevel}

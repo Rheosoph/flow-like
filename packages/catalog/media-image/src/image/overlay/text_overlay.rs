@@ -166,7 +166,7 @@ impl NodeLogic for TextOverlayNode {
             let mut base_guard = base_arc.lock().await;
             let mut rgba = base_guard.to_rgba8();
             draw_text_mut(&mut rgba, color, x, y, font_size, &font, &text);
-            *base_guard = DynamicImage::ImageRgba8(rgba);
+            base_guard.replace(DynamicImage::ImageRgba8(rgba));
         }
 
         context

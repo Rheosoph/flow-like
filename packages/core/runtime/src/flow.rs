@@ -1,5 +1,7 @@
+pub mod assessment;
 pub mod board;
 pub mod catalog;
+pub mod cell;
 pub mod compiled;
 pub mod event;
 pub mod execution;

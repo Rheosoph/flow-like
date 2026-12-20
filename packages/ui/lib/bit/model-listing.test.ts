@@ -9,7 +9,11 @@ import {
 	listableModels,
 	searchAllBitsOfType,
 } from "./model-listing";
-import { MODEL_QUALITY_CATEGORIES } from "./model-quality";
+import {
+	MODEL_QUALITY_CATEGORIES,
+	type ModelQualityEstimate,
+	qualityBitType,
+} from "./model-quality";
 
 function bit(overrides: Partial<IBit> & { id: string }): IBit {
 	return {
@@ -37,7 +41,11 @@ describe("searchAllBitsOfType", () => {
 			new Set([
 				IBitTypes.Llm,
 				IBitTypes.Vlm,
-				...(Object.keys(MODEL_QUALITY_CATEGORIES) as IBitTypes[]),
+				...(
+					Object.keys(
+						MODEL_QUALITY_CATEGORIES,
+					) as ModelQualityEstimate["category"][]
+				).map(qualityBitType),
 			]),
 		);
 		expect(requested).toContain(IBitTypes.ObjectDetection);

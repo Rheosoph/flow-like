@@ -11,14 +11,19 @@ pub mod behavioral_state;
 pub mod benchmark_cases;
 pub mod bot_discussion;
 pub mod bot_notes;
+pub mod bot_prewarm;
 pub mod bot_reply_files;
 pub mod bot_run;
 pub mod bot_talk;
 pub mod bot_trail;
 pub mod bot_usage;
+pub mod bot_warm;
+pub mod bot_workflows;
+pub mod call_hold;
 mod capability_tools;
 mod configuration_models;
 mod context;
+mod effort_plan;
 pub mod decision;
 pub mod decision_event;
 pub mod decision_model;
@@ -40,12 +45,14 @@ pub mod platform;
 mod platform_guide;
 mod provider;
 pub mod public_web;
+mod reply_media;
 pub mod reply_stream;
 pub mod run_recovery;
 mod search;
 pub mod session;
 mod skill_selection;
 pub mod stream;
+mod strict_arguments;
 mod subtasks;
 mod tool_arguments;
 pub mod tool_authorization;
@@ -55,6 +62,7 @@ pub mod tool_grants;
 mod tool_schema_tests;
 pub mod tool_spec;
 mod tools;
+pub mod turn_hints;
 mod turn_label;
 mod typed_ir_parse;
 mod types;
@@ -85,6 +93,10 @@ pub use bot_run::{
     run_bot_chat, run_bot_chat_with_talk, runnable_completion_model, workspace_graph_refusal,
 };
 pub use bot_trail::ToolTrail;
+pub use bot_workflows::{
+    MAX_WORKFLOW_TOOLS, WORKFLOW_SKILL_PREFIX, WorkflowSpec, WorkflowTool, event_input_schema,
+    offers_workflows, workflow_spec,
+};
 pub use capability_tools::{HostTools, bot_tool_spec, linked_tool_names, tool_outcome_output};
 pub use configuration_models::{
     model_changes_need_catalogue, profile_models, validate_model_changes,

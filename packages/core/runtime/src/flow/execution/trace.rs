@@ -4,7 +4,7 @@ use ahash::AHashMap;
 use flow_like_types::sync::Mutex;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::{fmt::Write, sync::Arc, time::SystemTime};
+use std::{sync::Arc, time::SystemTime};
 
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone)]
 pub struct Trace {
@@ -16,6 +16,16 @@ pub struct Trace {
 
     // for debugging purposes only
     pub variables: Option<Vec<Variable>>,
+}
+
+/// The one clock read shared by the visit traces of an inline activation, taken on first use.
+#[derive(Default)]
+pub(crate) struct VisitTime(Option<SystemTime>);
+
+impl VisitTime {
+    pub(crate) fn get(&mut self) -> SystemTime {
+        *self.0.get_or_insert_with(SystemTime::now)
+    }
 }
 
 /// Monotonic source for trace ids.
@@ -32,22 +42,68 @@ impl Trace {
     }
 
     pub fn new_shared(node_id: Arc<str>) -> Self {
+        let start = SystemTime::now();
         Trace {
             id: Self::next_id(),
             node_id,
             logs: vec![],
-            start: SystemTime::now(),
-            end: SystemTime::now(),
+            start,
+            end: start,
             variables: None,
+        }
+    }
+
+    /// The empty, finished trace of a node that ran without logging, at `at`. It gets its id
+    /// only when the run keeps it ([`Trace::ensure_id`]): most are dropped as repeat visits.
+    pub(crate) fn visit(node_id: Arc<str>, at: SystemTime) -> Self {
+        Trace {
+            id: String::new(),
+            node_id,
+            logs: vec![],
+            start: at,
+            end: at,
+            variables: None,
+        }
+    }
+
+    /// The finished trace of a node whose inline op logged `logs`, as its sub context leaves
+    /// it: it starts no later than its first line and ends no earlier than `at`.
+    pub(crate) fn logged(node_id: Arc<str>, logs: Vec<LogMessage>, at: SystemTime) -> Self {
+        let start = logs.first().map_or(at, |log| log.start.min(at));
+        let end = logs.last().map_or(at, |log| log.end.max(at));
+        Trace {
+            id: String::new(),
+            node_id,
+            logs,
+            start,
+            end,
+            variables: None,
+        }
+    }
+
+    pub(crate) fn ensure_id(&mut self) {
+        if self.id.is_empty() {
+            self.id = Self::next_id();
         }
     }
 
     /// Process-unique trace id. Runs are stored in per-run tables, so uniqueness within a
     /// process is all any consumer can rely on anyway.
     fn next_id() -> String {
-        let sequence = TRACE_SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let mut sequence = TRACE_SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let mut digits = [0u8; 20];
+        let mut start = digits.len();
+        loop {
+            start -= 1;
+            digits[start] = b'0' + (sequence % 10) as u8;
+            sequence /= 10;
+            if sequence == 0 {
+                break;
+            }
+        }
         let mut id = String::with_capacity(21);
-        write!(&mut id, "t{sequence}").expect("writing to a String cannot fail");
+        id.push('t');
+        id.extend(digits[start..].iter().map(|&digit| digit as char));
         id
     }
 

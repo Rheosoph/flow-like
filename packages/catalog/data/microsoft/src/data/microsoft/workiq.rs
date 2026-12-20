@@ -4,7 +4,7 @@ use super::copilot::{
 use flow_like::flow::{
     board::Board,
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::{PinOptions, ValueType},
     variable::VariableType,
 };
@@ -47,17 +47,6 @@ fn add_provider_input_pin(node: &mut Node) {
     .set_options(PinOptions::new().set_enforce_schema(true).build());
 }
 
-fn work_iq_scores(performance: u8) -> NodeScores {
-    NodeScores::new()
-        .set_privacy(6)
-        .set_security(8)
-        .set_performance(performance)
-        .set_governance(8)
-        .set_reliability(7)
-        .set_cost(3)
-        .build()
-}
-
 // =============================================================================
 // Providers
 // =============================================================================
@@ -82,7 +71,6 @@ impl NodeLogic for WorkIqOAuthProviderNode {
 
         node.add_oauth_provider(WORK_IQ_PROVIDER_ID);
         node.add_required_oauth_scopes(WORK_IQ_PROVIDER_ID, vec![WORK_IQ_SCOPE]);
-        node.set_scores(work_iq_scores(8));
         node
     }
 
@@ -132,7 +120,6 @@ impl NodeLogic for WorkIqTokenProviderNode {
 
         add_provider_output_pin(&mut node);
 
-        node.set_scores(work_iq_scores(9));
         node
     }
 
@@ -179,7 +166,7 @@ impl NodeLogic for WorkIqChatNode {
 
         node.add_required_oauth_scopes(WORK_IQ_PROVIDER_ID, vec![WORK_IQ_SCOPE]);
         node.set_long_running(true);
-        node.set_scores(work_iq_scores(6));
+        node.set_effects(super::MODEL_READ_EFFECTS);
         node
     }
 
@@ -279,7 +266,7 @@ impl NodeLogic for WorkIqRequestNode {
 
         node.add_required_oauth_scopes(WORK_IQ_PROVIDER_ID, vec![WORK_IQ_SCOPE]);
         node.set_long_running(true);
-        node.set_scores(work_iq_scores(7));
+        node.set_effects(super::MODEL_READ_EFFECTS);
         node
     }
 

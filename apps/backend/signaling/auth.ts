@@ -1,4 +1,5 @@
 import { importSPKI, jwtVerify } from "jose";
+import { APP_ROOM_AUDIENCE, type AppRoomPeer, appRoomPeer } from "./app-room";
 
 export const REALTIME_PROTOCOL = "flowlike.realtime.v1";
 export const REALTIME_TOKEN_PROTOCOL_PREFIX = "flowlike.jwt.";
@@ -33,6 +34,7 @@ export type RealtimeAuthConfig = {
 };
 
 export type RealtimeAuthorization = {
+	appPeer?: AppRoomPeer;
 	allowedTopic: string | null;
 	expiresAtMs: number | null;
 	subject: string | null;
@@ -255,6 +257,12 @@ export function deriveBotScreensTopic(room: unknown): string {
 
 /** A token names a board, a conversation or a bot-screens room; mixing kinds is refused. */
 export function deriveTopicForClaims(claims: Record<string, unknown>): string {
+	if (
+		claims.app_room !== undefined ||
+		claims.peer_id !== undefined ||
+		claims.fingerprint !== undefined
+	)
+		throw new RealtimeAuthError();
 	if (claims.bot_screens !== undefined) {
 		if (
 			claims.conversation_id !== undefined ||
@@ -337,7 +345,7 @@ export async function createRealtimeAuthenticator(config: RealtimeAuthConfig) {
 				{
 					algorithms: ["ES256"],
 					issuer: config.issuer,
-					audience: config.audience,
+					audience: [config.audience, APP_ROOM_AUDIENCE],
 					clockTolerance: 5,
 					maxTokenAge: `${MAX_TOKEN_LIFETIME_SECONDS}s`,
 					requiredClaims: ["iss", "aud", "sub", "iat", "nbf", "exp", "jti"],
@@ -351,14 +359,7 @@ export async function createRealtimeAuthenticator(config: RealtimeAuthConfig) {
 			) {
 				throw new RealtimeAuthError();
 			}
-			if (
-				payload.iss !== config.issuer ||
-				payload.aud !== config.audience ||
-				payload.typ !== "realtime" ||
-				payload.scope !== REALTIME_SCOPE
-			) {
-				throw new RealtimeAuthError();
-			}
+			if (payload.iss !== config.issuer) throw new RealtimeAuthError();
 			const issuedAt = requiredInteger(payload.iat);
 			const notBefore = requiredInteger(payload.nbf);
 			const expiresAt = requiredInteger(payload.exp);
@@ -372,6 +373,25 @@ export async function createRealtimeAuthenticator(config: RealtimeAuthConfig) {
 			}
 			const subject = requiredBoundedString(payload.sub, 256);
 			requiredBoundedString(payload.jti, 256);
+			if (payload.aud === APP_ROOM_AUDIENCE) {
+				if (protectedHeader.typ !== "flow-like-app-room+jwt")
+					throw new RealtimeAuthError();
+				const appPeer = appRoomPeer(payload, issuedAt, expiresAt);
+				return {
+					appPeer,
+					allowedTopic: appPeer.topic,
+					expiresAtMs: expiresAt * 1000,
+					subject,
+					insecureLocalDev: false,
+				};
+			}
+			if (
+				protectedHeader.typ === "flow-like-app-room+jwt" ||
+				payload.aud !== config.audience ||
+				payload.typ !== "realtime" ||
+				payload.scope !== REALTIME_SCOPE
+			)
+				throw new RealtimeAuthError();
 			return {
 				allowedTopic: deriveTopicForClaims(payload),
 				expiresAtMs: expiresAt * 1000,

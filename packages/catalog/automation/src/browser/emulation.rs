@@ -4,7 +4,7 @@ use crate::types::handles::Geolocation;
 use crate::types::handles::{AutomationSession, BrowserType};
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::{PinOptions, ValueType},
     variable::VariableType,
 };
@@ -203,16 +203,6 @@ impl NodeLogic for BrowserSetEmulationNode {
             "Emulation",
         );
         node.set_flowscript_name("browser", "setEmulation");
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(7)
-                .set_security(7)
-                .set_performance(9)
-                .set_governance(6)
-                .set_reliability(8)
-                .set_cost(10)
-                .build(),
-        );
         node.add_input_pin(
             "locale",
             "Locale",
@@ -410,16 +400,6 @@ impl NodeLogic for BrowserSetExtraHeadersNode {
             "Emulation",
         );
         node.set_flowscript_name("browser", "setExtraHeaders");
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(5)
-                .set_security(4)
-                .set_performance(9)
-                .set_governance(5)
-                .set_reliability(8)
-                .set_cost(10)
-                .build(),
-        );
         node.add_input_pin(
             "headers",
             "Headers",
@@ -503,16 +483,6 @@ impl NodeLogic for BrowserBlockUrlsNode {
             "Emulation",
         );
         node.set_flowscript_name("browser", "blockUrls");
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(9)
-                .set_security(8)
-                .set_performance(9)
-                .set_governance(7)
-                .set_reliability(8)
-                .set_cost(10)
-                .build(),
-        );
         node.add_input_pin(
             "patterns",
             "Patterns",

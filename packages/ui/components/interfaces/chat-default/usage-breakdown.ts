@@ -16,6 +16,9 @@ export interface UsageCallRow {
 	cachedTokens: number | null;
 	cost: number | null;
 	durationMs: number | null;
+	ttftMs: number | null;
+	firstToolCallMs: number | null;
+	cacheMissReason: string | null;
 }
 
 export interface UsageStepRow {
@@ -70,6 +73,7 @@ function callRow(
 	usage: IModelUsage,
 	durationMs: number | null | undefined,
 	purpose: string | null | undefined,
+	timing?: IModelCallEntry,
 ): UsageCallRow {
 	return {
 		model,
@@ -80,6 +84,9 @@ function callRow(
 		cachedTokens: usage.prompt_tokens_details?.cached_tokens ?? null,
 		cost: usage.cost ?? null,
 		durationMs: durationMs ?? null,
+		ttftMs: timing?.ttft_ms ?? null,
+		firstToolCallMs: timing?.first_tool_call_ms ?? null,
+		cacheMissReason: timing?.cache_miss_reason ?? null,
 	};
 }
 
@@ -92,6 +99,7 @@ function stepCalls(stat: IChatUsageStat): UsageCallRow[] {
 				call.usage,
 				call.duration_ms,
 				call.purpose,
+				call,
 			),
 		);
 	if (!stat.stats.model) return [];

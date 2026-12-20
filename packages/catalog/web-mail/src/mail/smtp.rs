@@ -1,3 +1,4 @@
+use flow_like::flow::node::NodeEffect;
 use flow_like::flow::{
     execution::context::ExecutionContext,
     node::{Node, NodeLogic},
@@ -117,6 +118,7 @@ impl NodeLogic for SmtpConnectNode {
             "Connects to an SMTP server and caches the session. For Gmail: use host 'smtp.gmail.com', port 587, encryption 'StartTls', your Gmail address as username, and an App Password (not your regular password). Generate an App Password at: https://support.google.com/mail/answer/185833",
             "Email/SMTP",
         );
+        node.set_effects(&[NodeEffect::UsesCredentials]);
         node.set_flowscript_name("smtp", "connect");
         node.add_icon("/flow/icons/mail.svg");
 

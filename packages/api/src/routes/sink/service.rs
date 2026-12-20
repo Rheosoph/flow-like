@@ -604,6 +604,7 @@ pub async fn sync_sink(
                     config.cron_timezone.as_deref(),
                     config.cron_scheduled_for.as_ref(),
                     new_active,
+                    schedule_tenant_key(updated.run_as_user_id.as_deref()),
                 )
                 .await?;
             } else if active_changed {
@@ -640,6 +641,7 @@ pub async fn sync_sink(
             pat_encrypted: Set(None),
             run_as_user_id: Set(config.run_as_user_id),
             run_as_released_at: Set(None),
+            paused_reason: Set(None),
             oauth_tokens_encrypted: Set(config.oauth_tokens_encrypted),
             profile_json: Set(config.profile_json),
             created_at: Set(now),
@@ -660,6 +662,7 @@ pub async fn sync_sink(
                 config.cron_timezone.as_deref(),
                 config.cron_scheduled_for.as_ref(),
                 initial_active,
+                schedule_tenant_key(created.run_as_user_id.as_deref()),
             )
             .await?;
         }
@@ -667,6 +670,7 @@ pub async fn sync_sink(
         created
     };
 
+    crate::push_trigger::watchers::invalidate(&config.app_id);
     Ok(sink)
 }
 
@@ -693,6 +697,7 @@ fn synced_sink(
     if active_changed {
         model.active = Set(new_active);
         model.run_as_released_at = Set(None);
+        model.paused_reason = Set(None);
     }
     sync_route(&mut model, config);
     sync_bot_and_schedule(&mut model, config, type_changed);
@@ -815,6 +820,7 @@ pub async fn delete_sink(
 
         // Delete from database
         event_sink::Entity::delete_by_id(&sink.id).exec(db).await?;
+        crate::push_trigger::watchers::invalidate(app_id);
     }
 
     Ok(())
@@ -849,6 +855,10 @@ pub async fn toggle_sink_active(
         ensure_may_turn_on(db, state, &sink, toggled_by).await?;
     }
     write_toggle(state, &sink, turning_on, toggled_by).await?;
+    crate::push_trigger::watchers::invalidate(&sink.app_id);
+    if turning_on {
+        crate::app_activity::touch(state, &sink.app_id);
+    }
     let updated = sink_of_event(db, event_id).await?;
     toggle_schedule(state, &updated, turning_on)
         .await
@@ -901,6 +911,7 @@ async fn write_toggle(
                     .set(event_sink::ActiveModel {
                         active: Set(turning_on),
                         run_as_released_at: Set(None),
+                        paused_reason: Set(None),
                         updated_at: Set(chrono::Utc::now().fixed_offset()),
                         ..Default::default()
                     })
@@ -960,6 +971,7 @@ async fn enable_or_recreate_schedule(
                 sink.cron_timezone.as_deref(),
                 scheduled_for.as_ref(),
                 true,
+                schedule_tenant_key(sink.run_as_user_id.as_deref()),
             )
             .await
         }
@@ -970,6 +982,14 @@ async fn enable_or_recreate_schedule(
     }
 }
 
+/// The tenant a schedule's runs execute under, as the hosted schedulers key offsets and queue
+/// groups. A sink without a run-as user runs under its own subject and keeps its event's key.
+pub(crate) fn schedule_tenant_key(run_as_user_id: Option<&str>) -> Option<String> {
+    run_as_user_id
+        .filter(|user| !user.is_empty())
+        .map(flow_like_types::dispatch::lambda_tenant_id)
+}
+
 /// Create a schedule in the external scheduler (AWS EventBridge, K8s CronJob)
 async fn create_external_schedule(
     state: &AppState,
@@ -978,6 +998,7 @@ async fn create_external_schedule(
     timezone: Option<&str>,
     scheduled_for: Option<&flow_like_sinks::ScheduledLocal>,
     active: bool,
+    tenant_key: Option<String>,
 ) -> flow_like_types::Result<()> {
     if let Some(ref scheduler) = state.sink_scheduler {
         let config = flow_like_sinks::CronSinkConfig {
@@ -985,6 +1006,7 @@ async fn create_external_schedule(
             timezone: timezone.unwrap_or("UTC").to_string(),
             scheduled_for: scheduled_for.cloned(),
             active,
+            tenant_key,
         };
 
         scheduler.create_schedule(event_id, cron_expression, &config).await.map_err(|e| {
@@ -1006,6 +1028,7 @@ async fn update_external_scheduler(
     timezone: Option<&str>,
     scheduled_for: Option<&flow_like_sinks::ScheduledLocal>,
     active: bool,
+    tenant_key: Option<String>,
 ) -> flow_like_types::Result<()> {
     if let Some(ref scheduler) = state.sink_scheduler {
         let config = flow_like_sinks::CronSinkConfig {
@@ -1013,6 +1036,7 @@ async fn update_external_scheduler(
             timezone: timezone.unwrap_or("UTC").to_string(),
             scheduled_for: scheduled_for.cloned(),
             active,
+            tenant_key,
         };
 
         // Try an update first; on NotFound fall through to create. This
@@ -1089,7 +1113,7 @@ async fn enable_external_schedule(state: &AppState, event_id: &str) -> flow_like
 }
 
 /// Disable a schedule in the external scheduler
-async fn disable_external_schedule(
+pub(crate) async fn disable_external_schedule(
     state: &AppState,
     event_id: &str,
 ) -> flow_like_types::Result<()> {
@@ -1114,6 +1138,8 @@ pub fn sink_type_from_event_type(event_type: &str) -> &str {
         "teams" => "teams",
         "email" => sink_types::EMAIL,
         "inbound_email" => "inbound_email",
+        "table_rows_added" => crate::push_trigger::TABLE_ROWS_ADDED,
+        "files_added" => crate::push_trigger::FILES_ADDED,
         "chat" => sink_types::CHAT,
         "api" | "http" | "webhook" => sink_types::HTTP,
         // Default to HTTP for unknown types
@@ -1206,6 +1232,7 @@ mod tests {
             run_as_user_id: None,
             pat_encrypted: None,
             run_as_released_at: Some(now),
+            paused_reason: None,
             ..stored_sink(None)
         };
         for (case, active, cleared) in [
@@ -1309,6 +1336,7 @@ mod tests {
             method: None,
             run_as_user_id: run_as.map(str::to_owned),
             run_as_released_at: None,
+            paused_reason: None,
         }
     }
 

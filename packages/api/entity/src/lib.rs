@@ -14,6 +14,8 @@ mod generated;
 
 pub use generated::*;
 
+pub mod app_realtime_message;
+pub mod app_realtime_usage;
 pub mod bot_channel_link;
 pub mod bot_channel_sender;
 pub mod bot_decision_wait;
@@ -27,6 +29,8 @@ pub mod bot_team_person;
 pub mod bot_team_thread;
 pub mod bot_turn_checkpoint;
 pub mod caller_apps;
+pub mod event_execution_profile;
+pub mod governance_finding_acceptance;
 pub mod json_types;
 mod relations;
 pub mod sea_orm_active_enums;

@@ -64,6 +64,8 @@ const HEADLESS_EVENT_TYPES = new Set([
 	"telegram",
 	"email",
 	"inbound_email",
+	"table_rows_added",
+	"files_added",
 	"teams",
 	"geolocation",
 ]);

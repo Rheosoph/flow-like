@@ -27,18 +27,26 @@ import {
 	FolderClosed,
 	GripVertical,
 	type LucideIcon,
-	Trash2,
+	Pin,
+	PinOff,
 	Workflow,
 } from "lucide-react";
-import { type ComponentType, useCallback, useState } from "react";
+import {
+	type ComponentType,
+	type ReactNode,
+	useCallback,
+	useState,
+} from "react";
 import { isScriptNavigationUrl } from "../lib/navigation-url";
-import { AnimatedPinIcon } from "./animated-icons";
 import { AnimatedNewProjectIcon } from "./animated-icons/animated-plus";
+import { SidebarRowMenu } from "./app-shell/sidebar-row-menu";
+import type { MenuItems } from "./bots-tab/row-menu";
 import { CreateFlowDialog } from "./create-flow-dialog";
 import { Avatar, AvatarFallback, AvatarImage } from "./ui/avatar";
 import { Button } from "./ui/button";
 import {
 	SidebarGroup,
+	SidebarGroupAction,
 	SidebarGroupLabel,
 	SidebarMenu,
 	SidebarMenuButton,
@@ -123,6 +131,15 @@ interface ShortcutsProps<TBackend, TAppMetadata> {
 		profileId: string,
 		shortcuts: IShortcut[],
 	) => Promise<void>;
+
+	/** The group's heading; "Shortcuts" by default. */
+	label?: string;
+	/** Rows above the shortcuts in the same group, such as pinned bots and apps. */
+	leading?: ReactNode;
+	/** How many rows `leading` draws. */
+	leadingCount?: number;
+	/** Shown while the group has no rows at all. */
+	emptyHint?: ReactNode;
 }
 
 export function Shortcuts<TBackend, TAppMetadata>({
@@ -140,8 +157,13 @@ export function Shortcuts<TBackend, TAppMetadata>({
 	auth,
 	onCreateProject,
 	onShortcutsChanged,
+	label,
+	leading,
+	leadingCount = 0,
+	emptyHint,
 }: ShortcutsProps<TBackend, TAppMetadata>) {
 	const { t } = useTranslation("common");
+	const { t: nav } = useTranslation("nav");
 	const { state: sidebarState } = useSidebar();
 	const [startCodingOpen, setStartCodingOpen] = useState(false);
 
@@ -350,15 +372,30 @@ export function Shortcuts<TBackend, TAppMetadata>({
 		[shortcuts, db, syncShortcuts, toast],
 	);
 
-	if (predefinedShortcuts.length === 0 && (shortcuts?.length || 0) === 0) {
+	const hasRows =
+		predefinedShortcuts.length > 0 ||
+		leadingCount > 0 ||
+		(shortcuts?.length ?? 0) > 0;
+	if (!hasRows && !emptyHint && !currentProfileId) {
 		return null;
 	}
+	const pinPageLabel = nav("shell.pinPage", "Pin this page");
 
 	return (
 		<>
-			<SidebarGroup>
-				<SidebarGroupLabel>{t("shortcuts", "Shortcuts")}</SidebarGroupLabel>
-				<SidebarMenu>
+			<SidebarGroup className="group/pinned py-1">
+				<SidebarGroupLabel className="text-xs">
+					{label ?? t("shortcuts", "Shortcuts")}
+				</SidebarGroupLabel>
+				<SidebarGroupAction
+					onClick={handleAddCurrentLocation}
+					aria-label={pinPageLabel}
+					title={pinPageLabel}
+					className="top-2.5 text-sidebar-foreground/60 transition-opacity md:opacity-0 md:group-hover/pinned:opacity-100 md:focus-visible:opacity-100"
+				>
+					<Pin />
+				</SidebarGroupAction>
+				<SidebarMenu className="gap-0.5">
 					{predefinedShortcuts.map((shortcut) => (
 						<SidebarMenuItem key={shortcut.id}>
 							<MotionSidebarMenuButton
@@ -374,6 +411,8 @@ export function Shortcuts<TBackend, TAppMetadata>({
 							</MotionSidebarMenuButton>
 						</SidebarMenuItem>
 					))}
+
+					{leading}
 
 					<DndContext
 						sensors={sensors}
@@ -401,22 +440,8 @@ export function Shortcuts<TBackend, TAppMetadata>({
 							))}
 						</SortableContext>
 					</DndContext>
-
-					<SidebarMenuItem>
-						<MotionSidebarMenuButton
-							onClick={handleAddCurrentLocation}
-							className="text-sidebar-foreground/50"
-							tooltip={t("addCurrentLocation", "Add Current Location")}
-							initial="initial"
-							whileHover="hover"
-						>
-							<motion.div variants={iconVariants}>
-								<AnimatedPinIcon className="size-4" />
-							</motion.div>
-							<span>{t("addCurrentLocation", "Add Current Location")}</span>
-						</MotionSidebarMenuButton>
-					</SidebarMenuItem>
 				</SidebarMenu>
+				{!hasRows && emptyHint}
 			</SidebarGroup>
 
 			{onCreateProject && (
@@ -462,6 +487,7 @@ function SortableShortcutItem({
 	onShortcutDeleted,
 }: SortableShortcutItemProps) {
 	const { t } = useTranslation("common");
+	const { t: nav } = useTranslation("nav");
 	const {
 		attributes,
 		listeners,
@@ -491,75 +517,99 @@ function SortableShortcutItem({
 		Array.from(shortcutParams).every(
 			([key, value]) => currentParams.get(key) === value,
 		);
+	const unpinLabel = nav("shell.unpin", "Unpin {{name}}", {
+		name: shortcut.label,
+	});
+	const removeShortcut = async () => {
+		try {
+			await db.shortcuts.delete(shortcut.id);
+			await onShortcutDeleted?.();
+			toast.success("Shortcut removed");
+		} catch (error) {
+			console.error("Failed to delete shortcut:", error);
+			toast.error("Failed to remove shortcut");
+		}
+	};
+	const menuItems: MenuItems = (kit) => (
+		<kit.Item onSelect={() => void removeShortcut()}>
+			<PinOff />
+			{unpinLabel}
+		</kit.Item>
+	);
 
 	return (
 		<SidebarMenuItem ref={setNodeRef} style={style}>
 			<div className="group/shortcut relative w-full">
-				<MotionSidebarMenuButton
-					asChild
-					className="h-10 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:p-1! data-[expanded=true]:pr-20 md:data-[expanded=true]:pr-16"
-					data-expanded={sidebarState === "expanded"}
-					tooltip={shortcut.label}
-					isActive={isActive}
-				>
-					<motion.a
-						href={
-							isScriptNavigationUrl(shortcut.path) ? undefined : shortcut.path
-						}
-						aria-current={isActive ? "page" : undefined}
-						onClick={(event) => {
-							if (
-								event.defaultPrevented ||
-								event.button !== 0 ||
-								event.metaKey ||
-								event.ctrlKey ||
-								event.shiftKey ||
-								event.altKey
-							) {
-								return;
-							}
-							event.preventDefault();
-							if (!isScriptNavigationUrl(shortcut.path))
-								onNavigate(shortcut.path);
-						}}
-						initial="initial"
-						whileHover="hover"
+				<SidebarRowMenu items={menuItems}>
+					<MotionSidebarMenuButton
+						asChild
+						className="h-9 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:p-1! data-[expanded=true]:pr-20 md:data-[expanded=true]:pr-16"
+						data-expanded={sidebarState === "expanded"}
+						tooltip={shortcut.label}
+						isActive={isActive}
 					>
-						{metadata ? (
-							<motion.div variants={iconVariants} className="relative shrink-0">
-								<Avatar className="size-6 rounded-md border border-sidebar-border/70 group-data-[collapsible=icon]:size-5">
-									<AvatarImage
-										src={metadata.icon ?? "/app-logo.webp"}
-										alt={metadata.name ?? "App"}
-										className="object-cover rounded-md"
-									/>
-									<AvatarFallback className="text-[9px] rounded-md">
-										{(metadata.name ?? "A").substring(0, 2).toUpperCase()}
-									</AvatarFallback>
-								</Avatar>
-								{PageIcon && (
-									<div className="absolute -bottom-1 -right-1 rounded border border-sidebar-border/70 bg-sidebar p-0.5 group-data-[collapsible=icon]:hidden">
-										<PageIcon className="h-2.5 w-2.5 text-muted-foreground" />
-									</div>
-								)}
-							</motion.div>
-						) : (
-							<motion.div
-								variants={iconVariants}
-								className="flex size-6 shrink-0 items-center justify-center rounded-md bg-sidebar-accent/70 text-sidebar-foreground/60 group-data-[collapsible=icon]:size-5"
-							>
-								{PageIcon ? (
-									<PageIcon className="size-3.5" />
-								) : (
-									<Bookmark className="size-3.5" />
-								)}
-							</motion.div>
-						)}
-						<span className="group-data-[collapsible=icon]:hidden">
-							{shortcut.label}
-						</span>
-					</motion.a>
-				</MotionSidebarMenuButton>
+						<motion.a
+							href={
+								isScriptNavigationUrl(shortcut.path) ? undefined : shortcut.path
+							}
+							aria-current={isActive ? "page" : undefined}
+							onClick={(event) => {
+								if (
+									event.defaultPrevented ||
+									event.button !== 0 ||
+									event.metaKey ||
+									event.ctrlKey ||
+									event.shiftKey ||
+									event.altKey
+								) {
+									return;
+								}
+								event.preventDefault();
+								if (!isScriptNavigationUrl(shortcut.path))
+									onNavigate(shortcut.path);
+							}}
+							initial="initial"
+							whileHover="hover"
+						>
+							{metadata ? (
+								<motion.div
+									variants={iconVariants}
+									className="relative shrink-0"
+								>
+									<Avatar className="size-5 rounded-md border border-sidebar-border/70">
+										<AvatarImage
+											src={metadata.icon ?? "/app-logo.webp"}
+											alt={metadata.name ?? "App"}
+											className="object-cover rounded-md"
+										/>
+										<AvatarFallback className="text-[9px] rounded-md">
+											{(metadata.name ?? "A").substring(0, 2).toUpperCase()}
+										</AvatarFallback>
+									</Avatar>
+									{PageIcon && (
+										<div className="absolute -bottom-1 -right-1 rounded border border-sidebar-border/70 bg-sidebar p-0.5 group-data-[collapsible=icon]:hidden">
+											<PageIcon className="h-2.5 w-2.5 text-muted-foreground" />
+										</div>
+									)}
+								</motion.div>
+							) : (
+								<motion.div
+									variants={iconVariants}
+									className="flex size-5 shrink-0 items-center justify-center rounded-md bg-sidebar-accent/70 text-sidebar-foreground/60"
+								>
+									{PageIcon ? (
+										<PageIcon className="size-3.5" />
+									) : (
+										<Bookmark className="size-3.5" />
+									)}
+								</motion.div>
+							)}
+							<span className="group-data-[collapsible=icon]:hidden">
+								{shortcut.label}
+							</span>
+						</motion.a>
+					</MotionSidebarMenuButton>
+				</SidebarRowMenu>
 				{sidebarState === "expanded" && (
 					<div className="absolute inset-y-0 right-1 flex items-center gap-0.5 opacity-100 transition-opacity md:opacity-0 md:group-hover/shortcut:opacity-100 md:group-focus-within/shortcut:opacity-100">
 						<Button
@@ -580,24 +630,16 @@ function SortableShortcutItem({
 							type="button"
 							variant="ghost"
 							size="icon"
-							aria-label={t("removeShortcut", "Remove {{label}}", {
-								label: shortcut.label,
-							})}
-							className="size-8 rounded-md text-muted-foreground hover:bg-destructive/10 hover:text-destructive md:size-6"
-							onClick={async (e) => {
+							aria-label={unpinLabel}
+							title={unpinLabel}
+							className="size-8 rounded-md text-primary hover:text-primary md:size-6"
+							onClick={(e) => {
 								e.preventDefault();
 								e.stopPropagation();
-								try {
-									await db.shortcuts.delete(shortcut.id);
-									await onShortcutDeleted?.();
-									toast.success("Shortcut removed");
-								} catch (error) {
-									console.error("Failed to delete shortcut:", error);
-									toast.error("Failed to remove shortcut");
-								}
+								void removeShortcut();
 							}}
 						>
-							<Trash2 className="size-3.5" />
+							<Pin className="size-3.5 fill-current" />
 						</Button>
 					</div>
 				)}

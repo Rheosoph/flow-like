@@ -2,7 +2,7 @@ use super::provider::{DATABRICKS_PROVIDER_ID, DatabricksProvider};
 use flow_like::flow::execution::egress::GuardedHttpClient;
 use flow_like::flow::{
     execution::{LogLevel, context::ExecutionContext},
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeEffect, NodeLogic},
     pin::{PinOptions, ValueType},
     variable::VariableType,
 };
@@ -203,16 +203,11 @@ impl NodeLogic for ListDatabricksJobsNode {
         );
 
         node.add_required_oauth_scopes(DATABRICKS_PROVIDER_ID, vec!["all-apis"]);
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(6)
-                .set_security(8)
-                .set_performance(7)
-                .set_governance(7)
-                .set_reliability(9)
-                .set_cost(8)
-                .build(),
-        );
+        node.set_effects(&[
+            NodeEffect::ReadsData,
+            NodeEffect::UntrustedInput,
+            NodeEffect::UsesCredentials,
+        ]);
 
         node
     }
@@ -376,16 +371,7 @@ impl NodeLogic for RunDatabricksJobNode {
         );
 
         node.add_required_oauth_scopes(DATABRICKS_PROVIDER_ID, vec!["all-apis"]);
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(6)
-                .set_security(7)
-                .set_performance(6)
-                .set_governance(6)
-                .set_reliability(8)
-                .set_cost(5)
-                .build(),
-        );
+        node.set_effects(&[NodeEffect::WritesData, NodeEffect::UsesCredentials]);
 
         node
     }
@@ -553,16 +539,11 @@ impl NodeLogic for GetDatabricksJobRunNode {
         );
 
         node.add_required_oauth_scopes(DATABRICKS_PROVIDER_ID, vec!["all-apis"]);
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(6)
-                .set_security(8)
-                .set_performance(8)
-                .set_governance(7)
-                .set_reliability(9)
-                .set_cost(9)
-                .build(),
-        );
+        node.set_effects(&[
+            NodeEffect::ReadsData,
+            NodeEffect::UntrustedInput,
+            NodeEffect::UsesCredentials,
+        ]);
 
         node
     }
@@ -717,16 +698,7 @@ impl NodeLogic for CancelDatabricksJobRunNode {
         );
 
         node.add_required_oauth_scopes(DATABRICKS_PROVIDER_ID, vec!["all-apis"]);
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(6)
-                .set_security(7)
-                .set_performance(8)
-                .set_governance(7)
-                .set_reliability(8)
-                .set_cost(9)
-                .build(),
-        );
+        node.set_effects(&[NodeEffect::WritesData, NodeEffect::UsesCredentials]);
 
         node
     }

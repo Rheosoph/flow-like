@@ -6,7 +6,7 @@ use flow_like::flow::{
     variable::VariableType,
 };
 use flow_like_catalog_core::NodeImage;
-use flow_like_types::{anyhow, async_trait, bail, json::json};
+use flow_like_types::{anyhow, async_trait, bail};
 
 #[crate::register_node]
 #[derive(Default)]
@@ -119,7 +119,7 @@ impl NodeLogic for EmbedImageNode {
         }
 
         context
-            .set_pin_value("vector", json!(embeddings[0]))
+            .set_pin_cell("vector", embeddings.swap_remove(0))
             .await?;
         context.activate_exec_pin("exec_out").await?;
 

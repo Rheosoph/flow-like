@@ -10,7 +10,8 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use crate::{
-    audit,
+    audit::TxnAudit,
+    audit_in,
     deletion::{DeletionRoot, job},
     entity::{app, deletion_job, membership, meta, sea_orm_active_enums::UserStatus, user},
     error::ApiError,
@@ -167,18 +168,28 @@ pub async fn request(
 
     let scheduled_for = (now + job::ACCOUNT_DELETION_GRACE).trunc_subsecs(3);
     let sub_owned = sub.to_owned();
+    let audit = TxnAudit::resolve(&state, &user).await;
     let scheduled_job = state
         .transaction(move |txn| {
             let sub_owned = sub_owned.clone();
+            let audit = audit.clone();
             Box::pin(async move {
-                job::schedule_in(
+                let scheduled = job::schedule_in(
                     txn,
                     DeletionRoot::User,
                     &sub_owned,
                     Some(&sub_owned),
                     scheduled_for,
                 )
-                .await
+                .await?;
+                audit_in!(
+                    txn,
+                    audit,
+                    "user.account.deletion_requested",
+                    "user",
+                    sub_owned
+                )?;
+                Ok::<_, ApiError>(scheduled)
             })
         })
         .await?;
@@ -197,7 +208,6 @@ pub async fn request(
 
     update_subscription_cancel_at_period_end(&state, &db_user, now, true).await;
     send_scheduled_email(&state, &db_user, scheduled_for).await;
-    audit!(state, user, "user.account.deletion_requested", "user", sub);
 
     Ok(Json(status_from_job(Some(&scheduled_job), now)))
 }
@@ -233,9 +243,11 @@ pub async fn restore(
     }
 
     let sub_owned = sub.to_owned();
+    let audit = TxnAudit::resolve(&state, &user).await;
     let restored = state
         .transaction(move |txn| {
             let sub_owned = sub_owned.clone();
+            let audit = audit.clone();
             Box::pin(async move {
                 let unscheduled = job::unschedule_in(txn, DeletionRoot::User, &sub_owned).await?;
                 if !unscheduled {
@@ -250,6 +262,13 @@ pub async fn restore(
                     .filter(user::Column::Id.eq(&sub_owned))
                     .exec(txn)
                     .await?;
+                audit_in!(
+                    txn,
+                    audit,
+                    "user.account.deletion_restored",
+                    "user",
+                    sub_owned
+                )?;
                 Ok(true)
             })
         })
@@ -262,7 +281,6 @@ pub async fn restore(
     if let Ok(Some(db_user)) = user::Entity::find_by_id(sub).one(&state.db).await {
         update_subscription_cancel_at_period_end(&state, &db_user, now, false).await;
     }
-    audit!(state, user, "user.account.deletion_restored", "user", sub);
 
     Ok(Json(AccountDeletionStatus {
         scheduled: false,

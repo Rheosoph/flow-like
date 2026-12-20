@@ -25,19 +25,10 @@ impl NodeLogic for BrowserWaitForNode {
             "Waits for an element matching the selector to appear in the DOM",
             "Automation/Browser/Wait",
         );
+        node.set_effects(&[]);
         node.set_flowscript_name("browser", "waitFor");
         node.add_icon("/flow/icons/browser.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(4)
-                .set_security(5)
-                .set_performance(7)
-                .set_governance(6)
-                .set_reliability(8)
-                .set_cost(10)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
@@ -163,19 +154,10 @@ impl NodeLogic for BrowserWaitForDelayNode {
             "Waits for a specified amount of time",
             "Automation/Browser/Wait",
         );
+        node.set_effects(&[]);
         node.set_flowscript_name("browser", "waitDelay");
         node.add_icon("/flow/icons/browser.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(10)
-                .set_security(10)
-                .set_performance(5)
-                .set_governance(10)
-                .set_reliability(10)
-                .set_cost(10)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);

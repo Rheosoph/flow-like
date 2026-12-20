@@ -20,6 +20,7 @@ pub mod script;
 pub mod session;
 pub(crate) mod settle;
 pub mod snapshot;
+pub mod surface;
 pub(crate) mod target;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_hooks;

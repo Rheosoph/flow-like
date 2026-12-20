@@ -1,18 +1,12 @@
 "use client";
 
-import { Trans, i18n as i18next } from "@flow-like/locales";
+import { Trans, i18n as i18next, useTranslation } from "@flow-like/locales";
 import {
-	ActivityIcon,
 	CheckIcon,
-	CircleCheckIcon,
-	CoinsIcon,
 	CopyIcon,
 	CornerRightUpIcon,
 	ExternalLinkIcon,
 	InfoIcon,
-	LockIcon,
-	ScaleIcon,
-	ShieldIcon,
 } from "lucide-react";
 import {
 	type RefObject,
@@ -34,6 +28,7 @@ import { DynamicImage } from "../../ui/dynamic-image";
 import { Separator } from "../../ui/separator";
 import { Sheet, SheetContent, SheetHeader } from "../../ui/sheet";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../../ui/tooltip";
+import { NodeEffectChips } from "../node-effects";
 import { typeToColor } from "../utils";
 
 export interface FlowNodeInfoOverlayHandle {
@@ -394,182 +389,25 @@ const PinsSection = memo(
 );
 PinsSection.displayName = "PinsSection";
 
-const ScoreCard = memo(
-	({
-		label,
-		score,
-		description,
-		icon: Icon,
-	}: {
-		label: string;
-		score: number;
-		description: string;
-		icon: React.ComponentType<{ className?: string }>;
-	}) => {
-		// (optional) clamp to 0–10 so styling doesn't break on out-of-range values
-		const clamped = Math.max(0, Math.min(10, score));
-		const isUnrated = clamped === 0;
-
-		const { color, bgColor, textColor, statusText } = useMemo(() => {
-			if (isUnrated) {
-				return {
-					color: "text-muted-foreground",
-					bgColor: "bg-muted/30",
-					textColor: "text-muted-foreground",
-					statusText: i18next.t("notRated", "Not Rated"),
-				};
-			}
-			if (clamped <= 3) {
-				return {
-					color: "text-rose-500",
-					bgColor: "bg-rose-500/10",
-					textColor: "text-rose-700 dark:text-rose-400",
-					statusText: "Bad",
-				};
-			}
-			if (clamped <= 7) {
-				return {
-					color: "text-amber-500",
-					bgColor: "bg-amber-500/10",
-					textColor: "text-amber-700 dark:text-amber-400",
-					statusText: "Moderate",
-				};
-			}
-			return {
-				color: "text-emerald-500",
-				bgColor: "bg-emerald-500/10",
-				textColor: "text-emerald-700 dark:text-emerald-400",
-				statusText: "Good",
-			};
-		}, [clamped, isUnrated]);
-
-		return (
-			<Tooltip>
-				<TooltipTrigger asChild>
-					<div
-						className={cn(
-							"relative p-3 md:p-4 rounded-lg border transition-all hover:shadow-md cursor-help",
-							bgColor,
-							isUnrated && "border-dashed",
-						)}
-					>
-						<div className="flex items-center justify-between mb-1.5 md:mb-2">
-							<Icon className={cn("w-3.5 h-3.5 md:w-4 md:h-4", color)} />
-							{isUnrated ? (
-								<span className="text-sm md:text-base font-medium text-muted-foreground">
-									N/A
-								</span>
-							) : (
-								<span
-									className={cn(
-										"text-xl md:text-2xl font-bold tabular-nums",
-										color,
-									)}
-								>
-									{clamped}
-								</span>
-							)}
-						</div>
-						<div className="space-y-0.5">
-							<p className="text-[10px] md:text-xs font-semibold text-foreground">
-								{label}
-							</p>
-							<p className={cn("text-[9px] md:text-[10px]", textColor)}>
-								{description}
-							</p>
-						</div>
-					</div>
-				</TooltipTrigger>
-				<TooltipContent>
-					<p className="text-xs">{statusText}</p>
-				</TooltipContent>
-			</Tooltip>
-		);
-	},
-);
-ScoreCard.displayName = "ScoreCard";
-
-const ScoresSection = memo(
-	({ scores }: { scores: NonNullable<INode["scores"]> }) => {
-		const scoreItems = useMemo(
-			() => [
-				{
-					label: i18next.t("privacy", "Privacy"),
-					score: scores.privacy,
-					description: i18next.t(
-						"dataProtectionLevel",
-						"Data protection level",
-					),
-					icon: LockIcon,
-				},
-				{
-					label: i18next.t("security", "Security"),
-					score: scores.security,
-					description: i18next.t("attackResistance", "Attack resistance"),
-					icon: ShieldIcon,
-				},
-				{
-					label: i18next.t("performance", "Performance"),
-					score: scores.performance,
-					description: i18next.t(
-						"computationalEfficiency",
-						"Computational efficiency",
-					),
-					icon: ActivityIcon,
-				},
-				{
-					label: i18next.t("governance", "Governance"),
-					score: scores.governance,
-					description: i18next.t("policyCompliance", "Policy compliance"),
-					icon: ScaleIcon,
-				},
-				{
-					label: i18next.t("reliability", "Reliability"),
-					score: scores.reliability,
-					description: i18next.t(
-						"stabilityErrorHandling",
-						"Stability & error handling",
-					),
-					icon: CircleCheckIcon,
-				},
-				{
-					label: i18next.t("cost", "Cost"),
-					score: scores.cost,
-					description: i18next.t("resourceConsumption", "Resource consumption"),
-					icon: CoinsIcon,
-				},
-			],
-			[
-				scores.privacy,
-				scores.security,
-				scores.performance,
-				scores.governance,
-				scores.reliability,
-				scores.cost,
-			],
-		);
-
-		return (
-			<div className="space-y-3 md:space-y-4">
-				<h3 className="text-xs md:text-sm font-semibold flex items-center gap-2">
-					<Trans i18nKey="divClassnamew05Mdw1H3Mdh4BgprimaryRoundedfullQualityMetrics">
-						<div className="w-0.5 md:w-1 h-3 md:h-4 bg-primary rounded-full" />
-						Quality Metrics
-					</Trans>
-				</h3>
-				<p className="text-[10px] md:text-xs text-muted-foreground">
-					{`Scores range from 0-10, where higher values indicate areas requiring attention.`}
-				</p>
-				<div className="grid grid-cols-2 gap-2 md:gap-3">
-					{scoreItems.map((item) => (
-						<ScoreCard key={item.label} {...item} />
-					))}
-				</div>
-			</div>
-		);
-	},
-);
-ScoresSection.displayName = "ScoresSection";
+const EffectsSection = memo(({ effects }: { effects: INode["effects"] }) => {
+	const { t } = useTranslation("flow");
+	return (
+		<div className="space-y-3 md:space-y-4">
+			<h3 className="text-xs md:text-sm font-semibold flex items-center gap-2">
+				<div className="w-0.5 md:w-1 h-3 md:h-4 bg-primary rounded-full" />
+				{t("effects", "Effects")}
+			</h3>
+			<p className="text-[10px] md:text-xs text-muted-foreground">
+				{t(
+					"effectsExplanation",
+					"What this node does outside the board. Governance checks judge these effects against your data and models.",
+				)}
+			</p>
+			<NodeEffectChips effects={effects} showNone />
+		</div>
+	);
+});
+EffectsSection.displayName = "EffectsSection";
 
 const FnRefsSection = memo(
 	({
@@ -713,19 +551,6 @@ export const FlowNodeInfoOverlay = forwardRef<
 		[selectedNode],
 	);
 
-	const scores = useMemo(
-		() =>
-			selectedNode?.scores || {
-				privacy: 0,
-				security: 0,
-				performance: 0,
-				governance: 0,
-				reliability: 0,
-				cost: 0,
-			},
-		[selectedNode?.scores],
-	);
-
 	const hasFnRefs =
 		selectedNode?.fn_refs &&
 		(selectedNode.fn_refs.can_reference_fns ||
@@ -765,8 +590,12 @@ export const FlowNodeInfoOverlay = forwardRef<
 							unrefValue={unrefValue}
 						/>
 
-						<Separator />
-						<ScoresSection scores={scores} />
+						{Array.isArray(selectedNode.effects) && (
+							<>
+								<Separator />
+								<EffectsSection effects={selectedNode.effects} />
+							</>
+						)}
 
 						{hasFnRefs && selectedNode.fn_refs && (
 							<>

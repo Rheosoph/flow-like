@@ -7,7 +7,7 @@ use flow_like::{
     bit::Bit,
     flow::{
         execution::{LogLevel, context::ExecutionContext},
-        node::{Node, NodeLogic, NodeScores},
+        node::{Node, NodeLogic},
         pin::PinOptions,
         variable::VariableType,
     },
@@ -112,16 +112,6 @@ impl NodeLogic for LLMBranchNode {
         node.set_flowscript_name("ai", "branch");
         node.add_icon("/flow/icons/split.svg");
         node.set_version(4);
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(5)
-                .set_security(5)
-                .set_performance(7)
-                .set_reliability(6)
-                .set_governance(5)
-                .set_cost(5)
-                .build(),
-        );
 
         node.add_input_pin("exec_in", "Input", "Trigger pin", VariableType::Execution);
 

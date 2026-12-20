@@ -39,12 +39,17 @@ import {
 } from "./upload";
 import { validateInputValue, validateSchema } from "./validate";
 
+import { type WidgetCamera, createWidgetCameraClient } from "./camera";
+import { type WidgetDevice, createWidgetDeviceClient } from "./device";
+import { type WidgetLocation, createWidgetLocationClient } from "./location";
 import {
 	type WidgetAudioOptions,
 	type WidgetAudioResult,
 	createWidgetMicrophoneClient,
 } from "./microphone";
+import { type WidgetMotion, createWidgetMotionClient } from "./motion";
 import { dispatchWidgetQuery } from "./query";
+import { type WidgetRealtime, createWidgetRealtimeClient } from "./realtime";
 import {
 	type ResourceReference,
 	type WidgetResourceOptions,
@@ -89,6 +94,16 @@ export interface WidgetBridge<
 	): Promise<Blob>;
 	/** Data the host keeps for this package, app and user; needs the `storage` capability. */
 	readonly storage: WidgetStorage;
+	/** Device tilt and acceleration while the widget is on screen; needs the `motion` capability. */
+	readonly motion: WidgetMotion;
+	/** The viewer's position; needs the `location` capability. */
+	readonly location: WidgetLocation;
+	/** Photos the viewer takes in the host's camera view; needs the `camera` capability. */
+	readonly camera: WidgetCamera;
+	/** Clipboard, share, full screen, keep awake and haptics after a tap; no capability needed. */
+	readonly device: WidgetDevice;
+	/** App channels and peer rooms granted by the host. */
+	readonly realtime: WidgetRealtime;
 	emit<Name extends keyof E & string>(
 		name: Name,
 		...args: EmitPayloadArgs<E, Name>
@@ -209,10 +224,15 @@ export function mountFlowWidget<
 	};
 
 	const microphone = createWidgetMicrophoneClient(post, $capabilities.get);
+	const motion = createWidgetMotionClient(post, $capabilities);
+	const geo = createWidgetLocationClient(post, $capabilities.get);
+	const camera = createWidgetCameraClient(post, $capabilities.get);
+	const device = createWidgetDeviceClient(post, $capabilities.get);
 	const media = createWidgetMediaClient(post, $capabilities.get);
 	const uploads = createWidgetUploadClient(post, $capabilities.get);
 	const resources = createWidgetResourceClient(post, $capabilities.get);
 	const storage = createWidgetStorageClient(post, $capabilities.get);
+	const realtime = createWidgetRealtimeClient(post, $capabilities.get);
 
 	const setAndApplyTheme = (theme: ThemeState) => {
 		$theme.set(theme);
@@ -247,14 +267,20 @@ export function mountFlowWidget<
 		}
 		cleanupStandalone();
 		microphone.reset();
+		motion.reset();
+		geo.reset();
+		camera.reset();
+		device.reset();
 		media.reset();
 		uploads.reset();
 		resources.reset();
 		storage.reset();
-		$capabilities.set(payload.capabilities ?? {});
+		// The wrapper can repeat init after hello for the same live document.
+		if (nonce !== envelope.nonce) realtime.reset();
 		nonce = envelope.nonce;
 		instanceId = payload.instanceId || envelope.instanceId;
 		preview = payload.capabilities?.preview === true;
+		$capabilities.set(payload.capabilities ?? {});
 		$props.set(mergeInitProps(contract, payload.props ?? {}) as I);
 		setAndApplyTheme(payload.theme);
 		post("ready", {
@@ -297,10 +323,15 @@ export function mountFlowWidget<
 		if (!envelope) return;
 		if (instanceId && envelope.instanceId !== instanceId) return;
 		microphone.handle(envelope);
+		motion.handle(envelope);
+		geo.handle(envelope);
+		camera.handle(envelope);
+		device.handle(envelope);
 		media.handle(envelope);
 		uploads.handle(envelope);
 		resources.handle(envelope);
 		storage.handle(envelope);
+		realtime.handle(envelope);
 		switch (envelope.type) {
 			case "capabilities:update":
 				$capabilities.set(envelope.payload as InitCapabilities);
@@ -379,10 +410,15 @@ export function mountFlowWidget<
 		if (disposed) return;
 		disposed = true;
 		microphone.dispose();
+		motion.dispose();
+		geo.dispose();
+		camera.dispose();
+		device.dispose();
 		media.dispose();
 		uploads.dispose();
 		resources.dispose();
 		storage.dispose();
+		realtime.dispose();
 		window.removeEventListener("message", onMessage);
 		if (standaloneTimer !== null) {
 			clearTimeout(standaloneTimer);
@@ -412,6 +448,11 @@ export function mountFlowWidget<
 		uploadFile: uploads.uploadFile,
 		resolveResource: resources.resolveResource,
 		storage: storage.storage,
+		motion: motion.motion,
+		location: geo.location,
+		camera: camera.camera,
+		device: device.device,
+		realtime: realtime.realtime,
 		emit,
 		onQuery,
 		setValues,

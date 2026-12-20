@@ -1,3 +1,4 @@
+import type { IAssessmentGrade } from "../../board-assessment";
 import { asArray, isRecord } from "../../response-shape";
 
 /**
@@ -153,21 +154,13 @@ export interface IShowcaseEvent {
 	technical?: IShowcaseEventTechnical | null;
 }
 
-export interface IShowcaseScores {
-	security: number;
-	privacy: number;
-	performance: number;
-	governance: number;
-	reliability: number;
-	cost: number;
-}
-
 export interface IShowcaseFlow {
 	id: string;
 	name: string;
 	description: string;
 	node_count: number;
-	scores?: IShowcaseScores | null;
+	/** Board assessment grade; absent when the flow has not been assessed. */
+	grade?: IAssessmentGrade | null;
 	/** Shown tables this flow opens by name. */
 	tables: string[];
 	/** Shown pages that belong to this flow. */

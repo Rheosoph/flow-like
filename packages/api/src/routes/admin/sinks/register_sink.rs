@@ -6,7 +6,7 @@
 //! The token is scoped to a specific sink type and tracked in the database for revocation.
 
 use crate::{
-    audit, entity::sink_token, error::ApiError, middleware::jwt::AppUser,
+    audit::TxnAudit, audit_in, entity::sink_token, error::ApiError, middleware::jwt::AppUser,
     permission::global_permission::GlobalPermission, state::AppState,
 };
 use axum::{Extension, Json, extract::State};
@@ -25,6 +25,7 @@ const ALLOWED_SINK_TYPES: &[&str] = &[
     "mqtt",
     "email",
     "inbound_email",
+    "files_added",
     "http",
 ];
 
@@ -146,21 +147,31 @@ pub async fn register_sink(
         updated_at: Set(now_dt),
     };
 
-    sink_token
-        .insert(&state.db)
-        .await
-        .map_err(|e| ApiError::internal_error(anyhow!("Failed to store sink token: {}", e)))?;
+    let audit = TxnAudit::resolve(&state, &user).await;
+    state
+        .transaction(|txn| {
+            let sink_token = sink_token.clone();
+            let jti = jti.clone();
+            let sink_type = sink_type.clone();
+            let audit = audit.clone();
+            Box::pin(async move {
+                sink_token.insert(txn).await.map_err(|e| {
+                    ApiError::internal_error(anyhow!("Failed to store sink token: {}", e))
+                })?;
+                audit_in!(
+                    txn,
+                    audit,
+                    "admin.sink.register",
+                    "sink_token",
+                    jti,
+                    serde_json::json!({ "sink_type": sink_type })
+                )?;
+                Ok::<_, ApiError>(())
+            })
+        })
+        .await?;
 
     tracing::info!(jti = %jti, sink_type = %sink_type, "Registered new sink token");
-
-    audit!(
-        state,
-        user,
-        "admin.sink.register",
-        "sink_token",
-        jti,
-        serde_json::json!({ "sink_type": sink_type })
-    );
     Ok(Json(RegisterSinkResponse {
         token,
         jti,

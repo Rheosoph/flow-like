@@ -10,6 +10,7 @@ use flow_like_browser::launch::{
     AutomationNotice, BrowserKind, LaunchOptions, ProxyConfig, default_cache_dir,
 };
 use flow_like_browser::script::{ScriptArg, ScriptValue};
+use flow_like_browser::surface::{SurfaceEvent, SurfaceWatch};
 use flow_like_browser::{Browser, Element, Page};
 use flow_like_types::interaction_observation::*;
 use flow_like_types::json::json;
@@ -20,7 +21,7 @@ use crate::browser::content::SCROLL_SCRIPT;
 use crate::browser::driver::{PageContext, key_chord_paced, resolve_ref};
 use crate::browser::policy::NavigationPolicy;
 use crate::browser::refs::{SnapshotRequest, take_snapshot_with};
-use crate::types::handles::BrowserSlot;
+use crate::types::handles::{BrowserSlot, locked};
 
 const WINDOW: (u32, u32) = (1280, 900);
 const PAGE_LOAD: Duration = Duration::from_secs(30);
@@ -587,6 +588,9 @@ pub struct BotSnapshot {
     pub title: String,
     pub text: String,
     pub truncated: bool,
+    /// The document the snapshot's refs belong to (tab and main loader); a new one means every
+    /// earlier ref is gone.
+    pub document: Option<String>,
 }
 
 pub struct BotDownload {
@@ -640,6 +644,7 @@ pub struct BotBrowser {
     /// Sent to every page the bot works in: the headless identity fix and the proxy sign-in.
     identity: Option<flow_like_types::Value>,
     proxy: Option<BotProxy>,
+    surface: Arc<SurfaceWatch>,
 }
 
 /// Where remote debugging is switched on in one of the owner's everyday browsers.
@@ -763,6 +768,8 @@ impl BotBrowser {
 
     fn driving(browser: Browser, page: Page, declares_automation: bool) -> Self {
         let since = browser.downloads().cursor();
+        let surface = SurfaceWatch::install(browser.connection());
+        surface.follow(page.target_id());
         Self {
             browser,
             slot: Arc::new(BrowserSlot::default()),
@@ -775,7 +782,13 @@ impl BotBrowser {
             human: std::sync::Mutex::new(None),
             identity: None,
             proxy: None,
+            surface,
         }
+    }
+
+    /// Navigations, dialogs, downloads and opened tabs of the bot's tab since the last call.
+    pub fn take_surface_events(&self) -> Vec<SurfaceEvent> {
+        self.surface.take()
     }
 
     /// Whether this browser was started with the switches that tell pages it is automated. A
@@ -859,6 +872,7 @@ impl BotBrowser {
                 .next()
                 .ok_or_else(|| flow_like_types::anyhow!("The browser has no open page"))?;
             *page = self.browser.page(&next.target_id).await?;
+            self.surface.follow(page.target_id());
             self.adopt(&page).await?;
         }
         Ok(PageContext::new(
@@ -873,6 +887,7 @@ impl BotBrowser {
         let mut page = self.page.lock().await;
         if page.is_closed() && !self.browser.is_owned() {
             *page = self.browser.new_page().await?;
+            self.surface.follow(page.target_id());
             self.adopt(&page).await?;
         }
         Ok(())
@@ -961,11 +976,16 @@ impl BotBrowser {
             tracing::debug!("bot browser snapshot: {warning}")
         })
         .await?;
+        let document = locked(&ctx.slot.refs, |refs| {
+            let table = &refs.table;
+            Some(format!("{}/{}", table.page()?, table.main_loader()?))
+        });
         Ok(BotSnapshot {
             url: output.url,
             title: output.title,
             text: output.text,
             truncated: output.truncated,
+            document,
         })
     }
 

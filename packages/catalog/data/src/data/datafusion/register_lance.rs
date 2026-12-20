@@ -4,7 +4,7 @@ use crate::data::datafusion::session::{CachedDataFusionSession, DeferredMount};
 use crate::data::db::vector::NodeDBConnection;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     variable::VariableType,
 };
 #[cfg(feature = "execute")]
@@ -133,15 +133,6 @@ impl NodeLogic for RegisterLanceTableNode {
             "Table registered successfully",
             VariableType::Execution,
         );
-
-        node.scores = Some(NodeScores {
-            privacy: 10,
-            security: 10,
-            performance: 9,
-            governance: 9,
-            reliability: 9,
-            cost: 10,
-        });
 
         node
     }

@@ -6,7 +6,7 @@ use crate::data::path::FlowPath;
 use flow_like::flow::execution::egress::GuardedHttpClient;
 use flow_like::flow::{
     execution::{LogLevel, context::ExecutionContext},
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::{PinOptions, ValueType},
     variable::VariableType,
 };
@@ -176,16 +176,7 @@ impl NodeLogic for ListGitHubReleasesNode {
         );
 
         node.add_required_oauth_scopes(GITHUB_PROVIDER_ID, vec!["repo"]);
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(8)
-                .set_security(8)
-                .set_performance(8)
-                .set_governance(8)
-                .set_reliability(9)
-                .set_cost(9)
-                .build(),
-        );
+        node.set_effects(super::READ_EFFECTS);
 
         node
     }
@@ -333,16 +324,7 @@ impl NodeLogic for GetLatestGitHubReleaseNode {
         node.add_output_pin("name", "Name", "Release name", VariableType::String);
 
         node.add_required_oauth_scopes(GITHUB_PROVIDER_ID, vec!["repo"]);
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(8)
-                .set_security(8)
-                .set_performance(9)
-                .set_governance(8)
-                .set_reliability(9)
-                .set_cost(9)
-                .build(),
-        );
+        node.set_effects(super::READ_EFFECTS);
 
         node
     }
@@ -491,16 +473,7 @@ impl NodeLogic for GetGitHubReleaseByTagNode {
         node.add_output_pin("body", "Body", "Release notes", VariableType::String);
 
         node.add_required_oauth_scopes(GITHUB_PROVIDER_ID, vec!["repo"]);
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(8)
-                .set_security(8)
-                .set_performance(9)
-                .set_governance(8)
-                .set_reliability(9)
-                .set_cost(9)
-                .build(),
-        );
+        node.set_effects(super::READ_EFFECTS);
 
         node
     }
@@ -738,16 +711,6 @@ impl NodeLogic for CreateGitHubReleaseNode {
         );
 
         node.add_required_oauth_scopes(GITHUB_PROVIDER_ID, vec!["repo"]);
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(6)
-                .set_security(7)
-                .set_performance(8)
-                .set_governance(6)
-                .set_reliability(8)
-                .set_cost(8)
-                .build(),
-        );
 
         node
     }
@@ -950,16 +913,7 @@ impl NodeLogic for ListGitHubReleaseAssetsNode {
         node.add_output_pin("count", "Count", "Number of assets", VariableType::Integer);
 
         node.add_required_oauth_scopes(GITHUB_PROVIDER_ID, vec!["repo"]);
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(6)
-                .set_security(7)
-                .set_performance(8)
-                .set_governance(6)
-                .set_reliability(8)
-                .set_cost(8)
-                .build(),
-        );
+        node.set_effects(super::READ_EFFECTS);
 
         node
     }
@@ -1138,17 +1092,6 @@ impl NodeLogic for UploadGitHubReleaseAssetNode {
         );
 
         node.add_required_oauth_scopes(GITHUB_PROVIDER_ID, vec!["repo"]);
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(6)
-                .set_security(7)
-                .set_performance(5)
-                .set_governance(6)
-                .set_reliability(7)
-                .set_cost(7)
-                .build(),
-        );
-
         node
     }
 
@@ -1319,17 +1262,6 @@ impl NodeLogic for DownloadGitHubReleaseAssetNode {
         node.add_output_pin("size", "Size", "File size in bytes", VariableType::Integer);
 
         node.add_required_oauth_scopes(GITHUB_PROVIDER_ID, vec!["repo"]);
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(7)
-                .set_security(8)
-                .set_performance(6)
-                .set_governance(7)
-                .set_reliability(8)
-                .set_cost(7)
-                .build(),
-        );
-
         node
     }
 

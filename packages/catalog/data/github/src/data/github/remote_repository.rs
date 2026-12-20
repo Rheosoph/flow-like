@@ -8,7 +8,7 @@ use super::{
 use crate::data::path::FlowPath;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic},
+    node::{Node, NodeEffect, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -210,7 +210,26 @@ fn definition(operation: Operation) -> Node {
         ),
         Operation::RemoveRemote => {}
     }
+    node.set_effects(effects(operation));
     node
+}
+fn effects(operation: Operation) -> &'static [NodeEffect] {
+    match operation {
+        Operation::Fetch | Operation::Pull | Operation::Sync => &[
+            NodeEffect::WritesData,
+            NodeEffect::UntrustedInput,
+            NodeEffect::UsesCredentials,
+        ],
+        Operation::Push => &[
+            NodeEffect::NetworkEgress,
+            NodeEffect::ReadsData,
+            NodeEffect::UsesCredentials,
+        ],
+        Operation::Init
+        | Operation::AddRemote
+        | Operation::SetRemoteUrl
+        | Operation::RemoveRemote => &[NodeEffect::WritesData],
+    }
 }
 
 #[cfg(any(feature = "execute", test))]

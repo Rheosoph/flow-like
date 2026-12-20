@@ -1,7 +1,8 @@
 use std::{sync::Arc, time::SystemTime};
 
 use crate::{
-    audit_branch,
+    audit::TxnAudit,
+    audit_branch, audit_branch_in,
     credentials::CredentialsAccess,
     deletion::DeletionRoot,
     entity::{
@@ -271,11 +272,13 @@ pub async fn upsert_app(
         app.updated_at = sea_orm::ActiveValue::Set(now);
         let actor = user.sub()?;
         let expected_price = app_updates.price;
+        let audit = TxnAudit::resolve(&state, &user).await;
         let app: app::Model = state
             .transaction(|txn| {
                 let app = app.clone();
                 let app_id = app_id.clone();
                 let actor = actor.clone();
+                let audit = audit.clone();
                 let minimum = state.platform_config.payments.marketplace_min_amount;
                 let maximum = state.platform_config.payments.max_payment_amount;
                 Box::pin(async move {
@@ -293,11 +296,12 @@ pub async fn upsert_app(
                             maximum,
                         )?;
                     }
-                    Ok::<app::Model, ApiError>(app.save(txn).await?.try_into()?)
+                    let saved: app::Model = app.save(txn).await?.try_into()?;
+                    audit_branch_in!(txn, audit, app_id, "app.update", "App", app_id)?;
+                    Ok::<app::Model, ApiError>(saved)
                 })
             })
             .await?;
-        audit_branch!(state, user, app_id, "app.update", "App", app_id);
         return Ok(Json(App::from(app)));
     }
 

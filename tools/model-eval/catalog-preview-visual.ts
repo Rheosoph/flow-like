@@ -1,8 +1,78 @@
 import type { CatalogPreviewEntry } from "./catalog-preview-types";
 
-// Public output samples verified on 2026-11-16. Provider samples for local Bits
-// describe the underlying checkpoint, with its quantization caveat kept in the entry.
+// Keep the video samples out of live catalog updates until hosted video is available.
+export const MUSE_VIDEO_PREVIEW: CatalogPreviewEntry = {
+	bit_ids: ["or3d479519c784d1cedfe1a4"],
+	model_id: "meta/muse-video-2",
+	media: [
+		{
+			url: "https://model-assets.openrouter.ai/model-examples/meta/muse-video-2-20261216/3628c93c-b86c-4af9-b3b5-3e3093c82a9c/original-0.mp4",
+			kind: "video",
+			source_url: "https://openrouter.ai/meta/muse-video-2",
+			description:
+				"The camera moves slowly toward a shop window as snow falls at dusk.",
+			scope: "output",
+		},
+		{
+			url: "https://model-assets.openrouter.ai/model-examples/meta/muse-video-2-20261216/65e55138-8c70-49ca-ad0d-1066c8751d2d/original-0.mp4",
+			kind: "video",
+			source_url: "https://openrouter.ai/meta/muse-video-2",
+			description:
+				"OpenRouter’s edit of the same shot swaps snow for autumn leaves and rain.",
+			scope: "output",
+		},
+	],
+};
+
+// Samples for local Bits show the underlying checkpoint. Each entry describes its quantization.
 export const VISUAL_MODEL_PREVIEWS: CatalogPreviewEntry[] = [
+	{
+		bit_ids: ["h61ab1j77xgn4jmcrzhpp66d"],
+		model_id: "google/gemini-nano-banana-3",
+		media: [
+			{
+				url: "https://model-assets.openrouter.ai/model-examples/google/gemini-nano-banana-3-20261208/7c0ad9c8-2093-4bc8-93c5-3be1a3c7a556/original-0.jpg",
+				kind: "image",
+				source_url:
+					"https://openrouter.ai/google/gemini-nano-banana-3?output_modalities=image",
+				description:
+					"Morning sunlight catches the fur of a tabby cat asleep on a windowsill.",
+				scope: "output",
+			},
+			{
+				url: "https://model-assets.openrouter.ai/model-examples/google/gemini-nano-banana-3-20261208/df022d45-ce1c-451c-acd6-19dcadf8a482/original-0.jpg",
+				kind: "image",
+				source_url:
+					"https://openrouter.ai/google/gemini-nano-banana-3?output_modalities=image",
+				description:
+					"Mist hangs between mossy trees in a rainforest after a shower.",
+				scope: "output",
+			},
+		],
+	},
+	{
+		bit_ids: ["mmf1vxl2b3y463p18gmwginz"],
+		model_id: "meta/muse-image-2",
+		media: [
+			{
+				url: "https://model-assets.openrouter.ai/model-examples/meta/muse-image-2-20261216/0f03fcb6-40bc-4407-856d-1b9d9eac1e8d/original-0.webp",
+				kind: "image",
+				source_url: "https://openrouter.ai/meta/muse-image-2",
+				description:
+					"A shop window glows on a snowy evening, with a bicycle parked outside.",
+				scope: "output",
+			},
+			{
+				url: "https://model-assets.openrouter.ai/model-examples/meta/muse-image-2-20261216/f6c5eeea-a5e7-4d59-99ce-97c298ecabdc/original-0.webp",
+				kind: "image",
+				source_url: "https://openrouter.ai/meta/muse-image-2",
+				description:
+					"OpenRouter’s editing demo shows the same shop in spring. This Bit creates images from text only.",
+				scope: "output",
+			},
+		],
+	},
+	// Public output samples verified on 2026-11-16.
 	{
 		bit_ids: ["ord72b8343cb9e9c99bb1262"],
 		model_id: "black-forest-labs/flux-3-image",

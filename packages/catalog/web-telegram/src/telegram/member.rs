@@ -5,7 +5,7 @@ use super::session::TelegramSession;
 use super::session::get_telegram_bot;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic},
+    node::{Node, NodeEffect, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -71,6 +71,11 @@ impl NodeLogic for GetChatMemberNode {
             "Telegram/Members",
         );
         node.add_icon("/flow/icons/telegram.svg");
+        node.set_effects(&[
+            NodeEffect::ReadsData,
+            NodeEffect::UntrustedInput,
+            NodeEffect::UsesCredentials,
+        ]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 
@@ -199,6 +204,11 @@ impl NodeLogic for GetChatAdministratorsNode {
             "Telegram/Members",
         );
         node.add_icon("/flow/icons/telegram.svg");
+        node.set_effects(&[
+            NodeEffect::ReadsData,
+            NodeEffect::UntrustedInput,
+            NodeEffect::UsesCredentials,
+        ]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 
@@ -332,6 +342,7 @@ impl NodeLogic for BanChatMemberNode {
             "Telegram/Members",
         );
         node.add_icon("/flow/icons/telegram.svg");
+        node.set_effects(&[NodeEffect::WritesData, NodeEffect::UsesCredentials]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 
@@ -452,6 +463,7 @@ impl NodeLogic for UnbanChatMemberNode {
             "Telegram/Members",
         );
         node.add_icon("/flow/icons/telegram.svg");
+        node.set_effects(&[NodeEffect::WritesData, NodeEffect::UsesCredentials]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 
@@ -557,6 +569,7 @@ impl NodeLogic for RestrictChatMemberNode {
             "Telegram/Members",
         );
         node.add_icon("/flow/icons/telegram.svg");
+        node.set_effects(&[NodeEffect::WritesData, NodeEffect::UsesCredentials]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 
@@ -729,6 +742,7 @@ impl NodeLogic for PromoteChatMemberNode {
             "Telegram/Members",
         );
         node.add_icon("/flow/icons/telegram.svg");
+        node.set_effects(&[NodeEffect::WritesData, NodeEffect::UsesCredentials]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 
@@ -913,6 +927,7 @@ impl NodeLogic for SetChatAdministratorCustomTitleNode {
             "Telegram/Members",
         );
         node.add_icon("/flow/icons/telegram.svg");
+        node.set_effects(&[NodeEffect::WritesData, NodeEffect::UsesCredentials]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 
@@ -1013,6 +1028,7 @@ impl NodeLogic for ApproveChatJoinRequestNode {
             "Telegram/Members",
         );
         node.add_icon("/flow/icons/telegram.svg");
+        node.set_effects(&[NodeEffect::WritesData, NodeEffect::UsesCredentials]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 
@@ -1105,6 +1121,7 @@ impl NodeLogic for DeclineChatJoinRequestNode {
             "Telegram/Members",
         );
         node.add_icon("/flow/icons/telegram.svg");
+        node.set_effects(&[NodeEffect::WritesData, NodeEffect::UsesCredentials]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 

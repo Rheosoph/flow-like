@@ -155,6 +155,7 @@ mod tests {
             custom_bits_owner: None,
             unattended: false,
             terminal_bundle: false,
+            push_trigger: false,
             technical_user_id: None,
             bot_id: None,
             conv_id: None,

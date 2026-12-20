@@ -1,5 +1,5 @@
 use crate::{
-    audit_branch, ensure_permission, entity::invite_link, error::ApiError,
+    audit::TxnAudit, audit_branch_in, ensure_permission, entity::invite_link, error::ApiError,
     middleware::jwt::AppUser, permission::role_permission::RolePermissions, state::AppState,
 };
 use axum::{
@@ -37,15 +37,26 @@ pub async fn remove_invite_link(
 ) -> Result<Json<()>, ApiError> {
     ensure_permission!(user, &app_id, &state, RolePermissions::Admin);
 
-    invite_link::Entity::delete_many()
-        .filter(
-            invite_link::Column::AppId
-                .eq(app_id.clone())
-                .and(invite_link::Column::Id.eq(link_id.clone())),
-        )
-        .exec(&state.db)
+    let audit = TxnAudit::resolve(&state, &user).await;
+    state
+        .transaction(|txn| {
+            let app_id = app_id.clone();
+            let link_id = link_id.clone();
+            let audit = audit.clone();
+            Box::pin(async move {
+                invite_link::Entity::delete_many()
+                    .filter(
+                        invite_link::Column::AppId
+                            .eq(app_id.clone())
+                            .and(invite_link::Column::Id.eq(link_id.clone())),
+                    )
+                    .exec(txn)
+                    .await?;
+                audit_branch_in!(txn, audit, app_id, "invite.delete", "InviteLink", link_id)?;
+                Ok::<_, ApiError>(())
+            })
+        })
         .await?;
 
-    audit_branch!(state, user, app_id, "invite.delete", "InviteLink", link_id);
     Ok(Json(()))
 }

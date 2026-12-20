@@ -8,9 +8,7 @@
 		"difficulty": "INTERMEDIATE",
 		"category": "INTEGRATIONS",
 		"isPublished": true,
-		"tags": [
-			"platform-sdks"
-		],
+		"tags": ["platform-sdks"],
 		"position": 20,
 		"media": {
 			"icon": "../../advanced/agentic-in-flow-like/assets/course-icon.webp",
@@ -52,9 +50,7 @@
 											"label": "The API origin without /api/v1"
 										}
 									],
-									"correct": [
-										"a"
-									]
+									"correct": ["a"]
 								}
 							}
 						],
@@ -89,9 +85,7 @@
 											"label": "The returned result and terminal run outcome"
 										}
 									],
-									"correct": [
-										"a"
-									]
+									"correct": ["a"]
 								}
 							}
 						],
@@ -126,9 +120,7 @@
 											"label": "The business operation succeeded"
 										}
 									],
-									"correct": [
-										"a"
-									]
+									"correct": ["a"]
 								}
 							}
 						],
@@ -163,9 +155,7 @@
 											"label": "Assume the action did not happen"
 										}
 									],
-									"correct": [
-										"a"
-									]
+									"correct": ["a"]
 								}
 							},
 							{
@@ -186,9 +176,7 @@
 											"label": "Restore a properly scoped test credential"
 										}
 									],
-									"correct": [
-										"a"
-									]
+									"correct": ["a"]
 								}
 							}
 						],

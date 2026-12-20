@@ -1,6 +1,6 @@
 ---
 title: Manage Flows
-description: Find workflows, inspect their bindings and scores, and open recent executions.
+description: Find workflows, inspect their bindings and checks, and open recent executions.
 sidebar:
   order: 25
 ---
@@ -23,16 +23,24 @@ Each card combines several kinds of information:
 | Area | What to inspect |
 | --- | --- |
 | **Identity and stage** | Which workflow this is and its development stage. A stage label does not publish a snapshot by itself. |
-| **Scores** | Catalog-derived assessments across Security, Privacy, Governance, Performance, Reliability, and Cost. |
+| **Checks** | A grade from A to F with open findings across Privacy, Security, Governance, Reliability, Performance, and Cost. |
+| **Profile** | What the Flow does: uses AI, calls external models, handles personal data, takes untrusted input, acts on its own. |
 | **Bindings and pages** | Events and Pages using the Flow, including pinned/latest targets, paused entry points, and available activity. |
 | **Composition** | The node families and building blocks present in the workflow. |
-| **Coverage** | How much of the graph has the metadata needed for the displayed assessment. |
 
-Use the scores to decide where to inspect next. A high score does not establish
-that the assembled workflow meets your own security, cost, or reliability
-requirements. Missing metadata produces an unscored state; it should not be
-read as a zero-risk workflow. The overview's security/governance summary uses
-the lowest available scores so a weak part remains visible.
+The grade is the most severe open finding. Findings come from checks over the
+whole Flow, not from the nodes it uses: personal data sent to a model your
+organization has not reviewed, a model call that untrusted content can steer
+while it holds private data and a way out, an AI decision that acts without a
+person's approval in a high-risk App, runs that fail often or are slow.
+Using AI is part of the profile and does not lower the grade by itself.
+
+Each finding names the node it concerns and where its data comes from. An
+administrator can accept a risk or mark a finding as a false positive in
+Governance; accepted findings stop counting towards the grade until they
+expire. A grade does not establish that the Flow meets your own requirements,
+and some checks need context that only exists online: model approvals and run
+history are not available for local Apps.
 
 ## Follow a binding
 

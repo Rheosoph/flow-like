@@ -2,7 +2,7 @@
 
 import { useQueries } from "@tanstack/react-query";
 import { useMemo } from "react";
-import { shareBoardSnapshot } from "../../../../lib/board-sync/query";
+import { shareQueryData } from "../../../../lib/board-sync/query";
 import type { IBoard } from "../../../../lib/schema/flow/board";
 import { useBackend } from "../../../../state/backend-state";
 import {
@@ -33,7 +33,7 @@ export function useTemplateItems(
 		queries: list.map(([appId, templateId]) => ({
 			queryKey: ["getTemplate", appId, templateId],
 			queryFn: () => backend.templateState.getTemplate(appId, templateId),
-			structuralSharing: shareBoardSnapshot,
+			structuralSharing: shareQueryData,
 			enabled,
 		})),
 		combine: pickBoards,

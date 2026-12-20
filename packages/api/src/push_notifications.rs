@@ -522,13 +522,28 @@ pub async fn dispatch_notification_idempotent(
     let prepared_icon = prepare_notification_icon(state, &input.user_id, input.icon.as_deref())
         .await
         .map_err(|error| sea_orm::DbErr::Custom(error.to_string()))?;
+    input.icon = prepared_icon.stored_icon;
+    insert_notification_idempotent(&state.db, notification_id, &input).await?;
+    input.icon = prepared_icon.push_icon;
+    push_stored_notification(state, notification_id, &input).await
+}
+
+/// The row of [`dispatch_notification_idempotent`]: a repeat of `notification_id` writes nothing.
+/// `db` may be the caller's transaction; push with [`push_stored_notification`] once it
+/// committed. `input.icon` is stored as given, so an icon that needs
+/// [`prepare_notification_icon`] must be prepared before the transaction.
+pub(crate) async fn insert_notification_idempotent<C: ConnectionTrait>(
+    db: &C,
+    notification_id: &str,
+    input: &DispatchNotificationInput,
+) -> Result<(), sea_orm::DbErr> {
     notification::Entity::insert(notification::ActiveModel {
         id: Set(notification_id.to_owned()),
         user_id: Set(input.user_id.clone()),
         app_id: Set(input.app_id.clone()),
         title: Set(input.title.clone()),
         description: Set(input.description.clone()),
-        icon: Set(prepared_icon.stored_icon),
+        icon: Set(input.icon.clone()),
         link: Set(input.link.clone()),
         r#type: Set(input.notification_type.clone()),
         read: Set(false),
@@ -542,14 +557,23 @@ pub async fn dispatch_notification_idempotent(
             .do_nothing()
             .to_owned(),
     )
-    .exec_without_returning(&state.db)
+    .exec_without_returning(db)
     .await?;
+    Ok(())
+}
+
+/// What [`dispatch_notification_idempotent`] does once its row is stored: wake the recipient's
+/// clients and push under the same id, so a repeat is deduplicated on the device.
+pub(crate) async fn push_stored_notification(
+    state: &AppState,
+    notification_id: &str,
+    input: &DispatchNotificationInput,
+) -> Result<DispatchNotificationResult, sea_orm::DbErr> {
     state
         .channels
         .publish_realtime_invalidation(&input.user_id)
         .await;
-    input.icon = prepared_icon.push_icon;
-    let push_status = push_to_user(state, notification_id, &input, false)
+    let push_status = push_to_user(state, notification_id, input, false)
         .await
         .map_err(|error| sea_orm::DbErr::Custom(error.to_string()))?;
     Ok(DispatchNotificationResult {

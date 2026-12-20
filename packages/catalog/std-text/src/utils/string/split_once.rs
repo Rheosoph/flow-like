@@ -1,4 +1,3 @@
-use crate::utils::pure_scores;
 use flow_like::flow::{
     execution::context::ExecutionContext,
     node::{Node, NodeLogic},
@@ -29,8 +28,6 @@ impl NodeLogic for StringSplitOnceNode {
         node.set_flowscript_name("string", "splitOnce");
         node.set_receiver("string");
         node.add_icon("/flow/icons/split.svg");
-        node.set_scores(pure_scores());
-
         node.add_input_pin("string", "String", "Input String", VariableType::String);
         node.add_input_pin(
             "separator",
@@ -117,8 +114,6 @@ impl NodeLogic for StringSplitWhitespaceNode {
         node.set_flowscript_name("string", "splitWhitespace");
         node.set_receiver("string");
         node.add_icon("/flow/icons/split.svg");
-        node.set_scores(pure_scores());
-
         node.add_input_pin("string", "String", "Input String", VariableType::String);
         node.add_output_pin(
             "words",

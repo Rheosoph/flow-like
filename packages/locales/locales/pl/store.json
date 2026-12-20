@@ -964,6 +964,8 @@
 	"showcasePolicyForkOn": "",
 	"showcasePolicyPersonal": "",
 	"showcaseQuality": "",
+	"showcaseQualityGrade": "",
+	"showcaseQualityGradeExplanation": "",
 	"showcaseQualityScore": "",
 	"showcaseQueryHint": "",
 	"showcaseQueryTitle": "",

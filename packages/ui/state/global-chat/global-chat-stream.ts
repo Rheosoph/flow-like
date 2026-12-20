@@ -1,8 +1,13 @@
 import { createId } from "@paralleldrive/cuid2";
 import {
+	readBotReaction,
+	readCallHoldText,
+} from "../../components/flowpilot/copilot-stream-parser";
+import {
 	isAgentBackendProvider,
 	normalizeAIProvider,
 } from "../../components/flowpilot/types";
+import { applyMessageReaction } from "../../components/interfaces/chat-default/chat-message-interaction";
 import { joinContentText } from "../../components/interfaces/chat-default/inline-segments";
 import { copilotBackendConnectionCoordinator } from "../../hooks/copilot-backend-coordinator";
 import {
@@ -33,7 +38,8 @@ import {
 	activeBotTarget,
 	botChatInInbox,
 	botInbox,
-	resolveBotTarget,
+	forgetBotTarget,
+	resolveChatTarget,
 } from "./bot-inbox";
 import {
 	applyStreamEvent,
@@ -46,6 +52,7 @@ import {
 	addressedNow,
 	botConversationId,
 	conversationBotId,
+	conversationChatId,
 	currentConversationId,
 	isBotConversation,
 } from "./global-chat-bots";
@@ -75,6 +82,7 @@ import {
 } from "./global-chat-store";
 import { createNativeAutoModeControl } from "./native-auto-mode";
 import { createNativeStreamPresentation } from "./native-stream-presentation";
+import { clearCallHold, noteCallHold } from "./voice-turn";
 
 type GlobalChatStoreState = ReturnType<typeof useGlobalChatStore.getState>;
 
@@ -557,6 +565,25 @@ export function tauriStart(
 	};
 }
 
+/** Shows the bot's reaction on the user's message it answered, without an assistant bubble. */
+async function applyBotReaction(
+	reaction: { emoji: string; target: string },
+	sessionId: string,
+) {
+	const store = useGlobalChatStore.getState();
+	const target =
+		store.messages.find((message) => message.id === reaction.target) ??
+		(await globalChatDb.messages.get(reaction.target));
+	if (!target || target.sessionId !== sessionId) return;
+	const next = {
+		...target,
+		reactions: applyMessageReaction(target.reactions, reaction.emoji, "add"),
+	};
+	if (await persistGlobalChatMessage(next)) {
+		useGlobalChatStore.getState().commitMessage(next);
+	}
+}
+
 /**
  * Drive one assistant turn: parse the streamed FlowPilot protocol into the message's content +
  * plan steps, mirror it into the store's per-run `streamingMessages` view (throttled checkpoints
@@ -578,6 +605,9 @@ export async function driveGlobalChatStream({
 	const acc = createStreamAccumulator();
 	let lastCheckpoint = 0;
 	let streamFailure: string | undefined;
+	const botReaction: { current: { emoji: string; target: string } | null } = {
+		current: null,
+	};
 	const turnSelection = beginGlobalChatTurnSelection(runId, agentSelection);
 	const runStartedAt = Date.now();
 	// Stamped BEFORE the first checkpoint, not at finalize: a turn that crashes, is cancelled, or
@@ -689,6 +719,11 @@ export async function driveGlobalChatStream({
 			} else if (event.type === "reply_widget") {
 				const widget = readReplyWidget(event.data);
 				if (widget) store.getState().addSubWidgets(runId, [widget]);
+			} else if (event.type === "call_hold") {
+				const hold = readCallHoldText(event.data);
+				if (hold) noteCallHold(runId, hold);
+			} else if (event.type === "reaction") {
+				botReaction.current = readBotReaction(event.data);
 			}
 		}
 		syncMessage();
@@ -845,7 +880,16 @@ export async function driveGlobalChatStream({
 			outputPreview: acc.content,
 		});
 
-		if (!resumeMissed) {
+		const reactionOnly =
+			!resumeMissed &&
+			botReaction.current !== null &&
+			acc.content.trim() === "" &&
+			acc.stepOrder.length === 0;
+		if (reactionOnly && botReaction.current) {
+			await applyBotReaction(botReaction.current, responseMessage.sessionId);
+		}
+
+		if (!resumeMissed && !reactionOnly) {
 			// A backend that returned final text without streaming any (older
 			// Claude CLI without partial messages, a lagged event bus) must not
 			// settle as an empty bubble — repair from the invoke result.
@@ -942,6 +986,7 @@ export async function driveGlobalChatStream({
 		// (and with it every per-run buffer), so no explicit clearSub* calls are needed.
 		store.getState().clearDebugReport(runId);
 		store.getState().endRun(runId);
+		clearCallHold(runId);
 		emitGuideEvent("bots:reply-finished");
 		unregisterGlobalChatRunControl(runId);
 		clearActiveRun(runId);
@@ -1180,19 +1225,18 @@ function endConversationLoading(ticket: number) {
 }
 
 /**
- * A bot's chat from its inbox, newest page first, once its earlier chat has moved there; null where
+ * A bot chat from its inbox, newest page first, once its earlier chat has moved there; null where
  * the bot keeps its chat in the saved sessions.
  */
 async function readBotTranscript(
 	conversationId: string,
 ): Promise<IMessage[] | null> {
-	const botId = conversationBotId(conversationId);
 	const inbox = botInbox();
-	if (!botId || !inbox) return null;
-	const target = await resolveBotTarget(botId);
+	if (!inbox || !isBotConversation(conversationId)) return null;
+	const target = await resolveChatTarget(conversationId);
 	if (!target) return null;
 	const page = await loadLatest(inbox, target, conversationId);
-	useBotHistoryStore.getState().show(botId, page, false);
+	useBotHistoryStore.getState().show(conversationId, page, false);
 	return page.messages;
 }
 
@@ -1413,11 +1457,11 @@ function fluxTarget(): { conversationId: string; fresh: boolean } | null {
 		: null;
 }
 
-/** Where a switch lands: a bot's one conversation, or Flux's (see `fluxTarget`). */
-function switchTarget(botId: string | null) {
+/** Where a switch lands: one of a bot's chats (its main chat without `chatId`), or Flux's (see `fluxTarget`). */
+function switchTarget(botId: string | null, chatId?: string | null) {
 	if (botId === null) return fluxTarget();
 	return {
-		conversationId: currentConversationId(botConversationId(botId)),
+		conversationId: currentConversationId(botConversationId(botId, chatId)),
 		fresh: false,
 	};
 }
@@ -1450,11 +1494,10 @@ function showSwitchedConversation(
 }
 
 /**
- * A deleted bot can't answer: its chat gives way to Flux's, a reload no longer restores it and its
- * queued sends are dropped. The saved rows stay, hidden like every bot conversation.
+ * A deleted chat can't be written to: it gives way to Flux's when on screen, a reload no longer
+ * restores it and its queued sends are dropped. The saved rows stay, hidden like every bot chat.
  */
-export async function forgetBotChat(botId: string): Promise<void> {
-	const conversationId = botConversationId(botId);
+export async function forgetChatSession(conversationId: string): Promise<void> {
 	try {
 		if (sessionStorage.getItem(LAST_CONVERSATION_KEY) === conversationId) {
 			sessionStorage.removeItem(LAST_CONVERSATION_KEY);
@@ -1464,11 +1507,23 @@ export async function forgetBotChat(botId: string): Promise<void> {
 	}
 	removeChatActivity({ kind: "flowpilot", sessionId: conversationId });
 	unreachedChats.delete(conversationId);
+	useBotHistoryStore.getState().forget(conversationId);
+	const botId = conversationBotId(conversationId);
+	if (botId && !conversationChatId(conversationId)) forgetBotTarget(botId);
 	const state = useGlobalChatStore.getState();
 	state.clearQueue(conversationId);
 	if (state.activeConversationId === conversationId) {
 		await switchGlobalChatBot(null);
 	}
+}
+
+/** A deleted bot can't answer: its main chat, and whichever of its chats is on screen, are forgotten. */
+export async function forgetBotChat(botId: string): Promise<void> {
+	const active = useGlobalChatStore.getState().activeConversationId;
+	if (conversationBotId(active) === botId && conversationChatId(active)) {
+		await forgetChatSession(active);
+	}
+	await forgetChatSession(botConversationId(botId));
 }
 
 /** The bot chat on screen reads again when opened if it shows this device's copy for lack of its inbox. */
@@ -1480,18 +1535,18 @@ function readsAgain(conversationId: string): boolean {
 }
 
 /**
- * Show a bot's chat. A bot opens its one conversation; Flux (`null`) returns to its own last
- * conversation in this tab, or a fresh one. Runs keep streaming in the conversation they started
- * in, and the newest switch wins.
+ * Show a bot's chat. A bot opens its main chat, or with `chatId` the further chat kept in that inbox
+ * conversation; Flux (`null`) returns to its own last conversation in this tab, or a fresh one.
+ * Runs keep streaming in the conversation they started in, and the newest switch wins.
  */
 export async function switchGlobalChatBot(
 	botId: string | null,
-	options?: { signal?: AbortSignal },
+	options?: { signal?: AbortSignal; chatId?: string | null },
 ): Promise<void> {
 	if (options?.signal?.aborted) return;
 	const ticket = ++conversationSwitch;
 	const shown = useGlobalChatStore.getState().activeConversationId;
-	const target = switchTarget(botId);
+	const target = switchTarget(botId, options?.chatId);
 	try {
 		if (
 			!target ||

@@ -1,9 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { createWidgetMicrophoneClient } from "../src/microphone";
 import {
-	createEnvelope,
+	MAX_WIDGET_AUDIO_BYTES,
+	MAX_WIDGET_AUDIO_DURATION_MS,
+	createWidgetMicrophoneClient,
+} from "../src/microphone";
+import {
 	type FlwEnvelope,
 	type InitCapabilities,
+	createEnvelope,
 } from "../src/protocol";
 
 function setup(capabilities: InitCapabilities = { microphone: true }) {
@@ -17,15 +21,19 @@ function setup(capabilities: InitCapabilities = { microphone: true }) {
 	return { client, messages };
 }
 describe("widget microphone client", () => {
+	test("the recording cap is its own 25 MiB, independent of uploads", () => {
+		expect(MAX_WIDGET_AUDIO_BYTES).toBe(25 * 1024 * 1024);
+	});
+
 	test("capture is bounded and stops through the host", async () => {
 		const { client, messages } = setup();
-		const result = client.captureAudio({ maxDurationMs: 90000 });
-		expect(messages[0]!.type).toBe("microphone:request");
+		const result = client.captureAudio({ maxDurationMs: 2 * 60 * 60_000 });
+		expect(messages[0]?.type).toBe("microphone:request");
 		expect(
-			(messages[0]!.payload as { maxDurationMs: number }).maxDurationMs,
-		).toBe(60000);
+			(messages[0]?.payload as { maxDurationMs: number }).maxDurationMs,
+		).toBe(MAX_WIDGET_AUDIO_DURATION_MS);
 		client.stopAudioCapture();
-		expect(messages[1]!.type).toBe("microphone:stop");
+		expect(messages[1]?.type).toBe("microphone:stop");
 		client.dispose();
 		await expect(result).rejects.toThrow(/disposed/);
 	});
@@ -38,7 +46,7 @@ describe("widget microphone client", () => {
 	test("resolves results and never copies error diagnostics", async () => {
 		const { client, messages } = setup();
 		const first = client.captureAudio();
-		const a = messages[0]!.payload as { requestId: string };
+		const a = messages[0]?.payload as { requestId: string };
 		client.handle(
 			createEnvelope(
 				"microphone:result",
@@ -58,7 +66,7 @@ describe("widget microphone client", () => {
 		expect(recorded.mimeType).toBe("audio/webm");
 		expect(recorded.status).toBe(200);
 		const second = client.captureAudio();
-		const b = messages[1]!.payload as { requestId: string };
+		const b = messages[1]?.payload as { requestId: string };
 		client.handle(
 			createEnvelope(
 				"microphone:result",

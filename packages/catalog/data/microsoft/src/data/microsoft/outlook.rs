@@ -324,6 +324,7 @@ impl NodeLogic for ListOutlookMailFoldersNode {
             "Data/Microsoft/Outlook",
         );
         node.set_flowscript_name("microsoft.outlook", "listMailFolders");
+        node.set_effects(super::READ_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/outlook.svg");
 
@@ -426,6 +427,7 @@ impl NodeLogic for ListOutlookMessagesNode {
             "Data/Microsoft/Outlook",
         );
         node.set_flowscript_name("microsoft.outlook", "listMessages");
+        node.set_effects(super::READ_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/outlook.svg");
 
@@ -568,6 +570,7 @@ impl NodeLogic for GetOutlookMessageNode {
             "Data/Microsoft/Outlook",
         );
         node.set_flowscript_name("microsoft.outlook", "getMessage");
+        node.set_effects(super::READ_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/outlook.svg");
 
@@ -676,6 +679,7 @@ impl NodeLogic for GetOutlookMessageAttachmentsNode {
             "Data/Microsoft/Outlook",
         );
         node.set_flowscript_name("microsoft.outlook", "getMessageAttachments");
+        node.set_effects(super::READ_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/outlook.svg");
 
@@ -789,6 +793,7 @@ impl NodeLogic for OutlookAttachmentFieldsNode {
             "Data/Microsoft/Outlook",
         );
         node.set_flowscript_name("microsoft.outlook", "attachmentToFields");
+        node.set_effects(&[]);
         node.set_version(1);
         node.add_icon("/flow/icons/outlook.svg");
 
@@ -905,6 +910,7 @@ impl NodeLogic for SendOutlookMessageNode {
             "Data/Microsoft/Outlook",
         );
         node.set_flowscript_name("microsoft.outlook", "sendMessage");
+        node.set_effects(super::SEND_EFFECTS);
         node.add_icon("/flow/icons/outlook.svg");
         node.set_version(2);
 
@@ -1137,6 +1143,7 @@ impl NodeLogic for ListOutlookCalendarEventsNode {
             "Data/Microsoft/Outlook",
         );
         node.set_flowscript_name("microsoft.outlook", "listCalendarEvents");
+        node.set_effects(super::READ_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/outlook.svg");
 
@@ -1273,6 +1280,7 @@ impl NodeLogic for ListOutlookContactsNode {
             "Data/Microsoft/Outlook",
         );
         node.set_flowscript_name("microsoft.outlook", "listContacts");
+        node.set_effects(super::READ_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/outlook.svg");
 
@@ -1384,6 +1392,7 @@ impl NodeLogic for CreateOutlookCalendarEventNode {
             "Data/Microsoft/Outlook",
         );
         node.set_flowscript_name("microsoft.outlook", "createCalendarEvent");
+        node.set_effects(super::EVENT_INVITE_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/outlook.svg");
 
@@ -1624,6 +1633,7 @@ impl NodeLogic for UpdateOutlookCalendarEventNode {
             "Data/Microsoft/Outlook",
         );
         node.set_flowscript_name("microsoft.outlook", "updateCalendarEvent");
+        node.set_effects(super::EVENT_INVITE_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/outlook.svg");
 
@@ -1810,6 +1820,7 @@ impl NodeLogic for DeleteOutlookCalendarEventNode {
             "Data/Microsoft/Outlook",
         );
         node.set_flowscript_name("microsoft.outlook", "deleteCalendarEvent");
+        node.set_effects(super::WRITE_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/outlook.svg");
 
@@ -1899,6 +1910,7 @@ impl NodeLogic for GetOutlookCalendarEventNode {
             "Data/Microsoft/Outlook",
         );
         node.set_flowscript_name("microsoft.outlook", "getCalendarEvent");
+        node.set_effects(super::READ_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/outlook.svg");
 
@@ -1999,6 +2011,7 @@ impl NodeLogic for RsvpOutlookCalendarEventNode {
             "Data/Microsoft/Outlook",
         );
         node.set_flowscript_name("microsoft.outlook", "rsvpCalendarEvent");
+        node.set_effects(super::SEND_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/outlook.svg");
 
@@ -2131,6 +2144,7 @@ impl NodeLogic for ForwardOutlookCalendarEventNode {
             "Data/Microsoft/Outlook",
         );
         node.set_flowscript_name("microsoft.outlook", "forwardCalendarEvent");
+        node.set_effects(super::SEND_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/outlook.svg");
 

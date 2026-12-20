@@ -5,7 +5,7 @@ use super::utils::{
 };
 use flow_like::flow::{
     execution::{LogLevel, context::ExecutionContext},
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeEffect, NodeLogic},
     pin::{PinOptions, ValueType},
     variable::VariableType,
 };
@@ -213,16 +213,11 @@ impl NodeLogic for GetNotionPageNode {
         .set_options(PinOptions::new().set_enforce_schema(true).build());
 
         node.add_required_oauth_scopes(NOTION_PROVIDER_ID, vec![]);
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(6)
-                .set_security(8)
-                .set_performance(6)
-                .set_governance(7)
-                .set_reliability(9)
-                .set_cost(7)
-                .build(),
-        );
+        node.set_effects(&[
+            NodeEffect::ReadsData,
+            NodeEffect::UntrustedInput,
+            NodeEffect::UsesCredentials,
+        ]);
 
         node
     }

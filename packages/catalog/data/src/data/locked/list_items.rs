@@ -86,7 +86,7 @@ impl NodeLogic for LockedListItemsNode {
             "List Locked Files",
             "Lists the write-once, revision-safe files of this app in a folder, with their newest locked version",
             "list",
-            5,
+            super::READS,
         );
         add_scope_pin(&mut node);
         add_folder_pin(

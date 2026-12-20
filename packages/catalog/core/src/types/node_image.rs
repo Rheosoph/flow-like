@@ -1,83 +1,37 @@
 use flow_like::flow::execution::context::ExecutionContext;
+use flow_like::flow::execution::images;
+pub use flow_like::flow::execution::images::{
+    ImageEntry as NodeImageWrapper, ImageGuard, ImageHandle,
+};
+use flow_like_types::Result;
 use flow_like_types::image::DynamicImage;
-use flow_like_types::sync::Mutex;
-use flow_like_types::{Cacheable, Result, create_id};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
 
+/// An image a pin carries: the id of a decoded image the run holds
+/// (see [`images`](flow_like::flow::execution::images)).
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
 pub struct NodeImage {
     pub image_ref: String,
 }
 
-pub struct NodeImageWrapper {
-    pub image: Arc<Mutex<DynamicImage>>,
-}
-
-impl Cacheable for NodeImageWrapper {
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
-    }
-}
-
 impl NodeImage {
     pub async fn new(ctx: &mut ExecutionContext, image: DynamicImage) -> Self {
-        let id = create_id();
-        let image_ref = Arc::new(Mutex::new(image));
-        let wrapper = NodeImageWrapper {
-            image: image_ref.clone(),
-        };
-        ctx.cache
-            .write()
-            .await
-            .insert(id.clone(), Arc::new(wrapper));
-        NodeImage { image_ref: id }
+        NodeImage {
+            image_ref: images::add_image(&ctx.cache, image).await,
+        }
     }
 
+    /// A new image with this one's pixels, shared until either changes. A node that puts
+    /// new pixels in the copy with [`ImageGuard::replace`] copies nothing.
     pub async fn copy_image(&self, ctx: &mut ExecutionContext) -> Result<Self> {
-        let image = ctx
-            .cache
-            .read()
-            .await
-            .get(&self.image_ref)
-            .cloned()
-            .ok_or_else(|| flow_like_types::anyhow!("Image not found in cache"))?;
-        let image_wrapper = image
-            .as_any()
-            .downcast_ref::<NodeImageWrapper>()
-            .ok_or_else(|| flow_like_types::anyhow!("Could not downcast to NodeImageWrapper"))?;
-        let image = image_wrapper.image.lock().await.clone();
-        let new_id = create_id();
-        let new_image_ref = Arc::new(Mutex::new(image.clone()));
-        let new_wrapper = NodeImageWrapper {
-            image: new_image_ref.clone(),
-        };
-        ctx.cache
-            .write()
-            .await
-            .insert(new_id.clone(), Arc::new(new_wrapper));
-        let new_image = NodeImage { image_ref: new_id };
-        Ok(new_image)
+        Ok(NodeImage {
+            image_ref: images::copy_image(&ctx.cache, &self.image_ref).await?,
+        })
     }
 
-    pub async fn get_image(&self, ctx: &mut ExecutionContext) -> Result<Arc<Mutex<DynamicImage>>> {
-        let image = ctx
-            .cache
-            .read()
-            .await
-            .get(&self.image_ref)
-            .cloned()
-            .ok_or_else(|| flow_like_types::anyhow!("Image not found in cache"))?;
-        let image_wrapper = image
-            .as_any()
-            .downcast_ref::<NodeImageWrapper>()
-            .ok_or_else(|| flow_like_types::anyhow!("Could not downcast to NodeImageWrapper"))?;
-        let image = image_wrapper.image.clone();
-        Ok(image)
+    /// The image, kept in memory until the handle is dropped.
+    pub async fn get_image(&self, ctx: &mut ExecutionContext) -> Result<ImageHandle> {
+        images::image_handle(&ctx.cache, &self.image_ref).await
     }
 }

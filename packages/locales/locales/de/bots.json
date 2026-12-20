@@ -646,6 +646,25 @@
 	"chat": {
 		"defaultModelHint": "{{name}} hat kein eigenes Modell und verwendet deshalb das Standardmodell des Chats"
 	},
+	"chats": {
+		"loadFailed": "",
+		"loadFailedTitle": "",
+		"moveLocal": "",
+		"newChat": "",
+		"openProfile": "",
+		"orgChart": "",
+		"rename": {
+			"action": "",
+			"description": "",
+			"failed": "",
+			"label": "",
+			"save": "",
+			"title": ""
+		},
+		"retry": "",
+		"unavailable": "",
+		"unavailableTitle": ""
+	},
 	"computer": {
 		"action": {
 			"chord": "Tastenkombination drücken",
@@ -821,9 +840,19 @@
 			"add": "Server hinzufügen",
 			"auth": "Anmeldung",
 			"authNone": "Keine Anmeldung",
+			"authOauth": "Beim Server anmelden (OAuth)",
 			"authSecret": "Bearer-Token aus dem Secret {{name}}",
+			"clientId": "Client-ID (optional)",
+			"clientIdPlaceholder": "Client-ID, nur wenn der Server Flow-Like nicht selbst registrieren kann",
+			"finishInBrowser": "Schließ die Anmeldung in deinem Browser ab. Der Server erscheint hier, sobald du zurück bist.",
 			"label": "Name",
 			"labelPlaceholder": "Name, z. B. Dokumentation",
+			"oauthHint": "Dein Browser öffnet die Anmeldeseite des Servers. Der Bot bekommt nur den Zugriff, den du dort freigibst.",
+			"signedIn": "{{label}} ist angemeldet",
+			"signedInAt": "Angemeldet bei {{issuer}}",
+			"signIn": "Anmelden",
+			"signInAgain": "Erneut anmelden",
+			"signInMissing": "Nicht angemeldet. Melde dich erneut an, um ihn zu nutzen.",
 			"url": "Server-URL",
 			"urlPlaceholder": "https://example.com/mcp"
 		},
@@ -853,6 +882,8 @@
 		"away": "Abwesend",
 		"browser": "Browser",
 		"busy": "Beschäftigt",
+		"busyTimes_one": "{{count}} belegte Zeit",
+		"busyTimes_other": "{{count}} belegte Zeiten",
 		"changed": "Die Unterhaltung hat sich geändert. Bitte den Bot um eine neue Anfrage.",
 		"concise": "Kurz",
 		"decline": "Ablehnen",
@@ -861,6 +892,8 @@
 		"device": "Quelle: dieses Gerät ({{platform}}). Kontext wird nur erfasst, während diese App geöffnet ist.",
 		"directAudience": "Wird in dieser direkten Unterhaltung geteilt und kann in den Antworten des Bots verwendet werden.",
 		"expired": "Diese Anfrage ist abgelaufen.",
+		"expiredShort": "Anfrage abgelaufen",
+		"expiresIn": "Läuft in {{time}} ab",
 		"failed": "Dein Kontext konnte nicht geteilt werden. Prüfe die Anfrage und versuche es erneut.",
 		"fields": {
 			"availability": "Verfügbarkeit",
@@ -888,6 +921,7 @@
 		"native": "Flow-Like-App",
 		"once": "Einmal teilen",
 		"onceRetention": "Einmal teilen: Die Momentaufnahme ist bis zu fünf Minuten aktuell und wird nur für die nächste Antwort des Bots verwendet. Geteilte Nachrichten bleiben in dieser Unterhaltung.",
+		"openMap": "In OpenStreetMap öffnen",
 		"place": "Stadt oder Ort",
 		"precise": "Genauer Gerätestandort",
 		"publicStatus": "Andere sehen diesen Status in Flow-Like. Er ersetzt deinen manuellen oder kalenderbasierten Status bis zum Ende des Timers.",
@@ -897,6 +931,7 @@
 		"session": "Für diese Sitzung erlauben",
 		"sessionAccessDirect": "Für diese Sitzung erlauben: Der Bot kann die in dieser Unterhaltung freigegebenen Informationen bis zu 30 Minuten lang weiter nutzen. Dieses Gerät beantwortet neue Anfragen nach diesen Feldern automatisch. Du kannst den Zugriff hier jederzeit widerrufen.",
 		"sessionAccessGroup": "Für diese Sitzung erlauben: Dieses Gerät beantwortet neue Anfragen des Bots nach diesen Feldern in dieser Gruppe bis zu 30 Minuten lang automatisch. Du kannst den Zugriff hier jederzeit widerrufen.",
+		"sessionLeft": "Sitzungszugriff noch {{minutes}} Min.",
 		"sessionShared": "Für diese Sitzung freigegeben",
 		"shared": "Kontext für diese Anfrage geteilt",
 		"sharing": "Wird geteilt…",
@@ -910,6 +945,7 @@
 		"unavailable": "Nicht verfügbar: {{fields}}",
 		"units": "Einheiten",
 		"unspecified": "Keine Präferenz",
+		"until": "bis {{time}}",
 		"you": "dich"
 	},
 	"crew": {
@@ -1260,11 +1296,6 @@
 			"width": "Chatbreite: {{width}} Pixel"
 		},
 		"encrypted": "Ende-zu-Ende-verschlüsselt",
-		"eyebrow": "Bots",
-		"header": {
-			"create": "Erstellen",
-			"more": "Mehr"
-		},
 		"invitations": {
 			"aBot": "deinen Bot",
 			"accept": "Annehmen",
@@ -1477,7 +1508,6 @@
 			"instruction": "Anweisung an den Bot",
 			"mail": {
 				"attachments": "Anhänge",
-				"body": "Nachricht",
 				"cc": "Cc",
 				"from": "Von",
 				"notKept": "nicht gespeichert: {{reason}}",
@@ -1571,11 +1601,6 @@
 			"upload": "Bild hochladen"
 		},
 		"roomTag": "Raum",
-		"search": {
-			"empty": "Nichts passt zu „{{query}}“.",
-			"label": "Bots, Personen und Chats durchsuchen",
-			"placeholder": "Bots, Personen, Chats durchsuchen"
-		},
 		"status": {
 			"desktop": "Läuft in der Desktop-App",
 			"device": "Läuft auf einem verwalteten Gerät",
@@ -2005,7 +2030,7 @@
 		"needs": {
 			"empty": "Gerade wartet nichts auf dich."
 		},
-		"openBots": "Bots öffnen",
+		"openOrgChart": "",
 		"rooms": {
 			"empty": "Noch keine Räume. Bring Personen und Bots in einem Raum zusammen.",
 			"title": "Räume"
@@ -2192,7 +2217,8 @@
 			"map_one": "Karte mit {{count}} Ort",
 			"map_other": "Karte mit {{count}} Orten",
 			"timeline": "Zeitleiste"
-		}
+		},
+		"otherChat": ""
 	},
 	"move": {
 		"account": "Angemeldet als {{account}}",
@@ -2315,6 +2341,7 @@
 		"needsYou": "Braucht dich",
 		"openBots": "Bots öffnen",
 		"openChat": "Chat öffnen",
+		"openOrgChart": "",
 		"pointedAt": "Auf {{target}}",
 		"prompt": "Was soll {{name}} tun?",
 		"promptHere": "Was soll {{name}} hier tun?",
@@ -2358,6 +2385,31 @@
 	"panel": {
 		"back": "Zurück zum Chat",
 		"cancelTurn": "Abbrechen",
+		"card": {
+			"abilitiesIntro": "Was {{name}} nutzen kann.",
+			"abilitiesMore": "{{list}} und {{rest}} weitere",
+			"activity": "Aktivität",
+			"approvalsIntro": "{{name}} fragt dich, bevor er handelt, außer bei dem, was du hier erlaubst.",
+			"asking": "Andere Bots fragen",
+			"autoHint": "Daten löschen, Einstellungen ändern und neue Websites fragen weiterhin nach",
+			"back": "Zurück zu {{name}}",
+			"changeAbilities": "Fähigkeiten ändern",
+			"channelsHint": "Microsoft Teams, Discord",
+			"edit": "Bearbeiten",
+			"encryption": "Verschlüsselte Chats",
+			"more": "Mehr zu {{name}}",
+			"noExchanges": "Noch keine Bots",
+			"noProjects": "{{name}} arbeitet noch in keinem deiner Projekte. Füge Projekte in seinen Einstellungen hinzu.",
+			"none": "Keine",
+			"notSetUp": "Nicht eingerichtet",
+			"notifyHint": "Was er von sich aus sendet, erreicht dich unter seinem Namen",
+			"places": "Arbeitsbereich von {{name}}",
+			"presence": "{{state}}, zuletzt gesehen {{when}}",
+			"projects": "In deinen Projekten",
+			"reach": "Erreichbarkeit",
+			"safety": "Sicherheit",
+			"status": "Status"
+		},
 		"channels": {
 			"discord": {
 				"allow": "Nur diese Kanäle",
@@ -2454,19 +2506,44 @@
 			"aliasRules": "3–64 Buchstaben, Zahlen oder Bindestriche. Muss mit einem Buchstaben oder einer Zahl beginnen und enden.",
 			"available": "Verfügbar",
 			"back": "Zurück zu den E-Mail-Verläufen",
+			"ccLine": "cc {{list}}",
 			"change": "Ändern",
 			"checking": "Wird geprüft…",
 			"claim": "Adresse sichern",
 			"claimed": "E-Mail-Adresse gespeichert",
+			"copied": "Kopiert",
+			"copyAddress": "Adresse kopieren",
+			"date": "Datum",
+			"deliveredTo": "Zugestellt an",
+			"download": "{{name}} herunterladen",
+			"downloadFailed": "Die Datei konnte nicht heruntergeladen werden",
 			"empty": "Noch keine E-Mails. Nachrichten an diese Adresse erscheinen hier.",
 			"emptyNoAddress": "Sichere unter „Details“ eine Adresse, damit der Bot E-Mails empfangen kann.",
+			"frameTitle": "E-Mail von {{sender}}",
+			"hideDetails": "Details ausblenden",
+			"hideQuoted": "Zitierte E-Mail ausblenden",
+			"loadFailed": "Die E-Mails konnten nicht geladen werden.",
 			"localNote": "Bots, die nur auf diesem Computer existieren, haben keine Adresse. Verschiebe den Bot in dein Konto, um ihm eine zu geben.",
+			"messages_one": "{{count}} Nachricht",
+			"messages_other": "{{count}} Nachrichten",
 			"noAddress": "Wähle einen Namen, damit der Bot seine eigene Adresse bekommt. Eingehende E-Mails aktivieren den Bot. Er antwortet mit seinen E-Mail-Tools.",
-			"received": "Empfangen",
+			"noSubject": "(kein Betreff)",
+			"openInFiles": "{{name}} in Dateien öffnen",
 			"release": "Adresse freigeben",
-			"sent": "Gesendet",
+			"remoteHidden": "Bilder aus dem Web sind ausgeblendet, damit der Absender nicht erfährt, dass du die E-Mail geöffnet hast.",
+			"retry": "Erneut versuchen",
+			"security": "Absender",
+			"showDetails": "Details anzeigen",
+			"showPictures": "Bilder anzeigen",
+			"showQuoted": "Zitierte E-Mail anzeigen",
+			"showWhole": "Ganze Nachricht anzeigen",
 			"taken": "Nicht verfügbar",
-			"unverified": "Der Absender konnte nicht verifiziert werden. Die Absenderangabe könnte gefälscht sein."
+			"threadFailed": "Diese Unterhaltung konnte nicht geladen werden.",
+			"toLine": "an {{list}}",
+			"unread_one": "{{count}} ungelesen",
+			"unread_other": "{{count}} ungelesen",
+			"unverified": "Der Absender konnte nicht verifiziert werden. Die Absenderangabe könnte gefälscht sein.",
+			"wholeFailed": "Der Rest der Nachricht konnte nicht geladen werden."
 		},
 		"notifications": {
 			"failed": "Die Benachrichtigungseinstellung konnte nicht gespeichert werden",
@@ -2732,6 +2809,11 @@
 		},
 		"mentionedOnly": "Nur antworten, wenn erwähnt",
 		"mentionedOnlyHint": "Sonst liest der Bot die Nachrichten in dieser Gruppe mit und entscheidet selbst, ob er antwortet.",
+		"ownerMemoryHint": {
+			"dismiss": "Aus lassen",
+			"text": "{{bot}} nutzt hier nicht, was du ihm in eurem Einzelchat erzählt hast.",
+			"turnOn": "Einzelchat-Erinnerungen nutzen"
+		},
 		"setup": {
 			"back": "Zurück",
 			"continue": "Weiter zur Bot-Einrichtung",
@@ -2864,11 +2946,6 @@
 			"startChat": "Chat starten",
 			"startChatFailed": "Der Chat konnte nicht gestartet werden. Versuche es erneut.",
 			"undo": "Rückgängig",
-			"view": {
-				"chats": "Chats",
-				"label": "Bots-Ansicht",
-				"org": "Organigramm"
-			},
 			"waitingFor": "Wartet auf {{name}}"
 		},
 		"needs": {

@@ -12,20 +12,20 @@ pub(crate) use payload::is_automated;
 
 use crate::{
     cache::Reservation,
-    entity::{app as app_entity, event_sink, sea_orm_active_enums::Status, sink_token},
+    entity::{app as app_entity, event_sink, sea_orm_active_enums::Status},
     error::ApiError,
     execution::state::RunStatus,
     routes::sink::trigger::{
-        SinkRunAs, SinkTriggerClaims, TriggerEventInput, is_run_as_refusal,
-        resolve_sink_run_as_for_run, sink_dispatch_error, sink_run_as_authority,
-        trigger_event_with_run_id, validate_sink_trigger_jwt,
+        SinkRunAs, SinkTriggerClaims, TriggerEventInput, authenticate_registered,
+        is_run_as_refusal, resolve_sink_run_as_for_run, sink_dispatch_error, sink_run_as_authority,
+        trigger_event_with_run_id,
     },
     state::AppState,
 };
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, FromRequestParts, Path, State},
-    http::{HeaderMap, StatusCode, request::Parts},
+    http::{StatusCode, request::Parts},
     routing::{get, post},
 };
 use base64::Engine;
@@ -80,32 +80,6 @@ pub fn routes(max_bytes: usize) -> Router<AppState> {
         .layer(DefaultBodyLimit::max(max_bytes * 4 / 3 + 64 * 1024))
 }
 
-async fn authorize(state: &AppState, headers: &HeaderMap) -> Result<SinkTriggerClaims, ApiError> {
-    let value = crate::middleware::jwt::viewer_authorization(headers)
-        .ok_or_else(|| ApiError::unauthorized("Missing bearer token"))?;
-    let token = value
-        .strip_prefix("Bearer ")
-        .ok_or_else(|| ApiError::unauthorized("Invalid bearer token"))?;
-    let secret = state
-        .sink_secret
-        .as_deref()
-        .ok_or_else(|| ApiError::forbidden("Mail ingress is disabled"))?;
-    let claims = validate_sink_trigger_jwt(token, secret)?;
-    if !claims.sink_types.iter().any(|t| t == "inbound_email") {
-        return Err(ApiError::forbidden("Token cannot receive email"));
-    }
-    // New ingress integrations require registered tokens so revocation is immediate.
-    let jti = claims
-        .jti
-        .as_deref()
-        .ok_or_else(|| ApiError::unauthorized("A registered sink token is required"))?;
-    let registered = sink_token::Entity::find_by_id(jti).one(&state.db).await?;
-    if registered.is_none_or(|t| t.revoked) {
-        return Err(ApiError::unauthorized("Sink token is revoked or unknown"));
-    }
-    Ok(claims)
-}
-
 /// Ingress credentials, checked from the headers before any request body is read.
 pub struct IngressAuth(SinkTriggerClaims);
 
@@ -113,7 +87,14 @@ impl FromRequestParts<AppState> for IngressAuth {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, ApiError> {
-        authorize(state, &parts.headers).await.map(Self)
+        authenticate_registered(
+            state,
+            &parts.headers,
+            "inbound_email",
+            "Mail ingress is disabled",
+        )
+        .await
+        .map(Self)
     }
 }
 
@@ -203,6 +184,7 @@ pub(crate) fn run_as_binding(sink: &event_sink::Model) -> String {
 /// An active event that a recipient address reaches, and who its sink runs as.
 struct Target {
     address: address::Address,
+    recipient: String,
     event: Event,
     run_as: String,
 }
@@ -210,25 +192,9 @@ struct Target {
 async fn resolve(
     state: &AppState,
     claims: &SinkTriggerClaims,
-    raw: &str,
+    recipient: &address::Recipient,
 ) -> Result<Option<Target>, ApiError> {
-    let Some(domain) = address::domain(state) else {
-        return Ok(None);
-    };
-    let normalized = raw.trim().to_ascii_lowercase();
-    let Some((local, actual_domain)) = normalized.split_once('@') else {
-        return Ok(None);
-    };
-    if actual_domain != domain || local.is_empty() || normalized.len() > 320 {
-        return Ok(None);
-    }
-    let address = address::Address::find_by_statement(statement(
-        r#"SELECT * FROM "InboundMailAddress" WHERE "address"=$1 AND "active"=TRUE"#,
-        vec![normalized.into()],
-    ))
-    .one(&state.db)
-    .await?;
-    let Some(address) = address else {
+    let Some(address) = recipient.event_address(&state.db).await? else {
         return Ok(None);
     };
     if !allowed(claims, &address.app_id) {
@@ -239,6 +205,7 @@ async fn resolve(
     };
     Ok(Some(Target {
         run_as: run_as_binding(&sink),
+        recipient: recipient.full.clone(),
         address,
         event,
     }))
@@ -246,7 +213,7 @@ async fn resolve(
 
 #[derive(Serialize, ToSchema)]
 pub struct RecipientResponse {
-    /// Whether mail for this address reaches an active event.
+    /// Whether mail for this address reaches an active event or bot.
     accepted: bool,
 }
 
@@ -268,8 +235,17 @@ pub(crate) async fn recipient(
     IngressAuth(claims): IngressAuth,
     Path(address): Path<String>,
 ) -> Result<Json<RecipientResponse>, ApiError> {
-    let accepted = resolve(&state, &claims, &address).await?.is_some()
-        || bot::resolve(&state, &claims, &address).await?.is_some();
+    let accepted = match state
+        .mail_automation
+        .domain()
+        .and_then(|domain| address::Recipient::parse(domain, &address))
+    {
+        Some(recipient) => {
+            resolve(&state, &claims, &recipient).await?.is_some()
+                || bot::resolve(&state, &claims, recipient).await?.is_some()
+        }
+        None => false,
+    };
     Ok(Json(RecipientResponse { accepted }))
 }
 
@@ -515,13 +491,13 @@ async fn reject(
     targets: Targets,
 ) -> Result<(), ApiError> {
     let timestamp = now();
-    for ((app, event), Target { address, .. }) in targets {
+    for ((app, event), Target { recipient, .. }) in targets {
         let id = digest(&[&input.source, &input.delivery_id, &app, &event]);
         let envelope = Envelope {
             source: input.source.clone(),
             delivery_id: input.delivery_id.clone(),
             envelope_from: input.envelope_from.clone(),
-            recipient: address.address,
+            recipient,
             s3: input.s3.clone(),
             raw_object: None,
             authentication: input.authentication.clone(),
@@ -579,18 +555,21 @@ pub(crate) async fn ingest(
     let message_id = digest(&[&input.source, &input.delivery_id]);
     log_reserved(&state, &input);
     let mut targets = Targets::new();
-    for recipient in &input.recipients {
-        if let Some(target) = resolve(&state, &claims, recipient).await? {
+    let mut bot_targets = std::collections::BTreeMap::new();
+    let Some(domain) = state.mail_automation.domain() else {
+        return Ok(ingest_response(message_id, "ignored"));
+    };
+    for raw in &input.recipients {
+        let Some(recipient) = address::Recipient::parse(domain, raw) else {
+            continue;
+        };
+        if let Some(target) = resolve(&state, &claims, &recipient).await? {
             let key = (
                 target.address.app_id.clone(),
                 target.address.event_id.clone(),
             );
             targets.entry(key).or_insert(target);
-        }
-    }
-    let mut bot_targets = std::collections::BTreeMap::new();
-    for recipient in &input.recipients {
-        if let Some(target) = bot::resolve(&state, &claims, recipient).await? {
+        } else if let Some(target) = bot::resolve(&state, &claims, recipient).await? {
             bot_targets.entry(target.bot.id.clone()).or_insert(target);
         }
     }
@@ -639,7 +618,7 @@ pub(crate) async fn ingest(
             source: input.source.clone(),
             delivery_id: input.delivery_id.clone(),
             envelope_from: input.envelope_from.clone(),
-            recipient: target.address.address,
+            recipient: target.recipient,
             s3: input.s3.clone(),
             raw_object: raw_object.clone(),
             authentication: input.authentication.clone(),
@@ -1607,6 +1586,7 @@ mod tests {
             method: None,
             run_as_user_id: run_as.map(str::to_owned),
             run_as_released_at: None,
+            paused_reason: None,
         }
     }
 

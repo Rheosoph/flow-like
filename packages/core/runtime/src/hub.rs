@@ -142,12 +142,22 @@ pub struct UserTier {
     /// Monthly hosted AI allowance in EUR millionths, including serving costs.
     #[serde(default = "unlimited_quota")]
     pub max_ai_cost_micros: i64,
+    /// Shortest allowed gap between runs of a hosted cron schedule in seconds; zero or less means no minimum.
+    #[serde(default = "default_min_cron_interval_secs")]
+    pub min_cron_interval_secs: i64,
+    /// Pause the hub schedules of an app nobody has used for 30 days, after a warning at 23.
+    #[serde(default)]
+    pub pause_dormant_schedules: bool,
     pub execution_tier: String,
     pub max_total_size: i64,
     pub max_llm_cost: i32,
     pub max_llm_calls: Option<i32>,
     pub llm_tiers: Vec<String>,
     pub product_id: Option<String>,
+}
+
+fn default_min_cron_interval_secs() -> i64 {
+    60
 }
 
 fn unlimited_quota_i32() -> i32 {
@@ -159,6 +169,23 @@ fn unlimited_quota() -> i64 {
 }
 
 pub type UserTiers = HashMap<String, UserTier>;
+
+/// One instance size every hosted backend maps to its own launch target.
+#[derive(Clone, Debug, Serialize, JsonSchema, Deserialize, PartialEq, Eq)]
+pub struct ExecutionTier {
+    pub id: String,
+    pub memory_mb: u32,
+}
+
+pub fn default_execution_tiers() -> Vec<ExecutionTier> {
+    [("micro", 1024), ("small", 2048), ("medium", 4096), ("max", 10240)]
+        .into_iter()
+        .map(|(id, memory_mb)| ExecutionTier {
+            id: id.to_string(),
+            memory_mb,
+        })
+        .collect()
+}
 
 /// Decides what users see when they hit a plan limit: a self-service upgrade
 /// flow (consumer) or a "contact us" card (enterprise deployments).
@@ -292,6 +319,9 @@ pub struct Hub {
     pub default_user_plan: Option<String>,
     pub environment: Environment,
     pub tiers: UserTiers,
+    /// Instance sizes a hosted run can use, smallest first. A plan's `execution_tier` is the largest one it may use.
+    #[serde(default = "default_execution_tiers")]
+    pub execution_tiers: Vec<ExecutionTier>,
     #[serde(default)]
     pub lookup: Lookup,
     /// OAuth provider configurations
@@ -626,6 +656,12 @@ pub struct SupportedSinks {
     /// Microsoft Teams bot webhook
     #[serde(default)]
     pub teams: bool,
+    /// Runs an Event when rows are added to a project table
+    #[serde(default)]
+    pub table_rows_added: bool,
+    /// Runs an Event when files are added to a folder of the app's storage
+    #[serde(default)]
+    pub files_added: bool,
 }
 
 impl SupportedSinks {
@@ -668,6 +704,12 @@ impl SupportedSinks {
         if self.teams {
             sinks.push("teams");
         }
+        if self.table_rows_added {
+            sinks.push("table_rows_added");
+        }
+        if self.files_added {
+            sinks.push("files_added");
+        }
         sinks
     }
 
@@ -686,6 +728,8 @@ impl SupportedSinks {
             "email" => self.email,
             "inbound_email" => self.inbound_email,
             "teams" => self.teams,
+            "table_rows_added" => self.table_rows_added,
+            "files_added" => self.files_added,
             _ => false,
         }
     }
@@ -715,6 +759,8 @@ impl SupportedSinks {
             email: true,
             inbound_email: true,
             teams: true,
+            table_rows_added: true,
+            files_added: true,
         }
     }
 }

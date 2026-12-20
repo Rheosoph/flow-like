@@ -101,6 +101,19 @@ pub trait SchedulerBackend: Send + Sync {
     /// Get information about a schedule
     async fn get_schedule(&self, event_id: &str) -> SchedulerResult<Option<ScheduleInfo>>;
 
+    /// Whether the provider's schedule already has the target and minute offset a fresh
+    /// `update_schedule` with these arguments would give it. Backends without hosted targets
+    /// are always current. A missing schedule is current: nothing to move.
+    async fn schedule_is_current(
+        &self,
+        event_id: &str,
+        cron_expr: &str,
+        config: &CronSinkConfig,
+    ) -> SchedulerResult<bool> {
+        let _ = (event_id, cron_expr, config);
+        Ok(true)
+    }
+
     /// List all schedules (with optional pagination)
     async fn list_schedules(
         &self,

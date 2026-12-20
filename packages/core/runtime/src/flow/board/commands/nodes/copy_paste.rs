@@ -347,7 +347,7 @@ impl Command for CopyPasteCommand {
             new_node.category = blueprint_node.category.clone();
             new_node.docs = blueprint_node.docs.clone();
             new_node.icon = blueprint_node.icon.clone();
-            new_node.scores = blueprint_node.scores.clone();
+            new_node.effects = blueprint_node.effects.clone();
             new_node.start = blueprint_node.start;
             new_node.event_callback = blueprint_node.event_callback;
             new_node.wasm = blueprint_node.wasm.clone();

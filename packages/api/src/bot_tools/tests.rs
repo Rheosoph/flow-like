@@ -118,6 +118,7 @@ struct FakeExecutor {
     fail: AtomicBool,
     skill_proposal: Mutex<Option<flow_like_types::bot_skill::CreateBotSkill>>,
     output: Mutex<Option<Value>>,
+    warmed: Mutex<Vec<String>>,
 }
 
 #[async_trait]
@@ -157,6 +158,10 @@ impl ToolExecutor for FakeExecutor {
             cpu_ms: 7,
             skill_proposal: proposal,
         })
+    }
+
+    fn warm(&self, owner: &str) {
+        self.warmed.lock().unwrap().push(owner.into());
     }
 }
 
@@ -1663,4 +1668,90 @@ async fn a_file_attached_to_the_message_is_read_in_the_api() {
     assert_eq!(read["status"], "ok", "{read}");
     assert_eq!(read["text"], "from the chat");
     assert!(executor.jobs.lock().unwrap().is_empty());
+}
+
+#[flow_like_types::tokio::test]
+async fn a_call_bound_for_the_executor_wakes_the_owners_executor_and_runs_nothing() {
+    let executor = Arc::new(FakeExecutor::default());
+    let host = host_with(Some(executor.clone()), routing::host_tools(true, &[])).await;
+    host.prewarm("file_write");
+    host.prewarm_call(
+        "file_read",
+        &json!({ "file": { "app_id": DOCS, "path": "report.pdf" } }),
+    );
+    assert_eq!(*executor.warmed.lock().unwrap(), [OWNER, OWNER]);
+    assert!(executor.jobs.lock().unwrap().is_empty());
+}
+
+#[flow_like_types::tokio::test]
+async fn unknown_light_and_unoffered_tools_wake_nothing() {
+    let executor = Arc::new(FakeExecutor::default());
+    let host = host_with(Some(executor.clone()), routing::host_tools(true, &[])).await;
+    host.prewarm("no_such_tool");
+    host.prewarm("file_list");
+    host.prewarm_call("file_read", &json!({ "file": "notes.txt" }));
+    host.prewarm("call_app_event");
+    let light = host_with(Some(executor.clone()), routing::host_tools(false, &[])).await;
+    light.prewarm("file_write");
+    assert!(executor.warmed.lock().unwrap().is_empty());
+    assert!(executor.jobs.lock().unwrap().is_empty());
+}
+
+#[flow_like_types::tokio::test]
+async fn a_turn_out_of_executor_jobs_wakes_no_executor() {
+    let executor = Arc::new(FakeExecutor::default());
+    let host = host_with(Some(executor.clone()), routing::host_tools(true, &[])).await;
+    for _ in 0..30 {
+        host.run("file_write", json!({ "path": "a", "content": "b" }))
+            .await;
+    }
+    host.prewarm("file_write");
+    assert!(executor.warmed.lock().unwrap().is_empty());
+}
+
+#[derive(Default)]
+struct Prefetches(Mutex<Vec<String>>);
+
+#[async_trait]
+impl flow_like::flow::copilot::tool_authorization::AuthorizationInference for Prefetches {
+    async fn infer(&self, _: &str, _: &Value, _: Option<&str>, _: &str) -> bool {
+        false
+    }
+
+    async fn prefetch(&self, calls: &[flow_like::flow::copilot::tool_authorization::GatedCall]) {
+        self.0
+            .lock()
+            .unwrap()
+            .extend(calls.iter().map(|call| call.tool.clone()));
+    }
+}
+
+#[flow_like_types::tokio::test]
+async fn a_gated_call_has_its_authorization_prefetched_once_and_never_runs() {
+    let host = executor_host(Arc::default()).await;
+    let inference = Arc::new(Prefetches::default());
+    host.set_inference(inference.clone());
+    let asking = asking_args("code_run");
+    host.prewarm_call("code_run", &asking);
+    host.prewarm_call("code_run", &asking);
+    host.prewarm_call("file_list", &json!({}));
+    host.prewarm("code_run");
+    flow_like_types::tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(*inference.0.lock().unwrap(), ["code_run"]);
+    assert!(host.parked().is_none());
+}
+
+#[flow_like_types::tokio::test]
+async fn a_call_a_grant_of_the_bot_may_answer_is_not_prefetched() {
+    let grants = Arc::new(MemoryGrants::default());
+    grants.put("code_run", "host:other.example").await.unwrap();
+    let host = executor_host(grants).await;
+    let inference = Arc::new(Prefetches::default());
+    host.set_inference(inference.clone());
+    host.prewarm_call(
+        "code_run",
+        &json!({ "language": "python", "code": "print(1)", "network_hosts": ["other.example"] }),
+    );
+    flow_like_types::tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(inference.0.lock().unwrap().is_empty());
 }

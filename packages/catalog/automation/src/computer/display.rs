@@ -57,20 +57,11 @@ impl NodeLogic for ComputerListDisplaysNode {
             "Enumerates all connected monitors/displays",
             "Automation/Computer/Display",
         );
+        node.set_effects(&[]);
         node.set_version(1);
         node.set_flowscript_name("computer", "listDisplays");
         node.add_icon("/flow/icons/computer.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(8)
-                .set_security(8)
-                .set_performance(9)
-                .set_governance(7)
-                .set_reliability(9)
-                .set_cost(10)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
@@ -187,20 +178,11 @@ impl NodeLogic for ComputerGetDisplayNode {
             "Gets information about a specific display by index",
             "Automation/Computer/Display",
         );
+        node.set_effects(&[]);
         node.set_version(1);
         node.set_flowscript_name("computer", "getDisplay");
         node.add_icon("/flow/icons/computer.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(8)
-                .set_security(8)
-                .set_performance(9)
-                .set_governance(7)
-                .set_reliability(9)
-                .set_cost(10)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
@@ -318,20 +300,11 @@ impl NodeLogic for ComputerGetPrimaryDisplayNode {
             "Gets information about the primary display",
             "Automation/Computer/Display",
         );
+        node.set_effects(&[]);
         node.set_version(1);
         node.set_flowscript_name("computer", "getPrimaryDisplay");
         node.add_icon("/flow/icons/computer.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(8)
-                .set_security(8)
-                .set_performance(9)
-                .set_governance(7)
-                .set_reliability(9)
-                .set_cost(10)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);

@@ -1,5 +1,6 @@
 import type { IApp, IMetadata } from "@flow-like/flow-like-ui";
 import { IAppVisibility } from "@flow-like/flow-like-ui/lib/schema/app/app";
+import { resetStableAssetUrls } from "@flow-like/flow-like-ui/lib/stable-asset-url";
 import { QueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
@@ -84,6 +85,7 @@ function fixture() {
 
 beforeEach(() => {
 	vi.resetAllMocks();
+	resetStableAssetUrls();
 	mocks.visibilityPut.mockResolvedValue(undefined);
 });
 

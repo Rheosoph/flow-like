@@ -22,8 +22,11 @@ mod event_tools;
 mod event_trigger;
 mod geojson_import;
 mod marketplace;
+mod prewarm;
 mod storage;
 mod templates;
+
+pub(crate) use prewarm::prewarm_call;
 
 pub(crate) async fn cancel_unavailable_interaction(
     session: &NativePlatformSession,
@@ -724,7 +727,8 @@ mod tests {
 
     #[test]
     fn a_hub_refusal_keeps_the_error_code_and_message() {
-        let body = br#"{"error":{"code":"MAIL_NO_ADDRESS","message":"The person has no email address"}}"#;
+        let body =
+            br#"{"error":{"code":"MAIL_NO_ADDRESS","message":"The person has no email address"}}"#;
         assert_eq!(
             hub_refusal(400, body),
             "The hub returned HTTP 400 for this tool request. MAIL_NO_ADDRESS: The person has no email address"
@@ -733,7 +737,10 @@ mod tests {
             hub_refusal(404, b"<html>"),
             "The hub returned HTTP 404 for this tool request."
         );
-        let long = format!(r#"{{"error":{{"code":"X","message":"{}"}}}}"#, "a".repeat(900));
+        let long = format!(
+            r#"{{"error":{{"code":"X","message":"{}"}}}}"#,
+            "a".repeat(900)
+        );
         assert!(hub_refusal(400, long.as_bytes()).len() < 400);
     }
 

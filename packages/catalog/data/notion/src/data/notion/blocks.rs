@@ -5,7 +5,7 @@ use super::utils::{
 };
 use flow_like::flow::{
     execution::{LogLevel, context::ExecutionContext},
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeEffect, NodeLogic},
     pin::{PinOptions, ValueType},
     variable::VariableType,
 };
@@ -30,19 +30,17 @@ fn add_provider_pin(node: &mut Node) {
     .set_options(PinOptions::new().set_enforce_schema(true).build());
 }
 
-fn add_standard_scores(node: &mut Node) {
+fn add_standard_scopes(node: &mut Node, effects: &[NodeEffect]) {
     node.add_required_oauth_scopes(NOTION_PROVIDER_ID, vec![]);
-    node.set_scores(
-        NodeScores::new()
-            .set_privacy(6)
-            .set_security(8)
-            .set_performance(7)
-            .set_governance(7)
-            .set_reliability(8)
-            .set_cost(7)
-            .build(),
-    );
+    node.set_effects(effects);
 }
+
+const READ_EFFECTS: &[NodeEffect] = &[
+    NodeEffect::ReadsData,
+    NodeEffect::UntrustedInput,
+    NodeEffect::UsesCredentials,
+];
+const WRITE_EFFECTS: &[NodeEffect] = &[NodeEffect::WritesData, NodeEffect::UsesCredentials];
 
 async fn parse_block_response(
     context: &mut ExecutionContext,
@@ -155,7 +153,7 @@ impl NodeLogic for ListNotionBlockChildrenNode {
             VariableType::String,
         );
 
-        add_standard_scores(&mut node);
+        add_standard_scopes(&mut node, READ_EFFECTS);
         node
     }
 
@@ -322,7 +320,7 @@ impl NodeLogic for AppendNotionBlockChildrenNode {
             VariableType::Integer,
         );
 
-        add_standard_scores(&mut node);
+        add_standard_scopes(&mut node, WRITE_EFFECTS);
         node
     }
 
@@ -469,7 +467,7 @@ impl NodeLogic for UpdateNotionBlockNode {
             .set_schema::<NotionBlock>()
             .set_options(PinOptions::new().set_enforce_schema(true).build());
 
-        add_standard_scores(&mut node);
+        add_standard_scopes(&mut node, WRITE_EFFECTS);
         node
     }
 
@@ -588,7 +586,7 @@ impl NodeLogic for DeleteNotionBlockNode {
             .set_schema::<NotionBlock>()
             .set_options(PinOptions::new().set_enforce_schema(true).build());
 
-        add_standard_scores(&mut node);
+        add_standard_scopes(&mut node, WRITE_EFFECTS);
         node
     }
 

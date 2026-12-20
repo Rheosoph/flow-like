@@ -10,11 +10,13 @@ function renderEditor({
 	provider = "Hosted",
 	bitType = IBitTypes.Llm,
 	pricing,
+	pricingReference,
 }: {
 	scope?: "custom" | "admin";
 	provider?: string;
 	bitType?: IBitTypes;
 	pricing?: unknown;
+	pricingReference?: unknown;
 } = {}) {
 	return renderToStaticMarkup(
 		<BitParametersEditor
@@ -24,6 +26,7 @@ function renderEditor({
 				context_length: 4096,
 				provider: { provider_name: provider },
 				pricing,
+				...(pricingReference ? { pricing_reference: pricingReference } : {}),
 			}}
 			onChange={() => {}}
 			jsonText={null}
@@ -109,9 +112,16 @@ test("hosted pricing fields display exact USD amounts and permit removal", () =>
 		pricing: {
 			input_micro_usd_per_million_tokens: 249,
 			output_micro_usd_per_million_tokens: Number.MAX_SAFE_INTEGER,
+			modalities: {
+				image: { output_micro_usd_per_million_tokens: 30_000_000 },
+			},
 		},
 	});
 	expect(markup).toContain("USD per 1M input tokens");
+	expect(markup).toContain("USD per 1M audio input tokens");
+	expect(markup).toContain("USD per 1M image output tokens");
+	expect(markup).toContain('value="30"');
+	expect(markup).toContain('placeholder="Same as text"');
 	expect(markup).toContain('value="0.000249"');
 	expect(markup).toContain('value="9007199254.740991"');
 	expect(markup).toContain("USD per request");
@@ -119,6 +129,24 @@ test("hosted pricing fields display exact USD amounts and permit removal", () =>
 	expect(markup).toContain("Remove pricing");
 	expect(markup).not.toContain("No price is configured.");
 	expect(markup).not.toContain("Input micro usd per million tokens");
+	expect(markup).not.toContain("Use listed media prices");
+
+	const listed = renderEditor({
+		bitType: IBitTypes.Vlm,
+		provider: "hosted:openrouter",
+		pricing: {
+			input_micro_usd_per_million_tokens: 300_000,
+			output_micro_usd_per_million_tokens: 2_500_000,
+		},
+		pricingReference: {
+			status: "listed",
+			display: { kind: "tokens", media: { image_output: 30, audio_input: 1 } },
+		},
+	});
+	expect(listed).toContain(
+		"OpenRouter lists audio in $1, image out $30 per 1M tokens.",
+	);
+	expect(listed).toContain("Use listed media prices");
 });
 
 test("pricing controls are limited to admin hosted language and vision models", () => {

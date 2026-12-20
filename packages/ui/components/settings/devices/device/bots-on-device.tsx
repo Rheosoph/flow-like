@@ -12,10 +12,7 @@ import { useBackend } from "../../../../state/backend-state";
 import type { BotPresenceState } from "../../../../state/backend-state/bot-state";
 import type { IBot } from "../../../../state/backend-state/bot-state";
 import { useBotPresenceText } from "../../../bots-tab/bot-labels";
-import {
-	BOTS_ROUTE,
-	dockSelectionQuery,
-} from "../../../bots-tab/dock-selection";
+import { dockRoute } from "../../../bots-tab/dock-selection";
 import { BotEditorDialog } from "../../../bots-tab/editor";
 import { BotAvatar } from "../../../bots/bot-avatar";
 import { Block } from "../primitives/block";
@@ -33,8 +30,7 @@ const GLYPH: Record<BotPresenceState, PresenceGlyphKind> = {
 	unknown: "never",
 };
 
-export const botHref = (botId: string) =>
-	`${BOTS_ROUTE}?${dockSelectionQuery({ type: "bot", botId }, "")}`;
+export const botHref = (botId: string) => dockRoute({ type: "bot", botId });
 
 function BotRow({
 	bot,

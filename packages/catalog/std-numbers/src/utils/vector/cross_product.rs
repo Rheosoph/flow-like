@@ -8,8 +8,6 @@ use flow_like::flow::{
 };
 use flow_like_types::async_trait;
 #[cfg(feature = "execute")]
-use flow_like_types::json::json;
-#[cfg(feature = "execute")]
 use nalgebra::DVector;
 
 #[crate::register_node]
@@ -63,8 +61,8 @@ impl NodeLogic for FloatVectorCrossProductNode {
 
     #[cfg(feature = "execute")]
     async fn run(&self, context: &mut ExecutionContext) -> flow_like_types::Result<()> {
-        let vector1: Vec<f64> = context.evaluate_pin("vector1").await?;
-        let vector2: Vec<f64> = context.evaluate_pin("vector2").await?;
+        let vector1 = context.evaluate_f64s("vector1").await?;
+        let vector2 = context.evaluate_f64s("vector2").await?;
 
         let v1 = DVector::from_vec(vector1);
         let v2 = DVector::from_vec(vector2);
@@ -87,9 +85,7 @@ impl NodeLogic for FloatVectorCrossProductNode {
             cross_product.iter().cloned().collect::<Vec<_>>()
         };
 
-        context
-            .set_pin_value("result_vector", json!(result_vector))
-            .await?;
+        context.set_pin_cell("result_vector", result_vector).await?;
         Ok(())
     }
 

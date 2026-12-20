@@ -1,6 +1,7 @@
 //! Key/value cache for flows.
 //!
-//! Cloud runs talk to `/apps/{app_id}/cache`, where the deployment's `CACHE_BACKEND`
+//! Cloud runs talk to `/apps/{app_id}/cache` (executor runs to its twin under
+//! `/execution`), where the deployment's `CACHE_BACKEND`
 //! decides whether entries land in Postgres, Redis or DynamoDB. Offline apps have no
 //! backend to talk to, so their entries are stored as small JSON files in the app's
 //! durable local storage instead. Both paths honour the same TTL semantics, so a flow
@@ -9,7 +10,7 @@
 //! This is deliberately separate from `ExecutionContext::{get,set}_cache`, which is an
 //! in-memory, per-run map of arbitrary Rust objects that is cleared when a run forks.
 
-use flow_like::flow::execution::context::ExecutionContext;
+use flow_like::flow::execution::{ExecutionEnvironment, context::ExecutionContext};
 use flow_like_storage::object_store::ObjectStoreExt;
 use flow_like_storage::{Path, files::store::FlowLikeStore, object_store::ObjectStore};
 use flow_like_types::{
@@ -118,8 +119,16 @@ pub struct CacheHit {
 
 /// Where a run's cache operations are served from.
 enum CacheTransport {
-    Remote { base_url: String, app_id: String },
-    Local { store: FlowLikeStore, root: Path },
+    /// `cache_url` is the app's cache endpoint. Executor runs use its execution route,
+    /// the only one an execution gateway forwards, with the run's own token as `bearer`.
+    Remote {
+        cache_url: String,
+        bearer: Option<String>,
+    },
+    Local {
+        store: FlowLikeStore,
+        root: Path,
+    },
 }
 
 /// On-disk shape for offline entries. Namespace and key are stored alongside the value
@@ -149,12 +158,18 @@ fn resolve_transport(context: &ExecutionContext) -> flow_like_types::Result<Cach
     let authorizer = context.request_authorizer();
     let live_user =
         authorizer.is_some_and(|provider| provider.attribution() == AuthorizationAttribution::User);
-    let legacy_token = authorizer.is_none()
-        && context
-            .token
-            .as_deref()
-            .is_some_and(|token| !token.trim().is_empty());
-    let base_url = api_base_url(&context.profile.hub, context.profile.secure);
+    let executor = context
+        .executor_api_auth
+        .as_ref()
+        .filter(|_| authorizer.is_none());
+    let bearer = executor
+        .map(|auth| auth.token())
+        .or_else(|| context.token.as_deref().filter(|_| authorizer.is_none()))
+        .map(str::trim)
+        .filter(|token| !token.is_empty());
+    let legacy_token = bearer.is_some();
+    let hub = executor.map_or(context.profile.hub.as_str(), |auth| auth.api_url());
+    let base_url = api_base_url(hub, context.profile.secure);
 
     // `model_usage_app_id` is cleared for offline apps, whose ids exist only on this
     // machine and would be rejected by the API. Instance grants use the device's
@@ -170,9 +185,18 @@ fn resolve_transport(context: &ExecutionContext) -> flow_like_types::Result<Cach
         && (live_user || legacy_token)
         && let Some(base_url) = base_url
     {
+        let executor_run = !live_user
+            && (executor.is_some()
+                || execution_cache.shadow
+                || context.execution_environment() == ExecutionEnvironment::Server);
+        let route = if executor_run {
+            "execution/apps"
+        } else {
+            "apps"
+        };
         return Ok(CacheTransport::Remote {
-            base_url,
-            app_id: execution_cache.app_id.clone(),
+            cache_url: format!("{base_url}/{route}/{}/cache", execution_cache.app_id),
+            bearer: bearer.map(str::to_owned),
         });
     }
 
@@ -213,11 +237,10 @@ async fn send_cache_request(
     context: &ExecutionContext,
     client: &reqwest::Client,
     mut request: reqwest::RequestBuilder,
+    bearer: Option<&str>,
 ) -> flow_like_types::Result<reqwest::Response> {
-    if context.request_authorizer().is_none()
-        && let Some(token) = context.token.as_deref()
-    {
-        request = request.bearer_auth(token.trim());
+    if let Some(token) = bearer {
+        request = request.bearer_auth(token);
     }
     let request = context
         .authorize_request(request.build()?, ResourceAudience::ProjectApi)
@@ -272,16 +295,14 @@ pub async fn cache_get(
     let namespace = cache.validated_namespace()?;
 
     match resolve_transport(context)? {
-        CacheTransport::Remote { base_url, app_id } => {
+        CacheTransport::Remote { cache_url, bearer } => {
             let client = cache_http_client(context);
-            let request = client
-                .get(format!("{base_url}/apps/{app_id}/cache"))
-                .query(&[
-                    ("key", key.as_str()),
-                    ("scope", cache.scope.as_str()),
-                    ("namespace", namespace),
-                ]);
-            let response = send_cache_request(context, &client, request).await?;
+            let request = client.get(cache_url.as_str()).query(&[
+                ("key", key.as_str()),
+                ("scope", cache.scope.as_str()),
+                ("namespace", namespace),
+            ]);
+            let response = send_cache_request(context, &client, request, bearer.as_deref()).await?;
             let response = error_for_status(response, "Cache read").await?;
 
             #[derive(Deserialize)]
@@ -406,16 +427,14 @@ pub async fn cache_has(
     let namespace = cache.validated_namespace()?;
 
     match resolve_transport(context)? {
-        CacheTransport::Remote { base_url, app_id } => {
+        CacheTransport::Remote { cache_url, bearer } => {
             let client = cache_http_client(context);
-            let request = client
-                .get(format!("{base_url}/apps/{app_id}/cache/exists"))
-                .query(&[
-                    ("key", key.as_str()),
-                    ("scope", cache.scope.as_str()),
-                    ("namespace", namespace),
-                ]);
-            let response = send_cache_request(context, &client, request).await?;
+            let request = client.get(format!("{cache_url}/exists")).query(&[
+                ("key", key.as_str()),
+                ("scope", cache.scope.as_str()),
+                ("namespace", namespace),
+            ]);
+            let response = send_cache_request(context, &client, request, bearer.as_deref()).await?;
             let response = error_for_status(response, "Cache existence check").await?;
 
             #[derive(Deserialize)]
@@ -457,19 +476,19 @@ pub async fn cache_get_or_set(
     let namespace = cache.validated_namespace()?;
 
     match resolve_transport(context)? {
-        CacheTransport::Remote { base_url, app_id } => {
+        CacheTransport::Remote { cache_url, bearer } => {
             let client = cache_http_client(context);
-            let request = client.put(format!("{base_url}/apps/{app_id}/cache")).json(
-                &flow_like_types::json::json!({
+            let request = client
+                .put(cache_url.as_str())
+                .json(&flow_like_types::json::json!({
                     "key": key,
                     "namespace": namespace,
                     "value": value,
                     "scope": cache.scope.as_str(),
                     "ttlSeconds": ttl_seconds,
                     "ifAbsent": true,
-                }),
-            );
-            let response = send_cache_request(context, &client, request).await?;
+                }));
+            let response = send_cache_request(context, &client, request, bearer.as_deref()).await?;
             let response = error_for_status(response, "Cache get-or-write").await?;
 
             #[derive(Deserialize)]
@@ -514,18 +533,18 @@ pub async fn cache_set(
     let namespace = cache.validated_namespace()?;
 
     match resolve_change_transport(context)? {
-        CacheTransport::Remote { base_url, app_id } => {
+        CacheTransport::Remote { cache_url, bearer } => {
             let client = cache_http_client(context);
-            let request = client.put(format!("{base_url}/apps/{app_id}/cache")).json(
-                &flow_like_types::json::json!({
+            let request = client
+                .put(cache_url.as_str())
+                .json(&flow_like_types::json::json!({
                     "key": key,
                     "namespace": namespace,
                     "value": value,
                     "scope": cache.scope.as_str(),
                     "ttlSeconds": ttl_seconds,
-                }),
-            );
-            let response = send_cache_request(context, &client, request).await?;
+                }));
+            let response = send_cache_request(context, &client, request, bearer.as_deref()).await?;
             let response = error_for_status(response, "Cache write").await?;
 
             #[derive(Deserialize)]
@@ -555,16 +574,14 @@ pub async fn cache_delete(
     let namespace = cache.validated_namespace()?;
 
     match resolve_change_transport(context)? {
-        CacheTransport::Remote { base_url, app_id } => {
+        CacheTransport::Remote { cache_url, bearer } => {
             let client = cache_http_client(context);
-            let request = client
-                .delete(format!("{base_url}/apps/{app_id}/cache"))
-                .query(&[
-                    ("key", key.as_str()),
-                    ("scope", cache.scope.as_str()),
-                    ("namespace", namespace),
-                ]);
-            let response = send_cache_request(context, &client, request).await?;
+            let request = client.delete(cache_url.as_str()).query(&[
+                ("key", key.as_str()),
+                ("scope", cache.scope.as_str()),
+                ("namespace", namespace),
+            ]);
+            let response = send_cache_request(context, &client, request, bearer.as_deref()).await?;
             let response = error_for_status(response, "Cache delete").await?;
 
             #[derive(Deserialize)]
@@ -603,12 +620,12 @@ pub async fn cache_invalidate_namespace(
     }
 
     match resolve_change_transport(context)? {
-        CacheTransport::Remote { base_url, app_id } => {
+        CacheTransport::Remote { cache_url, bearer } => {
             let client = cache_http_client(context);
             let request = client
-                .delete(format!("{base_url}/apps/{app_id}/cache/namespace"))
+                .delete(format!("{cache_url}/namespace"))
                 .query(&[("namespace", namespace), ("scope", cache.scope.as_str())]);
-            let response = send_cache_request(context, &client, request).await?;
+            let response = send_cache_request(context, &client, request, bearer.as_deref()).await?;
             let response = error_for_status(response, "Cache namespace invalidation").await?;
 
             #[derive(Deserialize)]
@@ -1046,8 +1063,72 @@ mod tests {
                     .map(drop),
             );
             for request in server.await.unwrap() {
-                assert!(request.starts_with("PUT /api/v1/apps/project/cache "));
+                assert!(request.starts_with("PUT /api/v1/execution/apps/project/cache "));
                 assert!(request.contains(r#""ifAbsent":true"#));
+            }
+        }
+
+        #[tokio::test]
+        async fn executor_runs_use_the_execution_route_with_the_executor_token() {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let hub = format!("http://{}", listener.local_addr().unwrap());
+            let server = serve(listener, 6, |request| {
+                if request.starts_with("DELETE /api/v1/execution/apps/project/cache/namespace?") {
+                    ("200 OK", r#"{"deleted":2}"#)
+                } else {
+                    (
+                        "200 OK",
+                        r#"{"found":true,"value":{"hit":1},"expiresAt":null,"stored":true,"deleted":true}"#,
+                    )
+                }
+            });
+            let mut context = context("https://public-hub.test", None, false).await;
+            context.executor_api_auth = Some(flow_like::flow::execution::ExecutorApiAuth::new(
+                "executor-jwt".into(),
+                hub,
+            ));
+            let cache = FlowCache {
+                scope: CacheScope::User,
+                namespace: "notes".into(),
+            };
+            assert!(cache_get(&context, &cache, "k").await.unwrap().is_some());
+            assert!(cache_has(&context, &cache, "k").await.unwrap());
+            cache_set(&context, &cache, "k", Value::Null, None)
+                .await
+                .unwrap();
+            cache_get_or_set(&context, &cache, "k", Value::Null, None)
+                .await
+                .unwrap();
+            assert!(cache_delete(&context, &cache, "k").await.unwrap());
+            assert_eq!(
+                cache_invalidate_namespace(&context, &cache).await.unwrap(),
+                2
+            );
+            let captured = server.await.unwrap();
+            let routes: Vec<_> = captured
+                .iter()
+                .map(|request| {
+                    let mut line = request.split_whitespace();
+                    let method = line.next().unwrap();
+                    let path = line.next().unwrap().split('?').next().unwrap();
+                    format!("{method} {path}")
+                })
+                .collect();
+            assert_eq!(
+                routes,
+                [
+                    "GET /api/v1/execution/apps/project/cache",
+                    "GET /api/v1/execution/apps/project/cache/exists",
+                    "PUT /api/v1/execution/apps/project/cache",
+                    "PUT /api/v1/execution/apps/project/cache",
+                    "DELETE /api/v1/execution/apps/project/cache",
+                    "DELETE /api/v1/execution/apps/project/cache/namespace",
+                ]
+            );
+            for request in captured {
+                let request = request.to_ascii_lowercase();
+                assert!(request.contains("authorization: bearer executor-jwt\r\n"));
+                assert!(!request.contains("obsolete-startup-token"));
             }
         }
 

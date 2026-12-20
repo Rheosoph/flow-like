@@ -1,10 +1,12 @@
 use super::{
     EventTrigger, ExecutionEnvironment, ExecutionMode, InternalNode, LogLevel, Run, RunPayload,
     byte_store::{self, BYTE_STORE_RESOURCE, ByteScope, ByteStore, INLINE_BYTES_MAX},
+    checkpoint::ContextCheckpoint,
     function_lookup::{FUNCTION_LOOKUP_RESOURCE, RunFunctionLookup},
+    inline::InlineScope,
     internal_pin::InternalPin,
     log::LogMessage,
-    trace::Trace,
+    trace::{Trace, VisitTime},
 };
 use crate::a2ui::ElementCache;
 use crate::models::llm::ModelUsageContext;
@@ -12,11 +14,12 @@ use crate::{
     credentials::SharedCredentials,
     flow::{
         board::{Board, ExecutionStage},
+        cell::{ArrayItems, Cell},
         node::{Node, NodeState},
         oauth::OAuthToken,
         pin::{PinType, ValueType},
-        utils::evaluate_pin_value,
-        variable::{Variable, VariableType},
+        utils::{evaluate_pin_shared, resolve_pin_cell},
+        variable::{Variable, VariableCell, VariableType},
     },
     profile::Profile,
     state::{FlowLikeState, FlowLikeStores, ProgressEvent, ToastEvent, ToastLevel},
@@ -31,7 +34,6 @@ use flow_like_types::tokio_util::sync::CancellationToken;
 use flow_like_types::{Bytes, Value};
 use flow_like_types::{
     Cacheable,
-    json::from_value,
     sync::{Mutex, RwLock},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -41,7 +43,7 @@ use std::{
         Arc, Weak,
         atomic::{AtomicU64, Ordering},
     },
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 const A2UI_UPDATE_LOG_KEY: &str = "__a2ui_update_log";
@@ -79,10 +81,27 @@ pub(super) fn fresh_local_variable_scope(
             None => Value::Null,
         };
         let mut cloned_var = var.clone();
-        cloned_var.value = Arc::new(Mutex::new(value));
+        cloned_var.value = Arc::new(VariableCell::declared(value, var));
         local_vars.insert(var_id.clone(), cloned_var);
     }
     Arc::new(Mutex::new(local_vars))
+}
+
+/// Puts `variable` into `scope`. A variable the scope already holds keeps its value cell,
+/// which takes the new value and declaration.
+async fn redeclare(scope: &mut AHashMap<String, Variable>, mut variable: Variable) {
+    let value = variable.value.lock().await.cell();
+    match scope.get(&variable.id) {
+        Some(existing) => {
+            let mut cell = existing.value.lock().await;
+            cell.set_cell(value);
+            cell.declare(&variable);
+            drop(cell);
+            variable.value = existing.value.clone();
+        }
+        None => variable.value.lock().await.declare(&variable),
+    }
+    scope.insert(variable.id.clone(), variable);
 }
 
 /// Run-scoped, ordered log of surface-mutating a2ui messages. Shared across
@@ -266,12 +285,6 @@ impl ExecutionContextCache {
         }
     }
 
-    fn for_node(&self, node_id: Arc<str>) -> Self {
-        let mut cache = self.clone();
-        cache.node_id = node_id;
-        cache
-    }
-
     pub fn get_user_dir(&self, node: bool) -> flow_like_types::Result<Path> {
         let base = Path::from("users")
             .join(self.sub.clone())
@@ -319,6 +332,127 @@ impl ExecutionContextCache {
     pub fn get_upload_dir(&self) -> flow_like_types::Result<Path> {
         let base = self.board_dir.clone().join("upload");
         Ok(base)
+    }
+}
+
+/// The run-wide fields every node context carries unchanged, moved instead of copied.
+struct LentRunScope {
+    execution_cache: Option<ExecutionContextCache>,
+    token: Option<String>,
+    user_context: Option<super::UserExecutionContext>,
+    executor_payment_auth: Option<super::ExecutorPaymentAuth>,
+    executor_api_auth: Option<super::ExecutorApiAuth>,
+}
+
+impl LentRunScope {
+    fn take(context: &mut ExecutionContext) -> Self {
+        Self {
+            execution_cache: context.execution_cache.take(),
+            token: context.token.take(),
+            user_context: context.user_context.take(),
+            executor_payment_auth: context.executor_payment_auth.take(),
+            executor_api_auth: context.executor_api_auth.take(),
+        }
+    }
+
+    fn copied(context: &ExecutionContext) -> Self {
+        Self {
+            execution_cache: context.execution_cache.clone(),
+            token: context.token.clone(),
+            user_context: context.user_context.clone(),
+            executor_payment_auth: context.executor_payment_auth.clone(),
+            executor_api_auth: context.executor_api_auth.clone(),
+        }
+    }
+
+    fn restore(self, context: &mut ExecutionContext, cache_node: Option<Arc<str>>) {
+        context.execution_cache = self.execution_cache.map(|mut cache| {
+            if let Some(node_id) = cache_node {
+                cache.node_id = node_id;
+            }
+            cache
+        });
+        context.token = self.token;
+        context.user_context = self.user_context;
+        context.executor_payment_auth = self.executor_payment_auth;
+        context.executor_api_auth = self.executor_api_auth;
+    }
+}
+
+/// A child context holding its parent's run-wide fields; see
+/// [`ExecutionContext::lend_sub_context`].
+pub(crate) struct LentSubContext<'a> {
+    parent: &'a mut ExecutionContext,
+    lent: Option<Box<DetachedSubContext>>,
+}
+
+/// A lent child context apart from its parent, as a driving node's frame keeps it between
+/// steps. The parent lacks the run-wide fields until the child is reattached and finished or
+/// dropped. It lives on the heap, so the futures that hold a lent context stay small.
+pub(crate) struct DetachedSubContext {
+    child: ExecutionContext,
+    parent_cache_node: Option<Arc<str>>,
+}
+
+impl LentSubContext<'_> {
+    fn lent(&mut self) -> &mut DetachedSubContext {
+        self.lent
+            .as_mut()
+            .expect("a lent context stays attached until it is detached")
+    }
+
+    pub(crate) fn parent(&mut self) -> &mut ExecutionContext {
+        self.parent
+    }
+
+    pub(crate) fn child(&mut self) -> &mut ExecutionContext {
+        &mut self.lent().child
+    }
+
+    /// Debug runs record the variables each node starts with.
+    pub(crate) async fn capture_debug_variables(&mut self) {
+        let child = self.child();
+        if child.log_level == LogLevel::Debug {
+            let variables = child.variables.clone();
+            child.trace.snapshot_variables(&variables).await;
+        }
+    }
+
+    /// Merge the child's traces into the parent and hand the run-wide fields back.
+    pub(crate) fn finish(mut self) {
+        let lent = self
+            .lent
+            .as_mut()
+            .expect("a lent context stays attached until it is detached");
+        self.parent.push_sub_context(&mut lent.child);
+    }
+
+    /// The child without its borrow of the parent, to be reattached to that same parent.
+    pub(crate) fn detach(mut self) -> Box<DetachedSubContext> {
+        self.lent
+            .take()
+            .expect("a lent context stays attached until it is detached")
+    }
+}
+
+impl Drop for LentSubContext<'_> {
+    fn drop(&mut self) {
+        if let Some(lent) = self.lent.as_mut() {
+            LentRunScope::take(&mut lent.child).restore(self.parent, lent.parent_cache_node.take());
+        }
+    }
+}
+
+impl DetachedSubContext {
+    pub(crate) fn child(&mut self) -> &mut ExecutionContext {
+        &mut self.child
+    }
+
+    pub(crate) fn reattach(self: Box<Self>, parent: &mut ExecutionContext) -> LentSubContext<'_> {
+        LentSubContext {
+            parent,
+            lent: Some(self),
+        }
     }
 }
 
@@ -385,18 +519,27 @@ pub struct ExecutionContext {
     /// Set while a handler invocation runs in its own byte scope; sub contexts inherit it.
     byte_scope: Option<Arc<ByteStore>>,
     nodes_executed: Arc<AtomicU64>,
-    represented_trace_nodes: AHashSet<Arc<str>>,
+    represented_trace_nodes: TraceNodes,
+    held_traces: HeldTraces,
     trace_taken: bool,
     log_spill_threshold: usize,
     log_flush_interval: Duration,
-    last_log_spill: Instant,
+    /// `None` until the first spill: the context started when its first trace did.
+    last_log_spill: Option<Instant>,
     cancellation_token: Option<CancellationToken>,
-    run_id: String,
+    run_id: Arc<str>,
     execution_environment: ExecutionEnvironment,
     execution_mode: ExecutionMode,
     state: NodeState,
     callback: InterComCallback,
     function_lookup: Option<Arc<RunFunctionLookup>>,
+    /// Set when the run follows its execution plan; sub contexts inherit it.
+    pub(crate) plan: Option<Arc<super::plan_run::RunPlan>>,
+    /// Set by the engine where it steps driving nodes itself: a driving node started here
+    /// parks in `parked_drive` after its first answer instead of driving to its end in `run`.
+    /// Sub contexts do not inherit it.
+    pub(crate) drive_frames: bool,
+    pub(crate) parked_drive: super::drive::ParkedSlot,
 }
 
 impl ExecutionContext {
@@ -513,9 +656,12 @@ impl ExecutionContext {
             executor_payment_auth,
             executor_api_auth,
             id,
-            run_id,
+            run_id: Arc::from(run_id),
             elements,
             function_lookup: resources.get(FUNCTION_LOOKUP_RESOURCE),
+            plan: None,
+            drive_frames: false,
+            parked_drive: Default::default(),
             resources,
             execution_environment: state.execution_environment,
             execution_mode: ExecutionMode::Sync,
@@ -549,11 +695,12 @@ impl ExecutionContext {
             user_context: None,
             byte_scope: None,
             nodes_executed,
-            represented_trace_nodes: AHashSet::new(),
+            represented_trace_nodes: TraceNodes::default(),
+            held_traces: HeldTraces::default(),
             trace_taken: false,
             log_spill_threshold,
             log_flush_interval,
-            last_log_spill: Instant::now(),
+            last_log_spill: None,
         }
     }
     pub fn run_id(&self) -> &str {
@@ -561,7 +708,11 @@ impl ExecutionContext {
     }
 
     pub(crate) fn increment_nodes_executed(&self) {
-        self.nodes_executed.fetch_add(1, Ordering::Relaxed);
+        self.add_nodes_executed(1);
+    }
+
+    pub(crate) fn add_nodes_executed(&self, count: u64) {
+        self.nodes_executed.fetch_add(count, Ordering::Relaxed);
     }
 
     pub fn execution_environment(&self) -> ExecutionEnvironment {
@@ -576,7 +727,7 @@ impl ExecutionContext {
         let cache = self.execution_cache.as_ref()?;
         Some(ModelUsageContext {
             app_id: cache.model_usage_app_id.clone(),
-            run_id: Some(self.run_id.clone()),
+            run_id: Some(self.run_id.to_string()),
             api_base_url: crate::hub::hub_origin(&self.profile.hub, self.profile.secure),
         })
     }
@@ -638,10 +789,13 @@ impl ExecutionContext {
             executor_payment_auth: run_meta.executor_payment_auth.clone(),
             executor_api_auth: run_meta.executor_api_auth.clone(),
             id,
-            run_id: run_meta.run_id.clone(),
+            run_id: Arc::from(run_meta.run_id.as_str()),
             elements: run_meta.elements.clone(),
             resources: run_meta.resources.clone(),
             function_lookup: run_meta.resources.get(FUNCTION_LOOKUP_RESOURCE),
+            plan: None,
+            drive_frames: false,
+            parked_drive: Default::default(),
             execution_environment: run_meta.environment,
             execution_mode: run_meta.execution_mode,
             started_by: None,
@@ -674,11 +828,12 @@ impl ExecutionContext {
             user_context: None,
             byte_scope: None,
             nodes_executed: run_meta.nodes_executed.clone(),
-            represented_trace_nodes: AHashSet::new(),
+            represented_trace_nodes: TraceNodes::default(),
+            held_traces: HeldTraces::default(),
             trace_taken: false,
             log_spill_threshold: run_meta.log_spill_threshold,
             log_flush_interval: run_meta.log_flush_interval,
-            last_log_spill: Instant::now(),
+            last_log_spill: None,
         }
     }
 
@@ -761,6 +916,14 @@ impl ExecutionContext {
         if let Some(overrides) = &mut self.context_pin_overrides {
             overrides.insert(pin_id.to_string(), Arc::new(value.clone()));
         }
+    }
+
+    /// Publish `value` on `pin`, mirrored into an active isolation scope, sharing one cell.
+    pub fn publish_shared_pin_value(&mut self, pin: &InternalPin, value: Arc<Value>) {
+        if let Some(overrides) = &mut self.context_pin_overrides {
+            overrides.insert(pin.id().to_string(), value.clone());
+        }
+        pin.set_shared_value(value);
     }
 
     pub fn clear_pin_override(&mut self, pin_id: &str) {
@@ -855,23 +1018,63 @@ impl ExecutionContext {
             .await
     }
 
+    /// A sub-context for `node` that finishes before this context is used again, as on a
+    /// sequential exec path. The run-wide identity and storage fields move into the child
+    /// instead of being copied per node; dropping the guard moves them back, also when the
+    /// future running the child is cancelled. Debug runs then call
+    /// [`LentSubContext::capture_debug_variables`], as `create_sub_context` does itself.
+    #[inline]
+    pub(crate) fn lend_sub_context(&mut self, node: &Arc<InternalNode>) -> LentSubContext<'_> {
+        let parent_cache_node = self
+            .execution_cache
+            .as_ref()
+            .map(|cache| cache.node_id.clone());
+        let scope = LentRunScope::take(self);
+        let mut child = self.sub_context(node, self.context_pin_overrides.clone(), scope);
+        child.held_traces.held = self.held_for_children();
+        LentSubContext {
+            parent: self,
+            lent: Some(Box::new(DetachedSubContext {
+                child,
+                parent_cache_node,
+            })),
+        }
+    }
+
     async fn create_sub_context_with_pin_overrides(
         &self,
         node: &Arc<InternalNode>,
         context_pin_overrides: Option<BTreeMap<String, Arc<Value>>>,
     ) -> ExecutionContext {
-        let id = node.shared_node_id();
-        let execution_cache = self
-            .execution_cache
-            .as_ref()
-            .map(|cache| cache.for_node(id.clone()));
-        let mut trace = Trace::new_shared(id.clone());
-        if self.log_level == LogLevel::Debug {
-            trace.snapshot_variables(&self.variables).await;
+        let mut context = self.sub_context(node, context_pin_overrides, LentRunScope::copied(self));
+        if context.log_level == LogLevel::Debug {
+            context.trace.snapshot_variables(&self.variables).await;
         }
+        context
+    }
+
+    fn sub_context(
+        &self,
+        node: &Arc<InternalNode>,
+        context_pin_overrides: Option<BTreeMap<String, Arc<Value>>>,
+        scope: LentRunScope,
+    ) -> ExecutionContext {
+        let id = node.shared_node_id();
+        let LentRunScope {
+            execution_cache,
+            token,
+            user_context,
+            executor_payment_auth,
+            executor_api_auth,
+        } = scope;
+        let execution_cache = execution_cache.map(|mut cache| {
+            cache.node_id = id.clone();
+            cache
+        });
+        let trace = Trace::new_shared(id.clone());
         ExecutionContext {
-            executor_payment_auth: self.executor_payment_auth.clone(),
-            executor_api_auth: self.executor_api_auth.clone(),
+            executor_payment_auth,
+            executor_api_auth,
             id,
             run: self.run.clone(),
             elements: self.elements.clone(),
@@ -892,7 +1095,7 @@ impl ExecutionContext {
             execution_cache,
             completion_callbacks: self.completion_callbacks.clone(),
             stream_state: self.stream_state,
-            token: self.token.clone(),
+            token,
             credentials: self.credentials.clone(),
             delegated: false,
             context_state: BTreeMap::new(),
@@ -900,20 +1103,24 @@ impl ExecutionContext {
             result: None,
             oauth_tokens: self.oauth_tokens.clone(),
             channel: self.channel.clone(),
-            user_context: self.user_context.clone(),
+            user_context,
             byte_scope: self.byte_scope.clone(),
             nodes_executed: self.nodes_executed.clone(),
-            represented_trace_nodes: AHashSet::new(),
+            represented_trace_nodes: TraceNodes::default(),
+            held_traces: HeldTraces::default(),
             trace_taken: false,
             log_spill_threshold: self.log_spill_threshold,
             log_flush_interval: self.log_flush_interval,
-            last_log_spill: Instant::now(),
+            last_log_spill: None,
             cancellation_token: self.cancellation_token.clone(),
             run_id: self.run_id.clone(),
             execution_environment: self.execution_environment,
             execution_mode: self.execution_mode,
             state: NodeState::Idle,
             callback: self.callback.clone(),
+            plan: self.plan.clone(),
+            drive_frames: false,
+            parked_drive: Default::default(),
         }
     }
 
@@ -1004,7 +1211,7 @@ impl ExecutionContext {
     pub async fn get_variable_value_ref(
         &self,
         variable_id: &str,
-    ) -> flow_like_types::Result<(Arc<Mutex<Value>>, bool)> {
+    ) -> flow_like_types::Result<(Arc<VariableCell>, bool)> {
         if let Some(local) = &self.local_variables {
             let local = local.lock().await;
             if let Some(variable) = local.get(variable_id) {
@@ -1159,18 +1366,20 @@ impl ExecutionContext {
         callbacks.push(cb);
     }
 
+    /// Declares `variable` in the scope that holds its id, local first, with its value. A
+    /// variable the scope already holds keeps its value cell, so every reader that resolved
+    /// it, the plan's frame included, sees the new value.
     pub async fn set_variable(&self, variable: Variable) {
-        // If local variables exist and contain this variable, update there
         if let Some(local) = &self.local_variables {
             let mut local_vars = local.lock().await;
             if local_vars.contains_key(&variable.id) {
-                local_vars.insert(variable.id.clone(), variable);
+                redeclare(&mut local_vars, variable).await;
                 return;
             }
         }
 
         let mut variables = self.variables.lock().await;
-        variables.insert(variable.id.clone(), variable);
+        redeclare(&mut variables, variable).await;
     }
 
     pub async fn set_variable_value(
@@ -1178,30 +1387,73 @@ impl ExecutionContext {
         variable_id: &str,
         value: Value,
     ) -> flow_like_types::Result<()> {
-        let variable = self.get_variable(variable_id).await?;
-        if variable.data_type == VariableType::Geometry {
-            let board = self.get_board().await?;
-            let schema = variable
-                .schema
-                .as_deref()
-                .map(|schema| crate::flow::pin::resolve_schema(schema, &board.refs))
-                .transpose()?;
-            crate::flow::variable::validate_typed_value(
-                &variable.data_type,
-                &variable.value_type,
-                schema,
-                &value,
-            )?;
-        } else {
-            variable.validate_value(&value).map_err(|error| {
-                flow_like_types::anyhow!("Cannot assign to variable '{}': {error}", variable.name)
-            })?;
-        }
+        self.set_variable_shared(variable_id, Arc::new(value)).await
+    }
+
+    /// [`Self::set_variable_value`] for a value readers already share: the variable holds
+    /// it without a copy.
+    pub async fn set_variable_shared(
+        &self,
+        variable_id: &str,
+        value: Arc<Value>,
+    ) -> flow_like_types::Result<()> {
+        let slot = self.validated_variable_slot(variable_id, &value).await?;
         if let Some(scope) = &self.byte_scope {
             scope.promote(&value).await?;
         }
-        *variable.value.lock().await = value;
+        slot.lock().await.set_cell(Cell::Json(value));
         Ok(())
+    }
+
+    /// The value cell of `variable_id`, after checking `value` against its type. Validation
+    /// runs under the variables lock so the variable's metadata is never cloned.
+    async fn validated_variable_slot(
+        &self,
+        variable_id: &str,
+        value: &Value,
+    ) -> flow_like_types::Result<Arc<VariableCell>> {
+        let check = |variable: &Variable| -> flow_like_types::Result<Option<Arc<VariableCell>>> {
+            if variable.data_type == VariableType::Geometry {
+                return Ok(None);
+            }
+            variable.validate_value(value).map_err(|error| {
+                flow_like_types::anyhow!("Cannot assign to variable '{}': {error}", variable.name)
+            })?;
+            Ok(Some(variable.value.clone()))
+        };
+
+        let local = match &self.local_variables {
+            Some(local) => local.lock().await.get(variable_id).map(check),
+            None => None,
+        };
+        let checked = match local {
+            Some(checked) => checked?,
+            None => self
+                .variables
+                .lock()
+                .await
+                .get(variable_id)
+                .map(check)
+                .ok_or_else(|| flow_like_types::anyhow!("Variable not found"))??,
+        };
+        if let Some(slot) = checked {
+            return Ok(slot);
+        }
+
+        let variable = self.get_variable(variable_id).await?;
+        let board = self.get_board().await?;
+        let schema = variable
+            .schema
+            .as_deref()
+            .map(|schema| crate::flow::pin::resolve_schema(schema, &board.refs))
+            .transpose()?;
+        crate::flow::variable::validate_typed_value(
+            &variable.data_type,
+            &variable.value_type,
+            schema,
+            value,
+        )?;
+        Ok(variable.value)
     }
 
     pub async fn get_cache(&self, key: &str) -> Option<Arc<dyn Cacheable>> {
@@ -1267,12 +1519,21 @@ impl ExecutionContext {
         self.spill_trace_if_needed();
     }
 
+    fn since_last_log_spill(&self) -> Duration {
+        match self.last_log_spill {
+            Some(spilled) => spilled.elapsed(),
+            None => SystemTime::now()
+                .duration_since(self.trace.start)
+                .unwrap_or_default(),
+        }
+    }
+
     fn spill_trace_if_needed(&mut self) {
         let policy = super::log_flush_policy::LogFlushPolicy {
             interval: self.log_flush_interval,
             spill_threshold: self.log_spill_threshold,
         };
-        if !policy.should_spill(self.trace.logs.len(), self.last_log_spill.elapsed()) {
+        if !policy.should_spill(self.trace.logs.len(), self.since_last_log_spill()) {
             return;
         }
 
@@ -1290,7 +1551,7 @@ impl ExecutionContext {
         trace.finish();
         run.push_trace(trace);
         self.trace_taken = false;
-        self.last_log_spill = Instant::now();
+        self.last_log_spill = Some(Instant::now());
     }
 
     pub async fn set_state(&mut self, state: NodeState) {
@@ -1306,7 +1567,7 @@ impl ExecutionContext {
         }
 
         let update_event = RunUpdateEvent {
-            run_id: self.run_id.clone(),
+            run_id: self.run_id.to_string(),
             node_ids: vec![self.id.to_string()],
             method,
         };
@@ -1341,8 +1602,56 @@ impl ExecutionContext {
         &self,
         name: &str,
     ) -> flow_like_types::Result<T> {
-        let value = self.evaluate_pin_raw(name).await?;
-        self.deserialize_pin_value(value).await
+        let value = self.evaluate_pin_shared(name).await?;
+        self.deserialize_shared_pin_value(&value).await
+    }
+
+    /// The value `name` reads, in the form its writer wrote it: a typed cell where one is
+    /// stored, the JSON otherwise. Byte handles stay handles.
+    pub async fn evaluate_cell(&self, name: &str) -> flow_like_types::Result<Cell> {
+        let pin = self.get_pin_by_name(name).await?;
+        resolve_pin_cell(pin, self.context_pin_overrides.as_ref())
+    }
+
+    /// `evaluate_pin::<Vec<f64>>`, read from a typed float array without building its JSON.
+    pub async fn evaluate_f64s(&self, name: &str) -> flow_like_types::Result<Vec<f64>> {
+        if let Ok(cell) = self.evaluate_cell(name).await
+            && let Some(values) = cell.f64s()
+        {
+            return Ok(values.into_owned());
+        }
+        self.evaluate_pin(name).await
+    }
+
+    /// The elements `evaluate_pin::<Value>` reads from an array input, with table rows rendered
+    /// one at a time as they are taken. `None` when the value is not an array.
+    pub async fn evaluate_array_items(
+        &self,
+        name: &str,
+    ) -> flow_like_types::Result<Option<ArrayItems>> {
+        if let Ok(Cell::Table(table)) = self.evaluate_cell(name).await
+            && table.rows().is_some()
+        {
+            return Ok(Some(ArrayItems::rows(table)));
+        }
+        Ok(match self.evaluate_pin::<Value>(name).await? {
+            Value::Array(items) => Some(ArrayItems::Json(items)),
+            _ => None,
+        })
+    }
+
+    /// The pin's value as stored, shared with the pin instead of copied. Byte handles stay
+    /// handles. Read fields out of it; take ownership only of what the node keeps.
+    pub async fn evaluate_pin_shared(&self, name: &str) -> flow_like_types::Result<Arc<Value>> {
+        let pin = self.get_pin_by_name(name).await?;
+        evaluate_pin_shared(pin, self.context_pin_overrides.as_ref()).await
+    }
+
+    pub async fn evaluate_pin_ref_shared(
+        &self,
+        reference: Arc<InternalPin>,
+    ) -> flow_like_types::Result<Arc<Value>> {
+        evaluate_pin_shared(reference, self.context_pin_overrides.as_ref()).await
     }
 
     /// The pin's value with byte handles expanded back into arrays.
@@ -1351,30 +1660,47 @@ impl ExecutionContext {
         self.materialize_bytes(value).await
     }
 
+    /// `evaluate_pin_to_ref` without copying a value that carries no byte handles.
+    pub async fn evaluate_pin_to_ref_shared(
+        &self,
+        name: &str,
+    ) -> flow_like_types::Result<Arc<Value>> {
+        let value = self.evaluate_pin_shared(name).await?;
+        match self.byte_store() {
+            Some(store) => store.materialize_shared(value).await,
+            None => Ok(value),
+        }
+    }
+
     /// The pin's value as stored. Byte handles stay handles, so a node that only moves a
     /// value (into a variable, a struct field, another pin) never expands its bytes.
     pub async fn evaluate_pin_raw(&self, name: &str) -> flow_like_types::Result<Value> {
-        let pin = self.get_pin_by_name(name).await?;
-        evaluate_pin_value(pin, &self.context_pin_overrides).await
+        self.evaluate_pin_shared(name)
+            .await
+            .map(Arc::unwrap_or_clone)
     }
 
     pub async fn evaluate_pin_ref<T: DeserializeOwned>(
         &self,
         reference: Arc<InternalPin>,
     ) -> flow_like_types::Result<T> {
-        let value = evaluate_pin_value(reference, &self.context_pin_overrides).await?;
-        self.deserialize_pin_value(value).await
+        let value = self.evaluate_pin_ref_shared(reference).await?;
+        self.deserialize_shared_pin_value(&value).await
     }
 
-    /// A byte pin's buffer, shared with the run's store instead of copied.
+    /// A byte pin's buffer, shared with the pin or the run's store instead of copied.
     pub async fn evaluate_pin_bytes(&self, name: &str) -> flow_like_types::Result<Bytes> {
-        let value = self.evaluate_pin_raw(name).await?;
+        let pin = self.get_pin_by_name(name).await?;
+        let value = match resolve_pin_cell(pin, self.context_pin_overrides.as_ref())? {
+            Cell::Bytes(bytes) => return Ok(Bytes::clone(&bytes)),
+            cell => cell.json_view(),
+        };
         if let Some(hash) = byte_store::handle_hash(&value)
             && let Some(store) = self.byte_store()
         {
             return store.get(hash).await;
         }
-        let bytes: Vec<u8> = self.deserialize_pin_value(value).await?;
+        let bytes: Vec<u8> = self.deserialize_shared_pin_value(&value).await?;
         Ok(Bytes::from(bytes))
     }
 
@@ -1384,8 +1710,31 @@ impl ExecutionContext {
         bytes: impl Into<Bytes>,
     ) -> flow_like_types::Result<()> {
         let pin = self.get_pin_by_name(pin).await?;
-        let value = self.intern_bytes(bytes.into(), pin.sensitive).await;
-        self.set_pin_ref_value(&pin, value).await
+        self.set_pin_ref_bytes(&pin, Arc::new(bytes.into())).await
+    }
+
+    /// A buffer past [`INLINE_BYTES_MAX`] goes into the run's store and the pin carries its
+    /// handle. Any other buffer is stored as a byte cell, whose JSON view is the array the
+    /// pin carried before: smaller buffers were never interned, and a run without a store
+    /// keeps every buffer inline.
+    pub async fn set_pin_ref_bytes(
+        &mut self,
+        pin: &Arc<InternalPin>,
+        bytes: Arc<Bytes>,
+    ) -> flow_like_types::Result<()> {
+        if bytes.len() > INLINE_BYTES_MAX
+            && let Some(store) = self.byte_store_or_create()
+        {
+            let bytes = Arc::unwrap_or_clone(bytes);
+            let handle = byte_store::intern(Some(&store), bytes, pin.sensitive).await;
+            return self.set_pin_ref_value(pin, handle).await;
+        }
+        let cell = Cell::Bytes(bytes);
+        if pin.data_type == VariableType::Geometry || self.context_pin_overrides.is_some() {
+            return self.set_pin_ref_shared_value(pin, cell.json_view()).await;
+        }
+        pin.set_cell(cell);
+        Ok(())
     }
 
     /// The value a pin or struct field carries for `bytes`: a handle into the run's store,
@@ -1430,13 +1779,13 @@ impl ExecutionContext {
         }
     }
 
-    async fn deserialize_pin_value<T: DeserializeOwned>(
+    async fn deserialize_shared_pin_value<T: DeserializeOwned>(
         &self,
-        value: Value,
+        value: &Value,
     ) -> flow_like_types::Result<T> {
         match self.byte_store() {
-            Some(store) => store.deserialize(value).await,
-            None => Ok(from_value(value)?),
+            Some(store) => store.deserialize_ref(value).await,
+            None => Ok(T::deserialize(value)?),
         }
     }
 
@@ -1455,14 +1804,17 @@ impl ExecutionContext {
             .ok()
     }
 
+    pub(crate) fn is_internable_byte_array(pin: &InternalPin, value: &Value) -> bool {
+        pin.data_type == VariableType::Byte
+            && pin.value_type == ValueType::Array
+            && value
+                .as_array()
+                .is_some_and(|items| items.len() > INLINE_BYTES_MAX)
+    }
+
     /// Producers that still write `json!(bytes)` into a byte pin are moved into the store.
     async fn intern_byte_array(&self, pin: &InternalPin, value: Value) -> Value {
-        if pin.data_type != VariableType::Byte
-            || pin.value_type != ValueType::Array
-            || value
-                .as_array()
-                .is_none_or(|items| items.len() <= INLINE_BYTES_MAX)
-        {
+        if !Self::is_internable_byte_array(pin, &value) {
             return value;
         }
         let Some(bytes) = byte_store::array_to_bytes(&value) else {
@@ -1490,29 +1842,73 @@ impl ExecutionContext {
         pin: &Arc<InternalPin>,
         value: Value,
     ) -> flow_like_types::Result<()> {
+        self.set_pin_ref_shared_value(pin, Arc::new(value)).await
+    }
+
+    /// Write a value the node already holds shared, e.g. an input passed through.
+    ///
+    /// When in an override context, write to BOTH the override map AND the shared pin. The
+    /// override map provides per-invocation isolation so read_outputs can read the correct
+    /// value for each parallel call. The shared pin write keeps bridge pin chains,
+    /// get_raw_value() checks, and other non-override-aware code paths working.
+    pub async fn set_pin_ref_shared_value(
+        &mut self,
+        pin: &Arc<InternalPin>,
+        value: Arc<Value>,
+    ) -> flow_like_types::Result<()> {
         pin.validate_value(&value)?;
-        let value = self.intern_byte_array(pin, value).await;
-        let pin_id = pin.id();
-
-        // When in an override context, write to BOTH the override map AND the
-        // shared pin. The override map provides per-invocation isolation so
-        // read_outputs can read the correct value for each parallel call.
-        // The shared pin write keeps bridge pin chains, get_raw_value() checks,
-        // and other non-override-aware code paths working.
-        if self.context_pin_overrides.is_some() {
-            let shared = Arc::new(value);
-            self.override_pin_value_shared(pin_id, shared.clone());
-            pin.set_value(shared.as_ref().clone()).await;
-            return Ok(());
-        }
-
-        pin.set_value(value).await;
+        let value = if Self::is_internable_byte_array(pin, &value) {
+            Arc::new(
+                self.intern_byte_array(pin, Arc::unwrap_or_clone(value))
+                    .await,
+            )
+        } else {
+            value
+        };
+        self.publish_shared_pin_value(pin, value);
         Ok(())
     }
 
     pub async fn set_pin_value(&mut self, pin: &str, value: Value) -> flow_like_types::Result<()> {
         let pin = self.get_pin_by_name(pin).await?;
         self.set_pin_ref_value(&pin, value).await
+    }
+
+    pub async fn set_pin_cell(
+        &mut self,
+        pin: &str,
+        cell: impl Into<Cell>,
+    ) -> flow_like_types::Result<()> {
+        let pin = self.get_pin_by_name(pin).await?;
+        self.set_pin_ref_cell(&pin, cell.into()).await
+    }
+
+    /// Writes `cell` as [`Self::set_pin_ref_shared_value`] writes its JSON view. A typed cell
+    /// is stored as it is, and its JSON view is built only when a JSON reader asks. Pins that
+    /// check or intern their values, and override scopes, take the JSON view at once.
+    pub async fn set_pin_ref_cell(
+        &mut self,
+        pin: &Arc<InternalPin>,
+        cell: Cell,
+    ) -> flow_like_types::Result<()> {
+        match cell {
+            Cell::Json(value) => self.set_pin_ref_shared_value(pin, value).await,
+            Cell::Bytes(bytes) => self.set_pin_ref_bytes(pin, bytes).await,
+            typed if Self::checks_values(pin) || self.context_pin_overrides.is_some() => {
+                self.set_pin_ref_shared_value(pin, typed.json_view()).await
+            }
+            typed => {
+                pin.set_cell(typed);
+                Ok(())
+            }
+        }
+    }
+
+    /// Whether writes to `pin` look at the value: geometry is validated, byte arrays are
+    /// interned. Every other pin stores what it is given.
+    pub(crate) fn checks_values(pin: &InternalPin) -> bool {
+        pin.data_type == VariableType::Geometry
+            || (pin.data_type == VariableType::Byte && pin.value_type == ValueType::Array)
     }
 
     pub async fn activate_exec_pin(&self, pin: &str) -> flow_like_types::Result<()> {
@@ -1564,13 +1960,19 @@ impl ExecutionContext {
     }
 
     pub fn push_sub_context(&mut self, context: &mut ExecutionContext) {
-        let sub_traces = context.take_traces();
-        for trace in sub_traces {
-            append_trace_deduplicating_empty(
-                &mut self.sub_traces,
-                &mut self.represented_trace_nodes,
-                trace,
-            );
+        if context.sub_traces.is_empty() && context.represented_trace_nodes.is_empty() {
+            self.merge_leaf_trace(context);
+        } else {
+            for trace in context.take_traces() {
+                if trace.logs.is_empty() && self.held_traces.contains(&trace.node_id) {
+                    continue;
+                }
+                append_trace_deduplicating_empty(
+                    &mut self.sub_traces,
+                    &mut self.represented_trace_nodes,
+                    trace,
+                );
+            }
         }
         if let Some(result) = &context.result {
             self.result = Some(result.clone());
@@ -1587,13 +1989,173 @@ impl ExecutionContext {
         }
     }
 
+    /// `take_traces` for a context without children: the child's own trace is the only one,
+    /// and an empty trace for a node this context already holds would be dropped anyway.
+    fn merge_leaf_trace(&mut self, context: &mut ExecutionContext) {
+        if context.trace_taken {
+            return;
+        }
+        context.trace_taken = true;
+        let already_represented = self
+            .represented_trace_nodes
+            .contains(&context.trace.node_id)
+            || self.held_traces.contains(&context.trace.node_id);
+        if already_represented && context.trace.logs.is_empty() {
+            return;
+        }
+        append_trace_deduplicating_empty(
+            &mut self.sub_traces,
+            &mut self.represented_trace_nodes,
+            context.trace.take(),
+        );
+    }
+
     pub fn end_trace(&mut self) {
         self.trace.finish();
+    }
+
+    /// What merging the empty, finished trace of a sub context for `node_id` leaves here: the
+    /// first visit of the node gets a trace, later visits nothing.
+    pub(crate) fn record_visit(&mut self, node_id: &Arc<str>, at: &mut VisitTime) {
+        if self.represented_trace_nodes.contains(node_id) || self.held_traces.contains(node_id) {
+            return;
+        }
+        append_trace_deduplicating_empty(
+            &mut self.sub_traces,
+            &mut self.represented_trace_nodes,
+            Trace::visit(node_id.clone(), at.get()),
+        );
+    }
+
+    /// [`ExecutionContext::record_visit`] for a node whose inline op logged `logs`: a trace
+    /// holding them is kept even on a repeat visit, as the node's merged sub context would be.
+    pub(crate) fn record_node(
+        &mut self,
+        node_id: &Arc<str>,
+        logs: Vec<LogMessage>,
+        at: &mut VisitTime,
+    ) {
+        if logs.is_empty() {
+            return self.record_visit(node_id, at);
+        }
+        append_trace_deduplicating_empty(
+            &mut self.sub_traces,
+            &mut self.represented_trace_nodes,
+            Trace::logged(node_id.clone(), logs, at.get()),
+        );
+    }
+
+    /// The lines an inline op of this context's own node logged, kept as `log_message` keeps
+    /// them.
+    pub(crate) fn push_logs(&mut self, logs: Vec<LogMessage>) {
+        for log in logs {
+            self.trace.logs.push(log);
+            self.trace_taken = false;
+            self.spill_trace_if_needed();
+        }
+    }
+
+    pub(crate) fn inline_scope(&self) -> InlineScope {
+        InlineScope::new(
+            self.log_level,
+            self.log_spill_threshold,
+            self.log_flush_interval,
+            self.byte_store().is_some(),
+        )
+    }
+
+    pub(crate) fn has_byte_scope(&self) -> bool {
+        self.byte_scope.is_some()
+    }
+
+    /// What a lent child inherits: the nodes this context and the contexts it merges into
+    /// hold a trace for. Rebuilt only when this context has taken in a new node.
+    fn held_for_children(&mut self) -> Option<Arc<HeldTraceNodes>> {
+        let count = self.represented_trace_nodes.len();
+        if count == 0 {
+            return self.held_traces.held.clone();
+        }
+        if let Some((cached, held)) = &self.held_traces.for_children
+            && *cached == count
+        {
+            return Some(held.clone());
+        }
+        let held = Arc::new(HeldTraceNodes {
+            nodes: self.represented_trace_nodes.clone(),
+            outer: self.held_traces.held.clone(),
+        });
+        self.held_traces.for_children = Some((count, held.clone()));
+        Some(held)
+    }
+
+    /// What this context holds that a fresh context for its node lacks, as a checkpoint keeps
+    /// it for a driving node's frame.
+    pub(crate) fn frame_record(&self) -> flow_like_types::Result<ContextCheckpoint> {
+        let mut traced: Vec<String> = self
+            .represented_trace_nodes
+            .ids()
+            .into_iter()
+            .map(|id| id.to_string())
+            .collect();
+        traced.sort();
+        Ok(ContextCheckpoint {
+            trace: flow_like_types::json::to_value(&self.trace)?,
+            sub_traces: self
+                .sub_traces
+                .iter()
+                .map(flow_like_types::json::to_value)
+                .collect::<Result<_, _>>()?,
+            traced,
+            trace_taken: self.trace_taken,
+            state: self.state.clone(),
+            context_state: self
+                .context_state
+                .iter()
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect(),
+            result: self.result.clone(),
+            pin_overrides: self.context_pin_overrides.as_ref().map(|overrides| {
+                overrides
+                    .iter()
+                    .map(|(pin, value)| (pin.clone(), Value::clone(value)))
+                    .collect()
+            }),
+        })
+    }
+
+    /// Puts what [`Self::frame_record`] kept into this fresh context for the same node.
+    pub(crate) fn restore_frame_record(
+        &mut self,
+        record: &ContextCheckpoint,
+    ) -> flow_like_types::Result<()> {
+        self.trace = flow_like_types::json::from_value(record.trace.clone())?;
+        self.sub_traces = record
+            .sub_traces
+            .iter()
+            .map(|trace| flow_like_types::json::from_value(trace.clone()))
+            .collect::<Result<_, _>>()?;
+        self.represented_trace_nodes = TraceNodes::default();
+        for id in &record.traced {
+            self.represented_trace_nodes.insert(Arc::from(id.as_str()));
+        }
+        self.held_traces.for_children = None;
+        self.trace_taken = record.trace_taken;
+        self.state = record.state.clone();
+        self.context_state = record.context_state.iter().cloned().collect();
+        self.result = record.result.clone();
+        self.context_pin_overrides = record.pin_overrides.as_ref().map(|overrides| {
+            overrides
+                .iter()
+                .map(|(pin, value)| (pin.clone(), Arc::new(value.clone())))
+                .collect()
+        });
+        Ok(())
     }
 
     pub fn take_traces(&mut self) -> Vec<Trace> {
         let mut traces = std::mem::take(&mut self.sub_traces);
         let mut represented = std::mem::take(&mut self.represented_trace_nodes);
+        self.held_traces.for_children = None;
         if !self.trace_taken {
             let trace = self.trace.take();
             if traces.is_empty() && represented.is_empty() {
@@ -1631,7 +2193,7 @@ impl ExecutionContext {
             self.trace.finish();
             let traces = self.take_traces();
             run.extend_traces(traces);
-            self.last_log_spill = Instant::now();
+            self.last_log_spill = Some(Instant::now());
 
             run.prepare_flush(false)?
         };
@@ -2152,12 +2714,106 @@ impl ExecutionContext {
     }
 }
 
+/// Node ids whose trace a context already holds. A context merges traces from a handful of
+/// nodes, and ids are shared `Arc`s, so a pointer-first linear scan beats hashing the id.
+#[derive(Clone, Default)]
+struct TraceNodes {
+    nodes: Vec<Arc<str>>,
+    overflow: Option<AHashSet<Arc<str>>>,
+}
+
+impl TraceNodes {
+    const INLINE: usize = 32;
+
+    fn is_empty(&self) -> bool {
+        self.nodes.is_empty() && self.overflow.is_none()
+    }
+
+    fn len(&self) -> usize {
+        self.overflow
+            .as_ref()
+            .map_or(self.nodes.len(), |overflow| overflow.len())
+    }
+
+    fn contains(&self, id: &Arc<str>) -> bool {
+        match &self.overflow {
+            Some(overflow) => overflow.contains(id),
+            None => {
+                self.nodes.iter().any(|node| Arc::ptr_eq(node, id))
+                    || self.nodes.iter().any(|node| **node == **id)
+            }
+        }
+    }
+
+    fn ids(&self) -> Vec<&Arc<str>> {
+        match &self.overflow {
+            Some(overflow) => overflow.iter().collect(),
+            None => self.nodes.iter().collect(),
+        }
+    }
+
+    fn insert(&mut self, id: Arc<str>) {
+        if let Some(overflow) = &mut self.overflow {
+            overflow.insert(id);
+            return;
+        }
+        if self.nodes.len() < Self::INLINE {
+            self.nodes.push(id);
+            return;
+        }
+        let mut overflow = crate::flow::utils::execution_set();
+        overflow.extend(self.nodes.drain(..));
+        overflow.insert(id);
+        self.overflow = Some(overflow);
+    }
+}
+
+/// Node ids that the contexts a lent child merges back into already hold a trace for. An
+/// empty trace for one of them is dropped on the way up, so the child never keeps one.
+struct HeldTraceNodes {
+    nodes: TraceNodes,
+    outer: Option<Arc<HeldTraceNodes>>,
+}
+
+impl HeldTraceNodes {
+    fn contains(&self, id: &Arc<str>) -> bool {
+        let mut held = Some(self);
+        while let Some(level) = held {
+            if level.nodes.contains(id) {
+                return true;
+            }
+            held = level.outer.as_deref();
+        }
+        false
+    }
+}
+
+/// Set on lent children only, whose merge path is fixed. A copy of a context may be merged
+/// anywhere, so it starts without one.
+#[derive(Default)]
+struct HeldTraces {
+    held: Option<Arc<HeldTraceNodes>>,
+    for_children: Option<(usize, Arc<HeldTraceNodes>)>,
+}
+
+impl HeldTraces {
+    fn contains(&self, id: &Arc<str>) -> bool {
+        self.held.as_ref().is_some_and(|held| held.contains(id))
+    }
+}
+
+impl Clone for HeldTraces {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
 fn append_trace_deduplicating_empty(
     traces: &mut Vec<Trace>,
-    represented_nodes: &mut AHashSet<Arc<str>>,
+    represented_nodes: &mut TraceNodes,
     trace: Trace,
 ) {
-    let first_for_node = !represented_nodes.contains(trace.node_id.as_ref());
+    let first_for_node = !represented_nodes.contains(&trace.node_id);
     if first_for_node {
         represented_nodes.insert(trace.node_id.clone());
     }
@@ -2235,7 +2891,7 @@ mod tests {
     #[test]
     fn empty_traces_are_retained_once_per_node() {
         let mut traces = Vec::new();
-        let mut represented_nodes = AHashSet::new();
+        let mut represented_nodes = TraceNodes::default();
 
         append_trace_deduplicating_empty(&mut traces, &mut represented_nodes, Trace::new("node-a"));
         append_trace_deduplicating_empty(&mut traces, &mut represented_nodes, Trace::new("node-a"));
@@ -2255,9 +2911,25 @@ mod tests {
     }
 
     #[test]
+    fn trace_dedup_survives_the_inline_limit() {
+        let mut traces = Vec::new();
+        let mut represented_nodes = TraceNodes::default();
+        let ids: Vec<String> = (0..TraceNodes::INLINE * 2)
+            .map(|i| format!("node-{i}"))
+            .collect();
+
+        for id in ids.iter().chain(ids.iter()) {
+            append_trace_deduplicating_empty(&mut traces, &mut represented_nodes, Trace::new(id));
+        }
+
+        assert_eq!(traces.len(), ids.len());
+        assert!(represented_nodes.overflow.is_some());
+    }
+
+    #[test]
     fn non_empty_traces_are_never_deduplicated() {
         let mut traces = Vec::new();
-        let mut represented_nodes = AHashSet::new();
+        let mut represented_nodes = TraceNodes::default();
         let mut first = Trace::new("node");
         first
             .logs
@@ -2416,6 +3088,63 @@ mod tests {
 
     fn photo(len: usize) -> Vec<u8> {
         (0..len).map(|index| (index % 251) as u8).collect()
+    }
+
+    #[tokio::test]
+    async fn lent_sub_contexts_return_the_run_scope_even_when_cancelled() {
+        let mut parent = byte_context(None).await;
+        let parent_id = parent.id.clone();
+        parent.token = Some("access-token".into());
+        parent.execution_cache = Some(ExecutionContextCache {
+            stores: FlowLikeStores::default(),
+            app_id: "project".into(),
+            model_usage_app_id: None,
+            board_dir: Path::from("apps/project"),
+            board_id: "board".into(),
+            node_id: parent_id.clone(),
+            sub: "user".into(),
+            shadow: false,
+        });
+        let child_node = Arc::new(InternalNode::new(
+            Node::new("child", "Child", "Child", "Tests"),
+            AHashMap::new(),
+            Arc::new(NoopLogic),
+            AHashMap::new(),
+        ));
+        let assert_restored = |context: &ExecutionContext| {
+            assert_eq!(context.token.as_deref(), Some("access-token"));
+            let cache = context.execution_cache.as_ref().expect("cache returned");
+            assert_eq!(cache.node_id, parent_id);
+            assert_eq!(cache.app_id, "project");
+        };
+
+        let mut lent = parent.lend_sub_context(&child_node);
+        assert!(lent.parent().token.is_none());
+        assert_eq!(lent.child().token.as_deref(), Some("access-token"));
+        assert_eq!(
+            lent.child()
+                .execution_cache
+                .as_ref()
+                .map(|cache| cache.node_id.clone()),
+            Some(child_node.shared_node_id())
+        );
+        lent.finish();
+        assert_restored(&parent);
+
+        parent.log_level = LogLevel::Debug;
+        let mut lent = parent.lend_sub_context(&child_node);
+        lent.capture_debug_variables().await;
+        assert!(lent.child().trace.variables.is_some());
+        lent.finish();
+        assert_restored(&parent);
+
+        let cancelled = async {
+            let _lent = parent.lend_sub_context(&child_node);
+            std::future::pending::<()>().await;
+        };
+        let timed_out = tokio::time::timeout(Duration::from_millis(5), cancelled).await;
+        assert!(timed_out.is_err());
+        assert_restored(&parent);
     }
 
     #[tokio::test]
@@ -2641,6 +3370,48 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn redeclaring_a_variable_keeps_the_cell_readers_resolved() {
+        for local in [false, true] {
+            let mut context = byte_context(None).await;
+            let variable = Variable::new("count", VariableType::Integer, ValueType::Normal);
+            let variable_id = variable.id.clone();
+            let scope = Arc::new(Mutex::new(AHashMap::from_iter([(
+                variable_id.clone(),
+                variable.clone(),
+            )])));
+            if local {
+                context.local_variables = Some(scope);
+            } else {
+                context.variables = scope;
+            }
+            let (resolved, _) = context.get_variable_value_ref(&variable_id).await.unwrap();
+            assert!(resolved.lock().await.declared().is_none());
+
+            let mut redeclared = variable.clone();
+            redeclared.data_type = VariableType::String;
+            redeclared.secret = true;
+            redeclared.value = Arc::new(VariableCell::new(json!("seven")));
+            context.set_variable(redeclared).await;
+
+            let (current, sensitive) = context.get_variable_value_ref(&variable_id).await.unwrap();
+            assert!(Arc::ptr_eq(&resolved, &current));
+            assert!(sensitive);
+            let guard = resolved.lock().await;
+            assert_eq!(*guard, json!("seven"));
+            let declared = guard.declared().expect("set_variable declares the cell");
+            assert!(declared.sensitive());
+            assert!(!declared.accepts_any());
+            drop(guard);
+
+            let fresh = Variable::new("fresh", VariableType::Generic, ValueType::Normal);
+            let fresh_id = fresh.id.clone();
+            context.set_variable(fresh).await;
+            let (fresh, _) = context.get_variable_value_ref(&fresh_id).await.unwrap();
+            assert!(fresh.lock().await.declared().is_some());
+        }
+    }
+
+    #[tokio::test]
     async fn string_assignment_rejects_generic_numeric_fields_before_mutating_either_scope() {
         for local in [false, true] {
             let mut context = byte_context(None).await;
@@ -2652,7 +3423,7 @@ mod tests {
             if local {
                 let mut shadowed = variable.clone();
                 shadowed.data_type = VariableType::Generic;
-                shadowed.value = Arc::new(Mutex::new(json!("outer")));
+                shadowed.value = Arc::new(VariableCell::new(json!("outer")));
                 context
                     .variables
                     .lock()
@@ -2799,7 +3570,7 @@ mod tests {
 
         let stale = context.evaluate_pin::<Vec<u8>>("bytes").await.unwrap_err();
         assert!(stale.to_string().contains("already finished"), "{stale}");
-        let from_variable: Vec<u8> = context.deserialize_pin_value(kept).await.unwrap();
+        let from_variable: Vec<u8> = context.deserialize_shared_pin_value(&kept).await.unwrap();
         assert_eq!(from_variable, photo(80 * 1024));
     }
 

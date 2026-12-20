@@ -1,4 +1,3 @@
-use crate::utils::pure_scores;
 use flow_like::flow::{
     execution::context::ExecutionContext,
     node::{Node, NodeLogic},
@@ -50,8 +49,6 @@ impl NodeLogic for IntToFloatNode {
         node.set_flowscript_name("int", "toFloat");
         node.set_receiver("integer");
         node.add_icon("/flow/icons/convert.svg");
-        node.set_scores(pure_scores());
-
         node.add_input_pin("integer", "Integer", "Input Integer", VariableType::Integer);
         node.add_output_pin("float", "Float", "The converted value", VariableType::Float);
 
@@ -89,8 +86,6 @@ impl NodeLogic for IntToRadixNode {
         node.set_flowscript_name("int", "toRadix");
         node.set_receiver("integer");
         node.add_icon("/flow/icons/convert.svg");
-        node.set_scores(pure_scores());
-
         node.add_input_pin("integer", "Integer", "Input Integer", VariableType::Integer);
         radix_pin(&mut node);
         node.add_input_pin(
@@ -150,8 +145,6 @@ impl NodeLogic for IntFromRadixNode {
         );
         node.set_flowscript_name("int", "fromRadix");
         node.add_icon("/flow/icons/convert.svg");
-        node.set_scores(pure_scores());
-
         node.add_input_pin("string", "String", "Text to parse", VariableType::String);
         radix_pin(&mut node);
 

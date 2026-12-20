@@ -1,3 +1,13 @@
+import type {
+	IAcceptanceKind,
+	IAssessmentCounts,
+	IAssessmentDimension,
+	IAssessmentGrade,
+	IAssessmentPolicy,
+	IAssessmentSeverity,
+	IBoardAssessment,
+} from "../../../../lib/board-assessment";
+
 export type GovSeverity = "blocking" | "action" | "upcoming";
 
 export type GovRisk =
@@ -41,7 +51,7 @@ export type GovIssueKind =
 	| "model_changed"
 	| "oversight_missing"
 	| "transparency_open"
-	| "low_score"
+	| "board_findings"
 	| "over_budget"
 	| "near_budget"
 	| "rereview_due";
@@ -49,7 +59,7 @@ export type GovIssueKind =
 /**
  * `params` per kind:
  * - model_*: `model`, `provider`
- * - low_score: `board`, `boardId`, `score`, `dimension`
+ * - board_findings: `board`, `boardId`, `rule` (an assessment rule id), `count` (open findings)
  * - over_budget / near_budget: `percent`, `usedMicros`, `limitMicros`
  * - assessment_sent_back: `note`
  * - rereview_due / high_risk_not_approved: none beyond `dueAt` on the issue
@@ -145,25 +155,63 @@ export interface GovProjectModel {
 	spend30dMicros: number;
 }
 
-export interface GovBoardScores {
-	security: number;
-	privacy: number;
-	performance: number;
-	governance: number;
-	reliability: number;
-	cost: number;
-}
-
+/** A board's grade and finding counts; the findings live in `GovProjectFindings`. */
 export interface GovBoard {
 	boardId: string;
 	name: string | null;
-	stage: string | null;
-	worstScore: number;
-	worstDimension: keyof GovBoardScores;
-	scores: GovBoardScores;
-	nodeCount: number;
-	computedAt: string;
-	flagged: { node: string; category: string; score: number; count: number }[];
+	grade: IAssessmentGrade;
+	counts: IAssessmentCounts;
+}
+
+export interface GovFindingBoard {
+	boardId: string;
+	name: string | null;
+	assessment: IBoardAssessment;
+}
+
+/** An active risk acceptance or false-positive mark; it takes its finding out of the grade. */
+export interface GovFindingAcceptance {
+	id: string;
+	boardId: string;
+	fingerprint: string;
+	rule: string;
+	kind: IAcceptanceKind;
+	reason: string;
+	acceptedBy: string;
+	acceptedByName: string | null;
+	createdAt: string;
+	expiresAt: string | null;
+}
+
+export interface GovProjectFindings {
+	boards: GovFindingBoard[];
+	acceptances: GovFindingAcceptance[];
+}
+
+export interface GovAcceptanceBody {
+	boardId: string;
+	fingerprint: string;
+	rule: string;
+	kind: IAcceptanceKind;
+	reason: string;
+	expiresAt?: string;
+}
+
+/** A board check with its platform-wide finding counts. */
+export interface GovAssessmentRuleStats {
+	id: string;
+	dimension: IAssessmentDimension;
+	defaultSeverity: IAssessmentSeverity;
+	open: number;
+	accepted: number;
+	falsePositives: number;
+}
+
+export interface GovAssessmentPolicy {
+	policy: IAssessmentPolicy;
+	rules: GovAssessmentRuleStats[];
+	updatedAt: string | null;
+	updatedBy: string | null;
 }
 
 export interface GovDataSource {
@@ -298,6 +346,7 @@ export interface GovCompliance {
 
 export interface GovProjectDetail {
 	project: GovProjectRow;
+	interfaceApproved: boolean;
 	description: string | null;
 	version: string | null;
 	createdAt: string;
@@ -340,7 +389,7 @@ export type GovCheckId =
 	| "models_approved"
 	| "data_allowed"
 	| "no_blocking_issues"
-	| "scores_ok";
+	| "board_checks_ok";
 
 export interface GovCheck {
 	id: GovCheckId;
@@ -477,7 +526,7 @@ export type GovRuleEnforcement = "warns" | "stops_publishing";
 /**
  * Built-in rules: each groups one or more issue kinds. Ids: no_prohibited,
  * blocked_models, personal_data_models, reviewed_models, ai_assessment,
- * high_risk_review, ai_notice, rereview, board_scores, budget.
+ * high_risk_review, ai_notice, rereview, board_checks, budget.
  * A project with a blocking issue can't be approved for publishing.
  */
 export interface GovRule {

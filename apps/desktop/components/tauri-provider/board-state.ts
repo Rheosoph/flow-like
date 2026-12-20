@@ -12,6 +12,7 @@ import {
 	type IApplyFlowIrCommitResponse,
 	type IApplyFlowScriptResponse,
 	type IBoard,
+	type IBoardAssessment,
 	type IBoardMutationOptions,
 	type IBoardServerResetResult,
 	type IBoardState,
@@ -52,6 +53,7 @@ import {
 	finishAllProgressToasts,
 	injectDataFunction,
 	isEqual,
+	showFlowToastEvent,
 	showProgressToast,
 } from "@flow-like/flow-like-ui";
 import type { IJwks, IRealtimeAccess } from "@flow-like/flow-like-ui";
@@ -204,6 +206,19 @@ async function mapWithConcurrency<T>(
 		},
 	);
 	await Promise.all(runners);
+}
+
+/** Arguments of the local `get_app_board_summaries` command for a summaries `include`. */
+export function localSummaryArgs(
+	appId: string,
+	include?: readonly IBoardSummaryInclude[],
+) {
+	return {
+		appId,
+		withNodeTypes: include?.includes("node_types") === true,
+		withMetrics: include?.includes("metrics") === true,
+		withAssessment: include?.includes("assessment") === true,
+	};
 }
 
 // A burst of queued batches (chunked pushes all failing against the same
@@ -359,31 +374,6 @@ function dispatchRemoteBoardApplied(
 			},
 		}),
 	);
-}
-
-// Toast and Progress event handling for remote execution
-interface ToastEventPayload {
-	message: string;
-	level: "success" | "error" | "info" | "warning";
-}
-
-function handleToastEvent(event: IIntercomEvent): void {
-	const payload = event.payload as ToastEventPayload;
-	if (!payload?.message) return;
-
-	switch (payload.level) {
-		case "success":
-			toast.success(payload.message);
-			break;
-		case "error":
-			toast.error(payload.message);
-			break;
-		case "warning":
-			toast.warning(payload.message);
-			break;
-		default:
-			toast.info(payload.message);
-	}
 }
 
 function handleProgressEvent(event: IIntercomEvent): void {
@@ -1062,13 +1052,10 @@ export class BoardState implements IBoardState {
 		appId: string,
 		include?: IBoardSummaryInclude[],
 	): Promise<IBoardSummary[]> {
-		const withNodeTypes = include?.includes("node_types") === true;
-		const withMetrics = include?.includes("metrics") === true;
-		const local: IBoardSummary[] = await invoke("get_app_board_summaries", {
-			appId,
-			withNodeTypes,
-			withMetrics,
-		});
+		const local: IBoardSummary[] = await invoke(
+			"get_app_board_summaries",
+			localSummaryArgs(appId, include),
+		);
 		const byId = new Map(local.map((summary) => [summary.id, summary]));
 
 		// This listing is the app-level safety net that materializes boards the device never
@@ -1167,14 +1154,11 @@ export class BoardState implements IBoardState {
 		appId: string,
 		include?: IBoardSummaryInclude[],
 	): Promise<IBoardSummary[]> {
-		const withNodeTypes = include?.includes("node_types") === true;
-		const withMetrics = include?.includes("metrics") === true;
 		if (await this.backend.isLocalOnly(appId)) {
-			return invoke<IBoardSummary[]>("get_app_board_summaries", {
-				appId,
-				withNodeTypes,
-				withMetrics,
-			});
+			return invoke<IBoardSummary[]>(
+				"get_app_board_summaries",
+				localSummaryArgs(appId, include),
+			);
 		}
 		const profile = this.requireAuthoritativeHostedRead();
 		const query = include?.length ? `?include=${include.join(",")}` : "";
@@ -1191,6 +1175,39 @@ export class BoardState implements IBoardState {
 			);
 		}
 		return summaries;
+	}
+
+	/**
+	 * Hosted apps are assessed by the hub, which knows the model registry, run history and
+	 * accepted findings. Local apps, and hosted ones while the hub is out of reach, are
+	 * assessed on the device with local context only.
+	 */
+	async getBoardAssessment(
+		appId: string,
+		boardId: string,
+	): Promise<IBoardAssessment> {
+		const isOffline = await this.backend.isOffline(appId);
+		if (!isOffline && this.backend.profile && this.backend.auth) {
+			try {
+				const remote = await fetcher<IBoardAssessment>(
+					this.backend.profile,
+					`apps/${appId}/board/${boardId}/assessment`,
+					{ method: "GET", timeoutMs: HUB_REFRESH_TIMEOUT_MS },
+					this.backend.auth,
+				);
+				if (isRecord(remote) && Array.isArray(remote.findings)) return remote;
+				console.warn(
+					"[BoardState] remote board assessment was malformed, assessing locally:",
+					typeof remote,
+				);
+			} catch (error) {
+				console.warn(
+					"[BoardState] remote board assessment unavailable, assessing locally:",
+					error,
+				);
+			}
+		}
+		return invoke<IBoardAssessment>("assess_board", { appId, boardId });
 	}
 
 	async getBoardVariables(appId: string): Promise<IBoardVariables[]> {
@@ -1657,11 +1674,10 @@ export class BoardState implements IBoardState {
 	}
 
 	async getBoardSummariesSnapshot(appId: string): Promise<IBoardSummary[]> {
-		return invoke<IBoardSummary[]>("get_app_board_summaries", {
-			appId,
-			withNodeTypes: false,
-			withMetrics: false,
-		});
+		return invoke<IBoardSummary[]>(
+			"get_app_board_summaries",
+			localSummaryArgs(appId),
+		);
 	}
 
 	async getBoardSnapshot(appId: string, boardId: string): Promise<IBoard> {
@@ -2281,7 +2297,7 @@ export class BoardState implements IBoardState {
 				// Handle toast events globally
 				dispatchPaymentRequest(event);
 				if (event.event_type === "toast") {
-					handleToastEvent(event);
+					showFlowToastEvent(event.payload);
 				}
 
 				// Handle progress events globally

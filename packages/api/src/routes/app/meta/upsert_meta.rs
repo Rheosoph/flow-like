@@ -1,7 +1,8 @@
 use std::sync::Arc;
 
 use crate::{
-    audit_branch,
+    audit::TxnAudit,
+    audit_branch_in,
     entity::meta,
     error::ApiError,
     middleware::jwt::AppUser,
@@ -106,12 +107,16 @@ pub async fn upsert_meta(
     let mode = Arc::new(mode);
     let new_meta_id = create_id();
 
-    let created = state
+    let audit = TxnAudit::resolve(&state, &user).await;
+
+    state
         .transaction(|txn| {
             let mode = mode.clone();
             let language = language.clone();
             let mut model = model.clone();
             let new_meta_id = new_meta_id.clone();
+            let audit = audit.clone();
+            let app_id = app_id.clone();
             Box::pin(async move {
                 let existing_meta = mode.find_existing_meta(&language, txn).await?;
 
@@ -122,26 +127,35 @@ pub async fn upsert_meta(
                     model.thumbnail = existing.thumbnail;
                     let active_model: meta::ActiveModel = model.into();
                     active_model.reset_all().update(txn).await?;
-                    return Ok(false);
+                    audit_branch_in!(
+                        txn,
+                        audit,
+                        app_id,
+                        "meta.upsert",
+                        "meta",
+                        app_id,
+                        serde_json::json!({ "language": language, "created": false })
+                    )?;
+                    return Ok(());
                 }
 
                 model.id = new_meta_id;
                 model.created_at = chrono::Utc::now().fixed_offset();
                 let active_model: meta::ActiveModel = model.into();
                 active_model.insert(txn).await?;
-                Ok::<_, ApiError>(true)
+                audit_branch_in!(
+                    txn,
+                    audit,
+                    app_id,
+                    "meta.upsert",
+                    "meta",
+                    app_id,
+                    serde_json::json!({ "language": language, "created": true })
+                )?;
+                Ok::<_, ApiError>(())
             })
         })
         .await?;
 
-    audit_branch!(
-        state,
-        user,
-        app_id,
-        "meta.upsert",
-        "meta",
-        app_id,
-        serde_json::json!({ "language": language, "created": created })
-    );
     Ok(Json(()))
 }

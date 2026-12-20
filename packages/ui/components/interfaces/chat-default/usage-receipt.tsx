@@ -456,6 +456,23 @@ function OverviewTab({
 	);
 }
 
+function callTimingLabel(call: UsageCallRow, t: T): string | null {
+	const parts: string[] = [];
+	if (call.ttftMs != null)
+		parts.push(
+			t("usageReceipt.firstToken", "first token after {{time}}", {
+				time: formatDuration(call.ttftMs),
+			}),
+		);
+	if (call.firstToolCallMs != null)
+		parts.push(
+			t("usageReceipt.firstToolCall", "first tool call after {{time}}", {
+				time: formatDuration(call.firstToolCallMs),
+			}),
+		);
+	return parts.length > 0 ? parts.join(" · ") : null;
+}
+
 function CallRow({ call }: Readonly<{ call: UsageCallRow }>) {
 	const { t } = useTranslation("chat");
 	const { identity, swatch } = useModelInfo(call.model);
@@ -474,6 +491,7 @@ function CallRow({ call }: Readonly<{ call: UsageCallRow }>) {
 				input: formatTokens(call.promptTokens),
 				output: formatTokens(call.completionTokens),
 			});
+	const timing = callTimingLabel(call, t);
 	return (
 		<tr className="align-top hover:bg-muted/60">
 			<td className={cn(CELL, "rounded-l-md py-1.5 pr-2 pl-2")}>
@@ -492,7 +510,27 @@ function CallRow({ call }: Readonly<{ call: UsageCallRow }>) {
 						</p>
 						<p className="truncate text-[11px] leading-4 text-muted-foreground">
 							{meta}
+							{call.cacheMissReason && (
+								<span
+									className="text-muted-foreground/70"
+									title={t(
+										"usageReceipt.cacheMissTitle",
+										"The prompt cache missed: {{reason}}",
+										{ reason: call.cacheMissReason },
+									)}
+								>
+									{" · "}
+									{t("usageReceipt.cacheMiss", "cache miss: {{reason}}", {
+										reason: call.cacheMissReason,
+									})}
+								</span>
+							)}
 						</p>
+						{timing && (
+							<p className="truncate text-[11px] leading-4 text-muted-foreground">
+								{timing}
+							</p>
+						)}
 					</div>
 				</div>
 			</td>

@@ -4,6 +4,7 @@ use flow_like_types::{Bytes, Result};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use super::surface::SurfaceEvent;
 use crate::error::{ToolError, code};
 
 #[derive(Debug, Clone)]
@@ -82,6 +83,9 @@ pub struct SnapshotView {
     pub page: PageState,
     pub text: String,
     pub truncated: bool,
+    /// The document the text's references belong to; a different one means every earlier
+    /// reference is gone. `None` when the backend cannot tell.
+    pub document: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -198,6 +202,12 @@ pub trait BrowserBackend: Send + Sync {
 
     /// Files the browser finished downloading since the last call.
     async fn take_downloads(&self) -> Result<Vec<Download>>;
+
+    /// What happened to the session's tab since the last call, oldest first: navigations,
+    /// dialogs, downloads, tabs it opened. Never starts a browser.
+    async fn surface_events(&self) -> Result<Vec<SurfaceEvent>> {
+        Ok(Vec::new())
+    }
 
     async fn close(&self) -> Result<()>;
 }

@@ -15,18 +15,28 @@ use flow_like::a2ui::authoring::{CHAT_UI_PATTERNS, CHAT_UI_PATTERNS_TOOL, chat_u
 use flow_like::flow::execution::LogLevel;
 #[cfg(feature = "execute")]
 use flow_like::flow::{
+    board::Board,
+    execution::{internal_node::InternalNodeError, internal_pin::InternalPin},
+};
+#[cfg(feature = "execute")]
+use flow_like::flow::{
     execution::{context::ExecutionContext, internal_node::InternalNode},
     pin::{Pin, PinType, ValueType},
     variable::VariableType,
 };
+#[cfg(feature = "execute")]
+use flow_like::state::FlowNodeRegistryInner;
 #[cfg(feature = "execute")]
 use flow_like_model_provider::{
     history::{
         Content, ContentType, History, HistoryMessage, MessageContent, Role, Tool,
         normalize_json_schema_strings,
     },
-    response::{LLMUsageStats, Response, Usage as ResponseUsage},
+    llm::prompt_cache,
+    response::{CallTiming, LLMUsageStats, Response, Usage as ResponseUsage},
     response_chunk::ResponseChunk,
+    step_done,
+    systemone::{SystemOneModelLogic, SystemOneRequest},
 };
 #[cfg(feature = "execute")]
 use flow_like_types::{
@@ -38,26 +48,26 @@ use futures::StreamExt;
 #[cfg(feature = "execute")]
 use rig::OneOrMany;
 #[cfg(feature = "execute")]
-use rig::completion::{Completion, ToolDefinition, Usage as RigUsage};
+use rig::completion::{Completion, ToolDefinition};
 #[cfg(feature = "execute")]
-use rig::message::{AssistantContent, ToolCall as RigToolCall};
-#[cfg(feature = "execute")]
-use rig::streaming::StreamedAssistantContent;
+use rig::message::AssistantContent;
 #[cfg(feature = "execute")]
 use rig::tools::ThinkTool;
 #[cfg(feature = "execute")]
-use rmcp::{
-    ServiceExt,
-    model::{
-        CallToolRequestParams, ClientCapabilities, ClientInfo, Implementation,
-        PaginatedRequestParams,
-    },
-};
-#[cfg(feature = "execute")]
 use std::{collections::HashMap, sync::Arc, time::Instant};
 #[cfg(feature = "execute")]
-use tool_images::{ToolCallOutcome, ToolResultOrigin};
+use tool_calls::{Step, ToolConcurrency};
+#[cfg(feature = "execute")]
+use tool_images::{IndexedImage, ToolCallOutcome, ToolResultOrigin};
 
+#[cfg(feature = "execute")]
+mod done_check;
+#[cfg(feature = "execute")]
+mod mcp;
+#[cfg(feature = "execute")]
+mod model_round;
+#[cfg(feature = "execute")]
+pub mod tool_calls;
 #[cfg(feature = "execute")]
 pub mod tool_images;
 
@@ -146,8 +156,14 @@ fn estimate_message_tokens(msg: &rig::message::Message) -> usize {
     (char_count / CHARS_PER_TOKEN_ESTIMATE).max(1) + 4 // +4 for message overhead
 }
 
-/// Truncate message history using sliding window to fit within token budget.
-/// Preserves most recent messages while keeping tool call/result pairs intact.
+/// Share of the token budget a truncated history keeps. Cutting well below the budget leaves
+/// room for several rounds before the next cut, so the cached prompt prefix holds between cuts
+/// instead of sliding every round.
+#[cfg(feature = "execute")]
+const TRUNCATE_KEEP_PERCENT: usize = 75;
+
+/// Truncate message history to fit within the token budget. Once over the budget it drops the
+/// oldest messages down to [`TRUNCATE_KEEP_PERCENT`] of it, keeping tool call/result pairs intact.
 /// Returns (truncated_history, evicted_messages) where evicted_messages are the removed messages.
 #[cfg(feature = "execute")]
 fn truncate_history_to_budget(
@@ -166,7 +182,7 @@ fn truncate_history_to_budget(
 
     let mut result = Vec::new();
     let mut current_tokens: usize = 0;
-    let target_tokens = max_tokens as usize;
+    let target_tokens = max_tokens as usize * TRUNCATE_KEEP_PERCENT / 100;
 
     // Track tool call IDs to keep pairs together
     let mut required_tool_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
@@ -185,7 +201,7 @@ fn truncate_history_to_budget(
             }
         }
 
-        if current_tokens + msg_tokens <= target_tokens {
+        if current_tokens + msg_tokens <= target_tokens || result.is_empty() {
             result.push(msg.clone());
             kept_indices.insert(idx);
             current_tokens += msg_tokens;
@@ -558,6 +574,35 @@ fn optional_pin_default(pin: &Pin, refs: &HashMap<String, String>) -> Option<Val
         return None;
     }
     Some(pin.effective_default(refs)).filter(|value| !value.is_null())
+}
+
+/// The definition the model sees for `tool`. Schema properties live in hash maps and serde_json
+/// keeps insertion order, so they are sorted by name: the same tool then serializes to the same
+/// bytes on every run, which keeps the provider's prompt cache valid.
+#[cfg(feature = "execute")]
+fn tool_definition(tool: &Tool) -> ToolDefinition {
+    let mut parameters =
+        json::to_value(&tool.function.parameters).unwrap_or_else(|_| json::json!({}));
+    sort_schema_properties(&mut parameters);
+    ToolDefinition {
+        name: tool.function.name.clone(),
+        description: tool.function.description.clone().unwrap_or_default(),
+        parameters,
+    }
+}
+
+#[cfg(feature = "execute")]
+fn sort_schema_properties(schema: &mut Value) {
+    match schema {
+        Value::Object(map) => {
+            if let Some(Value::Object(properties)) = map.get_mut("properties") {
+                properties.sort_keys();
+            }
+            map.values_mut().for_each(sort_schema_properties);
+        }
+        Value::Array(items) => items.iter_mut().for_each(sort_schema_properties),
+        _ => {}
+    }
 }
 
 /// Generate OpenAI function call schema from a referenced function node.
@@ -952,6 +997,75 @@ pub async fn execute_tool_call(
     tool_name: &str,
     arguments: &Value,
 ) -> flow_like_types::Result<Value> {
+    let prepared = prepare_tool_call(context, referenced_node, tool_name, arguments).await?;
+    let finished = prepared.run().await;
+    finish_tool_call(context, finished, tool_name)
+}
+
+/// A function tool call with its own sub-context. Running it needs no other context, so the calls
+/// of one round can run side by side.
+#[cfg(feature = "execute")]
+struct PreparedToolCall {
+    sub_context: Box<ExecutionContext>,
+    entry_values: Vec<(Arc<InternalPin>, Value)>,
+}
+
+#[cfg(feature = "execute")]
+struct FinishedToolCall {
+    sub_context: Box<ExecutionContext>,
+    run: Result<(), InternalNodeError>,
+    result: Option<Value>,
+}
+
+#[cfg(feature = "execute")]
+impl PreparedToolCall {
+    async fn run(mut self) -> FinishedToolCall {
+        // The entry pins are shared, so they are written right before the run, not when the call
+        // is prepared: calls of one function share a lane and run one after another.
+        for (pin, value) in self.entry_values {
+            pin.set_value(value).await;
+        }
+        let run = InternalNode::trigger(&mut self.sub_context, &mut None, true).await;
+        let result = self.sub_context.result.clone();
+        self.sub_context.end_trace();
+        FinishedToolCall {
+            sub_context: self.sub_context,
+            run,
+            result,
+        }
+    }
+}
+
+/// Folds a finished call into `context` and returns its result. Calls of one round are finished
+/// in call order.
+#[cfg(feature = "execute")]
+fn finish_tool_call(
+    context: &mut ExecutionContext,
+    mut finished: FinishedToolCall,
+    tool_name: &str,
+) -> flow_like_types::Result<Value> {
+    context.push_sub_context(&mut finished.sub_context);
+    match finished.run {
+        Ok(_) => Ok(finished
+            .result
+            .unwrap_or_else(|| json::json!("Tool executed successfully"))),
+        Err(error) => {
+            context.log_message(
+                &format!("Tool {} execution FAILED: {:?}", tool_name, error),
+                LogLevel::Error,
+            );
+            Err(anyhow!("Tool execution failed: {:?}", error))
+        }
+    }
+}
+
+#[cfg(feature = "execute")]
+async fn prepare_tool_call(
+    context: &mut ExecutionContext,
+    referenced_node: &Arc<InternalNode>,
+    tool_name: &str,
+    arguments: &Value,
+) -> flow_like_types::Result<PreparedToolCall> {
     context.log_message(
         &format!("Executing referenced function for tool {}", tool_name),
         LogLevel::Debug,
@@ -1010,6 +1124,7 @@ pub async fn execute_tool_call(
     // Also set values on the referenced function's OUTPUT pins (shared storage
     // + override map) so that both override-aware and non-override code paths
     // resolve correctly regardless of old/new layer format.
+    let mut entry_values = Vec::new();
     for pin in referenced_node.pins.iter() {
         if pin.pin_type == PinType::Input || pin.data_type == VariableType::Execution {
             continue;
@@ -1025,34 +1140,14 @@ pub async fn execute_tool_call(
             .or_else(|| args_obj.get(pin.name.as_ref()))
         {
             sub_context.override_pin_value(&pin.id, value.clone());
-            pin.set_value(value.clone()).await;
+            entry_values.push((pin.clone(), value.clone()));
         }
     }
 
-    let run = InternalNode::trigger(&mut sub_context, &mut None, true).await;
-
-    // CRITICAL: Capture result BEFORE end_trace and push_sub_context
-    let captured_result = sub_context.result.clone();
-
-    sub_context.end_trace();
-    context.push_sub_context(&mut sub_context);
-
-    match run {
-        Ok(_) => {
-            if let Some(ref result) = captured_result {
-                Ok(result.clone())
-            } else {
-                Ok(json::json!("Tool executed successfully"))
-            }
-        }
-        Err(error) => {
-            context.log_message(
-                &format!("Tool {} execution FAILED: {:?}", tool_name, error),
-                LogLevel::Error,
-            );
-            Err(anyhow!("Tool execution failed: {:?}", error))
-        }
-    }
+    Ok(PreparedToolCall {
+        sub_context: Box::new(sub_context),
+        entry_values,
+    })
 }
 
 /// Agent execution result containing the final response and updated history
@@ -1263,8 +1358,657 @@ pub async fn execute_agent_streaming(
     context: &mut ExecutionContext,
     agent: &Agent,
     history: History,
-    mut tool_name_to_node: HashMap<String, Arc<InternalNode>>,
+    tool_name_to_node: HashMap<String, Arc<InternalNode>>,
     stream_state: &dyn StreamHandler,
+) -> flow_like_types::Result<AgentExecutionResult> {
+    let system_prompt = agent
+        .get_system_prompt()
+        .unwrap_or_else(|| "You are a helpful assistant with access to tools.".to_string());
+    // The whole system prompt is fixed for the run, so Anthropic caches it as the stable head.
+    prompt_cache::with_stable_system_prefix(
+        system_prompt.clone(),
+        run_agent(
+            context,
+            agent,
+            history,
+            tool_name_to_node,
+            stream_state,
+            &system_prompt,
+        ),
+    )
+    .await
+}
+
+/// Model and tool time of one agent run, for the run log.
+#[cfg(feature = "execute")]
+#[derive(Default)]
+struct RunClock {
+    rounds: u32,
+    model_ms: u64,
+    first_token_ms: u64,
+    tool_ms: u64,
+    dispatch_ms: u64,
+    early_calls: u32,
+    prompt_tokens: u64,
+    cached_tokens: u64,
+    round_acted: bool,
+    done_checks: u32,
+    done_check_ms: u64,
+    done_probability: Option<f64>,
+    verified_early: bool,
+}
+
+#[cfg(feature = "execute")]
+impl RunClock {
+    fn model_call(&mut self, timing: &CallTiming, usage: &ResponseUsage) {
+        self.rounds += 1;
+        self.model_ms += timing.duration_ms;
+        self.first_token_ms += timing.ttft_ms.unwrap_or(timing.duration_ms);
+        self.prompt_tokens += u64::from(usage.prompt_tokens);
+        self.cached_tokens += usage
+            .prompt_tokens_details
+            .as_ref()
+            .and_then(|details| details.cached_tokens)
+            .map_or(0, u64::from);
+    }
+
+    fn log(&self, context: &mut ExecutionContext, total_ms: u64) {
+        let cached_percent = (self.cached_tokens * 100)
+            .checked_div(self.prompt_tokens)
+            .unwrap_or(0);
+        context.log_message(
+            &format!(
+                "Agent latency: {} ms over {} round(s); model {} ms (waiting for first tokens {} ms), tools {} ms, calls waiting after the model named them {} ms, {} call(s) started while the model was answering; {} prompt tokens, {} read from cache ({}%)",
+                total_ms,
+                self.rounds,
+                self.model_ms,
+                self.first_token_ms,
+                self.tool_ms,
+                self.dispatch_ms,
+                self.early_calls,
+                self.prompt_tokens,
+                self.cached_tokens,
+                cached_percent
+            ),
+            LogLevel::Info,
+        );
+        if self.done_checks > 0 {
+            let probability = self
+                .done_probability
+                .map_or_else(|| "none".to_string(), |p| format!("{p:.2}"));
+            context.log_message(
+                &format!(
+                    "Early done check: asked {} time(s), {} ms held, last probability {}, {}",
+                    self.done_checks,
+                    self.done_check_ms,
+                    probability,
+                    if self.verified_early {
+                        "ended the run as verified complete"
+                    } else {
+                        "never ended the run"
+                    }
+                ),
+                LogLevel::Info,
+            );
+        }
+    }
+}
+
+/// Function tools by the name the model sees. `aliases` holds the names the agent node
+/// registered (node type and friendly name), which the model may still use.
+#[cfg(feature = "execute")]
+struct FunctionTools {
+    by_name: HashMap<String, Arc<InternalNode>>,
+    node_ids: std::collections::HashSet<String>,
+    aliases: HashMap<String, Arc<InternalNode>>,
+    concurrency: HashMap<String, ToolConcurrency>,
+}
+
+#[cfg(feature = "execute")]
+impl FunctionTools {
+    fn new(aliases: HashMap<String, Arc<InternalNode>>) -> Self {
+        Self {
+            by_name: HashMap::new(),
+            node_ids: std::collections::HashSet::new(),
+            aliases,
+            concurrency: HashMap::new(),
+        }
+    }
+
+    fn get(&self, name: &str) -> Option<&Arc<InternalNode>> {
+        self.by_name.get(name).or_else(|| self.aliases.get(name))
+    }
+
+    /// Definitions of the registered functions, sorted by tool name and node id so the tool list
+    /// is the same on every run.
+    async fn definitions(
+        &mut self,
+        refs: &HashMap<String, String>,
+    ) -> flow_like_types::Result<Vec<ToolDefinition>> {
+        let mut generated = Vec::new();
+        let nodes: Vec<Arc<InternalNode>> = self.aliases.values().cloned().collect();
+        for node in nodes {
+            let id = node.node.lock().await.id.clone();
+            if self.node_ids.contains(&id) {
+                continue;
+            }
+            let tool = generate_tool_from_function(&node, refs).await?;
+            self.node_ids.insert(id.clone());
+            generated.push((id, tool, node));
+        }
+        generated.sort_by(|(left_id, left, _), (right_id, right, _)| {
+            left.function
+                .name
+                .cmp(&right.function.name)
+                .then_with(|| left_id.cmp(right_id))
+        });
+        Ok(generated
+            .into_iter()
+            .filter_map(|(_, tool, node)| self.add(&tool, node))
+            .collect())
+    }
+
+    /// Adds a function the lazy tool search found. `None` when its node or name is taken.
+    async fn discover(
+        &mut self,
+        node: Arc<InternalNode>,
+        refs: &HashMap<String, String>,
+    ) -> Option<flow_like_types::Result<ToolDefinition>> {
+        let id = node.node.lock().await.id.clone();
+        if self.node_ids.contains(&id) {
+            return None;
+        }
+        let tool = match generate_tool_from_function(&node, refs).await {
+            Ok(tool) => tool,
+            Err(error) => return Some(Err(error)),
+        };
+        self.node_ids.insert(id);
+        self.add(&tool, node).map(Ok)
+    }
+
+    fn add(&mut self, tool: &Tool, node: Arc<InternalNode>) -> Option<ToolDefinition> {
+        let name = tool.function.name.clone();
+        if self.by_name.contains_key(&name) {
+            return None;
+        }
+        self.by_name.insert(name, node);
+        Some(tool_definition(tool))
+    }
+
+    async fn concurrency(
+        &mut self,
+        node: &Arc<InternalNode>,
+        board: &Board,
+        catalog: &FlowNodeRegistryInner,
+    ) -> ToolConcurrency {
+        let (id, layer) = {
+            let guard = node.node.lock().await;
+            (guard.id.clone(), guard.layer.clone())
+        };
+        self.concurrency
+            .entry(id)
+            .or_insert_with_key(|id| {
+                tool_calls::function_concurrency(board, id, layer.as_deref(), catalog)
+            })
+            .clone()
+    }
+}
+
+/// How a tool call of the round is served.
+#[cfg(feature = "execute")]
+enum Dispatch {
+    Ready(Value),
+    Function(Arc<InternalNode>, ToolConcurrency),
+    Mcp(mcp::McpRoute),
+    LazySearch,
+    Memory,
+}
+
+#[cfg(feature = "execute")]
+impl Dispatch {
+    fn acts(&self) -> bool {
+        match self {
+            Dispatch::Function(_, concurrency) => *concurrency != ToolConcurrency::ReadOnly,
+            Dispatch::Mcp(route) => !route.read_only,
+            Dispatch::Ready(_) | Dispatch::LazySearch | Dispatch::Memory => false,
+        }
+    }
+
+    fn concurrency(&self) -> ToolConcurrency {
+        match self {
+            Dispatch::Ready(_) => ToolConcurrency::ReadOnly,
+            Dispatch::Function(_, concurrency) => concurrency.clone(),
+            Dispatch::Mcp(route) if route.read_only => ToolConcurrency::ReadOnly,
+            Dispatch::Mcp(_) | Dispatch::LazySearch | Dispatch::Memory => {
+                ToolConcurrency::Exclusive
+            }
+        }
+    }
+}
+
+/// A tool call ready to run without the execution context.
+#[cfg(feature = "execute")]
+enum Job {
+    Ready(Value),
+    Function(PreparedToolCall),
+    Mcp(mcp::McpRoute, Value),
+}
+
+#[cfg(feature = "execute")]
+enum Finished {
+    Ready(Value),
+    Function(FinishedToolCall),
+    Mcp(mcp::McpRoute, mcp::McpCallResult),
+}
+
+#[cfg(feature = "execute")]
+impl Job {
+    async fn run(self) -> Finished {
+        match self {
+            Job::Ready(value) => Finished::Ready(value),
+            Job::Function(prepared) => Finished::Function(prepared.run().await),
+            Job::Mcp(route, arguments) => {
+                let result = mcp::call(&route, &arguments).await;
+                Finished::Mcp(route, result)
+            }
+        }
+    }
+}
+
+/// The job for a call that needs no execution context while it runs. A function whose
+/// sub-context cannot be built comes back as its error result.
+#[cfg(feature = "execute")]
+async fn prepare_job(
+    context: &mut ExecutionContext,
+    dispatch: &Dispatch,
+    call: &PlannedCall,
+) -> Result<Job, Value> {
+    match dispatch {
+        Dispatch::Ready(value) => Ok(Job::Ready(value.clone())),
+        Dispatch::Function(node, _) => {
+            prepare_tool_call(context, node, &call.name, &call.arguments)
+                .await
+                .map(Job::Function)
+                .map_err(|error| json::json!(format!("Error: {:?}", error)))
+        }
+        Dispatch::Mcp(route) => Ok(Job::Mcp(route.clone(), call.arguments.clone())),
+        Dispatch::LazySearch | Dispatch::Memory => Err(json::json!({
+            "error": format!("Tool '{}' needs the run's context and cannot run as a job", call.name)
+        })),
+    }
+}
+
+/// Runs one lane's calls in order. Returns each call's index, result and start time.
+#[cfg(feature = "execute")]
+async fn run_lane(jobs: Vec<(usize, Job)>) -> Vec<(usize, Finished, Instant)> {
+    let mut finished = Vec::with_capacity(jobs.len());
+    for (index, job) in jobs {
+        let started = Instant::now();
+        finished.push((index, job.run().await, started));
+    }
+    finished
+}
+
+#[cfg(feature = "execute")]
+type LaneRun = futures::future::BoxFuture<'static, Vec<(usize, Finished, Instant)>>;
+
+/// The early calls in `wanted` (internal call id to the call's place in the round), as finished
+/// MCP calls of the round.
+#[cfg(feature = "execute")]
+fn early_results(
+    early: mcp::EarlyCalls,
+    wanted: HashMap<String, usize>,
+    dispatches: &[Dispatch],
+) -> impl Future<Output = Vec<(usize, Finished, Instant)>> + Send + 'static {
+    let routes: HashMap<usize, mcp::McpRoute> = wanted
+        .values()
+        .filter_map(|index| match &dispatches[*index] {
+            Dispatch::Mcp(route) => Some((*index, route.clone())),
+            _ => None,
+        })
+        .collect();
+    async move {
+        early
+            .results(wanted)
+            .await
+            .into_iter()
+            .filter_map(|(index, result, started)| {
+                let route = routes.get(&index)?.clone();
+                Some((index, Finished::Mcp(route, result), started))
+            })
+            .collect()
+    }
+}
+
+/// What the agent can call in one run.
+#[cfg(feature = "execute")]
+struct RunTools {
+    definitions: Vec<ToolDefinition>,
+    functions: FunctionTools,
+    mcp: mcp::McpServers,
+    board: Arc<Board>,
+    catalog: Arc<FlowNodeRegistryInner>,
+    deliver_images: bool,
+    next_image_index: usize,
+}
+
+#[cfg(feature = "execute")]
+impl RunTools {
+    /// Read-only MCP tools a call may start for while the model still answers. A name a function
+    /// tool answers is left out, because the function is what the call runs.
+    fn early_routes(&self) -> HashMap<String, mcp::McpRoute> {
+        self.mcp
+            .routes
+            .iter()
+            .filter(|(name, route)| route.read_only && self.functions.get(name).is_none())
+            .map(|(name, route)| (name.clone(), route.clone()))
+            .collect()
+    }
+
+    /// Runs the round's calls by their schedule and returns their outputs in call order. The
+    /// leading calls `early` started with the arguments the round settled on are not run again;
+    /// an early result never stands for a call ordered after one that may change something.
+    async fn run_round(
+        &mut self,
+        context: &mut ExecutionContext,
+        agent: &Agent,
+        planned: &[PlannedCall],
+        early: mcp::EarlyCalls,
+        clock: &mut RunClock,
+    ) -> Vec<(Value, Vec<IndexedImage>)> {
+        let mut dispatches = Vec::with_capacity(planned.len());
+        for call in planned {
+            dispatches.push(self.dispatch(context, agent, call).await);
+        }
+        clock.round_acted = dispatches.iter().any(Dispatch::acts);
+        let concurrency: Vec<ToolConcurrency> =
+            dispatches.iter().map(Dispatch::concurrency).collect();
+        let mut outputs: Vec<Option<(Value, Vec<IndexedImage>)>> =
+            (0..planned.len()).map(|_| None).collect();
+        let early_indices: HashMap<usize, String> = planned
+            .iter()
+            .enumerate()
+            .take_while(|(index, call)| {
+                matches!(dispatches[*index], Dispatch::Mcp(_))
+                    && early.covers(&call.internal_call_id, &call.name, &call.arguments)
+            })
+            .map(|(index, call)| (index, call.internal_call_id.clone()))
+            .collect();
+        clock.early_calls += early_indices.len() as u32;
+        let mut early = (!early_indices.is_empty()).then_some(early);
+        for step in tool_calls::schedule(&concurrency) {
+            let lanes = match step {
+                Step::Alone(index)
+                    if matches!(dispatches[index], Dispatch::LazySearch | Dispatch::Memory) =>
+                {
+                    clock.dispatch_ms += elapsed_ms(planned[index].known_at, Instant::now());
+                    let output = self
+                        .run_with_context(context, agent, &dispatches[index], &planned[index])
+                        .await;
+                    outputs[index] = Some((output, Vec::new()));
+                    continue;
+                }
+                Step::Alone(index) => vec![vec![index]],
+                Step::Together(lanes) => lanes,
+            };
+
+            let mut runs: Vec<LaneRun> = Vec::with_capacity(lanes.len() + 1);
+            let mut from_early: HashMap<String, usize> = HashMap::new();
+            for lane in lanes {
+                let mut lane_jobs = Vec::with_capacity(lane.len());
+                for index in lane {
+                    if early.is_some()
+                        && let Some(internal_call_id) = early_indices.get(&index)
+                    {
+                        from_early.insert(internal_call_id.clone(), index);
+                        continue;
+                    }
+                    match prepare_job(context, &dispatches[index], &planned[index]).await {
+                        Ok(job) => lane_jobs.push((index, job)),
+                        Err(output) => outputs[index] = Some((output, Vec::new())),
+                    }
+                }
+                if !lane_jobs.is_empty() {
+                    runs.push(Box::pin(run_lane(lane_jobs)));
+                }
+            }
+            let mut limit = tool_calls::MAX_PARALLEL_TOOL_CALLS;
+            if !from_early.is_empty()
+                && let Some(early) = early.take()
+            {
+                runs.push(Box::pin(early_results(early, from_early, &dispatches)));
+                limit += 1;
+            }
+            let mut finished: Vec<(usize, Finished, Instant)> = futures::stream::iter(runs)
+                .buffer_unordered(limit)
+                .collect::<Vec<_>>()
+                .await
+                .into_iter()
+                .flatten()
+                .collect();
+            finished.sort_by_key(|(index, _, _)| *index);
+            for (index, result, started) in finished {
+                clock.dispatch_ms += elapsed_ms(planned[index].known_at, started);
+                outputs[index] = Some(self.output(context, &planned[index].name, result).await);
+            }
+        }
+        outputs
+            .into_iter()
+            .zip(planned)
+            .map(|(output, call)| {
+                output.unwrap_or_else(|| {
+                    (
+                        json::json!({ "error": format!("Tool '{}' did not run", call.name) }),
+                        Vec::new(),
+                    )
+                })
+            })
+            .collect()
+    }
+
+    async fn dispatch(
+        &mut self,
+        context: &mut ExecutionContext,
+        agent: &Agent,
+        call: &PlannedCall,
+    ) -> Dispatch {
+        if let Some(reason) = &call.argument_error {
+            context.log_message(
+                &format!("Tool '{}' was not run: {}", call.name, reason),
+                LogLevel::Warn,
+            );
+            return Dispatch::Ready(tool_calls::rejected_arguments(&call.name, reason));
+        }
+        if let Some(node) = self.functions.get(&call.name).cloned() {
+            let concurrency = self
+                .functions
+                .concurrency(&node, &self.board, &self.catalog)
+                .await;
+            return Dispatch::Function(node, concurrency);
+        }
+        if let Some(route) = self.mcp.routes.get(&call.name) {
+            context.log_message(
+                &format!(
+                    "Calling MCP tool '{}' with arguments {}",
+                    call.name, call.arguments
+                ),
+                LogLevel::Debug,
+            );
+            return Dispatch::Mcp(route.clone());
+        }
+        if call.name == "think" && agent.thinking_enabled {
+            let thought = call
+                .arguments
+                .get("thought")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            context.log_message(
+                &format!("Think tool called with thought: {}", thought),
+                LogLevel::Debug,
+            );
+            return Dispatch::Ready(json::json!(format!("<think>{}</think>", thought)));
+        }
+        if call.name == "_lazy_search_tools" && !agent.lazy_function_refs.is_empty() {
+            return Dispatch::LazySearch;
+        }
+        if call.name == CHAT_UI_PATTERNS_TOOL && agent.generative_ui {
+            return Dispatch::Ready(ui_patterns_result(&call.arguments));
+        }
+        if call.name.starts_with("_memory_") && agent.memory.is_some() {
+            return Dispatch::Memory;
+        }
+        context.log_message(
+            &format!(
+                "Tool '{}' not found in referenced functions or MCP servers",
+                call.name
+            ),
+            LogLevel::Warn,
+        );
+        let mut available: Vec<String> = self
+            .definitions
+            .iter()
+            .map(|tool| tool.name.clone())
+            .collect();
+        available.extend(self.mcp.routes.keys().cloned());
+        if agent.thinking_enabled {
+            available.push("think".to_string());
+        }
+        Dispatch::Ready(tool_calls::unknown_tool(&call.name, &available))
+    }
+
+    /// Lazy tool search and memory tools, which work on the run's context and tool list.
+    async fn run_with_context(
+        &mut self,
+        context: &mut ExecutionContext,
+        agent: &Agent,
+        dispatch: &Dispatch,
+        call: &PlannedCall,
+    ) -> Value {
+        if !matches!(dispatch, Dispatch::LazySearch) {
+            return handle_memory_tool_call(context, agent, &call.name, &call.arguments)
+                .await
+                .unwrap_or_else(|e| json::json!({ "error": format!("{}", e) }));
+        }
+        let query = call
+            .arguments
+            .get("query")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let limit = call
+            .arguments
+            .get("limit")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(5)
+            .min(20) as usize;
+        handle_lazy_tool_search(
+            context,
+            agent,
+            &query,
+            limit,
+            &mut self.definitions,
+            &mut self.functions,
+            &self.board.refs,
+        )
+        .await
+        .unwrap_or_else(|e| json::json!({ "error": format!("Lazy tool search failed: {}", e) }))
+    }
+
+    /// The tool result the model receives for a finished call.
+    async fn output(
+        &mut self,
+        context: &mut ExecutionContext,
+        name: &str,
+        finished: Finished,
+    ) -> (Value, Vec<IndexedImage>) {
+        match finished {
+            Finished::Ready(value) => (value, Vec::new()),
+            Finished::Function(finished) => match finish_tool_call(context, finished, name) {
+                Ok(value) => {
+                    tool_images::extract_tool_images(
+                        context,
+                        value,
+                        ToolResultOrigin::FlowFunction,
+                        self.deliver_images,
+                        &mut self.next_image_index,
+                    )
+                    .await
+                }
+                Err(error) => (json::json!(format!("Error: {:?}", error)), Vec::new()),
+            },
+            Finished::Mcp(route, result) => {
+                mcp::output(
+                    context,
+                    name,
+                    &route,
+                    result,
+                    self.deliver_images,
+                    &mut self.next_image_index,
+                )
+                .await
+            }
+        }
+    }
+}
+
+/// One tool call of a round, with arguments checked.
+#[cfg(feature = "execute")]
+struct PlannedCall {
+    id: String,
+    call_id: Option<String>,
+    name: String,
+    arguments: Value,
+    argument_error: Option<String>,
+    known_at: Instant,
+    internal_call_id: String,
+}
+
+/// The tool calls in `contents`, in order. Arguments that are not a JSON object are replaced by
+/// `{}` in the assistant message, so the next request stays valid, and the call is answered
+/// with an error instead of being run.
+#[cfg(feature = "execute")]
+fn plan_tool_calls(
+    contents: &mut [AssistantContent],
+    round_calls: &[model_round::RoundCall],
+) -> Vec<PlannedCall> {
+    let mut round_calls = round_calls.iter();
+    contents
+        .iter_mut()
+        .filter_map(|content| match content {
+            AssistantContent::ToolCall(call) => Some(call),
+            _ => None,
+        })
+        .map(|call| {
+            let (arguments, argument_error) =
+                match tool_calls::object_arguments(&call.function.arguments) {
+                    Ok(arguments) => (arguments, None),
+                    Err(reason) => (json::json!({}), Some(reason)),
+                };
+            call.function.arguments = arguments.clone();
+            let round_call = round_calls.next();
+            PlannedCall {
+                id: call.id.clone(),
+                call_id: call.call_id.clone(),
+                name: call.function.name.clone(),
+                arguments,
+                argument_error,
+                known_at: round_call.map_or_else(Instant::now, |round_call| round_call.known_at),
+                internal_call_id: round_call
+                    .map(|round_call| round_call.internal_call_id.clone())
+                    .unwrap_or_default(),
+            }
+        })
+        .collect()
+}
+
+#[cfg(feature = "execute")]
+async fn run_agent(
+    context: &mut ExecutionContext,
+    agent: &Agent,
+    history: History,
+    tool_name_to_node: HashMap<String, Arc<InternalNode>>,
+    stream_state: &dyn StreamHandler,
+    system_prompt: &str,
 ) -> flow_like_types::Result<AgentExecutionResult> {
     let model_display_name = agent
         .model_display_name
@@ -1272,250 +2016,14 @@ pub async fn execute_agent_streaming(
         .or_else(|| agent.model.meta.get("en").map(|meta| meta.name.clone()))
         .unwrap_or_else(|| agent.model.id.clone());
 
-    let system_prompt = agent
-        .get_system_prompt()
-        .unwrap_or_else(|| "You are a helpful assistant with access to tools.".to_string());
-
     let agent_builder = agent
         .model
         .agent(context, &Some(history.clone()))
         .await?
-        .preamble(&system_prompt);
-    let mut tool_servers: Vec<(Vec<rmcp::model::Tool>, rmcp::service::ServerSink)> = Vec::new();
-    // Maps the tool name the LLM sees to (peer, actual server-side tool name).
-    // The two names diverge when a colliding tool is namespaced so routing keeps
-    // pointing at the correct app.
-    let mut mcp_tool_clients: HashMap<String, (rmcp::service::ServerSink, String)> = HashMap::new();
-    let mut _mcp_clients = Vec::new();
+        .preamble(system_prompt);
+    let mcp_servers = mcp::connect_servers(context, agent).await;
 
-    let mut implementation = Implementation::new("Flow-Like", "alpha");
-    implementation.website_url = Some("https://flow-like.com".to_string());
-    let client_info = ClientInfo::new(ClientCapabilities::default(), implementation);
-
-    #[derive(Clone, Copy)]
-    enum ServerRegistration<'a> {
-        Http(&'a crate::agent::McpServerConfig),
-        Editor(&'a crate::agent::EditorMcpConfig),
-    }
-    let registrations = agent
-        .mcp_servers
-        .iter()
-        .map(ServerRegistration::Http)
-        .chain(
-            agent
-                .editor_mcp_servers
-                .iter()
-                .map(ServerRegistration::Editor),
-        );
-    for (server_index, registration) in registrations.enumerate() {
-        let (server_label, tool_filter) = match registration {
-            ServerRegistration::Http(config) => (config.uri.clone(), &config.tool_filter),
-            ServerRegistration::Editor(config) => (
-                format!("{} ({})", config.editor, config.element_ref),
-                &config.tool_filter,
-            ),
-        };
-        let connection = match registration {
-            ServerRegistration::Http(mcp_config) => {
-                let transport_config =
-                    match crate::agent::mcp_transport_config_for_execution(mcp_config, context)
-                        .await
-                    {
-                        Ok(config) => config,
-                        Err(error) => {
-                            context.log_message(
-                                &format!(
-                                    "Failed to authorize MCP server {}: {}",
-                                    server_label, error
-                                ),
-                                LogLevel::Error,
-                            );
-                            continue;
-                        }
-                    };
-                let transport = match crate::agent::mcp_http::transport(transport_config) {
-                    Ok(transport) => transport,
-                    Err(error) => {
-                        context.log_message(
-                            &format!("Failed to configure MCP server {}: {}", server_label, error),
-                            LogLevel::Error,
-                        );
-                        continue;
-                    }
-                };
-                tokio::time::timeout(MCP_CONNECT_TIMEOUT, client_info.clone().serve(transport))
-                    .await
-            }
-            ServerRegistration::Editor(config) => {
-                let transport =
-                    match crate::agent::editor_mcp::EditorMcpTransport::new(context, config) {
-                        Ok(transport) => transport,
-                        Err(error) => {
-                            context.log_message(
-                                &format!("Failed to connect to editor {}: {}", server_label, error),
-                                LogLevel::Error,
-                            );
-                            continue;
-                        }
-                    };
-                tokio::time::timeout(MCP_CONNECT_TIMEOUT, client_info.clone().serve(transport))
-                    .await
-            }
-        };
-        let client = match connection {
-            Ok(Ok(client)) => client,
-            Ok(Err(error)) => {
-                context.log_message(
-                    &format!(
-                        "Failed to connect to MCP server {}: {}",
-                        server_label, error
-                    ),
-                    LogLevel::Error,
-                );
-                continue;
-            }
-            Err(_) => {
-                context.log_message(
-                    &format!(
-                        "Timed out connecting to MCP server {} after {:?}",
-                        server_label, MCP_CONNECT_TIMEOUT
-                    ),
-                    LogLevel::Error,
-                );
-                continue;
-            }
-        };
-
-        // Fetch all tools with pagination support
-        let mut all_tools = Vec::new();
-        let mut cursor: Option<PaginatedRequestParams> = None;
-
-        loop {
-            let list_result = match tokio::time::timeout(
-                MCP_LIST_TOOLS_TIMEOUT,
-                client.list_tools(cursor.clone()),
-            )
-            .await
-            {
-                Ok(result) => result,
-                Err(_) => {
-                    let error = format!(
-                        "Timed out fetching tools from MCP server {} after {:?}",
-                        server_label, MCP_LIST_TOOLS_TIMEOUT
-                    );
-                    context.log_message(&error, LogLevel::Error);
-                    break;
-                }
-            };
-
-            let response = match list_result {
-                Ok(r) => r,
-                Err(e) => {
-                    let error = format!(
-                        "Failed to fetch tools from MCP server {}: {}",
-                        server_label, e
-                    );
-                    context.log_message(&error, LogLevel::Error);
-                    break;
-                }
-            };
-
-            all_tools.extend(response.tools);
-
-            if all_tools.len() >= MCP_MAX_TOOLS_PER_SERVER {
-                all_tools.truncate(MCP_MAX_TOOLS_PER_SERVER);
-                context.log_message(
-                    &format!(
-                        "MCP server {} exposed more than {} tools; truncating the tool list",
-                        server_label, MCP_MAX_TOOLS_PER_SERVER
-                    ),
-                    LogLevel::Warn,
-                );
-                break;
-            }
-
-            // Check if there are more pages
-            if let Some(next_cursor) = response.next_cursor {
-                cursor = Some(PaginatedRequestParams::default().with_cursor(Some(next_cursor)));
-            } else {
-                break;
-            }
-        }
-
-        if all_tools.is_empty() {
-            context.log_message(
-                &format!("No tools available from MCP server {}", server_label),
-                LogLevel::Warn,
-            );
-            continue;
-        }
-
-        let mut filtered_tools = if let Some(filter) = tool_filter {
-            all_tools
-                .into_iter()
-                .filter(|t| filter.contains(&*t.name))
-                .collect()
-        } else {
-            all_tools
-        };
-
-        if filtered_tools.is_empty() {
-            context.log_message(
-                &format!(
-                    "No matching tools after filtering for MCP server {}",
-                    server_label
-                ),
-                LogLevel::Warn,
-            );
-            continue;
-        }
-
-        let peer = client.peer().to_owned();
-
-        // Register each tool under a name unique across all servers. On a
-        // collision we namespace the LLM-facing name so it stays in sync with
-        // the peer it routes to; the original server-side name is preserved for
-        // the actual call. Tools that still collide after namespacing are
-        // dropped so the LLM never sees a tool that would route to the wrong app
-        // (or hit the "not found" abort path).
-        filtered_tools.retain_mut(|tool| {
-            let server_tool_name = tool.name.to_string();
-            let mut registered_name = server_tool_name.clone();
-            if mcp_tool_clients.contains_key(&registered_name) {
-                let namespaced = format!("srv{server_index}_{server_tool_name}");
-                if mcp_tool_clients.contains_key(&namespaced) {
-                    context.log_message(
-                        &format!(
-                            "Skipping MCP tool '{}' from server {}: name collides even after namespacing",
-                            server_tool_name, server_label
-                        ),
-                        LogLevel::Warn,
-                    );
-                    return false;
-                }
-                context.log_message(
-                    &format!(
-                        "Namespacing colliding MCP tool '{}' from server {} as '{}'",
-                        server_tool_name, server_label, namespaced
-                    ),
-                    LogLevel::Warn,
-                );
-                tool.name = namespaced.clone().into();
-                registered_name = namespaced;
-            }
-            mcp_tool_clients.insert(registered_name, (peer.clone(), server_tool_name));
-            true
-        });
-
-        if filtered_tools.is_empty() {
-            continue;
-        }
-
-        tool_servers.push((filtered_tools, peer));
-        _mcp_clients.push(client);
-    }
-
-    let mut tool_iter = tool_servers.into_iter();
+    let mut tool_iter = mcp_servers.toolsets.iter().cloned();
     let rig_agent = if let Some((tools, peer)) = tool_iter.next() {
         let mut simple_builder = agent_builder.rmcp_tools(tools, peer);
         for (tools, peer) in tool_iter {
@@ -1535,38 +2043,19 @@ pub async fn execute_agent_streaming(
         }
     };
 
-    // Build tool definitions from both:
-    // 1. Explicit tools stored in agent.tools
-    // 2. Function references that need to be converted to tools
-    let mut tool_definitions: Vec<ToolDefinition> = agent
-        .tools
-        .iter()
-        .map(|tool| {
-            let parameters =
-                json::to_value(&tool.function.parameters).unwrap_or_else(|_| json::json!({}));
-            ToolDefinition {
-                name: tool.function.name.clone(),
-                description: tool.function.description.clone().unwrap_or_default(),
-                parameters,
-            }
-        })
-        .collect();
+    let board = context.get_board().await?;
+    let catalog = context
+        .app_state
+        .node_registry
+        .read()
+        .await
+        .node_registry
+        .clone();
+    let mut tool_definitions: Vec<ToolDefinition> =
+        agent.tools.iter().map(tool_definition).collect();
+    let mut functions = FunctionTools::new(tool_name_to_node);
+    tool_definitions.extend(functions.definitions(&board.refs).await?);
 
-    // Generate tool definitions from function references
-    let board_refs = context.get_board().await?.refs.clone();
-
-    for internal_node in tool_name_to_node.values() {
-        let tool = generate_tool_from_function(internal_node, &board_refs).await?;
-        let parameters =
-            json::to_value(&tool.function.parameters).unwrap_or_else(|_| json::json!({}));
-        tool_definitions.push(ToolDefinition {
-            name: tool.function.name.clone(),
-            description: tool.function.description.clone().unwrap_or_default(),
-            parameters,
-        });
-    }
-
-    // Deduplicate tools by name, keeping the first occurrence
     let mut seen_tool_names = std::collections::HashSet::new();
     tool_definitions.retain(|tool| seen_tool_names.insert(tool.name.clone()));
 
@@ -1666,6 +2155,15 @@ pub async fn execute_agent_streaming(
     for tool_def in &mut tool_definitions {
         normalize_json_schema_strings(&mut tool_def.parameters);
     }
+    let mut tools = RunTools {
+        definitions: tool_definitions,
+        functions,
+        mcp: mcp_servers,
+        board,
+        catalog,
+        deliver_images: agent.model.is_multimodal(),
+        next_image_index: 1,
+    };
 
     let (prompt, history_msgs) = history
         .extract_prompt_and_history()
@@ -1829,9 +2327,8 @@ pub async fn execute_agent_streaming(
 
     let mut full_history = history.clone();
     let mut iteration = 0;
-    let deliver_tool_images = agent.model.is_multimodal();
-    let mut next_tool_image_index = 1usize;
     let agent_start = Instant::now();
+    let mut clock = RunClock::default();
     let mut accumulated_stats = LLMUsageStats {
         usage: ResponseUsage::default(),
         model: Some(model_display_name.clone()),
@@ -1842,47 +2339,31 @@ pub async fn execute_agent_streaming(
     };
 
     if agent.infinite_context {
-        let (managed, evicted, summarize_usage) =
-            manage_context_budget(context, agent, current_history, max_context_tokens).await?;
-        current_history = managed;
-        if let Some(usage) = summarize_usage {
-            accumulated_stats.accumulate(&usage, Some(&model_display_name));
-        }
-        if !evicted.is_empty() {
-            let count = evicted.len();
-            let mode_name = match agent.context_management_mode {
-                ContextManagementMode::Summarize => "summarized",
-                ContextManagementMode::Truncate => "truncated",
-            };
-            context.log_message(
-                &format!(
-                    "Infinite context: {} {} messages from initial history",
-                    mode_name, count
-                ),
-                LogLevel::Debug,
-            );
-            if agent.memory.is_some()
-                && let Err(e) = store_evicted_to_memory(context, agent, &evicted).await
-            {
-                context.log_message(
-                    &format!(
-                        "Failed to store evicted messages to memory (non-fatal): {}",
-                        e
-                    ),
-                    LogLevel::Error,
-                );
-            }
-        }
+        current_history = apply_context_budget(
+            context,
+            agent,
+            current_history,
+            max_context_tokens,
+            &mut accumulated_stats,
+            "from initial history",
+        )
+        .await?;
     }
 
     // Follow rig's pattern: prompt is always the last message in current_history,
     // and everything before it is the chat history. This ensures that after tool
     // results are appended, the tool result becomes the new "prompt" and the
     // original user message stays in history rather than being re-appended at the end.
+    let task = done_check::task_text(&prompt);
+    let mut judge: Option<Option<Arc<dyn SystemOneModelLogic>>> = None;
+    let mut pending_check: Option<SystemOneRequest> = None;
+    let mut last_text: Option<String> = None;
+    let early_done = done_check::threshold(agent.early_done_threshold);
     current_history.push(prompt);
 
     loop {
         if iteration >= agent.max_iterations {
+            clock.log(context, agent_start.elapsed().as_millis() as u64);
             return Err(anyhow!(
                 "Max recursion limit ({}) reached",
                 agent.max_iterations
@@ -1958,135 +2439,93 @@ pub async fn execute_agent_streaming(
             .await
             .map_err(|e| anyhow!("Agent completion failed: {}", e))?;
 
-        if !tool_definitions.is_empty() {
-            request = request.tools(tool_definitions.clone());
+        if !tools.definitions.is_empty() {
+            request = request.tools(tools.definitions.clone());
         }
 
-        let mut stream = request
-            .stream()
+        let sent_at = Instant::now();
+        let mut early = mcp::EarlyCalls::default();
+        let held_check = pending_check.take();
+        let early_routes = if held_check.is_some() {
+            HashMap::new()
+        } else {
+            tools.early_routes()
+        };
+        let round = async {
+            let stream = request
+                .stream()
+                .await
+                .map_err(|e| anyhow!("Failed to start completion stream: {}", e))?;
+            model_round::stream_round(
+                context,
+                stream_state,
+                stream,
+                &model_display_name,
+                sent_at,
+                &mut early,
+                &early_routes,
+            )
             .await
-            .map_err(|e| anyhow!("Failed to start completion stream: {}", e))?;
-
-        let mut response_contents: Vec<AssistantContent> = Vec::new();
-        let mut final_usage: Option<RigUsage> = None;
-        let mut finish_reason: Option<String> = None;
-        let mut streamed_reasoning = String::new();
-        let mut response_obj = Response::new();
-        response_obj.model = Some(model_display_name.clone());
-
-        // Track tool call deltas to accumulate them into complete tool calls
-        // Key: tool call ID, Value: (name, arguments)
-        let mut tool_call_deltas: HashMap<String, (String, String)> = HashMap::new();
-        // Track IDs of complete tool calls to avoid duplicates
-        let mut complete_tool_call_ids: std::collections::HashSet<String> =
-            std::collections::HashSet::new();
-
-        while let Some(item) = stream.next().await {
-            let content = item.map_err(|e| anyhow!("Streaming error: {}", e))?;
-
-            match content {
-                StreamedAssistantContent::Text(text) => {
-                    let chunk = ResponseChunk::from_text(&text.text, &model_display_name);
-                    response_obj.push_chunk(chunk.clone());
-                    stream_state.emit_chunk(context, &chunk).await?;
-                    // Deltas are token fragments — extend the running Text item
-                    // instead of accumulating one item per token, which would
-                    // later render one block per token.
-                    if let Some(AssistantContent::Text(last)) = response_contents.last_mut() {
-                        last.text.push_str(&text.text);
-                    } else {
-                        response_contents.push(AssistantContent::Text(text));
+        };
+        let streamed = match (held_check, judge.clone().flatten(), early_done) {
+            (Some(check), Some(judge_model), Some(threshold)) => {
+                let held_at = Instant::now();
+                let held = step_done::hold(
+                    round,
+                    async { step_done::ask(judge_model.as_ref(), &check).await },
+                    threshold,
+                    done_check::round_acts,
+                )
+                .await;
+                clock.done_checks += 1;
+                clock.done_check_ms += elapsed_ms(held_at, Instant::now());
+                match held {
+                    step_done::Held::Verified(probability) => {
+                        clock.done_probability = Some(probability);
+                        clock.verified_early = true;
+                        context.log_message(
+                            &format!(
+                                "Early done check: probability {probability:.2} reached the threshold {threshold:.2}; the held round was dropped before it acted"
+                            ),
+                            LogLevel::Info,
+                        );
+                        let text = done_check::verified_text(last_text);
+                        full_history.push_message(assistant_text(text.clone()));
+                        return Ok(finish_run(
+                            context,
+                            Response::from_text(text, &model_display_name),
+                            full_history,
+                            accumulated_stats,
+                            &mut clock,
+                            agent_start,
+                            iteration,
+                        ));
+                    }
+                    step_done::Held::Released(streamed, probability) => {
+                        clock.done_probability = probability;
+                        streamed?
                     }
                 }
-                StreamedAssistantContent::ToolCall { tool_call, .. } => {
-                    let chunk = ResponseChunk::from_tool_call(&tool_call, &model_display_name);
-                    response_obj.push_chunk(chunk.clone());
-                    stream_state.emit_chunk(context, &chunk).await?;
-                    // Track this ID so we don't duplicate from deltas
-                    complete_tool_call_ids.insert(tool_call.id.clone());
-                    response_contents.push(AssistantContent::ToolCall(tool_call));
-                }
-                StreamedAssistantContent::ToolCallDelta { id, content, .. } => {
-                    let entry = tool_call_deltas
-                        .entry(id.clone())
-                        .or_insert((String::new(), String::new()));
-                    let chunk = match &content {
-                        rig::streaming::ToolCallDeltaContent::Name(name) => {
-                            entry.0.push_str(name);
-                            ResponseChunk::from_tool_call_name_delta(&id, name, &model_display_name)
-                        }
-                        rig::streaming::ToolCallDeltaContent::Delta(delta) => {
-                            entry.1.push_str(delta);
-                            ResponseChunk::from_tool_call_delta(&id, delta, &model_display_name)
-                        }
-                    };
-                    response_obj.push_chunk(chunk.clone());
-                    stream_state.emit_chunk(context, &chunk).await?;
-                }
-                StreamedAssistantContent::Reasoning(reasoning) => {
-                    // Some providers stream ReasoningDelta and then replay the
-                    // whole accumulated block as a final Reasoning item (others
-                    // send one Reasoning per chunk) — emit only what is new.
-                    let reasoning_text = flatten_reasoning(&reasoning);
-                    let new_text = if let Some(suffix) =
-                        reasoning_text.strip_prefix(streamed_reasoning.as_str())
-                    {
-                        suffix
-                    } else if streamed_reasoning.ends_with(reasoning_text.as_str()) {
-                        ""
-                    } else {
-                        reasoning_text.as_str()
-                    };
-                    if !new_text.is_empty() {
-                        let chunk = ResponseChunk::from_reasoning(new_text, &model_display_name);
-                        response_obj.push_chunk(chunk.clone());
-                        stream_state.emit_chunk(context, &chunk).await?;
-                        streamed_reasoning.push_str(new_text);
-                    }
-                }
-                StreamedAssistantContent::ReasoningDelta { reasoning, .. } => {
-                    streamed_reasoning.push_str(&reasoning);
-                    let chunk = ResponseChunk::from_reasoning(&reasoning, &model_display_name);
-                    response_obj.push_chunk(chunk.clone());
-                    stream_state.emit_chunk(context, &chunk).await?;
-                }
-                StreamedAssistantContent::Final(final_resp) => {
-                    final_usage = final_resp.usage;
-                    finish_reason = final_resp.finish_reason;
-                }
             }
-        }
-
-        let finish_chunk = ResponseChunk::finish(
-            &model_display_name,
-            final_usage.as_ref(),
-            finish_reason.as_deref(),
-        );
-        response_obj.push_chunk(finish_chunk.clone());
-        stream_state.emit_chunk(context, &finish_chunk).await?;
-
-        if let Some(usage) = final_usage {
-            let response_usage = ResponseUsage::from_rig(usage);
-            accumulated_stats.accumulate(&response_usage, Some(&model_display_name));
-            response_obj.usage = response_usage;
-        }
-
-        // Convert accumulated tool call deltas into complete ToolCall entries
-        // Skip any that we already have as complete tool calls
-        for (id, (name, arguments)) in tool_call_deltas {
-            if !name.is_empty() && !complete_tool_call_ids.contains(&id) {
-                let tool_call = RigToolCall {
-                    id: id.clone(),
-                    call_id: Some(id.clone()),
-                    function: rig::message::ToolFunction {
-                        name,
-                        arguments: json::from_str(&arguments).unwrap_or(json::json!({})),
-                    },
-                    signature: None,
-                    additional_params: None,
-                };
-                response_contents.push(AssistantContent::ToolCall(tool_call));
-            }
+            _ => round.await?,
+        };
+        let model_round::StreamedRound {
+            mut contents,
+            calls: round_calls,
+            usage,
+            mut response,
+            timing,
+        } = streamed;
+        let usage = usage.map(ResponseUsage::from_rig).unwrap_or_default();
+        clock.model_call(&timing, &usage);
+        accumulated_stats.record_timed_call(&usage, &model_display_name, "answer", timing);
+        response.usage = usage;
+        let response_obj = response;
+        if let Some(text) = response_obj
+            .content()
+            .filter(|text| !text.trim().is_empty())
+        {
+            last_text = Some(text);
         }
 
         // Ensure all tool call IDs are unique.
@@ -2094,7 +2533,7 @@ pub async fn execute_agent_streaming(
         // for multiple calls, which breaks tool_call ↔ tool_result pairing.
         let mut used_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
         let mut id_counter = 0u32;
-        for content in response_contents.iter_mut() {
+        for content in contents.iter_mut() {
             if let AssistantContent::ToolCall(tc) = content {
                 if !used_ids.insert(tc.id.clone()) || tc.id == tc.function.name {
                     let new_id = format!("call_{}_{}", iteration, id_counter);
@@ -2113,6 +2552,9 @@ pub async fn execute_agent_streaming(
             }
         }
 
+        let planned = plan_tool_calls(&mut contents, &round_calls);
+        let response_contents = contents;
+
         let assistant_msg = rig::message::Message::Assistant {
             id: None,
             content: OneOrMany::many(response_contents.clone()).unwrap_or_else(|_| {
@@ -2123,181 +2565,28 @@ pub async fn execute_agent_streaming(
             }),
         };
 
-        let mut tool_calls_found = false;
-        let mut tool_results: Vec<ToolCallOutcome> = Vec::new();
-
-        for content in response_contents.iter() {
-            if let AssistantContent::ToolCall(RigToolCall {
-                id,
-                call_id,
-                function:
-                    rig::message::ToolFunction {
-                        name, arguments, ..
-                    },
-                ..
-            }) = content
-            {
-                tool_calls_found = true;
-
-                let (tool_output, tool_images) = if let Some(referenced_node) =
-                    tool_name_to_node.get(name)
-                {
-                    let result = execute_tool_call(context, referenced_node, name, arguments).await;
-                    match result {
-                        Ok(value) => {
-                            tool_images::extract_tool_images(
-                                context,
-                                value,
-                                ToolResultOrigin::FlowFunction,
-                                deliver_tool_images,
-                                &mut next_tool_image_index,
-                            )
-                            .await
-                        }
-                        Err(error) => (json::json!(format!("Error: {:?}", error)), Vec::new()),
-                    }
-                } else if let Some((mcp_peer, server_tool_name)) = mcp_tool_clients.get(name) {
-                    context.log_message(
-                        &format!("Calling MCP tool '{}' with arguments {}", name, arguments),
-                        LogLevel::Debug,
-                    );
-
-                    let mcp_peer = mcp_peer.clone();
-                    let server_tool_name = server_tool_name.clone();
-                    let args_map = arguments.as_object().cloned();
-                    let mut params = CallToolRequestParams::new(server_tool_name);
-                    params.arguments = args_map;
-                    match tokio::time::timeout(MCP_CALL_TOOL_TIMEOUT, mcp_peer.call_tool(params))
-                        .await
-                    {
-                        Ok(Ok(result)) => {
-                            let value = json::to_value(result)
-                                .unwrap_or_else(|_| json::json!({"message": "Tool executed"}));
-                            let (value, images) = tool_images::extract_tool_images(
-                                context,
-                                value,
-                                ToolResultOrigin::Mcp,
-                                deliver_tool_images,
-                                &mut next_tool_image_index,
-                            )
-                            .await;
-                            let serialized = json::to_string(&value).unwrap_or_default();
-                            context.log_message(
-                                &format!(
-                                    "MCP tool '{}' returned successfully with result {}",
-                                    name, serialized
-                                ),
-                                LogLevel::Debug,
-                            );
-                            let byte_len = serialized.len();
-                            if byte_len > MCP_MAX_RESULT_BYTES {
-                                context.log_message(
-                                    &format!(
-                                        "MCP tool '{}' result of {} bytes exceeds cap {}; returning an error instead of overflowing context",
-                                        name, byte_len, MCP_MAX_RESULT_BYTES
-                                    ),
-                                    LogLevel::Warn,
-                                );
-                                (
-                                    json::json!({
-                                        "error": format!(
-                                            "Tool result too large ({} bytes, limit {}). Ask the tool to return less data or paginate.",
-                                            byte_len, MCP_MAX_RESULT_BYTES
-                                        )
-                                    }),
-                                    Vec::new(),
-                                )
-                            } else {
-                                (value, images)
-                            }
-                        }
-                        Ok(Err(error)) => {
-                            context.log_message(
-                                &format!("MCP tool '{}' call failed: {}", name, error),
-                                LogLevel::Error,
-                            );
-                            (json::json!({"error": format!("{}", error)}), Vec::new())
-                        }
-                        Err(_) => {
-                            context.log_message(
-                                &format!(
-                                    "MCP tool '{}' timed out after {:?}",
-                                    name, MCP_CALL_TOOL_TIMEOUT
-                                ),
-                                LogLevel::Error,
-                            );
-                            (
-                                json::json!({
-                                    "error": format!(
-                                        "Tool '{}' timed out after {:?}",
-                                        name, MCP_CALL_TOOL_TIMEOUT
-                                    )
-                                }),
-                                Vec::new(),
-                            )
-                        }
-                    }
-                } else if name == "think" && agent.thinking_enabled {
-                    let thought = arguments
-                        .get("thought")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("");
-                    context.log_message(
-                        &format!("Think tool called with thought: {}", thought),
-                        LogLevel::Debug,
-                    );
-                    (
-                        json::json!(format!("<think>{}</think>", thought)),
-                        Vec::new(),
-                    )
-                } else if name == "_lazy_search_tools" && !agent.lazy_function_refs.is_empty() {
-                    let query = arguments
-                        .get("query")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .to_string();
-                    let limit = arguments
-                        .get("limit")
-                        .and_then(|v| v.as_u64())
-                        .unwrap_or(5)
-                        .min(20) as usize;
-                    let output = handle_lazy_tool_search(
-                        context,
-                        agent,
-                        &query,
-                        limit,
-                        &mut tool_definitions,
-                        &mut tool_name_to_node,
-                    )
-                    .await
-                    .unwrap_or_else(
-                        |e| json::json!({ "error": format!("Lazy tool search failed: {}", e) }),
-                    );
-                    (output, Vec::new())
-                } else if name == CHAT_UI_PATTERNS_TOOL && agent.generative_ui {
-                    (ui_patterns_result(arguments), Vec::new())
-                } else if name.starts_with("_memory_") && agent.memory.is_some() {
-                    let output = handle_memory_tool_call(context, agent, name, arguments)
-                        .await
-                        .unwrap_or_else(|e| json::json!({ "error": format!("{}", e) }));
-                    (output, Vec::new())
-                } else {
-                    return Err(anyhow!(
-                        "Tool '{}' not found in referenced functions or MCP servers",
-                        name
-                    ));
-                };
-
-                tool_results.push(ToolCallOutcome::new(
-                    id.clone(),
-                    call_id.clone(),
-                    name.clone(),
-                    arguments.clone(),
+        let tool_calls_found = !planned.is_empty();
+        let tools_started = Instant::now();
+        let outputs = tools
+            .run_round(context, agent, &planned, early, &mut clock)
+            .await;
+        if tool_calls_found {
+            clock.tool_ms += elapsed_ms(tools_started, Instant::now());
+        }
+        let tool_results: Vec<ToolCallOutcome> = planned
+            .into_iter()
+            .zip(outputs)
+            .map(|(call, (tool_output, tool_images))| {
+                ToolCallOutcome::new(
+                    call.id,
+                    call.call_id,
+                    call.name,
+                    call.arguments,
                     &tool_output,
                     tool_images,
-                ));
-            }
-        }
+                )
+            })
+            .collect();
 
         {
             let mut tools_summary = format!(
@@ -2329,24 +2618,16 @@ pub async fn execute_agent_streaming(
                 LogLevel::Debug,
             );
             let final_response = response_obj.content().unwrap_or_default();
-            let final_assistant_msg = HistoryMessage {
-                role: Role::Assistant,
-                content: MessageContent::String(final_response.clone()),
-                name: None,
-                tool_call_id: None,
-                tool_calls: None,
-                annotations: None,
-            };
-            full_history.push_message(final_assistant_msg);
-
-            accumulated_stats.set_duration_ms(agent_start.elapsed().as_millis() as u64);
-            accumulated_stats.set_iterations(iteration as u32 + 1);
-
-            return Ok(AgentExecutionResult {
-                response: response_obj,
-                history: full_history,
-                stats: accumulated_stats,
-            });
+            full_history.push_message(assistant_text(final_response));
+            return Ok(finish_run(
+                context,
+                response_obj,
+                full_history,
+                accumulated_stats,
+                &mut clock,
+                agent_start,
+                iteration,
+            ));
         }
 
         let assistant_clone = assistant_msg.clone();
@@ -2379,48 +2660,127 @@ pub async fn execute_agent_streaming(
         }
         prune_tool_images_in_flight(context, &mut current_history);
 
-        // Apply context management after adding tool results if infinite context is enabled
+        if clock.round_acted && early_done.is_some() {
+            if judge.is_none() {
+                judge = Some(done_check::resolve_judge(context).await);
+            }
+            if judge.as_ref().is_some_and(Option::is_some) {
+                pending_check = done_check::request(&task, &tool_results);
+            }
+        }
+
         if agent.infinite_context {
-            let (managed, evicted, summarize_usage) =
-                manage_context_budget(context, agent, current_history, max_context_tokens).await?;
-            current_history = managed;
-            if let Some(usage) = summarize_usage {
-                accumulated_stats.accumulate(&usage, Some(&model_display_name));
-            }
-            if !evicted.is_empty() {
-                let count = evicted.len();
-                let mode_name = match agent.context_management_mode {
-                    ContextManagementMode::Summarize => "summarized",
-                    ContextManagementMode::Truncate => "truncated",
-                };
-                context.log_message(
-                    &format!(
-                        "Infinite context: {} {} messages at iteration {}",
-                        mode_name, count, iteration
-                    ),
-                    LogLevel::Debug,
-                );
-                if agent.memory.is_some()
-                    && let Err(e) = store_evicted_to_memory(context, agent, &evicted).await
-                {
-                    context.log_message(
-                        &format!(
-                            "Failed to store evicted messages to memory (non-fatal): {}",
-                            e
-                        ),
-                        LogLevel::Error,
-                    );
-                }
-            }
+            current_history = apply_context_budget(
+                context,
+                agent,
+                current_history,
+                max_context_tokens,
+                &mut accumulated_stats,
+                &format!("at iteration {}", iteration),
+            )
+            .await?;
         }
 
         iteration += 1;
     }
 }
 
+#[cfg(feature = "execute")]
+fn assistant_text(text: String) -> HistoryMessage {
+    HistoryMessage {
+        role: Role::Assistant,
+        content: MessageContent::String(text),
+        name: None,
+        tool_call_id: None,
+        tool_calls: None,
+        annotations: None,
+    }
+}
+
+/// Closes a run: its duration, iteration count and latency line, then the result.
+#[cfg(feature = "execute")]
+fn finish_run(
+    context: &mut ExecutionContext,
+    response: Response,
+    history: History,
+    mut stats: LLMUsageStats,
+    clock: &mut RunClock,
+    started: Instant,
+    iteration: u64,
+) -> AgentExecutionResult {
+    let total_ms = started.elapsed().as_millis() as u64;
+    stats.set_duration_ms(total_ms);
+    stats.set_iterations(iteration as u32 + 1);
+    clock.log(context, total_ms);
+    AgentExecutionResult {
+        response,
+        history,
+        stats,
+    }
+}
+
+/// Keeps the history within the agent's context budget. A summary call is recorded in `stats`;
+/// evicted messages go to the agent's memory when it has one.
+#[cfg(feature = "execute")]
+async fn apply_context_budget(
+    context: &mut ExecutionContext,
+    agent: &Agent,
+    history: Vec<rig::message::Message>,
+    max_tokens: u32,
+    stats: &mut LLMUsageStats,
+    when: &str,
+) -> flow_like_types::Result<Vec<rig::message::Message>> {
+    let started = Instant::now();
+    let (managed, evicted, summarize_usage) =
+        manage_context_budget(context, agent, history, max_tokens).await?;
+    if let Some(usage) = summarize_usage {
+        let model = stats.model.clone().unwrap_or_default();
+        stats.record_call(
+            &usage,
+            &model,
+            "context_compaction",
+            elapsed_ms(started, Instant::now()),
+        );
+    }
+    if evicted.is_empty() {
+        return Ok(managed);
+    }
+    let mode_name = match agent.context_management_mode {
+        ContextManagementMode::Summarize => "summarized",
+        ContextManagementMode::Truncate => "truncated",
+    };
+    context.log_message(
+        &format!(
+            "Infinite context: {} {} messages {}",
+            mode_name,
+            evicted.len(),
+            when
+        ),
+        LogLevel::Debug,
+    );
+    if agent.memory.is_some()
+        && let Err(e) = store_evicted_to_memory(context, agent, &evicted).await
+    {
+        context.log_message(
+            &format!(
+                "Failed to store evicted messages to memory (non-fatal): {}",
+                e
+            ),
+            LogLevel::Error,
+        );
+    }
+    Ok(managed)
+}
+
+#[cfg(feature = "execute")]
+fn elapsed_ms(from: Instant, to: Instant) -> u64 {
+    to.saturating_duration_since(from).as_millis() as u64
+}
+
 /// Perform a hybrid (FTS + vector) search over all lazy tool indexes registered on the
-/// agent and inject the matching nodes into `tool_definitions` / `tool_name_to_node` so
-/// that the LLM can call them in the next iteration.
+/// agent and inject the matching nodes into `tool_definitions` / `functions` so
+/// that the LLM can call them in the next iteration. New tools change the tool list, so the
+/// next request misses the provider's prompt cache.
 ///
 /// Returns a human-readable JSON summary of the tools that were found and added.
 #[cfg(feature = "execute")]
@@ -2430,7 +2790,8 @@ async fn handle_lazy_tool_search(
     query: &str,
     limit: usize,
     tool_definitions: &mut Vec<ToolDefinition>,
-    tool_name_to_node: &mut HashMap<String, Arc<InternalNode>>,
+    functions: &mut FunctionTools,
+    board_refs: &HashMap<String, String>,
 ) -> flow_like_types::Result<Value> {
     use flow_like_storage::databases::vector::VectorStore;
 
@@ -2547,35 +2908,20 @@ async fn handle_lazy_tool_search(
             };
 
             if let Some(internal_node) = context.nodes.get(&node_id) {
-                let node = internal_node.clone();
-                let node_guard = node.node.lock().await;
-                let tool_name = node_guard.name.clone();
-                let friendly_name = node_guard
-                    .friendly_name
-                    .to_lowercase()
-                    .replace([' ', '-'], "_");
-                drop(node_guard);
-
-                if tool_name_to_node.contains_key(&tool_name)
-                    || tool_name_to_node.contains_key(&friendly_name)
-                {
-                    already_loaded_count += 1;
-                } else {
-                    tool_name_to_node.insert(tool_name.clone(), node.clone());
-                    tool_name_to_node.insert(friendly_name.clone(), node.clone());
-
-                    let board_refs = context.get_board().await?.refs.clone();
-
-                    if let Ok(tool) = generate_tool_from_function(&node, &board_refs).await {
-                        let parameters = json::to_value(&tool.function.parameters)
-                            .unwrap_or_else(|_| json::json!({}));
-                        tool_definitions.push(ToolDefinition {
-                            name: tool.function.name.clone(),
-                            description: tool.function.description.clone().unwrap_or_default(),
-                            parameters,
-                        });
-                        added_tool_names.push(tool.function.name);
+                match functions.discover(internal_node.clone(), board_refs).await {
+                    None => already_loaded_count += 1,
+                    Some(Ok(mut definition)) => {
+                        normalize_json_schema_strings(&mut definition.parameters);
+                        added_tool_names.push(definition.name.clone());
+                        tool_definitions.push(definition);
                     }
+                    Some(Err(error)) => context.log_message(
+                        &format!(
+                            "Lazy search: could not describe tool node {}: {}",
+                            node_id, error
+                        ),
+                        LogLevel::Warn,
+                    ),
                 }
             }
         }
@@ -3311,6 +3657,517 @@ mod tests {
         }
     }
 
+    #[test]
+    fn tool_definitions_list_properties_by_name() {
+        use flow_like_model_provider::history::{
+            HistoryFunction, HistoryFunctionParameters, HistoryJSONSchemaDefine,
+            HistoryJSONSchemaType, ToolType,
+        };
+
+        let property = |description: &str| {
+            Box::new(HistoryJSONSchemaDefine {
+                schema_type: Some(HistoryJSONSchemaType::String),
+                description: Some(description.to_string()),
+                default: None,
+                enum_values: None,
+                properties: None,
+                required: None,
+                items: None,
+            })
+        };
+        let names = ["zeta", "alpha", "mid", "beta", "omega", "gamma", "delta"];
+        let tool = |order: &[&str]| {
+            let mut nested = HistoryJSONSchemaDefine {
+                schema_type: Some(HistoryJSONSchemaType::Object),
+                description: None,
+                default: None,
+                enum_values: None,
+                properties: Some(HashMap::new()),
+                required: None,
+                items: None,
+            };
+            let mut properties = HashMap::new();
+            for name in order {
+                nested
+                    .properties
+                    .as_mut()
+                    .unwrap()
+                    .insert(name.to_string(), property(name));
+                properties.insert(name.to_string(), property(name));
+            }
+            properties.insert("nested".to_string(), Box::new(nested));
+            Tool {
+                tool_type: ToolType::Function,
+                function: HistoryFunction {
+                    name: "lookup".to_string(),
+                    description: None,
+                    parameters: HistoryFunctionParameters {
+                        schema_type: HistoryJSONSchemaType::Object,
+                        properties: Some(properties),
+                        required: None,
+                    },
+                },
+            }
+        };
+
+        let mut reversed = names;
+        reversed.reverse();
+        let first = json::to_string(&tool_definition(&tool(&names)).parameters).unwrap();
+        let second = json::to_string(&tool_definition(&tool(&reversed)).parameters).unwrap();
+        assert_eq!(first, second);
+        let parameters = tool_definition(&tool(&names)).parameters;
+        let keys: Vec<&String> = parameters["properties"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .collect();
+        let mut sorted = keys.clone();
+        sorted.sort();
+        assert_eq!(keys, sorted);
+        let nested: Vec<&String> = parameters["properties"]["nested"]["properties"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .collect();
+        let mut sorted = nested.clone();
+        sorted.sort();
+        assert_eq!(nested, sorted);
+    }
+
+    fn text_message(text: &str) -> rig::message::Message {
+        rig::message::Message::User {
+            content: OneOrMany::one(rig::message::UserContent::text(text)),
+        }
+    }
+
+    #[test]
+    fn truncation_cuts_well_below_the_budget_and_then_holds() {
+        let history: Vec<_> = (0..10)
+            .map(|index| text_message(&format!("{index}{}", "x".repeat(399))))
+            .collect();
+        let per_message = estimate_message_tokens(&history[0]);
+        let budget = (per_message * 8) as u32;
+
+        let (kept, evicted) = truncate_history_to_budget(history.clone(), budget);
+        assert_eq!(kept.len(), 6);
+        assert_eq!(evicted.len(), 4);
+        assert_eq!(kept[..], history[4..]);
+
+        let mut grown = kept.clone();
+        grown.push(text_message(&format!("a{}", "x".repeat(399))));
+        let (held, evicted) = truncate_history_to_budget(grown.clone(), budget);
+        assert!(evicted.is_empty());
+        assert_eq!(held, grown);
+    }
+
+    #[test]
+    fn truncation_keeps_the_newest_message_even_over_budget() {
+        let history = vec![text_message("short"), text_message(&"x".repeat(4_000))];
+        let (kept, evicted) = truncate_history_to_budget(history.clone(), 10);
+        assert_eq!(kept[..], history[1..]);
+        assert_eq!(evicted[..], history[..1]);
+    }
+
+    async fn test_run(
+        state: &Arc<FlowLikeState>,
+        board: Board,
+        start: &str,
+    ) -> (InternalRun, ExecutionContext) {
+        let run = InternalRun::new(
+            "test-app",
+            Arc::new(board),
+            None,
+            state,
+            &Profile::default(),
+            &RunPayload {
+                id: start.into(),
+                payload: None,
+                runtime_variables: None,
+                filter_secrets: None,
+            },
+            false,
+            None,
+            None,
+            None,
+            HashMap::new(),
+        )
+        .await
+        .unwrap();
+        let context = ExecutionContext::new(
+            run.nodes.clone(),
+            &Arc::downgrade(&run.run),
+            state,
+            &run.nodes[start],
+            &run.variables,
+            &run.cache,
+            LogLevel::Debug,
+            ExecutionStage::Dev,
+            run.profile.clone(),
+            None,
+            Arc::new(RwLock::new(Vec::new())),
+            None,
+            None,
+            run.oauth_tokens.clone(),
+            Some(run.channel.clone()),
+        )
+        .await;
+        (run, context)
+    }
+
+    /// Answers one request per reply with that reply as an Anthropic message stream, and returns
+    /// every request body it received.
+    async fn fake_anthropic(
+        replies: Vec<Vec<Value>>,
+    ) -> (String, tokio::task::JoinHandle<Vec<Value>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let mut bodies = Vec::new();
+            for events in replies {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut request = Vec::new();
+                let mut buffer = [0u8; 16 * 1024];
+                let (body_start, body_len) = loop {
+                    let read = socket.read(&mut buffer).await.unwrap();
+                    assert!(read > 0, "client closed before sending its headers");
+                    request.extend_from_slice(&buffer[..read]);
+                    if let Some(end) = request.windows(4).position(|window| window == b"\r\n\r\n") {
+                        let head = String::from_utf8_lossy(&request[..end]).to_ascii_lowercase();
+                        let body_len = head
+                            .lines()
+                            .find_map(|line| line.strip_prefix("content-length:"))
+                            .and_then(|value| value.trim().parse::<usize>().ok())
+                            .unwrap_or(0);
+                        break (end + 4, body_len);
+                    }
+                };
+                while request.len() < body_start + body_len {
+                    let read = socket.read(&mut buffer).await.unwrap();
+                    assert!(read > 0, "client closed before sending its body");
+                    request.extend_from_slice(&buffer[..read]);
+                }
+                let stream: String = events
+                    .iter()
+                    .map(|event| format!("data: {event}\n\n"))
+                    .collect();
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n{stream}"
+                );
+                socket.write_all(response.as_bytes()).await.unwrap();
+                socket.shutdown().await.unwrap();
+                bodies.push(json::from_slice(&request[body_start..body_start + body_len]).unwrap());
+            }
+            bodies
+        });
+        (endpoint, server)
+    }
+
+    fn anthropic_reply(blocks: Vec<Value>, stop_reason: &str) -> Vec<Value> {
+        let mut events = vec![json::json!({
+            "type": "message_start",
+            "message": {
+                "id": "msg_test", "type": "message", "role": "assistant", "model": "claude-test",
+                "content": [], "stop_reason": null,
+                "usage": {"input_tokens": 100, "output_tokens": 0},
+            },
+        })];
+        for (index, block) in blocks.into_iter().enumerate() {
+            if let Some(text) = block["text"].as_str() {
+                events.push(json::json!({
+                    "type": "content_block_delta", "index": index,
+                    "delta": {"type": "text_delta", "text": text},
+                }));
+                continue;
+            }
+            events.push(json::json!({
+                "type": "content_block_start", "index": index,
+                "content_block": {
+                    "type": "tool_use", "id": block["id"], "name": block["name"], "input": {},
+                },
+            }));
+            events.push(json::json!({
+                "type": "content_block_delta", "index": index,
+                "delta": {"type": "input_json_delta", "partial_json": block["input"].to_string()},
+            }));
+            events.push(json::json!({"type": "content_block_stop", "index": index}));
+        }
+        events.push(json::json!({
+            "type": "message_delta", "delta": {"stop_reason": stop_reason},
+            "usage": {"output_tokens": 5, "cache_read_input_tokens": 80},
+        }));
+        events.push(json::json!({"type": "message_stop"}));
+        events
+    }
+
+    fn tool_use(id: &str, name: &str, input: Value) -> Value {
+        json::json!({"id": id, "name": name, "input": input})
+    }
+
+    fn without_cache_markers(value: &Value) -> Value {
+        match value {
+            Value::Object(map) => Value::Object(
+                map.iter()
+                    .filter(|(key, _)| key.as_str() != "cache_control")
+                    .map(|(key, value)| (key.clone(), without_cache_markers(value)))
+                    .collect(),
+            ),
+            Value::Array(items) => Value::Array(items.iter().map(without_cache_markers).collect()),
+            other => other.clone(),
+        }
+    }
+
+    fn anthropic_bit(endpoint: &str) -> flow_like::bit::Bit {
+        use flow_like::bit::{Bit, BitModelClassification, BitTypes, LLMParameters};
+        use flow_like_model_provider::provider::ModelProvider;
+
+        Bit {
+            id: "claude-test".to_string(),
+            bit_type: BitTypes::Llm,
+            parameters: json::to_value(LLMParameters {
+                context_length: 200_000,
+                model_classification: BitModelClassification::default(),
+                data_classification: None,
+                provider: ModelProvider {
+                    api_surface: None,
+                    provider_name: "custom:anthropic".to_string(),
+                    model_id: Some("claude-test".to_string()),
+                    version: None,
+                    params: Some(HashMap::from([
+                        ("api_key".to_string(), json::json!("test-key")),
+                        ("endpoint".to_string(), json::json!(endpoint)),
+                        ("model_id".to_string(), json::json!("claude-test")),
+                    ])),
+                },
+            })
+            .unwrap(),
+            ..Bit::default()
+        }
+    }
+
+    /// Every request of a multi-round run starts with the previous one: same system prompt, same
+    /// tools, and the earlier messages unchanged, so the provider's prompt cache holds.
+    #[tokio::test]
+    async fn agent_rounds_only_append_to_the_request() {
+        let pattern = CHAT_UI_PATTERNS[0].0;
+        let (endpoint, server) = fake_anthropic(vec![
+            anthropic_reply(
+                vec![
+                    json::json!({"text": "Let me plan."}),
+                    tool_use("toolu_think", "think", json::json!({"thought": "plan"})),
+                    tool_use("toolu_missing", "missing_tool", json::json!({})),
+                ],
+                "tool_use",
+            ),
+            anthropic_reply(
+                vec![tool_use(
+                    "toolu_ui",
+                    CHAT_UI_PATTERNS_TOOL,
+                    json::json!({"pattern": pattern}),
+                )],
+                "tool_use",
+            ),
+            anthropic_reply(vec![json::json!({"text": "done"})], "end_turn"),
+        ])
+        .await;
+
+        let state = Arc::new(FlowLikeState::new(
+            FlowLikeConfig::new(),
+            HTTPClient::new_without_refetch(),
+        ));
+        state
+            .node_registry()
+            .write()
+            .await
+            .push_node(Arc::new(NoopLogic));
+        let mut agent_node = NoopLogic.get_node();
+        agent_node.id = "agent".into();
+        agent_node.set_start(true);
+        let mut board = Board::new_detached(Some("agent-rounds".into()), Default::default());
+        board.nodes.insert(agent_node.id.clone(), agent_node);
+        let (_run, mut context) = test_run(&state, board, "agent").await;
+
+        let mut agent = Agent::new(anthropic_bit(&endpoint), 6);
+        agent.model_display_name = Some("Claude Test".to_string());
+        agent.system_prompt = Some("You are a careful test agent.".to_string());
+        agent.thinking_enabled = true;
+        agent.generative_ui = true;
+        let history = History::new(
+            "claude-test".to_string(),
+            vec![HistoryMessage {
+                role: Role::User,
+                content: MessageContent::String("Plan my day.".to_string()),
+                name: None,
+                tool_call_id: None,
+                tool_calls: None,
+                annotations: None,
+            }],
+        );
+
+        let result = execute_agent(&mut context, &agent, history, HashMap::new())
+            .await
+            .unwrap();
+        let bodies = server.await.unwrap();
+
+        assert_eq!(result.response.content().unwrap_or_default(), "done");
+        assert_eq!(bodies.len(), 3);
+        assert!(bodies[0].get("cache_control").is_some(), "{}", bodies[0]);
+        for pair in bodies.windows(2) {
+            let (earlier, later) = (
+                without_cache_markers(&pair[0]),
+                without_cache_markers(&pair[1]),
+            );
+            for (key, value) in earlier.as_object().unwrap() {
+                if key != "messages" {
+                    assert_eq!(Some(value), later.get(key), "request field {key} changed");
+                }
+            }
+            let earlier = earlier["messages"].as_array().unwrap();
+            let later = later["messages"].as_array().unwrap();
+            assert!(later.len() > earlier.len());
+            assert_eq!(earlier[..], later[..earlier.len()]);
+        }
+
+        let results: Vec<&Value> =
+            bodies[1]["messages"].as_array().unwrap().last().unwrap()["content"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|block| block["type"] == "tool_result")
+                .collect();
+        assert_eq!(results.len(), 2);
+        assert_eq!(results[0]["tool_use_id"], "toolu_think");
+        assert_eq!(results[1]["tool_use_id"], "toolu_missing");
+        let missing = results[1].to_string();
+        assert!(
+            missing.contains("There is no tool named 'missing_tool'"),
+            "{missing}"
+        );
+        assert!(missing.contains("think"), "{missing}");
+
+        let calls = &result.stats.calls;
+        assert_eq!(calls.len(), 3);
+        for (index, call) in calls.iter().enumerate() {
+            assert_eq!(call.purpose.as_deref(), Some("answer"));
+            assert!(
+                call.ttft_ms.is_some(),
+                "call {index} has no first-token time"
+            );
+            assert!(call.duration_ms.is_some());
+            assert_eq!(call.first_tool_call_ms.is_some(), index < 2);
+        }
+        assert_eq!(result.stats.iterations, Some(3));
+    }
+
+    /// A read-only tool that finishes only once a second call of the round has started too.
+    struct WaitForPeer {
+        barrier: Arc<tokio::sync::Barrier>,
+    }
+
+    #[async_trait]
+    impl NodeLogic for WaitForPeer {
+        fn get_node(&self) -> Node {
+            let mut node = Node::new("test_wait_for_peer", "Wait For Peer", "", "Tests");
+            node.set_start(true);
+            node.add_output_pin("argument", "Argument", "", VariableType::String);
+            node
+        }
+
+        async fn run(&self, context: &mut ExecutionContext) -> flow_like_types::Result<()> {
+            let argument = context.evaluate_pin_raw("argument").await?;
+            tokio::time::timeout(std::time::Duration::from_secs(5), self.barrier.wait())
+                .await
+                .map_err(|_| anyhow!("no other call ran next to this one"))?;
+            context.set_result(argument);
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn read_only_function_tools_of_one_round_run_side_by_side() {
+        let (endpoint, server) = fake_anthropic(vec![
+            anthropic_reply(
+                vec![
+                    tool_use("toolu_a", "peer_a", json::json!({"argument": "first"})),
+                    tool_use("toolu_b", "peer_b", json::json!({"argument": "second"})),
+                ],
+                "tool_use",
+            ),
+            anthropic_reply(vec![json::json!({"text": "done"})], "end_turn"),
+        ])
+        .await;
+
+        let state = Arc::new(FlowLikeState::new(
+            FlowLikeConfig::new(),
+            HTTPClient::new_without_refetch(),
+        ));
+        let peer = Arc::new(WaitForPeer {
+            barrier: Arc::new(tokio::sync::Barrier::new(2)),
+        });
+        for logic in [
+            Arc::new(NoopLogic) as Arc<dyn NodeLogic>,
+            peer.clone() as Arc<dyn NodeLogic>,
+        ] {
+            state.node_registry().write().await.push_node(logic);
+        }
+        let mut board = Board::new_detached(Some("agent-parallel".into()), Default::default());
+        let mut agent_node = NoopLogic.get_node();
+        agent_node.id = "agent".into();
+        agent_node.set_start(true);
+        board.nodes.insert(agent_node.id.clone(), agent_node);
+        for (id, friendly_name) in [("peer_a", "Peer A"), ("peer_b", "Peer B")] {
+            let mut layer = Layer::new(
+                format!("{id}_function"),
+                friendly_name.into(),
+                LayerType::Function,
+            );
+            let mut node = peer.get_node();
+            node.id = id.into();
+            node.friendly_name = friendly_name.into();
+            node.layer = Some(layer.id.clone());
+            layer.nodes.insert(node.id.clone(), node);
+            board.layers.insert(layer.id.clone(), layer);
+        }
+        let (run, mut context) = test_run(&state, board, "agent").await;
+        let tools = HashMap::from([
+            ("peer_a".to_string(), run.nodes["peer_a"].clone()),
+            ("peer_b".to_string(), run.nodes["peer_b"].clone()),
+        ]);
+
+        let agent = Agent::new(anthropic_bit(&endpoint), 4);
+        let history = History::new(
+            "claude-test".to_string(),
+            vec![HistoryMessage {
+                role: Role::User,
+                content: MessageContent::String("Ask both peers.".to_string()),
+                name: None,
+                tool_call_id: None,
+                tool_calls: None,
+                annotations: None,
+            }],
+        );
+        let result = execute_agent(&mut context, &agent, history, tools)
+            .await
+            .unwrap();
+        let bodies = server.await.unwrap();
+
+        assert_eq!(result.response.content().unwrap_or_default(), "done");
+        let results: Vec<String> =
+            bodies[1]["messages"].as_array().unwrap().last().unwrap()["content"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|block| block["type"] == "tool_result")
+                .map(|block| format!("{}:{}", block["tool_use_id"], block["content"]))
+                .collect();
+        assert_eq!(results.len(), 2, "{results:?}");
+        assert!(results[0].starts_with("\"toolu_a\""), "{results:?}");
+        assert!(results[0].contains("first"), "{results:?}");
+        assert!(results[1].starts_with("\"toolu_b\""), "{results:?}");
+        assert!(results[1].contains("second"), "{results:?}");
+    }
+
     #[tokio::test]
     async fn tools_in_one_function_share_locals_across_agent_calls() {
         let state = Arc::new(FlowLikeState::new(
@@ -3359,44 +4216,7 @@ mod tests {
         }
         let mut board = Board::new_detached(Some("agent-local-tools".into()), Default::default());
         board.layers.insert(layer.id.clone(), layer);
-        let run = InternalRun::new(
-            "test-app",
-            Arc::new(board),
-            None,
-            &state,
-            &Profile::default(),
-            &RunPayload {
-                id: "agent".into(),
-                payload: None,
-                runtime_variables: None,
-                filter_secrets: None,
-            },
-            false,
-            None,
-            None,
-            None,
-            HashMap::new(),
-        )
-        .await
-        .unwrap();
-        let parent = ExecutionContext::new(
-            run.nodes.clone(),
-            &Arc::downgrade(&run.run),
-            &state,
-            &run.nodes["agent"],
-            &run.variables,
-            &run.cache,
-            LogLevel::Debug,
-            ExecutionStage::Dev,
-            run.profile.clone(),
-            None,
-            Arc::new(RwLock::new(Vec::new())),
-            None,
-            None,
-            run.oauth_tokens.clone(),
-            Some(run.channel.clone()),
-        )
-        .await;
+        let (run, parent) = test_run(&state, board, "agent").await;
         let mut agent = parent
             .create_function_context(&run.nodes["agent"], &run.board.layers["function"].variables)
             .await;

@@ -28,6 +28,10 @@ import {
 
 const INLINE_APP_PAGE_PRESENT_EVENT = "flowpilot:inline-app-page-present";
 
+/** The field a bot is working on (`AGENT_FOCUS_ATTRIBUTE`, set by interact_app_page). */
+const AGENT_FOCUS_RING =
+	"**:data-a2ui-agent-focus:rounded-md **:data-a2ui-agent-focus:outline-2 **:data-a2ui-agent-focus:outline-offset-2 **:data-a2ui-agent-focus:outline-primary **:data-a2ui-agent-focus:transition-[outline-color]";
+
 export interface InlineAppPagePresentDetail {
 	appId: string;
 	eventId?: string;
@@ -92,8 +96,7 @@ function configurePortalHost(
 	appId: string,
 	eventId?: string,
 ): void {
-	host.className =
-		"relative flex h-full w-full min-w-0 flex-col overflow-hidden bg-background text-foreground contain-[layout_paint]";
+	host.className = `relative flex h-full w-full min-w-0 flex-col overflow-hidden bg-background text-foreground contain-[layout_paint] ${AGENT_FOCUS_RING}`;
 	host.dataset.flowpilotPageRuntime = pageId;
 	for (const [attribute, value] of Object.entries(
 		inlineAppPageSnapshotAttribute(appId, eventId),
@@ -255,7 +258,7 @@ function InlineAppPageRuntime({ page }: { page: InlineAppPage }) {
  */
 export function InlineAppPageRuntimeHost() {
 	const pages = useGlobalChatStore((state) => state.inlineAppPages);
-	return pages.map((page) => (
-		<InlineAppPageRuntime key={page.id} page={page} />
-	));
+	return pages
+		.filter((page) => !page.closed)
+		.map((page) => <InlineAppPageRuntime key={page.id} page={page} />);
 }

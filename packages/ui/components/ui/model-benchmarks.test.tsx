@@ -66,6 +66,31 @@ const qualityEstimate = {
 };
 
 describe("model benchmarks", () => {
+	test("a song generator on the chat API shows music quality on its card and in the details", () => {
+		const model = evaluation({
+			quality_estimate: {
+				...qualityEstimate,
+				category: "MusicGeneration",
+				criteria: "How closely the song follows the requested style.",
+			},
+		});
+		const bit = { type: IBitTypes.Llm, model_evaluation: model } as IBit;
+		const rating = bitRating(bit);
+		expect(rating).toMatchObject({ kind: "quality", score: 85, tier: 1 });
+		expect(bitRating({ ...bit, type: IBitTypes.Tts })).toBeNull();
+		const markup = renderToStaticMarkup(
+			<>
+				<ModelRatingBadge rating={rating} type={bit.type} />
+				<ModelScoreBadge evaluation={model} type={bit.type} />
+				<ModelBenchmarks evaluation={model} type={bit.type} />
+			</>,
+		);
+		expect(markup).toContain("Music generation");
+		expect(markup).toContain("Est. quality 85/100");
+		expect(markup).not.toContain("Intelligence Index");
+		expect(markup).not.toContain("chat models");
+	});
+
 	test("shows category quality estimates with their scale, evidence and uncertainty", () => {
 		const model = evaluation({ quality_estimate: qualityEstimate });
 		const markup = renderToStaticMarkup(

@@ -1,5 +1,6 @@
 use crate::{
-    audit_branch,
+    audit::TxnAudit,
+    audit_branch_in,
     db::{DEFAULT_WRITE_CHUNK, update_in_batches},
     ensure_permission,
     entity::{app, app_connection, membership, role},
@@ -113,6 +114,7 @@ pub async fn delete_role(
         DEFAULT_WRITE_CHUNK,
     )
     .await?;
+    let audit = TxnAudit::resolve(&state, &user).await;
 
     state
         .transaction(|txn| {
@@ -120,6 +122,7 @@ pub async fn delete_role(
             let role_id = role_id.clone();
             let default_role_id = default_role_id.clone();
             let reassignment = reassignment.clone();
+            let audit = audit.clone();
             Box::pin(async move {
                 // Members assigned the role since the batched pass are few;
                 // moving them here keeps the Restrict FK satisfied atomically
@@ -130,10 +133,11 @@ pub async fn delete_role(
                     .exec(txn)
                     .await?;
                 role::Entity::delete_many()
-                    .filter(role::Column::Id.eq(role_id))
-                    .filter(role::Column::AppId.eq(app_id))
+                    .filter(role::Column::Id.eq(role_id.clone()))
+                    .filter(role::Column::AppId.eq(app_id.clone()))
                     .exec(txn)
                     .await?;
+                audit_branch_in!(txn, audit, app_id, "role.delete", "Role", role_id)?;
                 Ok::<_, ApiError>(())
             })
         })
@@ -157,6 +161,5 @@ pub async fn delete_role(
         release_demoted_members(&state, &app_id, &affected_user_ids).await;
     }
 
-    audit_branch!(state, user, app_id, "role.delete", "Role", role_id);
     Ok(Json(()))
 }

@@ -80,36 +80,38 @@ function OthersDailyTurnsRow({
 			<span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground">
 				<GaugeIcon className="size-4" aria-hidden />
 			</span>
-			<div className="flex min-w-0 flex-1 flex-col gap-1">
-				<Label htmlFor={inputId} className="text-sm font-medium">
-					{t(
-						"editor.safety.othersDailyTurns",
-						"Requests from other people per day",
-					)}
-				</Label>
-				<p
-					id={`${inputId}-description`}
-					className="text-xs leading-relaxed text-muted-foreground"
-				>
-					{t(
-						"editor.safety.othersDailyTurnsHint",
-						"How many turns everyone but you may start on it in a day, in rooms, team threads and chats together; you pay for them. Each person gets at most {{perPerson}}.",
-						{ perPerson: REQUESTER_DAILY_TURNS },
-					)}
-				</p>
+			<div className="flex min-w-0 flex-1 flex-col gap-2.5 @lg:flex-row @lg:items-start @lg:gap-3">
+				<div className="flex min-w-0 flex-1 flex-col gap-1">
+					<Label htmlFor={inputId} className="text-sm font-medium">
+						{t(
+							"editor.safety.othersDailyTurns",
+							"Requests from other people per day",
+						)}
+					</Label>
+					<p
+						id={`${inputId}-description`}
+						className="text-xs leading-relaxed text-muted-foreground"
+					>
+						{t(
+							"editor.safety.othersDailyTurnsHint",
+							"How many turns everyone but you may start on it in a day, in rooms, team threads and chats together; you pay for them. Each person gets at most {{perPerson}}.",
+							{ perPerson: REQUESTER_DAILY_TURNS },
+						)}
+					</p>
+				</div>
+				<Input
+					id={inputId}
+					type="number"
+					inputMode="numeric"
+					min={1}
+					max={MAX_OTHERS_DAILY_TURNS}
+					aria-describedby={`${inputId}-description`}
+					className="w-24 shrink-0"
+					value={text}
+					onChange={(event) => edit(event.target.value)}
+					onBlur={() => setText(String(value))}
+				/>
 			</div>
-			<Input
-				id={inputId}
-				type="number"
-				inputMode="numeric"
-				min={1}
-				max={MAX_OTHERS_DAILY_TURNS}
-				aria-describedby={`${inputId}-description`}
-				className="w-24 shrink-0"
-				value={text}
-				onChange={(event) => edit(event.target.value)}
-				onBlur={() => setText(String(value))}
-			/>
 		</div>
 	);
 }

@@ -49,6 +49,7 @@ impl ReportRunRequest {
             event_version: self.event_version.clone(),
             nodes: self.nodes.clone(),
             logs: self.logs,
+            ..Default::default()
         }
     }
 }
@@ -269,6 +270,15 @@ pub async fn report_run(
             event_version: Set(None),
             nodes: Set(None),
             logs_count: Set(None),
+            logs_not_kept: Set(None),
+            execution_tier: Set(None),
+            host_kind: Set(None),
+            memory_peak_mb: Set(None),
+            memory_limit_mb: Set(None),
+            memory_exhausted: Set(None),
+            retry_of_run_id: Set(None),
+            retried_as_run_id: Set(None),
+            tier_change: Set(None),
         };
         body.summary().apply_to(&mut run);
         run.insert(&state.db)

@@ -5,15 +5,6 @@ package flow_like_types;
 import "pin.proto";
 import "variable.proto";
 
-message NodeScores {
-    uint32 privacy = 1;
-    uint32 security = 2;
-    uint32 performance = 3;
-    uint32 governance = 4;
-    uint32 reliability = 5;
-    uint32 cost = 6;
-}
-
 message FnRefs {
     repeated string fn_refs = 1;
     bool can_reference_fns = 2;
@@ -21,6 +12,8 @@ message FnRefs {
 }
 
 message Node {
+    reserved 9;
+    reserved "scores";
     string id = 1;
     string name = 2;
     string friendly_name = 3;
@@ -29,7 +22,6 @@ message Node {
     float coord_y = 6;
     float coord_z = 7;
     string category = 8;
-    NodeScores scores = 9;
     map<string, Pin> pins = 10;
     bool start = 11;
     string icon = 12;
@@ -52,6 +44,7 @@ message Node {
     optional bool pins_collapsed = 29;
     optional bool auto_reroute = 30;
     map<string, string> code_names = 31;
+    optional StringList effects = 32;
 }
 
 message NodeWasm {

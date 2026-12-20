@@ -8,6 +8,7 @@ import {
 	type ExecuteEventFn,
 	ExecutionEngineProvider,
 } from "../../../../lib/execution-engine";
+import { getExecutionMetadata } from "../../../../lib/execution/types";
 import type { IIntercomEvent } from "../../../../lib/schema/events/intercom-event";
 import type { ILogMetadata } from "../../../../lib/schema/flow/log-metadata";
 import type { IRunPayload } from "../../../../lib/schema/flow/run-payload";
@@ -221,6 +222,7 @@ describe("dispatchRun", () => {
 		const harness = send({ engine: spy, form, run });
 		await harness.settled;
 
+		expect(getExecutionMetadata(received)?.fromInterface).toBe(true);
 		expect(JSON.parse(JSON.stringify(received))).toEqual({
 			id: "node-return-request",
 			payload: { order: "A-1", quantity: 2, receipt: FLOW_PATH },

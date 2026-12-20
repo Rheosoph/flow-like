@@ -1,7 +1,7 @@
 use crate::types::handles::AutomationSession;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic},
+    node::{Node, NodeEffect, NodeLogic},
     variable::VariableType,
 };
 use flow_like_catalog_core::FlowPath;
@@ -26,20 +26,11 @@ impl NodeLogic for TakeSnapshotNode {
             "Captures a screen snapshot and saves to file",
             "Automation/RPA",
         );
+        node.set_effects(&[NodeEffect::UntrustedInput, NodeEffect::WritesData]);
         node.set_version(1);
         node.set_flowscript_name("rpa", "takeSnapshot");
         node.add_icon("/flow/icons/rpa.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(2)
-                .set_security(4)
-                .set_performance(6)
-                .set_governance(5)
-                .set_reliability(7)
-                .set_cost(7)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);

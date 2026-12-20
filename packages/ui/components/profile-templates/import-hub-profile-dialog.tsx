@@ -4,9 +4,11 @@ import { type FallbackTranslate, useTranslation } from "@flow-like/locales";
 import { Download, Loader2, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import { describeProfileTheme } from "../../lib/profile-themes";
 import type { IProfile } from "../../lib/schema/profile/profile";
 import { useBackend } from "../../state/backend-state";
 import type { IInstantiateProfileTemplateResponse } from "../../state/backend-state/user-state";
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import {
 	Dialog,
@@ -20,6 +22,7 @@ import {
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { Textarea } from "../ui/textarea";
+import { visibleProfileTags } from "./profile-template-model";
 import { ProfileTemplatePicker } from "./profile-template-picker";
 
 export function formatImportSummaryMessage(
@@ -132,18 +135,29 @@ export function ImportHubProfileDialog({
 	const [loading, setLoading] = useState(false);
 	const [loadError, setLoadError] = useState<string | null>(null);
 	const [selectedId, setSelectedId] = useState<string | null>(null);
-	const [nameOverride, setNameOverride] = useState("");
-	const [descriptionOverride, setDescriptionOverride] = useState("");
+	const [nameOverride, setNameOverride] = useState<string>();
+	const [descriptionOverride, setDescriptionOverride] = useState<string>();
 	const [importing, setImporting] = useState(false);
 	const [importError, setImportError] = useState<string | null>(null);
 	const busyRef = useRef(false);
 	const loadSequenceRef = useRef(0);
-	const appliedSelectionRef = useRef<string | null>(null);
+	const titleRef = useRef<HTMLHeadingElement>(null);
 
 	const selectedTemplate = useMemo(
 		() => templates.find((item) => templateKey(item) === selectedId) ?? null,
 		[templates, selectedId],
 	);
+
+	const name = nameOverride ?? selectedTemplate?.name ?? "";
+	const description =
+		descriptionOverride ?? selectedTemplate?.description ?? "";
+	const theme = describeProfileTheme(selectedTemplate?.theme);
+
+	const resetOverrides = useCallback(() => {
+		setNameOverride(undefined);
+		setDescriptionOverride(undefined);
+		setImportError(null);
+	}, []);
 
 	const loadTemplates = useCallback(
 		async (hubToFetch?: string) => {
@@ -159,6 +173,7 @@ export function ImportHubProfileDialog({
 			}
 			setLoading(true);
 			setLoadError(null);
+			resetOverrides();
 			try {
 				const fetched = await backend.userState.getProfileTemplates(
 					allowCustomHub ? hubToFetch?.trim() || undefined : undefined,
@@ -188,7 +203,7 @@ export function ImportHubProfileDialog({
 				if (sequence === loadSequenceRef.current) setLoading(false);
 			}
 		},
-		[allowCustomHub, backend.userState, t],
+		[allowCustomHub, backend.userState, resetOverrides, t],
 	);
 
 	const loadTemplatesRef = useRef(loadTemplates);
@@ -201,20 +216,8 @@ export function ImportHubProfileDialog({
 		}
 		setHubInput(defaultHub);
 		setActiveHub(defaultHub);
-		setNameOverride("");
-		setDescriptionOverride("");
-		setImportError(null);
-		appliedSelectionRef.current = null;
 		void loadTemplatesRef.current(defaultHub);
 	}, [open, defaultHub]);
-
-	useEffect(() => {
-		const key = selectedTemplate ? templateKey(selectedTemplate) : null;
-		if (appliedSelectionRef.current === key) return;
-		appliedSelectionRef.current = key;
-		setNameOverride(selectedTemplate?.name ?? "");
-		setDescriptionOverride(selectedTemplate?.description ?? "");
-	}, [selectedTemplate]);
 
 	const handleImport = async () => {
 		if (!selectedId || busyRef.current) return;
@@ -227,7 +230,7 @@ export function ImportHubProfileDialog({
 			);
 			return;
 		}
-		const trimmedName = nameOverride.trim();
+		const trimmedName = name.trim();
 		if (!trimmedName) {
 			setImportError(
 				t(
@@ -246,7 +249,7 @@ export function ImportHubProfileDialog({
 				{
 					template_id: selectedId,
 					name: trimmedName,
-					description: descriptionOverride.trim() || null,
+					description: description.trim() || null,
 				},
 				hubArg,
 			);
@@ -282,22 +285,32 @@ export function ImportHubProfileDialog({
 				if (!busyRef.current) onOpenChange(nextOpen);
 			}}
 		>
-			<DialogContent className="flex max-h-[90vh] max-w-3xl flex-col gap-4 overflow-hidden">
-				<DialogHeader>
-					<DialogTitle>
+			<DialogContent
+				className="gap-0 overflow-hidden rounded-2xl bg-card p-0 sm:max-w-[min(54rem,calc(100%-2rem))]"
+				onOpenAutoFocus={(event) => {
+					event.preventDefault();
+					titleRef.current?.focus();
+				}}
+			>
+				<DialogHeader className="gap-1.5 border-b px-5 py-4 pr-12 text-left sm:px-6 sm:py-5 sm:pr-12">
+					<DialogTitle
+						ref={titleRef}
+						tabIndex={-1}
+						className="text-xl leading-tight outline-none"
+					>
 						{t("profileTemplates.import.title", "Import hub profile")}
 					</DialogTitle>
 					<DialogDescription>
 						{t(
 							"profileTemplates.import.description",
-							"Create a new workspace profile from a pre-configured hub starter template, including its theme, models, apps, and starter bots.",
+							"Choose a starter profile and adjust its name and description before importing.",
 						)}
 					</DialogDescription>
 				</DialogHeader>
 
 				{allowCustomHub && (
-					<div className="flex flex-col gap-2 sm:flex-row sm:items-end">
-						<div className="flex-1 space-y-1.5">
+					<div className="flex shrink-0 items-end gap-2 border-b px-5 py-3 sm:px-6">
+						<div className="min-w-0 flex-1 space-y-1.5">
 							<Label htmlFor="import-profile-hub-url">
 								{t("profileTemplates.import.hubUrl", "Hub API URL")}
 							</Label>
@@ -314,20 +327,26 @@ export function ImportHubProfileDialog({
 						<Button
 							type="button"
 							variant="outline"
+							title={t(
+								"profileTemplates.import.loadTemplates",
+								"Load templates",
+							)}
 							disabled={loading || importing}
 							onClick={loadHub}
 						>
 							<RefreshCw
 								className={loading ? "h-4 w-4 animate-spin" : "h-4 w-4"}
 							/>
-							{t("profileTemplates.import.loadTemplates", "Load templates")}
+							<span className="sr-only sm:not-sr-only">
+								{t("profileTemplates.import.loadTemplates", "Load templates")}
+							</span>
 						</Button>
 					</div>
 				)}
 
-				<div className="min-h-0 flex-1 space-y-4 overflow-y-auto pr-1">
+				<div className="min-h-0 overflow-y-auto overscroll-contain md:flex md:max-h-[32rem] md:overflow-hidden">
 					{loadError ? (
-						<div className="space-y-3 rounded-xl border border-destructive/40 bg-destructive/5 p-4 text-sm">
+						<div className="m-5 flex-1 space-y-3 overflow-y-auto rounded-xl border border-destructive/40 bg-destructive/5 p-4 text-sm [overflow-wrap:anywhere]">
 							<p className="text-destructive">{loadError}</p>
 							<Button
 								type="button"
@@ -343,53 +362,100 @@ export function ImportHubProfileDialog({
 							mode="single"
 							templates={templates}
 							selectedId={selectedId}
-							onSelect={setSelectedId}
+							onSelect={(id) => {
+								if (id === selectedId) return;
+								setSelectedId(id);
+								resetOverrides();
+							}}
+							disabled={importing}
 							loading={loading}
+							className={
+								templates.length || loading
+									? "p-3 md:w-[42%] md:shrink-0 md:overflow-y-auto md:p-4"
+									: "m-5 flex-1"
+							}
 						/>
 					)}
 
-					{selectedTemplate && (
-						<div className="grid gap-4 rounded-xl border bg-muted/20 p-4 sm:grid-cols-2">
-							<div className="space-y-1.5">
-								<Label htmlFor="import-profile-name">
-									{t("profileTemplates.import.nameLabel", "Profile name")}
-								</Label>
-								<Input
-									id="import-profile-name"
-									maxLength={100}
-									disabled={importing}
-									value={nameOverride}
-									onChange={(event) => setNameOverride(event.target.value)}
-								/>
+					{loading ? (
+						<div className="hidden h-[26rem] flex-1 border-l bg-muted/20 md:block" />
+					) : (
+						selectedTemplate && (
+							<div className="min-w-0 flex-1 space-y-4 border-t bg-muted/20 p-5 md:overflow-y-auto md:border-t-0 md:border-l md:p-6">
+								{selectedTemplate.thumbnail && (
+									<img
+										className="hidden aspect-[2.8] w-full rounded-xl object-cover md:[@media(min-height:40rem)]:block"
+										src={selectedTemplate.thumbnail}
+										alt=""
+									/>
+								)}
+								<div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+									<span className="mr-auto flex min-w-0 items-center gap-1.5 [overflow-wrap:anywhere]">
+										<span
+											aria-hidden
+											className="size-2.5 shrink-0 rounded-full bg-primary"
+											style={{ backgroundColor: theme.primary }}
+										/>
+										{theme.label}
+									</span>
+									{visibleProfileTags(selectedTemplate.tags)
+										.slice(0, 3)
+										.map((tag) => (
+											<Badge
+												key={tag}
+												variant="secondary"
+												className="max-w-full whitespace-normal break-all text-[11px] font-medium"
+											>
+												{tag}
+											</Badge>
+										))}
+								</div>
+								<div className="space-y-1.5">
+									<Label htmlFor="import-profile-name">
+										{t("profileTemplates.import.nameLabel", "Profile name")}
+									</Label>
+									<Input
+										id="import-profile-name"
+										className="bg-card"
+										maxLength={100}
+										disabled={importing}
+										value={name}
+										onChange={(event) => setNameOverride(event.target.value)}
+									/>
+								</div>
+								<div className="space-y-1.5">
+									<Label htmlFor="import-profile-description">
+										{t(
+											"profileTemplates.import.descriptionLabel",
+											"Description (optional)",
+										)}
+									</Label>
+									<Textarea
+										id="import-profile-description"
+										rows={3}
+										className="field-sizing-fixed resize-none bg-card leading-5"
+										disabled={importing}
+										value={description}
+										onChange={(event) =>
+											setDescriptionOverride(event.target.value)
+										}
+									/>
+								</div>
 							</div>
-							<div className="space-y-1.5">
-								<Label htmlFor="import-profile-description">
-									{t(
-										"profileTemplates.import.descriptionLabel",
-										"Description (optional)",
-									)}
-								</Label>
-								<Textarea
-									id="import-profile-description"
-									rows={2}
-									disabled={importing}
-									value={descriptionOverride}
-									onChange={(event) =>
-										setDescriptionOverride(event.target.value)
-									}
-								/>
-							</div>
-						</div>
+						)
 					)}
 				</div>
 
 				{importError && (
-					<p role="alert" className="text-sm text-destructive">
+					<p
+						role="alert"
+						className="max-h-24 overflow-y-auto px-5 py-2 text-sm text-destructive [overflow-wrap:anywhere]"
+					>
 						{importError}
 					</p>
 				)}
 
-				<DialogFooter>
+				<DialogFooter className="flex-row justify-end border-t px-5 py-3 sm:px-6 sm:py-4">
 					<DialogClose asChild>
 						<Button type="button" variant="ghost" disabled={importing}>
 							{t("profileTemplates.import.cancel", "Cancel")}
@@ -397,9 +463,7 @@ export function ImportHubProfileDialog({
 					</DialogClose>
 					<Button
 						type="button"
-						disabled={
-							loading || importing || !selectedId || !nameOverride.trim()
-						}
+						disabled={loading || importing || !selectedId || !name.trim()}
 						onClick={handleImport}
 					>
 						{importing ? (

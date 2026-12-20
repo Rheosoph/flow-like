@@ -110,6 +110,14 @@ pub fn verify_session(token: &str) -> Result<SessionClaims, BackendJwtError> {
 /// This untrusted inspection can only deny ordinary-user authentication. Device
 /// routes still verify signatures, profiles, current registry state and DPoP.
 pub fn is_device_credential(token: &str) -> bool {
+    is_reserved_credential(token, |_| false)
+}
+
+/// Check other non-user JOSE profiles in the same pass through the request header.
+pub(crate) fn is_reserved_credential(
+    token: &str,
+    other_profile: impl FnOnce(&str) -> bool,
+) -> bool {
     let token = token.strip_prefix("DPoP ").unwrap_or(token);
     if token.len() > 16_384 {
         return false;
@@ -121,6 +129,7 @@ pub fn is_device_credential(token: &str) -> bool {
             typ.starts_with("flow-like-device-")
                 || typ.starts_with("flow-like-instance-")
                 || typ == "dpop+jwt"
+                || other_profile(&typ)
         })
     {
         return true;

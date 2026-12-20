@@ -11,13 +11,7 @@
 		"isPublished": true,
 		"iconUrl": null,
 		"bannerUrl": null,
-		"tags": [
-			"pages",
-			"widgets",
-			"chat",
-			"interfaces",
-			"a2ui"
-		],
+		"tags": ["pages", "widgets", "chat", "interfaces", "a2ui"],
 		"position": 9,
 		"description": "Build a page with live data, clear states and a working action.",
 		"longDescription": "35 minutes required. Prerequisite: Events. Build one small queue page and connect its Refresh action. Optional classes add 10 minutes for reusable widgets, 8 minutes for chat styling and 15 minutes for a human approval prototype. Use a scratch app; the exercises do not send messages or change business records.",
@@ -82,9 +76,7 @@
 											"label": "A Cron Event."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							}
 						],
@@ -123,9 +115,7 @@
 											"label": "The /status data entry and the status component binding path."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							}
 						],
@@ -164,9 +154,7 @@
 											"label": "Create another UI route for the same page."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							}
 						],
@@ -213,9 +201,7 @@
 											"label": "Each page duplicates the Widget definition."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							}
 						],
@@ -254,9 +240,7 @@
 											"label": "The preset CSS replaces the customized editor contents."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							}
 						],
@@ -295,9 +279,7 @@
 											"label": "Yes. UI disabled state is the authoritative record."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							}
 						],
@@ -344,9 +326,7 @@
 											"label": "The app-wide Widget registry name."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							},
 							{
@@ -371,9 +351,7 @@
 											"label": "Readable field or status error text associated with the failed input."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							},
 							{
@@ -398,9 +376,7 @@
 											"label": "A second client-only disabled flag."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							},
 							{
@@ -429,10 +405,7 @@
 											"label": "The active theme and the Widget library’s sort order."
 										}
 									],
-									"correct": [
-										"surface",
-										"path"
-									]
+									"correct": ["surface", "path"]
 								}
 							}
 						],

@@ -1,4 +1,3 @@
-use crate::utils::pure_scores;
 use flow_like::flow::{
     board::Board,
     execution::context::ExecutionContext,
@@ -37,8 +36,6 @@ impl NodeLogic for ZipArrayNode {
         node.set_flowscript_name("array", "zip");
         node.set_receiver("array_first");
         node.add_icon("/flow/icons/grip.svg");
-        node.set_scores(pure_scores());
-
         node.add_input_pin("array_first", "First", "First Array", VariableType::Generic)
             .set_value_type(ValueType::Array)
             .set_options(
@@ -108,8 +105,6 @@ impl NodeLogic for SumFieldArrayNode {
         node.set_flowscript_name("array", "sumField");
         node.set_receiver("array_in");
         node.add_icon("/flow/icons/sigma.svg");
-        node.set_scores(pure_scores());
-
         node.add_input_pin("array_in", "Array", "Your Array", VariableType::Generic)
             .set_value_type(ValueType::Array)
             .set_options(

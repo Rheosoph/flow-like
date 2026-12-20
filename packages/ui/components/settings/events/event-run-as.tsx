@@ -42,6 +42,7 @@ import type { useSinkActivation } from "./use-sink-activation";
 export type EventRunAs =
 	| { kind: "bound"; userId: string }
 	| { kind: "released" }
+	| { kind: "dormant" }
 	| { kind: "legacy" }
 	| { kind: "unbound" };
 
@@ -128,6 +129,8 @@ export function eventRunAs(
 ): EventRunAs | null {
 	const userId = status?.run_as_user_id;
 	if (!status || userId === undefined) return null;
+	if (status.paused_reason === "dormant" && !status.active)
+		return event.active ? { kind: "dormant" } : null;
 	if (userId) return status.active ? { kind: "bound", userId } : null;
 	if (status.legacy_token) return status.active ? { kind: "legacy" } : null;
 	if (status.active) return { kind: "unbound" };
@@ -314,6 +317,24 @@ export function RunAsChip({
 			</span>
 		);
 	}
+	if (runAs.kind === "dormant") {
+		const dormant = t(
+			"dormantPausedChip",
+			"Paused: nobody used this app for 30 days",
+		);
+		return (
+			<span
+				data-run-as="dormant"
+				title={dormant}
+				className={cn(
+					className,
+					"max-w-56 truncate bg-warning-bg text-warning",
+				)}
+			>
+				{dormant}
+			</span>
+		);
+	}
 	if (runAs.kind === "legacy") {
 		const legacy = t(
 			"legacyTokenNotice",
@@ -405,6 +426,29 @@ export function EventRunAsNotice({
 				)}
 			</p>
 		);
+	if (runAs.kind === "dormant")
+		return (
+			<Banner
+				tone="warning"
+				className="basis-full"
+				title={t(
+					"dormantPausedChip",
+					"Paused: nobody used this app for 30 days",
+				)}
+				actions={
+					<TurnOnButton
+						{...turnOn}
+						label={t("resumeSchedules", "Resume schedules")}
+						onClick={onTurnOn}
+					/>
+				}
+			>
+				{t(
+					"dormantEventsPausedDetail",
+					"Nobody opened this app for 30 days, so its schedules were paused. Resume them to run again.",
+				)}
+			</Banner>
+		);
 	if (runAs.kind !== "released") return null;
 	return (
 		<Banner
@@ -425,6 +469,54 @@ export function EventRunAsNotice({
 			{t(
 				"runsWithoutAUserHint",
 				"Saving it or turning it on again runs it as you.",
+			)}
+		</Banner>
+	);
+}
+
+/** The list's banner for schedules the hub paused because nobody used the app. */
+export function DormantEventsBanner({
+	events,
+	pendingId,
+	canWrite,
+	writeDeniedMessage,
+	onResume,
+}: Readonly<{
+	events: IEvent[];
+	pendingId: string | null;
+	canWrite: boolean;
+	writeDeniedMessage: string;
+	onResume: (event: IEvent) => unknown;
+}>) {
+	const { t } = useTranslation("settings");
+	if (events.length === 0) return null;
+	return (
+		<Banner
+			tone="warning"
+			className="shrink-0"
+			title={t("dormantEventsPausedTitle", "Schedules paused for inactivity")}
+			actions={
+				<Button
+					variant="outline"
+					size="sm"
+					disabled={pendingId !== null || !canWrite}
+					title={canWrite ? undefined : writeDeniedMessage}
+					onClick={async () => {
+						for (const event of events) await onResume(event);
+					}}
+				>
+					{pendingId !== null ? (
+						<Loader2Icon className="h-4 w-4 animate-spin" />
+					) : (
+						<PlayIcon className="h-4 w-4" />
+					)}
+					{t("resumeSchedules", "Resume schedules")}
+				</Button>
+			}
+		>
+			{t(
+				"dormantEventsPausedDetail",
+				"Nobody opened this app for 30 days, so its schedules were paused. Resume them to run again.",
 			)}
 		</Banner>
 	);

@@ -1,6 +1,6 @@
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::{PinOptions, ValueType},
     variable::VariableType,
 };
@@ -189,16 +189,6 @@ impl NodeLogic for OsrmTripNode {
         )
         .set_value_type(ValueType::Array);
         geometry_output(&mut node, "waypoint_geometries", "Waypoint Geometries", "Snapped Point geometries in the same order as Waypoints. Use waypoint_index in Waypoints for the optimized visit order.", Some(GeometryKind::Point)).set_value_type(ValueType::Array);
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(7)
-                .set_security(9)
-                .set_performance(6)
-                .set_reliability(8)
-                .set_cost(10)
-                .build(),
-        );
 
         node
     }

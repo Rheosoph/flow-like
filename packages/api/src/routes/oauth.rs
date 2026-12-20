@@ -17,6 +17,7 @@ use crate::runtime_config::OAuthProviderConfig;
 use crate::state::AppState;
 
 mod connections;
+pub(crate) mod mcp;
 
 // Every handler here skips its `request` argument: the bodies carry live
 // credentials (authorization codes, refresh tokens, access tokens, device

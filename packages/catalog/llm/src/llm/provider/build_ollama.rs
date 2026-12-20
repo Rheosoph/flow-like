@@ -4,7 +4,7 @@ use flow_like::{
     bit::{Bit, BitModelClassification, VLMParameters},
     flow::{
         execution::context::ExecutionContext,
-        node::{Node, NodeLogic, NodeScores},
+        node::{Node, NodeLogic},
         variable::VariableType,
     },
 };
@@ -36,17 +36,6 @@ impl NodeLogic for BuildOllamaNode {
         node.set_flowscript_name("ai.provider", "ollama");
         node.add_icon("/flow/icons/find_model.svg");
         node.set_version(4);
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(9)
-                .set_security(8)
-                .set_performance(6)
-                .set_governance(8)
-                .set_reliability(7)
-                .set_cost(9)
-                .build(),
-        );
 
         node.add_input_pin(
             "exec_in",

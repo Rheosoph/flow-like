@@ -1,4 +1,3 @@
-use crate::utils::pure_scores;
 use flow_like::flow::{
     execution::context::ExecutionContext,
     node::{Node, NodeLogic},
@@ -9,8 +8,6 @@ use flow_like_types::{async_trait, json::json};
 fn uuid_node(id: &str, label: &str, description: &str) -> Node {
     let mut node = Node::new(id, label, description, "Utils");
     node.add_icon("/flow/icons/hash.svg");
-    node.set_scores(pure_scores());
-
     node.add_input_pin("exec_in", "In", "Trigger Pin", VariableType::Execution);
     node.add_input_pin(
         "uppercase",

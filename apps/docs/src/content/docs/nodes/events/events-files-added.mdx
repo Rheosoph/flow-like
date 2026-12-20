@@ -1,0 +1,24 @@
+---
+title: "Files Added to Folder Event Node"
+description: "Files Added to Folder Event Flow-Like node: Run a server workflow when files are added to a folder of this app's storage, instead of checking the folder on a schedule."
+sidebar:
+  label: "Files Added to Folder Event"
+head:
+  - tag: meta
+    attrs:
+      name: keywords
+      content: "Files Added to Folder Event, Files Added to Folder Event node, Flow-Like node, Flow-Like node catalog, workflow automation node, Events, data, events_files_added, pins, schemas, effects"
+  - tag: meta
+    attrs:
+      property: article:section
+      content: "Events"
+  - tag: script
+    attrs:
+      type: application/ld+json
+    content: "{\"@context\":\"https://schema.org\",\"@type\":\"TechArticle\",\"headline\":\"Files Added to Folder Event Node\",\"name\":\"Files Added to Folder Event\",\"description\":\"Files Added to Folder Event Flow-Like node: Run a server workflow when files are added to a folder of this app's storage, instead of checking the folder on a schedule.\",\"url\":\"https://docs.flow-like.com/nodes/events/events-files-added/\",\"isPartOf\":{\"@type\":\"CollectionPage\",\"name\":\"Flow-Like Node Catalog\",\"url\":\"https://docs.flow-like.com/nodes/overview/\"},\"about\":\"Events\",\"keywords\":\"Files Added to Folder Event, Files Added to Folder Event node, Flow-Like node, Flow-Like node catalog, workflow automation node, Events, data, events_files_added, pins, schemas, effects\",\"programmingLanguage\":\"Rust\",\"mainEntity\":{\"@type\":\"SoftwareSourceCode\",\"name\":\"Files Added to Folder Event\",\"description\":\"Run a server workflow when files are added to a folder of this app's storage, instead of checking the folder on a schedule. Uploads, files flows write and files written again under the same name start it. While a run is queued or running, files added meanwhile start one follow-up run when it ends that lists them, and an Event that starts more than 120 runs in an hour pauses until the hour ends. Storage does not say which run wrote a file, so files a run of this Event writes into its own folder start it once more: write results to another folder. On self-hosted Docker and Kubernetes servers new files are found every 15 minutes.\",\"codeSampleType\":\"Flow-Like node\",\"runtimePlatform\":\"Flow-Like\",\"programmingLanguage\":\"Rust\"}}"
+---
+
+import { NodeReference } from "../../../../components/node-docs/NodeReference";
+import { nodesBySlug } from "../../../../generated/catalog-nodes";
+
+<NodeReference node={nodesBySlug["nodes/events/events-files-added"]} />

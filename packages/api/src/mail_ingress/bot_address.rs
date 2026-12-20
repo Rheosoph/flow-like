@@ -4,7 +4,7 @@
 //! event's, and only the same bot may take it back until the quarantine ends.
 
 use super::{
-    address::{domain, normalize_alias},
+    address::{domain, normalize_alias, reject_tagged_alias},
     digest,
     limits::{self, Counter, Window},
     now, statement,
@@ -354,6 +354,7 @@ pub(crate) async fn claim_in<C: ConnectionTrait>(
     bot_id: &str,
     address: &str,
 ) -> Result<(), ApiError> {
+    reject_tagged_alias(address)?;
     release_in(db, bot_id).await?;
     let timestamp = now();
     let result = db
@@ -404,13 +405,16 @@ pub async fn claim_bot_address(
         return Ok(Json(view(&state, &bot, current)));
     }
     let change = Change::reserve(&state, &bot.id).await?;
+    let audit = crate::audit::TxnAudit::resolve(&state, &user).await;
     let claimed = state
         .transaction(|txn| {
-            let (owner, bot_id, address) = (sub.clone(), bot.id.clone(), address.clone());
+            let (owner, bot_id, address, audit) =
+                (sub.clone(), bot.id.clone(), address.clone(), audit.clone());
             Box::pin(async move {
                 lock_bot(txn, &bot_id).await?;
                 owned_bot(txn, &owner, &bot_id).await?;
                 claim_in(txn, &bot_id, &address).await?;
+                crate::audit_in!(txn, audit, "bot.email-address.claim", "Bot", bot_id)?;
                 Ok::<_, ApiError>(())
             })
         })
@@ -419,7 +423,6 @@ pub async fn claim_bot_address(
         change.refund(&state).await;
         return Err(error);
     }
-    crate::audit!(state, user, "bot.email-address.claim", "Bot", bot.id);
     Ok(Json(view(&state, &bot, Some(address))))
 }
 
@@ -443,8 +446,17 @@ pub async fn release_bot_address(
 ) -> Result<StatusCode, ApiError> {
     let sub = user.sub()?;
     let bot = owned_bot(&state.db, &sub, &bot_id).await?;
-    release_in(&state.db, &bot.id).await?;
-    crate::audit!(state, user, "bot.email-address.release", "Bot", bot.id);
+    let audit = crate::audit::TxnAudit::resolve(&state, &user).await;
+    state
+        .transaction(|txn| {
+            let (bot_id, audit) = (bot.id.clone(), audit.clone());
+            Box::pin(async move {
+                release_in(txn, &bot_id).await?;
+                crate::audit_in!(txn, audit, "bot.email-address.release", "Bot", bot_id)?;
+                Ok::<_, ApiError>(())
+            })
+        })
+        .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

@@ -162,7 +162,7 @@ async fn create_app_from_template(ctx: &Ctx, args: &Value) -> Result<Value, Stri
                 Some(&json!({
                     "name": board.name,
                     "description": board.description,
-                    "log_level": board.log_level,
+                    "log_level": LogLevel::Info,
                     "stage": "Dev",
                     "execution_mode": board.execution_mode,
                     "template": board,
@@ -196,7 +196,7 @@ async fn create_app_from_template(ctx: &Ctx, args: &Value) -> Result<Value, Stri
         Some(board_id.clone()),
         board.name.clone(),
         board.description.clone(),
-        Some(board.log_level).or(Some(LogLevel::Debug)),
+        Some(LogLevel::Info),
         Some(ExecutionStage::Dev),
         Some(board.execution_mode.clone()),
         authoritative,

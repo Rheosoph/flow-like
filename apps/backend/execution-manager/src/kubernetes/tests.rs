@@ -171,6 +171,7 @@ fn config() -> Config {
         memory_mb: 1024,
         cpus: 1,
         tmp_mb: 256,
+        package_cache_mb: 2048,
         runs_per_slot: 1,
         run_memory_mb: 512,
         shared_memory_mb: None,
@@ -570,6 +571,25 @@ async fn waiting_runs_get_slots_started_for_them_beyond_the_warm_reserve() {
         assert_eq!(state.active.len(), 4);
         assert_eq!(state.waiting_runs(), 0);
     }
+    manager.stopping.cancel();
+}
+
+#[tokio::test]
+async fn a_manager_without_a_warm_reserve_starts_slots_only_for_waiting_runs() {
+    let mut config = config();
+    let common = Arc::make_mut(&mut config.common);
+    common.admission_wait = 30;
+    common.warm_pool_size = 0;
+    let (manager, kube, _) = controller_with(config);
+    tokio::spawn(manager.clone().refill());
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    {
+        let state = manager.state.lock().unwrap();
+        assert_eq!(state.warm.len() + state.creating, 0);
+    }
+    assert!(kube.objects.lock().unwrap().is_empty());
+    let _reserved = reserve_all(&manager, 2).await;
+    assert_eq!(manager.state.lock().unwrap().active.len(), 2);
     manager.stopping.cancel();
 }
 

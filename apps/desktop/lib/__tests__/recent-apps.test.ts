@@ -1,9 +1,9 @@
-import { afterEach, describe, expect, test, vi } from "vitest";
 import {
 	readRecentApps,
-	recordRecentApp,
 	recentAppsKey,
+	recordRecentApp,
 } from "@flow-like/flow-like-ui/lib/recent-apps";
+import { afterEach, describe, expect, test, vi } from "vitest";
 
 afterEach(() => vi.unstubAllGlobals());
 function storage() {

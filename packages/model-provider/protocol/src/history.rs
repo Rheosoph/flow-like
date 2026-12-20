@@ -1038,6 +1038,29 @@ impl std::str::FromStr for HistoryThinking {
     }
 }
 
+/// A kind of output a model answers with. Text is always produced; `Image` and `Audio` need a
+/// model that makes them.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[serde(rename_all = "lowercase")]
+pub enum OutputModality {
+    Text,
+    Image,
+    Audio,
+}
+
+/// How a model that speaks answers. The spoken answer arrives as one WAV content part
+/// ([`STREAMED_AUDIO_SAMPLE_RATE`] Hz, mono, 16-bit) and its transcript as the message text.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+pub struct AudioOutput {
+    /// A voice the provider offers, such as `alloy` or `marin` on OpenAI.
+    pub voice: String,
+}
+
+pub const DEFAULT_AUDIO_VOICE: &str = "alloy";
+
+/// Sample rate of the PCM16 audio that OpenAI-compatible chat models stream.
+pub const STREAMED_AUDIO_SAMPLE_RATE: u32 = 24_000;
+
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone)]
 pub struct History {
     pub model: String,
@@ -1092,6 +1115,14 @@ pub struct History {
 
     #[serde(skip_serializing_if = "Option::is_none")]
     pub usage: Option<Usage>,
+
+    /// Output besides text. `None` or text alone asks for text only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modalities: Option<Vec<OutputModality>>,
+
+    /// The voice of a spoken answer; read only when `modalities` contains `audio`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio: Option<AudioOutput>,
 }
 
 impl History {
@@ -1116,7 +1147,42 @@ impl History {
             tools: None,
             tool_choice: None,
             usage: None,
+            modalities: None,
+            audio: None,
         }
+    }
+
+    /// Whether the request asks the model to answer with `modality`.
+    pub fn wants_output(&self, modality: OutputModality) -> bool {
+        self.modalities
+            .as_ref()
+            .is_some_and(|modalities| modalities.contains(&modality))
+    }
+
+    /// Asks for text plus `media`; an empty `media` returns to text only.
+    pub fn set_output_modalities(&mut self, media: &[OutputModality], voice: Option<String>) {
+        let mut modalities = vec![OutputModality::Text];
+        for modality in media {
+            if !modalities.contains(modality) {
+                modalities.push(*modality);
+            }
+        }
+        let speaks = modalities.contains(&OutputModality::Audio);
+        self.modalities = (modalities.len() > 1).then_some(modalities);
+        self.audio = speaks.then(|| AudioOutput {
+            voice: voice
+                .map(|voice| voice.trim().to_string())
+                .filter(|voice| !voice.is_empty())
+                .unwrap_or_else(|| DEFAULT_AUDIO_VOICE.to_string()),
+        });
+    }
+
+    /// The voice a spoken answer uses.
+    pub fn audio_voice(&self) -> &str {
+        self.audio
+            .as_ref()
+            .map(|audio| audio.voice.as_str())
+            .unwrap_or(DEFAULT_AUDIO_VOICE)
     }
 
     pub fn push_message(&mut self, message: HistoryMessage) {
@@ -1446,6 +1512,22 @@ impl History {
 
         if let Some(preset) = self.preset.as_ref() {
             map.insert("preset".to_string(), json::json!(preset));
+        }
+
+        if let Some(modalities) = self.modalities.as_ref().filter(|modalities| {
+            modalities
+                .iter()
+                .any(|modality| *modality != OutputModality::Text)
+        }) {
+            map.insert("modalities".to_string(), json::to_value(modalities)?);
+        }
+
+        // OpenAI-compatible chat streams spoken answers only as PCM16.
+        if self.wants_output(OutputModality::Audio) {
+            map.insert(
+                "audio".to_string(),
+                json::json!({"voice": self.audio_voice(), "format": "pcm16"}),
+            );
         }
 
         if map.is_empty() {
@@ -1972,5 +2054,55 @@ mod tests {
         let definitions = history.tools_to_rig().expect("rig tools");
 
         assert_eq!(definitions[0].parameters, parameters);
+    }
+
+    #[test]
+    fn output_modalities_reach_the_request_in_openai_vocabulary() {
+        let mut history = History::new("m".to_string(), Vec::new());
+        history.stream = None;
+        assert_eq!(history.build_additional_params().unwrap(), None);
+
+        history.set_output_modalities(&[OutputModality::Audio, OutputModality::Image], None);
+        let params = history.build_additional_params().unwrap().unwrap();
+        assert_eq!(
+            params["modalities"],
+            json::json!(["text", "audio", "image"])
+        );
+        assert_eq!(
+            params["audio"],
+            json::json!({"voice": DEFAULT_AUDIO_VOICE, "format": "pcm16"})
+        );
+
+        history.set_output_modalities(&[OutputModality::Image], Some("marin".to_string()));
+        let params = history.build_additional_params().unwrap().unwrap();
+        assert_eq!(params["modalities"], json::json!(["text", "image"]));
+        assert!(params.get("audio").is_none());
+        assert!(history.audio.is_none());
+
+        history.set_output_modalities(&[], Some("marin".to_string()));
+        assert!(history.modalities.is_none());
+        assert_eq!(history.build_additional_params().unwrap(), None);
+    }
+
+    #[test]
+    fn histories_without_output_modalities_keep_their_wire_shape() {
+        let history = History::new("m".to_string(), Vec::new());
+        let value = json::to_value(&history).unwrap();
+        assert!(value.get("modalities").is_none());
+        assert!(value.get("audio").is_none());
+
+        let old: History = json::from_value(json::json!({
+            "model": "m", "messages": [], "preset": null
+        }))
+        .unwrap();
+        assert!(old.modalities.is_none() && old.audio.is_none());
+
+        let spoken: History = json::from_value(json::json!({
+            "model": "m", "messages": [], "preset": null,
+            "modalities": ["text", "audio"], "audio": {"voice": "verse"}
+        }))
+        .unwrap();
+        assert!(spoken.wants_output(OutputModality::Audio));
+        assert_eq!(spoken.audio_voice(), "verse");
     }
 }

@@ -9,7 +9,8 @@ use serde::Serialize;
 use utoipa::ToSchema;
 
 use crate::{
-    audit_branch, ensure_permission,
+    audit::TxnAudit,
+    audit_branch_in, ensure_permission,
     entity::{app_group, app_group_member, sea_orm_active_enums::AppGroupMemberStatus},
     error::ApiError,
     middleware::jwt::AppUser,
@@ -140,7 +141,27 @@ pub async fn accept_group_request(
     active.status = Set(AppGroupMemberStatus::Active);
     active.approved_by_user_id = Set(permission.effective_user_id().ok());
     active.updated_at = Set(chrono::Utc::now().fixed_offset());
-    active.update(&state.db).await?;
+    let audit = TxnAudit::resolve(&state, &user).await;
+    state
+        .transaction(|txn| {
+            let active = active.clone();
+            let audit = audit.clone();
+            let app_id = app_id.clone();
+            let member_id = member_id.clone();
+            Box::pin(async move {
+                active.update(txn).await?;
+                audit_branch_in!(
+                    txn,
+                    audit,
+                    app_id,
+                    "app_group.request.accept",
+                    "AppGroupMember",
+                    member_id
+                )?;
+                Ok::<_, ApiError>(())
+            })
+        })
+        .await?;
 
     if let Some(group) = app_group::Entity::find_by_id(&group_id)
         .one(&state.db)
@@ -155,15 +176,6 @@ pub async fn accept_group_request(
         )
         .await;
     }
-
-    audit_branch!(
-        state,
-        user,
-        app_id,
-        "app_group.request.accept",
-        "AppGroupMember",
-        member_id
-    );
 
     Ok(Json(()))
 }
@@ -205,7 +217,27 @@ pub async fn decline_group_request(
 
     let group_id = member.group_id.clone();
     let active: app_group_member::ActiveModel = member.into();
-    active.delete(&state.db).await?;
+    let audit = TxnAudit::resolve(&state, &user).await;
+    state
+        .transaction(|txn| {
+            let active = active.clone();
+            let audit = audit.clone();
+            let app_id = app_id.clone();
+            let member_id = member_id.clone();
+            Box::pin(async move {
+                active.delete(txn).await?;
+                audit_branch_in!(
+                    txn,
+                    audit,
+                    app_id,
+                    "app_group.request.decline",
+                    "AppGroupMember",
+                    member_id
+                )?;
+                Ok::<_, ApiError>(())
+            })
+        })
+        .await?;
 
     if let Some(group) = app_group::Entity::find_by_id(&group_id)
         .one(&state.db)
@@ -224,15 +256,6 @@ pub async fn decline_group_request(
         )
         .await;
     }
-
-    audit_branch!(
-        state,
-        user,
-        app_id,
-        "app_group.request.decline",
-        "AppGroupMember",
-        member_id
-    );
 
     Ok(Json(()))
 }

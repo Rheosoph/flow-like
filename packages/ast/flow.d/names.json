@@ -1691,6 +1691,15 @@
     "class": "History",
     "category": "AI/Generative/History"
   },
+  "ai_generative_set_history_output_modalities": {
+    "qualified": "history::setOutputModalities",
+    "namespace": "history",
+    "alias": "setOutputModalities",
+    "flat": "aiGenerativeSetHistoryOutputModalities",
+    "receiver": "history",
+    "class": "History",
+    "category": "AI/Generative/History"
+  },
   "ai_generative_set_history_presence_penalty": {
     "qualified": "history::setPresencePenalty",
     "namespace": "history",
@@ -9134,6 +9143,15 @@
     "class": null,
     "category": "Events/Widget"
   },
+  "events_files_added": {
+    "qualified": "events::filesAdded",
+    "namespace": "events",
+    "alias": "filesAdded",
+    "flat": "eventsFilesAdded",
+    "receiver": null,
+    "class": null,
+    "category": "Events"
+  },
   "events_generic": {
     "qualified": "events::generic",
     "namespace": "events",
@@ -9184,6 +9202,15 @@
     "namespace": "events",
     "alias": "simple",
     "flat": "eventsSimple",
+    "receiver": null,
+    "class": null,
+    "category": "Events"
+  },
+  "events_table_rows_added": {
+    "qualified": "events::tableRowsAdded",
+    "namespace": "events",
+    "alias": "tableRowsAdded",
+    "flat": "eventsTableRowsAdded",
     "receiver": null,
     "class": null,
     "category": "Events"
@@ -17180,6 +17207,15 @@
     "class": null,
     "category": "Processing/Privacy"
   },
+  "publish_realtime_message": {
+    "qualified": "realtime::publish",
+    "namespace": "realtime",
+    "alias": "publish",
+    "flat": "publishRealtimeMessage",
+    "receiver": null,
+    "class": null,
+    "category": "Realtime"
+  },
   "purge_local_db": {
     "qualified": "db::purge",
     "namespace": "db",
@@ -19933,6 +19969,15 @@
     "receiver": null,
     "class": null,
     "category": "Video/Containers"
+  },
+  "video_render_film": {
+    "qualified": "video::renderFilm",
+    "namespace": "video",
+    "alias": "renderFilm",
+    "flat": "videoRenderFilm",
+    "receiver": null,
+    "class": null,
+    "category": "Video/Editing"
   },
   "video_shift_subtitle_file": {
     "qualified": "video::shiftSubtitleFile",

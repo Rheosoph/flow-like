@@ -1,5 +1,6 @@
 #[cfg(feature = "execute")]
 use flow_like::flow::execution::LogLevel;
+use flow_like::flow::node::NodeEffect;
 use flow_like::flow::{
     execution::context::ExecutionContext,
     node::{Node, NodeLogic},
@@ -31,6 +32,7 @@ impl NodeLogic for ImapDeleteMailNode {
             "Deletes a mail (by UID) from its current mailbox",
             "Email/IMAP",
         );
+        node.set_effects(&[NodeEffect::WritesData, NodeEffect::UsesCredentials]);
         node.set_flowscript_name("imap", "deleteMessage");
         node.set_receiver("email");
         node.add_icon("/flow/icons/mail.svg");

@@ -4,7 +4,7 @@ use super::paths::{
     child_folders, like_escape, normalize_folder, normalize_name, object_key, path_key,
 };
 use super::types::*;
-use crate::audit_branch;
+use crate::audit::TxnAudit;
 use crate::entity::sea_orm_active_enums::{
     AuditActorType, LockedEnforcement, LockedItemScope, LockedVersionStatus,
 };
@@ -13,6 +13,7 @@ use crate::error::ApiError;
 use crate::middleware::jwt::{AppPermissionResponse, AppUser, ExecutorUse};
 use crate::permission::role_permission::RolePermissions;
 use crate::state::AppState;
+use crate::{audit_branch, audit_branch_in};
 use axum::http::StatusCode;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{DateTime, Utc};
@@ -21,8 +22,8 @@ use flow_like_secrets::{ExposeSecret, SecretRef, SecretStore};
 use flow_like_types::create_id;
 use sea_orm::sea_query::{Expr, ExprTrait, Func};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, EntityTrait,
-    QueryFilter, QueryOrder, QuerySelect, Set, Statement,
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, DbErr,
+    EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set, Statement,
 };
 use std::collections::HashMap;
 use std::time::Duration;
@@ -549,6 +550,40 @@ pub async fn get(
     detail(state, caller, item).await
 }
 
+async fn item_at<C: ConnectionTrait>(
+    db: &C,
+    app_id: &str,
+    path_key: &str,
+) -> Result<Option<locked_item::Model>, ApiError> {
+    Ok(locked_item::Entity::find()
+        .filter(locked_item::Column::AppId.eq(app_id))
+        .filter(locked_item::Column::PathKey.eq(path_key))
+        .one(db)
+        .await?)
+}
+
+fn reusable(
+    item: locked_item::Model,
+    request: &CreateLockedUploadRequest,
+) -> Result<locked_item::Model, ApiError> {
+    if item.live_versions > 0 && request.if_exists == IfExists::Error {
+        Err(ApiError::conflict(format!(
+            "A locked file named '{}' already exists in this folder; upload a new version instead.",
+            item.name
+        )))
+    } else {
+        Ok(item)
+    }
+}
+
+/// The item an upload adds its version to.
+#[derive(Clone)]
+struct UploadTarget {
+    item: locked_item::Model,
+    /// Not stored yet: the upload's transaction inserts it with the version.
+    new: bool,
+}
+
 /// Reuses an item a previous upload created but never committed.
 async fn target_item(
     state: &AppState,
@@ -556,14 +591,14 @@ async fn target_item(
     app_id: &str,
     request: &CreateLockedUploadRequest,
     file_name: &str,
-) -> Result<locked_item::Model, ApiError> {
+) -> Result<UploadTarget, ApiError> {
     if let Some(item_id) = request.item_id.as_deref().filter(|id| !id.is_empty()) {
         let item =
             visible_item(state, caller, app_id, item_id, RolePermissions::WriteFiles).await?;
         if request.delete_after_retention {
             caller.may_purge(item.scope)?;
         }
-        return Ok(item);
+        return Ok(UploadTarget { item, new: false });
     }
     let scope = request.scope.unwrap_or(LockedItemScope::Project);
     if request.delete_after_retention {
@@ -573,54 +608,74 @@ async fn target_item(
     let folder = normalize_folder(request.folder.as_deref().unwrap_or_default())?;
     let name = normalize_name(request.name.as_deref().unwrap_or(file_name))?;
     let key = path_key(scope, owner.as_deref(), &folder, &name);
-    let existing = || {
-        locked_item::Entity::find()
-            .filter(locked_item::Column::AppId.eq(app_id))
-            .filter(locked_item::Column::PathKey.eq(&key))
-            .one(&state.db)
-    };
-    let check = |item: locked_item::Model| {
-        if item.live_versions > 0 && request.if_exists == IfExists::Error {
-            Err(ApiError::conflict(format!(
-                "A locked file named '{}' already exists in this folder; upload a new version instead.",
-                item.name
-            )))
-        } else {
-            Ok(item)
-        }
-    };
-    if let Some(item) = existing().await? {
-        return check(item);
+    if let Some(item) = item_at(&state.db, app_id, &key).await? {
+        return Ok(UploadTarget {
+            item: reusable(item, request)?,
+            new: false,
+        });
     }
     let at = db_time(now());
-    let created = locked_item::ActiveModel {
-        id: Set(create_id()),
-        app_id: Set(app_id.to_owned()),
-        scope: Set(scope),
-        owner_id: Set(owner),
-        path_key: Set(key.clone()),
-        name: Set(name),
-        folder: Set(folder),
-        content_type: Set(None),
-        latest_version: Set(0),
-        latest_size: Set(0),
-        live_versions: Set(0),
-        live_size: Set(0),
-        metadata: Set(request.metadata.clone()),
-        created_by: Set(caller.actor_id()),
-        created_at: Set(at),
-        updated_at: Set(at),
-    }
-    .insert(&state.db)
-    .await;
-    match created {
-        Ok(item) => Ok(item),
-        // A concurrent upload created the same path between the read and the insert.
-        Err(error) => match existing().await? {
-            Some(item) => check(item),
-            None => Err(error.into()),
+    Ok(UploadTarget {
+        item: locked_item::Model {
+            id: create_id(),
+            app_id: app_id.to_owned(),
+            scope,
+            owner_id: owner,
+            path_key: key,
+            name,
+            folder,
+            content_type: None,
+            latest_version: 0,
+            latest_size: 0,
+            live_versions: 0,
+            live_size: 0,
+            metadata: request.metadata.clone(),
+            created_by: caller.actor_id(),
+            created_at: at,
+            updated_at: at,
         },
-    }
+        new: true,
+    })
+}
+
+enum UploadRows {
+    Stored(locked_item::Model, locked_item_version::Model),
+    /// A concurrent upload created the new item's path first. Nothing was written: the
+    /// version belongs to this item, under an object key of its own.
+    Raced(locked_item::Model),
+}
+
+/// Stores the target item if it is new, then the pending version.
+async fn insert_upload_rows(
+    txn: &DatabaseTransaction,
+    target: UploadTarget,
+    version: locked_item_version::ActiveModel,
+) -> Result<UploadRows, ApiError> {
+    let item = if target.new {
+        let (app_id, key) = (target.item.app_id.clone(), target.item.path_key.clone());
+        let inserted = crate::db::savepoint::<_, _, DbErr>(txn, |sp| {
+            Box::pin(async move {
+                locked_item::ActiveModel::from(target.item)
+                    .reset_all()
+                    .insert(sp)
+                    .await
+            })
+        })
+        .await?;
+        match inserted {
+            Ok(item) => item,
+            Err(error) => {
+                return match item_at(txn, &app_id, &key).await? {
+                    Some(existing) => Ok(UploadRows::Raced(existing)),
+                    None => Err(error.into()),
+                };
+            }
+        }
+    } else {
+        target.item
+    };
+    let version = version.insert(txn).await?;
+    Ok(UploadRows::Stored(item, version))
 }
 
 pub async fn upload(
@@ -656,80 +711,105 @@ pub async fn upload(
         .map_err(|_| ApiError::unprocessable("The file is too large."))?;
 
     crate::capacity::check_storage_write(state, app_id, &caller.actor_id(), size).await?;
-    let item = target_item(state, caller, app_id, &request, &file_name).await?;
-
+    let mut target = target_item(state, caller, app_id, &request, &file_name).await?;
+    let audit = TxnAudit::resolve(state, &caller.user).await;
     let version_id = create_id();
-    let key = object_key(
-        app_id,
-        item.scope,
-        item.owner_id.as_deref(),
-        &item.id,
-        &version_id,
-    )?;
-    let signed = storage
-        .backend
-        .sign_upload(
-            &UploadSpec {
-                key: &key,
-                content_type: &content_type,
-                sha256,
-            },
-            UPLOAD_URL_TTL,
-        )
-        .await?;
-    let at = now();
-    let expires_at = at + chrono::Duration::from_std(UPLOAD_URL_TTL).unwrap_or_default();
-    let version = locked_item_version::ActiveModel {
-        id: Set(version_id.clone()),
-        item_id: Set(item.id.clone()),
-        app_id: Set(app_id.to_owned()),
-        version: Set(None),
-        status: Set(LockedVersionStatus::Pending),
-        object_key: Set(key),
-        provider_version_id: Set(None),
-        file_name: Set(file_name),
-        content_type: Set(content_type),
-        size: Set(size),
-        sha256: Set(hex::encode(sha256)),
-        checksum_verified: Set(false),
-        retention_mode: Set(config.mode),
-        retain_until: Set(db_time(
-            at + chrono::Duration::days(i64::from(retention_days)),
-        )),
-        enforcement: Set(config.enforcement),
-        legal_hold: Set(false),
-        delete_after_retention: Set(Some(request.delete_after_retention)),
-        comment: Set(request
-            .comment
-            .clone()
-            .filter(|comment| !comment.trim().is_empty())),
-        metadata: Set(request.metadata.clone()),
-        uploaded_by: Set(caller.actor_id()),
-        upload_expires_at: Set(db_time(expires_at)),
-        created_at: Set(db_time(at)),
-        locked_at: Set(None),
-        purged_at: Set(None),
-        purged_by: Set(None),
-    }
-    .insert(&state.db)
-    .await?;
+    let sha256_hex = hex::encode(sha256);
+    let details = serde_json::json!({
+        "version_id": version_id,
+        "file_name": file_name,
+        "size": size,
+        "sha256": sha256_hex,
+        "retention_days": retention_days,
+        "delete_after_retention": request.delete_after_retention,
+    });
 
-    audit_branch!(
-        state,
-        caller.user,
-        app_id,
-        "locked_file.upload.authorize",
-        "LockedFile",
-        &item.id,
-        serde_json::json!({
-            "version_id": version_id,
-            "file_name": version.file_name,
-            "size": size,
-            "sha256": version.sha256,
-            "retention_days": retention_days,
-            "delete_after_retention": request.delete_after_retention,
-        })
-    );
+    // Signing may call the provider, so it runs before the transaction, and again for
+    // the item a concurrent upload created first, whose id the object key carries.
+    let (item, version, signed, at, expires_at) = loop {
+        let key = object_key(
+            app_id,
+            target.item.scope,
+            target.item.owner_id.as_deref(),
+            &target.item.id,
+            &version_id,
+        )?;
+        let signed = storage
+            .backend
+            .sign_upload(
+                &UploadSpec {
+                    key: &key,
+                    content_type: &content_type,
+                    sha256,
+                },
+                UPLOAD_URL_TTL,
+            )
+            .await?;
+        let at = now();
+        let expires_at = at + chrono::Duration::from_std(UPLOAD_URL_TTL).unwrap_or_default();
+        let version = locked_item_version::ActiveModel {
+            id: Set(version_id.clone()),
+            item_id: Set(target.item.id.clone()),
+            app_id: Set(app_id.to_owned()),
+            version: Set(None),
+            status: Set(LockedVersionStatus::Pending),
+            object_key: Set(key),
+            provider_version_id: Set(None),
+            file_name: Set(file_name.clone()),
+            content_type: Set(content_type.clone()),
+            size: Set(size),
+            sha256: Set(sha256_hex.clone()),
+            checksum_verified: Set(false),
+            retention_mode: Set(config.mode),
+            retain_until: Set(db_time(
+                at + chrono::Duration::days(i64::from(retention_days)),
+            )),
+            enforcement: Set(config.enforcement),
+            legal_hold: Set(false),
+            delete_after_retention: Set(Some(request.delete_after_retention)),
+            comment: Set(request
+                .comment
+                .clone()
+                .filter(|comment| !comment.trim().is_empty())),
+            metadata: Set(request.metadata.clone()),
+            uploaded_by: Set(caller.actor_id()),
+            upload_expires_at: Set(db_time(expires_at)),
+            created_at: Set(db_time(at)),
+            locked_at: Set(None),
+            purged_at: Set(None),
+            purged_by: Set(None),
+        };
+        let stored = state
+            .transaction(|txn| {
+                let (target, version) = (target.clone(), version.clone());
+                let (audit, details) = (audit.clone(), details.clone());
+                Box::pin(async move {
+                    let stored = insert_upload_rows(txn, target, version).await?;
+                    if let UploadRows::Stored(item, _) = &stored {
+                        audit_branch_in!(
+                            txn,
+                            audit,
+                            item.app_id,
+                            "locked_file.upload.authorize",
+                            "LockedFile",
+                            item.id,
+                            details
+                        )?;
+                    }
+                    Ok::<_, ApiError>(stored)
+                })
+            })
+            .await?;
+        match stored {
+            UploadRows::Stored(item, version) => break (item, version, signed, at, expires_at),
+            UploadRows::Raced(existing) => {
+                target = UploadTarget {
+                    item: reusable(existing, &request)?,
+                    new: false,
+                };
+            }
+        }
+    };
 
     Ok(LockedUploadTicket {
         item: item_with_latest(&state.db, item).await?,
@@ -744,13 +824,15 @@ pub async fn upload(
 }
 
 /// Verifies the stored bytes, locks them and assigns the version number. Shared by
-/// `commit` and the sweep that settles bucket-locked uploads nobody committed.
+/// `commit`, which passes its `audit`, and the sweep that settles bucket-locked uploads
+/// nobody committed.
 async fn finalize(
     state: &AppState,
     storage: &LockedStorage,
     item: &locked_item::Model,
     version: &locked_item_version::Model,
     stored: StoredObject,
+    audit: Option<&TxnAudit>,
 ) -> Result<(), ApiError> {
     let expected = parse_sha256(&version.sha256)?;
     let size = u64::try_from(version.size).unwrap_or_default();
@@ -809,16 +891,25 @@ async fn finalize(
         }),
     };
 
+    let audit = audit.map(|audit| (audit.clone(), commit_details(version)));
     for _ in 0..COMMIT_ATTEMPTS {
         let current = load_item(state, &item.app_id, &item.id).await?;
-        let (item, version, stored_version) =
-            (current.clone(), version.clone(), stored.version_id.clone());
+        let (item, version, stored_version, audit) = (
+            current.clone(),
+            version.clone(),
+            stored.version_id.clone(),
+            audit.clone(),
+        );
         let committed = state
             .transaction(move |txn| {
-                let (item, version, stored_version) =
-                    (item.clone(), version.clone(), stored_version.clone());
+                let (item, version, stored_version, audit) = (
+                    item.clone(),
+                    version.clone(),
+                    stored_version.clone(),
+                    audit.clone(),
+                );
                 Box::pin(async move {
-                    commit_rows(
+                    let committed = commit_rows(
                         txn,
                         &item,
                         &version,
@@ -827,7 +918,19 @@ async fn finalize(
                         retain_until,
                         at,
                     )
-                    .await
+                    .await?;
+                    if committed && let Some((audit, details)) = audit {
+                        audit_branch_in!(
+                            txn,
+                            audit,
+                            item.app_id,
+                            "locked_file.version.commit",
+                            "LockedFile",
+                            item.id,
+                            details
+                        )?;
+                    }
+                    Ok::<_, ApiError>(committed)
                 })
             })
             .await?;
@@ -951,51 +1054,85 @@ pub async fn commit(
         .inspect(&version.object_key, &expected)
         .await?
         .ok_or_else(|| precondition("The upload has not arrived in storage yet."))?;
-    if let Err(error) = finalize(state, storage, &item, &version, stored).await {
+    let audit = TxnAudit::resolve(state, &caller.user).await;
+    if let Err(error) = finalize(state, storage, &item, &version, stored, Some(&audit)).await {
         let current = load_version(state, &item, &version.id).await?;
         if current.status != LockedVersionStatus::Locked {
             return Err(error);
         }
+        audit_branch!(
+            state,
+            caller.user,
+            app_id,
+            "locked_file.version.commit",
+            "LockedFile",
+            &item.id,
+            commit_details(&version)
+        );
     }
-
-    audit_branch!(
-        state,
-        caller.user,
-        app_id,
-        "locked_file.version.commit",
-        "LockedFile",
-        &item.id,
-        serde_json::json!({
-            "version_id": version.id,
-            "file_name": version.file_name,
-            "size": version.size,
-            "sha256": version.sha256,
-        })
-    );
     let item = load_item(state, app_id, &item.id).await?;
     detail(state, caller, item).await
 }
 
+fn commit_details(version: &locked_item_version::Model) -> serde_json::Value {
+    serde_json::json!({
+        "version_id": version.id,
+        "file_name": version.file_name,
+        "size": version.size,
+        "sha256": version.sha256,
+    })
+}
+
+/// Deletes a pending version, and its item when that version was all an upload had
+/// created. `audit` records the caller's abort with the rows.
 async fn discard_pending(
     state: &AppState,
+    item: &locked_item::Model,
+    version: &locked_item_version::Model,
+    audit: Option<&TxnAudit>,
+) -> Result<(), ApiError> {
+    state
+        .transaction(|txn| {
+            let (item, version, audit) = (item.clone(), version.clone(), audit.cloned());
+            Box::pin(async move {
+                discard_rows(txn, &item, &version).await?;
+                if let Some(audit) = audit {
+                    audit_branch_in!(
+                        txn,
+                        audit,
+                        item.app_id,
+                        "locked_file.version.abort",
+                        "LockedFile",
+                        item.id,
+                        serde_json::json!({ "version_id": version.id })
+                    )?;
+                }
+                Ok::<_, ApiError>(())
+            })
+        })
+        .await
+}
+
+async fn discard_rows(
+    txn: &DatabaseTransaction,
     item: &locked_item::Model,
     version: &locked_item_version::Model,
 ) -> Result<(), ApiError> {
     locked_item_version::Entity::delete_many()
         .filter(locked_item_version::Column::Id.eq(&version.id))
         .filter(locked_item_version::Column::Status.eq(LockedVersionStatus::Pending))
-        .exec(&state.db)
+        .exec(txn)
         .await?;
     if item.latest_version == 0 {
         let remaining = locked_item_version::Entity::find()
             .filter(locked_item_version::Column::ItemId.eq(&item.id))
-            .one(&state.db)
+            .one(txn)
             .await?;
         if remaining.is_none() {
             locked_item::Entity::delete_many()
                 .filter(locked_item::Column::Id.eq(&item.id))
                 .filter(locked_item::Column::LatestVersion.eq(0))
-                .exec(&state.db)
+                .exec(txn)
                 .await?;
         }
     }
@@ -1041,16 +1178,8 @@ pub async fn abort(
             "The uploaded bytes are already retained by the bucket policy; commit the upload instead.",
         ));
     }
-    discard_pending(state, &item, &version).await?;
-    audit_branch!(
-        state,
-        caller.user,
-        app_id,
-        "locked_file.version.abort",
-        "LockedFile",
-        &item.id,
-        serde_json::json!({ "version_id": version.id })
-    );
+    let audit = TxnAudit::resolve(state, &caller.user).await;
+    discard_pending(state, &item, &version, Some(&audit)).await?;
     Ok(LockedEmpty {})
 }
 
@@ -1183,23 +1312,46 @@ pub async fn extend_retention(
             request.retain_until,
         )
         .await?;
+    let details = serde_json::json!({
+        "version_id": version.id,
+        "from": current,
+        "to": request.retain_until,
+    });
     let mut active: locked_item_version::ActiveModel = version.into();
     active.retain_until = Set(db_time(request.retain_until));
-    let version = active.update(&state.db).await?;
-    audit_branch!(
+    let version = save_version(
         state,
-        caller.user,
-        app_id,
+        caller,
+        &item,
+        active,
         "locked_file.retention.extend",
-        "LockedFile",
-        &item.id,
-        serde_json::json!({
-            "version_id": version.id,
-            "from": current,
-            "to": request.retain_until,
-        })
-    );
+        details,
+    )
+    .await?;
     Ok(LockedItemVersion::from_model(version, now()))
+}
+
+/// Saves a change to one version together with the caller's audit record of it.
+async fn save_version(
+    state: &AppState,
+    caller: &Caller,
+    item: &locked_item::Model,
+    version: locked_item_version::ActiveModel,
+    action: &'static str,
+    details: serde_json::Value,
+) -> Result<locked_item_version::Model, ApiError> {
+    let audit = TxnAudit::resolve(state, &caller.user).await;
+    state
+        .transaction(|txn| {
+            let (version, audit, details) = (version.clone(), audit.clone(), details.clone());
+            let (app_id, item_id) = (item.app_id.clone(), item.id.clone());
+            Box::pin(async move {
+                let version = version.update(txn).await?;
+                audit_branch_in!(txn, audit, app_id, action, "LockedFile", item_id, details)?;
+                Ok::<_, ApiError>(version)
+            })
+        })
+        .await
 }
 
 pub async fn set_legal_hold(
@@ -1225,18 +1377,18 @@ pub async fn set_legal_hold(
             request.enabled,
         )
         .await?;
+    let details = serde_json::json!({ "version_id": version.id, "enabled": request.enabled });
     let mut active: locked_item_version::ActiveModel = version.into();
     active.legal_hold = Set(request.enabled);
-    let version = active.update(&state.db).await?;
-    audit_branch!(
+    let version = save_version(
         state,
-        caller.user,
-        app_id,
+        caller,
+        &item,
+        active,
         "locked_file.legal_hold.set",
-        "LockedFile",
-        &item.id,
-        serde_json::json!({ "version_id": version.id, "enabled": request.enabled })
-    );
+        details,
+    )
+    .await?;
     Ok(LockedItemVersion::from_model(version, now()))
 }
 
@@ -1258,18 +1410,18 @@ pub async fn set_auto_delete(
     .await?;
     caller.may_purge(item.scope)?;
     let version = committed_version(state, &item, &request.version_id).await?;
+    let details = serde_json::json!({ "version_id": version.id, "enabled": request.enabled });
     let mut active: locked_item_version::ActiveModel = version.into();
     active.delete_after_retention = Set(Some(request.enabled));
-    let version = active.update(&state.db).await?;
-    audit_branch!(
+    let version = save_version(
         state,
-        caller.user,
-        app_id,
+        caller,
+        &item,
+        active,
         "locked_file.auto_delete.set",
-        "LockedFile",
-        &item.id,
-        serde_json::json!({ "version_id": version.id, "enabled": request.enabled })
-    );
+        details,
+    )
+    .await?;
     Ok(LockedItemVersion::from_model(version, now()))
 }
 
@@ -1320,28 +1472,25 @@ pub async fn purge(
     }
 
     let purged_by = caller.actor_id();
+    let audit = TxnAudit::resolve(state, &caller.user).await;
     for version in versions {
-        purge_version(state, storage, &item, &version, &purged_by, at).await?;
-        audit_branch!(
+        purge_version(
             state,
-            caller.user,
-            app_id,
-            "locked_file.version.purge",
-            "LockedFile",
-            &item.id,
-            serde_json::json!({
-                "version_id": version.id,
-                "version": version.version,
-                "sha256": version.sha256,
-                "size": version.size,
-            })
-        );
+            storage,
+            &item,
+            &version,
+            &purged_by,
+            at,
+            Some(&audit),
+        )
+        .await?;
     }
     let item = load_item(state, app_id, &item.id).await?;
     detail(state, caller, item).await
 }
 
 /// Deletes the stored bytes of one expired version; its row stays as `PURGED` evidence.
+/// `audit` records a caller's purge with the row; the retention sweep records its own.
 async fn purge_version(
     state: &AppState,
     storage: &LockedStorage,
@@ -1349,6 +1498,7 @@ async fn purge_version(
     version: &locked_item_version::Model,
     purged_by: &str,
     at: DateTime<Utc>,
+    audit: Option<&TxnAudit>,
 ) -> Result<(), ApiError> {
     storage
         .backend
@@ -1360,12 +1510,30 @@ async fn purge_version(
                 version.version.unwrap_or_default()
             ))
         })?;
-    let (row_item, row_version, row_purger) = (item.clone(), version.clone(), purged_by.to_owned());
     state
-        .transaction(move |txn| {
-            let (item, version, purged_by) =
-                (row_item.clone(), row_version.clone(), row_purger.clone());
-            Box::pin(async move { purge_rows(txn, &item, &version, &purged_by, at).await })
+        .transaction(|txn| {
+            let (item, version, purged_by) = (item.clone(), version.clone(), purged_by.to_owned());
+            let audit = audit.cloned();
+            Box::pin(async move {
+                purge_rows(txn, &item, &version, &purged_by, at).await?;
+                if let Some(audit) = audit {
+                    audit_branch_in!(
+                        txn,
+                        audit,
+                        item.app_id,
+                        "locked_file.version.purge",
+                        "LockedFile",
+                        item.id,
+                        serde_json::json!({
+                            "version_id": version.id,
+                            "version": version.version,
+                            "sha256": version.sha256,
+                            "size": version.size,
+                        })
+                    )?;
+                }
+                Ok::<_, ApiError>(())
+            })
         })
         .await
 }
@@ -1472,7 +1640,7 @@ async fn settle_abandoned(
         .inspect(&version.object_key, &expected)
         .await?
     else {
-        return discard_pending(state, item, version).await;
+        return discard_pending(state, item, version, None).await;
     };
     // Already retained bytes cannot be deleted and must be charged: a bucket rule
     // locked them at write, or a commit locked them and failed before its rows.
@@ -1483,9 +1651,9 @@ async fn settle_abandoned(
         .delete(&version.object_key, stored.version_id.as_deref())
         .await
     {
-        Ok(()) => discard_pending(state, item, version).await,
+        Ok(()) => discard_pending(state, item, version, None).await,
         Err(_) if retained => {
-            finalize(state, storage, item, version, stored).await?;
+            finalize(state, storage, item, version, stored, None).await?;
             tracing::info!(version_id = %version.id, "Committed a retained upload nobody committed");
             Ok(())
         }
@@ -1565,7 +1733,7 @@ async fn purge_due(
     at: DateTime<Utc>,
 ) -> Result<(), ApiError> {
     let item = load_item(state, &version.app_id, &version.item_id).await?;
-    purge_version(state, storage, &item, version, RETENTION_PURGER, at).await?;
+    purge_version(state, storage, &item, version, RETENTION_PURGER, at, None).await?;
     crate::audit::record_entry(
         state,
         crate::audit::AuditRecordInput {
@@ -1754,6 +1922,10 @@ mod tests {
         item: &locked_item::Model,
         size: i64,
     ) -> locked_item_version::Model {
+        pending_row(item, size).insert(db).await.unwrap()
+    }
+
+    fn pending_row(item: &locked_item::Model, size: i64) -> locked_item_version::ActiveModel {
         let at = now();
         let id = create_id();
         locked_item_version::ActiveModel {
@@ -1787,9 +1959,6 @@ mod tests {
             purged_at: Set(None),
             purged_by: Set(None),
         }
-        .insert(db)
-        .await
-        .unwrap()
     }
 
     async fn locked_version(
@@ -1809,33 +1978,183 @@ mod tests {
     }
 
     async fn user_item(db: &sea_orm::DatabaseConnection) -> locked_item::Model {
+        locked_item::ActiveModel::from(new_user_item())
+            .reset_all()
+            .insert(db)
+            .await
+            .unwrap()
+    }
+
+    /// A personal item at the same path on every call, with a fresh id.
+    fn new_user_item() -> locked_item::Model {
         let at = db_time(now());
-        locked_item::ActiveModel {
-            id: Set(create_id()),
-            app_id: Set("app".into()),
-            scope: Set(LockedItemScope::User),
-            owner_id: Set(Some("member".into())),
-            path_key: Set(path_key(
+        locked_item::Model {
+            id: create_id(),
+            app_id: "app".into(),
+            scope: LockedItemScope::User,
+            owner_id: Some("member".into()),
+            path_key: path_key(
                 LockedItemScope::User,
                 Some("member"),
                 "Übersicht",
                 "Übersicht (2)#1.pdf",
-            )),
-            name: Set("Übersicht (2)#1.pdf".into()),
-            folder: Set("Übersicht".into()),
-            content_type: Set(None),
-            latest_version: Set(0),
-            latest_size: Set(0),
-            live_versions: Set(0),
-            live_size: Set(0),
-            metadata: Set(None),
-            created_by: Set("member".into()),
-            created_at: Set(at),
-            updated_at: Set(at),
+            ),
+            name: "Übersicht (2)#1.pdf".into(),
+            folder: "Übersicht".into(),
+            content_type: None,
+            latest_version: 0,
+            latest_size: 0,
+            live_versions: 0,
+            live_size: 0,
+            metadata: None,
+            created_by: "member".into(),
+            created_at: at,
+            updated_at: at,
         }
-        .insert(db)
+    }
+
+    async fn sqlite() -> sea_orm::DatabaseConnection {
+        use sea_orm::{ConnectOptions, Database, Schema, sea_query::Table};
+        let mut options = ConnectOptions::new("sqlite::memory:");
+        options.max_connections(1);
+        let db = Database::connect(options).await.unwrap();
+        db.execute_unprepared("ATTACH DATABASE ':memory:' AS public")
+            .await
+            .unwrap();
+        let schema = Schema::new(db.get_database_backend());
+        for source in [
+            schema.create_table_from_entity(locked_item::Entity),
+            schema.create_table_from_entity(locked_item_version::Entity),
+        ] {
+            let mut table = Table::create();
+            table.table(source.get_table_name().unwrap().clone());
+            for column in source.get_columns() {
+                table.col(column.clone());
+            }
+            db.execute(&table).await.unwrap();
+        }
+        db.execute_unprepared(
+            r#"CREATE UNIQUE INDEX public."LockedItem_appId_pathKey_key" ON "LockedItem" ("appId", "pathKey")"#,
+        )
         .await
-        .unwrap()
+        .unwrap();
+        db
+    }
+
+    async fn stored_ids(db: &sea_orm::DatabaseConnection) -> (Vec<String>, Vec<String>) {
+        let items = locked_item::Entity::find().all(db).await.unwrap();
+        let versions = locked_item_version::Entity::find().all(db).await.unwrap();
+        (
+            items.into_iter().map(|item| item.id).collect(),
+            versions.into_iter().map(|version| version.id).collect(),
+        )
+    }
+
+    #[flow_like_types::tokio::test]
+    async fn an_upload_stores_its_new_item_and_pending_version_together() {
+        use sea_orm::TransactionTrait;
+        let db = sqlite().await;
+        let item = new_user_item();
+        let version = pending_row(&item, 100);
+        let version_id = version.id.clone().unwrap();
+
+        let txn = db.begin().await.unwrap();
+        let UploadRows::Stored(stored, pending) = insert_upload_rows(
+            &txn,
+            UploadTarget {
+                item: item.clone(),
+                new: true,
+            },
+            version.clone(),
+        )
+        .await
+        .unwrap() else {
+            panic!("a free path stores the upload");
+        };
+        txn.rollback().await.unwrap();
+        assert_eq!(
+            (stored.id.as_str(), pending.item_id.as_str()),
+            (item.id.as_str(), item.id.as_str())
+        );
+        assert_eq!(stored_ids(&db).await, (vec![], vec![]));
+
+        let txn = db.begin().await.unwrap();
+        insert_upload_rows(
+            &txn,
+            UploadTarget {
+                item: item.clone(),
+                new: true,
+            },
+            version,
+        )
+        .await
+        .unwrap();
+        txn.commit().await.unwrap();
+        assert_eq!(stored_ids(&db).await, (vec![item.id], vec![version_id]));
+    }
+
+    #[flow_like_types::tokio::test]
+    async fn an_upload_that_lost_the_path_to_a_concurrent_one_writes_nothing() {
+        use sea_orm::TransactionTrait;
+        let db = sqlite().await;
+        let first = user_item(&db).await;
+        let late = new_user_item();
+
+        let txn = db.begin().await.unwrap();
+        let rows = insert_upload_rows(
+            &txn,
+            UploadTarget {
+                item: late.clone(),
+                new: true,
+            },
+            pending_row(&late, 100),
+        )
+        .await
+        .unwrap();
+        let UploadRows::Raced(existing) = rows else {
+            panic!("the path is taken");
+        };
+        assert_eq!(existing.id, first.id);
+
+        let retry = pending_row(&existing, 100);
+        let retry_id = retry.id.clone().unwrap();
+        let UploadRows::Stored(item, _) = insert_upload_rows(
+            &txn,
+            UploadTarget {
+                item: existing,
+                new: false,
+            },
+            retry,
+        )
+        .await
+        .unwrap() else {
+            panic!("an existing item takes the version");
+        };
+        txn.commit().await.unwrap();
+        assert_eq!(item.id, first.id);
+        assert_eq!(stored_ids(&db).await, (vec![first.id], vec![retry_id]));
+    }
+
+    #[flow_like_types::tokio::test]
+    async fn discarding_an_uploads_only_version_removes_its_item() {
+        use sea_orm::TransactionTrait;
+        let db = sqlite().await;
+        let item = user_item(&db).await;
+        let first = pending_row(&item, 1).insert(&db).await.unwrap();
+        let second = pending_row(&item, 2).insert(&db).await.unwrap();
+
+        let txn = db.begin().await.unwrap();
+        discard_rows(&txn, &item, &first).await.unwrap();
+        txn.commit().await.unwrap();
+        assert_eq!(
+            stored_ids(&db).await,
+            (vec![item.id.clone()], vec![second.id.clone()])
+        );
+
+        let txn = db.begin().await.unwrap();
+        discard_rows(&txn, &item, &second).await.unwrap();
+        txn.commit().await.unwrap();
+        assert_eq!(stored_ids(&db).await, (vec![], vec![]));
     }
 
     async fn scalar(db: &sea_orm::DatabaseConnection, sql: &str) -> i64 {

@@ -5,7 +5,7 @@ use crate::types::handles::AutomationSession;
 use crate::types::handles::{BrowserContextOptions, BrowserType, ProxySettings};
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic},
+    node::{Node, NodeEffect, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -41,20 +41,11 @@ impl NodeLogic for BrowserOpenNode {
             "Launches a local Chrome or Edge (or Chrome for Testing) with its own profile and connects over the DevTools protocol, optionally with a persistent profile, proxy, locale and relaxed certificate checks",
             "Automation/Browser",
         );
+        node.set_effects(&[NodeEffect::ControlsSystem]);
         node.set_version(2);
         node.set_flowscript_name("browser", "open");
         node.add_icon("/flow/icons/browser.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(4)
-                .set_security(5)
-                .set_performance(8)
-                .set_governance(6)
-                .set_reliability(8)
-                .set_cost(9)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
@@ -472,20 +463,11 @@ impl NodeLogic for BrowserCloseNode {
             "Closes a browser started by this session, or disconnects from an existing browser",
             "Automation/Browser",
         );
+        node.set_effects(&[NodeEffect::ControlsSystem]);
         node.set_version(1);
         node.set_flowscript_name("browser", "close");
         node.add_icon("/flow/icons/browser.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(4)
-                .set_security(5)
-                .set_performance(8)
-                .set_governance(6)
-                .set_reliability(9)
-                .set_cost(10)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);

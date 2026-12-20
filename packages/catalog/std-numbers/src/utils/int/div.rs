@@ -1,4 +1,3 @@
-use crate::utils::pure_scores;
 use flow_like::flow::{
     execution::{LogLevel, context::ExecutionContext},
     node::{Node, NodeLogic},
@@ -9,8 +8,6 @@ use flow_like_types::{async_trait, json::json};
 fn division_node(id: &str, label: &str, description: &str, output: &str) -> Node {
     let mut node = Node::new(id, label, description, "Math/Int");
     node.add_icon("/flow/icons/sigma.svg");
-    node.set_scores(pure_scores());
-
     node.add_input_pin("integer1", "Integer 1", "Dividend", VariableType::Integer);
     node.add_input_pin("integer2", "Integer 2", "Divisor", VariableType::Integer);
     node.add_output_pin("result", "Result", output, VariableType::Integer);

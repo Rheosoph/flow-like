@@ -1,0 +1,31 @@
+/// Changing the policy revision isolates previous subscriptions and their replay history.
+model AppRealtimePolicy {
+  appId    String @id
+  revision String
+  policy   String
+}
+
+model AppRealtimeUsage {
+  appId  String
+  scope  String
+  minute BigInt
+  units  BigInt
+
+  @@id([appId, scope])
+}
+
+/// Each recipient has a bounded ring of messages. Sequence orders commits within the ring.
+model AppRealtimeMessage {
+  appId     String
+  channel   String
+  userId    String
+  slot      BigInt
+  sequence  BigInt
+  expiresAt BigInt
+  message   String
+
+  @@id([appId, channel, userId, slot])
+  @@index([appId, channel, userId, sequence])
+  @@index([expiresAt])
+  @@index([userId])
+}

@@ -6,9 +6,11 @@ import type {
 } from "../../state/backend-state/bot-state";
 import {
 	botCalendarReach,
+	botDetailPages,
 	botPanelTabs,
 	hasBotWorkspace,
-	shownBotPanelTab,
+	isBotPanelPage,
+	shownBotPanelPage,
 	subjectMemoryBotId,
 } from "./bot-panel-tabs";
 
@@ -159,14 +161,85 @@ describe("the panel's tabs follow the bot's abilities", () => {
 	});
 });
 
-describe("the tab on screen", () => {
-	const tabs = botPanelTabs(row(bot("bot_scout", ["memory"])));
+describe("the card's pages", () => {
+	test("every bot lists its abilities; Flux and a bot that's gone have nothing else", () => {
+		expect(
+			botDetailPages(row(bot("bot_flux", ["flowpilot"], { system: "flux" }))),
+		).toEqual(["abilities"]);
+		expect(botDetailPages({ botId: null })).toEqual(["abilities"]);
+		expect(botDetailPages({ botId: "bot_gone" })).toEqual(["abilities"]);
+	});
 
-	test("is the one asked for while the bot has it, else Details", () => {
-		expect(shownBotPanelTab("memory", tabs)).toBe("memory");
-		expect(shownBotPanelTab("files", tabs)).toBe("details");
-		expect(shownBotPanelTab("details", tabs)).toBe("details");
-		expect(shownBotPanelTab(null, tabs)).toBeNull();
+	test("a bot row has approvals, asking, projects and who it talked with; abilities bring the rest", () => {
+		expect(botDetailPages(row(bot("bot_scout", ["internet"])))).toEqual([
+			"abilities",
+			"approvals",
+			"asking",
+			"projects",
+			"channels",
+			"exchanges",
+		]);
+		expect(
+			botDetailPages(
+				row(bot("bot_scout", ["encryption", "scheduling", "email", "webhook"])),
+			),
+		).toEqual([
+			"abilities",
+			"approvals",
+			"asking",
+			"projects",
+			"encryption",
+			"tasks",
+			"email",
+			"webhooks",
+			"channels",
+			"exchanges",
+		]);
+	});
+
+	test("a bot on this computer has no channels, mail, webhooks or encryption", () => {
+		expect(
+			botDetailPages(
+				row(
+					bot("bot_here", ["encryption", "scheduling", "email", "webhook"], {
+						local: true,
+					}),
+				),
+			),
+		).toEqual([
+			"abilities",
+			"approvals",
+			"asking",
+			"projects",
+			"tasks",
+			"exchanges",
+		]);
+	});
+
+	test("`?panel=` names a place or a page; anything else is not one", () => {
+		expect(isBotPanelPage("files")).toBe(true);
+		expect(isBotPanelPage("approvals")).toBe(true);
+		expect(isBotPanelPage("settings")).toBe(false);
+	});
+});
+
+describe("the page on screen", () => {
+	const scout = row(bot("bot_scout", ["memory"]));
+
+	test("is the one asked for while the bot has it, else the card", () => {
+		expect(shownBotPanelPage("memory", scout)).toBe("memory");
+		expect(shownBotPanelPage("asking", scout)).toBe("asking");
+		expect(shownBotPanelPage("files", scout)).toBe("details");
+		expect(shownBotPanelPage("tasks", scout)).toBe("details");
+		expect(shownBotPanelPage("details", scout)).toBe("details");
+		expect(shownBotPanelPage(null, scout)).toBeNull();
+	});
+
+	test("Flux opens its abilities and memory, nothing that needs a bot row", () => {
+		const flux = row(bot("bot_flux", ["flowpilot"], { system: "flux" }));
+		expect(shownBotPanelPage("abilities", flux)).toBe("abilities");
+		expect(shownBotPanelPage("memory", flux)).toBe("memory");
+		expect(shownBotPanelPage("asking", flux)).toBe("details");
 	});
 });
 

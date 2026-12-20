@@ -242,15 +242,21 @@ pub async fn open_headless_memory(
     bot: &BotRunContext,
     mut source: MemoryTurnSource,
 ) -> Option<HeadlessMemory> {
-    let embedding_id = bot.memory_model(models.chat_embedding)?.to_string();
-    let app_id = bot.workspace_app_id.as_deref()?;
-    source.shared_room_keys.sort();
-    source.shared_room_keys.dedup();
-    let policy =
-        serde_json::to_string(&(source.use_owner_memory, &source.shared_room_keys)).ok()?;
-    let key = format!("{}/{}/{policy}", bot.bot_id, source.key);
-    let session = match open_session(models, bot, &key, &embedding_id, app_id, &source).await {
-        Ok(session) => session,
+    let (key, embedding_id, app_id) = session_target(models, bot, &mut source)?;
+    let opening = std::time::Instant::now();
+    let session = match open_session(models, bot, &key, &embedding_id, &app_id, &source).await {
+        Ok((session, reused)) => {
+            if reused && super::bot_warm::take_used(&key, "memory") {
+                tracing::info!(bot_id = %bot.bot_id, "bot_turn_warm_used: the memory session was opened ahead of the turn");
+            }
+            tracing::info!(
+                bot_id = %bot.bot_id,
+                session_ms = opening.elapsed().as_millis() as u64,
+                reused,
+                "bot_memory_open"
+            );
+            session
+        }
         Err(error) => {
             tracing::warn!(bot_id = %bot.bot_id, "Bot memory is unavailable this turn: {error:#}");
             return None;
@@ -273,6 +279,46 @@ pub async fn open_headless_memory(
     }
 }
 
+/// The registry key, embedding model and workspace app of the session a turn of `bot` on `source`
+/// uses; `None` where the bot opens no memory.
+fn session_target(
+    models: &MemoryModels<'_>,
+    bot: &BotRunContext,
+    source: &mut MemoryTurnSource,
+) -> Option<(String, String, String)> {
+    let embedding_id = bot.memory_model(models.chat_embedding)?.to_string();
+    let app_id = bot.workspace_app_id.clone()?;
+    source.shared_room_keys.sort();
+    source.shared_room_keys.dedup();
+    let policy =
+        serde_json::to_string(&(source.use_owner_memory, &source.shared_room_keys)).ok()?;
+    let key = format!("{}/{}/{policy}", bot.bot_id, source.key);
+    Some((key, embedding_id, app_id))
+}
+
+/// Opens the session the next turn of this conversation reads, without preparing a turn: the
+/// workspace connection, the embedding and the answering models. `Some(true)` when the session
+/// was already open (the warm-up saved nothing). A turn that follows finds it in the registry and says so in its log.
+pub async fn warm_headless_memory(
+    models: &MemoryModels<'_>,
+    bot: &BotRunContext,
+    mut source: MemoryTurnSource,
+) -> Option<bool> {
+    let (key, embedding_id, app_id) = session_target(models, bot, &mut source)?;
+    match open_session(models, bot, &key, &embedding_id, &app_id, &source).await {
+        Ok((_, reused)) => {
+            if !reused {
+                super::bot_warm::note_warmed(&key, "memory");
+            }
+            Some(reused)
+        }
+        Err(error) => {
+            tracing::debug!(bot_id = %bot.bot_id, "Bot memory warm-up failed: {error:#}");
+            None
+        }
+    }
+}
+
 async fn open_session(
     models: &MemoryModels<'_>,
     bot: &BotRunContext,
@@ -280,7 +326,7 @@ async fn open_session(
     embedding_id: &str,
     app_id: &str,
     source: &MemoryTurnSource,
-) -> Result<Arc<MemorySession>> {
+) -> Result<(Arc<MemorySession>, bool)> {
     let (budget, config) = budget_for(models.completion);
     let configuration = serde_json::to_string(&(
         app_id,
@@ -290,12 +336,13 @@ async fn open_session(
         &config,
         source.timezone.name(),
         source.room,
+        source.chat,
     ))?;
     let (llm, embedder) = build_models(models, bot, embedding_id).await?;
     if let Some(session) = cached(key, &configuration)
         && session.refresh(llm.clone(), embedder.clone())
     {
-        return Ok(session);
+        return Ok((session, true));
     }
     let (opened, write_options) =
         workspace_connection(models.state, app_id, models.connection.clone()).await?;
@@ -304,6 +351,7 @@ async fn open_session(
     options.config = config;
     options.model = Some(models.completion.id.clone());
     options.room_key = source.room.then(|| source.key.clone());
+    options.chat_key = (source.chat && !source.room).then(|| source.key.clone());
     options.use_owner_memory = source.use_owner_memory;
     options.shared_room_keys = source.shared_room_keys.clone();
     let session = Arc::new(
@@ -318,7 +366,7 @@ async fn open_session(
         .await,
     );
     remember(key.to_string(), configuration, session.clone());
-    Ok(session)
+    Ok((session, false))
 }
 
 /// Opens the memory of a bot's run on a host that resolved the bot before it picked the model:
@@ -372,6 +420,8 @@ pub fn follow_up(bot_id: &str, source: MemoryTurnSource) {
         .iter()
         .filter(|(key, entry)| {
             key.starts_with(&prefix)
+                && entry.session.options().room_key.is_some() == source.room
+                && entry.session.options().chat_key.is_some() == (source.chat && !source.room)
                 && entry.session.options().use_owner_memory == source.use_owner_memory
                 && {
                     let mut keys = source.shared_room_keys.clone();

@@ -132,6 +132,14 @@ export interface IOAuthPendingAuth {
 	provider?: IOAuthProvider;
 	/** API base URL for OAuth proxy (required for providers with requires_secret_proxy=true) */
 	apiBaseUrl?: string;
+	/** A bot connector's sign-in its host runs itself; the callback hands the code to the host. */
+	connectorSignIn?: IConnectorSignInPending;
+}
+
+/** The host's sealed record of a bot connector's sign-in, kept until the redirect returns. */
+export interface IConnectorSignInPending {
+	botId: string;
+	pending: string;
 }
 
 /**

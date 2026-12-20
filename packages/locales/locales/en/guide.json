@@ -189,14 +189,6 @@
 				"body": "Bots ask before they use your location, send messages or spend money. Allow it once, always, or say no.",
 				"title": "It's asking first. Answer the request."
 			},
-			"bots": {
-				"body": "Bots are helpers that do tasks for you. They have their own tab.",
-				"title": "Click Bots in the sidebar."
-			},
-			"crew": {
-				"body": "Assistant helps with anything, Flux builds flows with you. The chat opens next to your crew.",
-				"title": "Pick a bot from your crew."
-			},
 			"details": {
 				"body": "It opens the details: what the bot can do and what it has to ask you about.",
 				"title": "Click the bot's name above the chat."
@@ -212,6 +204,10 @@
 			"watch": {
 				"body": "Each step shows up as it happens. If it needs something sensitive, it asks you first.",
 				"title": "Watch it work."
+			},
+			"switcher": {
+				"body": "Bots are helpers that do tasks for you. Assistant helps with anything, Flux builds flows with you.",
+				"title": "Pick who you talk to."
 			}
 		}
 	},

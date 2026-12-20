@@ -15,7 +15,7 @@ use flow_like::flow::board::Board;
 use flow_like::flow::execution::LogLevel;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -54,16 +54,6 @@ impl NodeLogic for FitKnnRegressorNode {
 
         // Deliberately far below the parametric regressors: the model is the raw training data,
         // not a set of learned coefficients, so it leaks records and cannot be audited as a formula.
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(2)
-                .set_security(3)
-                .set_performance(4)
-                .set_governance(2)
-                .set_reliability(7)
-                .set_cost(4)
-                .build(),
-        );
 
         node.add_input_pin(
             "exec_in",

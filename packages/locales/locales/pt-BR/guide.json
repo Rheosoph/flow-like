@@ -189,14 +189,6 @@
 				"body": "",
 				"title": ""
 			},
-			"bots": {
-				"body": "",
-				"title": ""
-			},
-			"crew": {
-				"body": "",
-				"title": ""
-			},
 			"details": {
 				"body": "",
 				"title": ""
@@ -210,6 +202,10 @@
 				"title": ""
 			},
 			"watch": {
+				"body": "",
+				"title": ""
+			},
+			"switcher": {
 				"body": "",
 				"title": ""
 			}

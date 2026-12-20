@@ -9,6 +9,7 @@ import {
 	type PriceTier,
 	costExamples,
 	formatUsd,
+	isFlatRequestPrice,
 } from "../../lib/bit/model-pricing";
 import type { IBitTypes } from "../../lib/schema/bit/bit";
 import { cn } from "../../lib/utils";
@@ -48,6 +49,11 @@ export function usePriceText() {
 			});
 			switch (price.kind) {
 				case "tokens":
+					if (isFlatRequestPrice(price))
+						return paid(
+							formatUsd(price.request),
+							t("pricePerRequestLabel", "Per request"),
+						);
 					return paid(
 						`${formatUsd(price.input)} / ${formatUsd(price.output)}`,
 						t("pricePerMillionTokensInOut", "per 1M tokens, in / out"),
@@ -214,10 +220,17 @@ export function ModelPricePanel({
 	const noun = useModelTypeNoun();
 	const costLabel = useCostLabel();
 	const examples = costExamples(price);
+	const flatRequest = isFlatRequestPrice(price);
 
 	const rows: PriceRow[] = (() => {
 		switch (price.kind) {
-			case "tokens":
+			case "tokens": {
+				const request = {
+					label: t("pricePerRequestLabel", "Per request"),
+					value: formatUsd(price.request),
+					unit: "",
+				};
+				if (flatRequest) return [request];
 				return [
 					{
 						label: t("priceInput", "Input"),
@@ -229,16 +242,9 @@ export function ModelPricePanel({
 						value: formatUsd(price.output),
 						unit: t("pricePerMillionTokensUnit", "/ 1M tokens"),
 					},
-					...(price.request > 0
-						? [
-								{
-									label: t("pricePerRequestLabel", "Per request"),
-									value: formatUsd(price.request),
-									unit: "",
-								},
-							]
-						: []),
+					...(price.request > 0 ? [request] : []),
 				];
+			}
 			case "image":
 				return [
 					{
@@ -330,7 +336,7 @@ export function ModelPricePanel({
 					? [price.reference.configuration]
 					: []),
 				...price.reference.caveats,
-				...(price.kind === "tokens"
+				...(price.kind === "tokens" && !flatRequest
 					? [
 							t(
 								"priceReferenceTokenAssumptions",
@@ -420,7 +426,7 @@ export function ModelPricePanel({
 								),
 							]
 						: []),
-					...(price.kind === "tokens"
+					...(price.kind === "tokens" && !flatRequest
 						? [
 								t(
 									"priceNoteReplyAssumption",

@@ -1,4 +1,4 @@
-import { compileAppSpec, type CompiledAppSpec } from "./compiler";
+import { type CompiledAppSpec, compileAppSpec } from "./compiler";
 import type {
 	AppBuildEngineOptions,
 	AppBuildHostAdapter,
@@ -6,25 +6,25 @@ import type {
 } from "./engine-types";
 import { appBuildFingerprint } from "./fingerprint";
 import {
+	type AppBuildState,
+	type HostResourceResult,
+	type PromotionReceipt,
+	type StructuralEvidence,
 	beginPromotion,
+	markResourcesApplying,
+	readiness,
+	readyResourceWaves,
 	recordPromotionResult,
 	recordResourceInspections,
 	recordResourceResults,
 	recordStructuralEvidence,
 	recoverInterruptedBuild,
-	readyResourceWaves,
-	readiness,
 	validateBuild,
-	markResourcesApplying,
-	type AppBuildState,
-	type HostResourceResult,
-	type PromotionReceipt,
-	type StructuralEvidence,
 } from "./state";
 import {
-	readRequiredBuild,
 	type AppBuildRef,
 	type AppBuildStore,
+	readRequiredBuild,
 } from "./store";
 
 export interface AppBuildEngineResult {

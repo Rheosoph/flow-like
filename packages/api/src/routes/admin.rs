@@ -190,6 +190,10 @@ pub fn routes() -> Router<AppState> {
             get(governance::project::get_project),
         )
         .route(
+            "/governance/projects/{app_id}/interface-approval",
+            put(governance::interface_approval::set_interface_approval),
+        )
+        .route(
             "/governance/reviews",
             get(governance::reviews::list_reviews),
         )
@@ -215,24 +219,25 @@ pub fn routes() -> Router<AppState> {
             get(governance::activity::list_activity),
         )
         .route(
-            "/governance/scores",
-            get(governance::list_scores::list_scores),
+            "/governance/projects/{app_id}/findings",
+            get(governance::findings::get_project_findings),
         )
         .route(
-            "/governance/scores/summary",
-            get(governance::get_scores_summary::get_scores_summary),
+            "/governance/projects/{app_id}/findings/acceptances",
+            post(governance::findings::accept_finding),
+        )
+        .route(
+            "/governance/projects/{app_id}/findings/acceptances/{acceptance_id}",
+            delete(governance::findings::revoke_acceptance),
+        )
+        .route(
+            "/governance/assessment-policy",
+            get(governance::assessment_policy::get_assessment_policy)
+                .put(governance::assessment_policy::save_assessment_policy),
         )
         .route(
             "/governance/scores/recompute",
             post(governance::recompute::recompute_scores),
-        )
-        .route(
-            "/governance/scores/{app_id}",
-            get(governance::get_app_scores::get_app_scores),
-        )
-        .route(
-            "/governance/patterns",
-            get(governance::list_patterns::list_patterns),
         )
         // EU AI Act inventory
         .nest("/ai-act", ai_act::routes())

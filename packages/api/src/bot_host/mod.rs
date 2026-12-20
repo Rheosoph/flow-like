@@ -22,6 +22,7 @@ pub(crate) mod place_tasks;
 pub(crate) mod recovery;
 mod reply_stream;
 mod room_updates;
+mod stranded;
 pub(crate) mod taint;
 pub(crate) mod talk;
 pub(crate) mod task_authority;
@@ -53,6 +54,8 @@ mod ledger_tests;
 mod memory_tests;
 #[cfg(test)]
 mod recovery_tests;
+#[cfg(test)]
+mod stranded_tests;
 #[cfg(test)]
 mod talk_tests;
 #[cfg(test)]
@@ -205,6 +208,7 @@ pub async fn recover(state: &AppState) -> Result<Recovered, ApiError> {
     let recovered = state
         .transaction(|txn| Box::pin(async move { ledger::recover_in(txn, now).await }))
         .await?;
+    stranded::tell(state, &recovered.stranded, now).await;
     if let Err(error) = decision_wait::cleanup(&state.db, now).await {
         tracing::warn!(%error, "Bot participant wait cleanup failed");
     }

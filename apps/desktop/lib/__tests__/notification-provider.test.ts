@@ -298,7 +298,20 @@ test("drops bot push bodies and taps from another account or workspace", async (
 	expect(mocks.router.push).not.toHaveBeenCalled();
 	tapped(botPush());
 	expect(mocks.queryClient.refetchQueries).toHaveBeenCalledOnce();
-	expect(mocks.router.push).toHaveBeenCalledWith("/bots?bot=bot");
+	expect(mocks.router.push).toHaveBeenCalledWith("/chat?bot=bot");
+});
+
+test("a bot push tap opens the chat page itself, not the org chart's redirect", async () => {
+	await mount();
+	const tapped = mocks.onTapped.mock.calls[0][0];
+	tapped(botPush({ link: "/bots?conversation=c1&approval=a1" }));
+	tapped(botPush({ link: "https://app.flow-like.com/bots?bot=bot" }));
+	tapped(botPush({ link: "/bots?move=local" }));
+	expect(mocks.router.push.mock.calls).toEqual([
+		["/chat?conversation=c1&approval=a1"],
+		["/chat?bot=bot"],
+		["/bots?move=local"],
+	]);
 });
 
 test("retained callbacks reject bot pushes after the workspace changes or auth begins loading", async () => {

@@ -16,6 +16,10 @@
 //! MIME type; it, `detail` and `additional_params` are optional. A request is at most
 //! [`MAX_REQUEST_BYTES`], inline media included.
 //!
+//! `modalities` (`text`, `image`, `audio`) and `audio.voice` ask for a drawn or spoken answer,
+//! which always streams: a frame's delta carries images as `images` and speech as `audio.data`
+//! (base64 PCM16, 24 kHz mono) whose transcript is the frame text.
+//!
 //! `stream: true` answers with SSE chunk frames, `: keepalive` comments and a closing
 //! `data: [DONE]`; `stream: false` answers with a `chat.completion` body that may follow
 //! whitespace keepalives. Once the relay has committed its response, a failure arrives in band
@@ -24,11 +28,10 @@
 use anyhow::{Result, anyhow, bail};
 use async_trait::async_trait;
 use bytes::Bytes;
-use futures::StreamExt;
 use rig::completion::{CompletionRequest, Message as RigMessage};
 use rig::http_client::{
     self, HttpClientExt, LazyBody, MultipartForm, Request, Response as HttpResponse,
-    StreamingResponse, sse::BoxedStream,
+    StreamingResponse,
 };
 use rig::message::{Document, DocumentSourceKind, ToolChoice as RigToolChoice, UserContent};
 use rig::providers::openai::completion::Message as WireMessage;
@@ -42,10 +45,11 @@ use crate::authorization::AuthorizedHttpClient;
 use crate::history::{
     Content, ContentType, History, HistoryFunction, HistoryFunctionParameters,
     HistoryJSONSchemaDefine, HistoryJSONSchemaType, HistoryMessage, HistoryThinking, ImageUrl,
-    MessageContent, ResponseFormat, Role, Tool, ToolChoice, ToolType,
+    MessageContent, OutputModality, ResponseFormat, Role, Tool, ToolChoice, ToolType,
 };
 use crate::response::{Choice, Response, Usage};
 use crate::response_chunk::{ResponseChunk, ResponseChunkChoice};
+use crate::sse_in_band::{in_band_error, surface_stream_errors};
 
 /// Chat route of the relay, under the API's `/api/v1/execution` router. [`RelayModel`] posts
 /// here when its base URL is `{api}/api/v1/execution/apps/{app_id}/models`.
@@ -60,6 +64,9 @@ pub const MAX_REQUEST_BYTES: usize = 6_000_000;
 /// Prefix of the file id that carries a media part from the request fixup to
 /// [`RelayHttpClient`].
 const MEDIA_CARRIER: &str = "flow-like-relay-media:";
+
+/// Who failed, in the relay's in-band errors.
+const RELAY_SOURCE: &str = "Model relay";
 
 /// A private Bit that the API relay calls with its owner's key. The executor holds no provider
 /// secret; it authenticates with its run token.
@@ -425,7 +432,7 @@ impl HttpClientExt for RelayHttpClient {
             let (parts, body) = response.into_parts();
             let body: LazyBody<U> = Box::pin(async move {
                 let body = body.await?;
-                match in_band_error(body.trim_ascii_start()) {
+                match in_band_error(body.trim_ascii_start(), RELAY_SOURCE) {
                     Some(error) => Err(error),
                     None => Ok(U::from(body)),
                 }
@@ -455,88 +462,9 @@ impl HttpClientExt for RelayHttpClient {
         let client = self.0.clone();
         async move {
             let response = client.send_streaming(request?).await?;
-            Ok(response.map(surface_stream_errors))
+            Ok(response.map(|body| surface_stream_errors(body, RELAY_SOURCE, true)))
         }
     }
-}
-
-/// Passes the stream through until a complete `data: {"error":…}` line, which ends it with
-/// that error after the lines before it. A stream that ends without `data: [DONE]` fails too.
-fn surface_stream_errors(mut body: BoxedStream) -> BoxedStream {
-    Box::pin(async_stream::stream! {
-        let mut line = Vec::new();
-        let mut done = false;
-        while let Some(chunk) = body.next().await {
-            let chunk = match chunk {
-                Ok(chunk) => chunk,
-                Err(error) => {
-                    yield Err(error);
-                    return;
-                }
-            };
-            let mut start = 0;
-            let line_ends = chunk
-                .iter()
-                .enumerate()
-                .filter_map(|(index, byte)| (*byte == b'\n').then_some(index));
-            for end in line_ends {
-                line.extend_from_slice(&chunk[start..end]);
-                if let Some(error) = sse_data(&line).and_then(in_band_error) {
-                    if start > 0 {
-                        yield Ok(chunk.slice(..start));
-                    }
-                    yield Err(error);
-                    return;
-                }
-                done |= closes_stream(&line);
-                line.clear();
-                start = end + 1;
-            }
-            line.extend_from_slice(&chunk[start..]);
-            yield Ok(chunk);
-        }
-        if !done && !closes_stream(&line) {
-            yield Err(http_client::Error::Instance(Box::new(std::io::Error::other(
-                "Model relay failed: the stream ended before its closing data: [DONE], so the \
-                 answer is incomplete",
-            ))));
-        }
-    })
-}
-
-fn sse_data(line: &[u8]) -> Option<&[u8]> {
-    line.strip_prefix(b"data:").map(<[u8]>::trim_ascii)
-}
-
-fn closes_stream(line: &[u8]) -> bool {
-    sse_data(line).is_some_and(|data| data == b"[DONE]")
-}
-
-fn in_band_error(json: &[u8]) -> Option<http_client::Error> {
-    #[derive(Deserialize)]
-    struct Envelope {
-        error: Value,
-    }
-
-    let opens_with_error = json
-        .strip_prefix(b"{")
-        .is_some_and(|rest| rest.trim_ascii_start().starts_with(b"\"error\""));
-    if !opens_with_error {
-        return None;
-    }
-    let Envelope { error } = serde_json::from_slice(json).ok()?;
-    let message = error
-        .get("message")
-        .and_then(Value::as_str)
-        .or_else(|| error.as_str())
-        .unwrap_or("no message");
-    let message = match error.get("type").and_then(Value::as_str) {
-        Some(kind) => format!("Model relay failed ({kind}): {message}"),
-        None => format!("Model relay failed: {message}"),
-    };
-    Some(http_client::Error::Instance(Box::new(
-        std::io::Error::other(message),
-    )))
 }
 
 #[derive(Deserialize)]
@@ -556,6 +484,13 @@ struct RelayRequest {
     frequency_penalty: Option<f32>,
     thinking: Option<String>,
     stream: Option<bool>,
+    modalities: Option<Vec<OutputModality>>,
+    audio: Option<RelayAudio>,
+}
+
+#[derive(Deserialize)]
+struct RelayAudio {
+    voice: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -653,6 +588,9 @@ pub fn history_from_relay_request(body: &Value) -> Result<(History, bool)> {
     history.thinking = thinking;
     history.tools = (!tools.is_empty()).then_some(tools);
     history.tool_choice = tool_choice;
+    if let Some(modalities) = request.modalities {
+        history.set_output_modalities(&modalities, request.audio.and_then(|audio| audio.voice));
+    }
     Ok((history, stream))
 }
 
@@ -827,8 +765,45 @@ fn history_response_format(format: Value) -> Result<ResponseFormat> {
     }
 }
 
-/// The hop frame for one chunk of a relayed stream. `reasoning` travels as `reasoning_content`;
-/// media parts are dropped. Rig reports each tool call's deltas and then the finished call, and
+/// Media parts in the OpenAI shape the caller's [`crate::media_capture`] reads: images as
+/// `images`, a spoken answer as `audio.data` (PCM16; its transcript already travels as text).
+fn relay_media<'a>(parts: impl Iterator<Item = &'a Content>, delta: &mut Map<String, Value>) {
+    let mut images = Vec::new();
+    for part in parts {
+        match part {
+            Content::Image { image_url, .. } => {
+                images.push(json!({"type": "image_url", "image_url": {"url": image_url.url}}));
+            }
+            Content::Audio {
+                audio_url,
+                additional_params,
+                ..
+            } => match crate::media_capture::pcm16_of_wav_data_url(audio_url) {
+                Some(pcm) => {
+                    let mut audio = json!({ "data": pcm });
+                    if let Some(id) = additional_params
+                        .as_ref()
+                        .and_then(|params| params.get("id"))
+                    {
+                        audio["id"] = id.clone();
+                    }
+                    delta.insert("audio".into(), audio);
+                }
+                None => {
+                    tracing::warn!("A relayed spoken answer was not a WAV data URL and was dropped")
+                }
+            },
+            _ => {}
+        }
+    }
+    if !images.is_empty() {
+        delta.insert("images".into(), Value::Array(images));
+    }
+}
+
+/// The hop frame for one chunk of a relayed stream. `reasoning` travels as `reasoning_content`,
+/// images and speech as in [`relay_media`]. Rig reports each tool call's deltas and then the
+/// finished call, and
 /// some providers reuse call ids, so only finished calls travel: whole, indexed by their place in
 /// the frame and with `finish_reason: tool_calls`, which makes rig complete them at once.
 pub fn relay_chunk(chunk: &ResponseChunk) -> Value {
@@ -885,6 +860,7 @@ fn relay_chunk_choice(choice: &ResponseChunkChoice) -> Value {
             delta.insert("tool_calls".into(), Value::Array(tool_calls));
             finish_reason = Some("tool_calls".into());
         }
+        relay_media(chunk_delta.content_parts.iter().flatten(), &mut delta);
     }
     let mut frame_choice = Map::new();
     frame_choice.insert("index".into(), json!(choice.index.max(0)));
@@ -954,11 +930,24 @@ pub fn relay_error(kind: &str, message: &str) -> Value {
 
 /// Rig reads completion tokens as `total - prompt`, so the total is exactly their sum.
 fn relay_usage(usage: &Usage) -> Value {
-    json!({
+    let mut frame = json!({
         "prompt_tokens": usage.prompt_tokens,
         "completion_tokens": usage.completion_tokens,
         "total_tokens": usage.prompt_tokens.saturating_add(usage.completion_tokens),
-    })
+    });
+    if let Some(details) = &usage.prompt_tokens_details {
+        let mut counts = Map::new();
+        if let Some(cached) = details.cached_tokens {
+            counts.insert("cached_tokens".into(), json!(cached));
+        }
+        if let Some(written) = details.cache_write_tokens {
+            counts.insert("cache_write_tokens".into(), json!(written));
+        }
+        if !counts.is_empty() {
+            frame["prompt_tokens_details"] = Value::Object(counts);
+        }
+    }
+    frame
 }
 
 #[cfg(test)]
@@ -966,6 +955,8 @@ mod tests {
     use super::*;
     use crate::history::{ToolCall, ToolCallFunction};
     use crate::llm::LLMCallback;
+    use crate::response::PromptTokenDetails;
+    use futures::StreamExt;
     use rig::OneOrMany;
     use rig::completion::Usage as RigUsage;
     use rig::message::AssistantContent;
@@ -1761,6 +1752,84 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_relayed_drawing_and_spoken_answer_reach_the_caller_whole() {
+        use crate::history::STREAMED_AUDIO_SAMPLE_RATE;
+        use crate::media_capture::wav_from_pcm16;
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+
+        let pcm: Vec<u8> = (0..2_400i16).flat_map(i16::to_le_bytes).collect();
+        let speech = Content::Audio {
+            content_type: ContentType::AudioUrl,
+            audio_url: format!(
+                "data:audio/wav;base64,{}",
+                STANDARD.encode(wav_from_pcm16(&pcm, STREAMED_AUDIO_SAMPLE_RATE))
+            ),
+            media_type: Some("audio/wav".to_string()),
+            additional_params: Some(json!({"transcript": "Here is your cat.", "id": "audio_1"})),
+        };
+        let drawing = Content::Image {
+            content_type: ContentType::ImageUrl,
+            image_url: ImageUrl {
+                url: IMAGE.to_string(),
+                detail: None,
+                media_type: Some("image/png".to_string()),
+                additional_params: None,
+            },
+        };
+        let frames: Vec<Value> = [
+            ResponseChunk::from_text("Here is your cat.", "claude"),
+            ResponseChunk::from_content_part(drawing, "claude"),
+            ResponseChunk::from_content_part(speech, "claude"),
+            ResponseChunk::finish("claude", None, Some("stop")),
+        ]
+        .iter()
+        .map(relay_chunk)
+        .collect();
+        let (model, server) = relay_endpoint(sse(&frames)).await;
+        let mut history = first_turn();
+        history.stream = Some(false);
+        history.set_output_modalities(
+            &[OutputModality::Image, OutputModality::Audio],
+            Some("nova".to_string()),
+        );
+
+        let response = model.invoke(&history, None).await.unwrap();
+
+        let (_, body) = server.await.unwrap();
+        assert_eq!(body["stream"], true, "a media answer always streams");
+        assert_eq!(body["modalities"], json!(["text", "image", "audio"]));
+        assert_eq!(body["audio"], json!({"voice": "nova", "format": "pcm16"}));
+        let (relayed, _) = history_from_relay_request(&body).unwrap();
+        assert!(relayed.wants_output(OutputModality::Image));
+        assert_eq!(relayed.audio_voice(), "nova");
+
+        assert_eq!(response.content().as_deref(), Some("Here is your cat."));
+        let parts = response.choices[0].message.content_parts.clone();
+        assert!(
+            parts.iter().any(|part| matches!(
+                part,
+                Content::Image { image_url, .. } if image_url.url == IMAGE
+            )),
+            "{parts:?}"
+        );
+        let Some(Content::Audio {
+            audio_url,
+            additional_params,
+            ..
+        }) = parts
+            .iter()
+            .find(|part| matches!(part, Content::Audio { .. }))
+        else {
+            panic!("the spoken answer is kept: {parts:?}");
+        };
+        assert_eq!(
+            crate::media_capture::pcm16_of_wav_data_url(audio_url),
+            Some(STANDARD.encode(&pcm))
+        );
+        assert_eq!(additional_params.as_ref().unwrap()["id"], "audio_1");
+    }
+
+    #[tokio::test]
     async fn the_price_openrouter_states_through_the_relay_reaches_the_usage() {
         let mut frames = streamed_frames();
         frames.last_mut().unwrap()["usage"]["cost"] = json!(0.0031);
@@ -1771,6 +1840,59 @@ mod tests {
 
         server.await.unwrap();
         assert_eq!(response.usage.cost, Some(0.0031));
+    }
+
+    #[test]
+    fn relayed_usage_keeps_the_cache_counts_it_has() {
+        let usage = |details| Usage {
+            prompt_tokens: 100,
+            completion_tokens: 5,
+            prompt_tokens_details: details,
+            ..Usage::default()
+        };
+        let counts = |cached_tokens, cache_write_tokens| {
+            relay_usage(&usage(Some(PromptTokenDetails {
+                cached_tokens,
+                cache_write_tokens,
+                audio_tokens: None,
+            })))
+        };
+        assert_eq!(
+            counts(Some(0), None)["prompt_tokens_details"],
+            json!({"cached_tokens": 0})
+        );
+        assert_eq!(
+            counts(Some(80), Some(0))["prompt_tokens_details"],
+            json!({"cached_tokens": 80, "cache_write_tokens": 0})
+        );
+        assert!(counts(None, None).get("prompt_tokens_details").is_none());
+        assert!(
+            relay_usage(&usage(None))
+                .get("prompt_tokens_details")
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_relayed_cache_miss_stays_a_zero_and_silence_stays_unknown() {
+        for (stated, expected) in [(Some(0), Some(0)), (Some(64), Some(64)), (None, None)] {
+            let mut frames = streamed_frames();
+            if let Some(cached) = stated {
+                frames.last_mut().unwrap()["usage"]["prompt_tokens_details"] =
+                    json!({"cached_tokens": cached});
+            }
+            let (model, server) = relay_endpoint(sse(&frames)).await;
+            let (callback, _) = recording_callback();
+
+            let response = model.invoke(&first_turn(), Some(callback)).await.unwrap();
+
+            server.await.unwrap();
+            let cached = response
+                .usage
+                .prompt_tokens_details
+                .and_then(|details| details.cached_tokens);
+            assert_eq!(cached, expected, "stated {stated:?}");
+        }
     }
 
     #[tokio::test]

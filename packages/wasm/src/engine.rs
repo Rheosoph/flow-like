@@ -394,7 +394,11 @@ impl WasmEngine {
                 move || {
                     if let Some(aot) = &aot_cache {
                         if let Some(precompiled) = aot.load_component(&engine, &hash) {
-                            return WasmComponent::from_precompiled(precompiled, &bytes, hash);
+                            return WasmComponent::from_precompiled(
+                                precompiled,
+                                Some(&bytes),
+                                hash,
+                            );
                         }
                     }
                     if !compiler_enabled {
@@ -409,7 +413,7 @@ impl WasmEngine {
                             ))
                         })?;
                     let component =
-                        WasmComponent::from_precompiled(compiled, &bytes, hash.clone())?;
+                        WasmComponent::from_precompiled(compiled, Some(&bytes), hash.clone())?;
                     if let Some(aot) = &aot_cache {
                         aot.save_component(component.component(), &hash);
                     }

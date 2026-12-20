@@ -89,7 +89,11 @@ function renderApp(root: ReturnType<typeof createRoot>) {
 			createElement(
 				QueryClientProvider,
 				{ client },
-				createElement("a", { href: "/bots", "data-guide": "nav-bots" }, "Bots"),
+				createElement(
+					"button",
+					{ type: "button", "data-guide": "bot-switcher" },
+					"Assistant",
+				),
 				createElement(DeveloperModeProbe),
 				createElement(GuideProvider),
 			),
@@ -98,8 +102,8 @@ function renderApp(root: ReturnType<typeof createRoot>) {
 }
 
 function giveTargetASize() {
-	const target = body().querySelector('[data-guide="nav-bots"]');
-	if (!target) throw new Error("the sidebar link did not render");
+	const target = body().querySelector('[data-guide="bot-switcher"]');
+	if (!target) throw new Error("the bot switcher did not render");
 	Object.defineProperty(target, "getBoundingClientRect", {
 		value: () => ({ top: 20, left: 10, width: 120, height: 32 }),
 	});
@@ -152,18 +156,19 @@ describe("GuideProvider", () => {
 		useGuideStore.getState().startTour("use");
 		const root = await mount();
 
-		expect(text()).toContain("Click Bots in the sidebar.");
-		expect(text()).toContain("1 of 7");
+		expect(text()).toContain("Pick who you talk to.");
+		expect(text()).toContain("1 of 6");
 		const tags = [...body().querySelectorAll("div")].filter(
 			(node) => node.textContent === "Click",
 		);
 		expect(tags.length).toBeGreaterThan(0);
 
-		pathname = "/bots";
-		await renderApp(root);
+		await act(async () => emitGuideEvent("bots:chat-opened"));
 		await settle();
-		expect(text()).toContain("Pick a bot from your crew.");
+		expect(text()).toContain("Send it a message.");
 
+		pathname = "/chat";
+		await renderApp(root);
 		await act(async () => emitGuideEvent("bots:message-sent"));
 		await settle();
 		expect(text()).toContain("Watch it work.");
@@ -183,7 +188,7 @@ describe("GuideProvider", () => {
 		const root = await mount();
 		let clicked = 0;
 		body()
-			.querySelector('[data-guide="nav-bots"]')
+			.querySelector('[data-guide="bot-switcher"]')
 			?.addEventListener("click", (event) => {
 				event.preventDefault();
 				clicked += 1;

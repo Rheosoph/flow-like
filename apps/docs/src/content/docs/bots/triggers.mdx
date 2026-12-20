@@ -109,7 +109,9 @@ A bot holds up to 10 webhooks. Bots that live only on your computer while you're
 
 ## Email
 
-With **Email** on, claim an address for the bot under **Mail**, such as `scout@flow-like.me`. Plus-tags like `scout+invoices@flow-like.me` reach it too. An address can change up to 10 times a day, and a released address stays reserved for 30 days.
+With **Email** on, claim an address for the bot under **Mail**, such as `scout@flow-like.me`. An address can change up to 10 times a day, and a released address stays reserved for 30 days.
+
+Give a supplier `scout+ERP-A7b@flow-like.me` for a project. It reaches the same bot without another registration. The email trigger includes the full delivery address in `recipient` and the exact project ID `ERP-A7b` in `recipient_tag`, even for Bcc mail. A tag alone doesn't create a separate thread or expire when the project closes. See [Route incoming mail by plus tag](/apps/events/#route-incoming-mail-by-plus-tag).
 
 Incoming mail wakes the bot in your 1:1 chat:
 

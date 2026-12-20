@@ -1,22 +1,7 @@
 use flow_like::flow::{
-    execution::context::ExecutionContext,
-    node::{Node, NodeScores},
-    pin::PinOptions,
-    variable::VariableType,
+    execution::context::ExecutionContext, node::Node, pin::PinOptions, variable::VariableType,
 };
 use flow_like_types::json::json;
-
-/// Scores for nodes that only build an options value and call nothing.
-pub fn option_node_scores() -> NodeScores {
-    NodeScores::new()
-        .set_privacy(10)
-        .set_security(10)
-        .set_performance(9)
-        .set_governance(9)
-        .set_reliability(10)
-        .set_cost(10)
-        .build()
-}
 
 pub fn add_select_pin(
     node: &mut Node,

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+	CATALOG_PREVIEWS,
 	type PreviewBit,
 	planPreviewUpdates,
 	previewDescription,
@@ -10,6 +11,7 @@ import type {
 	CatalogPreviewEntry,
 	PreviewKind,
 } from "./catalog-preview-types";
+import { MUSE_VIDEO_PREVIEW } from "./catalog-preview-visual";
 
 const asset: CatalogPreviewAsset = {
 	url: "https://publisher.example/samples/voice.wav",
@@ -64,6 +66,47 @@ function mediaResponse(
 }
 
 describe("catalog preview planning", () => {
+	test("Lyria previews require audio output, even when the model accepts audio input", () => {
+		const lyria = CATALOG_PREVIEWS.find(
+			(entry) => entry.model_id === "google/lyria-4",
+		);
+		if (!lyria) throw new Error("Missing Lyria sample");
+		const model = (outputs: unknown) =>
+			bit({
+				id: lyria.bit_ids[0],
+				type: "Llm",
+				parameters: {
+					provider: { model_id: lyria.model_id },
+					capabilities: {
+						input_modalities: ["text", "audio"],
+						output_modalities: outputs,
+					},
+				},
+			});
+		const [plan] = planPreviewUpdates([model(["text", "audio"])], [lyria]);
+		expect(plan.meta.preview_media).toContain(lyria.media[0].url);
+		for (const outputs of [["text"], "audio", undefined]) {
+			expect(() => planPreviewUpdates([model(outputs)], [lyria])).toThrow(
+				"media kind does not match",
+			);
+		}
+	});
+
+	test("Muse Video previews stay separate from the published catalog", () => {
+		expect(
+			CATALOG_PREVIEWS.some((item) => item.model_id === "meta/muse-video-2"),
+		).toBe(false);
+		const video = bit({
+			id: MUSE_VIDEO_PREVIEW.bit_ids[0],
+			type: "VideoGeneration",
+			parameters: { provider: { model_id: "meta/muse-video-2" } },
+			meta: { en: { name: "Muse Video 2", description: "Generate a clip." } },
+		});
+		const [plan] = planPreviewUpdates([video], [MUSE_VIDEO_PREVIEW]);
+		expect(plan.meta.preview_media).toHaveLength(2);
+		for (const url of plan.meta.preview_media) expect(url).toEndWith(".mp4");
+	});
+
 	test("preserves existing media, owner descriptions and unrelated metadata", () => {
 		const original = bit();
 		const before = JSON.stringify(original);

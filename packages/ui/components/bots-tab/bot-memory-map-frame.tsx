@@ -25,7 +25,7 @@ class MapBoundary extends Component<
 	}
 
 	componentDidCatch(error: Error, info: ErrorInfo) {
-		console.warn("[BotMemory] map failed:", error, info.componentStack);
+		console.warn("[Map] failed to start:", error, info.componentStack);
 	}
 
 	render() {
@@ -33,8 +33,11 @@ class MapBoundary extends Component<
 	}
 }
 
-/** The memory map, loaded on demand; a map that can't start (no WebGL, no worker) leaves the list intact. */
-export function MemoryMapFrame(props: ComponentProps<typeof MemoryMap>) {
+/** A lazily loaded map: a placeholder while it loads, a note when it can't start (no WebGL, no worker). */
+export function MapFrame({
+	className,
+	children,
+}: Readonly<{ className?: string; children: ReactNode }>) {
 	const { t } = useTranslation("bots");
 	return (
 		<MapBoundary
@@ -42,7 +45,7 @@ export function MemoryMapFrame(props: ComponentProps<typeof MemoryMap>) {
 				<output
 					className={cn(
 						"flex items-center justify-center gap-2 bg-muted/40 px-4 text-center text-xs text-muted-foreground",
-						props.className,
+						className,
 					)}
 				>
 					<MapPinOffIcon className="size-4 shrink-0" aria-hidden />
@@ -53,15 +56,21 @@ export function MemoryMapFrame(props: ComponentProps<typeof MemoryMap>) {
 			<Suspense
 				fallback={
 					<div
-						className={cn(
-							"bg-muted/40 motion-safe:animate-pulse",
-							props.className,
-						)}
+						className={cn("bg-muted/40 motion-safe:animate-pulse", className)}
 					/>
 				}
 			>
-				<MemoryMap {...props} />
+				{children}
 			</Suspense>
 		</MapBoundary>
+	);
+}
+
+/** The memory map, loaded on demand; a map that can't start leaves the list intact. */
+export function MemoryMapFrame(props: ComponentProps<typeof MemoryMap>) {
+	return (
+		<MapFrame className={props.className}>
+			<MemoryMap {...props} />
+		</MapFrame>
 	);
 }

@@ -13,7 +13,7 @@ use crate::onnx::NodeOnnxSession;
 use flow_like::flow::execution::LogLevel;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::{PinOptions, ValueType},
     variable::VariableType,
 };
@@ -738,17 +738,6 @@ impl NodeLogic for ExtractAppearanceNode {
             "Dimensions",
             "Embedding length of the model output; 0 when no detection was cropped",
             VariableType::Integer,
-        );
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(5)
-                .set_security(8)
-                .set_performance(6)
-                .set_governance(5)
-                .set_reliability(8)
-                .set_cost(9)
-                .build(),
         );
 
         node

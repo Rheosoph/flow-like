@@ -6,8 +6,6 @@ use flow_like::flow::{
     pin::{PinOptions, ValueType},
     variable::VariableType,
 };
-#[cfg(feature = "execute")]
-use flow_like_storage::databases::vector::VectorStore;
 use flow_like_types::{async_trait, json::json};
 
 use super::NodeDBConnection;
@@ -110,7 +108,7 @@ impl NodeLogic for HybridSearchLocalDatabaseNode {
         context.deactivate_exec_pin("exec_out").await?;
 
         let database: NodeDBConnection = context.evaluate_pin("database").await?;
-        let vector: Vec<f64> = context.evaluate_pin("vector").await?;
+        let vector = context.evaluate_f64s("vector").await?;
         let search: String = context.evaluate_pin("search").await?;
         let fields: Vec<String> = context.evaluate_pin("fields").await.unwrap_or(vec![]);
         let fields = if fields.is_empty() {
@@ -131,9 +129,10 @@ impl NodeLogic for HybridSearchLocalDatabaseNode {
         let cached_db = database.load(context).await?;
         let database = cached_db.flushed_read().await?;
         let results = database
-            .hybrid_search(vector, &search, filter, None, fields, limit, offset, rerank)
+            .readable()?
+            .hybrid_search_rows(vector, &search, filter, None, fields, limit, offset, rerank)
             .await?;
-        context.set_pin_value("values", json!(results)).await?;
+        super::rows::write_rows(context, "values", results).await?;
         context.activate_exec_pin("exec_out").await?;
         Ok(())
     }

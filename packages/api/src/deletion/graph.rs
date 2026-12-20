@@ -219,10 +219,12 @@ macro_rules! register_entities {
 // primary key and reference columns used by cleanup and retention overrides.
 const SQL_TABLES: &[(&str, &str, &[&str])] = &[
     ("AccountCapacity", "payerId", &[]),
+    ("AppRealtimePolicy", "appId", &[]),
     ("AppRollingContribution", "id", &["appId"]),
     ("AppRollingUsage", "id", &["appId"]),
     ("CloudDispatchIntent", "id", &["payerId"]),
     ("ComputeAttempt", "id", &["payerId"]),
+    ("GovernanceAssessmentPolicy", "id", &["updatedBy"]),
     ("ProjectCapacity", "appId", &["payerId"]),
     ("QuotaAccount", "payerId", &[]),
     ("QuotaDailyUsage", "id", &["appId", "payerId"]),
@@ -413,6 +415,8 @@ fn build() -> FkGraph {
             Widget,
         ]
     );
+    graph.register::<crate::entity::app_realtime_message::Entity>();
+    graph.register::<crate::entity::app_realtime_usage::Entity>();
     graph.register::<crate::entity::bot_turn_checkpoint::Entity>();
     graph.register::<crate::entity::bot_decision_wait::Entity>();
     graph.register::<crate::entity::bot_note::Entity>();
@@ -443,7 +447,16 @@ fn build() -> FkGraph {
     graph.register::<crate::entity::bot_team_thread::Entity>();
     graph.register::<crate::entity::bot_team_chat::Entity>();
     graph.register::<crate::entity::bot_org_classification::Entity>();
+    graph.register::<crate::entity::governance_finding_acceptance::Entity>();
+    graph.register::<crate::entity::event_execution_profile::Entity>();
     for (child, column, parent, action) in [
+        ("EventExecutionProfile", "appId", "App", FkAction::Cascade),
+        (
+            "GovernanceFindingAcceptance",
+            "appId",
+            "App",
+            FkAction::Cascade,
+        ),
         ("BotTeamPerson", "teamId", "BotTeam", FkAction::Cascade),
         ("BotTeamPerson", "userId", "User", FkAction::Cascade),
         ("BotTeamBot", "teamId", "BotTeam", FkAction::Cascade),
@@ -539,8 +552,10 @@ mod tests {
             include_str!("../../prisma/schema/capacity.prisma"),
             include_str!("../../prisma/schema/compute-attempt.prisma"),
             include_str!("../../prisma/schema/dispatch-intent.prisma"),
+            include_str!("../../prisma/schema/governance.prisma"),
             include_str!("../../prisma/schema/quota.prisma"),
             include_str!("../../prisma/schema/quota-warning.prisma"),
+            include_str!("../../prisma/schema/realtime.prisma"),
             include_str!("../../prisma/schema/rolling-usage.prisma"),
         ]
         .join("\n");

@@ -1,6 +1,8 @@
 import { asArray, isRecord } from "@flow-like/flow-like-ui/lib/response-shape";
 import type {
 	IBotConnector,
+	IConnectorSignIn,
+	IConnectorSignInRequest,
 	ICreateBotConnectorRequest,
 	IUpdateBotConnectorRequest,
 } from "@flow-like/flow-like-ui/state/backend-state/bot-state";
@@ -77,6 +79,40 @@ export const localConnectors = {
 				connectorId,
 				profileId: session?.profileId ?? null,
 				hub: session?.hub ?? null,
+			}),
+			operation,
+		);
+	},
+
+	async startSignIn(
+		botId: string,
+		request: IConnectorSignInRequest,
+		state: string,
+		redirectUri: string,
+	): Promise<IConnectorSignIn> {
+		const operation = `start an MCP sign-in for local bot ${botId}`;
+		const started = await run<IConnectorSignIn>(
+			operation,
+			"local_bot_connector_sign_in",
+			{ botId, request: { ...request, state, redirect_uri: redirectUri } },
+		);
+		if (!isRecord(started) || typeof started.authorize_url !== "string") {
+			throw new Error(`Could not ${operation}: this computer returned nothing`);
+		}
+		return started;
+	},
+
+	async finishSignIn(
+		botId: string,
+		pending: string,
+		state: string,
+		code: string,
+	): Promise<IBotConnector> {
+		const operation = `finish the MCP sign-in of local bot ${botId}`;
+		return expectConnector(
+			await run(operation, "local_bot_connector_sign_in_finish", {
+				botId,
+				request: { pending, state, code },
 			}),
 			operation,
 		);

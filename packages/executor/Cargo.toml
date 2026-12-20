@@ -73,7 +73,8 @@ serde_json.workspace = true
 tracing.workspace = true
 chrono.workspace = true
 reqwest.workspace = true
-tokio = { version = "1", features = ["sync", "time"] }
+tokio = { version = "1", features = ["sync", "time", "rt", "fs", "io-util"] }
+tempfile = "3"
 axum.workspace = true
 futures-util.workspace = true
 thiserror.workspace = true

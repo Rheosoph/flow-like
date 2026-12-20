@@ -3,8 +3,9 @@
 import { useTranslation } from "@flow-like/locales";
 import { useCallback } from "react";
 import { formatCost } from "../admin-usage-shared";
+import { findingTitle } from "./findings-copy";
 import { govHref } from "./links";
-import type { GovBoardScores, GovIssue } from "./types";
+import type { GovIssue } from "./types";
 
 export interface GovIssueCopy {
 	title: string;
@@ -23,26 +24,9 @@ function numberParam(issue: GovIssue, key: string) {
 	return Number.isFinite(value) ? value : 0;
 }
 
-export function useDimensionLabel() {
-	const { t } = useTranslation("admin");
-	return useCallback(
-		(dimension: keyof GovBoardScores | string) =>
-			({
-				security: t("govDimSecurity", "security"),
-				privacy: t("govDimPrivacy", "privacy"),
-				performance: t("govDimPerformance", "performance"),
-				governance: t("govDimGovernance", "governance"),
-				reliability: t("govDimReliability", "reliability"),
-				cost: t("govDimCost", "cost"),
-			})[dimension] ?? dimension,
-		[t],
-	);
-}
-
 /** Turns a server issue into the sentence, reason, action and target shown in lists. */
 export function useIssueCopy() {
 	const { t } = useTranslation("admin");
-	const dimension = useDimensionLabel();
 	return useCallback(
 		(issue: GovIssue): GovIssueCopy => {
 			const model = param(issue, "model");
@@ -152,20 +136,30 @@ export function useIssueCopy() {
 						action: t("govOpen", "Open"),
 						href: compliance,
 					};
-				case "low_score":
+				case "board_findings": {
+					const count = numberParam(issue, "count");
 					return {
-						title: t(
-							"govIssueLowScore",
-							"A board scores {{score}} of 10 on {{dimension}}",
-							{
-								score: numberParam(issue, "score"),
-								dimension: dimension(param(issue, "dimension")),
-							},
-						),
-						why: param(issue, "board"),
+						title: findingTitle(t, param(issue, "rule")),
+						why:
+							count > 1
+								? t(
+										"govIssueBoardFindingsWhy",
+										"in “{{board}}” · {{n}} open findings",
+										{
+											board: param(issue, "board"),
+											n: count,
+										},
+									)
+								: t("govIssueBoardFindingsOne", "in “{{board}}”", {
+										board: param(issue, "board"),
+									}),
 						action: t("govOpen", "Open"),
-						href: uses,
+						href: govHref.boardChecks(
+							issue.appId,
+							param(issue, "boardId") || undefined,
+						),
 					};
+				}
 				case "over_budget":
 					return {
 						title: t(
@@ -214,6 +208,6 @@ export function useIssueCopy() {
 					};
 			}
 		},
-		[t, dimension],
+		[t],
 	);
 }

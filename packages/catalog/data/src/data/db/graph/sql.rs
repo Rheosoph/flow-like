@@ -2,7 +2,7 @@ use crate::data::query_params as params;
 use flow_like::flow::{
     board::Board,
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic},
+    node::{Node, NodeEffect, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -31,6 +31,7 @@ impl NodeLogic for GraphSqlQueryNode {
             "Data/Database/Graph/Query",
         );
         node.set_flowscript_name("db.graph", "sqlQuery");
+        node.set_effects(&[NodeEffect::ReadsData, NodeEffect::ExecutesCode]);
         node.set_receiver("graph");
         node.add_icon("/flow/icons/database.svg");
         node.set_version(1);

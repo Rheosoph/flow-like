@@ -6,6 +6,7 @@ import {
 	upstreamFailureInSuccess,
 } from "@flow-like/flow-like-ui/lib/api-error";
 import { getApiOrigin, getApiUrl } from "@flow-like/flow-like-ui/lib/api-url";
+import { SignInRequiredError } from "@flow-like/flow-like-ui/lib/auth/sign-in-required";
 import {
 	BOARD_FORMAT_HEADER,
 	CURRENT_BOARD_FORMAT_VERSION,
@@ -168,9 +169,7 @@ export function ensureProtectedAppRouteAuth(
 
 	reportUnauthorized(auth, undefined);
 
-	throw new Error(
-		`Authentication token required for app request: ${redactApiPathSecrets(path)}`,
-	);
+	throw new SignInRequiredError(path);
 }
 
 /**

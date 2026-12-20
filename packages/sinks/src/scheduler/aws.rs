@@ -12,7 +12,8 @@
 //!   <https://docs.aws.amazon.com/scheduler/latest/UserGuide/scheduler-quotas.html>
 
 use super::{
-    ScheduleInfo, SchedulerBackend, SchedulerError, SchedulerResult, standard_to_aws_cron,
+    ScheduleInfo, SchedulerBackend, SchedulerError, SchedulerResult, offset_minute_step,
+    standard_to_aws_cron,
 };
 use crate::CronSinkConfig;
 
@@ -34,6 +35,12 @@ pub struct AwsEventBridgeConfig {
     /// Maximum event age in seconds for the Lambda target (default: 300 = 5 min).
     /// Beyond this the invocation is dropped (or sent to DLQ when configured).
     pub max_event_age_seconds: i32,
+    /// ARN of the SQS standard queue that replaces the Lambda target for batched execution.
+    /// Unset keeps the schedules on the Lambda target.
+    pub queue_arn: Option<String>,
+    /// Send the tenant key as the queue message group id. Off until AWS accepts it live for a
+    /// standard queue.
+    pub queue_message_group: bool,
 }
 
 impl AwsEventBridgeConfig {
@@ -56,6 +63,11 @@ impl AwsEventBridgeConfig {
                 .ok()
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(300),
+            queue_arn: std::env::var("EVENTBRIDGE_QUEUE_ARN")
+                .ok()
+                .filter(|arn| !arn.is_empty()),
+            queue_message_group: std::env::var("EVENTBRIDGE_QUEUE_GROUP")
+                .is_ok_and(|value| matches!(value.as_str(), "1" | "true")),
         })
     }
 }
@@ -129,16 +141,25 @@ impl AwsEventBridgeScheduler {
         format!("Flow-Like cron schedule for event {}", event_id)
     }
 
-    fn build_target(&self, event_id: &str) -> SchedulerResult<aws_sdk_scheduler::types::Target> {
-        use aws_sdk_scheduler::types::{DeadLetterConfig, RetryPolicy, Target};
+    fn build_target(
+        &self,
+        event_id: &str,
+        tenant_key: Option<&str>,
+    ) -> SchedulerResult<aws_sdk_scheduler::types::Target> {
+        use aws_sdk_scheduler::types::{DeadLetterConfig, RetryPolicy, SqsParameters, Target};
 
         let retry_policy = RetryPolicy::builder()
             .maximum_retry_attempts(self.config.max_retry_attempts)
             .maximum_event_age_in_seconds(self.config.max_event_age_seconds)
             .build();
 
+        let target_arn = self
+            .config
+            .queue_arn
+            .as_deref()
+            .unwrap_or(&self.config.target_arn);
         let mut builder = Target::builder()
-            .arn(&self.config.target_arn)
+            .arn(target_arn)
             .role_arn(&self.config.role_arn)
             .input(
                 serde_json::json!({
@@ -152,6 +173,14 @@ impl AwsEventBridgeScheduler {
             )
             .retry_policy(retry_policy);
 
+        if self.config.queue_arn.is_some() && self.config.queue_message_group {
+            builder = builder.sqs_parameters(
+                SqsParameters::builder()
+                    .message_group_id(tenant_key.unwrap_or(event_id))
+                    .build(),
+            );
+        }
+
         if let Some(dlq_arn) = &self.config.dlq_arn {
             builder = builder.dead_letter_config(DeadLetterConfig::builder().arn(dlq_arn).build());
         }
@@ -164,6 +193,7 @@ impl AwsEventBridgeScheduler {
     /// Validate and build the schedule expression. For one-time `at(...)`
     /// schedules the resolved UTC instant is checked to be in the future.
     fn build_schedule_expression(
+        event_id: &str,
         config: &CronSinkConfig,
         cron_expr: &str,
     ) -> SchedulerResult<(String, bool)> {
@@ -187,7 +217,10 @@ impl AwsEventBridgeScheduler {
 
             Ok((at_expr, true))
         } else {
-            let aws_cron = standard_to_aws_cron(cron_expr)?;
+            let aws_cron = standard_to_aws_cron(&offset_minute_step(
+                cron_expr,
+                config.tenant_key.as_deref().unwrap_or(event_id),
+            ))?;
             Ok((aws_cron, false))
         }
     }
@@ -239,7 +272,7 @@ impl SchedulerBackend for AwsEventBridgeScheduler {
         cron_expr: &str,
         config: &CronSinkConfig,
     ) -> SchedulerResult<()> {
-        Self::build_schedule_expression(config, cron_expr).map(|_| ())
+        Self::build_schedule_expression("", config, cron_expr).map(|_| ())
     }
 
     async fn create_schedule(
@@ -253,7 +286,7 @@ impl SchedulerBackend for AwsEventBridgeScheduler {
         };
 
         let schedule_name = self.schedule_name(event_id);
-        let target = self.build_target(event_id)?;
+        let target = self.build_target(event_id, config.tenant_key.as_deref())?;
 
         let flexible_time_window = FlexibleTimeWindow::builder()
             .mode(FlexibleTimeWindowMode::Off)
@@ -263,7 +296,7 @@ impl SchedulerBackend for AwsEventBridgeScheduler {
             })?;
 
         let (schedule_expression, is_one_time) =
-            Self::build_schedule_expression(config, cron_expr)?;
+            Self::build_schedule_expression(event_id, config, cron_expr)?;
 
         let mut req = self
             .client
@@ -323,7 +356,7 @@ impl SchedulerBackend for AwsEventBridgeScheduler {
         };
 
         let schedule_name = self.schedule_name(event_id);
-        let target = self.build_target(event_id)?;
+        let target = self.build_target(event_id, config.tenant_key.as_deref())?;
 
         let flexible_time_window = FlexibleTimeWindow::builder()
             .mode(FlexibleTimeWindowMode::Off)
@@ -333,7 +366,7 @@ impl SchedulerBackend for AwsEventBridgeScheduler {
             })?;
 
         let (schedule_expression, is_one_time) =
-            Self::build_schedule_expression(config, cron_expr)?;
+            Self::build_schedule_expression(event_id, config, cron_expr)?;
 
         // UpdateSchedule uses replace-all semantics: every optional field we
         // omit is reset to its system default (e.g. State -> ENABLED). We set
@@ -488,6 +521,44 @@ impl SchedulerBackend for AwsEventBridgeScheduler {
                 }
             }
         }
+    }
+
+    async fn schedule_is_current(
+        &self,
+        event_id: &str,
+        cron_expr: &str,
+        config: &CronSinkConfig,
+    ) -> SchedulerResult<bool> {
+        let current = match self
+            .client
+            .get_schedule()
+            .name(self.schedule_name(event_id))
+            .group_name(&self.config.group_name)
+            .send()
+            .await
+        {
+            Ok(current) => current,
+            Err(e) => {
+                let msg = e.to_string();
+                return if Self::not_found(&msg) {
+                    Ok(true)
+                } else {
+                    Err(SchedulerError::ProviderError(format!(
+                        "AWS SDK error: {}",
+                        msg
+                    )))
+                };
+            }
+        };
+        let (expression, _) = Self::build_schedule_expression(event_id, config, cron_expr)?;
+        let wanted_arn = self
+            .config
+            .queue_arn
+            .as_deref()
+            .unwrap_or(&self.config.target_arn);
+        let target = current.target.as_ref();
+        Ok(current.schedule_expression.as_deref() == Some(expression.as_str())
+            && target.map(|target| target.arn()) == Some(wanted_arn))
     }
 
     async fn list_schedules(

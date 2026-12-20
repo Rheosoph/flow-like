@@ -1,4 +1,4 @@
-use super::{CATEGORY, FLOWSCRIPT_NAMESPACE, scores};
+use super::{CATEGORY, FLOWSCRIPT_NAMESPACE};
 use flow_like::flow::{
     execution::context::ExecutionContext,
     node::{Node, NodeLogic},
@@ -214,7 +214,6 @@ impl NodeLogic for CopilotStudioAgentNode {
         .set_schema::<CopilotStudioAgent>()
         .set_options(PinOptions::new().set_enforce_schema(true).build());
 
-        node.set_scores(scores(9, 10, 10));
         node
     }
 

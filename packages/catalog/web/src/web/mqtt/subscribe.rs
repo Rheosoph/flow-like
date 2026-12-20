@@ -41,16 +41,6 @@ impl NodeLogic for MqttSubscribeNode {
         node.add_icon("/flow/icons/web.svg");
         node.set_long_running(true);
         node.set_can_reference_fns(true);
-        node.scores = Some(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(7)
-                .set_security(6)
-                .set_performance(7)
-                .set_governance(5)
-                .set_reliability(6)
-                .set_cost(9)
-                .build(),
-        );
 
         node.add_input_pin(
             "exec_in",

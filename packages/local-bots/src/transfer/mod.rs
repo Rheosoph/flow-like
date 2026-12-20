@@ -208,7 +208,10 @@ fn is_unmovable(connector: &BotConnector) -> bool {
             .url
             .as_deref()
             .is_some_and(|url| url.trim().starts_with("https://")),
-        _ => matches!(connector.auth, ConnectorAuth::Oauth { .. }),
+        _ => matches!(
+            connector.auth,
+            ConnectorAuth::Oauth { .. } | ConnectorAuth::McpOauth { .. }
+        ),
     }
 }
 

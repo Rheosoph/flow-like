@@ -1,4 +1,3 @@
-use crate::utils::pure_scores;
 use flow_like::flow::{
     board::Board,
     execution::context::ExecutionContext,
@@ -57,8 +56,6 @@ impl NodeLogic for MergeStructNode {
         node.set_flowscript_name("struct", "merge");
         node.set_receiver("struct");
         node.add_icon("/flow/icons/struct.svg");
-        node.set_scores(pure_scores());
-
         any_struct_pin(node.add_input_pin("struct", "Struct", "Base struct", VariableType::Struct));
         any_struct_pin(node.add_input_pin(
             "struct",
@@ -132,8 +129,6 @@ impl NodeLogic for PickStructNode {
         node.set_flowscript_name("struct", "pick");
         node.set_receiver("struct");
         node.add_icon("/flow/icons/struct.svg");
-        node.set_scores(pure_scores());
-
         any_struct_pin(node.add_input_pin(
             "struct",
             "Struct",

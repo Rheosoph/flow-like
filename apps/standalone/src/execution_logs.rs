@@ -227,6 +227,7 @@ mod tests {
             version: "1.0.0".into(),
             nodes: Some(vec![("node".into(), 1)]),
             logs: Some(1),
+            logs_not_kept: None,
             node_id: "node".into(),
             event_id: "event".into(),
             event_version: None,

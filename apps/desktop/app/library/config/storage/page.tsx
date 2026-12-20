@@ -4,6 +4,7 @@ import {
 	StorageSystem,
 	useAppPermissions,
 } from "@flow-like/flow-like-ui";
+import { useTranslation } from "@flow-like/locales";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { openPath, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -11,6 +12,7 @@ import { useCallback } from "react";
 import { isMobileDevice, isTauriRuntime } from "../../../../lib/platform";
 
 export default function Page() {
+	const { t } = useTranslation("common");
 	const searchParams = useSearchParams();
 	const id = searchParams.get("id");
 	const permissions = useAppPermissions(id);
@@ -70,6 +72,7 @@ export default function Page() {
 			appId={id ?? ""}
 			prefix={decodeURIComponent(prefix)}
 			fileToUrl={fileToUrl}
+			title={t("storage", "Storage")}
 			enableCraftEditors
 			canWrite={canWrite}
 			revealInExplorer={desktopActions ? handleRevealInExplorer : undefined}

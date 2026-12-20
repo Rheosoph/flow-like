@@ -1,5 +1,70 @@
-use flow_like::flow::{node::Node, pin::PinOptions, variable::VariableType};
+use flow_like::flow::{
+    node::{Node, NodeEffect},
+    pin::PinOptions,
+    variable::VariableType,
+};
 use schemars::JsonSchema;
+
+/// Brokers and peer transports carry messages anyone with access to the topic can produce;
+/// every other protocol talks to the plant's own controllers and devices.
+const MESSAGING_CATEGORIES: &[&str] = &[
+    "Industrial/DDS",
+    "Industrial/Iroh",
+    "Industrial/Kafka",
+    "Industrial/NATS",
+    "Industrial/OPC UA PubSub",
+    "Industrial/RabbitMQ",
+    "Industrial/Redis Streams",
+    "Industrial/Zenoh",
+];
+
+const READ_OPERATIONS: &[&str] = &[
+    "browse",
+    "consume",
+    "info",
+    "listen",
+    "poll",
+    "query",
+    "read",
+    "read_parameter",
+    "receive",
+    "state",
+    "subscribe",
+    "watch",
+];
+
+const CONTROL_OPERATIONS: &[&str] = &[
+    "command",
+    "setBus",
+    "setMode",
+    "start",
+    "stop",
+    "write",
+    "write_parameter",
+];
+
+fn operation_effects(category: &str, function: &str, sensitive_input: bool) -> Vec<NodeEffect> {
+    let mut effects = Vec::new();
+    if READ_OPERATIONS.contains(&function) {
+        effects.push(if MESSAGING_CATEGORIES.contains(&category) {
+            NodeEffect::UntrustedInput
+        } else {
+            NodeEffect::ReadsData
+        });
+    }
+    if CONTROL_OPERATIONS.contains(&function) {
+        effects.push(NodeEffect::ControlsSystem);
+    }
+    match function {
+        "publish" | "send" => effects.push(NodeEffect::NetworkEgress),
+        "delete" => effects.extend([NodeEffect::NetworkEgress, NodeEffect::WritesData]),
+        _ => {}
+    }
+    if sensitive_input {
+        effects.push(NodeEffect::UsesCredentials);
+    }
+    effects
+}
 
 pub fn operation_node<I: JsonSchema + serde::Serialize, O: JsonSchema>(
     id: &str,
@@ -12,6 +77,7 @@ pub fn operation_node<I: JsonSchema + serde::Serialize, O: JsonSchema>(
 ) -> Node {
     let mut node = Node::new(id, name, description, category);
     node.set_flowscript_name(namespace, function);
+    node.set_effects(&operation_effects(category, function, sensitive_input));
     node.add_icon("/flow/icons/web.svg");
     node.add_input_pin(
         "exec_in",

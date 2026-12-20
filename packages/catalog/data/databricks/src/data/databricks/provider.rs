@@ -1,7 +1,7 @@
 use flow_like::flow::execution::egress::GuardedHttpClient;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeEffect, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -88,16 +88,7 @@ impl NodeLogic for DatabricksPatProviderNode {
         .set_schema::<DatabricksProvider>()
         .set_options(PinOptions::new().set_enforce_schema(true).build());
 
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(6)
-                .set_security(7)
-                .set_performance(9)
-                .set_governance(6)
-                .set_reliability(9)
-                .set_cost(10)
-                .build(),
-        );
+        node.set_effects(&[NodeEffect::UsesCredentials]);
 
         node
     }
@@ -180,16 +171,7 @@ impl NodeLogic for DatabricksTokenProviderNode {
         .set_schema::<DatabricksProvider>()
         .set_options(PinOptions::new().set_enforce_schema(true).build());
 
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(6)
-                .set_security(7)
-                .set_performance(9)
-                .set_governance(6)
-                .set_reliability(9)
-                .set_cost(10)
-                .build(),
-        );
+        node.set_effects(&[NodeEffect::UsesCredentials]);
 
         node
     }
@@ -306,16 +288,7 @@ impl NodeLogic for DatabricksServicePrincipalProviderNode {
             VariableType::String,
         );
 
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(7)
-                .set_security(9)
-                .set_performance(8)
-                .set_governance(8)
-                .set_reliability(9)
-                .set_cost(9)
-                .build(),
-        );
+        node.set_effects(&[NodeEffect::UsesCredentials]);
 
         node
     }
@@ -469,16 +442,7 @@ impl NodeLogic for DatabricksOAuthProviderNode {
         node.add_oauth_provider(DATABRICKS_PROVIDER_ID);
         node.add_required_oauth_scopes(DATABRICKS_PROVIDER_ID, vec!["all-apis", "offline_access"]);
 
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(6)
-                .set_security(8)
-                .set_performance(8)
-                .set_governance(7)
-                .set_reliability(9)
-                .set_cost(7)
-                .build(),
-        );
+        node.set_effects(&[NodeEffect::UsesCredentials]);
 
         node
     }

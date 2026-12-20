@@ -225,6 +225,98 @@
 	"modelSetupReady": "",
 	"modelSetupResending": "",
 	"modelUsage": "Uso del modelo",
+	"models": {
+		"catalog": {
+			"allMakers": "",
+			"autoHint": "",
+			"clear": "",
+			"description": "",
+			"empty": "",
+			"emptyHint": "",
+			"error": "",
+			"keepAuto": "",
+			"kinds": "",
+			"listTitle": "",
+			"maker": "",
+			"picks": "",
+			"retry": "",
+			"search": "",
+			"searchLabel": "",
+			"searchTitle": "",
+			"showMore": "",
+			"subtitle": "",
+			"title": ""
+		},
+		"chip": {
+			"browse": "",
+			"catalogCount": "",
+			"choose": "",
+			"chosen": "",
+			"heading": "",
+			"headingAny": "",
+			"label": ""
+		},
+		"chosenModel": "",
+		"filter": {
+			"device": "",
+			"free": "",
+			"hosted": "",
+			"images": "",
+			"label": "",
+			"long": "",
+			"mine": ""
+		},
+		"hint": {
+			"auto": "",
+			"device": "",
+			"fast": "",
+			"thorough": ""
+		},
+		"kind": {
+			"all": "",
+			"chat": "",
+			"forecasts": "",
+			"listening": "",
+			"media": "",
+			"other": "",
+			"search": "",
+			"voice": ""
+		},
+		"mode": {
+			"auto": "",
+			"device": "",
+			"fast": "",
+			"thorough": ""
+		},
+		"pick": {
+			"device": "",
+			"fast": "",
+			"thorough": ""
+		},
+		"row": {
+			"about": "",
+			"add": "",
+			"addAria": "",
+			"added": "",
+			"inUse": "",
+			"inUseAria": "",
+			"use": "",
+			"useAria": ""
+		},
+		"run": {
+			"hosted": "",
+			"local": "",
+			"ownKey": ""
+		},
+		"sort": {
+			"context": "",
+			"label": "",
+			"name": "",
+			"price": "",
+			"rating": "",
+			"suggested": ""
+		}
+	},
 	"moreReactions": "",
 	"needsAnAnswer": "Necesita una respuesta",
 	"needsYourApproval": "Necesita tu aprobación",
@@ -246,6 +338,27 @@
 	"openInFullAppView": "Abrir en vista completa de la aplicación",
 	"openReferencedApp": "",
 	"output": "Salida",
+	"pageStage": {
+		"answer": "",
+		"askAbout": "",
+		"asking": "",
+		"backToPage": "",
+		"close": "",
+		"closed": "",
+		"composerPlaceholder": "",
+		"dialogLabel": "",
+		"dockLabel": "",
+		"done": "",
+		"idle": "",
+		"onScreen": "",
+		"open": "",
+		"openAgain": "",
+		"send": "",
+		"showChat": "",
+		"showChatLabel": "",
+		"stop": "",
+		"working": ""
+	},
 	"pending": "Pendiente",
 	"preparingBotReply": "Entendido. Me pongo con ello.",
 	"preview": "Vista previa -",
@@ -350,6 +463,51 @@
 	"sortFiles": "Ordenar archivos",
 	"speaking": "Hablando…",
 	"speechRecognitionIsUnavailableTapTheOrbToRecordAudioInstead": "El reconocimiento de voz no está disponible. Toca la esfera para grabar audio.",
+	"start": {
+		"apps": {
+			"all": "",
+			"heading": "",
+			"opened_many": "",
+			"opened_one": "",
+			"opened_other": "",
+			"order": "",
+			"pin": "",
+			"pinFailed": "",
+			"pinned": "",
+			"unpin": ""
+		},
+		"bots": {
+			"heading": "",
+			"new": "",
+			"pin": "",
+			"pinFailed": "",
+			"trigger": "",
+			"unpin": ""
+		},
+		"chat": "",
+		"composer": {
+			"failed": "",
+			"placeholder": ""
+		},
+		"dashboard": "",
+		"disclaimer": "",
+		"greeting": {
+			"afternoon": "",
+			"afternoonName": "",
+			"evening": "",
+			"eveningName": "",
+			"morning": "",
+			"morningName": ""
+		},
+		"modeSwitch": "",
+		"newApp": {
+			"badge": ""
+		},
+		"question": {
+			"named": "",
+			"plain": ""
+		}
+	},
 	"stopAll": "",
 	"stopAllResponses": "",
 	"stopping": "Deteniendo —",

@@ -4,7 +4,7 @@
 
 use super::{
     InboxEntry, Json, LocalBotStore, Result, entry_by_message_id, insert_event, next_event_time,
-    open_direct, repeated, validate_send,
+    repeated, turn_chat, validate_send,
 };
 use crate::{
     LOCAL_OWNER_ID, ParkedTurn,
@@ -52,7 +52,7 @@ impl LocalBotStore {
             if !bot_exists(tx, bot_id)? {
                 return Err(bot_not_found(bot_id));
             }
-            let direct = open_direct(tx, bot_id, changes)?;
+            let direct = turn_chat(tx, bot_id, conversation_id, changes)?;
             let entry = match entry_by_message_id(tx, &card.id)? {
                 Some(existing) => repeated(existing, &direct, bot_id)?,
                 None => {
@@ -131,7 +131,7 @@ impl LocalBotStore {
             let Some((conversation_id, trigger_message_id, approval_id, parked_at)) = parked else {
                 return Ok(None);
             };
-            let direct = open_direct(tx, bot_id, changes)?;
+            let direct = turn_chat(tx, bot_id, &conversation_id, changes)?;
             super::deletion::require_message(tx, &direct, &approval_id)?;
             if entry_by_message_id(tx, &message_id)?.is_none() {
                 let at = next_event_time(tx, &direct)?;
@@ -180,7 +180,7 @@ impl LocalBotStore {
             ))?;
             self.write(|tx, changes| {
                 if bot_exists(tx, &parked.bot_id)? {
-                    let direct = open_direct(tx, &parked.bot_id, changes)?;
+                    let direct = turn_chat(tx, &parked.bot_id, &parked.conversation_id, changes)?;
                     if entry_by_message_id(tx, &notice_id)?.is_none() {
                         let at = next_event_time(tx, &direct)?;
                         insert_event(

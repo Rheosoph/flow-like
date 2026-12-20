@@ -5,14 +5,14 @@ import {
 	ChevronDownIcon,
 	ChevronRightIcon,
 	FileTextIcon,
-	InfoIcon,
 	ShieldIcon,
 	Trash2Icon,
 } from "lucide-react";
+import { useMemo } from "react";
 import {
-	LOW_COVERAGE_RATIO,
-	SCORE_CATEGORIES,
-} from "../../../lib/board-metrics";
+	dimensionGrade,
+	dimensionLabel,
+} from "../../../lib/board-assessment-view";
 import { appDenProps } from "../../../lib/bot-den/app-targets";
 import { cn } from "../../../lib/utils";
 import type { PageListItem } from "../../../state/backend-state/page-state";
@@ -31,22 +31,21 @@ import {
 import { Button } from "../../ui/button";
 import { Card } from "../../ui/card";
 import { Collapsible, CollapsibleContent } from "../../ui/collapsible";
-import { Popover, PopoverContent, PopoverTrigger } from "../../ui/popover";
-import { FlowCardBindings, FlowCardEntryPoints } from "./flow-card-bindings";
-import type { IFlowRow } from "./flows-overview-model";
 import {
-	BAND_FILL,
-	BAND_TEXT,
-	BAND_TINT,
-	DIMENSION_LABEL,
-	DIMENSION_SHORT,
-	bandOf,
-} from "./flows-overview-tokens";
+	AssessmentFindingItem,
+	DimensionGrades,
+	GradeBadge,
+	type IFindingNodeTarget,
+	ProfileChips,
+} from "../assessment/assessment-parts";
+import { BAND_TEXT } from "../assessment/assessment-tokens";
+import { FlowCardBindings, FlowCardEntryPoints } from "./flow-card-bindings";
+import { type IFlowRow, withNodeParam } from "./flows-overview-model";
 
 /** How many pages get named on the collapsed card before the rest become "+N". */
 const PAGES_ON_FACE = 2;
 
-function ScoreShield({ row }: Readonly<{ row: IFlowRow }>) {
+function GradeShield({ row }: Readonly<{ row: IFlowRow }>) {
 	return (
 		<span className="relative grid size-9 shrink-0 place-items-center">
 			<ShieldIcon
@@ -56,67 +55,20 @@ function ScoreShield({ row }: Readonly<{ row: IFlowRow }>) {
 				)}
 				strokeWidth={1.5}
 			/>
-			<span
-				className={cn(
-					"relative font-mono text-[13px] font-bold tabular-nums",
-					BAND_TEXT[row.band],
-				)}
-			>
-				{row.worst ?? "–"}
-			</span>
+			<GradeBadge
+				grade={row.grade}
+				className="relative bg-transparent text-[13px] dark:bg-transparent"
+			/>
 		</span>
-	);
-}
-
-/**
- * Six dimensions as one row so the profile reads as a shape. The weakest cell is
- * tinted — that is the number the card's headline names.
- */
-function ScoreMeter({ row }: Readonly<{ row: IFlowRow }>) {
-	const { t } = useTranslation("flow");
-	return (
-		<div className="mt-3 grid grid-cols-6 gap-1 px-3">
-			{SCORE_CATEGORIES.map((category) => {
-				const value = row.scores?.[category];
-				const cellBand = bandOf(value);
-				const isWorst = row.worstDimension === category;
-				return (
-					<div
-						key={category}
-						className={cn(
-							"rounded-md px-1 pb-1 pt-1.5 text-center",
-							isWorst && BAND_TINT[cellBand],
-						)}
-						title={`${t(category, DIMENSION_LABEL[category])}: ${value ?? t("notScored", "Not scored")}`}
-					>
-						<span
-							className={cn(
-								"block font-mono text-[13px] font-semibold leading-none tabular-nums",
-								BAND_TEXT[cellBand],
-							)}
-						>
-							{value ?? "—"}
-						</span>
-						<span className="mt-1.5 block h-1 w-full overflow-hidden rounded-full bg-muted">
-							<span
-								className={cn("block h-full rounded-full", BAND_FILL[cellBand])}
-								style={{ width: `${((value ?? 0) / 10) * 100}%` }}
-							/>
-						</span>
-						<span className="mt-1 block text-[9px] font-medium uppercase tracking-wider text-muted-foreground/70">
-							{DIMENSION_SHORT[category]}
-						</span>
-					</div>
-				);
-			})}
-		</div>
 	);
 }
 
 function MetaLine({ row }: Readonly<{ row: IFlowRow }>) {
 	const { t } = useTranslation("flow");
-	const lowCoverage =
-		row.coverage.nodeCount > 0 && row.coverage.ratio < LOW_COVERAGE_RATIO;
+	const assessment = row.assessment;
+	const unknownNodes = assessment
+		? Math.max(0, assessment.nodeCount - assessment.knownNodes)
+		: 0;
 	const parts: { id: string; node: React.ReactNode }[] = [
 		{
 			id: "version",
@@ -140,60 +92,8 @@ function MetaLine({ row }: Readonly<{ row: IFlowRow }>) {
 			),
 		},
 		{
-			id: "coverage",
-			node: row.scores ? (
-				<Popover>
-					<PopoverTrigger asChild>
-						<button
-							type="button"
-							className={cn(
-								"relative z-20 inline-flex items-center gap-1 rounded-sm font-mono tabular-nums underline decoration-dotted underline-offset-2 hover:decoration-solid focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-								lowCoverage && "text-amber-600 dark:text-amber-400",
-							)}
-						>
-							{t(
-								"nodesScoredCoverage",
-								"{{scoredNodeCount}}/{{nodeCount}} nodes scored",
-								{
-									scoredNodeCount: row.coverage.scoredNodeCount,
-									nodeCount: row.coverage.nodeCount,
-								},
-							)}
-							<InfoIcon aria-hidden="true" className="size-3 shrink-0" />
-						</button>
-					</PopoverTrigger>
-					<PopoverContent
-						align="start"
-						aria-label={t("scoreCoverage", "Score coverage")}
-						className="w-80 max-w-[calc(100vw-2rem)] space-y-2 text-xs"
-					>
-						<p className="font-semibold">
-							{t("scoreCoverage", "Score coverage")}
-						</p>
-						<p className="leading-relaxed text-muted-foreground">
-							{t(
-								"scoreCoverageExplanation",
-								"{{scoredNodeCount}} of {{nodeCount}} nodes declare scores. Each category shows the lowest declared node score. Nodes without scores do not affect the ratings. Reroute nodes are not counted.",
-								{
-									scoredNodeCount: row.coverage.scoredNodeCount,
-									nodeCount: row.coverage.nodeCount,
-								},
-							)}
-						</p>
-						{lowCoverage ? (
-							<p className="leading-relaxed text-amber-600 dark:text-amber-400">
-								{t(
-									"lowScoreCoverageExplanation",
-									"Fewer than {{percent}}% of nodes have scores, so these ratings cover only a small part of this flow.",
-									{
-										percent: LOW_COVERAGE_RATIO * 100,
-									},
-								)}
-							</p>
-						) : null}
-					</PopoverContent>
-				</Popover>
-			) : (
+			id: "nodes",
+			node: (
 				<span className="font-mono tabular-nums">
 					{t("countNodes", {
 						defaultValue_one: "{{count}} Node",
@@ -203,6 +103,28 @@ function MetaLine({ row }: Readonly<{ row: IFlowRow }>) {
 				</span>
 			),
 		},
+		...(unknownNodes > 0
+			? [
+					{
+						id: "unknown",
+						node: (
+							<span
+								className="text-amber-600 dark:text-amber-400"
+								title={t(
+									"assessmentUnknownNodesExplanation",
+									"These nodes do not declare what they do, so the checks cannot see what they do with data.",
+								)}
+							>
+								{t("assessmentUnknownNodes", {
+									defaultValue_one: "{{count}} unchecked",
+									defaultValue_other: "{{count}} unchecked",
+									count: unknownNodes,
+								})}
+							</span>
+						),
+					},
+				]
+			: []),
 	];
 
 	return (
@@ -332,47 +254,41 @@ function PageRow({
 	);
 }
 
-function CauseList({ row }: Readonly<{ row: IFlowRow }>) {
+function FindingList({
+	row,
+	target,
+}: Readonly<{ row: IFlowRow; target: IFindingNodeTarget }>) {
 	const { t } = useTranslation("flow");
-	if (row.causes.length === 0) {
-		return (
-			<p className="text-[11px] leading-relaxed text-muted-foreground">
-				{t(
-					"noNodeScoresBelow4InAnyCategoryTheLowestScoreIsSimplyTheLowestOfAHealthySet",
-					"No node scores below 4 in any category — the lowest score is simply the lowest of a healthy set.",
-				)}
-			</p>
-		);
-	}
 	return (
-		<ul className="flex flex-col gap-1">
-			{row.causes.map((cause) => {
-				const band = bandOf(cause.score);
-				return (
-					<li
-						key={`${cause.node}-${cause.category}`}
-						className="flex items-center gap-2 text-[11px]"
-					>
-						<span
-							className={cn(
-								"grid size-5 shrink-0 place-items-center rounded font-mono text-[10px] font-bold tabular-nums",
-								BAND_TINT[band],
-								BAND_TEXT[band],
-							)}
-						>
-							{cause.score}
-						</span>
-						<span className="truncate font-medium text-foreground/90">
-							{cause.friendlyName}
-						</span>
-						<span className="truncate font-mono text-[10px] text-muted-foreground/70">
-							{cause.node}
-						</span>
-						<span className="ml-auto shrink-0 text-[10px] text-muted-foreground">{`${t(cause.category, DIMENSION_LABEL[cause.category])} · ×${cause.count}`}</span>
-					</li>
-				);
-			})}
-		</ul>
+		<div className="flex flex-col gap-2">
+			{row.findings.length === 0 ? (
+				<p className="text-[11px] leading-relaxed text-muted-foreground">
+					{t(
+						"assessmentNoOpenFindings",
+						"No open findings: nothing on this flow sends data where it should not go.",
+					)}
+				</p>
+			) : (
+				<ul className="flex flex-col gap-2">
+					{row.findings.map((finding) => (
+						<li key={finding.fingerprint}>
+							<AssessmentFindingItem finding={finding} target={target} />
+						</li>
+					))}
+				</ul>
+			)}
+			{row.accepted > 0 ? (
+				<p className="text-[11px] text-muted-foreground">
+					{t("assessmentAcceptedCount", {
+						defaultValue_one:
+							"{{count}} accepted finding no longer counts toward the grade.",
+						defaultValue_other:
+							"{{count}} accepted findings no longer count toward the grade.",
+						count: row.accepted,
+					})}
+				</p>
+			) : null}
+		</div>
 	);
 }
 
@@ -503,17 +419,28 @@ export function FlowScoreCard({
 	const openEditorLabel = t("openNameInEditor", "Open {{name}} in editor", {
 		name: row.board.name,
 	});
-	const weakest = row.worstDimension
-		? t(row.worstDimension, DIMENSION_LABEL[row.worstDimension])
+	const weakest = row.weakest ? dimensionLabel(row.weakest, t) : undefined;
+	const weakestGrade = row.weakest
+		? dimensionGrade(row.assessment, row.weakest)
 		: undefined;
-	const expanderLabel = expanded
-		? t("hideDetail", "Hide detail")
-		: weakest && row.worst !== undefined
+	const whyLabel =
+		weakest && weakestGrade
 			? t("whyValIsWorst", "Why {{val}} is {{worst}}", {
 					val: weakest.toLowerCase(),
-					worst: row.worst,
+					worst: weakestGrade,
 				})
-			: t("bindingsAndPages", "Bindings and pages");
+			: undefined;
+	const expanderLabel = expanded
+		? t("hideDetail", "Hide detail")
+		: (whyLabel ?? t("bindingsAndPages", "Bindings and pages"));
+	const findingTarget = useMemo<IFindingNodeTarget>(
+		() => ({
+			nodeHref: boardHref
+				? (nodeId) => withNodeParam(boardHref, nodeId)
+				: undefined,
+		}),
+		[boardHref],
+	);
 
 	return (
 		<Card
@@ -535,7 +462,7 @@ export function FlowScoreCard({
 		>
 			<Collapsible open={expanded} className="[&_a]:relative [&_a]:z-20">
 				<div className="flex items-start gap-2.5 px-3 pt-3">
-					<ScoreShield row={row} />
+					<GradeShield row={row} />
 					<div className="min-w-0 flex-1">
 						<button
 							type="button"
@@ -558,13 +485,13 @@ export function FlowScoreCard({
 									</span>{" "}
 									{t("isItsWeakestOfSix", "is its weakest of six")}
 								</>
+							) : row.assessment ? (
+								t("assessmentNoOpenFindingsShort", "No open findings")
 							) : (
-								t("noneOfCountNodesDeclaresAScore", {
-									defaultValue_one: "Its only Node does not declare a score",
-									defaultValue_other:
-										"None of its {{count}} Nodes declares a score",
-									count: row.nodeTotal,
-								})
+								t(
+									"assessmentNotAssessedYet",
+									"Not assessed yet. Flows are assessed when they are saved.",
+								)
 							)}
 						</p>
 					</div>
@@ -628,8 +555,9 @@ export function FlowScoreCard({
 					</div>
 				</div>
 
-				<ScoreMeter row={row} />
+				<DimensionGrades assessment={row.assessment} className="mt-3 px-3" />
 				<MetaLine row={row} />
+				<ProfileChips profile={row.assessment?.profile} className="mt-2 px-3" />
 				<PageRow row={row} routeByPage={routeByPage} pageHref={pageHref} />
 
 				<button
@@ -644,12 +572,12 @@ export function FlowScoreCard({
 						<ChevronRightIcon className="size-3.5 shrink-0" />
 					)}
 					<span className="truncate">{expanderLabel}</span>
-					{!expanded && row.causes.length > 0 ? (
+					{!expanded && row.findings.length > 0 ? (
 						<span className="ml-auto shrink-0 font-mono text-[10px] tabular-nums text-muted-foreground/60">
-							{t("countCauses", {
-								defaultValue_one: "1 cause",
-								defaultValue_other: "{{count}} causes",
-								count: row.causes.length,
+							{t("countFindings", {
+								defaultValue_one: "1 finding",
+								defaultValue_other: "{{count}} findings",
+								count: row.findings.length,
 							})}
 						</span>
 					) : null}
@@ -657,35 +585,17 @@ export function FlowScoreCard({
 
 				<CollapsibleContent className="relative z-20">
 					<div className="flex flex-col gap-3.5 border-t border-border/50 bg-muted/10 px-3 py-3">
-						{row.scores ? (
+						{row.assessment ? (
 							<div className="flex flex-col gap-2">
 								<BlockTitle
 									note={t(
-										"lowestNodeDeterminesTheScore",
-										"Lowest Node determines the score",
+										"assessmentWorstFindingSetsTheGrade",
+										"The worst open finding sets the grade",
 									)}
 								>
-									{weakest
-										? t("whyValIsWorst", "Why {{val}} is {{worst}}", {
-												val: weakest.toLowerCase(),
-												worst: row.worst,
-											})
-										: t("score", "Score")}
+									{whyLabel ?? t("assessmentFindings", "Findings")}
 								</BlockTitle>
-								<CauseList row={row} />
-								<p className="text-[11px] leading-relaxed text-muted-foreground">
-									{t(
-										"onlyScoredNodeCountOfNodeCountNodesDeclareAScoreTheRestAreSkipped",
-										"Only {{scoredNodeCount}} of {{nodeCount}} Nodes declare a score; the rest are skipped.",
-										{
-											scoredNodeCount: row.coverage.scoredNodeCount,
-											nodeCount: row.coverage.nodeCount,
-										},
-									)}
-									{row.wasm.packageIds.length > 0
-										? ` ${t("scoresFromExternalPackagesAreSelfdeclaredByTheirManifestOnlyPermissionsAreEnforced", "Scores from external packages are self-declared by their manifest — only permissions are enforced.")}`
-										: ""}
-								</p>
+								<FindingList row={row} target={findingTarget} />
 							</div>
 						) : null}
 

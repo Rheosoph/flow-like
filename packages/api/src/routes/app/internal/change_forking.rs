@@ -1,6 +1,7 @@
 use crate::{
-    audit_branch, ensure_permission, entity::app, error::ApiError, middleware::jwt::AppUser,
-    permission::role_permission::RolePermissions, state::AppState, utils::fork::ForkPolicy,
+    audit::TxnAudit, audit_branch_in, ensure_permission, entity::app, error::ApiError,
+    middleware::jwt::AppUser, permission::role_permission::RolePermissions, state::AppState,
+    utils::fork::ForkPolicy,
 };
 use axum::{
     Extension, Json,
@@ -141,17 +142,29 @@ pub async fn change_forking(
         active.fork_policy = Set(Some(encoded));
     }
     active.updated_at = Set(chrono::Utc::now().fixed_offset());
-    active.update(&state.db).await?;
-
-    audit_branch!(
-        state,
-        user,
-        app_id,
-        "app.settings.forking",
-        "App",
-        app_id,
-        serde_json::Value::Object(details)
-    );
+    let details = serde_json::Value::Object(details);
+    let audit = TxnAudit::resolve(&state, &user).await;
+    state
+        .transaction(|txn| {
+            let active = active.clone();
+            let audit = audit.clone();
+            let app_id = app_id.clone();
+            let details = details.clone();
+            Box::pin(async move {
+                active.update(txn).await?;
+                audit_branch_in!(
+                    txn,
+                    audit,
+                    app_id,
+                    "app.settings.forking",
+                    "App",
+                    app_id,
+                    details
+                )?;
+                Ok::<_, ApiError>(())
+            })
+        })
+        .await?;
 
     Ok(Json(()))
 }

@@ -86,6 +86,24 @@ WHERE "conversationId" = $2 AND "principalId" IN ({members})"#
     execute(db, sql, values).await.map(|_| ())
 }
 
+/// Repair a bounded page in one statement. Recheck the marker on the update so
+/// a concurrent delivery, read or history clear wins over a stale candidate.
+pub(crate) async fn backfill<C: ConnectionTrait>(db: &C) -> Result<u64, DbErr> {
+    let unread = unread_sql(INBOX, CONVERSATION, "$1", READ_MARKER);
+    let newest = newest_sql(INBOX, CONVERSATION, "$1");
+    let sql = format!(
+        r#"UPDATE "ConversationMember"
+        SET "unreadCount" = {unread}, "lastEntryId" = {newest}
+        WHERE "unreadCount" IS NULL AND "leftAt" IS NULL AND status = 'ACTIVE'
+          AND ("conversationId", "principalId") IN (
+              SELECT "conversationId", "principalId" FROM "ConversationMember"
+              WHERE "unreadCount" IS NULL AND "leftAt" IS NULL AND status = 'ACTIVE'
+              ORDER BY "conversationId", "principalId" LIMIT 100
+          )"#
+    );
+    execute(db, sql, vec![message_kind().into()]).await
+}
+
 /// One message delivered to `recipients`: their newest message is their new copy, and their count
 /// grows unless they sent it or already read past it. A summary not yet computed is computed in full.
 async fn record_message<C: ConnectionTrait>(

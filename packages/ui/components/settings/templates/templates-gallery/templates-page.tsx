@@ -162,7 +162,7 @@ function TemplatesGallery({
 					boardId,
 					name,
 					item.description,
-					ILogLevel.Debug,
+					ILogLevel.Info,
 					IExecutionStage.Dev,
 					undefined,
 					item.board,

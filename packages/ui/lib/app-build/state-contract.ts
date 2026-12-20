@@ -1,12 +1,12 @@
 import { z } from "zod";
 
+import type { CompiledAppSpec } from "./compiler";
 import {
 	appSpecSchema,
 	jsonObjectSchema,
 	logicalKeySchema,
 	serializedJsonByteLength,
 } from "./contract";
-import type { CompiledAppSpec } from "./compiler";
 
 export const APP_BUILD_STATE_SCHEMA_VERSION = 1 as const;
 /** Kept below the Rust store's 1 MiB limit to absorb serializer differences. */
@@ -132,7 +132,10 @@ export const structuralEvidenceSchema = z
 		status: z.enum(["passed", "failed"]),
 		build_revision: z.number().int().nonnegative(),
 		spec_fingerprint: z.string().trim().min(1).max(128),
-		resource_fingerprints: z.record(z.string(), z.string().trim().min(1).max(128)),
+		resource_fingerprints: z.record(
+			z.string(),
+			z.string().trim().min(1).max(128),
+		),
 		recorded_at_ms: z.number().int().nonnegative(),
 		issues: z.array(z.string().trim().min(1).max(2_000)).max(128),
 	})

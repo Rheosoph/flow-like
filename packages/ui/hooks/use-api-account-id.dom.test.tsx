@@ -43,6 +43,7 @@ async function show() {
 }
 beforeEach(() => {
 	Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+	localStorage.clear();
 	state.auth.isAuthenticated = true;
 	state.auth.user.profile.sub = "spa-sub-a";
 	state.getInfo.mockReset().mockResolvedValue({ id: "api-sub-a" });
@@ -77,6 +78,19 @@ test("never returns another account's ID or falls back to the ID-token subject",
 
 test("does not accept an invalid account identifier", async () => {
 	state.getInfo.mockResolvedValue({ id: 123 });
+	await show();
+	expect(current).toBeUndefined();
+});
+
+test("answers with the ID this session last had while /user/info loads", async () => {
+	await show();
+	await act(async () => root.unmount());
+	client.clear();
+	root = createRoot(container);
+	state.getInfo.mockReturnValue(new Promise(() => {}));
+	await show();
+	expect(current).toBe("api-sub-a");
+	state.auth.user.profile.sub = "spa-sub-b";
 	await show();
 	expect(current).toBeUndefined();
 });

@@ -109,7 +109,7 @@ describe("WebUserState profile onboarding setup", () => {
 		expect(apiPostCalls.length).toBe(0);
 	});
 
-	test("getProfile creates Default Profile when no starter templates exist or template fetch fails", async () => {
+	test("getProfile creates Default Profile when the hub confirms there are no starter templates", async () => {
 		apiPostCalls.length = 0;
 		mockedProfiles = [];
 		mockedTemplates = [];
@@ -119,12 +119,22 @@ describe("WebUserState profile onboarding setup", () => {
 		const fallbackProfile = await state.getProfile();
 		expect(fallbackProfile.name).toBe("Default Profile");
 		expect(apiPostCalls.length).toBe(1);
+	});
 
+	test("a failed template lookup leaves the profile choice open for retry", async () => {
 		apiPostCalls.length = 0;
+		mockedProfiles = [];
 		shouldFailTemplatesFetch = true;
-		const offlineFallback = await state.getProfile();
-		expect(offlineFallback.name).toBe("Default Profile");
-		expect(apiPostCalls.length).toBe(1);
+		const state = makeUserState();
+		await expect(state.getProfile()).rejects.toBeInstanceOf(
+			ProfileSetupRequiredError,
+		);
+		shouldFailTemplatesFetch = false;
+		mockedTemplates = [{ id: "tpl-eng", name: "Engineering", bits: [] }];
+		await expect(state.getProfile()).rejects.toBeInstanceOf(
+			ProfileSetupRequiredError,
+		);
+		expect(apiPostCalls).toHaveLength(0);
 	});
 
 	test("instantiateProfileTemplate sends only template_id and allowed metadata (never client apps/bots)", async () => {

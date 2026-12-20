@@ -11,6 +11,7 @@ import type {
 	IHomeDefaults,
 	IHomeLayout,
 } from "@flow-like/flow-like-ui/components/home/types";
+import { ApiResponseError } from "@flow-like/flow-like-ui/lib/api-error";
 import type {
 	AvailabilityUpdate,
 	CalendarLinkRequest,
@@ -99,6 +100,7 @@ interface ApiProfile {
 	apps?: unknown;
 	shortcuts?: unknown;
 	hidden_bots?: string[] | null;
+	pinned_bots?: string[] | null;
 	home_layout?: IHomeLayout | null;
 	home_default_id?: string | null;
 	bit_ids?: string[] | null;
@@ -128,6 +130,7 @@ function transformApiProfile(apiProfile: ApiProfile): IProfile {
 		apps: apiProfile.apps as IProfileApp[] | undefined,
 		shortcuts: apiProfile.shortcuts as IProfileShortcut[] | undefined,
 		hidden_bots: apiProfile.hidden_bots ?? [],
+		pinned_bots: apiProfile.pinned_bots ?? [],
 		home_layout: apiProfile.home_layout,
 		home_default_id: apiProfile.home_default_id,
 		bits: apiProfile.bit_ids ?? [],
@@ -593,19 +596,16 @@ export class WebUserState implements IUserState {
 			return this.prepareProfile(firstApiProfile);
 		}
 
-		// No profiles exist - defer to starter template onboarding when templates exist.
+		// A failed lookup must not permanently skip the user's first profile choice.
+		let templates: IProfile[];
 		try {
-			const templates = await this.getProfileTemplates();
-			if (templates.length > 0) {
-				throw new ProfileSetupRequiredError();
-			}
+			templates = await this.getProfileTemplates();
 		} catch (error) {
-			if (isProfileSetupRequiredError(error)) {
+			if (error instanceof ApiResponseError && error.status === 401)
 				throw error;
-			}
+			throw new ProfileSetupRequiredError();
 		}
-
-		// Fall back to creating a default profile when no hub templates are available.
+		if (templates.length > 0) throw new ProfileSetupRequiredError();
 		return this.createEmptyProfile();
 	}
 
@@ -758,6 +758,26 @@ export class WebUserState implements IUserState {
 			throw new Error("This server does not support hiding bots yet.");
 		}
 		profile.hub_profile.hidden_bots = response.profile.hidden_bots ?? [];
+	}
+
+	async updateProfilePinnedBots(
+		profile: ISettingsProfile,
+		pinnedBots: string[],
+	): Promise<void> {
+		const profileId = profile.hub_profile.id;
+		if (!profileId) {
+			throw new Error("Profile ID is required");
+		}
+
+		const response = await apiPost<UpsertProfileResponse>(
+			`profile/${encodeURIComponent(profileId)}`,
+			{ pinned_bots: pinnedBots },
+			this.backend.auth,
+		);
+		if (!response?.profile || !Object.hasOwn(response.profile, "pinned_bots")) {
+			throw new Error("This server does not support pinning bots yet.");
+		}
+		profile.hub_profile.pinned_bots = response.profile.pinned_bots ?? [];
 	}
 
 	private async saveToOfflineStorage(
@@ -971,7 +991,13 @@ export class WebUserState implements IUserState {
 			"info/profiles",
 			this.backend.auth,
 		);
-		return Array.isArray(templates) ? templates : [];
+		if (
+			!Array.isArray(templates) ||
+			(templates.length && !templates.some((item) => item?.id))
+		) {
+			throw new Error("The hub returned an invalid list of starter profiles.");
+		}
+		return templates.filter((item) => item?.id);
 	}
 
 	async instantiateProfileTemplate(

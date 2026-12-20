@@ -308,12 +308,23 @@ export function bitPrice(bit: IBit, deployment: PriceDeployment): ModelPrice {
 	}
 }
 
+export function isFlatRequestPrice(price: ModelPrice): boolean {
+	return (
+		price.kind === "tokens" &&
+		price.input === 0 &&
+		price.output === 0 &&
+		price.request > 0
+	);
+}
+
 /** One number per price, comparable only between models of the same type. */
 export function priceValue(price: ModelPrice): number | null {
 	switch (price.kind) {
 		case "free":
 			return 0;
 		case "tokens":
+			// A fee per song cannot be ranked against prices per million tokens.
+			if (isFlatRequestPrice(price)) return null;
 			return (3 * price.input + price.output) / 4;
 		case "image":
 			return price.perImage;
@@ -403,6 +414,7 @@ export function costExamples(price: ModelPrice): CostExample[] {
 	const a = COST_ASSUMPTIONS;
 	switch (price.kind) {
 		case "tokens": {
+			if (isFlatRequestPrice(price)) return [];
 			const reply =
 				(a.replyInputTokens * price.input +
 					a.replyOutputTokens * price.output) /

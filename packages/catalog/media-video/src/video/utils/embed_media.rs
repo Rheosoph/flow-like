@@ -1,4 +1,5 @@
 use super::*;
+use flow_like::flow::node::NodeEffect;
 use flow_like_catalog_embedding::CachedEmbeddingModel;
 use flow_like_model_provider::embedding::interface::{
     EmbeddingBatch, EmbeddingOptions, EmbeddingPurpose,
@@ -31,16 +32,7 @@ fn media_embedding_node(video: bool) -> Node {
     node.set_version(1);
     node.set_long_running(true);
     node.add_icon("/flow/icons/bot-invoke.svg");
-    node.set_scores(
-        NodeScores::new()
-            .set_privacy(6)
-            .set_security(6)
-            .set_performance(7)
-            .set_governance(6)
-            .set_reliability(7)
-            .set_cost(6)
-            .build(),
-    );
+    node.set_effects(&[NodeEffect::ModelCall, NodeEffect::ReadsData]);
     add_exec_pins(&mut node);
     add_flow_path_input(
         &mut node,
@@ -215,7 +207,7 @@ async fn run_media_embedding(
         ));
     }
     context
-        .set_pin_value("vector", json!(result.embeddings[0]))
+        .set_pin_cell("vector", result.embeddings[0].clone())
         .await?;
     context.set_pin_value("result", json!(result)).await?;
     context.activate_exec_pin("exec_out").await?;

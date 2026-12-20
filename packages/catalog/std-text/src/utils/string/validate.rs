@@ -1,4 +1,3 @@
-use crate::utils::pure_scores;
 use flow_like::flow::{
     execution::context::ExecutionContext,
     node::{Node, NodeLogic},
@@ -9,8 +8,6 @@ use flow_like_types::{async_trait, json::json};
 fn predicate_node(id: &str, label: &str, description: &str, output_description: &str) -> Node {
     let mut node = Node::new(id, label, description, "Utils/String");
     node.add_icon("/flow/icons/string.svg");
-    node.set_scores(pure_scores());
-
     node.add_input_pin("string", "String", "Input String", VariableType::String);
     node.add_output_pin(
         "result",

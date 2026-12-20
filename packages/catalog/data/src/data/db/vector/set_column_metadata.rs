@@ -1,6 +1,6 @@
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::{PinOptions, ValueType},
     variable::VariableType,
 };
@@ -152,17 +152,6 @@ impl NodeLogic for SetColumnMetadataLocalDatabaseNode {
             VariableType::Struct,
         )
         .set_schema::<crate::data::db::table_schema::TableSchema>();
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(9)
-                .set_security(6)
-                .set_performance(9)
-                .set_governance(8)
-                .set_reliability(8)
-                .set_cost(9)
-                .build(),
-        );
 
         node
     }

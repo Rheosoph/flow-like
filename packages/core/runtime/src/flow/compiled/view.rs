@@ -3,7 +3,7 @@
 //! Runtime consumers (`context.get_board()`, `read_node()`, call_function's
 //! layer lookups, agent tool generation) receive this view instead of the
 //! editor board. Every execution-relevant field round-trips; editor-only
-//! fields (coordinates, comments, icons, docs, scores, viewport, colors)
+//! fields (coordinates, comments, icons, docs, effects, viewport, colors)
 //! stay at their defaults.
 
 use super::codes;
@@ -14,7 +14,7 @@ use crate::flow::pin::{Pin, PinOptions};
 use crate::flow::variable::Variable;
 use crate::state::FlowNodeRegistryInner;
 use flow_like_storage::Path;
-use flow_like_types::{Result, anyhow, sync::Mutex};
+use flow_like_types::{Result, anyhow};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -199,7 +199,7 @@ fn reconstruct_node(
             default_node.map(|d| d.category.as_str()),
             "node category",
         )?,
-        scores: None,
+        effects: None,
         pins,
         start: cn.start.then_some(true),
         icon: None,
@@ -303,6 +303,6 @@ fn reconstruct_variable(cv: &CompiledVariable) -> Result<Variable> {
         hash: None,
         schema: cv.schema.clone(),
         runtime_configured: cv.runtime_configured,
-        value: Arc::new(Mutex::new(flow_like_types::Value::Null)),
+        value: Arc::default(),
     })
 }

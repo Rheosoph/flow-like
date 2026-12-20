@@ -21,6 +21,31 @@ use futures::{StreamExt, stream};
 use sea_orm::{ActiveValue::Set, ColumnTrait, Condition, EntityTrait, QueryFilter, QuerySelect};
 use std::collections::HashMap;
 
+/// Only the publication fields needed for signing and conditional upgrade claims.
+/// Registry manifests can include large node, widget and skill definitions.
+#[derive(sea_orm::DerivePartialModel)]
+#[cfg_attr(test, derive(serde::Deserialize))]
+#[sea_orm(entity = "wasm_package_version::Entity", from_query_result)]
+struct DispatchVersion {
+    id: String,
+    package_id: String,
+    version: String,
+    wasm_path: String,
+    wasm_hash: String,
+    wasm_size: i64,
+    status: WasmPackageStatus,
+    compilation_status: WasmCompilationStatus,
+    compiled_platforms: Option<crate::entity::json_types::StringList>,
+    compilation_error: Option<String>,
+    compiled_artifact_generation: Option<String>,
+}
+
+impl DispatchVersion {
+    fn has_no_binary(&self) -> bool {
+        self.wasm_size == 0 && self.wasm_path.is_empty() && self.wasm_hash.is_empty()
+    }
+}
+
 /// Packages signed at once. Each one costs two presigns and a checksum read.
 const SIGN_CONCURRENCY: usize = 8;
 pub(crate) const UPGRADE_MARKER: &str = "artifact-upgrade:";
@@ -80,7 +105,7 @@ fn upgrade_due(status: &WasmCompilationStatus, error: Option<&str>, now: i64) ->
 }
 
 fn artifact_upgrade_claim(
-    record: &wasm_package_version::Model,
+    record: &DispatchVersion,
     marker: &str,
 ) -> flow_like_types::Result<sea_orm::UpdateMany<wasm_package_version::Entity>> {
     let mut claim = wasm_package_version::Entity::update_many()
@@ -116,7 +141,7 @@ fn artifact_upgrade_claim(
 async fn queue_artifact_upgrade(
     state: &AppState,
     registry: &ServerRegistry,
-    record: &wasm_package_version::Model,
+    record: &DispatchVersion,
 ) -> flow_like_types::Result<()> {
     // HTTP waits for compilation itself. Those deployments use the admin
     // artifact rebuild action while the previous publication keeps running.
@@ -240,6 +265,7 @@ pub async fn try_resolve_wasm_packages_for_platform(
     let (version_rows, active_package_rows) = flow_like_types::tokio::join!(
         wasm_package_version::Entity::find()
             .filter(version_filter)
+            .into_partial_model::<DispatchVersion>()
             .all(&state.db),
         wasm_package::Entity::find()
             .select_only()
@@ -251,7 +277,7 @@ pub async fn try_resolve_wasm_packages_for_platform(
             .into_tuple::<(String, WasmPackageVisibility, serde_json::Value)>()
             .all(&state.db),
     );
-    let mut version_records: HashMap<(String, String), wasm_package_version::Model> = version_rows?
+    let mut version_records: HashMap<(String, String), DispatchVersion> = version_rows?
         .into_iter()
         .map(|record| ((record.package_id.clone(), record.version.clone()), record))
         .collect();
@@ -285,6 +311,10 @@ pub async fn try_resolve_wasm_packages_for_platform(
             }
         };
 
+        // A widget-only publication is complete without any executable platforms.
+        if version_record.has_no_binary() {
+            continue;
+        }
         let selected_platform = selected_artifact_platform(
             &version_record.compilation_status,
             version_record
@@ -397,7 +427,7 @@ pub async fn try_resolve_wasm_packages_for_platform(
 async fn sign_package(
     registry: &ServerRegistry,
     target: &str,
-    record: wasm_package_version::Model,
+    record: DispatchVersion,
     cache: &crate::cache::CacheBackendHandle,
     storage_scope: Option<&str>,
     permissions: Option<serde_json::Value>,
@@ -473,6 +503,45 @@ mod tests {
                 Some(expected.as_str())
             );
         }
+    }
+
+    #[test]
+    fn only_a_publication_without_binary_metadata_is_skipped_silently() {
+        let mut row: DispatchVersion = serde_json::from_value(serde_json::json!({
+            "id": "id", "package_id": "widget", "version": "1.0.0",
+            "wasm_size": 0, "wasm_hash": "", "wasm_path": "",
+            "status": "Active", "compilation_status": "Compiled", "compiled_platforms": [],
+        }))
+        .unwrap();
+        assert!(row.has_no_binary());
+        row.wasm_path = "node.wasm".into();
+        assert!(!row.has_no_binary());
+        row.wasm_path.clear();
+        row.wasm_size = 8;
+        assert!(!row.has_no_binary());
+    }
+
+    #[flow_like_types::tokio::test]
+    async fn dispatch_projection_reads_published_fields_without_manifest_columns() {
+        use sea_orm::{ConnectionTrait, Database};
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        db.execute_unprepared(r#"ATTACH DATABASE ':memory:' AS public;
+            CREATE TABLE public."WasmPackageVersion" (
+                id TEXT, "packageId" TEXT, version TEXT, "wasmPath" TEXT, "wasmHash" TEXT,
+                "wasmSize" INTEGER, status TEXT, "compilationStatus" TEXT,
+                "compiledPlatforms" TEXT, "compilationError" TEXT, "compiledArtifactGeneration" TEXT);
+            INSERT INTO public."WasmPackageVersion" VALUES
+                ('v','package','1','node.wasm','hash',8,'ACTIVE','COMPILED','["target"]',NULL,'gen');"#)
+            .await.unwrap();
+        let row = wasm_package_version::Entity::find()
+            .into_partial_model::<DispatchVersion>()
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.package_id, "package");
+        assert_eq!(row.compiled_artifact_generation.as_deref(), Some("gen"));
+        assert_eq!(row.compiled_platforms.unwrap()[0], "target");
     }
 
     #[test]
@@ -566,7 +635,7 @@ mod tests {
     async fn only_one_api_replica_claims_an_upgrade_and_old_snapshots_cannot_reclaim_publication() {
         use sea_orm::{ConnectionTrait, Database};
         let legacy = format!("linux-x86_64-wt{WASMTIME_MAJOR_VERSION}");
-        let snapshot: wasm_package_version::Model = serde_json::from_value(serde_json::json!({
+        let snapshot: DispatchVersion = serde_json::from_value(serde_json::json!({
             "id": "version", "package_id": "test", "version": "1.0.0",
             "wasm_path": "node.wasm", "wasm_hash": "hash", "wasm_size": 8,
             "yanked": false, "published_at": "2026-01-01T00:00:00Z", "duplicate_flagged": false,

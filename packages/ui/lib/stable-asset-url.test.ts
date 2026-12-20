@@ -7,6 +7,7 @@ import {
 	mergeMetadataMedia,
 	recoverStableAssetUrl,
 	resetStableAssetUrls,
+	stabilizeDisplayMedia,
 	stabilizeMetadata,
 	stabilizeSignedUrls,
 	stableAssetUrl,
@@ -56,12 +57,23 @@ describe("stableAssetUrl", () => {
 		expect(stableAssetUrl(otherSize)).toBe(otherSize);
 	});
 
-	test("does not reuse a URL across signing credentials", () => {
-		const first = `${signedAws(isoNow())}&X-Amz-Credential=old-key`;
-		const rotated = `${signedAws(isoNow(60_000))}&X-Amz-Credential=new-key`;
+	test("collapses signatures from different session credentials", () => {
+		const first = `${signedAws(isoNow())}&X-Amz-Credential=key-a%2F20261213%2Feu-central-1%2Fs3%2Faws4_request&X-Amz-Security-Token=token-a`;
+		const other = `${signedAws(isoNow(60_000))}&X-Amz-Credential=key-b%2F20261213%2Feu-central-1%2Fs3%2Faws4_request&X-Amz-Security-Token=token-b`;
 
 		expect(stableAssetUrl(first)).toBe(first);
-		expect(stableAssetUrl(rotated)).toBe(rotated);
+		expect(stableAssetUrl(other)).toBe(first);
+		expect(stableAssetUrl(first)).toBe(first);
+	});
+
+	test("moves to the newest credential's signature when the pinned one fails", () => {
+		const dead = `${signedAws(isoNow())}&X-Amz-Credential=key-a&X-Amz-Security-Token=token-a`;
+		const fresh = `${signedAws(isoNow(60_000))}&X-Amz-Credential=key-b&X-Amz-Security-Token=token-b`;
+
+		expect(stableAssetUrl(dead)).toBe(dead);
+		expect(stableAssetUrl(fresh)).toBe(dead);
+		expect(recoverStableAssetUrl(dead)).toBe(fresh);
+		expect(stableAssetUrl(dead)).toBe(fresh);
 	});
 
 	test("adopts a new signature once the stored one is near expiry", () => {
@@ -71,6 +83,22 @@ describe("stableAssetUrl", () => {
 
 		expect(stableAssetUrl(stale)).toBe(stale);
 		expect(stableAssetUrl(fresh)).toBe(fresh);
+	});
+
+	test("reuses a session-signed URL for at most 30 minutes after signing", () => {
+		const session = (offsetMs: number, token: string) =>
+			`${signedAws(isoNow(offsetMs))}&X-Amz-Security-Token=${token}`;
+		const recent = session(-29 * 60 * 1000, "a");
+		const old = session(-31 * 60 * 1000, "b");
+
+		expect(stableAssetUrl(recent)).toBe(recent);
+		expect(stableAssetUrl(session(0, "c"))).toBe(recent);
+
+		resetStableAssetUrls();
+		const fresh = session(0, "d");
+		expect(stableAssetUrl(old)).toBe(old);
+		expect(stableAssetUrl(fresh)).toBe(fresh);
+		expect(isExpiredAssetUrl(old)).toBe(false);
 	});
 
 	test("passes through URLs that carry no signature", () => {
@@ -162,6 +190,40 @@ describe("stabilizeMetadata", () => {
 
 	test("passes undefined through", () => {
 		expect(stabilizeMetadata(undefined)).toBeUndefined();
+	});
+});
+
+describe("stabilizeDisplayMedia", () => {
+	test("collapses re-signed artwork anywhere in a response", () => {
+		const first = signedAws(isoNow());
+		const second = signedAws(isoNow(60_000));
+		stableAssetUrl(first);
+
+		const result = stabilizeDisplayMedia({
+			user: { name: "Ada", avatar_url: second },
+			teams: [{ id: "t", image_url: second, preview_media: [second] }],
+		});
+
+		expect(result.user.avatar_url).toBe(first);
+		expect(result.teams[0].image_url).toBe(first);
+		expect(result.teams[0].preview_media).toEqual([first]);
+	});
+
+	test("leaves links under other fields alone", () => {
+		const download = signedAws(isoNow());
+		const upload = signedAws(isoNow(60_000));
+		stableAssetUrl(download);
+
+		const response = { url: upload, upload_url: upload };
+		expect(stabilizeDisplayMedia(response)).toBe(response);
+	});
+
+	test("returns the same references when nothing was re-signed", () => {
+		const icon = signedAws(isoNow());
+		const response = [{ avatar: { kind: "nodi" }, icon, rows: [1, 2] }];
+
+		expect(stabilizeDisplayMedia(response)).toBe(response);
+		expect(stabilizeDisplayMedia(response)).toBe(response);
 	});
 });
 

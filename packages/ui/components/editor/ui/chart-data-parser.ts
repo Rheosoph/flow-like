@@ -589,16 +589,15 @@ export function parseChartData(
 /**
  * Maps a configured colour to what the chart's scale accepts. Continuous charts
  * need a `{ type: "sequential" }` config; a bare array or scheme name throws.
- * Returns `null` when the configuration cannot produce a valid scale, so the
- * renderer's themed default applies instead.
+ * Categorical colours pass through raw: the renderer decides whether a string
+ * is a scheme name or a single colour. Returns `null` when the configuration
+ * cannot produce a valid scale, so the renderer's themed default applies.
  */
 export function normalizeNivoColors(
 	chartType: string,
 	colors: string | string[],
 ): unknown {
-	if (!isContinuousColorChart(chartType)) {
-		return Array.isArray(colors) ? colors : { scheme: colors };
-	}
+	if (!isContinuousColorChart(chartType)) return colors;
 	if (!Array.isArray(colors)) return { type: "sequential", scheme: colors };
 
 	const stops = colors.filter(

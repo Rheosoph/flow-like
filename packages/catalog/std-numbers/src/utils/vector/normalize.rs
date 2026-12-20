@@ -6,8 +6,6 @@ use flow_like::flow::{
 };
 use flow_like_types::async_trait;
 #[cfg(feature = "execute")]
-use flow_like_types::json::json;
-#[cfg(feature = "execute")]
 use nalgebra::DVector;
 
 #[crate::register_node]
@@ -54,16 +52,16 @@ impl NodeLogic for FloatVectorNormalizeNode {
 
     #[cfg(feature = "execute")]
     async fn run(&self, context: &mut ExecutionContext) -> flow_like_types::Result<()> {
-        let vector: Vec<f64> = context.evaluate_pin("vector").await?;
+        let vector = context.evaluate_f64s("vector").await?;
 
         let v = DVector::from_vec(vector);
 
         let normalized_vector = v.normalize();
 
         context
-            .set_pin_value(
+            .set_pin_cell(
                 "normalized_vector",
-                json!(normalized_vector.iter().cloned().collect::<Vec<_>>()),
+                normalized_vector.iter().copied().collect::<Vec<f64>>(),
             )
             .await?;
         Ok(())

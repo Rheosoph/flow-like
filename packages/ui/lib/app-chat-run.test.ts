@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { IEventState } from "../state/backend-state/event-state";
-import type { IIntercomEvent } from "./schema/events/intercom-event";
 import { runAppChatMessage } from "./app-chat-run";
+import type { IIntercomEvent } from "./schema/events/intercom-event";
 
 test("app chat tool returns every message and its files across batches", async () => {
 	const snapshot = (

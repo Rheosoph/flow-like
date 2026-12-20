@@ -1,0 +1,30 @@
+@description("Ids summed by the loop") @category("Parity")
+let total = 0
+@description("Row count from the length node and the node's own count") @category("Parity")
+let count = 0
+@description("Label of row 5") @category("Parity")
+let picked = ""
+@description("Whether row 20 exists") @category("Parity")
+let missing = true
+@description("Labels the breakable loop saw") @category("Parity")
+let seen: string[] = []
+@description("The rows as JSON") @category("Parity")
+let rows: Struct[] = []
+
+eventsSimple() {
+    const session = df::createSession({ sessionName: "engine-parity-rows", targetPartitions: 4 })
+    const out = df::sqlQuery({
+        session: session,
+        query: "SELECT value AS id, concat('row-', CAST(value AS VARCHAR)) AS label, value * 0.5 AS half FROM range(12)"
+    })
+    count = array::length({ array: out.rows }) + out.rowCount
+    for (const [index, row] of out.rows) {
+        total = total + struct::get({ struct: row, field: "id" }).value
+    }
+    picked = struct::get({ struct: array::get({ arrayIn: out.rows, index: 5 }).element, field: "label" }).value
+    missing = array::get({ arrayIn: out.rows, index: 20 }).success
+    for (const [index, row] of out.rows) {
+        array::pushRef({ varRef: "seen", value: struct::get({ struct: row, field: "label" }).value })
+    }
+    rows = out.rows
+}

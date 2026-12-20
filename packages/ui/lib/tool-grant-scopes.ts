@@ -64,6 +64,13 @@ function appScope(args: Args, contextAppId?: string): string | undefined {
 	return id ? `app:${id}` : undefined;
 }
 
+/** A workflow tool's call, `workflow:<app>:<event>`, apart from its app's other Events. */
+function workflowScope(args: Args): string | undefined {
+	const app = cleanScopePart(argument(args, "app_id", "appId"));
+	const event = cleanScopePart(argument(args, "event_id", "eventId"));
+	return app && event ? `workflow:${app}:${event}` : undefined;
+}
+
 function networkHosts(args: Args): string[] {
 	const hosts = Array.isArray(args.network_hosts) ? args.network_hosts : [];
 	const cleaned = hosts
@@ -229,6 +236,9 @@ export function grantScopes(
 	if (NOT_GRANTABLE.has(toolName)) return null;
 	switch (toolName) {
 		case "call_app_event":
+			return argument(args, "workflow_tool", "workflow_tool")
+				? single(workflowScope(args))
+				: single(appScope(args, contextAppId));
 		case "call_app_chat":
 			return single(appScope(args, contextAppId));
 		case "database_tool": {

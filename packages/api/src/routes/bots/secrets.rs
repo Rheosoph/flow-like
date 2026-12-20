@@ -8,7 +8,9 @@
 
 use super::{lock_bot, owned_bot, secret_cipher};
 use crate::{
-    audit, bot_caller,
+    audit,
+    audit::TxnAudit,
+    audit_in, bot_caller,
     bot_host::ledger::BOT_TURN_LEASE_LOST,
     entity::{bot_secret, bot_turn},
     error::ApiError,
@@ -476,25 +478,30 @@ pub async fn upsert_bot_secret(
         ciphertext,
         description,
     };
-    let (stored, created) = state
+    let audit = TxnAudit::resolve(&state, &user).await;
+    let info = state
         .transaction(|txn| {
-            let (sub, write) = (sub.clone(), write.clone());
-            Box::pin(async move { store_secret(txn, &sub, write).await })
+            let (sub, write, audit) = (sub.clone(), write.clone(), audit.clone());
+            Box::pin(async move {
+                let bot_id = write.bot_id.clone();
+                let (stored, created) = store_secret(txn, &sub, write).await?;
+                let info = stored_info(stored)?;
+                audit_in!(
+                    txn,
+                    audit,
+                    "bot.secret.set",
+                    "Bot",
+                    bot_id,
+                    serde_json::json!({
+                        "name": info.name,
+                        "encryption": info.encryption,
+                        "created": created,
+                    })
+                )?;
+                Ok::<_, ApiError>(info)
+            })
         })
         .await?;
-    let info = stored_info(stored)?;
-    audit!(
-        state,
-        user,
-        "bot.secret.set",
-        "Bot",
-        bot_id,
-        serde_json::json!({
-            "name": info.name,
-            "encryption": info.encryption,
-            "created": created,
-        })
-    );
     Ok(Json(info))
 }
 
@@ -522,21 +529,30 @@ pub async fn delete_bot_secret(
 ) -> Result<StatusCode, ApiError> {
     let sub = user.sub()?;
     owned_bot(&state.db, &sub, &bot_id).await?;
-    let removed = bot_secret::Entity::delete_many()
-        .filter(bot_secret::Column::BotId.eq(&bot_id))
-        .filter(bot_secret::Column::Name.eq(&name))
-        .exec(&state.db)
+    let audit = TxnAudit::resolve(&state, &user).await;
+    state
+        .transaction(|txn| {
+            let (bot_id, name, audit) = (bot_id.clone(), name.clone(), audit.clone());
+            Box::pin(async move {
+                let removed = bot_secret::Entity::delete_many()
+                    .filter(bot_secret::Column::BotId.eq(&bot_id))
+                    .filter(bot_secret::Column::Name.eq(&name))
+                    .exec(txn)
+                    .await?;
+                if removed.rows_affected > 0 {
+                    audit_in!(
+                        txn,
+                        audit,
+                        "bot.secret.delete",
+                        "Bot",
+                        bot_id,
+                        serde_json::json!({ "name": name })
+                    )?;
+                }
+                Ok::<_, ApiError>(())
+            })
+        })
         .await?;
-    if removed.rows_affected > 0 {
-        audit!(
-            state,
-            user,
-            "bot.secret.delete",
-            "Bot",
-            bot_id,
-            serde_json::json!({ "name": name })
-        );
-    }
     Ok(StatusCode::NO_CONTENT)
 }
 

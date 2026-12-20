@@ -344,6 +344,11 @@ export const BackendContext = createContext<IBackendState | undefined>(
 interface AuthStatusState {
 	/** `undefined` until a host provider pushes its OIDC state. */
 	signedIn?: boolean;
+	/**
+	 * The host still restores a stored session, so a `signedIn: false` may turn true without anyone
+	 * signing in. Only hosts that report it set it.
+	 */
+	restoring?: boolean;
 	setSignedIn: (signedIn: boolean) => void;
 }
 
@@ -362,6 +367,11 @@ export const useAuthStatusStore = create<AuthStatusState>((set) => ({
 /** False only while a host positively reports a signed-out session. */
 export function useSignedIn(): boolean {
 	return useAuthStatusStore((state) => state.signedIn !== false);
+}
+
+/** True while the host restores a stored session; whose account this is isn't known yet. */
+export function useSignInRestoring(): boolean {
+	return useAuthStatusStore((state) => state.restoring === true);
 }
 
 const serverBackend: IBackendState = {

@@ -21,7 +21,7 @@ export function TerminalCard({ terminal }: { terminal: Terminal }) {
 	const hasOutput = Boolean(terminal.output?.trim());
 	return (
 		<div
-			className="min-w-0 rounded-md border border-border/60 bg-muted/40 font-mono text-[11px]"
+			className="mt-1.5 min-w-0 rounded-md bg-muted/60 font-mono text-[11.5px] leading-5"
 			data-terminal-card
 		>
 			<button
@@ -30,13 +30,13 @@ export function TerminalCard({ terminal }: { terminal: Terminal }) {
 				disabled={!hasOutput}
 				aria-expanded={open}
 				aria-controls={outputId}
-				className="flex w-full min-w-0 items-center gap-2 px-2 py-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 disabled:cursor-default"
+				className="flex w-full min-w-0 items-center gap-2 rounded-md px-2.5 py-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 disabled:cursor-default"
 			>
-				<span className="text-muted-foreground" aria-hidden="true">
+				<span className="text-muted-foreground/60" aria-hidden="true">
 					$
 				</span>
 				<span
-					className="min-w-0 flex-1 truncate text-foreground/90"
+					className="min-w-0 flex-1 truncate text-foreground/80"
 					title={terminal.command}
 				>
 					{terminal.command}
@@ -45,10 +45,8 @@ export function TerminalCard({ terminal }: { terminal: Terminal }) {
 					<span
 						data-terminal-exit
 						className={cn(
-							"shrink-0 rounded border px-1 text-[10px]",
-							failed
-								? "border-destructive/40 text-destructive"
-								: "border-border/60 text-muted-foreground",
+							"shrink-0",
+							failed ? "text-foreground/80" : "text-muted-foreground/70",
 						)}
 					>
 						{label}
@@ -67,7 +65,7 @@ export function TerminalCard({ terminal }: { terminal: Terminal }) {
 			{open && hasOutput && (
 				<pre
 					id={outputId}
-					className="max-h-64 overflow-auto whitespace-pre-wrap break-words border-t border-border/60 px-2 py-1.5 text-foreground/80"
+					className="max-h-64 overflow-auto whitespace-pre-wrap wrap-break-word px-2.5 pt-0.5 pb-2 text-muted-foreground"
 				>
 					{terminal.output}
 				</pre>

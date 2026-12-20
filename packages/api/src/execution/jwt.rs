@@ -73,6 +73,10 @@ pub struct ExecutionClaims {
     /// them only when this is set; older tokens send each on its own.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub terminal_bundle: bool,
+    /// A push trigger (rows added to a table) started the run for `event_id`; its terminal
+    /// update starts the follow-up run for changes that arrived meanwhile.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub push_trigger: bool,
     /// Optional technical user/API key that initiated the execution.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub technical_user_id: Option<String>,
@@ -211,6 +215,7 @@ fn sign_inner(
         custom_bits_owner: None,
         unattended,
         terminal_bundle: params.token_type == TokenType::Executor,
+        push_trigger: false,
         technical_user_id: params.technical_user_id,
         bot_id: None,
         conv_id: None,
@@ -323,10 +328,40 @@ pub(crate) fn bind_bot_identity(
     backend_jwt::sign(&claims)
 }
 
+/// Marks the executor token of a run a push trigger started.
+pub(crate) fn bind_push_trigger(token: &str) -> Result<String, ExecutionJwtError> {
+    let mut claims = verify(token)?;
+    if claims.event_id.is_none() || !claims.unattended {
+        return Err(BackendJwtError::EncodingError(
+            "only an unattended Event run can be a push run".into(),
+        ));
+    }
+    claims.push_trigger = true;
+    backend_jwt::sign(&claims)
+}
+
 /// Binds an unattended executor token to one bot tool job.
 pub(crate) fn bind_tool_job(token: &str, hash: String) -> Result<String, ExecutionJwtError> {
     let mut claims = verify(token)?;
     claims.dispatch_hash = Some(hash);
+    backend_jwt::sign(&claims)
+}
+
+/// Re-issues an executor token for another run: a retry of the same work under its own identity,
+/// with the original token's lifetime counted from now. The dispatch binding and runtime
+/// admission are redone when the retry is dispatched.
+pub(crate) fn rebind_run(token: &str, run_id: &str) -> Result<String, ExecutionJwtError> {
+    let mut claims = verify(token)?;
+    let lifetime = claims.exp - claims.iat;
+    let now = chrono::Utc::now().timestamp();
+    claims.run_id = run_id.to_owned();
+    claims.dispatch_hash = None;
+    claims.runtime_limit_ms = None;
+    claims.quota_receipt_url = None;
+    claims.jti = flow_like_types::create_id();
+    claims.iat = now;
+    claims.nbf = now - 30;
+    claims.exp = now + lifetime;
     backend_jwt::sign(&claims)
 }
 

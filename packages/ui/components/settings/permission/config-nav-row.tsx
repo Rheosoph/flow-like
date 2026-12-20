@@ -30,6 +30,7 @@ const ROW_BASE =
 const VARIANT_PADDING = {
 	sidebar: "py-2",
 	mobile: "min-h-11",
+	phone: "min-h-12 rounded-xl text-[15px] [&>svg]:size-4.5",
 } as const;
 
 export interface ConfigNavRowProps {

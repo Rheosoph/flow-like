@@ -4,7 +4,7 @@ use crate::data::path::FlowPath;
 use flow_like::flow::execution::LogLevel;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeEffect, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -107,16 +107,11 @@ impl NodeLogic for CloneGitHubRepoNode {
         .set_schema::<FlowPath>();
 
         node.add_required_oauth_scopes(GITHUB_PROVIDER_ID, vec!["repo"]);
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(5)
-                .set_security(6)
-                .set_performance(5)
-                .set_governance(6)
-                .set_reliability(8)
-                .set_cost(9)
-                .build(),
-        );
+        node.set_effects(&[
+            NodeEffect::WritesData,
+            NodeEffect::UntrustedInput,
+            NodeEffect::UsesCredentials,
+        ]);
 
         node
     }

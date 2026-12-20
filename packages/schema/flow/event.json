@@ -159,6 +159,11 @@
 			"additionalProperties": {
 				"type": "string"
 			}
+		},
+		"keep_full_logs": {
+			"description": "Hosted runs nobody starts from the editor keep their full per-run log\ntable only when they have issues; this keeps it for every run.",
+			"type": "boolean",
+			"default": false
 		}
 	},
 	"required": [

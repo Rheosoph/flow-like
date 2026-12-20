@@ -33,6 +33,7 @@ impl NodeLogic for FindDecisionModelNode {
         node.add_icon("/flow/icons/find_model.svg");
         node.set_version(1);
         node.set_long_running(true);
+        node.set_effects(&[]);
         node.add_input_pin(
             "exec_in",
             "Input",

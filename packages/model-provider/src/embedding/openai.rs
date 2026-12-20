@@ -1,4 +1,7 @@
-use std::{any::Any, sync::Arc};
+use std::{
+    any::Any,
+    sync::{Arc, OnceLock},
+};
 
 use anyhow::Result;
 use async_trait::async_trait;
@@ -11,6 +14,16 @@ use tiktoken_rs::{CoreBPE, cl100k_base};
 use crate::provider::{EmbeddingModelProvider, ModelProviderConfiguration, random_provider};
 
 use super::{EmbeddingModelLogic, GeneralTextSplitter};
+
+/// Building the tokenizer parses its whole vocabulary, so every client shares one.
+fn cl100k_tokenizer() -> Result<Arc<CoreBPE>> {
+    static TOKENIZER: OnceLock<Arc<CoreBPE>> = OnceLock::new();
+    if let Some(tokenizer) = TOKENIZER.get() {
+        return Ok(tokenizer.clone());
+    }
+    let tokenizer = Arc::new(cl100k_base()?);
+    Ok(TOKENIZER.get_or_init(|| tokenizer).clone())
+}
 
 #[derive(Clone)]
 enum OpenAIEmbeddingClientType {
@@ -68,10 +81,8 @@ impl OpenAIEmbeddingModel {
 
             OpenAIEmbeddingClientType::OpenAI(builder.build()?)
         };
-        let tokenizer = cl100k_base()?;
-
         Ok(OpenAIEmbeddingModel {
-            tokenizer: Arc::new(tokenizer),
+            tokenizer: cl100k_tokenizer()?,
             client,
             provider: provider.clone(),
         })

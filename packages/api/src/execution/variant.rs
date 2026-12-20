@@ -363,6 +363,17 @@ pub fn resolve_sink_target(
     resolve_live_variant(event, &key)
 }
 
+/// Every target an invoke may run: the primary and each Live variant.
+pub fn invoke_targets(event: &Event) -> Vec<ResolvedTarget> {
+    std::iter::once(ResolvedTarget::primary(event))
+        .chain(
+            live_variants(event)
+                .iter()
+                .map(ResolvedTarget::from_variant),
+        )
+        .collect()
+}
+
 /// The legal render targets of a page event: the primary plus every Live
 /// variant that names its own page. A Live variant without a page (only a
 /// grandfathered legacy `canary` can be one) has nothing to render and is not
@@ -484,6 +495,8 @@ mod tests {
             execution_mode: Default::default(),
             exposure: Default::default(),
             correlation_mappings: None,
+            keep_full_logs: false,
+            execution_tier: None,
         }
     }
 

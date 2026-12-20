@@ -188,33 +188,58 @@ export function BotUsageButton({
 				<GaugeIcon aria-hidden />
 				{!groupId && t("usage.action", "Usage & limits")}
 			</Button>
-			<Dialog open={open} onOpenChange={setOpen}>
-				<DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-2xl">
-					<DialogHeader>
-						<DialogTitle>
-							{t("usage.title", "{{name}} usage", { name })}
-						</DialogTitle>
-						<DialogDescription>
-							{groupId
-								? t(
-										"usage.roomDescription",
-										"Model usage and monthly limits for this bot in this group. The bot's overall and enterprise limits also apply.",
-									)
-								: t(
-										"usage.description",
-										"Track model usage across this bot and its groups. You can lower its monthly limits. Higher enterprise ceilings require an administrator's approval.",
-									)}
-						</DialogDescription>
-					</DialogHeader>
-					{open && (
-						<BotUsageContent
-							botId={botId}
-							groupId={groupId}
-							canEdit={canEdit}
-						/>
-					)}
-				</DialogContent>
-			</Dialog>
+			<BotUsageDialog
+				botId={botId}
+				name={name}
+				groupId={groupId}
+				canEdit={canEdit}
+				open={open}
+				onOpenChange={setOpen}
+			/>
 		</>
+	);
+}
+
+/** The bot's model usage and monthly limits, for whatever opens it. */
+export function BotUsageDialog({
+	botId,
+	name,
+	groupId,
+	canEdit = true,
+	open,
+	onOpenChange,
+}: Readonly<{
+	botId: string;
+	name: string;
+	groupId?: string;
+	canEdit?: boolean;
+	open: boolean;
+	onOpenChange: (open: boolean) => void;
+}>) {
+	const { t } = useTranslation("bots");
+	return (
+		<Dialog open={open} onOpenChange={onOpenChange}>
+			<DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-2xl">
+				<DialogHeader>
+					<DialogTitle>
+						{t("usage.title", "{{name}} usage", { name })}
+					</DialogTitle>
+					<DialogDescription>
+						{groupId
+							? t(
+									"usage.roomDescription",
+									"Model usage and monthly limits for this bot in this group. The bot's overall and enterprise limits also apply.",
+								)
+							: t(
+									"usage.description",
+									"Track model usage across this bot and its groups. You can lower its monthly limits. Higher enterprise ceilings require an administrator's approval.",
+								)}
+					</DialogDescription>
+				</DialogHeader>
+				{open && (
+					<BotUsageContent botId={botId} groupId={groupId} canEdit={canEdit} />
+				)}
+			</DialogContent>
+		</Dialog>
 	);
 }

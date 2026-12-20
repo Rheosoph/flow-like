@@ -58,15 +58,15 @@ const CHILD_TIME_LIMIT: Duration = Duration::from_secs(900);
 const TURN_TIME_BUDGET: Duration =
     Duration::from_secs(flow_like_types::bot_turn::DEFAULT_TURN_DEADLINE_SECS);
 const MIN_CHILD_TIME: Duration = Duration::from_secs(5);
-const CANCEL_POLL: Duration = Duration::from_millis(250);
 const TOOL_TIMEOUT_SECS: u64 = 1860;
 
 const DESCRIPTION: &str = r#"Run 1 to 6 independent parts of a big job in parallel and get one result per part. Each worker is a copy of you that sees only its `instruction` (complete and self-contained), the `files` you name and the capabilities in `tools` (a subset of yours; omit it to give all it may have). Workers can't ask questions, remember, message people, send email, schedule, start sub-tasks or do anything that needs your owner's approval; do those yourself from their results. Browser and computer workers share your interactive surfaces and run one at a time. Narrow `tools` for research workers so they can run alongside them. Workers can plan and carry out dependent steps within their own part. Set `output_schema` (a JSON Schema) when you need structured output; the result is then validated and `output` is the JSON value. `max_parallel` is 1 to 4 (default 3). Each result has `status` (done, failed, timeout, budget or blocked), `output`, `saved` handles and `usage`. A worker's output is unverified until you've read it."#;
 
 /// Capabilities a sub-task never gets: they act beyond the job, keep state, or need the owner.
-const CHILD_EXCLUDED_CAPABILITIES: [BotCapability; 10] = [
+const CHILD_EXCLUDED_CAPABILITIES: [BotCapability; 11] = [
     BotCapability::UserContext,
     BotCapability::Memory,
+    BotCapability::Workflows,
     BotCapability::Delegation,
     BotCapability::Scheduling,
     BotCapability::Calendar,
@@ -193,6 +193,7 @@ pub struct ModelSubtaskRunner {
     pub token: Option<String>,
     web_access: WebAccess,
     vision: Option<Arc<ImageDetour>>,
+    judge: Option<Arc<dyn flow_like_model_provider::systemone::SystemOneModelLogic>>,
     chosen: tokio::sync::OnceCell<Option<String>>,
 }
 
@@ -227,6 +228,7 @@ impl ModelSubtaskRunner {
             token,
             web_access: WebAccess::default(),
             vision: None,
+            judge: None,
             chosen: Default::default(),
         }
     }
@@ -240,6 +242,16 @@ impl ModelSubtaskRunner {
     /// The parent turn's image detour, so children share its budget.
     pub(super) fn with_vision(mut self, vision: Option<Arc<ImageDetour>>) -> Self {
         self.vision = vision;
+        self
+    }
+
+    /// The bot's decision model, which judges after each round of a child that acted whether the
+    /// child's task is already done.
+    pub(super) fn with_judge(
+        mut self,
+        judge: Option<Arc<dyn flow_like_model_provider::systemone::SystemOneModelLogic>>,
+    ) -> Self {
+        self.judge = judge;
         self
     }
 
@@ -290,7 +302,14 @@ impl SubtaskRunner for ModelSubtaskRunner {
             .with_turn_label(child.label);
         // Output-schema repair is a single tool-free completion.
         let copilot = if child.tool_rounds > 0 {
-            copilot.with_long_running()
+            let copilot = copilot.with_long_running();
+            match &self.judge {
+                Some(judge) => copilot.with_step_judge(
+                    judge.clone(),
+                    flow_like_model_provider::step_done::DEFAULT_THRESHOLD,
+                ),
+                None => copilot,
+            }
         } else {
             copilot
         };
@@ -439,6 +458,22 @@ impl PlatformToolBridge for LazySurface {
     async fn is_cancelled(&self) -> bool {
         self.inner.is_cancelled().await
     }
+
+    fn cancel_poll_interval(&self) -> Duration {
+        self.inner.cancel_poll_interval()
+    }
+
+    async fn prewarm(&self, tool_name: &str) {
+        self.inner.prewarm(tool_name).await
+    }
+
+    async fn prewarm_call(&self, tool_name: &str, arguments: &Value) {
+        self.inner.prewarm_call(tool_name, arguments).await
+    }
+
+    async fn side_by_side_reads(&self, tool_name: &str, arguments: &Value) -> usize {
+        self.inner.side_by_side_reads(tool_name, arguments).await
+    }
 }
 
 #[async_trait]
@@ -493,6 +528,26 @@ impl PlatformToolBridge for SubtaskBridge {
 
     async fn is_cancelled(&self) -> bool {
         self.inner.is_cancelled().await
+    }
+
+    fn cancel_poll_interval(&self) -> Duration {
+        self.inner.cancel_poll_interval()
+    }
+
+    async fn prewarm(&self, tool_name: &str) {
+        self.inner.prewarm(tool_name).await
+    }
+
+    async fn prewarm_call(&self, tool_name: &str, arguments: &Value) {
+        self.inner.prewarm_call(tool_name, arguments).await
+    }
+
+    async fn side_by_side_reads(&self, tool_name: &str, arguments: &Value) -> usize {
+        self.inner.side_by_side_reads(tool_name, arguments).await
+    }
+
+    async fn drain_surface_events(&self) -> Vec<String> {
+        self.inner.drain_surface_events().await
     }
 }
 
@@ -823,6 +878,22 @@ impl PlatformToolBridge for ChildGuard {
     async fn is_cancelled(&self) -> bool {
         self.inner.is_cancelled().await
     }
+
+    fn cancel_poll_interval(&self) -> Duration {
+        self.inner.cancel_poll_interval()
+    }
+
+    async fn prewarm(&self, tool_name: &str) {
+        self.inner.prewarm(tool_name).await
+    }
+
+    async fn prewarm_call(&self, tool_name: &str, arguments: &Value) {
+        self.inner.prewarm_call(tool_name, arguments).await
+    }
+
+    async fn side_by_side_reads(&self, tool_name: &str, arguments: &Value) -> usize {
+        self.inner.side_by_side_reads(tool_name, arguments).await
+    }
 }
 
 /// Sits right above the parent's bridge, below the child's app guard: the arguments it sees are
@@ -851,6 +922,22 @@ impl PlatformToolBridge for ApprovalGate {
 
     async fn is_cancelled(&self) -> bool {
         self.inner.is_cancelled().await
+    }
+
+    fn cancel_poll_interval(&self) -> Duration {
+        self.inner.cancel_poll_interval()
+    }
+
+    async fn prewarm(&self, tool_name: &str) {
+        self.inner.prewarm(tool_name).await
+    }
+
+    async fn prewarm_call(&self, tool_name: &str, arguments: &Value) {
+        self.inner.prewarm_call(tool_name, arguments).await
+    }
+
+    async fn side_by_side_reads(&self, tool_name: &str, arguments: &Value) -> usize {
+        self.inner.side_by_side_reads(tool_name, arguments).await
     }
 }
 
@@ -1140,7 +1227,7 @@ impl SubtaskBridge {
     async fn limited<T>(&self, limit: Duration, work: impl Future<Output = T>) -> Limited<T> {
         let cancelled = async {
             while !self.inner.is_cancelled().await {
-                tokio::time::sleep(CANCEL_POLL).await;
+                tokio::time::sleep(self.inner.cancel_poll_interval()).await;
             }
         };
         tokio::select! {

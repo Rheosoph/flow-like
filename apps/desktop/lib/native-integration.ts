@@ -45,6 +45,7 @@ import {
 	type NativeConversation,
 	type NativeConversationCache,
 	dispatchNativeBotAction,
+	isBotChatPathname,
 	loadNativeBotCatalog,
 } from "./native-bots";
 
@@ -218,6 +219,7 @@ export async function loadNativeSnapshot(
 	eventCatalog?: NativeEventCatalog,
 	onBotTurnsRead?: Parameters<typeof loadNativeBotCatalog>[1],
 	conversationCache?: NativeConversationCache,
+	catalogReads?: Parameters<typeof loadNativeBotCatalog>[4],
 ): Promise<NativeSnapshot> {
 	const userId = scopeUserId(scope);
 	const [
@@ -243,7 +245,13 @@ export async function loadNativeSnapshot(
 		authenticated && backend.usageState
 			? backend.usageState.getUsageSummary()
 			: Promise.resolve(undefined),
-		loadNativeBotCatalog(backend, onBotTurnsRead, userId, conversationCache),
+		loadNativeBotCatalog(
+			backend,
+			onBotTurnsRead,
+			userId,
+			conversationCache,
+			catalogReads,
+		),
 	]);
 	const reads = {
 		apps: libraryResult,
@@ -967,7 +975,7 @@ export function nativeNavigationRequest(
 	if (url.pathname === "/home")
 		return { id: crypto.randomUUID(), scope, action: { kind: "open_home" } };
 	if (url.searchParams.get("scope") !== scope) return;
-	if (url.pathname === "/bots")
+	if (isBotChatPathname(url.pathname))
 		return { id: crypto.randomUUID(), scope, action: { kind: "open_bot" } };
 	if (
 		["/bot", "/conversation", "/bot-task", "/bot-approval"].includes(
@@ -1069,7 +1077,7 @@ export function resumePageAction(
 			)
 		)
 			return;
-		if (url.pathname === "/bots") {
+		if (isBotChatPathname(url.pathname)) {
 			const conversationId = params.get("conversation");
 			const botId = params.get("bot");
 			if (conversationId)
@@ -1165,7 +1173,7 @@ export function withNativeActivePage(
 	if (
 		webOrigin &&
 		nativeWebOrigin(webOrigin) === webOrigin &&
-		pathname.replace(/\/$/, "") === "/bots"
+		isBotChatPathname(pathname.replace(/\/$/, ""))
 	) {
 		const params = new URLSearchParams(query);
 		const selectedBot = params.get("bot") || "general";
@@ -1178,12 +1186,12 @@ export function withNativeActivePage(
 		if (conversation)
 			next.activePage = {
 				title: conversation.title,
-				url: `${webOrigin}/bots?conversation=${encodeURIComponent(conversation.id)}`,
+				url: `${webOrigin}/chat?conversation=${encodeURIComponent(conversation.id)}`,
 			};
 		else if (bot)
 			next.activePage = {
 				title: bot.title,
-				url: `${webOrigin}/bots?bot=${encodeURIComponent(bot.id)}`,
+				url: `${webOrigin}/chat?bot=${encodeURIComponent(bot.id)}`,
 			};
 		return next;
 	}

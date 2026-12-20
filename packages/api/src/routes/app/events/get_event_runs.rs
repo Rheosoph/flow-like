@@ -51,6 +51,8 @@ pub struct RunRow {
     pub meta: LogMeta,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub actor: Option<RunActor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub instance: Option<crate::execution::run_summary::RunInstance>,
 }
 
 pub(crate) fn run_actor(
@@ -234,6 +236,7 @@ pub async fn get_event_runs(
             .map(|run| RunRow {
                 meta: log_meta_from_run(run),
                 actor: run_actor(run.technical_user_id.as_deref(), &names),
+                instance: crate::execution::run_summary::RunInstance::of_run(run),
             })
             .collect(),
         boards_queried: board_ids,
@@ -272,6 +275,7 @@ mod tests {
         let row = RunRow {
             meta,
             actor: run_actor(Some("bot_1"), &Default::default()),
+            instance: None,
         };
         let value = serde_json::to_value(row).unwrap();
         assert_eq!(value["run_id"], "r");

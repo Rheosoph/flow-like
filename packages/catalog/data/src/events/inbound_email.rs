@@ -1,6 +1,6 @@
 use flow_like::flow::{
     execution::{ExecutionEnvironment, context::ExecutionContext},
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeEffect, NodeLogic},
     pin::ValueType,
     variable::VariableType,
 };
@@ -35,8 +35,10 @@ struct InboundEmailAddresses {
     reply_to: Vec<InboundEmailAddress>,
     /// SMTP envelope sender
     envelope_from: String,
-    /// The automation address that received the email
+    /// SMTP envelope recipient, including any plus tag
     recipient: String,
+    /// Text after the first + in the recipient's local part, or null if absent or empty
+    recipient_tag: Option<String>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -154,6 +156,10 @@ fn email_outputs(email: InboundEmail) -> flow_like_types::Result<[(&'static str,
     } = email;
     let session = session.ok_or_else(|| anyhow!("Missing mail session"))?;
     let reference = reference.ok_or_else(|| anyhow!("Missing mail message reference"))?;
+    let recipient_tag = recipient
+        .split_once('@')
+        .and_then(|(local, _)| InboundEmail::split_recipient_local(local).1)
+        .map(str::to_owned);
     Ok([
         ("message", json!(reference)),
         ("session", json!(session)),
@@ -167,6 +173,7 @@ fn email_outputs(email: InboundEmail) -> flow_like_types::Result<[(&'static str,
                 reply_to,
                 envelope_from,
                 recipient,
+                recipient_tag,
             }),
         ),
         (
@@ -211,17 +218,8 @@ impl NodeLogic for InboundEmailEventNode {
         node.set_flowscript_name("events", "inboundEmail");
         node.add_icon("/flow/icons/event.svg");
         node.set_start(true);
-        node.set_version(4);
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(4)
-                .set_security(5)
-                .set_performance(8)
-                .set_governance(7)
-                .set_reliability(7)
-                .set_cost(8)
-                .build(),
-        );
+        node.set_version(5);
+        node.set_effects(&[NodeEffect::UntrustedInput]);
         node.add_output_pin(
             "exec_out",
             "Output",
@@ -374,6 +372,7 @@ mod tests {
         assert_eq!(addresses["from"][0]["email"], "author@example.com");
         assert_eq!(addresses["to"][0]["email"], "displayed@example.com");
         assert_eq!(addresses["recipient"], "orders@example.com");
+        assert_eq!(addresses.get("recipient_tag"), Some(&Value::Null));
         assert_eq!(addresses["envelope_from"], "bounce@example.com");
 
         let content = &values["content"];
@@ -412,6 +411,26 @@ mod tests {
     }
 
     #[test]
+    fn recipient_tag_comes_from_the_envelope_even_when_the_to_header_differs() {
+        let mut payload = payload();
+        payload["email"]["to"][0]["email"] = json!("displayed+other@example.com");
+        for (recipient, tag) in [
+            ("orders+ads@example.com", json!("ads")),
+            ("orders+ERP-A7b@example.com", json!("ERP-A7b")),
+            ("orders+ads+summer@example.com", json!("ads+summer")),
+            ("orders+@example.com", Value::Null),
+            ("orders@example.com", Value::Null),
+        ] {
+            payload["email"]["recipient"] = json!(recipient);
+            let values = outputs(&payload);
+            let addresses = &values["addresses"];
+            assert_eq!(addresses["recipient"], recipient);
+            assert_eq!(addresses.get("recipient_tag"), Some(&tag));
+            assert_eq!(addresses["to"][0]["email"], "displayed+other@example.com");
+        }
+    }
+
+    #[test]
     fn preserves_explicit_sender_and_defaults_missing_content() {
         let mut payload = payload();
         payload["email"]["sender"] = json!({"name": "Agent", "email": "agent@example.com"});
@@ -440,8 +459,8 @@ mod tests {
     #[test]
     fn catalog_exposes_one_typed_struct_per_concern() {
         let node = InboundEmailEventNode.get_node();
-        assert_eq!(node.version, Some(4));
-        assert!(node.scores.is_some());
+        assert_eq!(node.version, Some(5));
+        assert!(node.effects.is_some());
         let mut names: Vec<_> = node.pins.values().map(|pin| pin.name.as_str()).collect();
         names.sort_unstable();
         let mut expected = DATA_PINS.to_vec();
@@ -501,7 +520,7 @@ mod tests {
         placed.add_output_pin("subject", "Subject", "", VariableType::String);
         let message_id = placed.get_pin_by_name("message").unwrap().id.clone();
         sync_node_with_catalog(&mut placed, &InboundEmailEventNode.get_node());
-        assert_eq!(placed.version, Some(4));
+        assert_eq!(placed.version, Some(5));
         let message = placed.get_pin_by_name("message").unwrap();
         assert_eq!(message.id, message_id);
         assert!(message.connected_to.contains("reply-message"));

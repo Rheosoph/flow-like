@@ -5,7 +5,7 @@ use super::session::TelegramSession;
 use super::session::get_telegram_bot;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic},
+    node::{Node, NodeEffect, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -53,6 +53,7 @@ impl NodeLogic for ExportChatInviteLinkNode {
             "Telegram/Invite",
         );
         node.add_icon("/flow/icons/telegram.svg");
+        node.set_effects(&[NodeEffect::SendsMessage, NodeEffect::UsesCredentials]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 
@@ -132,6 +133,7 @@ impl NodeLogic for CreateChatInviteLinkNode {
             "Telegram/Invite",
         );
         node.add_icon("/flow/icons/telegram.svg");
+        node.set_effects(&[NodeEffect::SendsMessage, NodeEffect::UsesCredentials]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 
@@ -289,6 +291,7 @@ impl NodeLogic for EditChatInviteLinkNode {
             "Telegram/Invite",
         );
         node.add_icon("/flow/icons/telegram.svg");
+        node.set_effects(&[NodeEffect::WritesData, NodeEffect::UsesCredentials]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 
@@ -443,6 +446,7 @@ impl NodeLogic for RevokeChatInviteLinkNode {
             "Telegram/Invite",
         );
         node.add_icon("/flow/icons/telegram.svg");
+        node.set_effects(&[NodeEffect::WritesData, NodeEffect::UsesCredentials]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 
@@ -552,6 +556,7 @@ impl NodeLogic for CreateChatSubscriptionInviteLinkNode {
             "Telegram/Invite",
         );
         node.add_icon("/flow/icons/telegram.svg");
+        node.set_effects(&[NodeEffect::SendsMessage, NodeEffect::UsesCredentials]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 
@@ -698,6 +703,7 @@ impl NodeLogic for EditChatSubscriptionInviteLinkNode {
             "Telegram/Invite",
         );
         node.add_icon("/flow/icons/telegram.svg");
+        node.set_effects(&[NodeEffect::WritesData, NodeEffect::UsesCredentials]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 

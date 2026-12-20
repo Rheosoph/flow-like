@@ -2,7 +2,6 @@ use super::key::{
     CompareMode, KEY_DESCRIPTION, SortKey, add_compare_pins, add_nulls_pin, compare_keys,
     resolve_path, sort_key, sync_key_pin,
 };
-use crate::utils::pure_scores;
 use flow_like::flow::{
     board::Board,
     execution::context::ExecutionContext,
@@ -35,8 +34,6 @@ pub fn generic_array_pin(
 fn array_node(id: &str, label: &str, description: &str) -> Node {
     let mut node = Node::new(id, label, description, "Utils/Array");
     node.add_icon("/flow/icons/grip.svg");
-    node.set_scores(pure_scores());
-
     generic_array_pin(&mut node, "array_in", "Array", "Your Array", false);
     generic_array_pin(&mut node, "array_out", "Array", description, true);
 

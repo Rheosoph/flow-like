@@ -127,6 +127,26 @@ pub fn decode_transaction(encoded: &str) -> Result<PreparedTransaction, CommitEr
     })
 }
 
+/// Rows an append transaction adds.
+pub fn appended_rows(transaction: &Transaction) -> u64 {
+    match &transaction.operation {
+        Operation::Append { fragments } => fragments
+            .iter()
+            .filter_map(|fragment| fragment.physical_rows)
+            .map(|rows| rows as u64)
+            .fold(0, u64::saturating_add),
+        _ => 0,
+    }
+}
+
+/// The run an append id (`{run_id}/{unique}`) belongs to.
+pub fn append_run_id(append_id: &str) -> Option<&str> {
+    append_id
+        .split_once('/')
+        .map(|(run_id, _)| run_id)
+        .filter(|run_id| !run_id.is_empty())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DataFileCheck {
     pub name: String,
@@ -1225,6 +1245,23 @@ mod tests {
             decode_transaction(&encoded),
             Err(CommitError::Invalid(m)) if m.contains(APPEND_ID_PROPERTY)
         ));
+    }
+
+    #[flow_like_types::tokio::test]
+    async fn an_append_counts_the_rows_of_its_fragments() {
+        let dir = tempfile::tempdir().unwrap();
+        let connection = create_table(dir.path()).await;
+        let dataset = latest(&connection).await;
+        let transaction = uncommitted_append(&dataset, 100, 7).await;
+        assert_eq!(appended_rows(&transaction), 7);
+    }
+
+    #[test]
+    fn an_append_id_names_its_run() {
+        assert_eq!(append_run_id("run-1/abc"), Some("run-1"));
+        assert_eq!(append_run_id("run-1/abc/def"), Some("run-1"));
+        assert_eq!(append_run_id("/abc"), None);
+        assert_eq!(append_run_id("abc"), None);
     }
 
     #[test]

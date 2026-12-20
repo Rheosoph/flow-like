@@ -1,7 +1,9 @@
 export interface IHistory {
+	audio?: null | IAudioOutput;
 	frequency_penalty?: number | null;
 	max_completion_tokens?: number | null;
 	messages: IHistoryMessage[];
+	modalities?: IOutputModality[] | null;
 	model: string;
 	n?: number | null;
 	presence_penalty?: number | null;
@@ -129,4 +131,14 @@ export interface ITool {
 	function: IHistoryFunction;
 	type: IToolType;
 	[property: string]: any;
+}
+
+export enum IOutputModality {
+	Text = "text",
+	Image = "image",
+	Audio = "audio",
+}
+
+export interface IAudioOutput {
+	voice: string;
 }

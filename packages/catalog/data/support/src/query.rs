@@ -58,24 +58,70 @@ fn batches_to_value_rows(
         Vec::with_capacity(batches.iter().map(|batch| batch.num_rows()).sum());
 
     for batch in batches {
+        let columns = batch_columns(batch);
         for row_idx in 0..batch.num_rows() {
-            let mut row: Vec<Value> = Vec::with_capacity(batch.num_columns());
-
-            for col_idx in 0..batch.num_columns() {
-                let col = batch.column(col_idx);
-                let value = array_value_to_json_with_field(
-                    col.as_ref(),
-                    Some(batch.schema().field(col_idx)),
-                    row_idx,
-                )?;
-                row.push(value);
-            }
-
-            rows.push(row);
+            rows.push(row_values(&columns, row_idx)?);
         }
     }
 
     Ok((headers, rows))
+}
+
+/// A batch's columns, each with its field where the column holds geometry.
+#[cfg(feature = "execute")]
+fn batch_columns(
+    batch: &flow_like_storage::datafusion::arrow::record_batch::RecordBatch,
+) -> Vec<(
+    &dyn flow_like_storage::datafusion::arrow::array::Array,
+    Option<&flow_like_storage::arrow_schema::Field>,
+)> {
+    batch
+        .columns()
+        .iter()
+        .zip(batch.schema_ref().fields().iter())
+        .map(|(column, field)| {
+            let geometry =
+                flow_like_storage::geometry::is_geometry_field(field).then_some(field.as_ref());
+            (column.as_ref(), geometry)
+        })
+        .collect()
+}
+
+#[cfg(feature = "execute")]
+fn row_values(
+    columns: &[(
+        &dyn flow_like_storage::datafusion::arrow::array::Array,
+        Option<&flow_like_storage::arrow_schema::Field>,
+    )],
+    row_idx: usize,
+) -> flow_like_types::Result<Vec<Value>> {
+    columns
+        .iter()
+        .map(|(column, geometry)| match geometry {
+            Some(field) => flow_like_storage::geometry::decode_value(*column, field, row_idx),
+            None => array_value_to_plain_json(*column, row_idx),
+        })
+        .collect()
+}
+
+#[cfg(feature = "execute")]
+fn row_object(headers: &[String], row: impl IntoIterator<Item = Value>) -> Value {
+    Value::Object(headers.iter().cloned().zip(row).collect())
+}
+
+/// The rows as one JSON array of objects keyed in column order: the `rows` output of
+/// [`batches_to_table_and_row_values`] without the table.
+#[cfg(feature = "execute")]
+pub fn batches_to_row_values(
+    batches: &[flow_like_storage::datafusion::arrow::record_batch::RecordBatch],
+) -> flow_like_types::Result<Value> {
+    let (headers, rows) = batches_to_value_rows(batches)?;
+    ensure_unique_columns(&headers)?;
+    Ok(Value::Array(
+        rows.into_iter()
+            .map(|row| row_object(&headers, row))
+            .collect(),
+    ))
 }
 
 #[cfg(feature = "execute")]
@@ -108,6 +154,23 @@ pub fn batches_to_csv_table(
     Ok(CSVTable::new(headers, rows, None))
 }
 
+/// The table and the rows as one JSON array of objects keyed in column order, from one pass.
+/// As JSON it equals serializing `batches_to_table_and_rows`'s rows, without building and
+/// re-serializing a hash map per row.
+#[cfg(feature = "execute")]
+pub fn batches_to_table_and_row_values(
+    batches: &[flow_like_storage::datafusion::arrow::record_batch::RecordBatch],
+) -> flow_like_types::Result<(CSVTable, Value)> {
+    let (headers, rows) = batches_to_value_rows(batches)?;
+    ensure_unique_columns(&headers)?;
+    let row_values = Value::Array(
+        rows.iter()
+            .map(|row| row_object(&headers, row.iter().cloned()))
+            .collect(),
+    );
+    Ok((CSVTable::new(headers, rows, None), row_values))
+}
+
 /// Both result shapes from one pass over the batches. The row objects keep the raw JSON values,
 /// so they match `batches_to_rows` exactly; deriving them from the table would normalize
 /// date-like strings, stringify unsigned values beyond i64 and flatten nested values.
@@ -119,6 +182,235 @@ pub fn batches_to_table_and_rows(
     ensure_unique_columns(&headers)?;
     let query_rows = value_rows_to_query_rows(&headers, &rows);
     Ok((CSVTable::new(headers, rows, None), query_rows))
+}
+
+/// Which output of `df_sql_query` a [`QueryResultCell`] stands for.
+#[cfg(feature = "execute")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QueryShape {
+    /// The `CSVTable` of `table`.
+    Table,
+    /// The row objects of `rows`.
+    Rows,
+}
+
+/// A `df_sql_query` result kept as its Arrow batches. Its JSON view is exactly what the node
+/// writes when it renders at once: [`batches_to_csv_table`] for [`QueryShape::Table`],
+/// [`batches_to_row_values`] for [`QueryShape::Rows`]. A JSON reader renders it once; a row
+/// reader renders only the rows it reaches.
+#[cfg(feature = "execute")]
+pub struct QueryResultCell {
+    batches: std::sync::Arc<[flow_like_storage::datafusion::arrow::record_batch::RecordBatch]>,
+    headers: std::sync::Arc<[String]>,
+    rows: usize,
+    shape: QueryShape,
+}
+
+#[cfg(feature = "execute")]
+impl QueryResultCell {
+    /// The table and the rows as cells that render when read, or `None` where a result has to
+    /// render now: rendering decodes geometry, which can fail on the data, so a schema holding
+    /// geometry anywhere renders at once and fails in the node as it does today. Mixed batch
+    /// schemas and repeated column names fail here with the errors rendering reports.
+    pub fn pair(
+        batches: &[flow_like_storage::datafusion::arrow::record_batch::RecordBatch],
+    ) -> flow_like_types::Result<Option<(Self, Self)>> {
+        let Some(first) = batches.first() else {
+            return Ok(None);
+        };
+        ensure_consistent_batches(batches)?;
+        let schema = first.schema();
+        if schema
+            .fields()
+            .iter()
+            .any(|field| flow_like_storage::geometry::contains_geometry_field(field))
+        {
+            return Ok(None);
+        }
+        let headers: Vec<String> = schema.fields().iter().map(|f| f.name().clone()).collect();
+        ensure_unique_columns(&headers)?;
+        let batches: std::sync::Arc<[_]> = batches.into();
+        let headers: std::sync::Arc<[String]> = headers.into();
+        let rows = batches.iter().map(|batch| batch.num_rows()).sum();
+        let cell = |shape| Self {
+            batches: batches.clone(),
+            headers: headers.clone(),
+            rows,
+            shape,
+        };
+        Ok(Some((cell(QueryShape::Table), cell(QueryShape::Rows))))
+    }
+
+    pub fn row_count(&self) -> usize {
+        self.rows
+    }
+
+    pub fn shape(&self) -> QueryShape {
+        self.shape
+    }
+
+    pub fn batches(&self) -> &[flow_like_storage::datafusion::arrow::record_batch::RecordBatch] {
+        &self.batches
+    }
+
+    fn render(&self) -> flow_like_types::Result<Value> {
+        match self.shape {
+            QueryShape::Table => Ok(flow_like_types::json::to_value(batches_to_csv_table(
+                &self.batches,
+            )?)?),
+            QueryShape::Rows => batches_to_row_values(&self.batches),
+        }
+    }
+}
+
+/// Rendering a checked result fails only where Arrow's buffers disagree with its data type.
+#[cfg(feature = "execute")]
+fn unrenderable(error: flow_like_types::Error) -> Value {
+    tracing::error!("Rendering a checked SQL result failed: {error:#}");
+    Value::Null
+}
+
+#[cfg(feature = "execute")]
+impl flow_like::flow::cell::TableCell for QueryResultCell {
+    fn to_json(&self) -> Value {
+        self.render().unwrap_or_else(unrenderable)
+    }
+
+    fn rows(&self) -> Option<usize> {
+        (self.shape == QueryShape::Rows).then_some(self.rows)
+    }
+
+    fn row(&self, index: usize) -> Option<Value> {
+        self.render_rows(index, 1).pop()
+    }
+
+    fn rows_from(&self, index: usize) -> Vec<Value> {
+        self.render_rows(index, CHUNK_ROWS)
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+/// The most rows a walk over a result renders at once.
+#[cfg(feature = "execute")]
+const CHUNK_ROWS: usize = 256;
+
+#[cfg(feature = "execute")]
+impl QueryResultCell {
+    /// Up to `limit` rows from `index`, all from the batch that holds row `index`.
+    fn render_rows(&self, index: usize, limit: usize) -> Vec<Value> {
+        if self.shape != QueryShape::Rows {
+            return Vec::new();
+        }
+        let mut offset = index;
+        for batch in self.batches.iter() {
+            if offset < batch.num_rows() {
+                let columns = batch_columns(batch);
+                let end = batch.num_rows().min(offset + limit);
+                return (offset..end)
+                    .map(|row| {
+                        row_values(&columns, row)
+                            .map(|values| row_object(&self.headers, values))
+                            .unwrap_or_else(unrenderable)
+                    })
+                    .collect();
+            }
+            offset -= batch.num_rows();
+        }
+        Vec::new()
+    }
+}
+
+/// A `df_sql_query_cached` result, the same whether it ran or came from the cache. Its JSON
+/// view is the `CSVTable` for [`QueryShape::Table`], and for [`QueryShape::Rows`] one object
+/// per row with the columns in table order.
+#[cfg(feature = "execute")]
+pub struct CachedResultCell {
+    table: std::sync::Arc<CSVTable>,
+    headers: std::sync::Arc<[String]>,
+    shape: QueryShape,
+}
+
+#[cfg(feature = "execute")]
+impl CachedResultCell {
+    /// The table and its rows as cells that render when read. Repeated column names fail
+    /// here, as rendering the rows would merge them.
+    pub fn pair(table: CSVTable) -> flow_like_types::Result<(Self, Self)> {
+        let headers = table.headers();
+        ensure_unique_columns(&headers)?;
+        let table = std::sync::Arc::new(table);
+        let headers: std::sync::Arc<[String]> = headers.into();
+        let cell = |shape| Self {
+            table: table.clone(),
+            headers: headers.clone(),
+            shape,
+        };
+        Ok((cell(QueryShape::Table), cell(QueryShape::Rows)))
+    }
+
+    pub fn row_count(&self) -> usize {
+        self.table.row_count()
+    }
+
+    fn render_row(&self, index: usize) -> Option<Value> {
+        self.table
+            .row_as_values(index)
+            .map(|values| row_object(&self.headers, values))
+    }
+}
+
+#[cfg(feature = "execute")]
+impl flow_like::flow::cell::TableCell for CachedResultCell {
+    fn to_json(&self) -> Value {
+        match self.shape {
+            QueryShape::Table => flow_like_types::json::to_value(&*self.table)
+                .unwrap_or_else(|error| unrenderable(error.into())),
+            QueryShape::Rows => Value::Array(
+                (0..self.table.row_count())
+                    .filter_map(|index| self.render_row(index))
+                    .collect(),
+            ),
+        }
+    }
+
+    fn rows(&self) -> Option<usize> {
+        (self.shape == QueryShape::Rows).then(|| self.table.row_count())
+    }
+
+    fn row(&self, index: usize) -> Option<Value> {
+        if self.shape != QueryShape::Rows {
+            return None;
+        }
+        self.render_row(index)
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+#[cfg(feature = "execute")]
+impl std::fmt::Debug for CachedResultCell {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CachedResultCell")
+            .field("shape", &self.shape)
+            .field("rows", &self.table.row_count())
+            .field("columns", &self.headers)
+            .finish()
+    }
+}
+
+#[cfg(feature = "execute")]
+impl std::fmt::Debug for QueryResultCell {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("QueryResultCell")
+            .field("shape", &self.shape)
+            .field("rows", &self.rows)
+            .field("columns", &self.headers)
+            .finish()
+    }
 }
 
 #[cfg(all(test, feature = "execute"))]
@@ -139,6 +431,15 @@ fn array_value_to_json_with_field(
     {
         return flow_like_storage::geometry::decode_value(array, field, idx);
     }
+    array_value_to_plain_json(array, idx)
+}
+
+/// One cell of a column already known not to hold geometry.
+#[cfg(feature = "execute")]
+fn array_value_to_plain_json(
+    array: &dyn flow_like_storage::datafusion::arrow::array::Array,
+    idx: usize,
+) -> flow_like_types::Result<Value> {
     use flow_like_storage::datafusion::arrow::array::*;
     use flow_like_storage::datafusion::arrow::datatypes::{DataType, TimeUnit};
     use flow_like_types::Value as JsonValue;
@@ -460,6 +761,7 @@ mod tests {
         let batches = ctx.sql("SELECT ST_Centroid(flow_geomfromtext('LINESTRING(10 20,20 30)')) AS center, arrow_cast('abc', 'Binary') AS bytes")
             .await?.collect().await?;
         let rows = batches_to_rows(&batches)?;
+        assert_eq!(batches_to_table_and_row_values(&batches)?.1, json!(rows));
         assert_eq!(
             rows[0]["center"],
             json!({"type":"Point", "coordinates":[15.,25.]})
@@ -643,9 +945,22 @@ mod tests {
         assert_eq!(rows[0].get("big"), Some(&json!(u64::MAX)));
         assert_eq!(table.row_count(), 6);
 
+        let (value_table, row_values) = batches_to_table_and_row_values(&batches).unwrap();
+        assert_eq!(row_values, json!(rows));
+        assert_eq!(json!(value_table), json!(table));
+        let first_keys: Vec<&str> = row_values[0]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(first_keys, ["id", "label", "big", "score", "tags"]);
+
         let (empty_table, empty_rows) = batches_to_table_and_rows(&[]).unwrap();
         assert_eq!(empty_table.row_count(), 0);
         assert!(empty_rows.is_empty());
+        let (_, empty_values) = batches_to_table_and_row_values(&[]).unwrap();
+        assert_eq!(empty_values, json!([]));
     }
 
     #[tokio::test]
@@ -1016,5 +1331,77 @@ mod tests {
                 {"sub": "user-b", "threshold": 50},
             ])
         );
+    }
+
+    #[tokio::test]
+    async fn lazy_query_cells_render_what_the_node_renders_at_once() -> flow_like_types::Result<()>
+    {
+        use flow_like::flow::cell::{Cell as FlowCell, TableCell};
+        use flow_like_storage::datafusion::prelude::{SessionConfig, SessionContext};
+        let ctx = SessionContext::new_with_config(SessionConfig::new().with_batch_size(4));
+        flow_like_storage::databases::register_sql_functions(&ctx);
+        let batches = ctx
+            .sql(
+                "SELECT value AS id, value % 3 = 0 AS fizz, value * 1.5 AS scaled, \
+                 CAST(value AS DECIMAL(10, 2)) AS price, \
+                 CASE WHEN value % 2 = 0 THEN NULL ELSE concat('row-', CAST(value AS VARCHAR)) END AS label, \
+                 make_array(value, value + 1) AS pair, named_struct('a', value, 'b', 'x') AS rec, \
+                 arrow_cast('ab', 'Binary') AS bytes, to_timestamp_millis(value * 1000) AS at, \
+                 CAST('2024-01-01' AS DATE) AS day FROM range(10)",
+            )
+            .await?
+            .collect()
+            .await?;
+        assert!(batches.len() > 1, "{} batches", batches.len());
+        let (table, rows) = QueryResultCell::pair(&batches)?.expect("no geometry renders lazily");
+        let (eager_table, eager_rows) = batches_to_table_and_row_values(&batches)?;
+        assert_eq!(rows.to_json(), eager_rows);
+        assert_eq!(table.to_json(), json!(eager_table));
+        assert_eq!(
+            (rows.rows(), table.rows(), rows.row_count()),
+            (Some(10), None, 10)
+        );
+        for index in 0..11 {
+            assert_eq!(
+                rows.row(index),
+                eager_rows.get(index).cloned(),
+                "row {index}"
+            );
+            assert_eq!(table.row(index), None);
+            assert_eq!(
+                rows.rows_from(index).first(),
+                eager_rows.get(index),
+                "chunk from {index}"
+            );
+        }
+        let mut walk = flow_like::flow::cell::ArrayItems::rows(Arc::new(rows));
+        let walked: Vec<Value> = (0..walk.len())
+            .filter_map(|index| walk.take(index))
+            .collect();
+        assert_eq!(Value::Array(walked), eager_rows);
+        assert!(table.rows_from(0).is_empty());
+        let (_, rows) = QueryResultCell::pair(&batches)?.unwrap();
+        assert_eq!(FlowCell::Table(Arc::new(rows)).to_json(), eager_rows);
+
+        for geometry in [
+            "SELECT flow_geomfromtext('POINT(13 52)') AS place",
+            "SELECT ARRAY_AGG(NAMED_STRUCT('id', 1, 'geometry', flow_geomfromtext('POINT(13 52)'))) AS features",
+        ] {
+            let batches = ctx.sql(geometry).await?.collect().await?;
+            assert!(QueryResultCell::pair(&batches)?.is_none(), "{geometry}");
+        }
+        let duplicate = ctx
+            .sql("SELECT t.value, u.value FROM range(2) t JOIN range(2) u ON t.value = u.value")
+            .await?
+            .collect()
+            .await?;
+        assert_eq!(
+            QueryResultCell::pair(&duplicate).unwrap_err().to_string(),
+            batches_to_table_and_row_values(&duplicate)
+                .unwrap_err()
+                .to_string()
+        );
+        assert!(QueryResultCell::pair(&[])?.is_none());
+        Ok(())
     }
 }

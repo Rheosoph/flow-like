@@ -110,7 +110,7 @@ function OpenBotsLink() {
 			className="h-8 rounded-[9px] text-muted-foreground hover:text-foreground"
 		>
 			<Link href={BOTS_ROUTE}>
-				{t("home.openBots", "Open Bots")}
+				{t("home.openOrgChart", "Open org chart")}
 				<ArrowRight aria-hidden />
 			</Link>
 		</Button>

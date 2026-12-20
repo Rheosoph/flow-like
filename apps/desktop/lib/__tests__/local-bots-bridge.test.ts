@@ -53,6 +53,7 @@ vi.mock("../../components/tauri-provider", () => ({
 }));
 vi.mock("@flow-like/flow-like-ui/state/backend-state", () => ({
 	useBackend: () => mocks.backend,
+	useSignInRestoring: () => false,
 }));
 vi.mock("@flow-like/flow-like-ui/lib/client-navigation", () => ({
 	useClientRouter: () => ({ push: mocks.push }),
@@ -318,6 +319,24 @@ describe("session watch", () => {
 		expect(watch.observe({ routing: "user-1", person: "user-1" })).toEqual({
 			refetch: true,
 			signedIn: "user-1",
+		});
+	});
+
+	test("a restoring session sets no baseline: the reads waited for it", () => {
+		const watch = new SessionWatch();
+		expect(
+			watch.observe({ routing: null, person: undefined, restoring: true }),
+		).toEqual({ refetch: false });
+		expect(watch.observe({ routing: "user-1", person: "user-1" })).toEqual({
+			refetch: false,
+			signedIn: undefined,
+		});
+		expect(
+			watch.observe({ routing: null, person: undefined, restoring: true }),
+		).toEqual({ refetch: false });
+		expect(watch.observe({ routing: "user-2", person: "user-2" })).toEqual({
+			refetch: true,
+			signedIn: "user-2",
 		});
 	});
 

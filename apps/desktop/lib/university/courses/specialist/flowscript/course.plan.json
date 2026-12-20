@@ -8,9 +8,7 @@
 		"difficulty": "INTERMEDIATE",
 		"category": "FLOWS",
 		"isPublished": true,
-		"tags": [
-			"flowscript"
-		],
+		"tags": ["flowscript"],
 		"media": {
 			"icon": "../../foundations/welcome-to-flow-like/media/app-logo.webp",
 			"banner": "assets/course-banner-v2.webp"
@@ -63,9 +61,7 @@
 											"label": "Only if the node is on the left"
 										}
 									],
-									"correct": [
-										"answer-0"
-									]
+									"correct": ["answer-0"]
 								},
 								"position": 0
 							}
@@ -100,9 +96,7 @@
 											"label": "Apply/review the graph and run its event against the expected output"
 										}
 									],
-									"correct": [
-										"answer-0"
-									]
+									"correct": ["answer-0"]
 								},
 								"position": 0
 							}
@@ -144,9 +138,7 @@
 											"label": "Delete all generated anchors"
 										}
 									],
-									"correct": [
-										"answer-0"
-									]
+									"correct": ["answer-0"]
 								},
 								"position": 0
 							}
@@ -181,9 +173,7 @@
 											"label": "Omit the declared output"
 										}
 									],
-									"correct": [
-										"answer-0"
-									]
+									"correct": ["answer-0"]
 								},
 								"position": 0
 							}
@@ -225,9 +215,7 @@
 											"label": "Keep it so the edit targets the existing node"
 										}
 									],
-									"correct": [
-										"answer-0"
-									]
+									"correct": ["answer-0"]
 								},
 								"position": 0
 							},
@@ -252,9 +240,7 @@
 											"label": "A guessed JavaScript API with a similar name"
 										}
 									],
-									"correct": [
-										"answer-0"
-									]
+									"correct": ["answer-0"]
 								},
 								"position": 1
 							}

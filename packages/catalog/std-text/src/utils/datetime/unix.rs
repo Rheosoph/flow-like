@@ -1,5 +1,4 @@
 use super::util::{datetime_from_epoch, read_date};
-use crate::utils::pure_scores;
 use flow_like::flow::{
     execution::context::ExecutionContext,
     node::{Node, NodeLogic},
@@ -42,8 +41,6 @@ impl NodeLogic for DateToUnixNode {
         node.set_flowscript_name("datetime", "toUnix");
         node.set_receiver("date");
         node.add_icon("/flow/icons/clock.svg");
-        node.set_scores(pure_scores());
-
         node.add_input_pin("date", "Date", "Input Date", VariableType::Date);
         unit_pin(&mut node, "Unit of the produced timestamp");
 
@@ -94,8 +91,6 @@ impl NodeLogic for DateFromUnixNode {
         );
         node.set_flowscript_name("datetime", "fromUnix");
         node.add_icon("/flow/icons/clock.svg");
-        node.set_scores(pure_scores());
-
         node.add_input_pin(
             "timestamp",
             "Timestamp",

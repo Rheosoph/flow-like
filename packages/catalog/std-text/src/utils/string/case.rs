@@ -1,4 +1,3 @@
-use crate::utils::pure_scores;
 use flow_like::flow::{
     execution::context::ExecutionContext,
     node::{Node, NodeLogic},
@@ -59,8 +58,6 @@ fn capitalize_word(word: &str) -> String {
 fn case_node(id: &str, label: &str, description: &str) -> Node {
     let mut node = Node::new(id, label, description, "Utils/String/Case");
     node.add_icon("/flow/icons/string.svg");
-    node.set_scores(pure_scores());
-
     node.add_input_pin("string", "String", "Input String", VariableType::String);
     node.add_output_pin(
         "result",
@@ -479,8 +476,6 @@ impl NodeLogic for StringDetectCaseNode {
         node.set_flowscript_name("string", "detectCase");
         node.set_receiver("string");
         node.add_icon("/flow/icons/string.svg");
-        node.set_scores(pure_scores());
-
         node.add_input_pin("string", "String", "Input String", VariableType::String);
         node.add_output_pin(
             "detected_case",

@@ -1,0 +1,2 @@
+ALTER TABLE "Event" ADD COLUMN "keepFullLogs" BOOLEAN;
+ALTER TABLE "ExecutionRun" ADD COLUMN "logsNotKept" BIGINT;

@@ -6,6 +6,8 @@ use std::future::Future;
 use std::time::Duration;
 
 pub(super) const HANDLE_PREFIX: &str = "fl_oauth_";
+/// A refresh whose request certainly never reached the provider: the claim is released.
+pub(super) const REFRESH_NOT_SENT: &str = "oauth_refresh_not_sent";
 const REFRESH_WAIT: Duration = Duration::from_secs(5);
 const REFRESH_UNCERTAIN_AFTER: i64 = 45;
 
@@ -379,11 +381,11 @@ impl<'a> Connections<'a> {
             Err(error)
                 if matches!(
                     error.code,
-                    "oauth_scope_rejected" | "oauth_provider_rejected"
+                    "oauth_scope_rejected" | "oauth_provider_rejected" | REFRESH_NOT_SENT
                 ) =>
             {
-                // A definitive scope or request-configuration error issued no tokens.
-                // Preserve the grant so the caller can correct the request and retry.
+                // A definitive scope or request-configuration error, or a request that never
+                // left, issued no tokens. Preserve the grant so the caller can retry.
                 let released = self.db.execute_raw(self.statement(
                     r#"UPDATE "OAuthConnection" SET "state" = 'ready', "updatedAt" = $3 WHERE "id" = $1 AND "generation" = $2 AND "state" = 'refreshing'"#,
                     [id.into(), generation.into(), now().into()],
@@ -442,6 +444,15 @@ impl<'a> Connections<'a> {
             return Err(reconnect());
         }
         token.public_response(id, scope)
+    }
+
+    /// Deletes the owner's grant behind `id`; a grant of another owner or provider stays.
+    pub(super) async fn remove(&self, id: &str) -> Result<(), OAuthProxyError> {
+        self.db.execute_raw(self.statement(
+            r#"DELETE FROM "OAuthConnection" WHERE "id" = $1 AND "providerFingerprint" = $2 AND "ownerSub" = $3"#,
+            [id.into(), self.fingerprint.clone().into(), self.owner.map(str::to_owned).into()],
+        )).await.map_err(storage_error)?;
+        Ok(())
     }
 
     pub(super) async fn revoke(&self, token: &str) -> Result<String, OAuthProxyError> {

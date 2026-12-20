@@ -1,9 +1,9 @@
 import type { CompiledAppSpec } from "./compiler";
 import {
-	appBuildStateSchema,
 	type AppBuildResourceReceipt,
 	type AppBuildResourceState,
 	type AppBuildState,
+	appBuildStateSchema,
 } from "./state-contract";
 
 export function nextBuildRevision(

@@ -76,6 +76,16 @@ function injectMonacoStyles() {
 		.monaco-editor .view-line {
 			color: var(--foreground) !important;
 		}
+
+		/* A file editor takes the colour of the surface it sits on (a card, a dialog). */
+		.fl-file-editor .monaco-editor,
+		.fl-file-editor .monaco-editor .margin,
+		.fl-file-editor .monaco-editor-background,
+		.fl-file-editor .monaco-editor .inputarea.ime-input {
+			--vscode-editor-background: transparent;
+			--vscode-editorGutter-background: transparent;
+			background-color: transparent !important;
+		}
 	`;
 	document.head.appendChild(style);
 }
@@ -112,6 +122,7 @@ export function MonacoFileEditor({
 		injectMonacoStyles();
 	}, []);
 
+	// biome-ignore lint/correctness/useExhaustiveDependencies: opening another file resets the editor even when both files hold the same text.
 	useEffect(() => {
 		setContent(initialContent);
 		setHasChanges(false);
@@ -172,7 +183,7 @@ export function MonacoFileEditor({
 	}, [handleSave, hasChanges, editable]);
 
 	return (
-		<div className="flex flex-col h-full w-full">
+		<div className="fl-file-editor flex flex-col h-full w-full">
 			{editable && (hasChanges || isMarkdown) && (
 				<div className="flex items-center justify-between p-2 border-b bg-muted/50">
 					<span className="text-sm text-muted-foreground">
@@ -225,6 +236,18 @@ export function MonacoFileEditor({
 							minimap: { enabled: false },
 							fontSize: 14,
 							lineNumbers: "on",
+							lineNumbersMinChars: 3,
+							padding: { top: 12, bottom: 12 },
+							renderLineHighlightOnlyWhenFocus: true,
+							overviewRulerLanes: 0,
+							overviewRulerBorder: false,
+							hideCursorInOverviewRuler: true,
+							stickyScroll: { enabled: false },
+							scrollbar: {
+								useShadows: false,
+								verticalScrollbarSize: 10,
+								horizontalScrollbarSize: 10,
+							},
 							scrollBeyondLastLine: false,
 							automaticLayout: true,
 							wordWrap: "on",

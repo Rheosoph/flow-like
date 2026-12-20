@@ -1,12 +1,19 @@
 use super::board::ExecutionStage;
 use super::event::Event;
 use super::oauth::OAuthToken;
-use super::{board::Board, node::NodeState, variable::Variable};
+use super::{
+    board::Board,
+    node::NodeState,
+    variable::{Variable, VariableCell},
+};
 use crate::a2ui::ElementCache;
 use crate::app::AppVisibility;
 use crate::credentials::SharedCredentials;
 use crate::flow::compiled::CompiledRunTemplate;
-use crate::flow::execution::internal_node::{ExecutionTarget, NodeMeta};
+use crate::flow::execution::drive::{Frames, Parked, Stepped};
+use crate::flow::execution::internal_node::{
+    ExecutionTarget, InternalNodeError, NodeMeta, ParkedFrames, Triggered,
+};
 use crate::profile::Profile;
 use crate::state::FlowLikeState;
 use ahash::{AHashMap, AHashSet, AHasher};
@@ -32,14 +39,20 @@ use flow_like_types::{Context, Value};
 use futures::StreamExt;
 use futures::future::BoxFuture;
 use internal_node::InternalNode;
-use internal_pin::InternalPin;
+use internal_pin::{InternalPin, RunLinks};
 use log::LogMessage;
-use log_summary::{LogSummary, LogSummaryBuilder};
+pub use log_retention::LogRetention;
+use log_retention::LogRetentionState;
+#[cfg(feature = "flow-runtime")]
+use log_summary::LogSummary;
+use log_summary::LogSummaryBuilder;
 use num_cpus;
 use run_index::RunIndex;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::collections::hash_map::Entry;
 use std::hash::Hasher;
+use std::sync::PoisonError;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 use std::{sync::Arc, time::SystemTime};
@@ -47,17 +60,23 @@ use trace::Trace;
 
 pub mod branch;
 pub mod byte_store;
+mod checkpoint;
 pub mod context;
 pub mod device;
+pub mod drive;
 pub mod egress;
 mod function_lookup;
+pub mod images;
+pub mod inline;
 pub mod internal_node;
 pub mod internal_pin;
 pub mod log;
 mod log_flush_policy;
 #[cfg(feature = "flow-runtime")]
 pub mod log_query;
+pub mod log_retention;
 pub mod log_summary;
+pub mod plan_run;
 pub mod rejection;
 pub mod resources;
 pub mod run_index;
@@ -65,12 +84,18 @@ pub mod service;
 pub mod trace;
 pub mod user_context;
 
+pub use checkpoint::{
+    ContextCheckpoint, FrameAt, FrameCheckpoint, FrameEntry, RunCheckpoint, Strand, StrandFrames,
+    Target,
+};
 use log_flush_policy::LogFlushPolicy;
 pub use log_flush_policy::{DEFAULT_CONTEXT_LOG_SPILL_THRESHOLD, DEFAULT_RUN_LOG_FLUSH_INTERVAL};
 pub use user_context::{ExecutionPrincipal, LOCAL_USER_SUB, RoleContext, UserExecutionContext};
 
 const USE_DEPENDENCY_GRAPH: bool = false;
 const RUN_LOCK_TIMEOUT: Duration = Duration::from_secs(3);
+/// Inline steps one pass of the run loop takes before it looks at the run again.
+const MAX_BATCHED_STEPS: usize = 64;
 
 async fn wait_for_flush_tick_or_cancel(
     interval: &mut flow_like_types::tokio::time::Interval,
@@ -263,6 +288,9 @@ pub struct LogMeta {
     pub version: String,
     pub nodes: Option<Vec<(String, u8)>>,
     pub logs: Option<u64>,
+    /// Rows a quiet run counted but did not store; `logs` then counts only what was stored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logs_not_kept: Option<u64>,
     pub node_id: String,
     pub event_version: Option<String>,
     pub event_id: String,
@@ -404,9 +432,13 @@ pub struct Run {
     pub event_id: Option<String>,
     pub event_version: Option<String>,
 
-    pub visited_nodes: AHashMap<String, LogLevel>,
+    pub visited_nodes: AHashMap<Arc<str>, LogLevel>,
+    /// Above Debug a first visit keeps no trace. Set when one is newer than the last kept
+    /// trace, so a terminal log still lands on the node whose trace it would have joined.
+    last_visit: Option<Arc<str>>,
     /// Counts and repeat groups of every flushed log; written as the run's summary sidecar.
     pub log_summary: LogSummaryBuilder,
+    pub(crate) log_retention: LogRetentionState,
     pub log_store: Option<FlowLikeStore>,
     pub run_index: Option<Arc<dyn RunIndex>>,
     #[cfg(feature = "flow-runtime")]
@@ -420,19 +452,55 @@ pub struct Run {
 }
 
 impl Run {
-    pub(crate) fn push_trace(&mut self, trace: Trace) {
-        let first_for_node = !self.visited_nodes.contains_key(trace.node_id.as_ref());
-        if first_for_node {
-            self.visited_nodes
-                .insert(trace.node_id.to_string(), LogLevel::Debug);
-        }
+    pub(crate) fn push_trace(&mut self, mut trace: Trace) {
+        let first_for_node = match self.visited_nodes.entry(trace.node_id.clone()) {
+            Entry::Vacant(visit) => {
+                visit.insert(LogLevel::Debug);
+                true
+            }
+            Entry::Occupied(_) => false,
+        };
 
         // Non-empty traces carry user-visible diagnostics and are never
-        // deduplicated. One empty trace per node is enough to retain visit
-        // metadata and a target for cancellation logs.
-        if !trace.logs.is_empty() || first_for_node {
-            self.traces.push(trace);
+        // deduplicated. An empty trace only says that its node ran, which
+        // `visited_nodes` records; Debug still keeps one per node.
+        if trace.logs.is_empty() {
+            if !first_for_node {
+                return;
+            }
+            if self.log_level > LogLevel::Debug {
+                self.last_visit = Some(trace.node_id);
+                return;
+            }
         }
+        self.last_visit = None;
+        trace.ensure_id();
+        self.traces.push(trace);
+    }
+
+    /// Adds a log the run ends with to its last trace, or to a trace for `fallback_node`
+    /// when the run kept none since the last flush.
+    fn push_terminal_log(&mut self, log: LogMessage, fallback_node: Arc<str>) {
+        if let Some(node_id) = self.last_visit.take() {
+            let mut trace = Trace::new_shared(node_id);
+            trace.logs.push(log);
+            self.push_trace(trace);
+        } else if let Some(trace) = self.traces.last_mut() {
+            trace.logs.push(log);
+        } else {
+            let mut trace = Trace::new_shared(fallback_node);
+            trace.logs.push(log);
+            self.push_trace(trace);
+        }
+    }
+
+    /// Any visited node, for a terminal log of a run that kept no trace.
+    fn any_visited_node(&self) -> Arc<str> {
+        self.visited_nodes
+            .keys()
+            .next()
+            .cloned()
+            .unwrap_or_else(|| Arc::from("system"))
     }
 
     pub(crate) fn extend_traces(&mut self, traces: impl IntoIterator<Item = Trace>) {
@@ -480,10 +548,11 @@ impl Run {
         let total = self.traces.iter().map(|t| t.logs.len()).sum();
         let mut logs = Vec::with_capacity(total);
         let mut highest = self.highest_log_level;
+        self.last_visit = None;
         for trace in self.traces.drain(..) {
             if !self.visited_nodes.contains_key(trace.node_id.as_ref()) {
                 self.visited_nodes
-                    .insert(trace.node_id.to_string(), LogLevel::Debug);
+                    .insert(trace.node_id.clone(), LogLevel::Debug);
             }
             let node_level = self
                 .visited_nodes
@@ -504,7 +573,6 @@ impl Run {
                 logs.push(log);
             }
         }
-        self.logs = self.logs.saturating_add(logs.len() as u64);
         self.highest_log_level = highest;
 
         // Oldest first within a flush, and every row carries its repeat group.
@@ -526,6 +594,11 @@ impl Run {
             );
             log.fingerprint = Some(fingerprint.id);
         }
+
+        let logs = self
+            .log_retention
+            .settle(logs, highest, finalize, &self.status);
+        self.logs = self.logs.saturating_add(logs.len() as u64);
 
         // 2) build arrow batch in-memory
         let arrow_batch = LogMessage::into_arrow(logs)?;
@@ -552,13 +625,19 @@ impl Run {
             let visited_nodes = self
                 .visited_nodes
                 .drain()
-                .map(|(k, v)| (k, v.to_u8()))
+                .map(|(k, v)| (k.to_string(), v.to_u8()))
                 .collect::<Vec<(String, u8)>>();
+            let not_kept = self.log_retention.not_kept();
             let summary = (!self.log_summary.is_empty()).then(|| {
-                self.log_summary.finish(
+                let mut summary = self.log_summary.finish(
                     true,
                     Some(visited_nodes.iter().map(|(id, _)| id.clone()).collect()),
-                )
+                );
+                if not_kept > 0 {
+                    summary.full_logs = false;
+                    summary.logs_not_kept = not_kept;
+                }
+                summary
             });
 
             let meta = LogMeta {
@@ -571,6 +650,7 @@ impl Run {
                 version: version_string,
                 nodes: Some(visited_nodes),
                 logs: Some(self.logs),
+                logs_not_kept: (not_kept > 0).then_some(not_kept),
                 node_id: self.payload.id.clone(),
                 event_id: self.event_id.clone().unwrap_or("".to_string()),
                 event_version: self.event_version.clone(),
@@ -887,11 +967,28 @@ impl RunStack {
             return;
         }
 
-        let mut h = AHasher::default();
-        h.write_usize(nkey);
-        self.hash ^= h.finish();
+        self.hash ^= Self::target_hash(&target);
 
         self.stack.push(target);
+    }
+
+    /// The hash of a stack that holds only `target`. A parked strand's hash changes with
+    /// every unit its frames run, so a step that advanced them counts as progress.
+    fn target_hash(target: &ExecutionTarget) -> u64 {
+        let Some(parked) = &target.parked else {
+            return Self::node_hash(&target.node);
+        };
+        let mut h = AHasher::default();
+        h.write_usize(ptr_key(&target.node));
+        h.write_u64(parked.units);
+        h.finish()
+    }
+
+    /// The hash of a stack that holds only a target of `node`.
+    fn node_hash(node: &Arc<InternalNode>) -> u64 {
+        let mut h = AHasher::default();
+        h.write_usize(ptr_key(node));
+        h.finish()
     }
 
     #[inline]
@@ -939,7 +1036,7 @@ impl RunEntryScope {
                 .map_or(Value::Null, |bytes| {
                     flow_like_types::json::from_slice(bytes).unwrap_or(Value::Null)
                 });
-            *variable.value.lock().await = value;
+            variable.value.lock().await.set(value);
         }
     }
 }
@@ -982,6 +1079,12 @@ impl RunMeta {
         self.nodes_executed
             .load(std::sync::atomic::Ordering::Relaxed)
     }
+
+    pub(crate) fn has_byte_store(&self) -> bool {
+        self.resources
+            .get::<byte_store::ByteStore>(byte_store::BYTE_STORE_RESOURCE)
+            .is_some()
+    }
 }
 
 fn reset_execution_counters(
@@ -1012,6 +1115,7 @@ fn stack_for_entry(
     stack.push(ExecutionTarget {
         node,
         through_pins: Vec::new(),
+        parked: None,
     });
     Ok(stack)
 }
@@ -1029,7 +1133,7 @@ pub struct InternalRun {
     pub nodes: Arc<AHashMap<String, Arc<InternalNode>>>,
     pub dependencies: AHashMap<String, Vec<Arc<InternalNode>>>,
     /// All pin instances of this run, in template arena order.
-    pub pins: Vec<Arc<InternalPin>>,
+    pub pins: Arc<[Arc<InternalPin>]>,
     pub variables: Arc<Mutex<AHashMap<String, Variable>>>,
     pub cache: Arc<RwLock<AHashMap<String, Arc<dyn Cacheable>>>>,
     pub profile: Arc<Profile>,
@@ -1043,6 +1147,10 @@ pub struct InternalRun {
     pub channel: Arc<dyn Channel>,
     resource_owner: Arc<resources::RunResourceOwner>,
     function_lookup: Arc<function_lookup::RunFunctionLookup>,
+    template: Arc<CompiledRunTemplate>,
+    /// The run's nodes in template order, as the plan indexes them.
+    plan_nodes: Arc<[Arc<InternalNode>]>,
+    plan: Option<Arc<plan_run::RunPlan>>,
 
     stack: Arc<RunStack>,
     /// Fresh Function-local variables for a directly selected layer entry.
@@ -1113,6 +1221,61 @@ fn resolve_variable_override<'a>(
                 .flatten()
         })
         .unwrap_or(board_variable)
+}
+
+/// The pins and nodes of one run, built from a shared template. Pin `i` is template pin `i`
+/// and node `i` is template node `i`; only pins a node owns know their node, so layer
+/// relay pins stay owner-less.
+pub(crate) struct RunGraph {
+    pub(crate) pins: Arc<[Arc<InternalPin>]>,
+    pub(crate) nodes: Arc<[Arc<InternalNode>]>,
+}
+
+impl RunGraph {
+    pub(crate) fn instantiate(template: &CompiledRunTemplate) -> Self {
+        let links = Arc::new(RunLinks::new(template.link_layout.clone()));
+        let pins: Arc<[Arc<InternalPin>]> = template
+            .pins
+            .iter()
+            .enumerate()
+            .map(|(index, tp)| {
+                Arc::new(InternalPin::from_template(tp, links.clone(), index as u32))
+            })
+            .collect();
+        links.link_pins(&pins);
+
+        let nodes: Arc<[Arc<InternalNode>]> = template
+            .nodes
+            .iter()
+            .enumerate()
+            .map(|(plan_index, tn)| {
+                let node_pins: Box<[Arc<InternalPin>]> = tn
+                    .pins
+                    .iter()
+                    .map(|&arena_idx| pins[arena_idx as usize].clone())
+                    .collect();
+                let meta = NodeMeta {
+                    id: tn.id.clone(),
+                    name: tn.name.clone(),
+                    is_pure: tn.is_pure,
+                    can_seed_run: tn.can_seed_run,
+                    function_layer_id: tn.function_layer_id.clone(),
+                };
+                Arc::new(InternalNode::from_trusted_parts(
+                    tn.node.clone(),
+                    meta,
+                    node_pins,
+                    tn.lookup.clone(),
+                    tn.logic.clone(),
+                    tn.only_offline,
+                    plan_index as u32,
+                ))
+            })
+            .collect();
+        links.link_nodes(&nodes);
+
+        Self { pins, nodes }
+    }
 }
 
 impl InternalRun {
@@ -1288,7 +1451,9 @@ impl InternalRun {
             }),
 
             visited_nodes: AHashMap::with_capacity(board.nodes.len()),
+            last_visit: None,
             log_summary: LogSummaryBuilder::default(),
+            log_retention: LogRetentionState::default(),
             log_store,
             run_index,
             #[cfg(feature = "flow-runtime")]
@@ -1350,75 +1515,34 @@ impl InternalRun {
                 // Overrides supply values without weakening the board's privacy flags.
                 var.secret |= tv.variable.secret;
                 var.runtime_configured |= tv.variable.runtime_configured;
-                var.value = Arc::new(Mutex::new(value));
+                var.value = Arc::new(VariableCell::declared(value, &var));
                 map.insert(tv.variable.id.clone(), var);
             }
             map
         }));
 
-        // Per-run pin instances: cheap Arc clones of template metadata, then
-        // wiring resolved from pre-computed arena indices — no string probing.
-        let pins: Vec<Arc<InternalPin>> = template
-            .pins
-            .iter()
-            .map(|tp| Arc::new(InternalPin::from_template(tp)))
-            .collect();
-        for (tp, pin) in template.pins.iter().zip(pins.iter()) {
-            pin.init_connected_to(
-                tp.connected_to
-                    .iter()
-                    .map(|&target| Arc::downgrade(&pins[target as usize]))
-                    .collect(),
-            );
-            pin.init_depends_on(
-                tp.depends_on
-                    .iter()
-                    .map(|&target| Arc::downgrade(&pins[target as usize]))
-                    .collect(),
-            );
-        }
+        let RunGraph {
+            pins,
+            nodes: run_nodes,
+        } = RunGraph::instantiate(&template);
 
         let mut nodes = AHashMap::with_capacity(template.nodes.len());
         let mut stack = RunStack::with_capacity(1);
         let mut entry_function_layer_id = None;
 
-        for tn in template.nodes.iter() {
-            let node_pins: Box<[Arc<InternalPin>]> = tn
-                .pins
-                .iter()
-                .map(|&arena_idx| pins[arena_idx as usize].clone())
-                .collect();
-            let meta = NodeMeta {
-                id: tn.id.clone(),
-                name: tn.name.clone(),
-                is_pure: tn.is_pure,
-                can_seed_run: tn.can_seed_run,
-                function_layer_id: tn.function_layer_id.clone(),
-            };
-            let internal_node = Arc::new(InternalNode::from_trusted_parts(
-                tn.node.clone(),
-                meta,
-                node_pins,
-                tn.lookup.clone(),
-                tn.logic.clone(),
-                tn.only_offline,
-            ));
-
-            for internal_pin in internal_node.pins.iter() {
-                internal_pin.init_node(Arc::downgrade(&internal_node));
-            }
-
+        for (tn, internal_node) in template.nodes.iter().zip(run_nodes.iter()) {
             if tn.can_seed_run && payload.id.as_str() == tn.id.as_ref() {
                 stack.push(ExecutionTarget {
                     node: internal_node.clone(),
                     through_pins: vec![],
+                    parked: None,
                 });
                 if tn.seeds_function_scope {
                     entry_function_layer_id = tn.function_layer_id.clone();
                 }
             }
 
-            nodes.insert(tn.id.to_string(), internal_node);
+            nodes.insert(String::from(&*tn.id), internal_node.clone());
         }
         let entry_scope = entry_function_layer_id
             .map(|layer_id| RunEntryScope::new(layer_id, &board))
@@ -1447,14 +1571,14 @@ impl InternalRun {
         let nodes = Arc::new(nodes);
         let function_lookup = Arc::new(function_lookup::RunFunctionLookup::new(
             template.function_topology.clone(),
-            &pins,
+            pins.clone(),
             &nodes,
         ));
         resources.get_or_insert_with(function_lookup::FUNCTION_LOOKUP_RESOURCE, || {
             function_lookup.clone()
         })?;
 
-        Ok(InternalRun {
+        let mut internal_run = InternalRun {
             run,
             nodes,
             pins,
@@ -1476,6 +1600,9 @@ impl InternalRun {
             channel,
             resource_owner: Arc::new(resources::RunResourceOwner(resources.clone())),
             function_lookup,
+            template,
+            plan_nodes: run_nodes,
+            plan: None,
             has_node_errors: Arc::new(AtomicBool::new(false)),
             log_flush_interval: log_flush_policy.interval,
             cancellation_token: None,
@@ -1506,7 +1633,49 @@ impl InternalRun {
                 shadow: false,
             },
             board: board.clone(),
-        })
+        };
+        internal_run.set_execution_engine(plan_run::ExecutionEngine::from_env());
+        Ok(internal_run)
+    }
+
+    /// Which engine runs this run's nodes. Call before `execute`.
+    pub fn set_execution_engine(&mut self, engine: plan_run::ExecutionEngine) {
+        self.plan = match engine {
+            plan_run::ExecutionEngine::Interpreter => None,
+            plan_run::ExecutionEngine::Plan => Some(Arc::new(plan_run::RunPlan::new(
+                self.template.plan().clone(),
+                self.plan_nodes.clone(),
+                self.pins.clone(),
+                self.variables.clone(),
+                self.frame_variables(),
+            ))),
+        };
+    }
+
+    /// The value cells of the template's variables, in template order: the slots the plan
+    /// binds. Empty, so every op looks variables up by id, while the scope is locked or
+    /// lacks one of them.
+    fn frame_variables(&self) -> Box<[Arc<VariableCell>]> {
+        let Ok(variables) = self.variables.try_lock() else {
+            return Box::default();
+        };
+        self.template
+            .variables
+            .iter()
+            .map(|declared| {
+                variables
+                    .get(&declared.variable.id)
+                    .map(|variable| variable.value.clone())
+            })
+            .collect::<Option<_>>()
+            .unwrap_or_default()
+    }
+
+    pub fn execution_engine(&self) -> plan_run::ExecutionEngine {
+        match self.plan {
+            Some(_) => plan_run::ExecutionEngine::Plan,
+            None => plan_run::ExecutionEngine::Interpreter,
+        }
     }
 
     pub async fn set_log_flush_policy(
@@ -1594,6 +1763,10 @@ impl InternalRun {
         self.meta.shadow = shadow;
     }
 
+    pub async fn set_log_retention(&mut self, retention: LogRetention) {
+        self.run.lock().await.log_retention.retention = retention;
+    }
+
     /// Set the user execution context for offline/local execution
     pub fn set_offline_user_context(&mut self) {
         self.user_context = Some(UserExecutionContext::offline());
@@ -1666,8 +1839,10 @@ impl InternalRun {
             run.resources = resources.clone();
             run.status = RunStatus::Running;
             run.traces.clear();
+            run.last_visit = None;
             run.visited_nodes.clear();
             run.logs = 0;
+            run.log_retention.reset();
             run.highest_log_level = LogLevel::Debug;
             run.log_initialized = false;
             run.start = SystemTime::now();
@@ -1686,10 +1861,13 @@ impl InternalRun {
             let value = default.map_or(Value::Null, |v| {
                 flow_like_types::json::from_slice(v).unwrap()
             });
-            *variable.value.lock().await = value;
+            variable.value.lock().await.set(value);
         }
         if let Some(entry_scope) = &self.entry_scope {
             entry_scope.reset().await;
+        }
+        if let Some(plan) = &self.plan {
+            plan.reset_visits();
         }
 
         Ok(())
@@ -1736,6 +1914,7 @@ impl InternalRun {
                 let cancellation_token = cancellation_token.clone();
                 let cancellation_log_message = cancellation_log_message.clone();
                 let entry_scope = entry_scope.clone();
+                let plan = self.plan.clone();
 
                 async move {
                     step_core(
@@ -1763,6 +1942,9 @@ impl InternalRun {
                         cancellation_log_level,
                         cancellation_log_message,
                         &has_node_errors,
+                        plan,
+                        true,
+                        DriveMode::Nested,
                     )
                     .await
                 }
@@ -1793,30 +1975,163 @@ impl InternalRun {
         self.stack = Arc::new(new_stack.0);
     }
 
+    /// Runs the stack's one target. With `batch`, runs on through the single successors the
+    /// plan steps inline, as the run loop would one step at a time, and stops wherever the
+    /// loop would act on the stack: a step that left it unchanged, a cancelled run. Returns
+    /// the hash of the stack the last step consumed.
     async fn step_single(
         &mut self,
         stack: Arc<RunStack>,
         handler: &Arc<FlowLikeState>,
         log_level: LogLevel,
         stage: ExecutionStage,
-    ) {
-        let variables = &self.variables;
-        let cache = &self.cache;
-        let concurrency_limit = self.concurrency_limit;
+        batch: bool,
+    ) -> u64 {
+        let mut target = stack.stack.first().cloned().unwrap();
+        let mut consumed = stack.hash();
+        let mut traces = Vec::new();
+        let mut steps = 0;
+        let successors = loop {
+            let Some((successors, step_traces, last)) = self.step_inline(&target, log_level, batch)
+            else {
+                break self
+                    .step_generic(target, handler, log_level, stage, &mut traces, batch)
+                    .await;
+            };
+            consumed = last;
+            steps += 1;
+            if traces.is_empty() {
+                traces = step_traces;
+            } else {
+                traces.extend(step_traces);
+            }
+            if !batch || steps == MAX_BATCHED_STEPS || successors.len() != 1 {
+                break Some(successors);
+            }
+            let next_hash = RunStack::target_hash(&successors[0]);
+            if next_hash == consumed || self.is_cancelled() {
+                break Some(successors);
+            }
+            consumed = next_hash;
+            target = successors.into_iter().next().expect("one successor");
+        };
 
-        let target = stack.stack.first().cloned().unwrap();
-        let connected_nodes = step_core(
+        let mut new_stack = RunStack::with_capacity(stack.len());
+        for node in successors.into_iter().flatten() {
+            new_stack.push(node);
+        }
+        // Merge traces in one lock acquisition
+        if !traces.is_empty()
+            && let Ok(mut run_locked) =
+                lock_with_timeout(self.run.as_ref(), "run_traces_single_merge").await
+        {
+            run_locked.extend_traces(traces);
+        }
+
+        self.stack = Arc::new(new_stack);
+        consumed
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.cancellation_token
+            .as_ref()
+            .is_some_and(CancellationToken::is_cancelled)
+    }
+
+    /// `step_core`'s inline step of `target`, with the execution count it keeps, and the
+    /// hash of the stack its last activation consumed. With `fuse`, a fused update steps on
+    /// through its variable write, which is then that last activation. `None`, the count
+    /// untouched, when the step needs `step_core`.
+    fn step_inline(
+        &self,
+        target: &ExecutionTarget,
+        log_level: LogLevel,
+        fuse: bool,
+    ) -> Option<(Vec<ExecutionTarget>, Vec<Trace>, u64)> {
+        let plan = self.plan.as_deref()?;
+        if target.parked.is_some()
+            || log_level <= LogLevel::Debug
+            || self.meta.stream_state
+            || self.is_cancelled()
+        {
+            return None;
+        }
+        let calls = &target.node.exec_calls;
+        if calls.fetch_add(1, Ordering::Relaxed) >= self.concurrency_limit {
+            calls.fetch_sub(1, Ordering::Relaxed);
+            return None;
+        }
+        let entry_scope = self
+            .entry_scope
+            .as_ref()
+            .filter(|scope| scope.applies_to(&target.node));
+        let local_variables = entry_scope.map(|scope| scope.local_variables.as_ref());
+        let scope = inline::InlineScope::new(
+            log_level,
+            self.meta.log_spill_threshold,
+            self.meta.log_flush_interval,
+            self.meta.has_byte_store(),
+        );
+        let fused = fuse
+            .then(|| plan.fused_write(&target.node))
+            .flatten()
+            .filter(|write| {
+                let applies = |scope: &RunEntryScope| scope.applies_to(write);
+                self.entry_scope.as_ref().is_some_and(applies) == entry_scope.is_some()
+            });
+        let step = fused
+            .and_then(|write| {
+                let (successors, traces) = plan.step_fused(
+                    &target.node,
+                    &self.variables,
+                    local_variables,
+                    scope,
+                    &self.meta.nodes_executed,
+                    self.concurrency_limit,
+                )?;
+                Some((successors, traces, RunStack::node_hash(write)))
+            })
+            .or_else(|| {
+                let (successors, traces) = plan.step_inline(
+                    &target.node,
+                    &self.variables,
+                    local_variables,
+                    scope,
+                    &self.meta.nodes_executed,
+                )?;
+                Some((successors, traces, RunStack::target_hash(target)))
+            });
+        if step.is_none() {
+            calls.fetch_sub(1, Ordering::Relaxed);
+        }
+        step
+    }
+
+    /// `target` through `step_core` without its inline step, which [`Self::step_inline`]
+    /// tried. Its traces join `traces`; `None` when the step failed. With `batch` a driving
+    /// node drives its chains inside its `run`; without, each step runs one unit of its
+    /// frames.
+    async fn step_generic(
+        &self,
+        target: ExecutionTarget,
+        handler: &Arc<FlowLikeState>,
+        log_level: LogLevel,
+        stage: ExecutionStage,
+        traces: &mut Vec<Trace>,
+        batch: bool,
+    ) -> Option<Vec<ExecutionTarget>> {
+        let (successors, step_traces) = step_core(
             self.nodes.clone(),
             target,
-            concurrency_limit,
+            self.concurrency_limit,
             handler,
             &self.run,
             &self.meta,
             self.entry_scope.clone(),
-            variables,
-            cache,
+            &self.variables,
+            &self.cache,
             log_level,
-            stage.clone(),
+            stage,
             &self.dependencies,
             &self.profile,
             &self.callback,
@@ -1830,27 +2145,23 @@ impl InternalRun {
             self.cancellation_log_level,
             self.cancellation_log_message.clone(),
             &self.has_node_errors,
+            self.plan.clone(),
+            false,
+            if batch {
+                DriveMode::Nested
+            } else {
+                DriveMode::Units
+            },
         )
-        .await;
-
-        let mut new_stack = RunStack::with_capacity(stack.len());
-        if let Ok((nodes, traces)) = connected_nodes {
-            for node in nodes {
-                new_stack.push(node);
-            }
-            // Merge traces in one lock acquisition
-            if !traces.is_empty()
-                && let Ok(mut run_locked) =
-                    lock_with_timeout(self.run.as_ref(), "run_traces_single_merge").await
-            {
-                run_locked.extend_traces(traces);
-            }
-        }
-
-        self.stack = Arc::new(new_stack);
+        .await
+        .ok()?;
+        traces.extend(step_traces);
+        Some(successors)
     }
 
-    async fn step(&mut self, handler: Arc<FlowLikeState>) {
+    /// One step of the run, or with `batch` the inline steps that follow it alone. Returns
+    /// the hash of the stack the last step consumed.
+    async fn step(&mut self, handler: Arc<FlowLikeState>, batch: bool) -> u64 {
         let start = Instant::now();
 
         // Use cached values instead of locking Run
@@ -1858,12 +2169,20 @@ impl InternalRun {
         let log_level = self.log_level;
         let stack = self.stack.clone();
 
-        match stack.len() {
-            1 => self.step_single(stack, &handler, log_level, stage).await,
-            _ => self.step_parallel(stack, &handler, log_level, stage).await,
+        let consumed = match stack.len() {
+            1 => {
+                self.step_single(stack, &handler, log_level, stage, batch)
+                    .await
+            }
+            _ => {
+                let consumed = stack.hash();
+                self.step_parallel(stack, &handler, log_level, stage).await;
+                consumed
+            }
         };
 
         tracing::debug!(elapsed = ?start.elapsed(), "InternalRun::step completed");
+        consumed
     }
 
     pub async fn execute(&mut self, handler: Arc<FlowLikeState>) -> Option<LogMeta> {
@@ -1908,24 +2227,22 @@ impl InternalRun {
             flush_cancel.clone(),
         ));
 
-        let mut stack_hash = self.stack.hash();
         let mut current_stack_len = self.stack.len();
         let mut errored = false;
 
         while current_stack_len > 0 {
-            if let Some(token) = self.cancellation_token.clone() {
+            let consumed = if let Some(token) = self.cancellation_token.clone() {
                 flow_like_types::tokio::select! {
                     biased;
                     _ = token.cancelled() => break,
-                    _ = self.step(handler.clone()) => {}
+                    consumed = self.step(handler.clone(), true) => consumed,
                 }
             } else {
-                self.step(handler.clone()).await;
-            }
+                self.step(handler.clone(), true).await
+            };
 
             current_stack_len = self.stack.len();
-            let new_stack_hash = self.stack.hash();
-            if new_stack_hash == stack_hash {
+            if self.stack.hash() == consumed {
                 errored = true;
                 tracing::warn!("Execution stopped because the stack did not change");
                 match lock_with_timeout(self.run.as_ref(), "run_stack_unchanged").await {
@@ -1945,7 +2262,6 @@ impl InternalRun {
                 }
                 break;
             }
-            stack_hash = new_stack_hash;
         }
 
         // Check if any node reported an error during execution
@@ -1998,13 +2314,7 @@ impl InternalRun {
                                 cancellation_log_level,
                                 None,
                             );
-                            if let Some(trace) = run.traces.last_mut() {
-                                trace.logs.push(cancel_log);
-                            } else {
-                                let mut system_trace = Trace::new("system");
-                                system_trace.logs.push(cancel_log);
-                                run.push_trace(system_trace);
-                            }
+                            run.push_terminal_log(cancel_log, Arc::from("system"));
                         }
                         match run.prepare_flush(true) {
                             Ok(prepared) => prepared,
@@ -2064,10 +2374,10 @@ impl InternalRun {
                     }
                     return false;
                 }
-                _ = self.step(handler.clone()) => {}
+                _ = self.step(handler.clone(), false) => {}
             }
         } else {
-            self.step(handler.clone()).await;
+            self.step(handler.clone(), false).await;
         }
 
         if self.stack.len() == 0 {
@@ -2178,20 +2488,8 @@ impl InternalRun {
             run.end = SystemTime::now();
 
             let cancel_log = LogMessage::new("Run cancelled", LogLevel::Fatal, None);
-            if let Some(trace) = run.traces.last_mut() {
-                trace.logs.push(cancel_log);
-            } else {
-                // Create a system trace if no traces exist
-                let mut system_trace = Trace::new(
-                    run.visited_nodes
-                        .keys()
-                        .next()
-                        .map(String::as_str)
-                        .unwrap_or("system"),
-                );
-                system_trace.logs.push(cancel_log);
-                run.push_trace(system_trace);
-            }
+            let fallback = run.any_visited_node();
+            run.push_terminal_log(cancel_log, fallback);
 
             run.prepare_flush(true)?
         };
@@ -2243,28 +2541,74 @@ async fn step_core(
     cancellation_log_level: LogLevel,
     cancellation_log_message: String,
     has_node_errors: &Arc<AtomicBool>,
+    plan: Option<Arc<plan_run::RunPlan>>,
+    try_inline: bool,
+    drive: DriveMode,
 ) -> flow_like_types::Result<(Vec<ExecutionTarget>, Vec<Trace>)> {
+    let saved = match &target.parked {
+        Some(parked) => {
+            let taken = parked
+                .frames
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take();
+            match taken {
+                Some(Parked::Live(frames)) => {
+                    return Ok(drive_frames(target, frames, drive, has_node_errors).await);
+                }
+                Some(Parked::Saved(saved)) => Some(saved),
+                None => {
+                    let message = format!(
+                        "Node '{}' is parked, but another step holds its frames",
+                        target.node.node_name()
+                    );
+                    return Ok(failed_step(&target.node, &message, has_node_errors));
+                }
+            }
+        }
+        None => None,
+    };
+
     // Check Node State and Validate Execution Count (to stop infinite loops)
-    {
+    if saved.is_none() {
         let calls_before = target.node.exec_calls.fetch_add(1, Ordering::Relaxed);
         if calls_before >= concurrency_limit {
-            has_node_errors.store(true, Ordering::Relaxed);
-            let node_id = target.node.node_id();
-            let mut log = LogMessage::new(
-                &format!(
-                    "Concurrency limit of {} executions reached for node '{}' [{}]; stopping to break a possible infinite loop",
-                    concurrency_limit,
-                    target.node.node_name(),
-                    node_id
-                ),
-                LogLevel::Error,
-                None,
+            let message = format!(
+                "Concurrency limit of {} executions reached for node '{}' [{}]; stopping to break a possible infinite loop",
+                concurrency_limit,
+                target.node.node_name(),
+                target.node.node_id()
             );
-            log.node_id = Some(node_id.to_string());
-            let mut trace = Trace::new(node_id);
-            trace.logs.push(log);
-            trace.finish();
-            return Ok((Vec::new(), vec![trace]));
+            return Ok(failed_step(&target.node, &message, has_node_errors));
+        }
+    }
+
+    if try_inline
+        && saved.is_none()
+        && let Some(plan) = plan.as_deref()
+        && log_level > LogLevel::Debug
+        && !run_meta.stream_state
+        && !cancellation_token
+            .as_ref()
+            .is_some_and(CancellationToken::is_cancelled)
+    {
+        let local_variables = entry_scope
+            .as_ref()
+            .filter(|scope| scope.applies_to(&target.node))
+            .map(|scope| scope.local_variables.clone());
+        if let Some(step) = plan.step_inline(
+            &target.node,
+            variables,
+            local_variables.as_deref(),
+            inline::InlineScope::new(
+                log_level,
+                run_meta.log_spill_threshold,
+                run_meta.log_flush_interval,
+                run_meta.has_byte_store(),
+            ),
+            &run_meta.nodes_executed,
+        ) {
+            return Ok(step);
         }
     }
 
@@ -2293,6 +2637,7 @@ async fn step_core(
         context.local_variables = Some(entry_scope.local_variables);
     }
     context.user_context = user_context;
+    context.plan = plan;
     if let Some(token) = cancellation_token {
         context.set_cancellation_token(token);
     }
@@ -2309,12 +2654,108 @@ async fn step_core(
         return Ok((Vec::new(), traces));
     }
 
+    context.drive_frames = drive == DriveMode::Units;
+    if let Some(saved) = saved {
+        return Ok(match Frames::restore(Box::new(context), &saved) {
+            Ok(frames) => drive_frames(target, frames, drive, has_node_errors).await,
+            Err(error) => {
+                let message = format!(
+                    "Node '{}' could not resume from its checkpoint: {error:?}",
+                    target.node.node_name()
+                );
+                failed_step(&target.node, &message, has_node_errors)
+            }
+        });
+    }
+    let mut guard = None;
     let outcome = if USE_DEPENDENCY_GRAPH {
-        InternalNode::trigger_with_dependencies(&mut context, &mut None, false, dependencies).await
+        InternalNode::trigger_with_dependencies(&mut context, &mut guard, false, dependencies).await
     } else {
-        InternalNode::trigger(&mut context, &mut None, false).await
+        match InternalNode::trigger_node(&mut context, &mut guard).await {
+            Ok(Triggered::Parked) => {
+                let frames = Frames::park(Box::new(context), guard);
+                if drive == DriveMode::Units {
+                    return Ok((vec![park(target, frames)], Vec::new()));
+                }
+                return Ok(drive_frames(target, frames, drive, has_node_errors).await);
+            }
+            triggered => triggered.map(|_| ()),
+        }
     };
+    Ok(finish_step(&target, context, outcome, has_node_errors).await)
+}
 
+/// How a run step treats a node that drives exec chains (see [`drive`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DriveMode {
+    /// A node drives its chains to their end inside its `run`. Frames that a resumed run
+    /// left parked run to their end within the step.
+    Nested,
+    /// A node parks after its first answer, and each step runs one unit of its frames. Its
+    /// strand stays on the stack until the node ends.
+    Units,
+}
+
+fn park(mut target: ExecutionTarget, frames: Frames) -> ExecutionTarget {
+    target.parked = Some(Arc::new(ParkedFrames {
+        units: frames.units(),
+        frames: std::sync::Mutex::new(Some(Parked::Live(frames))),
+    }));
+    target
+}
+
+/// A step that ended `node`'s strand with `message` as its error.
+fn failed_step(
+    node: &InternalNode,
+    message: &str,
+    has_node_errors: &Arc<AtomicBool>,
+) -> (Vec<ExecutionTarget>, Vec<Trace>) {
+    has_node_errors.store(true, Ordering::Relaxed);
+    let node_id = node.node_id();
+    let mut log = LogMessage::new(message, LogLevel::Error, None);
+    log.node_id = Some(node_id.to_string());
+    let mut trace = Trace::new(node_id);
+    trace.logs.push(log);
+    trace.finish();
+    (Vec::new(), vec![trace])
+}
+
+/// Runs a parked strand's frames: one unit with [`DriveMode::Units`], else to their end.
+async fn drive_frames(
+    mut target: ExecutionTarget,
+    mut frames: Frames,
+    drive: DriveMode,
+    has_node_errors: &Arc<AtomicBool>,
+) -> (Vec<ExecutionTarget>, Vec<Trace>) {
+    loop {
+        match frames.step().await {
+            Stepped::Driving if drive == DriveMode::Units => {
+                return (vec![park(target, frames)], Vec::new());
+            }
+            Stepped::Driving => {}
+            Stepped::Ended {
+                mut context,
+                run,
+                mut guard,
+            } => {
+                let outcome = InternalNode::after_run(&mut context, run, &mut guard)
+                    .await
+                    .map(|_| ());
+                target.parked = None;
+                return finish_step(&target, *context, outcome, has_node_errors).await;
+            }
+        }
+    }
+}
+
+/// The end of `target`'s step after its node's run ended with `outcome`: the targets its
+/// active exec outputs lead to, and the traces it left.
+async fn finish_step(
+    target: &ExecutionTarget,
+    mut context: ExecutionContext,
+    outcome: Result<(), InternalNodeError>,
+    has_node_errors: &Arc<AtomicBool>,
+) -> (Vec<ExecutionTarget>, Vec<Trace>) {
     if let Err(err) = &outcome {
         eprintln!("[Error] executing node: {:?}", err);
     }
@@ -2334,20 +2775,20 @@ async fn step_core(
         for connected_node in connected {
             connected_nodes.push(connected_node);
         }
-        return Ok((connected_nodes, traces));
+        return (connected_nodes, traces);
     }
 
     // The node errored but the board handled it: `handle_error` already ran the whole
     // `On Error` branch, so there is nothing left to queue and the run has not failed.
     if outcome.is_ok() {
-        return Ok((Vec::new(), traces));
+        return (Vec::new(), traces);
     }
 
     // Flag this run as having node errors so RunStatus reflects the failure
     has_node_errors.store(true, Ordering::Relaxed);
 
     // Return traces even on failure so error logs are not silently dropped
-    Ok((Vec::new(), traces))
+    (Vec::new(), traces)
 }
 
 #[derive(Deserialize)]
@@ -2408,19 +2849,8 @@ pub async fn flush_run_cancelled(
         run.end = std::time::SystemTime::now();
 
         let cancel_log = LogMessage::new("Run cancelled", LogLevel::Fatal, None);
-        if let Some(trace) = run.traces.last_mut() {
-            trace.logs.push(cancel_log);
-        } else {
-            let mut system_trace = Trace::new(
-                run.visited_nodes
-                    .keys()
-                    .next()
-                    .map(String::as_str)
-                    .unwrap_or("system"),
-            );
-            system_trace.logs.push(cancel_log);
-            run.push_trace(system_trace);
-        }
+        let fallback = run.any_visited_node();
+        run.push_terminal_log(cancel_log, fallback);
 
         run.prepare_flush(true)?
     };
@@ -2651,6 +3081,140 @@ mod tests {
             Some(false),
         )
         .into_callback()
+    }
+
+    mod run_graph_links {
+        use super::*;
+        use crate::flow::compiled::format::NONE_IDX;
+        use std::sync::Weak;
+
+        struct WireLogic;
+
+        #[async_trait]
+        impl NodeLogic for WireLogic {
+            fn get_node(&self) -> Node {
+                let mut node = Node::new("wire", "Wire", "", "Tests");
+                node.add_input_pin("exec_in", "In", "", VariableType::Execution);
+                node.add_input_pin("value_in", "Value", "", VariableType::String);
+                node.add_output_pin("exec_out", "Out", "", VariableType::Execution);
+                node.add_output_pin("value_out", "Value", "", VariableType::String);
+                node
+            }
+
+            async fn run(&self, _context: &mut ExecutionContext) -> flow_like_types::Result<()> {
+                Ok(())
+            }
+        }
+
+        fn pin_id(node: &Node, name: &str) -> String {
+            node.pins
+                .values()
+                .find(|pin| pin.name == name)
+                .unwrap()
+                .id
+                .clone()
+        }
+
+        async fn fan_out_template() -> Arc<CompiledRunTemplate> {
+            let state = state_with_node_logics(vec![Arc::new(WireLogic)]).await;
+            let mut board = Board::new_detached(Some("run-graph-links".into()), Path::default());
+            let mut layer = Layer::new("function".into(), "Function".into(), LayerType::Function);
+            let mut nodes = Vec::new();
+            for id in ["source", "left", "right"] {
+                let mut node = WireLogic.get_node();
+                node.id = id.into();
+                nodes.push(node);
+            }
+            let mut relay = nodes[0].pins[&pin_id(&nodes[0], "value_out")].clone();
+            relay.id = "relay-only".into();
+            layer.pins.insert(relay.id.clone(), relay);
+            board.layers.insert(layer.id.clone(), layer);
+            let (exec_out, value_out) = (
+                pin_id(&nodes[0], "exec_out"),
+                pin_id(&nodes[0], "value_out"),
+            );
+            let targets: Vec<(String, String, String)> = nodes[1..]
+                .iter()
+                .map(|node| {
+                    (
+                        node.id.clone(),
+                        pin_id(node, "exec_in"),
+                        pin_id(node, "value_in"),
+                    )
+                })
+                .collect();
+            for node in nodes {
+                board.nodes.insert(node.id.clone(), node);
+            }
+            for (node, exec_in, value_in) in &targets {
+                connect_pins(&mut board, "source", &exec_out, node, exec_in).unwrap();
+                connect_pins(&mut board, "source", &value_out, node, value_in).unwrap();
+            }
+            let registry = state.node_registry.read().await.node_registry.clone();
+            Arc::new(CompiledRunTemplate::from_board(Arc::new(board), &registry).unwrap())
+        }
+
+        fn targets(links: &[Weak<InternalPin>]) -> Vec<*const InternalPin> {
+            links
+                .iter()
+                .map(|link| Arc::as_ptr(&link.upgrade().unwrap()))
+                .collect()
+        }
+
+        #[tokio::test]
+        async fn run_pins_link_to_the_pins_and_nodes_their_template_names() {
+            let template = fan_out_template().await;
+            assert!(template.pins.iter().any(|pin| pin.connected_to.len() == 2));
+            assert!(template.pins.iter().any(|pin| !pin.depends_on.is_empty()));
+            assert!(template.pins.iter().any(|pin| pin.owner_node == NONE_IDX));
+
+            let graph = RunGraph::instantiate(&template);
+            let arena = |indices: &[u32]| -> Vec<*const InternalPin> {
+                indices
+                    .iter()
+                    .map(|&index| Arc::as_ptr(&graph.pins[index as usize]))
+                    .collect()
+            };
+            for (tp, pin) in template.pins.iter().zip(graph.pins.iter()) {
+                assert_eq!(targets(pin.connected_to()), arena(&tp.connected_to));
+                assert_eq!(targets(pin.depends_on()), arena(&tp.depends_on));
+                match tp.owner_node {
+                    NONE_IDX => assert!(pin.node().is_none()),
+                    owner => assert!(Arc::ptr_eq(
+                        &pin.node().unwrap().upgrade().unwrap(),
+                        &graph.nodes[owner as usize],
+                    )),
+                }
+            }
+            for node in graph.nodes.iter() {
+                for pin in node.pins.iter() {
+                    assert!(Arc::ptr_eq(&pin.node().unwrap().upgrade().unwrap(), node));
+                }
+            }
+
+            let other = RunGraph::instantiate(&template);
+            for (pin, other_pin) in graph.pins.iter().zip(other.pins.iter()) {
+                for link in other_pin
+                    .connected_to()
+                    .iter()
+                    .chain(other_pin.depends_on())
+                {
+                    assert!(
+                        !graph
+                            .pins
+                            .iter()
+                            .any(|own| Arc::ptr_eq(own, &link.upgrade().unwrap()))
+                    );
+                }
+                assert!(!Arc::ptr_eq(pin, other_pin));
+            }
+
+            let pin = Arc::downgrade(&graph.pins[0]);
+            let node = Arc::downgrade(&graph.nodes[0]);
+            drop(graph);
+            assert!(pin.upgrade().is_none());
+            assert!(node.upgrade().is_none());
+        }
     }
 
     mod compiled_function_lookups {
@@ -3391,6 +3955,8 @@ mod tests {
                 execution_mode: Default::default(),
                 exposure: Default::default(),
                 correlation_mappings: None,
+                keep_full_logs: false,
+                execution_tier: None,
             });
             let payload = RunPayload {
                 id: node_id,
@@ -3525,7 +4091,9 @@ mod tests {
                 let mut variable = variable_with_default("configured", Value::Null);
                 variable.secret = secret;
                 variable.runtime_configured = runtime_configured;
-                variable.value = Arc::new(Mutex::new(flow_like_types::json::json!("local-value")));
+                variable.value = Arc::new(crate::flow::variable::VariableCell::new(
+                    flow_like_types::json::json!("local-value"),
+                ));
                 context.local_variables = Some(Arc::new(Mutex::new(AHashMap::from_iter([(
                     variable.id.clone(),
                     variable,
@@ -4215,6 +4783,96 @@ mod tests {
             )));
         }
 
+        async fn quiet_run(status: RunStatus, levels: &[LogLevel]) -> (Arc<FlowLikeState>, InternalRun, FlushResult, Option<LogSummary>) {
+            let (state, run) = run_with_log_db(Arc::new(AtomicUsize::new(0))).await;
+            let prepared = {
+                let mut shared = run.run.lock().await;
+                shared.log_retention.retention = LogRetention::OnIssues;
+                for (index, level) in levels.iter().enumerate() {
+                    shared.push_node_log("node", None, &format!("message {index}"), *level);
+                }
+                shared.prepare_flush(false).unwrap().unwrap()
+            };
+            let midway = prepared.write().await.unwrap();
+            let held_back = !levels.iter().any(|level| *level >= LogLevel::Warn);
+            assert_eq!(midway.created_table, !held_back);
+            let prepared = {
+                let mut shared = run.run.lock().await;
+                shared.status = status;
+                shared.prepare_flush(true).unwrap().unwrap()
+            };
+            let summary = prepared.summary.clone();
+            let mut result = prepared.write().await.unwrap();
+            result.created_table |= midway.created_table;
+            (state, run, result, summary)
+        }
+
+        #[tokio::test]
+        async fn a_clean_quiet_run_skips_the_table_and_reads_as_empty() {
+            let (state, run, result, summary) = quiet_run(
+                RunStatus::Success,
+                &[LogLevel::Info, LogLevel::Info, LogLevel::Debug],
+            )
+            .await;
+
+            assert!(!result.created_table);
+            let meta = result.meta.expect("the final flush reports the run");
+            assert_eq!(meta.logs, Some(0));
+            assert_eq!(meta.logs_not_kept, Some(3));
+            assert!(run.run.lock().await.log_table.get().is_none());
+            let summary = summary.expect("a quiet run still has a summary");
+            assert!(!summary.full_logs);
+            assert_eq!(summary.logs_not_kept, 3);
+            assert_eq!(summary.total, 3);
+            assert!(
+                state
+                    .query_run(&meta, "", None, None)
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+
+        #[tokio::test]
+        async fn a_warning_keeps_every_row_of_a_quiet_run() {
+            let (_state, run, result, summary) = quiet_run(
+                RunStatus::Success,
+                &[LogLevel::Info, LogLevel::Warn, LogLevel::Info],
+            )
+            .await;
+
+            assert!(result.created_table);
+            let meta = result.meta.unwrap();
+            assert_eq!(meta.logs, Some(3));
+            assert_eq!(meta.logs_not_kept, None);
+            assert!(summary.unwrap().full_logs);
+            assert_eq!(cached_table(&run).await.count_rows(None).await.unwrap(), 3);
+        }
+
+        #[tokio::test]
+        async fn a_failed_quiet_run_keeps_its_rows() {
+            let (_state, run, result, _summary) =
+                quiet_run(RunStatus::Failed, &[LogLevel::Info, LogLevel::Info]).await;
+
+            assert!(result.created_table);
+            assert_eq!(result.meta.unwrap().logs, Some(2));
+            assert_eq!(cached_table(&run).await.count_rows(None).await.unwrap(), 2);
+        }
+
+        #[tokio::test]
+        async fn full_retention_keeps_a_clean_run() {
+            let (_state, run) = run_with_log_db(Arc::new(AtomicUsize::new(0))).await;
+            let prepared = {
+                let mut shared = run.run.lock().await;
+                shared.push_node_log("node", None, "fine", LogLevel::Info);
+                shared.status = RunStatus::Success;
+                shared.prepare_flush(true).unwrap().unwrap()
+            };
+            let result = prepared.write().await.unwrap();
+            assert!(result.created_table);
+            assert_eq!(result.meta.unwrap().logs_not_kept, None);
+        }
+
         #[tokio::test]
         async fn cancellation_flush_does_not_wait_for_the_configured_interval() {
             let (_state, mut run) = run_with_log_db(Arc::new(AtomicUsize::new(0))).await;
@@ -4581,7 +5239,181 @@ mod tests {
             observed_values: probe_values.clone(),
         });
         let state = state_with_node_logics(vec![entry_logic.clone(), probe_logic.clone()]).await;
+        let (board, entry_id) = scoped_layer_entry_board(&entry_logic, &probe_logic);
 
+        let payload = RunPayload {
+            id: entry_id,
+            payload: None,
+            runtime_variables: None,
+            filter_secrets: Some(true),
+        };
+        let mut run = start_run(&state, &board, &payload).await;
+
+        run.execute(state.clone()).await;
+        assert_eq!(run.meta.get_nodes_executed(), 2);
+        assert!(matches!(run.get_status().await, RunStatus::Success));
+
+        run.fork().await.expect("reseed scoped layer entry");
+        run.execute(state).await;
+        assert_eq!(run.meta.get_nodes_executed(), 2);
+        assert!(matches!(run.get_status().await, RunStatus::Success));
+        assert_eq!(
+            *entry_values.lock().expect("entry observations"),
+            vec![
+                flow_like_types::json::json!("layer-default"),
+                flow_like_types::json::json!("layer-default"),
+            ]
+        );
+        assert_eq!(
+            *probe_values.lock().expect("probe observations"),
+            vec![
+                flow_like_types::json::json!("layer-mutated"),
+                flow_like_types::json::json!("layer-mutated"),
+            ]
+        );
+    }
+
+    /// The entry checkpointed after its first step resumes with the function-local value that
+    /// step wrote, not the layer default a fresh run starts with.
+    #[tokio::test]
+    async fn a_resumed_layer_entry_keeps_its_function_local_variables() {
+        let entry_values = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let probe_values = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let entry_logic: Arc<dyn NodeLogic> = Arc::new(ScopedEntryLogic {
+            values_before_write: entry_values.clone(),
+        });
+        let probe_logic: Arc<dyn NodeLogic> = Arc::new(ScopedProbeLogic {
+            observed_values: probe_values.clone(),
+        });
+        let state = state_with_node_logics(vec![entry_logic.clone(), probe_logic.clone()]).await;
+        let (board, entry_id) = scoped_layer_entry_board(&entry_logic, &probe_logic);
+        let payload = RunPayload {
+            id: entry_id,
+            payload: None,
+            runtime_variables: None,
+            filter_secrets: Some(true),
+        };
+
+        let mut first = start_run(&state, &board, &payload).await;
+        assert!(first.debug_step(state.clone()).await);
+        let bytes = first
+            .checkpoint()
+            .await
+            .expect("checkpoint the layer entry")
+            .encode();
+        let checkpoint = RunCheckpoint::decode(&bytes).expect("the checkpoint decodes");
+        assert_eq!(
+            checkpoint.entry_variables,
+            vec![(
+                SCOPED_VARIABLE_ID.to_string(),
+                crate::flow::cell::Cell::from(flow_like_types::json::json!("layer-mutated"))
+            )]
+        );
+
+        let mut resumed = start_run(&state, &board, &payload).await;
+        resumed
+            .resume_from(&checkpoint)
+            .await
+            .expect("resume the layer entry");
+        resumed.execute(state.clone()).await;
+        assert!(matches!(resumed.get_status().await, RunStatus::Success));
+        assert_eq!(resumed.meta.get_nodes_executed(), 2);
+        assert_eq!(
+            *entry_values.lock().expect("entry observations"),
+            vec![flow_like_types::json::json!("layer-default")]
+        );
+        assert_eq!(
+            *probe_values.lock().expect("probe observations"),
+            vec![flow_like_types::json::json!("layer-mutated")]
+        );
+
+        let pixels = flow_like_types::image::DynamicImage::ImageRgb8(
+            flow_like_types::image::RgbImage::from_fn(3, 2, |x, y| {
+                flow_like_types::image::Rgb([x as u8, y as u8, 7])
+            }),
+        );
+        let image_id = images::add_image(&first.cache, pixels.clone()).await;
+        let copy_id = images::copy_image(&first.cache, &image_id)
+            .await
+            .expect("copy the image");
+        let checkpoint = RunCheckpoint::decode(
+            &first
+                .checkpoint()
+                .await
+                .expect("a run holding images checkpoints")
+                .encode(),
+        )
+        .expect("the checkpoint with images decodes");
+        assert_eq!(checkpoint.images.len(), 2);
+        let mut with_images = start_run(&state, &board, &payload).await;
+        with_images
+            .resume_from(&checkpoint)
+            .await
+            .expect("resume a run holding images");
+        for id in [&image_id, &copy_id] {
+            let handle = images::image_handle(&with_images.cache, id)
+                .await
+                .expect("the resumed run holds the image");
+            assert_eq!(*handle.lock().await, pixels);
+        }
+
+        struct ProcessLocal;
+        impl Cacheable for ProcessLocal {
+            fn as_any(&self) -> &dyn std::any::Any {
+                self
+            }
+            fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+                self
+            }
+        }
+        first
+            .cache
+            .write()
+            .await
+            .insert("process-local".to_string(), Arc::new(ProcessLocal));
+        let refused = first.checkpoint().await.unwrap_err().to_string();
+        assert!(
+            refused.contains("execution cache holds process-local"),
+            "{refused}"
+        );
+        first.cache.write().await.remove("process-local");
+        first
+            .completion_callbacks
+            .write()
+            .await
+            .push(Arc::new(|_| Box::pin(async { Ok(()) })));
+        let refused = first.checkpoint().await.unwrap_err().to_string();
+        assert!(refused.contains("completion callback"), "{refused}");
+    }
+
+    async fn start_run(
+        state: &Arc<FlowLikeState>,
+        board: &Board,
+        payload: &RunPayload,
+    ) -> InternalRun {
+        InternalRun::new(
+            "test-app",
+            Arc::new(board.clone()),
+            None,
+            state,
+            &Profile::default(),
+            payload,
+            false,
+            test_intercom_callback(),
+            None,
+            None,
+            std::collections::HashMap::new(),
+        )
+        .await
+        .expect("build scoped layer-entry run")
+    }
+
+    /// A Function layer declaring [`SCOPED_VARIABLE_ID`], with a start node that writes it and
+    /// a probe after it that reads it, both in a collapsed sub-layer. Returns the start node.
+    fn scoped_layer_entry_board(
+        entry_logic: &Arc<dyn NodeLogic>,
+        probe_logic: &Arc<dyn NodeLogic>,
+    ) -> (Board, String) {
         let mut board =
             Board::new_detached(Some("scoped-layer-entry".to_string()), Path::default());
         board.variables.insert(
@@ -4648,52 +5480,7 @@ mod tests {
             &probe_exec_pin,
         )
         .expect("connect layer entry to its successor");
-
-        let payload = RunPayload {
-            id: entry_id,
-            payload: None,
-            runtime_variables: None,
-            filter_secrets: Some(true),
-        };
-        let mut run = InternalRun::new(
-            "test-app",
-            Arc::new(board),
-            None,
-            &state,
-            &Profile::default(),
-            &payload,
-            false,
-            test_intercom_callback(),
-            None,
-            None,
-            std::collections::HashMap::new(),
-        )
-        .await
-        .expect("build scoped layer-entry run");
-
-        run.execute(state.clone()).await;
-        assert_eq!(run.meta.get_nodes_executed(), 2);
-        assert!(matches!(run.get_status().await, RunStatus::Success));
-
-        run.fork().await.expect("reseed scoped layer entry");
-        run.execute(state).await;
-        assert_eq!(run.meta.get_nodes_executed(), 2);
-        assert!(matches!(run.get_status().await, RunStatus::Success));
-
-        assert_eq!(
-            *entry_values.lock().expect("entry observations"),
-            vec![
-                flow_like_types::json::json!("layer-default"),
-                flow_like_types::json::json!("layer-default"),
-            ]
-        );
-        assert_eq!(
-            *probe_values.lock().expect("probe observations"),
-            vec![
-                flow_like_types::json::json!("layer-mutated"),
-                flow_like_types::json::json!("layer-mutated"),
-            ]
-        );
+        (board, entry_id)
     }
 
     #[tokio::test]

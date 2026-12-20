@@ -29,7 +29,7 @@ use flow_like_types::create_id;
 use flow_like_types::intercom::BufferedInterComHandler;
 use futures_util::FutureExt;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Arc, LazyLock};
@@ -841,12 +841,12 @@ async fn load_request_wasm(
 ) -> Result<
     (
         Vec<Arc<dyn flow_like::flow::node::NodeLogic>>,
-        BTreeSet<String>,
+        BTreeMap<String, String>,
     ),
     ExecutorError,
 > {
     let Some(wasm_packages) = request.wasm_packages.as_ref().filter(|p| !p.is_empty()) else {
-        return Ok((Vec::new(), BTreeSet::new()));
+        return Ok((Vec::new(), BTreeMap::new()));
     };
     let report = crate::wasm_loader::load_wasm_packages(
         &request.app_id,
@@ -859,7 +859,7 @@ async fn load_request_wasm(
         count = report.nodes.len(),
         "Loaded WASM nodes for execution"
     );
-    Ok((report.nodes, report.failed_package_ids))
+    Ok((report.nodes, report.failed_packages))
 }
 
 async fn execute_inner(
@@ -1011,7 +1011,7 @@ async fn execute_inner(
     let execution_environment = state.execution_environment;
     let state = Arc::new(state);
     attach_append_committer(&state, &request, &claims).await;
-    let (wasm_nodes, failed_wasm_package_ids) = match wasm_report {
+    let (wasm_nodes, failed_wasm_packages) = match wasm_report {
         Ok(loaded) => loaded,
         Err(error) => {
             report_executor_rejection(
@@ -1068,13 +1068,11 @@ async fn execute_inner(
     let template = match resolve_run_template(&state, &request)
         .await
         .map_err(|e| match e {
-            ExecutorError::BoardLoad(msg) if !failed_wasm_package_ids.is_empty() => {
-                let failed: Vec<&str> =
-                    failed_wasm_package_ids.iter().map(String::as_str).collect();
+            ExecutorError::BoardLoad(msg) if !failed_wasm_packages.is_empty() => {
                 ExecutorError::BoardLoad(format!(
                     "{} (WASM packages failed to load: {})",
                     msg,
-                    failed.join(", ")
+                    crate::wasm_loader::describe_failed_packages(&failed_wasm_packages)
                 ))
             }
             other => other,
@@ -1097,7 +1095,7 @@ async fn execute_inner(
     let unavailable_wasm_packages = crate::wasm_loader::unavailable_board_wasm_packages(
         template.board.as_ref(),
         request.wasm_packages.as_ref(),
-        &failed_wasm_package_ids,
+        &failed_wasm_packages,
     );
     if !unavailable_wasm_packages.is_empty() {
         let error = ExecutorError::Execution(format!(
@@ -1242,6 +1240,7 @@ async fn execute_inner(
         channel.close().await;
         return Err(error);
     }
+    let log_retention = request.log_retention(event.as_ref());
     let run = InternalRun::from_template(
         &request.app_id,
         template.clone(),
@@ -1292,6 +1291,7 @@ async fn execute_inner(
     }
 
     run.set_shadow(request.shadow).await;
+    run.set_log_retention(log_retention).await;
     run.set_execution_sub(claims.sub.clone()).await;
 
     // Set user context if provided
@@ -1305,6 +1305,9 @@ async fn execute_inner(
         return Err(error);
     }
     let cancellation = Some(config.cancellation().unwrap_or_default());
+    let run_memory = cancellation
+        .as_ref()
+        .map(|token| crate::watchdog::watch_run(&claims.run_id, token));
     if let Some(token) = &cancellation {
         run.set_cancellation_token(token.clone());
         run.set_cancellation_log(
@@ -1520,6 +1523,24 @@ async fn execute_inner(
             )
         }
     };
+    let memory = run_memory
+        .as_ref()
+        .map(crate::watchdog::RunMemory::report)
+        .unwrap_or_default();
+    drop(run_memory);
+    let (status, error, summary) = if memory.exhausted {
+        (
+            ExecutionStatus::Failed,
+            Some(crate::watchdog::exhausted_message(memory)),
+            RunSummary {
+                log_level: Some(LogLevel::Fatal.to_u8()),
+                ..summary
+            },
+        )
+    } else {
+        (status, error, summary)
+    };
+    let summary = summary.with_instance(memory);
 
     // The batcher only exits when every clone of event_tx is dropped.
     // run owns the InterComCallback chain and intercom_handler owns the
@@ -3776,6 +3797,8 @@ mod callback_acknowledgement_tests {
                 event_version: Some("1.0.3".to_string()),
                 nodes: Some(vec![("n1".to_string(), 1), ("n2".to_string(), 3)]),
                 logs: Some(7),
+                logs_not_kept: None,
+                ..Default::default()
             },
             ..Default::default()
         };
@@ -3894,6 +3917,8 @@ mod callback_acknowledgement_tests {
                 event_version: None,
                 nodes: Some(Vec::new()),
                 logs: Some(1),
+                logs_not_kept: None,
+                ..Default::default()
             },
         );
 
@@ -3914,6 +3939,8 @@ mod callback_acknowledgement_tests {
             event_version: None,
             nodes: Some(Vec::new()),
             logs: Some(1),
+            logs_not_kept: None,
+            ..Default::default()
         }
     }
 

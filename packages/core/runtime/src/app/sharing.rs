@@ -1176,6 +1176,7 @@ async fn list_app_files(
     Ok(merged.into_values().collect())
 }
 
+#[cfg(feature = "flow-runtime")]
 async fn prefix_bytes(store: &Arc<dyn ObjectStore>, prefix: &Path) -> flow_like_types::Result<u64> {
     Ok(list_store_files(store, prefix)
         .await?

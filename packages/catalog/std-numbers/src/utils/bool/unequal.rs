@@ -1,4 +1,3 @@
-use crate::utils::pure_scores;
 use flow_like::flow::{
     execution::context::ExecutionContext,
     node::{Node, NodeLogic},
@@ -28,8 +27,6 @@ impl NodeLogic for BoolUnequalNode {
         node.set_flowscript_name("bool", "unequal");
         node.set_receiver("boolean1");
         node.add_icon("/flow/icons/bool.svg");
-        node.set_scores(pure_scores());
-
         node.add_input_pin(
             "boolean1",
             "Boolean 1",

@@ -947,25 +947,14 @@ pub async fn update_run_on_completion_with_runtime(
         let now = chrono::Utc::now().fixed_offset();
         let started_at = existing.started_at;
         let created_at = existing.created_at;
-        let tracking_board_id = existing.board_id.clone();
-        let tracking_node_id = existing
-            .node_id
-            .clone()
-            .or_else(|| existing.event_id.clone())
-            .unwrap_or_default();
-        let tracking_user_id = existing.user_id.clone();
-        let tracking_technical_user_id = existing.technical_user_id.clone();
-        let tracking_app_id = existing.app_id.clone();
-        let tracking_started_at = started_at.unwrap_or(created_at);
         let tracking_duration_us = runtime_ms
             .map(|ms| i64::try_from(ms.saturating_mul(1000)).unwrap_or(i64::MAX))
-            .unwrap_or_else(|| (now - tracking_started_at).num_microseconds().unwrap_or(0));
-        let tracking_status = match status {
-            RunStatus::Completed => ExecutionStatus::Info,
-            RunStatus::Failed | RunStatus::Timeout => ExecutionStatus::Error,
-            RunStatus::Cancelled => ExecutionStatus::Warn,
-            _ => ExecutionStatus::Info,
-        };
+            .unwrap_or_else(|| {
+                (now - started_at.unwrap_or(created_at))
+                    .num_microseconds()
+                    .unwrap_or(0)
+            });
+        let usage = execution_usage_row(&existing, tracking_duration_us, &status, now);
 
         let mut model = execution_run::ActiveModel {
             ..Default::default()
@@ -981,53 +970,77 @@ pub async fn update_run_on_completion_with_runtime(
         }
         model.completed_at = Set(Some(now));
         model.updated_at = Set(now);
-        let completed = completion_update(run_id, model)
-            .exec_with_returning(db)
-            .instrument(db_query_span("update", "ExecutionRun"))
-            .await?
-            .into_iter()
-            .next();
+        let completed = complete_and_track_usage(context, run_id, model, usage).await?;
         let changed = completed.is_some();
-        let persisted = match completed {
-            Some(persisted) => persisted,
+        let (persisted, untracked) = match completed {
+            Some(completed) => completed,
             None => {
-                apply_run_summary(db, run_id, &tracking_app_id, summary).await?;
+                apply_run_summary(db, run_id, &existing.app_id, summary).await?;
                 if let Some(message) = error_message {
                     apply_terminal_error(db, run_id, message).await?;
                 }
-                without_nodes(ExecutionRun::find_by_id(run_id))
+                let persisted = without_nodes(ExecutionRun::find_by_id(run_id))
                     .one(db)
                     .await?
                     .ok_or_else(|| {
                         sea_orm::DbErr::Custom(format!(
                             "Run disappeared after completion: {run_id}"
                         ))
-                    })?
+                    })?;
+                (persisted, None)
             }
         };
         record_execution_result(context, &persisted, run_id, AuditActorType::Executor)
             .await
             .map_err(|error| sea_orm::DbErr::Custom(error.to_string()))?;
-        if !changed {
-            return Ok(());
+        if let Some(error) = untracked {
+            return Err(error);
         }
-        track_execution_usage_from_run(
-            db,
-            run_id,
-            &tracking_board_id,
-            &tracking_node_id,
-            tracking_duration_us,
-            tracking_status,
-            tracking_user_id.as_deref(),
-            tracking_technical_user_id.as_deref(),
-            &tracking_app_id,
-            now,
-        )
-        .instrument(db_query_span("insert", "ExecutionUsageTracking"))
-        .await?;
-        tracing::info!(run_id = %run_id, log_level = log_level, "Updated run status on completion");
+        if changed {
+            tracing::info!(run_id = %run_id, log_level = log_level, "Updated run status on completion");
+        }
     }
     Ok(())
+}
+
+/// Ends a pending or running run and writes its usage row in the same commit. A later call
+/// finds the run ended and never writes usage, so nothing that fails after this (the outcome
+/// audit) may come between the two. `None` when the run had already ended. A failed usage
+/// insert is undone alone and returned beside the ended run.
+async fn complete_and_track_usage(
+    context: &ExecutionAuditContext,
+    run_id: &str,
+    model: execution_run::ActiveModel,
+    usage: execution_usage_tracking::ActiveModel,
+) -> Result<Option<(execution_run::Model, Option<sea_orm::DbErr>)>, sea_orm::DbErr> {
+    let run_id = run_id.to_owned();
+    crate::db::retry_transaction(
+        context.db.as_ref(),
+        context.dialect,
+        None,
+        &crate::db::RetryPolicy::idempotent(),
+        move |txn| {
+            let (run_id, model, usage) = (run_id.clone(), model.clone(), usage.clone());
+            Box::pin(async move {
+                let Some(persisted) = completion_update(&run_id, model)
+                    .exec_with_returning(txn)
+                    .instrument(db_query_span("update", "ExecutionRun"))
+                    .await?
+                    .into_iter()
+                    .next()
+                else {
+                    return Ok(None);
+                };
+                let tracked = crate::db::savepoint(txn, |sp| {
+                    Box::pin(async move { track_execution_usage_once(sp, &run_id, usage).await })
+                })
+                .instrument(db_query_span("insert", "ExecutionUsageTracking"))
+                .await?;
+                Ok(Some((persisted, tracked.err())))
+            })
+        },
+    )
+    .await
 }
 
 async fn apply_terminal_error(
@@ -1051,45 +1064,50 @@ async fn apply_terminal_error(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn track_execution_usage_from_run(
-    db: &DatabaseConnection,
-    run_id: &str,
-    board_id: &str,
-    node_id: &str,
+fn execution_usage_row(
+    run: &execution_run::Model,
     microseconds: i64,
-    status: ExecutionStatus,
-    user_id: Option<&str>,
-    technical_user_id: Option<&str>,
-    app_id: &str,
+    status: &RunStatus,
     now: chrono::DateTime<chrono::FixedOffset>,
+) -> execution_usage_tracking::ActiveModel {
+    execution_usage_tracking::ActiveModel {
+        id: Set(create_id()),
+        instance: Set(std::env::var("INSTANCE_ID").ok()),
+        board_id: Set(run.board_id.clone()),
+        node_id: Set(run
+            .node_id
+            .clone()
+            .or_else(|| run.event_id.clone())
+            .unwrap_or_default()),
+        version: Set(run.id.clone()),
+        microseconds: Set(microseconds.max(0)),
+        status: Set(match status {
+            RunStatus::Completed => ExecutionStatus::Info,
+            RunStatus::Failed | RunStatus::Timeout => ExecutionStatus::Error,
+            RunStatus::Cancelled => ExecutionStatus::Warn,
+            _ => ExecutionStatus::Info,
+        }),
+        user_id: Set(run.user_id.clone()),
+        technical_user_id: Set(run.technical_user_id.clone()),
+        app_id: Set(Some(run.app_id.clone())),
+        created_at: Set(now),
+        updated_at: Set(now),
+    }
+}
+
+/// A run has one usage row, its id in `version`; a run that has its row keeps it.
+async fn track_execution_usage_once<C: sea_orm::ConnectionTrait>(
+    db: &C,
+    run_id: &str,
+    usage: execution_usage_tracking::ActiveModel,
 ) -> Result<(), sea_orm::DbErr> {
     let existing = execution_usage_tracking::Entity::find()
         .filter(execution_usage_tracking::Column::Version.eq(run_id))
         .one(db)
         .await?;
-    if existing.is_some() {
-        return Ok(());
+    if existing.is_none() {
+        usage.insert(db).await?;
     }
-
-    let instance = std::env::var("INSTANCE_ID").ok();
-    execution_usage_tracking::ActiveModel {
-        id: Set(create_id()),
-        instance: Set(instance),
-        board_id: Set(board_id.to_string()),
-        node_id: Set(node_id.to_string()),
-        version: Set(run_id.to_string()),
-        microseconds: Set(microseconds.max(0)),
-        status: Set(status),
-        user_id: Set(user_id.map(ToOwned::to_owned)),
-        technical_user_id: Set(technical_user_id.map(ToOwned::to_owned)),
-        app_id: Set(Some(app_id.to_string())),
-        created_at: Set(now),
-        updated_at: Set(now),
-    }
-    .insert(db)
-    .await?;
-
     Ok(())
 }
 
@@ -1554,6 +1572,116 @@ mod tests {
             envelope["payload"]["message"],
             "Executor failed: out of memory"
         );
+    }
+
+    /// A SQLite stand-in for the tables a completion writes, with one running run.
+    async fn completion_db(with_usage_table: bool, audit: bool) -> ExecutionAuditContext {
+        use crate::entity::payment_request;
+        use sea_orm::{ConnectOptions, ConnectionTrait, Database, Schema, sea_query::Table};
+        let mut options = ConnectOptions::new("sqlite::memory:");
+        options.max_connections(1);
+        let db = Database::connect(options).await.unwrap();
+        db.execute_unprepared("ATTACH DATABASE ':memory:' AS public")
+            .await
+            .unwrap();
+        let schema = Schema::new(db.get_database_backend());
+        let mut sources = vec![
+            schema.create_table_from_entity(execution_run::Entity),
+            schema.create_table_from_entity(payment_request::Entity),
+        ];
+        if with_usage_table {
+            sources.push(schema.create_table_from_entity(execution_usage_tracking::Entity));
+        }
+        for source in sources {
+            let mut table = Table::create();
+            table.table(source.get_table_name().unwrap().clone());
+            for column in source.get_columns() {
+                table.col(column.clone());
+            }
+            db.execute(&table).await.unwrap();
+        }
+        let now = chrono::Utc::now().fixed_offset();
+        db.execute_raw(sea_orm::Statement::from_sql_and_values(
+            sea_orm::DatabaseBackend::Sqlite,
+            r#"INSERT INTO public."ExecutionRun" (id,"boardId","nodeId","logLevel","inputPayloadLen","outputPayloadLen",progress,"appId","userId","createdAt","updatedAt","startedAt",status,mode,"runVariant") VALUES ('run-1','board-1','node-1',0,0,0,0,'app-1','user-1',?,?,?,'RUNNING','HTTP','PRIMARY')"#,
+            [now.into(), now.into(), now.into()],
+        ))
+        .await
+        .unwrap();
+        ExecutionAuditContext {
+            db: Arc::new(db),
+            dialect: crate::db::DbDialect::Postgres,
+            enabled: audit,
+            state: None,
+        }
+    }
+
+    async fn complete(context: &ExecutionAuditContext) -> Result<(), sea_orm::DbErr> {
+        update_run_on_completion_with_runtime(
+            context,
+            "run-1",
+            RunStatus::Completed,
+            0,
+            Some(1_500),
+            &RunSummary::default(),
+            None,
+        )
+        .await
+    }
+
+    async fn completed_run(context: &ExecutionAuditContext) -> execution_run::Model {
+        without_nodes(ExecutionRun::find_by_id("run-1"))
+            .one(context.db.as_ref())
+            .await
+            .unwrap()
+            .unwrap()
+    }
+
+    async fn usage_rows(context: &ExecutionAuditContext) -> Vec<execution_usage_tracking::Model> {
+        execution_usage_tracking::Entity::find()
+            .all(context.db.as_ref())
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_usage_row_commits_with_the_completion_once() {
+        let context = completion_db(true, false).await;
+        complete(&context).await.unwrap();
+        assert_eq!(completed_run(&context).await.status, RunStatus::Completed);
+        let rows = usage_rows(&context).await;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].version, "run-1");
+        assert_eq!(rows[0].microseconds, 1_500_000);
+        assert_eq!(rows[0].user_id.as_deref(), Some("user-1"));
+        assert_eq!(rows[0].app_id.as_deref(), Some("app-1"));
+
+        complete(&context).await.unwrap();
+        assert_eq!(usage_rows(&context).await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_failed_usage_insert_does_not_undo_the_completion() {
+        let context = completion_db(false, false).await;
+        assert!(complete(&context).await.is_err());
+        let run = completed_run(&context).await;
+        assert_eq!(run.status, RunStatus::Completed);
+        assert!(run.completed_at.is_some());
+    }
+
+    #[tokio::test]
+    async fn a_failed_outcome_audit_cannot_skip_the_usage_row() {
+        // Audit on, but no audit table: the outcome record fails after the completion.
+        let context = completion_db(true, true).await;
+        assert!(complete(&context).await.is_err());
+        assert_eq!(completed_run(&context).await.status, RunStatus::Completed);
+        assert_eq!(usage_rows(&context).await.len(), 1);
+
+        assert!(
+            complete(&context).await.is_err(),
+            "a retry finds the run ended and retries only the audit"
+        );
+        assert_eq!(usage_rows(&context).await.len(), 1);
     }
 
     #[test]

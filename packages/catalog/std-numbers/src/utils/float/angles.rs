@@ -1,5 +1,4 @@
 use super::unary::{binary_node, binary_run, unary_node, unary_run};
-use crate::utils::pure_scores;
 use flow_like::flow::{
     execution::context::ExecutionContext,
     node::{Node, NodeLogic},
@@ -174,8 +173,6 @@ impl NodeLogic for FloatMulAddNode {
         node.set_flowscript_name("float", "mulAdd");
         node.set_receiver("float");
         node.add_icon("/flow/icons/sigma.svg");
-        node.set_scores(pure_scores());
-
         node.add_input_pin("float", "Float", "Input Float", VariableType::Float);
         node.add_input_pin(
             "factor",
@@ -236,8 +233,6 @@ impl NodeLogic for FloatLerpNode {
         node.set_flowscript_name("float", "lerp");
         node.set_receiver("from");
         node.add_icon("/flow/icons/sigma.svg");
-        node.set_scores(pure_scores());
-
         node.add_input_pin("from", "From", "Value at t = 0", VariableType::Float)
             .set_default_value(Some(json!(0.0)));
         node.add_input_pin("to", "To", "Value at t = 1", VariableType::Float)

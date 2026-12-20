@@ -152,12 +152,42 @@ vi.mock("../ui", async () => {
 });
 
 vi.mock("./storage-breadcrumbs", () => ({
-	StorageBreadcrumbs: ({
-		updatePrefix,
-	}: { updatePrefix: (prefix: string) => void }) => {
-		fixture.changePrefix = updatePrefix;
+	StorageFolderBar: ({
+		onNavigate,
+	}: { onNavigate: (prefix: string) => void }) => {
+		fixture.changePrefix = onNavigate;
 		return null;
 	},
+}));
+
+vi.mock("./storage-toolbar", () => ({
+	StorageToolbar: ({
+		search,
+		onSearch,
+		onRefresh,
+		refreshing,
+	}: {
+		search: string;
+		onSearch: (value: string) => void;
+		onRefresh: () => void;
+		refreshing?: boolean;
+	}) => (
+		<div>
+			<input
+				placeholder="Search files"
+				value={search}
+				onChange={(event) => onSearch(event.target.value)}
+			/>
+			<button
+				type="button"
+				aria-label="Refresh files"
+				disabled={refreshing}
+				onClick={onRefresh}
+			/>
+		</div>
+	),
+	StorageEmptyState: () => <p>No files yet</p>,
+	StorageDropHint: () => null,
 }));
 
 vi.mock("./wordcraft-document", () => ({
@@ -698,7 +728,7 @@ describe("Storage rename", () => {
 			container.querySelector<HTMLInputElement>("form input")?.disabled,
 		).toBe(true);
 		expect(container.querySelector('button[type="submit"]')?.textContent).toBe(
-			"Renaming...",
+			"Renaming…",
 		);
 		await submitRename();
 		await act(async () => fixture.closeDialog?.());
@@ -1434,7 +1464,7 @@ describe("Storage locked files", () => {
 			"",
 		]);
 		const search = container.querySelector<HTMLInputElement>(
-			'input[placeholder="Search files and folders..."]',
+			'input[placeholder="Search files"]',
 		);
 		await act(async () => {
 			Object.getOwnPropertyDescriptor(

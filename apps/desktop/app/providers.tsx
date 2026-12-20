@@ -8,6 +8,7 @@ import {
 	QueryClient,
 	QueryClientProvider,
 } from "@flow-like/flow-like-ui";
+import { GlobalSignInPrompt } from "@flow-like/flow-like-ui/components/account/sign-in-prompt";
 import { AppLocalPrincipals } from "@flow-like/flow-like-ui/components/bots-tab/app-local-principals";
 import { GuideProvider } from "@flow-like/flow-like-ui/components/guide/guide-provider";
 import { UseKeepAliveHost } from "@flow-like/flow-like-ui/components/interfaces/use-keep-alive";
@@ -17,6 +18,7 @@ import { Toaster } from "@flow-like/flow-like-ui/components/ui/sonner";
 import { TooltipProvider } from "@flow-like/flow-like-ui/components/ui/tooltip";
 import { GlobalUpgradeDialog } from "@flow-like/flow-like-ui/components/upgrade/upgrade-dialog";
 import { useNetworkStatus } from "@flow-like/flow-like-ui/hooks/use-network-status";
+import { shareQueryData } from "@flow-like/flow-like-ui/lib/board-sync/query";
 import { applyCatalogQueryDefaults } from "@flow-like/flow-like-ui/lib/catalog-query";
 import { purgeLegacyPageSurfaceCache } from "@flow-like/flow-like-ui/lib/page-surface-cache";
 import { isWebkitLite } from "@flow-like/flow-like-ui/lib/platform";
@@ -36,6 +38,7 @@ import { ComposerBarcodeScanner } from "../components/composer-barcode-scanner";
 import { DeeplinkNavigationHandler } from "../components/deeplink-navigation-handler";
 import { DeviceModelUnlockProvider } from "../components/device-model-unlock-provider";
 import DownloadNotificationProvider from "../components/download-notification-provider";
+import { FileDownloadNotifier } from "../components/file-download-notifier";
 import GlobalAnchorHandler from "../components/global-anchor-component";
 import { GlobalPaletteHotkey } from "../components/global-palette-hotkey";
 import { IdbMigrationGate } from "../components/idb-migration-gate";
@@ -110,6 +113,7 @@ const queryClient = new QueryClient({
 			refetchOnWindowFocus: false,
 			refetchOnReconnect: false,
 			refetchOnMount: true,
+			structuralSharing: shareQueryData,
 			retry: 1,
 			retryDelay: (attemptIndex) => Math.min(1000 * 2 ** attemptIndex, 30000),
 			persister: queryPersister.persisterFn,
@@ -194,6 +198,7 @@ export function Providers({
 									<ToastProvider />
 									<TauriProvider>
 										<OfflineWritesNotifier />
+										<FileDownloadNotifier />
 										<RpaPermissionProvider />
 										<LocalSinkConsentProvider />
 										<DeeplinkNavigationHandler>
@@ -231,6 +236,7 @@ export function Providers({
 																				<GlobalChatOverlay />
 																				<BotDen />
 																				<GlobalUpgradeDialog />
+																				<GlobalSignInPrompt />
 																				<GuideProvider />
 																			</AppLocalPrincipals>
 																		</TelemetryProvider>

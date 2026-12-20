@@ -4,9 +4,9 @@ use super::{
     validation,
 };
 use crate::{
-    audit_branch, data_source_secrets::SecretScope, ensure_permission, entity::app_data_source,
-    error::ApiError, middleware::jwt::AppUser, permission::role_permission::RolePermissions,
-    state::AppState,
+    audit::TxnAudit, audit_branch_in, data_source_secrets::SecretScope, ensure_permission,
+    entity::app_data_source, error::ApiError, middleware::jwt::AppUser,
+    permission::role_permission::RolePermissions, state::AppState,
 };
 use axum::{
     Extension, Json,
@@ -211,19 +211,32 @@ pub async fn create_data_source(
         last_check_status: Set(None),
         created_at: Set(now),
         updated_at: Set(now),
-    }
-    .insert(&state.db)
-    .await
-    .map_err(|error| write_error(error, &payload.alias))?;
-
-    audit_branch!(
-        state,
-        user,
-        app_id,
-        "data_source.create",
-        "AppDataSource",
-        source_id
-    );
+    };
+    let audit = TxnAudit::resolve(&state, &user).await;
+    let model = state
+        .transaction(|txn| {
+            let model = model.clone();
+            let alias = payload.alias.clone();
+            let app_id = app_id.clone();
+            let source_id = source_id.clone();
+            let audit = audit.clone();
+            Box::pin(async move {
+                let model = model
+                    .insert(txn)
+                    .await
+                    .map_err(|error| write_error(error, &alias))?;
+                audit_branch_in!(
+                    txn,
+                    audit,
+                    app_id,
+                    "data_source.create",
+                    "AppDataSource",
+                    source_id
+                )?;
+                Ok::<_, ApiError>(model)
+            })
+        })
+        .await?;
     Ok(Json(model.try_into()?))
 }
 
@@ -308,19 +321,31 @@ pub async fn update_data_source(
         active.last_check_status = Set(None);
     }
     active.updated_at = Set(chrono::Utc::now().fixed_offset());
-    let model = active
-        .update(&state.db)
-        .await
-        .map_err(|error| write_error(error, alias))?;
-
-    audit_branch!(
-        state,
-        user,
-        app_id,
-        "data_source.update",
-        "AppDataSource",
-        source_id
-    );
+    let audit = TxnAudit::resolve(&state, &user).await;
+    let model = state
+        .transaction(|txn| {
+            let active = active.clone();
+            let alias = alias.to_string();
+            let app_id = app_id.clone();
+            let source_id = source_id.clone();
+            let audit = audit.clone();
+            Box::pin(async move {
+                let model = active
+                    .update(txn)
+                    .await
+                    .map_err(|error| write_error(error, &alias))?;
+                audit_branch_in!(
+                    txn,
+                    audit,
+                    app_id,
+                    "data_source.update",
+                    "AppDataSource",
+                    source_id
+                )?;
+                Ok::<_, ApiError>(model)
+            })
+        })
+        .await?;
     Ok(Json(model.try_into()?))
 }
 
@@ -353,15 +378,26 @@ pub async fn delete_data_source(
     ensure_permission!(user, &app_id, &state, RolePermissions::Admin);
     deny_connected_app(&user)?;
     let row = load_source(&state.db, &app_id, &source_id).await?;
-    row.delete(&state.db).await?;
-
-    audit_branch!(
-        state,
-        user,
-        app_id,
-        "data_source.delete",
-        "AppDataSource",
-        source_id
-    );
+    let audit = TxnAudit::resolve(&state, &user).await;
+    state
+        .transaction(|txn| {
+            let row = row.clone();
+            let app_id = app_id.clone();
+            let source_id = source_id.clone();
+            let audit = audit.clone();
+            Box::pin(async move {
+                row.delete(txn).await?;
+                audit_branch_in!(
+                    txn,
+                    audit,
+                    app_id,
+                    "data_source.delete",
+                    "AppDataSource",
+                    source_id
+                )?;
+                Ok::<_, ApiError>(())
+            })
+        })
+        .await?;
     Ok(Json(()))
 }

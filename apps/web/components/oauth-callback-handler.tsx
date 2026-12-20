@@ -1,12 +1,14 @@
 "use client";
 
-import type {
-	IOAuthCallbackData,
-	IOAuthPendingAuth,
-	IOAuthProvider,
-	IStoredOAuthToken,
-	OAuthService,
+import {
+	type IOAuthCallbackData,
+	type IOAuthPendingAuth,
+	type IOAuthProvider,
+	type IStoredOAuthToken,
+	type OAuthService,
+	finishConnectorSignInCallback,
 } from "@flow-like/flow-like-ui";
+import { useBackendStore } from "@flow-like/flow-like-ui/state/backend-state";
 import { i18n as i18next } from "@flow-like/locales";
 import { useCallback, useEffect, useRef } from "react";
 import { toast } from "sonner";
@@ -128,6 +130,25 @@ async function processCallback(payload: IOAuthCallbackData): Promise<boolean> {
 			console.error("[Web OAuth] No pending auth found for callback state");
 			toast.error("Authorization session expired or invalid");
 			return false;
+		}
+
+		if (pending.connectorSignIn) {
+			if (!code) {
+				toast.error("Invalid callback: no authorization code received");
+				return false;
+			}
+			const connector = await finishConnectorSignInCallback(
+				useBackendStore.getState().backend?.botState,
+				oauthTokenStore,
+				pending,
+				code,
+			);
+			toast.success(
+				i18next.t("bots:connectors.mcp.signedIn", "{{label}} is signed in", {
+					label: connector.label,
+				}),
+			);
+			return true;
 		}
 
 		const provider = pending.provider ?? providerCache?.get(pending.providerId);

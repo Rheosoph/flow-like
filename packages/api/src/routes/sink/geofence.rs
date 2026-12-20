@@ -331,6 +331,8 @@ mod tests {
             execution_mode,
             exposure: Default::default(),
             correlation_mappings: None,
+            keep_full_logs: false,
+            execution_tier: None,
         }
     }
 
@@ -698,6 +700,7 @@ mod tests {
             method: None,
             run_as_user_id: (!released).then(|| "run-as-1".into()),
             run_as_released_at: released.then_some(now),
+            paused_reason: None,
         }
     }
 

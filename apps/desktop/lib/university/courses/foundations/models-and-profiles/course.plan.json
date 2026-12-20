@@ -11,13 +11,7 @@
 		"isPublished": true,
 		"iconUrl": null,
 		"bannerUrl": null,
-		"tags": [
-			"models",
-			"profiles",
-			"llm",
-			"embeddings",
-			"local-ai"
-		],
+		"tags": ["models", "profiles", "llm", "embeddings", "local-ai"],
 		"position": 12,
 		"description": "Configure an AI model, check its capabilities, and switch between profiles.",
 		"longDescription": "Prerequisite: Welcome to Flow-Like. Use Desktop with access to the model catalog. A hosted model may require a provider account; local practice requires supported hardware and enough disk space. Core: 25 minutes. Optional offline check: 7 minutes, excluding download time. Configure and test one model, then document which model each job needs. Checks are manual.",
@@ -70,9 +64,7 @@
 											"label": "Whether the same model was assigned to a different Profile"
 										}
 									],
-									"correct": [
-										"answer-0"
-									]
+									"correct": ["answer-0"]
 								},
 								"position": 0
 							}
@@ -107,9 +99,7 @@
 											"label": "Whether this configured model accepts image input"
 										}
 									],
-									"correct": [
-										"answer-0"
-									]
+									"correct": ["answer-0"]
 								},
 								"position": 0
 							}
@@ -151,9 +141,7 @@
 											"label": "Keep old vectors because any vectors are comparable"
 										}
 									],
-									"correct": [
-										"answer-0"
-									]
+									"correct": ["answer-0"]
 								},
 								"position": 0
 							}
@@ -188,9 +176,7 @@
 											"label": "Yes; an offline download disables HTTP nodes"
 										}
 									],
-									"correct": [
-										"answer-0"
-									]
+									"correct": ["answer-0"]
 								},
 								"position": 0
 							}
@@ -225,9 +211,7 @@
 											"label": "Whether the node selects by preference or names a specific model"
 										}
 									],
-									"correct": [
-										"answer-0"
-									]
+									"correct": ["answer-0"]
 								},
 								"position": 0
 							}
@@ -269,9 +253,7 @@
 											"label": "Create a second copy of every App"
 										}
 									],
-									"correct": [
-										"answer-0"
-									]
+									"correct": ["answer-0"]
 								},
 								"position": 0
 							},
@@ -296,9 +278,7 @@
 											"label": "Switching the theme"
 										}
 									],
-									"correct": [
-										"answer-0"
-									]
+									"correct": ["answer-0"]
 								},
 								"position": 1
 							},
@@ -328,10 +308,7 @@
 											"label": "Whether the chat model has the same display name as the index"
 										}
 									],
-									"correct": [
-										"evidence-0",
-										"evidence-1"
-									]
+									"correct": ["evidence-0", "evidence-1"]
 								}
 							}
 						],

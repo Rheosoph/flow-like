@@ -1,8 +1,9 @@
 use super::provider::{GOOGLE_PROVIDER_ID, GoogleProvider};
+use super::{READ_EFFECTS, WRITE_EFFECTS};
 use crate::data::path::FlowPath;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic},
+    node::{Node, NodeEffect, NodeLogic},
     pin::{PinOptions, ValueType},
     variable::VariableType,
 };
@@ -290,6 +291,7 @@ impl NodeLogic for CreateGoogleDriveFolderNode {
             "Data/Google/Drive",
         );
         node.set_flowscript_name("google.drive", "createFolder");
+        node.set_effects(WRITE_EFFECTS);
         node.add_icon("/flow/icons/google.svg");
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
@@ -421,6 +423,7 @@ impl NodeLogic for DeleteGoogleDriveFileNode {
             "Data/Google/Drive",
         );
         node.set_flowscript_name("google.drive", "deleteFile");
+        node.set_effects(WRITE_EFFECTS);
         node.add_icon("/flow/icons/google.svg");
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
@@ -513,6 +516,7 @@ impl NodeLogic for CopyGoogleDriveFileNode {
             "Data/Google/Drive",
         );
         node.set_flowscript_name("google.drive", "copyFile");
+        node.set_effects(WRITE_EFFECTS);
         node.add_icon("/flow/icons/google.svg");
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
@@ -654,6 +658,7 @@ impl NodeLogic for MoveGoogleDriveFileNode {
             "Data/Google/Drive",
         );
         node.set_flowscript_name("google.drive", "moveFile");
+        node.set_effects(WRITE_EFFECTS);
         node.add_icon("/flow/icons/google.svg");
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
@@ -799,6 +804,7 @@ impl NodeLogic for SearchGoogleDriveNode {
             "Data/Google/Drive",
         );
         node.set_flowscript_name("google.drive", "search");
+        node.set_effects(READ_EFFECTS);
         node.add_icon("/flow/icons/google.svg");
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
@@ -916,6 +922,7 @@ impl NodeLogic for GetGoogleDriveFileMetadataNode {
             "Data/Google/Drive",
         );
         node.set_flowscript_name("google.drive", "getMetadata");
+        node.set_effects(READ_EFFECTS);
         node.add_icon("/flow/icons/google.svg");
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
@@ -1018,6 +1025,11 @@ impl NodeLogic for UploadGoogleDriveFileNode {
             "Data/Google/Drive",
         );
         node.set_flowscript_name("google.drive", "upload");
+        node.set_effects(&[
+            NodeEffect::ReadsData,
+            NodeEffect::WritesData,
+            NodeEffect::UsesCredentials,
+        ]);
         node.add_icon("/flow/icons/google.svg");
         node.set_version(1);
 
@@ -1180,6 +1192,12 @@ impl NodeLogic for DownloadGoogleDriveFileNode {
             "Data/Google/Drive",
         );
         node.set_flowscript_name("google.drive", "download");
+        node.set_effects(&[
+            NodeEffect::ReadsData,
+            NodeEffect::UntrustedInput,
+            NodeEffect::WritesData,
+            NodeEffect::UsesCredentials,
+        ]);
         node.add_icon("/flow/icons/google.svg");
         node.set_version(2);
 

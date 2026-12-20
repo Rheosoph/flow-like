@@ -12,9 +12,11 @@ model AppRollingUsage {
   cursorAt       DateTime @db.Timestamptz(3)
   cursorId       String   @default("")
   sweptAt        BigInt   @default(0)
+  nextSweepAt    BigInt?  @default(0)
 
   @@unique([appId, userId, period], map: "AppRollingUsage_scope_key")
   @@index([sweptAt, id])
+  @@index([nextSweepAt, sweptAt, id])
 }
 
 model AppRollingContribution {

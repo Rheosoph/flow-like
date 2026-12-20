@@ -1,25 +1,41 @@
 import {
-	type IBoardScores,
+	type IAssessmentDimension,
+	type IAssessmentFinding,
+	type IAssessmentGrade,
+	type IBoardAssessment,
+	gradeRank,
+	openFindings,
+	worstGrade,
+} from "../../../lib/board-assessment";
+import {
+	type IAssessmentBand,
+	acceptedCount,
+	dimensionGrade,
+	gradeBand,
+	weakestDimension,
+} from "../../../lib/board-assessment-view";
+import {
 	type IBoardWasmUsage,
-	type IFlaggedPattern,
 	type ILayerCounts,
-	type IScoreCategory,
-	type IScoreCoverage,
 	type IVariableCounts,
-	SCORE_CATEGORIES,
 	boardVersionLabel,
-	worstDimension,
-	worstScore,
 } from "../../../lib/board-metrics";
 import { ILayerType } from "../../../lib/schema/flow/board";
 import type {
 	IBoardEntryNode,
 	IBoardSummary,
+	IBoardSummaryInclude,
 } from "../../../lib/schema/flow/board-summary";
 import type { IEvent } from "../../../lib/schema/flow/event";
 import type { PageListItem } from "../../../state/backend-state/page-state";
 import type { ProjectRun } from "../../settings/dashboard/use-project-runs";
-import { type IScoreBand, bandOf } from "./flows-overview-tokens";
+
+/** What the overview asks `getBoardSummaries` for. Stable, so it can sit in a query key. */
+export const FLOWS_OVERVIEW_INCLUDE: IBoardSummaryInclude[] = [
+	"metrics",
+	"node_types",
+	"assessment",
+];
 
 /** An entry node as the overview lists it: id plus a display name. */
 export interface IFlowEntryPoint {
@@ -30,18 +46,19 @@ export interface IFlowEntryPoint {
 
 /**
  * One board, plus everything the overview needs to render it. Built from a board *summary*
- * (`getBoardSummaries(appId, ["metrics", "node_types"])`) — every metric here is computed
- * server-side by `scoring.rs` / `Board::summary_metrics`, so the overview never transfers a
- * board's graph.
+ * (`getBoardSummaries(appId, FLOWS_OVERVIEW_INCLUDE)`): metrics and the assessment are computed
+ * server-side, so the overview never transfers a board's graph.
  */
 export interface IFlowRow {
 	board: IBoardSummary;
-	scores: IBoardScores | undefined;
-	worst: number | undefined;
-	worstDimension: IScoreCategory | undefined;
-	band: IScoreBand;
-	coverage: IScoreCoverage;
-	causes: IFlaggedPattern[];
+	/** Absent on hosts that do not assess yet; the row then reads "not assessed". */
+	assessment: IBoardAssessment | undefined;
+	grade: IAssessmentGrade | undefined;
+	band: IAssessmentBand;
+	weakest: IAssessmentDimension | undefined;
+	/** Open findings, most severe first. */
+	findings: IAssessmentFinding[];
+	accepted: number;
 	entryPoints: IFlowEntryPoint[];
 	connections: number;
 	wasm: IBoardWasmUsage;
@@ -153,29 +170,17 @@ export function buildFlowRow(
 	events: IEvent[],
 	pages: IPageIndex | undefined,
 ): IFlowRow {
-	const scores = board.scores;
-	const worst = worstScore(scores);
+	const assessment = board.assessment;
 	const metrics = board.metrics;
-	const scoredNodeCount = board.scoredNodeCount ?? 0;
 	const bindings = eventsForBoard(events, board.id);
 	return {
 		board,
-		scores,
-		worst,
-		worstDimension: worstDimension(scores),
-		band: bandOf(worst),
-		coverage: {
-			nodeCount: board.nodeCount,
-			scoredNodeCount,
-			ratio: board.nodeCount === 0 ? 0 : scoredNodeCount / board.nodeCount,
-		},
-		causes: (board.flaggedPatterns ?? []).map((pattern) => ({
-			node: pattern.node,
-			friendlyName: pattern.friendlyName || pattern.node,
-			category: pattern.category as IScoreCategory,
-			score: pattern.score,
-			count: pattern.count,
-		})),
+		assessment,
+		grade: assessment?.grade,
+		band: gradeBand(assessment?.grade),
+		weakest: weakestDimension(assessment),
+		findings: openFindings(assessment),
+		accepted: acceptedCount(assessment),
 		entryPoints: (board.entryNodes ?? []).map(entryPointOf),
 		connections: board.connectionCount,
 		wasm: {
@@ -214,71 +219,64 @@ export function buildFlowRows(
 	return unique.map((board) => buildFlowRow(board, events, pages));
 }
 
-export const BAND_ORDER: IScoreBand[] = [
-	"flagged",
+export const BAND_ORDER: IAssessmentBand[] = [
+	"risk",
 	"watch",
 	"good",
-	"unscored",
+	"unassessed",
 ];
 
-/** Unscored boards sort last on a dimension sort — they have no value to compare. */
-const UNSCORED_SORT_VALUE = 11;
-
-export function sortRows(
-	rows: IFlowRow[],
-	dimension: IScoreCategory | null,
-): IFlowRow[] {
-	return [...rows].sort((a, b) => {
-		const left = dimension
-			? (a.scores?.[dimension] ?? UNSCORED_SORT_VALUE)
-			: (a.worst ?? UNSCORED_SORT_VALUE);
-		const right = dimension
-			? (b.scores?.[dimension] ?? UNSCORED_SORT_VALUE)
-			: (b.worst ?? UNSCORED_SORT_VALUE);
-		return (
-			left - right ||
-			b.causes.length - a.causes.length ||
-			a.board.name.localeCompare(b.board.name)
-		);
-	});
+/** The grade a sort compares: one dimension's, or the board's. */
+function sortGrade(
+	row: IFlowRow,
+	dimension: IAssessmentDimension | null,
+): IAssessmentGrade | undefined {
+	return dimension ? dimensionGrade(row.assessment, dimension) : row.grade;
 }
 
-export function groupIntoBands(rows: IFlowRow[]): Map<IScoreBand, IFlowRow[]> {
-	const grouped = new Map<IScoreBand, IFlowRow[]>();
+/** Worst grade first; unassessed boards sort last, they have nothing to compare. */
+export function sortRows(
+	rows: IFlowRow[],
+	dimension: IAssessmentDimension | null,
+): IFlowRow[] {
+	const rank = (row: IFlowRow) => {
+		const grade = sortGrade(row, dimension);
+		return grade ? gradeRank(grade) : -1;
+	};
+	return [...rows].sort(
+		(a, b) =>
+			rank(b) - rank(a) ||
+			b.findings.length - a.findings.length ||
+			a.board.name.localeCompare(b.board.name),
+	);
+}
+
+export function groupIntoBands(
+	rows: IFlowRow[],
+): Map<IAssessmentBand, IFlowRow[]> {
+	const grouped = new Map<IAssessmentBand, IFlowRow[]>();
 	for (const band of BAND_ORDER) grouped.set(band, []);
 	for (const row of rows) grouped.get(row.band)?.push(row);
 	return grouped;
 }
 
-/** The lowest score any scored board reaches in a dimension. */
-export function appWideMinimum(
+/** The worst grade any assessed board reaches in a dimension. */
+export function appWideWorstGrade(
 	rows: IFlowRow[],
-	category: IScoreCategory,
-): number | undefined {
-	const values = rows
-		.map((row) => row.scores?.[category])
-		.filter((value): value is number => value !== undefined);
-	return values.length ? Math.min(...values) : undefined;
+	dimension: IAssessmentDimension,
+): IAssessmentGrade | undefined {
+	return worstGrade(
+		rows.flatMap((row) => {
+			const grade = dimensionGrade(row.assessment, dimension);
+			return grade ? [grade] : [];
+		}),
+	);
 }
 
-/** The pair the AI Act conformity component scales on, across the whole app. */
-export function appWideSecurityGovernance(
-	rows: IFlowRow[],
-): number | undefined {
-	const security = appWideMinimum(rows, "security");
-	const governance = appWideMinimum(rows, "governance");
-	if (security === undefined || governance === undefined) return undefined;
-	return Math.min(security, governance);
-}
-
-export function appWideMinimums(
-	rows: IFlowRow[],
-): Partial<Record<IScoreCategory, number>> {
-	const minimums: Partial<Record<IScoreCategory, number>> = {};
-	for (const category of SCORE_CATEGORIES) {
-		minimums[category] = appWideMinimum(rows, category);
-	}
-	return minimums;
+/** A link into the editor focused on one node, from the board link the host builds. */
+export function withNodeParam(href: string, nodeId: string): string {
+	const separator = href.includes("?") ? "&" : "?";
+	return `${href}${separator}node=${encodeURIComponent(nodeId)}`;
 }
 
 export type IRunRecency = "minutes" | "hour" | "today" | "older";

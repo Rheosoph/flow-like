@@ -31,11 +31,28 @@ export function AppReferences({ appIds }: { appIds: string[] }) {
 	);
 }
 
+const BOXED_CHIP =
+	"border border-border/60 transition-all hover:border-primary/40 hover:bg-primary/10 hover:text-primary hover:ring-1 hover:ring-primary/30 motion-safe:active:scale-98";
+
 const CHIP_VARIANTS = {
-	pill: "rounded-full bg-background/70 py-1 pl-1.5 pr-2 text-xs text-foreground/80",
-	inline:
-		"rounded-md bg-background/50 px-2 py-1 text-[11px] text-muted-foreground",
+	pill: `${BOXED_CHIP} rounded-full bg-background/70 py-1 pl-1.5 pr-2 text-xs text-foreground/80`,
+	inline: `${BOXED_CHIP} rounded-md bg-background/50 px-2 py-1 text-[11px] text-muted-foreground`,
+	link: "rounded-sm text-foreground/80 underline decoration-border underline-offset-[3px] transition-colors hover:text-foreground hover:decoration-foreground/50",
 };
+
+export function useAppMeta(appId: string) {
+	const backend = useBackend();
+	return useInvoke(
+		backend.appState.getAppMeta,
+		backend.appState,
+		[appId],
+		true,
+	);
+}
+
+export function appIconOf(meta?: IMetadata): string | null | undefined {
+	return meta?.icon ?? meta?.thumbnail;
+}
 
 /** An app by name, never by id: hover shows what the app is, click opens it. */
 export function AppReferenceChip({
@@ -47,16 +64,10 @@ export function AppReferenceChip({
 	fallbackName?: string;
 	variant?: keyof typeof CHIP_VARIANTS;
 }>) {
-	const backend = useBackend();
 	const router = useRouter();
-	const meta = useInvoke(
-		backend.appState.getAppMeta,
-		backend.appState,
-		[appId],
-		true,
-	);
+	const meta = useAppMeta(appId);
 	const name = meta.data?.name || fallbackName || "App";
-	const icon = meta.data?.icon ?? meta.data?.thumbnail;
+	const icon = appIconOf(meta.data);
 	const open = () => router.push(`/use?id=${encodeURIComponent(appId)}`);
 
 	return (
@@ -67,15 +78,16 @@ export function AppReferenceChip({
 					onClick={open}
 					data-app-reference={appId}
 					className={cn(
-						"group flex w-fit min-w-0 max-w-full items-center gap-1.5 border border-border/60 transition-all hover:border-primary/40 hover:bg-primary/10 hover:text-primary hover:ring-1 hover:ring-primary/30 motion-safe:active:scale-98 outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-0",
+						"group flex w-fit min-w-0 max-w-full items-center gap-1.5 outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-0",
 						CHIP_VARIANTS[variant],
 					)}
 				>
-					<AppMark icon={icon} />
+					{variant !== "link" && <AppMark icon={icon} />}
 					<span
 						className={cn(
 							"min-w-0 truncate font-medium",
-							variant === "pill" ? "max-w-36" : "text-foreground/80",
+							variant === "pill" && "max-w-36",
+							variant === "inline" && "text-foreground/80",
 						)}
 					>
 						{name}
@@ -99,18 +111,24 @@ export function AppReferenceChip({
 	);
 }
 
-function AppMark({
+export function AppMark({
 	icon,
 	large = false,
-}: Readonly<{ icon?: string | null; large?: boolean }>) {
+	className,
+}: Readonly<{ icon?: string | null; large?: boolean; className?: string }>) {
 	const size = large ? "size-9 rounded-lg" : "size-4 rounded-sm";
 	return icon ? (
-		<img src={icon} alt="" className={cn(size, "shrink-0 object-cover")} />
+		<img
+			src={icon}
+			alt=""
+			className={cn(size, "shrink-0 object-cover", className)}
+		/>
 	) : (
 		<span
 			className={cn(
 				size,
 				"flex shrink-0 items-center justify-center bg-primary/15 text-primary",
+				className,
 			)}
 		>
 			<LayersIcon className={large ? "size-4" : "size-2.5"} />
@@ -140,7 +158,7 @@ function AppPreview({
 				<img
 					src={meta.thumbnail}
 					alt=""
-					className="aspect-[5/2] w-full border-b border-border/60 object-cover"
+					className="aspect-5/2 w-full border-b border-border/60 object-cover"
 				/>
 			)}
 			<div className="flex flex-col gap-2.5 p-3">

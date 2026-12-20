@@ -8,7 +8,7 @@ use super::session::TelegramSession;
 use super::session::get_telegram_bot;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic},
+    node::{Node, NodeEffect, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -50,6 +50,11 @@ impl NodeLogic for GetAvailableGiftsNode {
             "Telegram/Gifts",
         );
         node.add_icon("/flow/icons/telegram.svg");
+        node.set_effects(&[
+            NodeEffect::ReadsData,
+            NodeEffect::UntrustedInput,
+            NodeEffect::UsesCredentials,
+        ]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 
@@ -142,6 +147,7 @@ impl NodeLogic for SendGiftNode {
             "Telegram/Gifts",
         );
         node.add_icon("/flow/icons/telegram.svg");
+        node.set_effects(&[NodeEffect::SendsMessage, NodeEffect::UsesCredentials]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 
@@ -276,6 +282,7 @@ impl NodeLogic for SendGiftChatNode {
             "Telegram/Gifts",
         );
         node.add_icon("/flow/icons/telegram.svg");
+        node.set_effects(&[NodeEffect::SendsMessage, NodeEffect::UsesCredentials]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 
@@ -403,6 +410,7 @@ impl NodeLogic for GiftPremiumSubscriptionNode {
             "Telegram/Gifts",
         );
         node.add_icon("/flow/icons/telegram.svg");
+        node.set_effects(&[NodeEffect::SendsMessage, NodeEffect::UsesCredentials]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 
@@ -523,6 +531,7 @@ impl NodeLogic for ConvertGiftToStarsNode {
             "Telegram/Gifts",
         );
         node.add_icon("/flow/icons/telegram.svg");
+        node.set_effects(&[NodeEffect::WritesData, NodeEffect::UsesCredentials]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 
@@ -619,6 +628,7 @@ impl NodeLogic for UpgradeGiftNode {
             "Telegram/Gifts",
         );
         node.add_icon("/flow/icons/telegram.svg");
+        node.set_effects(&[NodeEffect::WritesData, NodeEffect::UsesCredentials]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 
@@ -740,6 +750,7 @@ impl NodeLogic for TransferGiftNode {
             "Telegram/Gifts",
         );
         node.add_icon("/flow/icons/telegram.svg");
+        node.set_effects(&[NodeEffect::SendsMessage, NodeEffect::UsesCredentials]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 

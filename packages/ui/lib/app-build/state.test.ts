@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import {
+	type AppBuildState,
 	beginPromotion,
 	createBuild,
 	invalidateBuildResources,
 	markResourcesApplying,
+	readiness,
 	reconcileBuild,
 	recordPromotionResult,
 	recordResourceInspections,
@@ -12,9 +14,7 @@ import {
 	recordScenarioEvidence,
 	recordStructuralEvidence,
 	recoverInterruptedBuild,
-	readiness,
 	validateBuild,
-	type AppBuildState,
 } from "./state";
 import { appBuildStateSchema } from "./state-contract";
 import { exampleAppSpec } from "./test-fixtures";

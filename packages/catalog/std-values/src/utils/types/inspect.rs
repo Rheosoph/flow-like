@@ -1,4 +1,3 @@
-use crate::utils::pure_scores;
 use flow_like::flow::{
     board::Board,
     execution::context::ExecutionContext,
@@ -43,8 +42,6 @@ impl NodeLogic for TypeOfNode {
         node.set_flowscript_name("types", "typeOf");
         node.set_receiver("value");
         node.add_icon("/flow/icons/type.svg");
-        node.set_scores(pure_scores());
-
         node.add_input_pin("value", "Value", "Value to inspect", VariableType::Generic);
 
         node.add_output_pin(
@@ -120,8 +117,6 @@ impl NodeLogic for IsEmptyValueNode {
         );
         node.set_flowscript_name("types", "isEmpty");
         node.add_icon("/flow/icons/type.svg");
-        node.set_scores(pure_scores());
-
         node.add_input_pin("value", "Value", "Value to inspect", VariableType::Generic);
         node.add_input_pin(
             "trim",

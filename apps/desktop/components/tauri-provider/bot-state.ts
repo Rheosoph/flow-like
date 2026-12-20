@@ -32,6 +32,8 @@ import type {
 	ICalendarRange,
 	ICalendarWake,
 	IConnectedAccount,
+	IConnectorSignIn,
+	IConnectorSignInRequest,
 	ICreateBotConnectorRequest,
 	ICreateBotRequest,
 	ICreateBotSkillRequest,
@@ -66,6 +68,8 @@ import type {
 import type { IBotChannelLink } from "@flow-like/flow-like-ui/state/backend-state/bot-channels-state";
 import {
 	type IBotApprovalItemDecision,
+	type IBotTaskSummary,
+	type IBotTurnWarmOptions,
 	type ISealedApprovalAnswer,
 	approvalAnswerBody,
 } from "@flow-like/flow-like-ui/state/backend-state/bot-state";
@@ -79,6 +83,7 @@ import {
 	accountSession,
 	botPath,
 	listAccountBots,
+	settledAccountSession,
 } from "../../lib/local-bots/account";
 import {
 	LocalStoreError,
@@ -97,6 +102,7 @@ import { LocalBotMover } from "../../lib/local-bots/move";
 import { idsOf, localRegistries } from "../../lib/local-bots/registry";
 import { localSkills } from "../../lib/local-bots/skills";
 import { BotTurnHost } from "../../lib/local-bots/turns";
+import { oauthService } from "../../lib/oauth-service";
 import { offerStartAtLogin } from "../../lib/start-at-login";
 import type { TauriBackend } from "../tauri-provider";
 
@@ -240,7 +246,7 @@ export class BotState implements IBotState {
 
 	/** Where calls about this bot go; undefined when it lives on this computer. */
 	private async accountFor(botId: string): Promise<IAccountRoute | undefined> {
-		const session = accountSession(this.backend);
+		const session = await settledAccountSession(this.backend);
 		if (!session || (await this.ids.isLocal(botId, session.sub))) return;
 		return { ...session, id: this.ids.accountId(botId, session.sub) };
 	}
@@ -250,7 +256,7 @@ export class BotState implements IBotState {
 	}
 
 	async listBots(): Promise<IBot[]> {
-		const session = accountSession(this.backend);
+		const session = await settledAccountSession(this.backend);
 		if (!session) {
 			const bots = await localBots.list();
 			this.ids.setLocal(idsOf(bots));
@@ -403,7 +409,7 @@ export class BotState implements IBotState {
 	}
 
 	async createBot(request: ICreateBotRequest): Promise<IBot> {
-		const session = accountSession(this.backend);
+		const session = await settledAccountSession(this.backend);
 		if (!session) {
 			const bot = await localBots.create(request);
 			this.ids.addLocal(bot.id);
@@ -602,7 +608,7 @@ export class BotState implements IBotState {
 	}
 
 	async getScreenAccess(): Promise<IBotScreenAccess> {
-		const session = accountSession(this.backend);
+		const session = await settledAccountSession(this.backend);
 		if (!session) {
 			throw new Error(
 				"Sign in to watch a bot's computer from this device: the live view runs through your account",
@@ -617,7 +623,7 @@ export class BotState implements IBotState {
 	}
 
 	async getPresence(): Promise<Record<string, IBotPresence>> {
-		const session = accountSession(this.backend);
+		const session = await settledAccountSession(this.backend);
 		if (!session) return {};
 		const response = await get<Record<string, IBotPresence>>(
 			session.profile,
@@ -628,7 +634,7 @@ export class BotState implements IBotState {
 	}
 
 	async getMobileStatus(): Promise<IBotTurn[]> {
-		const session = accountSession(this.backend);
+		const session = await settledAccountSession(this.backend);
 		if (!session) return this.turns.list();
 		const [remote, local] = await Promise.all([
 			get<{ turns: IBotTurn[] }>(
@@ -644,6 +650,20 @@ export class BotState implements IBotState {
 			merged.set(turn.id, { ...merged.get(turn.id), ...turn });
 		}
 		return [...merged.values()];
+	}
+
+	async warmTurn(
+		botId: string,
+		conversationId: string,
+		options?: IBotTurnWarmOptions,
+	): Promise<void> {
+		await invoke("bot_warm_turn", {
+			botId,
+			conversationId,
+			modelId: options?.modelId || null,
+			embeddingModelId: options?.embeddingModelId || null,
+			liveCall: options?.liveCall ?? false,
+		});
 	}
 
 	async listPermissions(botId: string): Promise<IBotPermissions> {
@@ -688,6 +708,62 @@ export class BotState implements IBotState {
 			);
 		}
 		return response as unknown as IBotPermission;
+	}
+
+	async listTaskSummaries(
+		botIds: string[],
+	): Promise<Map<string, IBotTaskSummary[]>> {
+		const session = await settledAccountSession(this.backend);
+		const remote = new Map<string, string>();
+		const local: string[] = [];
+		const result = new Map<string, IBotTaskSummary[]>();
+		for (const id of botIds) {
+			if (!session || (await this.ids.isLocal(id, session.sub))) local.push(id);
+			else remote.set(this.ids.accountId(id, session.sub), id);
+		}
+		if (session && remote.size) {
+			try {
+				const tasks = await post<IBotTaskSummary[]>(
+					session.profile,
+					"bots/task-summaries",
+					{ bot_ids: Array.from(remote.keys()) },
+					session.auth,
+				);
+				for (const id of remote.values()) result.set(id, []);
+				for (const task of tasks) {
+					const bot_id = remote.get(task.bot_id);
+					if (bot_id)
+						result.get(bot_id)?.push({
+							id: task.id,
+							title: task.title,
+							enabled: task.enabled,
+							bot_id,
+						});
+				}
+			} catch (error) {
+				// Older hubs can use the fallback. An offline hub leaves local tasks available.
+				if ((error as { status?: number } | null)?.status === 404) throw error;
+			}
+		}
+		for (let offset = 0; offset < local.length; offset += 4) {
+			await Promise.allSettled(
+				local.slice(offset, offset + 4).map(async (bot_id) => {
+					const tasks = await this.here(bot_id, () => localTasks.list(bot_id));
+					result.set(
+						bot_id,
+						tasks
+							.filter((task) => task.kind !== "place" && task.kind !== "event")
+							.map(({ id, title, enabled }) => ({
+								id,
+								bot_id,
+								title,
+								enabled,
+							})),
+					);
+				}),
+			);
+		}
+		return result;
 	}
 
 	async listTasks(botId: string): Promise<IBotTask[]> {
@@ -1074,7 +1150,7 @@ export class BotState implements IBotState {
 
 	/** Signed out, a new bot lives on this computer and gets no address. */
 	async getNewBotMailDomain(): Promise<IBotMailDomain> {
-		const session = accountSession(this.backend);
+		const session = await settledAccountSession(this.backend);
 		if (!session) return { configured: false };
 		return get<IBotMailDomain>(
 			session.profile,
@@ -1084,7 +1160,7 @@ export class BotState implements IBotState {
 	}
 
 	async checkNewBotMailAddress(alias: string): Promise<IBotMailAvailability> {
-		const session = accountSession(this.backend);
+		const session = await settledAccountSession(this.backend);
 		if (!session) {
 			throw new Error(
 				"Email needs a bot on an account; sign in to give a new bot an address",
@@ -1464,8 +1540,52 @@ export class BotState implements IBotState {
 		);
 	}
 
+	async signInConnector(
+		botId: string,
+		request: IConnectorSignInRequest,
+	): Promise<IConnectorSignIn> {
+		const account = await this.accountFor(botId);
+		if (!account) {
+			return this.here(botId, () =>
+				oauthService.startConnectorSignIn(botId, ({ state, redirectUri }) =>
+					localConnectors.startSignIn(botId, request, state, redirectUri),
+				),
+			);
+		}
+		return oauthService.startConnectorSignIn(botId, ({ state, redirectUri }) =>
+			post<IConnectorSignIn>(
+				account.profile,
+				`${botPath(account.id)}/connectors/sign-in`,
+				{ ...request, state, redirect_uri: redirectUri },
+				account.auth,
+			),
+		);
+	}
+
+	async finishConnectorSignIn(
+		botId: string,
+		pending: string,
+		state: string,
+		code: string,
+	): Promise<IBotConnector> {
+		const account = await this.accountFor(botId);
+		if (!account) {
+			return this.here(botId, () =>
+				localConnectors.finishSignIn(botId, pending, state, code),
+			);
+		}
+		return expectConnector(
+			await post<IBotConnector>(
+				account.profile,
+				`${botPath(account.id)}/connectors/sign-in/finish`,
+				{ pending, state, code },
+				account.auth,
+			),
+		);
+	}
+
 	async listConnectedAccounts(): Promise<IConnectedAccount[]> {
-		const session = accountSession(this.backend);
+		const session = await settledAccountSession(this.backend);
 		if (!session) return [];
 		const response = await get<{
 			connections?: {

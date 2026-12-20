@@ -1,6 +1,10 @@
 use flow_like::flow::{
     board::Board,
-    execution::{LogLevel, context::ExecutionContext},
+    execution::{
+        LogLevel,
+        context::ExecutionContext,
+        inline::{Inline, InlineBinder, InlineIo, InlineOp, InlinePin, InlineRole, InlineVariable},
+    },
     node::{Node, NodeLogic},
     variable::VariableType,
 };
@@ -12,6 +16,28 @@ use super::wire_survives_retype;
 #[crate::register_node]
 #[derive(Default)]
 pub struct GetVariable {}
+
+struct InlineGetVariable {
+    var_ref: InlinePin,
+    value_ref: InlinePin,
+    variable: Option<InlineVariable>,
+}
+
+impl InlineGetVariable {
+    fn apply(&self, io: &mut InlineIo<'_>) -> Option<()> {
+        let reference = io.read(self.var_ref)?;
+        let variable = io.variable(self.variable.as_ref(), reference.as_str()?)?;
+        let value = variable.try_lock().ok()?.cell();
+        io.write_cell(self.value_ref, value);
+        Some(())
+    }
+}
+
+impl InlineOp for InlineGetVariable {
+    fn run(&self, io: &mut InlineIo<'_>) -> Inline {
+        self.apply(io).into()
+    }
+}
 
 impl GetVariable {
     pub fn new() -> Self {
@@ -55,12 +81,28 @@ impl NodeLogic for GetVariable {
         node
     }
 
+    fn inline(&self, pins: &InlineBinder<'_>) -> Option<Arc<dyn InlineOp>> {
+        let var_ref = pins.input("var_ref")?;
+        Some(Arc::new(InlineGetVariable {
+            var_ref,
+            value_ref: pins.output("value_ref")?,
+            variable: pins.variable(var_ref),
+        }))
+    }
+
+    fn inline_role(&self, pins: &InlineBinder<'_>) -> Option<InlineRole> {
+        Some(InlineRole::ReadVariable {
+            reference: pins.input("var_ref")?,
+            value: pins.output("value_ref")?,
+        })
+    }
+
     async fn run(&self, context: &mut ExecutionContext) -> flow_like_types::Result<()> {
         let var_ref: String = context.evaluate_pin("var_ref").await?;
         let (value, sensitive) = context.get_variable_value_ref(&var_ref).await?;
 
         let value_pin = context.get_pin_by_name("value_ref").await?;
-        let value_cloned = value.lock().await.clone();
+        let value_cloned = value.lock().await.shared();
 
         if context.log_level <= LogLevel::Debug {
             if sensitive {
@@ -73,8 +115,7 @@ impl NodeLogic for GetVariable {
             }
         }
 
-        context.override_pin_value_if_active(value_pin.id(), &value_cloned);
-        value_pin.set_value(value_cloned).await;
+        context.publish_shared_pin_value(&value_pin, value_cloned);
         Ok(())
     }
 

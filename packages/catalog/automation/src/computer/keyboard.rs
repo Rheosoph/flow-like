@@ -1,7 +1,7 @@
 use crate::types::handles::AutomationSession;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic},
+    node::{Node, NodeEffect, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -316,20 +316,11 @@ impl NodeLogic for ComputerKeyPressNode {
             "Presses a keyboard key or key combination",
             "Automation/Computer/Keyboard",
         );
+        node.set_effects(&[NodeEffect::ControlsSystem]);
         node.set_version(1);
         node.set_flowscript_name("computer", "keyPress");
         node.add_icon("/flow/icons/computer.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(2)
-                .set_security(3)
-                .set_performance(8)
-                .set_governance(5)
-                .set_reliability(8)
-                .set_cost(10)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
@@ -428,20 +419,11 @@ impl NodeLogic for ComputerKeyTypeNode {
             "Types text using the keyboard. The text is stored in the board; use Type Secret for passwords",
             "Automation/Computer/Keyboard",
         );
+        node.set_effects(&[NodeEffect::ControlsSystem]);
         node.set_version(1);
         node.set_flowscript_name("computer", "typeText");
         node.add_icon("/flow/icons/computer.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(2)
-                .set_security(3)
-                .set_performance(7)
-                .set_governance(5)
-                .set_reliability(8)
-                .set_cost(10)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
@@ -524,20 +506,11 @@ impl NodeLogic for ComputerKeyChordNode {
             "Presses a keyboard shortcut written as text, such as ctrl+shift+s, cmd+space or alt+F4. Modifiers are released in reverse order even when a key fails",
             "Automation/Computer/Keyboard",
         );
+        node.set_effects(&[NodeEffect::ControlsSystem]);
         node.set_version(1);
         node.set_flowscript_name("computer", "keyChord");
         node.add_icon("/flow/icons/computer.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(2)
-                .set_security(3)
-                .set_performance(8)
-                .set_governance(5)
-                .set_reliability(8)
-                .set_cost(10)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
@@ -652,20 +625,11 @@ impl NodeLogic for ComputerHoldKeyNode {
             "Holds a key down for a duration and then releases it. The key is released even when the run fails or is cancelled",
             "Automation/Computer/Keyboard",
         );
+        node.set_effects(&[NodeEffect::ControlsSystem]);
         node.set_version(1);
         node.set_flowscript_name("computer", "holdKey");
         node.add_icon("/flow/icons/computer.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(2)
-                .set_security(3)
-                .set_performance(7)
-                .set_governance(5)
-                .set_reliability(8)
-                .set_cost(10)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
@@ -776,20 +740,11 @@ impl NodeLogic for ComputerTypeSecretNode {
             "Enters a password or other secret into the focused field without logging it. Type mode sends keystrokes; paste mode puts the secret on the clipboard (excluded from clipboard history where supported), presses the paste shortcut and restores the previous text or image clipboard afterwards",
             "Automation/Computer/Keyboard",
         );
+        node.set_effects(&[NodeEffect::ControlsSystem, NodeEffect::UsesCredentials]);
         node.set_version(1);
         node.set_flowscript_name("computer", "typeSecret");
         node.add_icon("/flow/icons/computer.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(6)
-                .set_security(6)
-                .set_performance(7)
-                .set_governance(6)
-                .set_reliability(7)
-                .set_cost(10)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);

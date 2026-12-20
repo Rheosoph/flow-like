@@ -11,7 +11,10 @@ use super::{
 };
 use crate::{
     entity::{bot_decision_wait, bot_tool_grant, bot_turn, inbox_entry},
-    routes::inbox::{approvals::sealed_owner_chat, now_millis},
+    routes::inbox::{
+        approvals::{is_owner_chat, open_conversation, sealed_owner_chat},
+        now_millis,
+    },
 };
 use axum::http::StatusCode;
 use chrono::{DateTime, Duration, FixedOffset};
@@ -1147,4 +1150,82 @@ async fn wait_without_card(
         .exec(db)
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn a_card_goes_into_the_direct_chat_of_its_turn_and_groups_use_the_main_chat() {
+    let (db, _turn) = running().await;
+    conversation(&db, "c2", "DIRECT", "PLAIN", &[OWNER, BOT]).await;
+    conversation(&db, "room", "GROUP", "PLAIN", &[OWNER, BOT, "user-b"]).await;
+    conversation(&db, "c3", "DIRECT", "E2E", &[OWNER, BOT]).await;
+    conversation(&db, "other", "DIRECT", "PLAIN", &["user-b", BOT]).await;
+    let now = now_millis();
+    for (turn_chat, expected) in [
+        ("c1", "c1"),
+        ("c2", "c2"),
+        ("room", "c1"),
+        ("other", "c1"),
+        ("", "c1"),
+    ] {
+        assert_eq!(
+            open_conversation(&db, OWNER, BOT, turn_chat, now)
+                .await
+                .unwrap()
+                .as_deref(),
+            Some(expected),
+            "turn in '{turn_chat}'"
+        );
+    }
+    assert!(
+        open_conversation(&db, OWNER, BOT, "c3", now)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        sealed_owner_chat(&db, OWNER, BOT, "c3").await.unwrap(),
+        Some("c3".to_string())
+    );
+    assert!(
+        sealed_owner_chat(&db, OWNER, BOT, "c2")
+            .await
+            .unwrap()
+            .is_none()
+    );
+    for (chat, owner_chat) in [
+        ("c1", true),
+        ("c2", true),
+        ("room", false),
+        ("other", false),
+    ] {
+        assert_eq!(
+            is_owner_chat(&db, OWNER, BOT, chat).await.unwrap(),
+            owner_chat,
+            "{chat}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_approval_for_a_turn_in_a_further_chat_is_parked_answered_and_cancelled_there() {
+    let (db, turn) = running().await;
+    conversation(&db, "c2", "DIRECT", "PLAIN", &[OWNER, BOT]).await;
+    let card = card(&turn);
+    park_in(&db, &turn, HOST, &card, "c2", now_millis())
+        .await
+        .unwrap();
+    let held = |conversation: &str| {
+        inbox_entry::Entity::find()
+            .filter(inbox_entry::Column::InboxId.eq(OWNER))
+            .filter(inbox_entry::Column::ConversationId.eq(conversation))
+            .count(&db)
+    };
+    assert_eq!(held("c2").await.unwrap(), 1);
+    assert_eq!(held("c1").await.unwrap(), 0);
+    let (_, sent) = cancel_in(&db, OWNER, BOT, &turn.id, now_millis())
+        .await
+        .unwrap();
+    assert!(sent.is_some());
+    assert_eq!(held("c2").await.unwrap(), 2);
+    assert_eq!(held("c1").await.unwrap(), 0);
 }

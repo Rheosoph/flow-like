@@ -1,7 +1,7 @@
 use crate::types::handles::AutomationSession;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic},
+    node::{Node, NodeEffect, NodeLogic},
     variable::VariableType,
 };
 use flow_like_catalog_core::FlowPath;
@@ -88,20 +88,11 @@ impl NodeLogic for BrowserSetBasicAuthNode {
             "Configures HTTP Basic Authentication credentials for requests",
             "Automation/Browser/Auth",
         );
+        node.set_effects(&[NodeEffect::ControlsSystem, NodeEffect::UsesCredentials]);
         node.set_version(1);
         node.set_flowscript_name("browser", "setBasicAuth");
         node.add_icon("/flow/icons/browser.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(2)
-                .set_security(3)
-                .set_performance(9)
-                .set_governance(4)
-                .set_reliability(8)
-                .set_cost(10)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
@@ -210,20 +201,11 @@ impl NodeLogic for BrowserSaveCookiesNode {
             "Saves every browser cookie (all domains, including HttpOnly) to a file for later restoration",
             "Automation/Browser/Auth",
         );
+        node.set_effects(&[NodeEffect::UsesCredentials, NodeEffect::WritesData]);
         node.set_version(2);
         node.set_flowscript_name("browser", "saveCookies");
         node.add_icon("/flow/icons/browser.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(2)
-                .set_security(3)
-                .set_performance(7)
-                .set_governance(4)
-                .set_reliability(8)
-                .set_cost(9)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
@@ -325,20 +307,15 @@ impl NodeLogic for BrowserLoadCookiesNode {
             "Loads cookies from a file into the browser for every domain, keeping their HttpOnly, Secure and SameSite flags; cookies without a domain are bound to the current page.",
             "Automation/Browser/Auth",
         );
+        node.set_effects(&[
+            NodeEffect::ControlsSystem,
+            NodeEffect::UsesCredentials,
+            NodeEffect::ReadsData,
+        ]);
         node.set_version(2);
         node.set_flowscript_name("browser", "loadCookies");
         node.add_icon("/flow/icons/browser.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(2)
-                .set_security(3)
-                .set_performance(7)
-                .set_governance(4)
-                .set_reliability(8)
-                .set_cost(9)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
@@ -462,20 +439,11 @@ impl NodeLogic for BrowserClearCookiesNode {
             "Clears every cookie of the browser (all domains)",
             "Automation/Browser/Auth",
         );
+        node.set_effects(&[NodeEffect::ControlsSystem]);
         node.set_version(2);
         node.set_flowscript_name("browser", "clearCookies");
         node.add_icon("/flow/icons/browser.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(7)
-                .set_security(7)
-                .set_performance(9)
-                .set_governance(7)
-                .set_reliability(9)
-                .set_cost(10)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
@@ -654,16 +622,6 @@ impl NodeLogic for TotpCodeNode {
         node.set_flowscript_name("browser", "totpCode");
         node.add_icon("/flow/icons/key.svg");
         node.set_only_offline(true);
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(8)
-                .set_security(7)
-                .set_performance(10)
-                .set_governance(7)
-                .set_reliability(10)
-                .set_cost(10)
-                .build(),
-        );
         node.add_input_pin(
             "secret",
             "Secret",

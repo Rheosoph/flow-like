@@ -301,6 +301,7 @@ impl FlowNodeRegistryInner {
 
     pub fn insert(&mut self, mut node: Node, logic: Arc<dyn NodeLogic>) {
         node.ensure_flowscript_names();
+        node.effects = crate::flow::assessment::catalog_effects(&node);
         self.registry.insert(node.name.clone(), (node, logic));
         self.fingerprint_cell = std::sync::OnceLock::new();
         self.nodes_cell = std::sync::OnceLock::new();
@@ -911,16 +912,20 @@ impl FlowLikeState {
     /// A session sized for a process that keeps it across runs or requests.
     /// Lance's defaults (6 GiB index, 1 GiB metadata) exceed the memory of most
     /// hosts, so the caches would grow until the process is killed instead of
-    /// evicting.
+    /// evicting. On Android, local tables are served by stores that never hard link.
     #[cfg(feature = "flow-runtime")]
     pub fn retained_lance_session(
         registry: Option<Arc<flow_like_storage::lance_io::object_store::ObjectStoreRegistry>>,
     ) -> Arc<LanceSession> {
         let (index_cache_bytes, metadata_cache_bytes) = lance_cache_capacity();
+        let registry = registry.unwrap_or_default();
+        if cfg!(target_os = "android") {
+            flow_like_storage::android_store::serve_local_without_hard_links(&registry);
+        }
         Arc::new(LanceSession::new(
             index_cache_bytes,
             metadata_cache_bytes,
-            registry.unwrap_or_default(),
+            registry,
         ))
     }
 
@@ -1159,7 +1164,9 @@ impl FlowLikeState {
             std::result::Result::Ok(table) => table,
             // A run that logged nothing has no table. One whose count says it
             // logged keeps the not-found error: its logs are gone.
-            std::result::Result::Err(missing) if meta.logs.unwrap_or(0) == 0 => {
+            std::result::Result::Err(missing)
+                if meta.logs.unwrap_or(0) == 0 || meta.logs_not_kept.unwrap_or(0) > 0 =>
+            {
                 tracing::debug!(run_id = %meta.run_id, error = %missing, "Run has no log table");
                 return Ok(Vec::new());
             }

@@ -8,8 +8,8 @@ use std::time::Duration;
 use flow_like_types::tokio::{self, task::JoinHandle};
 use sea_orm::{ColumnTrait, Condition, DatabaseConnection};
 
-use crate::db::{DEFAULT_WRITE_CHUNK, DbDialect, delete_in_batches};
-use crate::entity::{channel, prelude::Channel};
+use crate::db::{DEFAULT_WRITE_CHUNK, DbDialect, delete_in_batches, delete_in_batches_by_tuple};
+use crate::entity::{app_realtime_message, channel, prelude::Channel};
 
 const DEFAULT_INTERVAL_SECS: u64 = 900;
 /// Transactions one pass may spend; a larger backlog is finished by the next pass.
@@ -71,9 +71,7 @@ pub fn spawn_channel_sweeper(
     Some(handle)
 }
 
-/// Delete every `Channel` row whose `expiresAt` lies before now, in primary-key
-/// chunks of [`DEFAULT_WRITE_CHUNK`] rows so a bounded engine never sees an
-/// oversized transaction. Returns the number of rows removed.
+/// Delete expired run requests and app messages in bounded transactions.
 pub async fn sweep_expired(
     db: &DatabaseConnection,
     dialect: DbDialect,
@@ -94,7 +92,15 @@ pub async fn sweep_expired(
             "Channel sweep hit its budget; the rest is swept next pass"
         );
     }
-    Ok(outcome.rows)
+    let messages = delete_in_batches_by_tuple::<app_realtime_message::Entity>(
+        db,
+        dialect,
+        Condition::all().add(app_realtime_message::Column::ExpiresAt.lte(now)),
+        DEFAULT_WRITE_CHUNK,
+        Some(MAX_CHUNKS_PER_SWEEP),
+    )
+    .await?;
+    Ok(outcome.rows + messages.rows)
 }
 
 #[cfg(test)]

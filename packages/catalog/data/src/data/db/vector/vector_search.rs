@@ -6,8 +6,6 @@ use flow_like::flow::{
     pin::{PinOptions, ValueType},
     variable::VariableType,
 };
-#[cfg(feature = "execute")]
-use flow_like_storage::databases::vector::VectorStore;
 use flow_like_types::{async_trait, json::json};
 
 use super::NodeDBConnection;
@@ -87,7 +85,7 @@ impl NodeLogic for VectorSearchLocalDatabaseNode {
         context.deactivate_exec_pin("exec_out").await?;
 
         let database: NodeDBConnection = context.evaluate_pin("database").await?;
-        let vector: Vec<f64> = context.evaluate_pin("vector").await?;
+        let vector = context.evaluate_f64s("vector").await?;
         let filter: String = context.evaluate_pin("filter").await?;
         let filter = params::bind_lance_filter(context, &filter).await?;
         let filter: Option<&str> = if filter.is_empty() {
@@ -100,9 +98,10 @@ impl NodeLogic for VectorSearchLocalDatabaseNode {
         let cached_db = database.load(context).await?;
         let database = cached_db.flushed_read().await?;
         let results = database
-            .vector_search(vector, filter, None, limit, offset)
+            .readable()?
+            .vector_search_rows(vector, filter, None, limit, offset)
             .await?;
-        context.set_pin_value("values", json!(results)).await?;
+        super::rows::write_rows(context, "values", results).await?;
         context.activate_exec_pin("exec_out").await?;
         Ok(())
     }

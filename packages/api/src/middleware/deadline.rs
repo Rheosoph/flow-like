@@ -396,6 +396,12 @@ const RULES: &[Rule] = &[
     ),
     // Observed max 4.5 s on a small app; inline forks copy up to 64 MiB.
     rule(M::POST, "/api/v1/apps/{app_id}/fork", Data),
+    rule(M::POST, "/api/v1/apps/{app_id}/fork/upstream", Data),
+    rule(
+        M::POST,
+        "/api/v1/apps/{app_id}/fork/upstream/snapshot",
+        Data,
+    ),
     rule(M::POST, "/api/v1/apps/fork/online/begin", Data),
     rule(M::POST, "/api/v1/apps/{app_id}/fork/online/finalize", Data),
     rule(M::POST, "/api/v1/apps/{app_id}/fork/online/adopt", Data),
@@ -697,6 +703,12 @@ mod tests {
         ("DELETE", "/api/v1/admin/bit/{bit_id}", Write, None),
         ("POST", "/api/v1/chat/completions", Ai, Some(140.885)),
         ("GET", "/api/v1/chat/usage", Read, None),
+        (
+            "POST",
+            "/api/v1/chat/operations/{operation_id}/abandon",
+            Write,
+            None,
+        ),
         ("POST", "/api/v1/responses", Ai, None),
         ("POST", "/api/v1/systemone", Ai, None),
         ("POST", "/api/v1/images/generations", Ai, None),
@@ -1087,6 +1099,13 @@ mod tests {
             None,
         ),
         ("POST", "/api/v1/apps/{app_id}/fork", Data, Some(4.451)),
+        ("POST", "/api/v1/apps/{app_id}/fork/upstream", Data, None),
+        (
+            "POST",
+            "/api/v1/apps/{app_id}/fork/upstream/snapshot",
+            Data,
+            None,
+        ),
         ("POST", "/api/v1/apps/fork/online/begin", Data, None),
         ("GET", "/api/v1/apps/fork/jobs/{job_id}", Read, None),
         (

@@ -1,0 +1,36 @@
+@description("Grown in place") @category("Parity")
+let items: int[] = []
+@description("Grown with its own length") @category("Parity")
+let lengths: int[] = []
+@description("Grown with a second reader") @category("Parity")
+let shared: int[] = []
+@description("Copy of items plus one") @category("Parity")
+let other: int[] = []
+@description("String members") @category("Parity")
+let names: string[] = []
+@description("Sizes the second reader saw") @category("Parity")
+let seen = 0
+@description("Rewritten slot by slot") @category("Parity")
+let grid: int[] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+@description("Fields set in place") @category("Parity")
+let record: Struct = {}
+
+eventsSimple() {
+    let i = 0
+    while (control::whileLoop({ condition: i < 12, maxIter: 12 })) {
+        items = array::push({ arrayIn: items, value: i })
+        lengths = array::push({ arrayIn: lengths, value: array::length({ array: lengths }) })
+        const grown = array::push({ arrayIn: shared, value: i * 2 })
+        shared = grown
+        seen = seen + array::length({ array: grown })
+        other = array::push({ arrayIn: items, value: 100 })
+        names = array::push({ arrayIn: names, value: "n" })
+        grid = array::setIndex({ arrayIn: grid, index: i, value: i * 3 })
+        record = struct::set({ structIn: record, field: "count", value: i })
+        record = struct::set({ structIn: record, field: "meta.last", value: i * 2 })
+        i = i + 1
+    }
+    items = array::push({ arrayIn: items, value: 99 })
+    record = struct::set({ structIn: record, field: "list", value: grid })
+    record = struct::set({ structIn: record, field: "list[1]", value: 5 })
+}

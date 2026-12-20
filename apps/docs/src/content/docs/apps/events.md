@@ -80,6 +80,25 @@ variables. Submitting the form invokes the selected Generic Event node.
 - **Inbound Email** receives messages at a generated server address. Use an
   Inbound Email Event node and a server with [mail ingress configured](/self-hosting/docker-compose/mail/).
 
+### Route incoming mail by plus tag
+
+When your ERP needs a document for project `ERP-A7b`, ask the supplier to send
+it to `orders+ERP-A7b@flow-like.me`. It reaches the Event that owns
+`orders@flow-like.me`. Tags work on both the generated address and its active
+alias. Only the base name can be claimed.
+
+Connect **Addresses** on the Inbound Email Event node to **Break Struct**.
+The `recipient` field includes the full delivery address even for Bcc mail.
+The `recipient_tag` field gives you `ERP-A7b` with its original capitalization,
+or `null` for untagged mail.
+
+For a temporary request, look up the tag in your ERP and check that the
+request is still open and the sender is allowed to supply the document.
+Anyone can choose a tag. Tags don't expire on their own.
+
+If one message reaches the same Event through several tags, the Event runs
+once and uses the first matching recipient.
+
 ## Local and Remote availability
 
 Event types are constrained by where their sink can run:

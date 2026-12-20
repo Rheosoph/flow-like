@@ -99,6 +99,30 @@ describe("widget capabilities", () => {
 		// the host keeps the data; the widget document's CSP does not change
 		expect(buildCsp(null, { storage: true })).toBe(buildCsp(null));
 	});
+	test("realtime uses the host bridge and publishing requires a subscription", () => {
+		const path = join(tmpDir("widget-caps-realtime"), "widget.config.ts");
+		const extract = (capabilities: string) => {
+			writeFileSync(
+				path,
+				HELLO_WIDGET_CONFIG.replace(
+					'id: "hello-widget",',
+					`id: "hello-widget", capabilities: {${capabilities}},`,
+				),
+			);
+			return extractContract(path).contract;
+		};
+		const contract = extract(
+			"realtimePeers:true,realtimePublish:true,realtime:true",
+		);
+		expect(
+			Object.keys(JSON.parse(contractToJson(contract)).capabilities),
+		).toEqual(["realtime", "realtimePublish", "realtimePeers"]);
+		expect(buildCsp(null, contract.capabilities)).toBe(buildCsp(null));
+		expect(() => extract("realtimePublish:true")).toThrow(
+			"must also declare realtime",
+		);
+		expect(() => extract("realtimePeers:true")).not.toThrow();
+	});
 	test("rejects the removed resources capability", () => {
 		const path = join(tmpDir("widget-caps-resources"), "widget.config.ts");
 		writeFileSync(

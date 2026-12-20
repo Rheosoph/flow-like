@@ -18,23 +18,9 @@ import {
 	IVariableType,
 } from "../../../lib/schema/flow/pin";
 import { cn } from "../../../lib/utils";
+import { NodeEffectChips } from "../node-effects";
 import { typeToColor } from "../utils";
 import { PresenceDots } from "./explorer/explorer-primitives";
-
-const SCORE_KEYS = [
-	"privacy",
-	"security",
-	"performance",
-	"governance",
-	"reliability",
-	"cost",
-] as const;
-
-function scoreTone(value: number): string {
-	if (value >= 8) return "text-emerald-500";
-	if (value >= 5) return "text-amber-500";
-	return "text-destructive";
-}
 
 const Row = memo(function Row({
 	label,
@@ -294,23 +280,9 @@ export const BoardInspector = memo(function BoardInspector({
 				)}
 			</Group>
 
-			{node.scores && (
-				<Group title={t("score", "Score")}>
-					{SCORE_KEYS.map((key) => {
-						const value = node.scores?.[key];
-						if (typeof value !== "number") return null;
-						return (
-							<Row
-								key={key}
-								label={key}
-								value={
-									<span className={cn("font-mono", scoreTone(value))}>
-										{value}
-									</span>
-								}
-							/>
-						);
-					})}
+			{Array.isArray(node.effects) && (
+				<Group title={t("effects", "Effects")}>
+					<NodeEffectChips effects={node.effects} showNone className="px-2" />
 				</Group>
 			)}
 

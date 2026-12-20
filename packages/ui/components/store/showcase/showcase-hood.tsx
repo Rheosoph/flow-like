@@ -22,18 +22,13 @@ import type {
 	IShowcaseHood,
 } from "../../../lib/schema/app/showcase";
 import { cn } from "../../../lib/utils";
+import { GradeBadge } from "../../flow/assessment/assessment-parts";
 import { PERMISSION_LABELS, formatNumber } from "./model";
 import { Chip, ShowcaseSection } from "./showcase-ui";
 
 const ACRONYM_KINDS = new Set(["llm", "vlm"]);
 const modelKindLabel = (kind: string) =>
 	ACRONYM_KINDS.has(kind.toLowerCase()) ? kind.toUpperCase() : kind;
-
-export const averageScore = (f: IShowcaseFlow): number | null => {
-	if (!f.scores) return null;
-	const v = Object.values(f.scores);
-	return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null;
-};
 
 function SpecRow({
 	icon: Icon,
@@ -91,7 +86,6 @@ function FlowRow({
 	onOpen,
 }: Readonly<{ flow: IShowcaseFlow; onOpen: (id: string) => void }>) {
 	const { t } = useTranslation("store");
-	const avg = averageScore(flow);
 	return (
 		<button
 			type="button"
@@ -109,25 +103,15 @@ function FlowRow({
 					</small>
 				) : null}
 			</span>
-			<span className="hidden items-center gap-2 sm:flex">
-				{avg !== null ? (
-					<>
-						<span
-							className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted"
-							role="img"
-							aria-label={t("showcaseQualityScore", "Quality {{score}}/10", {
-								score: avg.toFixed(1),
-							})}
-						>
-							<span
-								className="block h-full rounded-full bg-primary"
-								style={{ width: `${Math.min(100, avg * 10)}%` }}
-							/>
-						</span>
-						<span className="w-7 text-right text-xs font-medium tabular-nums">
-							{avg.toFixed(1)}
-						</span>
-					</>
+			<span className="hidden items-center justify-end sm:flex">
+				{flow.grade ? (
+					<GradeBadge
+						grade={flow.grade}
+						className="size-6 text-xs"
+						title={t("showcaseQualityGrade", "Quality grade {{grade}}", {
+							grade: flow.grade,
+						})}
+					/>
 				) : null}
 			</span>
 			<span className="hidden text-right text-xs tabular-nums text-muted-foreground sm:block">

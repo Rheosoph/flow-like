@@ -211,6 +211,98 @@
 	"modelSetupReady": "Dein Profil hat jetzt ein Sprachmodell. Sende deine Nachricht erneut.",
 	"modelSetupResending": "Dein Profil hat jetzt ein Sprachmodell. Deine Nachricht wird erneut gesendet.",
 	"modelUsage": "Modellnutzung",
+	"models": {
+		"catalog": {
+			"allMakers": "",
+			"autoHint": "",
+			"clear": "",
+			"description": "",
+			"empty": "",
+			"emptyHint": "",
+			"error": "",
+			"keepAuto": "",
+			"kinds": "",
+			"listTitle": "",
+			"maker": "",
+			"picks": "",
+			"retry": "",
+			"search": "",
+			"searchLabel": "",
+			"searchTitle": "",
+			"showMore": "",
+			"subtitle": "",
+			"title": ""
+		},
+		"chip": {
+			"browse": "",
+			"catalogCount": "",
+			"choose": "",
+			"chosen": "",
+			"heading": "",
+			"headingAny": "",
+			"label": ""
+		},
+		"chosenModel": "",
+		"filter": {
+			"device": "",
+			"free": "",
+			"hosted": "",
+			"images": "",
+			"label": "",
+			"long": "",
+			"mine": ""
+		},
+		"hint": {
+			"auto": "",
+			"device": "",
+			"fast": "",
+			"thorough": ""
+		},
+		"kind": {
+			"all": "",
+			"chat": "",
+			"forecasts": "",
+			"listening": "",
+			"media": "",
+			"other": "",
+			"search": "",
+			"voice": ""
+		},
+		"mode": {
+			"auto": "",
+			"device": "",
+			"fast": "",
+			"thorough": ""
+		},
+		"pick": {
+			"device": "",
+			"fast": "",
+			"thorough": ""
+		},
+		"row": {
+			"about": "",
+			"add": "",
+			"addAria": "",
+			"added": "",
+			"inUse": "",
+			"inUseAria": "",
+			"use": "",
+			"useAria": ""
+		},
+		"run": {
+			"hosted": "",
+			"local": "",
+			"ownKey": ""
+		},
+		"sort": {
+			"context": "",
+			"label": "",
+			"name": "",
+			"price": "",
+			"rating": "",
+			"suggested": ""
+		}
+	},
 	"moreReactions": "Weitere Reaktionen",
 	"needsAnAnswer": "Benötigt eine Antwort",
 	"needsYourApproval": "Benötigt deine Genehmigung",
@@ -232,6 +324,27 @@
 	"openInFullAppView": "In vollständiger App-Ansicht öffnen",
 	"openReferencedApp": "App öffnen",
 	"output": "Ausgabe",
+	"pageStage": {
+		"answer": "",
+		"askAbout": "",
+		"asking": "",
+		"backToPage": "",
+		"close": "",
+		"closed": "",
+		"composerPlaceholder": "",
+		"dialogLabel": "",
+		"dockLabel": "",
+		"done": "",
+		"idle": "",
+		"onScreen": "",
+		"open": "",
+		"openAgain": "",
+		"send": "",
+		"showChat": "",
+		"showChatLabel": "",
+		"stop": "",
+		"working": ""
+	},
 	"pending": "Ausstehend",
 	"preparingBotReply": "Alles klar. Ich lege los.",
 	"preview": "Vorschau –",
@@ -330,6 +443,50 @@
 	"sortFiles": "Dateien sortieren",
 	"speaking": "Spricht …",
 	"speechRecognitionIsUnavailableTapTheOrbToRecordAudioInstead": "Spracherkennung ist nicht verfügbar. Tippe stattdessen auf die Kugel, um Audio aufzunehmen.",
+	"start": {
+		"apps": {
+			"all": "",
+			"heading": "",
+			"opened_one": "",
+			"opened_other": "",
+			"order": "",
+			"pin": "",
+			"pinFailed": "",
+			"pinned": "",
+			"unpin": ""
+		},
+		"bots": {
+			"heading": "",
+			"new": "",
+			"pin": "",
+			"pinFailed": "",
+			"trigger": "",
+			"unpin": ""
+		},
+		"chat": "",
+		"composer": {
+			"failed": "",
+			"placeholder": ""
+		},
+		"dashboard": "",
+		"disclaimer": "",
+		"greeting": {
+			"afternoon": "",
+			"afternoonName": "",
+			"evening": "",
+			"eveningName": "",
+			"morning": "",
+			"morningName": ""
+		},
+		"modeSwitch": "",
+		"newApp": {
+			"badge": ""
+		},
+		"question": {
+			"named": "",
+			"plain": ""
+		}
+	},
 	"stopAll": "Alle stoppen",
 	"stopAllResponses": "Alle Antworten stoppen",
 	"stopping": "Wird gestoppt…",

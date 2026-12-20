@@ -5,7 +5,7 @@
 use crate::generative::agent::Agent;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeEffect, NodeLogic},
     pin::{PinOptions, ValueType},
     variable::VariableType,
 };
@@ -36,16 +36,7 @@ impl NodeLogic for RegisterRemoteMcpToolsNode {
         node.set_receiver("agent_in");
         node.add_icon("/flow/icons/bot-invoke.svg");
         node.set_version(3);
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(5)
-                .set_security(6)
-                .set_performance(7)
-                .set_governance(6)
-                .set_reliability(6)
-                .set_cost(3)
-                .build(),
-        );
+        node.set_effects(&[NodeEffect::ExternalTools, NodeEffect::UsesCredentials]);
 
         node.add_input_pin(
             "agent_in",

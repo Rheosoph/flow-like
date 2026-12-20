@@ -7,7 +7,7 @@ use flow_like::{
     bit::Bit,
     flow::{
         execution::context::ExecutionContext,
-        node::{Node, NodeLogic, NodeScores},
+        node::{Node, NodeEffect, NodeLogic},
         pin::{PinOptions, ValueType},
         variable::VariableType,
     },
@@ -218,19 +218,14 @@ impl NodeLogic for ComputerUseAgentNode {
             "Operate the desktop toward a goal using a vision model with tool calling. An optional Decision Model selects routine actions from observed elements; the vision model handles complex interactions and confirms completion. Stops when done, when input is needed, or when stuck or out of steps or time",
             "Automation/Computer/Agent",
         );
+        node.set_effects(&[
+            NodeEffect::ModelCall,
+            NodeEffect::ControlsSystem,
+            NodeEffect::UntrustedInput,
+        ]);
         node.set_version(4);
         node.set_flowscript_name("computer", "useAgent");
         node.add_icon("/flow/icons/bot-invoke.svg");
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(2)
-                .set_security(3)
-                .set_performance(3)
-                .set_governance(4)
-                .set_reliability(5)
-                .set_cost(3)
-                .build(),
-        );
         node.set_only_offline(true);
         node.set_long_running(true);
 

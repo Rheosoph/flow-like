@@ -15,8 +15,8 @@ use crate::{
         run_summary::{RunSummary, apply_run_summary},
         state::{
             CreateEventInput, EventQuery, EventReplay, ExecutionEventRecord, ExecutionRunRecord,
-            ExecutionStateStore, MirroredRun, PostgresStateStore, ReplayCursor, RunLeaseClaim,
-            RunMode as StateRunMode, RunStatus as StateRunStatus, StateStoreError, UpdateRunInput,
+            ExecutionStateStore, MirroredRun, ReplayCursor, RunLeaseClaim, RunMode as StateRunMode,
+            RunStatus as StateRunStatus, StateStoreError, UpdateRunInput, mirror_run_update_in,
         },
         subject::account_user_id,
         verify_execution_jwt, verify_user_jwt,
@@ -32,7 +32,8 @@ use axum::{
 };
 use flow_like_types::{anyhow, create_id, tokio};
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, QuerySelect,
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DbErr, EntityTrait,
+    QueryFilter, QuerySelect,
 };
 use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, sync::Arc};
@@ -279,6 +280,7 @@ pub async fn report_progress(
             bundle,
             persist_run_summary(&state, &claims.run_id, &claims.app_id, &body.summary),
         );
+        crate::push_trigger::run_ended(&state, &claims).await;
         return Ok(Json(ProgressUpdateResponse {
             accepted: false,
             status: format!("{:?}", run.status),
@@ -376,42 +378,27 @@ pub async fn report_progress(
             .map_err(|e| ApiError::internal_error(anyhow!("Failed to update run: {}", e)))?
     };
 
-    let summary_merged =
-        mirror_run_update_to_sql(&state, store.as_ref(), &updated, Some(&body.summary)).await?;
+    let usage = run_usage(&claims, &updated);
+    let mirrored = mirror_run_update_to_sql_with_usage(
+        &state,
+        store.as_ref(),
+        &updated,
+        Some(&body.summary),
+        usage.as_ref(),
+    )
+    .await?;
     notify_realtime_run(&state, &claims, updated.status.is_terminal()).await;
 
     let persist_summary = async {
-        if !summary_merged {
+        if !mirrored.summary_merged {
             persist_run_summary(&state, &claims.run_id, &claims.app_id, &body.summary).await;
         }
     };
     let track_usage = async {
-        if !updated.status.is_terminal() {
+        let Some(usage) = usage.as_ref().filter(|_| !mirrored.usage_tracked) else {
             return;
-        }
-        let duration_us = match (updated.started_at, updated.completed_at) {
-            (Some(start), Some(end)) => (end - start) * 1000,
-            _ => 0,
         };
-        let exec_status = match updated.status {
-            StateRunStatus::Completed => ExecutionStatus::Info,
-            StateRunStatus::Failed => ExecutionStatus::Error,
-            StateRunStatus::Cancelled => ExecutionStatus::Warn,
-            _ => ExecutionStatus::Info,
-        };
-        if let Err(e) = track_execution_usage(
-            &state.db,
-            &claims.board_id,
-            claims.event_id.as_deref().unwrap_or_default(),
-            &claims.run_id,
-            duration_us,
-            exec_status,
-            account_user_id(&claims.sub),
-            claims.technical_user_id.as_deref(),
-            &claims.app_id,
-        )
-        .await
-        {
+        if let Err(e) = track_execution_usage(&state.db, usage).await {
             tracing::warn!(error=%e, "Failed to track execution usage");
         }
     };
@@ -422,6 +409,23 @@ pub async fn report_progress(
         body.compute.take(),
     );
     let ((), (), bundle) = tokio::join!(persist_summary, track_usage, bundle);
+    if updated.status.is_terminal() {
+        crate::push_trigger::run_ended(&state, &claims).await;
+        if claims.event_id.is_some()
+            && let Err(error) = crate::execution::tier_state::on_terminal(
+                &state,
+                &claims.run_id,
+                &claims.app_id,
+                &claims.sub,
+                &body.summary,
+                updated.status == StateRunStatus::Completed,
+                body.error.as_deref(),
+            )
+            .await
+        {
+            tracing::warn!(run_id = %claims.run_id, %error, "Failed to learn the instance size from the run");
+        }
+    }
 
     Ok(Json(ProgressUpdateResponse {
         accepted: true,
@@ -448,45 +452,37 @@ async fn record_bundled_compute(
 }
 
 /// Settles what an executor carried on its terminal update in place of
-/// separate quota callbacks. When both quota finish and compute evidence are
-/// present, commits both in a single transaction. Each part the response does
-/// not confirm, the executor sends on its own.
+/// separate quota callbacks. Quota finish and compute evidence commit in one
+/// transaction, and evidence it refuses leaves the quota settled. Each part the
+/// response does not confirm, the executor sends on its own.
 async fn settle_terminal_bundle(
     state: &AppState,
     claims: &ExecutionClaims,
     quota_finish: Option<QuotaFinish>,
     compute: Option<AttemptReport>,
 ) -> ProgressUpdateResponse {
-    let (quota_settled, compute_recorded) = match (quota_finish, compute) {
-        (Some(finish), Some(report)) => {
-            let settled = super::quota::finish_runtime_with_compute(
-                state,
-                claims,
-                &finish.attempt_id,
-                finish.runtime_ms,
-                &finish.status,
-                Some(report.clone()),
-            )
-            .await;
-            match settled {
-                Ok(()) => (Some(true), Some(true)),
-                Err(error) => {
-                    // A report the shared transaction refused must not hold back the quota
-                    // settlement, so each part is retried on its own.
-                    tracing::warn!(run_id = %claims.run_id, error = %error, "Failed to settle bundled runtime quota with compute; settling each part separately");
-                    let (quota, compute) = tokio::join!(
-                        settle_bundled_quota(state, claims, &finish),
-                        record_bundled_compute(state, claims, Some(report)),
-                    );
-                    (Some(quota), compute)
-                }
+    let (quota_settled, compute_recorded) = match quota_finish {
+        Some(finish) => match super::quota::finish_runtime_with_compute(
+            state,
+            claims,
+            &finish.attempt_id,
+            finish.runtime_ms,
+            &finish.status,
+            compute.clone(),
+        )
+        .await
+        {
+            Ok(compute_recorded) => (Some(true), compute_recorded),
+            Err(error) => {
+                // The attempt ran whether or not its quota settles.
+                tracing::warn!(run_id = %claims.run_id, error = %error, "Failed to settle bundled runtime quota");
+                (
+                    Some(false),
+                    record_bundled_compute(state, claims, compute).await,
+                )
             }
-        }
-        (Some(finish), None) => (
-            Some(settle_bundled_quota(state, claims, &finish).await),
-            None,
-        ),
-        (None, compute) => (None, record_bundled_compute(state, claims, compute).await),
+        },
+        None => (None, record_bundled_compute(state, claims, compute).await),
     };
     ProgressUpdateResponse {
         terminal_bundle: Some(true),
@@ -494,25 +490,6 @@ async fn settle_terminal_bundle(
         compute_recorded,
         ..Default::default()
     }
-}
-
-async fn settle_bundled_quota(
-    state: &AppState,
-    claims: &ExecutionClaims,
-    finish: &QuotaFinish,
-) -> bool {
-    let settled = super::quota::finish_runtime(
-        state,
-        claims,
-        &finish.attempt_id,
-        finish.runtime_ms,
-        &finish.status,
-    )
-    .await;
-    if let Err(error) = &settled {
-        tracing::warn!(run_id = %claims.run_id, error = %error, "Failed to settle bundled runtime quota");
-    }
-    settled.is_ok()
 }
 
 /// The one account `can_read_run` lets replay this run: the run's user. Every
@@ -565,30 +542,70 @@ async fn mirror_run_update_to_sql(
     run: &ExecutionRunRecord,
     summary: Option<&RunSummary>,
 ) -> Result<bool, ApiError> {
+    mirror_run_update_to_sql_with_usage(state, store, run, summary, None)
+        .await
+        .map(|mirrored| mirrored.summary_merged)
+}
+
+struct SqlMirror {
+    summary_merged: bool,
+    /// The usage row was written, or attempted and logged, in the mirror's transaction.
+    usage_tracked: bool,
+}
+
+/// Mirrors `run` into canonical SQL when the state store lives elsewhere. A terminal run's
+/// `usage` row commits in the same transaction, in a savepoint so a refused row never undoes
+/// the mirror; when the mirror changed nothing the caller tracks usage on its own.
+async fn mirror_run_update_to_sql_with_usage(
+    state: &AppState,
+    store: &dyn ExecutionStateStore,
+    run: &ExecutionRunRecord,
+    summary: Option<&RunSummary>,
+    usage: Option<&RunUsage>,
+) -> Result<SqlMirror, ApiError> {
     let audit_context = run
         .status
         .is_terminal()
         .then(|| crate::audit::ExecutionAuditContext::from(state))
         .filter(|context| context.enabled);
     let mut persisted_row = None;
-    let mut summary_merged = false;
+    let mut mirror = SqlMirror {
+        summary_merged: false,
+        usage_tracked: false,
+    };
     if store.backend_name() != "postgres" {
-        let mirrored = PostgresStateStore::new(Arc::new(state.db.clone()))
-            .mirror_run_update_with_summary(run, summary, audit_context.is_some())
-            .await
-            .map_err(|error| {
-                ApiError::internal_error(anyhow!(
-                    "Failed to mirror run '{}' into canonical SQL: {error}",
-                    run.id
-                ))
-            })?;
+        let read_back = audit_context.is_some();
+        let (mirrored, usage_tracked) = state
+            .transaction(|txn| {
+                let (run, summary, usage) = (run.clone(), summary.cloned(), usage.cloned());
+                Box::pin(async move {
+                    let mirrored = mirror_run_update_in(txn, &run, summary.as_ref(), read_back)
+                        .await
+                        .map_err(|error| {
+                            ApiError::internal_error(anyhow!(
+                                "Failed to mirror run '{}' into canonical SQL: {error}",
+                                run.id
+                            ))
+                        })?;
+                    let usage_tracked = match (&mirrored, usage) {
+                        (MirroredRun::Applied(_), Some(usage)) => {
+                            track_execution_usage_in(txn, usage).await?;
+                            true
+                        }
+                        _ => false,
+                    };
+                    Ok::<_, ApiError>((mirrored, usage_tracked))
+                })
+            })
+            .await?;
+        mirror.usage_tracked = usage_tracked;
         if let MirroredRun::Applied(row) = mirrored {
-            summary_merged = true;
+            mirror.summary_merged = true;
             persisted_row = row;
         }
     }
     let Some(audit_context) = audit_context else {
-        return Ok(summary_merged);
+        return Ok(mirror);
     };
     let persisted = match persisted_row {
         Some(row) => row,
@@ -607,7 +624,7 @@ async fn mirror_run_update_to_sql(
         crate::entity::sea_orm_active_enums::AuditActorType::Executor,
     )
     .await?;
-    Ok(summary_merged)
+    Ok(mirror)
 }
 
 /// POST /execution/events
@@ -1062,22 +1079,66 @@ pub struct RunStatusResponse {
 // Tracking
 // ============================================================================
 
-#[allow(clippy::too_many_arguments)]
-async fn track_execution_usage(
-    db: &sea_orm::DatabaseConnection,
-    board_id: &str,
-    node_id: &str,
-    version: &str,
+/// The usage row of one finished run, keyed by the run id in `version`.
+#[derive(Clone)]
+struct RunUsage {
+    board_id: String,
+    node_id: String,
+    version: String,
     microseconds: i64,
     status: ExecutionStatus,
-    user_id: Option<&str>,
-    technical_user_id: Option<&str>,
-    app_id: &str,
-) -> Result<(), flow_like_types::Error> {
+    user_id: Option<String>,
+    technical_user_id: Option<String>,
+    app_id: String,
+}
+
+fn run_usage(claims: &ExecutionClaims, run: &ExecutionRunRecord) -> Option<RunUsage> {
+    if !run.status.is_terminal() {
+        return None;
+    }
+    let microseconds = match (run.started_at, run.completed_at) {
+        (Some(start), Some(end)) => (end - start) * 1000,
+        _ => 0,
+    };
+    let status = match run.status {
+        StateRunStatus::Completed => ExecutionStatus::Info,
+        StateRunStatus::Failed => ExecutionStatus::Error,
+        StateRunStatus::Cancelled => ExecutionStatus::Warn,
+        _ => ExecutionStatus::Info,
+    };
+    Some(RunUsage {
+        board_id: claims.board_id.clone(),
+        node_id: claims.event_id.clone().unwrap_or_default(),
+        version: claims.run_id.clone(),
+        microseconds,
+        status,
+        user_id: account_user_id(&claims.sub).map(ToOwned::to_owned),
+        technical_user_id: claims.technical_user_id.clone(),
+        app_id: claims.app_id.clone(),
+    })
+}
+
+/// [`track_execution_usage`] in a savepoint of `txn`: a refused row is logged and undone
+/// alone, and only a conflict fails the transaction.
+async fn track_execution_usage_in(
+    txn: &sea_orm::DatabaseTransaction,
+    usage: RunUsage,
+) -> Result<(), DbErr> {
+    let tracked = crate::db::savepoint::<_, _, DbErr>(txn, |sp| {
+        Box::pin(async move { track_execution_usage(sp, &usage).await })
+    })
+    .await?;
+    if let Err(e) = tracked {
+        tracing::warn!(error=%e, "Failed to track execution usage");
+    }
+    Ok(())
+}
+
+async fn track_execution_usage<C: ConnectionTrait>(db: &C, usage: &RunUsage) -> Result<(), DbErr> {
     let existing: Option<String> = execution_usage_tracking::Entity::find()
         .select_only()
         .column(execution_usage_tracking::Column::Id)
-        .filter(execution_usage_tracking::Column::Version.eq(version))
+        .filter(execution_usage_tracking::Column::Version.eq(&usage.version))
         .into_tuple()
         .one(db)
         .await?;
@@ -1090,14 +1151,14 @@ async fn track_execution_usage(
     let record = execution_usage_tracking::ActiveModel {
         id: Set(create_id()),
         instance: Set(instance),
-        board_id: Set(board_id.to_string()),
-        node_id: Set(node_id.to_string()),
-        version: Set(version.to_string()),
-        microseconds: Set(microseconds),
-        status: Set(status),
-        user_id: Set(user_id.map(ToOwned::to_owned)),
-        technical_user_id: Set(technical_user_id.map(ToOwned::to_owned)),
-        app_id: Set(Some(app_id.to_string())),
+        board_id: Set(usage.board_id.clone()),
+        node_id: Set(usage.node_id.clone()),
+        version: Set(usage.version.clone()),
+        microseconds: Set(usage.microseconds),
+        status: Set(usage.status.clone()),
+        user_id: Set(usage.user_id.clone()),
+        technical_user_id: Set(usage.technical_user_id.clone()),
+        app_id: Set(Some(usage.app_id.clone())),
         created_at: Set(now),
         updated_at: Set(now),
     };
@@ -2041,11 +2102,11 @@ mod usage_tracking_tests {
     fn execution_usage_names_only_account_users() {
         let source = include_str!("progress.rs");
         let tracked = source
-            .split_once("if let Err(e) = track_execution_usage(")
+            .split_once("fn run_usage(")
             .expect("terminal runs track their usage")
             .1;
-        let tracked = tracked.split_once(".await").expect("the call completes").0;
-        assert!(tracked.contains("account_user_id(&claims.sub),"));
+        let tracked = tracked.split_once("\n}\n").expect("the function ends").0;
+        assert!(tracked.contains("user_id: account_user_id(&claims.sub)"));
         assert!(!source.contains(concat!("execution_claim", "_user_id")));
     }
 }

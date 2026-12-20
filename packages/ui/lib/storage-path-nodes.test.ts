@@ -95,9 +95,9 @@ describe("buildStoragePathNodes", () => {
 			path: "deep/nested/report.csv",
 		});
 		expect(built?.nodes).toHaveLength(2);
-		expect(pinNamed(named(built, "child"), "child_name")?.default_value).toEqual(
-			convertJsonToUint8Array("deep/nested/report.csv"),
-		);
+		expect(
+			pinNamed(named(built, "child"), "child_name")?.default_value,
+		).toEqual(convertJsonToUint8Array("deep/nested/report.csv"));
 	});
 
 	test("short folder names survive intact", () => {
@@ -106,9 +106,9 @@ describe("buildStoragePathNodes", () => {
 			scope: "app",
 			path: "img",
 		});
-		expect(pinNamed(named(built, "child"), "child_name")?.default_value).toEqual(
-			convertJsonToUint8Array("img"),
-		);
+		expect(
+			pinNamed(named(built, "child"), "child_name")?.default_value,
+		).toEqual(convertJsonToUint8Array("img"));
 	});
 
 	test("every id is fresh, so dropping twice does not collide", () => {

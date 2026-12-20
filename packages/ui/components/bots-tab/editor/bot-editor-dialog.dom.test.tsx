@@ -88,6 +88,7 @@ interface Calls {
 	restrictionChanges: RestrictionChange[];
 	secrets: { name: string; request: IUpsertBotSecretRequest }[];
 	workspaces: string[];
+	addressChecks: string[];
 	addressClaims: { botId: string; alias: string }[];
 }
 
@@ -212,10 +213,12 @@ function fakeBackend(
 				configured: true,
 				domain: mail.domain,
 			}),
-			checkNewBotMailAddress: async (alias: string) =>
-				mail.taken?.includes(alias)
+			checkNewBotMailAddress: async (alias: string) => {
+				calls.addressChecks.push(alias);
+				return mail.taken?.includes(alias)
 					? { available: false, reason: "This address is already taken" }
-					: { available: true },
+					: { available: true };
+			},
 			claimMailAddress: async (botId: string, alias: string) => {
 				calls.addressClaims.push({ botId, alias });
 				if (mail.refuseClaim) throw new Error(mail.refuseClaim);
@@ -338,6 +341,7 @@ function noCalls() {
 		restrictionChanges: [],
 		secrets: [],
 		workspaces: [],
+		addressChecks: [],
 		addressClaims: [],
 	};
 	return calls;
@@ -694,6 +698,19 @@ describe("BotEditorDialog email address of a new bot", () => {
 		]);
 		expect(view.calls.saved.map((saved) => saved.id)).toEqual(["bot_new"]);
 		expect(view.toastWarnings()).toEqual([]);
+	});
+
+	test("a plus tag creates the bot without checking or claiming an address", async () => {
+		const view = await pickAddress({ mail }, "felix+newtag");
+		await view.click("Data & safety");
+		await view.click("Create bot");
+		await view.settle();
+		expect(view.calls.addressChecks).toEqual([]);
+		expect(view.calls.addressClaims).toEqual([]);
+		expect(view.calls.saved.map((saved) => saved.id)).toEqual(["bot_new"]);
+		expect(view.toastWarnings()).toEqual([
+			"The bot is ready, but felix+newtag couldn't be claimed as its address. Pick another one in its Details.",
+		]);
 	});
 
 	test("a refused claim still creates the bot and says where to pick another", async () => {

@@ -90,6 +90,10 @@ message Event {
   // Process-mining case-key mappings: business key name -> dot-path into the
   // invocation payload. An empty map round-trips as "not configured".
   map<string, string> correlation_mappings = 25;
+  // Keep the full per-run log table for automatic hosted runs. Absent means false.
+  optional bool keep_full_logs = 26;
+  // Instance size hosted runs use (hub `execution_tiers` id). Absent means automatic.
+  optional string execution_tier = 28;
 }
 
 // Simplified input pin metadata for events

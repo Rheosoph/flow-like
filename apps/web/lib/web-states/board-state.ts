@@ -5,6 +5,7 @@ import {
 	type IApplyFlowIrCommitResponse,
 	type IApplyFlowScriptResponse,
 	type IBoard,
+	type IBoardAssessment,
 	type IBoardMutationOptions,
 	type IBoardState,
 	type IBoardSummary,
@@ -361,6 +362,16 @@ export class WebBoardState implements IBoardState {
 		const query = include?.length ? `?include=${include.join(",")}` : "";
 		return apiGet<IBoardSummary[]>(
 			`apps/${appId}/board/summaries${query}`,
+			this.backend.auth,
+		);
+	}
+
+	async getBoardAssessment(
+		appId: string,
+		boardId: string,
+	): Promise<IBoardAssessment> {
+		return apiGet<IBoardAssessment>(
+			`apps/${appId}/board/${boardId}/assessment`,
 			this.backend.auth,
 		);
 	}

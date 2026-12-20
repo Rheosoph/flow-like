@@ -5,7 +5,7 @@
 use super::CopilotClientHandle;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::ValueType,
     variable::VariableType,
 };
@@ -27,17 +27,6 @@ impl NodeLogic for CopilotGetVersionNode {
         node.set_flowscript_name("github.copilot", "getVersion");
         node.set_receiver("client");
         node.add_icon("/flow/icons/github.svg");
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(10)
-                .set_security(10)
-                .set_performance(9)
-                .set_governance(10)
-                .set_reliability(9)
-                .set_cost(10)
-                .build(),
-        );
 
         node.add_input_pin(
             "client",
@@ -110,17 +99,6 @@ impl NodeLogic for CopilotGetModelsNode {
         node.set_flowscript_name("github.copilot", "getModels");
         node.set_receiver("client");
         node.add_icon("/flow/icons/github.svg");
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(8)
-                .set_security(8)
-                .set_performance(7)
-                .set_governance(8)
-                .set_reliability(8)
-                .set_cost(9)
-                .build(),
-        );
 
         node.add_input_pin(
             "client",
@@ -195,17 +173,6 @@ impl NodeLogic for CopilotGetAuthStatusNode {
         node.set_flowscript_name("github.copilot", "getAuthStatus");
         node.set_receiver("client");
         node.add_icon("/flow/icons/github.svg");
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(8)
-                .set_security(8)
-                .set_performance(9)
-                .set_governance(8)
-                .set_reliability(9)
-                .set_cost(10)
-                .build(),
-        );
 
         node.add_input_pin(
             "client",
@@ -291,17 +258,6 @@ impl NodeLogic for CopilotClientStatusNode {
         node.set_flowscript_name("github.copilot", "status");
         node.set_receiver("client");
         node.add_icon("/flow/icons/github.svg");
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(10)
-                .set_security(10)
-                .set_performance(10)
-                .set_governance(10)
-                .set_reliability(10)
-                .set_cost(10)
-                .build(),
-        );
 
         node.add_input_pin(
             "client",

@@ -184,7 +184,10 @@ import { Traces } from "../../components/flow/traces";
 import { UploadPlaceholderNode } from "../../components/flow/upload-placeholder-node";
 import { typeToColor } from "../../components/flow/utils";
 import { VariablesMenu } from "../../components/flow/variables/variables-menu";
-import { useBoardQualityAnalysis } from "../../hooks/use-board-quality";
+import {
+	useBoardGovernanceAnalysis,
+	useBoardQualityAnalysis,
+} from "../../hooks/use-board-quality";
 import { useCommandExecution } from "../../hooks/use-command-execution";
 import { useCopilotCommands } from "../../hooks/use-copilot-commands";
 import { useExecutionPresence } from "../../hooks/use-execution-presence";
@@ -324,7 +327,11 @@ import {
 import { useBackend } from "../../state/backend-state";
 import type { IExecuteBoardOptions } from "../../state/backend-state/board-state";
 import { useBoardOpenRequest } from "../../state/board-open-request";
-import { useBoardQualityStore } from "../../state/board-quality-state";
+import {
+	selectQualityAttention,
+	selectQualityHasErrors,
+	useBoardQualityStore,
+} from "../../state/board-quality-state";
 import {
 	boardTestSummary,
 	useBoardTestsStore,
@@ -1071,14 +1078,14 @@ function FlowBoardContent({
 		[boardTestEntries, boardTestNodeIds],
 	);
 	useBoardQualityAnalysis(boardId, board.data);
+	useBoardGovernanceAnalysis(version ? undefined : appId, boardId, board.data);
 	// Primitive selectors: a report object arrives after every settled edit, and
 	// the rail should only re-render when the numbers on its badge change.
-	const qualityAttention = useBoardQualityStore((state) => {
-		const counts = state.reports[boardId]?.counts;
-		return counts ? counts.error + counts.warning : 0;
-	});
+	const qualityAttention = useBoardQualityStore(
+		useMemo(() => selectQualityAttention(boardId), [boardId]),
+	);
 	const qualityHasErrors = useBoardQualityStore(
-		(state) => (state.reports[boardId]?.counts.error ?? 0) > 0,
+		useMemo(() => selectQualityHasErrors(boardId), [boardId]),
 	);
 	const colorMode = useMemo(
 		() => (resolvedTheme === "dark" ? "dark" : "light"),
@@ -5494,6 +5501,7 @@ function FlowBoardContent({
 			</ul>
 		) : shell.sidebar === "quality" ? (
 			<FlowQuality
+				appId={appId}
 				boardId={boardId}
 				board={board.data}
 				onFocusNode={focusNode}

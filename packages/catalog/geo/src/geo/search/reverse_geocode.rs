@@ -1,6 +1,6 @@
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     variable::VariableType,
 };
 use flow_like_types::{async_trait, geometry::GeometryKind, json::json};
@@ -109,16 +109,6 @@ impl NodeLogic for ReverseGeocodeNode {
             "Result Geometry",
             "Point returned by the geocoding service",
             Some(GeometryKind::Point),
-        );
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(7)
-                .set_security(9)
-                .set_performance(7)
-                .set_reliability(8)
-                .set_cost(10)
-                .build(),
         );
 
         node

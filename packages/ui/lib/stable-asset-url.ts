@@ -36,8 +36,18 @@ const PERSIST_THROTTLE_MS = 2000;
  */
 const EXPIRY_SAFETY_MARGIN_MS = 10 * 60 * 1000;
 
+/**
+ * A URL signed with a session credential dies with that session, whatever its
+ * stated lifetime, and the session's own deadline is not in the URL. Pinning
+ * one for at most this long after signing bounds how long a dead credential
+ * can be reused; minus the safety margin, a new signature is adopted after
+ * 30 minutes.
+ */
+const SESSION_REUSE_MS = 40 * 60 * 1000;
+
 interface StoredUrl {
 	url: string;
+	/** Until when the URL may be handed out again, not the signature's own deadline. */
 	expiresAt: number;
 	confirmed: boolean;
 	replacement?: {
@@ -109,17 +119,27 @@ function signatureExpiry(url: URL): number | undefined {
 }
 
 /**
- * Signing timestamps and signatures may change without changing the resource.
- * Everything else is identity-bearing: versions, image transforms, response
- * overrides, signed headers and credential/session identity must not collide.
+ * Signing timestamps, signatures and the signing credential may change without
+ * changing the resource. Everything else is identity-bearing: versions, image
+ * transforms, response overrides and signed headers must not collide.
+ *
+ * The credential is volatile because a serverless hub signs with whichever
+ * instance answers, each holding its own session credential: keyed by it, every
+ * listing re-pointed every image. A pinned URL whose credential dies first
+ * fails to load, and `recoverStableAssetUrl` moves to the newest signature.
  */
 const VOLATILE_SIGNATURE_PARAMS = new Set([
 	"x-amz-date",
 	"x-amz-expires",
 	"x-amz-signature",
+	"x-amz-credential",
+	"x-amz-security-token",
 	"x-goog-date",
 	"x-goog-expires",
 	"x-goog-signature",
+	"x-goog-credential",
+	"awsaccesskeyid",
+	"googleaccessid",
 	"expires",
 	"signature",
 	"se",
@@ -138,17 +158,31 @@ function assetIdentity(url: URL): string {
 	return `${url.origin}${url.pathname}${query ? `?${query}` : ""}${url.hash}`;
 }
 
+function reuseDeadline(url: URL, expiresAt: number): number {
+	const params = url.searchParams;
+	if (!params.has("X-Amz-Security-Token")) return expiresAt;
+	const signedAt = parseCompactUtc(params.get("X-Amz-Date") ?? "");
+	return signedAt === undefined
+		? expiresAt
+		: Math.min(expiresAt, signedAt + SESSION_REUSE_MS);
+}
+
 function parseSignedUrl(raw: string):
 	| {
 			key: string;
 			expiresAt: number;
+			reusableUntil: number;
 	  }
 	| undefined {
 	try {
 		const parsed = new URL(raw);
 		const expiresAt = signatureExpiry(parsed);
 		if (expiresAt === undefined) return undefined;
-		return { key: assetIdentity(parsed), expiresAt };
+		return {
+			key: assetIdentity(parsed),
+			expiresAt,
+			reusableUntil: reuseDeadline(parsed, expiresAt),
+		};
 	} catch {
 		return undefined;
 	}
@@ -173,8 +207,8 @@ function loadRegistry(): Registry {
 	if (typeof window === "undefined") return registry;
 
 	try {
-		// v1 keyed only by origin/path and could therefore collapse versions,
-		// transforms and credentials. Never carry those entries into v2.
+		// v1 keyed only by origin/path and could therefore collapse versions
+		// and transforms. Never carry those entries into v2.
 		window.localStorage.removeItem(LEGACY_STORAGE_KEY);
 		const raw = window.localStorage.getItem(STORAGE_KEY);
 		if (!raw) return registry;
@@ -190,7 +224,7 @@ function loadRegistry(): Registry {
 				signed &&
 				signed.key === key &&
 				typeof entry?.expiresAt === "number" &&
-				signed.expiresAt === entry.expiresAt &&
+				signed.reusableUntil === entry.expiresAt &&
 				entry.expiresAt - EXPIRY_SAFETY_MARGIN_MS > now
 			) {
 				registry.set(key, { ...entry, confirmed: true });
@@ -261,7 +295,7 @@ export function stableAssetUrl<T extends string | null | undefined>(raw: T): T {
 
 	const store = loadRegistry();
 	const now = Date.now();
-	const { key, expiresAt } = signed;
+	const { key, reusableUntil: expiresAt } = signed;
 
 	const known = store.get(key);
 	if (known && known.expiresAt - EXPIRY_SAFETY_MARGIN_MS > now) {
@@ -508,6 +542,54 @@ export function stabilizeMetadataEntries<A, M extends AssetBearingMetadata>(
 	entries: [A, M | undefined][],
 ): [A, M | undefined][] {
 	return entries.map(([app, metadata]) => [app, stabilizeMetadata(metadata)]);
+}
+
+/**
+ * Fields that only ever hold artwork to display. Restricted by name because an
+ * upload link and a download link for one object differ only in their
+ * signature, and collapsing them would hand an upload a read-only URL.
+ */
+const DISPLAY_MEDIA_KEY =
+	/^(avatar|icon|thumbnail|image|banner|picture|logo|cover|preview_media)(_?url)?$/i;
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+	if (typeof value !== "object" || value === null) return false;
+	const prototype = Object.getPrototypeOf(value);
+	return prototype === Object.prototype || prototype === null;
+}
+
+function stabilizeMediaIn(value: unknown, media: boolean): unknown {
+	if (typeof value === "string")
+		return media && value.startsWith("http") ? stableAssetUrl(value) : value;
+	if (Array.isArray(value)) {
+		let changed = false;
+		const next = value.map((item) => {
+			const stable = stabilizeMediaIn(item, media);
+			changed ||= stable !== item;
+			return stable;
+		});
+		return changed ? next : value;
+	}
+	if (!isPlainRecord(value)) return value;
+	let next: Record<string, unknown> | undefined;
+	for (const key of Object.keys(value)) {
+		const item = value[key];
+		const stable = stabilizeMediaIn(item, DISPLAY_MEDIA_KEY.test(key));
+		if (stable !== item) {
+			next ??= { ...value };
+			next[key] = stable;
+		}
+	}
+	return next ?? value;
+}
+
+/**
+ * Applies {@link stableAssetUrl} to every display-media field anywhere in a
+ * response, so a refetch that only re-signed avatars and icons compares equal
+ * to what is already shown. Returns `value` itself when nothing changed.
+ */
+export function stabilizeDisplayMedia<T>(value: T): T {
+	return stabilizeMediaIn(value, false) as T;
 }
 
 /** Test seam: drops both the in-memory registry and its persisted copy. */

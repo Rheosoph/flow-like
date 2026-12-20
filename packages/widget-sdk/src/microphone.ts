@@ -5,6 +5,20 @@ import type {
 	InitCapabilities,
 } from "./protocol";
 
+export const MIN_WIDGET_AUDIO_DURATION_MS = 1000;
+export const MAX_WIDGET_AUDIO_DURATION_MS = 30 * 60_000;
+export const DEFAULT_WIDGET_AUDIO_DURATION_MS = 30_000;
+/** Matches the hosted transcription limit; a recording fits one `uploadFile` call. */
+export const MAX_WIDGET_AUDIO_BYTES = 25 * 1024 * 1024;
+const AUDIO_RESULT_GRACE_MS = 15_000;
+
+export function clampWidgetAudioDuration(value: number) {
+	return Math.max(
+		MIN_WIDGET_AUDIO_DURATION_MS,
+		Math.min(MAX_WIDGET_AUDIO_DURATION_MS, value),
+	);
+}
+
 export interface WidgetAudioOptions {
 	maxDurationMs?: number;
 	signal?: AbortSignal;
@@ -63,9 +77,8 @@ export function createWidgetMicrophoneClient(
 				return Promise.reject(
 					new Error("Microphone capture is already active"),
 				);
-			const maxDurationMs = Math.max(
-				1000,
-				Math.min(60_000, options.maxDurationMs ?? 30_000),
+			const maxDurationMs = clampWidgetAudioDuration(
+				options.maxDurationMs ?? DEFAULT_WIDGET_AUDIO_DURATION_MS,
 			);
 			if (!Number.isFinite(maxDurationMs))
 				return Promise.reject(new Error("Invalid recording duration"));
@@ -85,7 +98,7 @@ export function createWidgetMicrophoneClient(
 				const timer = setTimeout(() => {
 					post("microphone:cancel", { requestId });
 					settle(requestId, new Error("Widget request timed out"));
-				}, 75_000);
+				}, maxDurationMs + AUDIO_RESULT_GRACE_MS);
 				const cleanup = () => {
 					clearTimeout(timer);
 					signal?.removeEventListener("abort", cancel);
@@ -103,11 +116,13 @@ export function createWidgetMicrophoneClient(
 			if (envelope.type !== "microphone:result") return;
 			const value = envelope.payload as MicrophoneResultPayload;
 			if (!value || typeof value.requestId !== "string") return;
+			const { status } = value;
 			if (
 				value.ok !== true ||
 				!(value.bytes instanceof ArrayBuffer) ||
 				typeof value.mimeType !== "string" ||
-				!Number.isInteger(value.status)
+				typeof status !== "number" ||
+				!Number.isInteger(status)
 			) {
 				settle(value.requestId, new Error("Microphone capture failed"));
 				return;
@@ -115,7 +130,7 @@ export function createWidgetMicrophoneClient(
 			settle(value.requestId, {
 				bytes: value.bytes,
 				mimeType: value.mimeType,
-				status: value.status!,
+				status,
 			});
 		},
 		reset() {

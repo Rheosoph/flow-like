@@ -94,6 +94,7 @@ impl NodeLogic for ListWorkflowsNode {
             "Data/GitHub/Workflows",
         );
         node.set_flowscript_name("github", "listWorkflows");
+        node.set_effects(super::READ_EFFECTS);
         node.add_icon("/flow/icons/github.svg");
 
         node.add_input_pin("exec_in", "Input", "", VariableType::Execution);
@@ -221,6 +222,7 @@ impl NodeLogic for TriggerWorkflowNode {
             "Data/GitHub/Workflows",
         );
         node.set_flowscript_name("github", "triggerWorkflow");
+        node.set_effects(super::WRITE_EFFECTS);
         node.add_icon("/flow/icons/github.svg");
         node.set_version(1);
 
@@ -382,6 +384,7 @@ impl NodeLogic for ListWorkflowRunsNode {
             "Data/GitHub/Workflows",
         );
         node.set_flowscript_name("github", "listWorkflowRuns");
+        node.set_effects(super::READ_EFFECTS);
         node.add_icon("/flow/icons/github.svg");
         node.set_version(1);
 
@@ -628,6 +631,7 @@ impl NodeLogic for GetWorkflowRunNode {
             "Data/GitHub/Workflows",
         );
         node.set_flowscript_name("github", "getWorkflowRun");
+        node.set_effects(super::READ_EFFECTS);
         node.add_icon("/flow/icons/github.svg");
 
         node.add_input_pin("exec_in", "Input", "", VariableType::Execution);
@@ -739,6 +743,7 @@ impl NodeLogic for CancelWorkflowRunNode {
             "Data/GitHub/Workflows",
         );
         node.set_flowscript_name("github", "cancelWorkflowRun");
+        node.set_effects(super::WRITE_EFFECTS);
         node.add_icon("/flow/icons/github.svg");
 
         node.add_input_pin("exec_in", "Input", "", VariableType::Execution);
@@ -844,6 +849,7 @@ impl NodeLogic for RerunWorkflowNode {
             "Data/GitHub/Workflows",
         );
         node.set_flowscript_name("github", "rerunWorkflow");
+        node.set_effects(super::WRITE_EFFECTS);
         node.add_icon("/flow/icons/github.svg");
         node.set_version(1);
 
@@ -976,6 +982,7 @@ impl NodeLogic for GetLatestWorkflowRunNode {
             "Data/GitHub/Workflows",
         );
         node.set_flowscript_name("github", "getLatestWorkflowRun");
+        node.set_effects(super::READ_EFFECTS);
         node.add_icon("/flow/icons/github.svg");
         node.set_version(2);
 

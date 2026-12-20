@@ -12,15 +12,17 @@
 //! run-private temp directory, so a handle never dangles while its run is open.
 
 use super::resources::RunResource;
+use crate::flow::cell::Cell;
 use flow_like_types::json::Map;
 use flow_like_types::{Bytes, Result, Value, anyhow, bail, tokio};
 use parking_lot::Mutex;
 use serde::de::{
     self, DeserializeOwned, DeserializeSeed, IntoDeserializer, MapAccess, SeqAccess, Visitor,
 };
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 pub const BYTES_HANDLE_KEY: &str = "$bytes";
 const BYTES_LEN_KEY: &str = "len";
@@ -409,6 +411,25 @@ impl ByteStore {
         }
     }
 
+    /// `materialize` for a shared value: copies it only when it carries handles.
+    pub async fn materialize_shared(&self, value: Arc<Value>) -> Result<Arc<Value>> {
+        match self.resolve(&value).await? {
+            Some(resolved) => Ok(Arc::new(resolved.materialize(Arc::unwrap_or_clone(value)))),
+            None => Ok(value),
+        }
+    }
+
+    /// `deserialize` for a borrowed value: copies it only when it carries handles.
+    pub async fn deserialize_ref<T: DeserializeOwned>(&self, value: &Value) -> Result<T> {
+        match self.resolve(value).await? {
+            Some(resolved) => Ok(T::deserialize(Resolved {
+                value: value.clone(),
+                bytes: &resolved,
+            })?),
+            None => Ok(T::deserialize(value)?),
+        }
+    }
+
     /// Deserialize `value`, reading each handle as the bytes it stands for.
     pub async fn deserialize<T: DeserializeOwned>(&self, value: Value) -> Result<T> {
         match self.resolve(&value).await? {
@@ -480,6 +501,87 @@ impl RunResource for ByteStore {
         state.entries.clear();
         state.resident = 0;
         state.spill_dir = None;
+    }
+}
+
+/// Whether `value` holds a byte handle anywhere, as [`ByteStore::materialize`] would find it.
+pub fn carries_handle(value: &Value) -> bool {
+    if handle_hash(value).is_some() {
+        return true;
+    }
+    match value {
+        Value::Array(items) => items.iter().any(carries_handle),
+        Value::Object(map) => map.values().any(carries_handle),
+        _ => false,
+    }
+}
+
+/// [`carries_handle`] for a cell. Typed cells hold no handles; tables render what their
+/// producer renders, which the store never minted.
+pub fn cell_carries_handle(cell: &Cell) -> bool {
+    match cell {
+        Cell::Json(value) => shared_carries_handle(value),
+        Cell::List(items) => items.iter().any(cell_carries_handle),
+        Cell::Map(fields) => fields.values().any(cell_carries_handle),
+        _ => false,
+    }
+}
+
+/// Arrays and objects with at least this many members are remembered by
+/// [`shared_carries_handle`]; smaller ones cost less to scan again.
+const REMEMBERED_FROM: usize = 64;
+const REMEMBERED: usize = 4;
+
+thread_local! {
+    static SCANNED: RefCell<ScanMemo> = const { RefCell::new(ScanMemo::new()) };
+}
+
+/// [`carries_handle`] for a shared value. The answers for the last few large values this
+/// thread scanned are kept, so a loop that reads the same array scans it once.
+///
+/// An entry holds its value weakly. The `Weak` keeps the allocation, so its address stays
+/// that value's. A value something holds a `Weak` on never changes in place: `Arc::get_mut`
+/// refuses it and `Arc::make_mut` moves it to a new allocation first. So an entry with the
+/// value's address answers for the value as it is.
+pub fn shared_carries_handle(value: &Arc<Value>) -> bool {
+    let large = match value.as_ref() {
+        Value::Array(items) => items.len() >= REMEMBERED_FROM,
+        Value::Object(map) => map.len() >= REMEMBERED_FROM,
+        _ => false,
+    };
+    if !large {
+        return carries_handle(value);
+    }
+    SCANNED.with_borrow_mut(|memo| memo.carries_handle(value))
+}
+
+struct ScanMemo {
+    entries: [Option<(Weak<Value>, bool)>; REMEMBERED],
+    next: usize,
+}
+
+impl ScanMemo {
+    const fn new() -> Self {
+        Self {
+            entries: [const { None }; REMEMBERED],
+            next: 0,
+        }
+    }
+
+    fn carries_handle(&mut self, value: &Arc<Value>) -> bool {
+        let address = Arc::as_ptr(value);
+        if let Some((_, carries)) = self
+            .entries
+            .iter()
+            .flatten()
+            .find(|(weak, _)| weak.as_ptr() == address)
+        {
+            return *carries;
+        }
+        let carries = carries_handle(value);
+        self.entries[self.next] = Some((Arc::downgrade(value), carries));
+        self.next = (self.next + 1) % REMEMBERED;
+        carries
     }
 }
 
@@ -720,6 +822,65 @@ mod tests {
                 .map(|index| (index as u8).wrapping_mul(31).wrapping_add(seed))
                 .collect::<Vec<u8>>(),
         )
+    }
+
+    fn numbers(len: usize) -> Value {
+        Value::Array((0..len as i64).map(Value::from).collect())
+    }
+
+    fn with_handle(len: usize) -> Value {
+        let mut value = numbers(len - 1);
+        value.as_array_mut().unwrap().push(handle_value(
+            &"a".repeat(HASH_HEX_LEN),
+            INLINE_BYTES_MAX + 1,
+        ));
+        value
+    }
+
+    #[test]
+    fn a_remembered_scan_answers_only_for_the_value_as_it_was() {
+        let len = REMEMBERED_FROM + 1;
+        let mut value = Arc::new(numbers(len));
+        assert!(!shared_carries_handle(&value));
+        assert!(!shared_carries_handle(&value), "read again");
+
+        let reader = value.clone();
+        *Arc::make_mut(&mut value) = with_handle(len);
+        assert!(shared_carries_handle(&value), "changed while shared");
+        assert!(
+            !shared_carries_handle(&reader),
+            "the reader keeps what it read"
+        );
+
+        drop(reader);
+        *Arc::make_mut(&mut value) = numbers(len);
+        assert!(!shared_carries_handle(&value), "changed by its only owner");
+        *Arc::make_mut(&mut value) = with_handle(len);
+        assert!(
+            shared_carries_handle(&value),
+            "changed by its only owner again"
+        );
+
+        for _ in 0..REMEMBERED * 2 {
+            let freed = Arc::new(numbers(len));
+            assert!(!shared_carries_handle(&freed));
+            drop(freed);
+            assert!(
+                shared_carries_handle(&Arc::new(with_handle(len))),
+                "a value allocated after one was freed"
+            );
+        }
+    }
+
+    #[test]
+    fn small_values_are_scanned_each_time() {
+        let len = REMEMBERED_FROM - 1;
+        for _ in 0..REMEMBERED * 2 {
+            let freed = Arc::new(numbers(len));
+            assert!(!shared_carries_handle(&freed));
+            drop(freed);
+            assert!(shared_carries_handle(&Arc::new(with_handle(len))));
+        }
     }
 
     #[tokio::test]

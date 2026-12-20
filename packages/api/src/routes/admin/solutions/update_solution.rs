@@ -1,5 +1,6 @@
 use crate::{
-    audit,
+    audit::TxnAudit,
+    audit_in,
     error::ApiError,
     mail::{EmailMessage, templates::solution_status_update},
     middleware::jwt::AppUser,
@@ -92,7 +93,26 @@ pub async fn update_solution(
 
     active.updated_at = Set(chrono::Utc::now().fixed_offset());
 
-    let updated = active.update(&state.db).await?;
+    let audit = TxnAudit::resolve(&state, &user).await;
+    let updated = state
+        .transaction(|txn| {
+            let active = active.clone();
+            let solution_id = solution_id.clone();
+            let audit = audit.clone();
+            Box::pin(async move {
+                let updated = active.update(txn).await?;
+                audit_in!(
+                    txn,
+                    audit,
+                    "admin.solution.update",
+                    "solution",
+                    solution_id,
+                    serde_json::json!({ "status": status_to_string(&updated.status) })
+                )?;
+                Ok::<_, ApiError>(updated)
+            })
+        })
+        .await?;
 
     // Send email notification if status changed
     if let Some(new_status) = new_status_value
@@ -137,14 +157,6 @@ pub async fn update_solution(
         "Solution request updated by admin"
     );
 
-    audit!(
-        state,
-        user,
-        "admin.solution.update",
-        "solution",
-        solution_id,
-        serde_json::json!({ "status": status_to_string(&updated.status) })
-    );
     Ok(Json(UpdateSolutionResponse {
         success: true,
         id: solution_id,

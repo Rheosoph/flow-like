@@ -38,32 +38,16 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { useInvalidateInvoke, useInvoke } from "../../../hooks/index";
+import { useInvalidateInvoke } from "../../../hooks/index";
 import { useIsMobile } from "../../../hooks/use-mobile";
 import { useSearch } from "../../../hooks/use-search-index";
-import { Bit } from "../../../lib/bit/bit";
-import { isNativeOnlyProviderName } from "../../../lib/bit/external-model-providers";
 import { isEuHosted } from "../../../lib/bit/hosting-region";
-import { filterHostableLlmModels } from "../../../lib/bit/local-model-filter";
-import { isMlxModelBit } from "../../../lib/bit/mlx-model-pack";
 import {
 	compareModelCapability,
 	meetsModelCapabilityMinimum,
 } from "../../../lib/bit/model-capabilities";
-import {
-	MODEL_BIT_TYPES,
-	listableModels,
-	searchAllBitsOfType,
-} from "../../../lib/bit/model-listing";
-import {
-	type ModelPrice,
-	type PriceDeployment,
-	bitPrice,
-	priceTiers,
-	priceValue,
-} from "../../../lib/bit/model-pricing";
+import { priceValue } from "../../../lib/bit/model-pricing";
 import { bitRating, compareRating } from "../../../lib/bit/model-rating";
-import { asArray } from "../../../lib/response-shape";
 import type { IBit } from "../../../lib/schema/bit/bit";
 import { IBitTypes } from "../../../lib/schema/bit/bit";
 import type { ILlmParameters } from "../../../lib/schema/bit/bit/llm-parameters";
@@ -92,12 +76,18 @@ import {
 	Slider,
 	bitModalities,
 	formatContextLength,
-	supportsRemoteEmbeddingExecution,
 } from "../../ui";
 import { Popover, PopoverContent, PopoverTrigger } from "../../ui/popover";
 import { Skeleton } from "../../ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../../ui/tooltip";
 import { AddCustomModelDialog } from "./add-custom-model-dialog";
+import {
+	MODEL_SEARCH_OPTIONS,
+	type RunFilter,
+	providerName,
+	runKind,
+	useModelCatalog,
+} from "./use-model-catalog";
 
 type SortOption =
 	| "updated"
@@ -109,7 +99,6 @@ type SortOption =
 	| "reasoning"
 	| "coding";
 type ViewMode = "grid" | "list";
-type RunFilter = "hosted" | "local" | "ownKey";
 type PriceFilter = "any" | "free" | "low";
 type RatingFilter = "any" | "good" | "top";
 type InputFilter = Extract<Modality, "text" | "image" | "audio" | "series">;
@@ -131,37 +120,6 @@ const NO_CAPABILITY_FILTERS: Record<string, number> = Object.fromEntries(
 
 const LLM_LIKE_TYPES = new Set([IBitTypes.Llm, IBitTypes.Vlm]);
 
-function providerName(bit: IBit): string {
-	return (
-		(bit.parameters as ILlmParameters | undefined)?.provider?.provider_name ??
-		""
-	);
-}
-
-function isHostedModel(bit: IBit): boolean {
-	if (isNativeOnlyProviderName(providerName(bit))) return false;
-	// An MLX root looks artifact-free but downloads its inline manifest locally,
-	// so it is never hosted — and never runnable in the browser.
-	if (isMlxModelBit(bit)) return false;
-	return (
-		(bit.dependencies?.length ?? 0) === 0 &&
-		((bit.size ?? 0) === 0 || !bit.download_link)
-	);
-}
-
-/** The catalog's own view of where a model runs, before a card resolves its pack size. */
-function catalogDeployment(bit: IBit): PriceDeployment {
-	if (bit.type === IBitTypes.Forecasting) return "native";
-	if (isHostedModel(bit) || supportsRemoteEmbeddingExecution(bit))
-		return "hosted";
-	return "local";
-}
-
-function runKind(bit: IBit, price: ModelPrice): RunFilter {
-	if (price.kind === "ownKey") return "ownKey";
-	return catalogDeployment(bit) === "hosted" ? "hosted" : "local";
-}
-
 interface AIModelPageProps {
 	webMode?: boolean;
 }
@@ -181,11 +139,17 @@ export function AIModelPage({ webMode = false }: AIModelPageProps) {
 	const backend = useBackend();
 	const invalidate = useInvalidateInvoke();
 	const isMobile = useIsMobile();
-	const profile = useInvoke(
-		backend.userState.getProfile,
-		backend.userState,
-		[],
-	);
+	const {
+		profile,
+		foundBits,
+		customBitIds,
+		hostableBits,
+		catalogBits,
+		prices,
+		tiers,
+		profileBitIds,
+		isMine,
+	} = useModelCatalog({ webMode });
 	const [customDialogOpen, setCustomDialogOpen] = useState(false);
 	const [editingCustomBit, setEditingCustomBit] = useState<IBit | null>(null);
 	const [deleteCustomTarget, setDeleteCustomTarget] = useState<IBit | null>(
@@ -193,7 +157,6 @@ export function AIModelPage({ webMode = false }: AIModelPageProps) {
 	);
 	const [selectedModel, setSelectedModel] = useState<IBit | null>(null);
 	const [searchTerm, setSearchTerm] = useState("");
-	const [blacklist, setBlacklist] = useState(new Set<string>());
 	const [installedBits, setInstalledBits] = useState<Set<string>>(new Set());
 	const [viewMode, setViewMode] = useState<ViewMode>("grid");
 	const [sortBy, setSortBy] = useState<SortOption>("updated");
@@ -212,94 +175,6 @@ export function AIModelPage({ webMode = false }: AIModelPageProps) {
 	const [capabilityFilters, setCapabilityFilters] = useState(
 		NO_CAPABILITY_FILTERS,
 	);
-
-	const foundBits = useInvoke(
-		searchAllBitsOfType,
-		backend.bitState,
-		[MODEL_BIT_TYPES],
-		typeof profile.data !== "undefined",
-		[profile.data?.id ?? ""],
-	);
-
-	const customBits = useInvoke(
-		backend.bitState.listCustomBits,
-		backend.bitState,
-		[],
-		typeof profile.data !== "undefined",
-		[profile.data?.id ?? ""],
-	);
-
-	const customBitIds = useMemo(
-		() => new Set(asArray(customBits.data).map((bit) => bit.id)),
-		[customBits.data],
-	);
-
-	const allBits = useMemo(() => {
-		const merged = new Map<string, IBit>();
-		for (const bit of listableModels(asArray(foundBits.data)))
-			merged.set(bit.id, bit);
-		for (const bit of asArray(customBits.data)) merged.set(bit.id, bit);
-		return Array.from(merged.values());
-	}, [foundBits.data, customBits.data]);
-
-	const {
-		canHostLlamaCPP,
-		canHostMLX,
-		canUseNativeAgentProviders,
-		deviceModels,
-	} = backend.capabilities();
-	const hostableBits = useMemo(
-		() =>
-			filterHostableLlmModels(allBits, {
-				canHostLlamaCPP,
-				canHostMLX,
-				canUseNativeAgentProviders: !webMode && canUseNativeAgentProviders,
-				deviceModels,
-			}),
-		[
-			allBits,
-			canHostLlamaCPP,
-			canHostMLX,
-			canUseNativeAgentProviders,
-			deviceModels,
-			webMode,
-		],
-	);
-
-	useEffect(() => {
-		if (!foundBits.data) return;
-		let cancelled = false;
-		// Best effort: a model whose dependencies cannot be resolved must not
-		// take down the whole catalog page with an unhandled rejection.
-		void Promise.allSettled(
-			asArray(foundBits.data)
-				.filter((bit) => bit.type === IBitTypes.ImageEmbedding)
-				.map((bit) =>
-					Bit.fromObject(bit).setBackend(backend).fetchDependencies(),
-				),
-		).then((dependencies) => {
-			if (cancelled) return;
-			setBlacklist(
-				new Set(
-					dependencies.flatMap((result) => {
-						if (result.status === "rejected") {
-							console.warn(
-								"Failed to resolve image embedding dependencies",
-								result.reason,
-							);
-							return [];
-						}
-						return (result.value.bits ?? [])
-							.filter((bit) => bit.type !== IBitTypes.ImageEmbedding)
-							.map((bit) => bit.id);
-					}),
-				),
-			);
-		});
-		return () => {
-			cancelled = true;
-		};
-	}, [backend, foundBits.data]);
 
 	useEffect(() => {
 		if (hostableBits.length === 0 || !profile.data) return;
@@ -320,66 +195,7 @@ export function AIModelPage({ webMode = false }: AIModelPageProps) {
 		};
 	}, [hostableBits, profile.data, backend.bitState]);
 
-	const catalogBits = useMemo(
-		() =>
-			hostableBits.filter((bit) => {
-				if (blacklist.has(bit.id) || bit.meta?.en === undefined) return false;
-				// The web app only lists chat and decision models it can host.
-				if (
-					webMode &&
-					(LLM_LIKE_TYPES.has(bit.type) || bit.type === IBitTypes.SystemOne)
-				)
-					return isHostedModel(bit);
-				return true;
-			}),
-		[hostableBits, blacklist, webMode],
-	);
-
-	const prices = useMemo(
-		() =>
-			new Map(
-				catalogBits.map((bit) => [
-					bit.id,
-					bitPrice(bit, catalogDeployment(bit)),
-				]),
-			),
-		[catalogBits],
-	);
-	const tiers = useMemo(
-		() =>
-			priceTiers(
-				catalogBits.map((bit) => ({
-					id: bit.id,
-					type: bit.type,
-					price: prices.get(bit.id) ?? { kind: "unlisted" },
-				})),
-			),
-		[catalogBits, prices],
-	);
-
-	const searchedBits = useSearch(catalogBits, searchTerm, {
-		fields: [
-			"meta.en.name",
-			"meta.en.description",
-			"meta.en.long_description",
-			"meta.en.tags",
-			"id",
-			"type",
-			"authors",
-			"file_name",
-			"hub",
-			"parameters.provider.provider_name",
-			"parameters.provider.model_id",
-		],
-		boost: {
-			"meta.en.name": 4,
-			id: 2,
-			"parameters.provider.provider_name": 2,
-			type: 1.5,
-			"meta.en.description": 1,
-			"meta.en.long_description": 0.5,
-		},
-	});
+	const searchedBits = useSearch(catalogBits, searchTerm, MODEL_SEARCH_OPTIONS);
 
 	const providers = useMemo(
 		() =>
@@ -397,21 +213,6 @@ export function AIModelPage({ webMode = false }: AIModelPageProps) {
 				),
 			),
 		[catalogBits],
-	);
-
-	const profileBitIds = useMemo(
-		() => new Set(profile.data?.bits?.map((id) => id.split(":").pop()) ?? []),
-		[profile.data],
-	);
-
-	/**
-	 * Custom bits are a user-owned library — the whole catalog lists them so
-	 * credentials are entered once — but a model only counts as "mine" once it
-	 * is added to the active profile, exactly like a public bit.
-	 */
-	const isMine = useCallback(
-		(bit: IBit) => profileBitIds.has(bit.id),
-		[profileBitIds],
 	);
 
 	const filteredModels = useMemo(() => {

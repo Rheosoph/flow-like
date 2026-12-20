@@ -1,19 +1,18 @@
 //! Static board scan that derives EU AI Act [`Signals`] for an app without
 //! executing anything. Inspects each board's nodes to detect model-bearing
-//! nodes, capability categories (chatbot/GenAI/biometric/scraping) and reads
-//! cached board scores for the security/governance posture. See
+//! nodes, capability categories (chatbot/GenAI/biometric/scraping) and assesses
+//! the boards for the security/governance posture. See
 //! todo/EU-AI.md §1.4 and §2.1.
 
 use super::questionnaire::{Classification, classify};
-use super::signals::{CapabilitySignals, DetectedModel, Signals};
-use crate::entity::app_board_score;
+use super::signals::{CapabilitySignals, DetectedModel, Signals, min_board_points};
+use crate::routes::app::board::assessment::{app_wasm_nodes, assess_boards, facts_with};
 use crate::state::AppState;
 use flow_like::app::{App, AppCategory};
 use flow_like::flow::board::Board;
 use flow_like::flow::node::Node;
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// Node `name` for the dynamic "Find Model" selector.
 const FIND_MODEL_NODE: &str = "ai_generative_find_model";
@@ -162,10 +161,9 @@ fn dedup_models(models: Vec<DetectedModel>) -> Vec<DetectedModel> {
     map.into_values().collect()
 }
 
-/// Run a full static scan of an app's boards and combine with cached board
-/// scores to produce [`Signals`]. Loads each board via the master credentials
-/// (caller already authorised). Best-effort: a board that fails to load is
-/// skipped rather than aborting the scan.
+/// Run a full static scan of an app's boards and assess them to produce [`Signals`]. Loads
+/// each board via the master credentials (caller already authorised). Best-effort: a board
+/// that fails to load is skipped rather than aborting the scan.
 pub async fn scan_app_signals(
     state: &AppState,
     sub: &str,
@@ -174,6 +172,8 @@ pub async fn scan_app_signals(
 ) -> flow_like_types::Result<Signals> {
     let mut acc = ScanAccumulator::default();
     let mut board_scan_complete = true;
+    let wasm_nodes = app_wasm_nodes(state, app_id).await;
+    let mut facts = HashMap::with_capacity(app.boards.len());
 
     for board_id in &app.boards {
         let board = match state.master_board(sub, app_id, board_id, state, None).await {
@@ -185,17 +185,17 @@ pub async fn scan_app_signals(
             }
         };
         scan_board(&board, &mut acc);
+        facts.insert(board_id.clone(), facts_with(state, &wasm_nodes, &board));
     }
 
-    // Board scores -> MIN security / governance across boards.
-    let scores = app_board_score::Entity::find()
-        .filter(app_board_score::Column::AppId.eq(app_id))
-        .all(&state.db)
+    let assessments = assess_boards(state, app_id, &facts)
         .await
-        .unwrap_or_default();
-
-    let min_security = scores.iter().map(|s| s.security).min();
-    let min_governance = scores.iter().map(|s| s.governance).min();
+        .unwrap_or_else(|error| {
+            tracing::warn!(%app_id, ?error, "ai-act scan: board assessment unavailable");
+            HashMap::new()
+        });
+    let (min_security, min_governance) =
+        min_board_points(assessments.values().map(|assessment| &assessment.grades));
 
     let primary_category = app
         .primary_category

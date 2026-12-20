@@ -49,7 +49,9 @@ use sea_orm::{
     prelude::DateTimeWithTimeZone,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::sync::Arc;
 use utoipa::ToSchema;
 
 /// Telegram server IP ranges (CIDR notation)
@@ -1348,7 +1350,7 @@ pub struct TriggerResponse {
 /// is deliberate — the common failures here (orphaned schedule, sink-type
 /// mismatch, expired PAT) are exactly the ones where the sink is unusable but
 /// the event still knows which board the user meant.
-async fn record_trigger_rejection(
+pub(super) async fn record_trigger_rejection(
     state: &AppState,
     event_id: &str,
     stage: rejection::RejectionStage,
@@ -1418,7 +1420,19 @@ pub async fn trigger_event(
     event: flow_like::flow::event::Event,
     input: TriggerEventInput,
 ) -> FlResult<TriggerResponse> {
-    trigger_event_dispatch(state, sink, event, input, create_id(), false).await
+    trigger_event_dispatch(state, sink, event, input, create_id(), false, false).await
+}
+
+/// A run a push trigger started under the run id it reserved for its Event. The executor token
+/// is marked so the run's end can start the follow-up run.
+pub(crate) async fn trigger_push_run(
+    state: &AppState,
+    sink: event_sink::Model,
+    event: flow_like::flow::event::Event,
+    input: TriggerEventInput,
+    run_id: String,
+) -> FlResult<TriggerResponse> {
+    trigger_event_dispatch(state, sink, event, input, run_id, false, true).await
 }
 
 /// Durable transports retain one run identity across delivery retries.
@@ -1429,7 +1443,7 @@ pub(crate) async fn trigger_event_with_run_id(
     input: TriggerEventInput,
     run_id: String,
 ) -> FlResult<TriggerResponse> {
-    trigger_event_dispatch(state, sink, event, input, run_id, true).await
+    trigger_event_dispatch(state, sink, event, input, run_id, true, false).await
 }
 
 /// Who a programmatic fire runs as.
@@ -1551,6 +1565,7 @@ async fn trigger_event_dispatch(
     input: TriggerEventInput,
     run_id: String,
     retry_dispatch: bool,
+    push_trigger: bool,
 ) -> FlResult<TriggerResponse> {
     // Check JWT is configured
     if !is_jwt_configured() {
@@ -1570,6 +1585,12 @@ async fn trigger_event_dispatch(
             }
         },);
     let actor_user_id = actor_user_id?;
+    if crate::app_activity::sink_fire_is_activity(
+        &sink.sink_type,
+        matches!(actor, FireActor::Person(_)),
+    ) {
+        crate::app_activity::touch(state, &sink.app_id);
+    }
     let executor_subject = actor_user_id
         .clone()
         .unwrap_or_else(|| format!("sink:{}", sink.id));
@@ -1625,6 +1646,11 @@ async fn trigger_event_dispatch(
         ttl_seconds: Some(24 * 60 * 60),
         shadow: None,
     })?;
+    let executor_jwt = if push_trigger {
+        crate::execution::bind_push_trigger(&executor_jwt)?
+    } else {
+        executor_jwt
+    };
 
     // The sink's saved grants, refreshed and written back, under a person's own sign-ins.
     let oauth_tokens = run_oauth_tokens(
@@ -1707,6 +1733,15 @@ async fn trigger_event_dispatch(
         ))),
         nodes: Set(None),
         logs_count: Set(None),
+        logs_not_kept: Set(None),
+        execution_tier: Set(None),
+        host_kind: Set(None),
+        memory_peak_mb: Set(None),
+        memory_limit_mb: Set(None),
+        memory_exhausted: Set(None),
+        retry_of_run_id: Set(None),
+        retried_as_run_id: Set(None),
+        tier_change: Set(None),
     };
 
     // Insert run record. Fresh non-retry dispatches hold a brand-new cuid and skip
@@ -1746,6 +1781,17 @@ async fn trigger_event_dispatch(
         }
     };
     crate::audit::record_execution_dispatch_for(state, &run_model, "sink").await?;
+
+    let request = match defer_to_batch(request) {
+        Ok(()) => {
+            return Ok(TriggerResponse {
+                triggered: true,
+                run_id: Some(run_id),
+                message: "Event queued for batch dispatch".to_string(),
+            });
+        }
+        Err(request) => request,
+    };
 
     // Dispatch (fire and forget for programmatic triggers)
     // Use async dispatch which respects ASYNC_EXECUTION_BACKEND config
@@ -1900,6 +1946,9 @@ pub async fn trigger_http(
         resolve_wasm_packages(&state, &app_id),
     );
     let actor_user_id = actor_user_id?;
+    if crate::app_activity::sink_fire_is_activity(&sink.sink_type, false) {
+        crate::app_activity::touch(&state, &sink.app_id);
+    }
     let executor_subject = actor_user_id
         .clone()
         .unwrap_or_else(|| format!("sink:{}", sink.id));
@@ -2072,6 +2121,15 @@ pub async fn trigger_http(
         ))),
         nodes: Set(None),
         logs_count: Set(None),
+        logs_not_kept: Set(None),
+        execution_tier: Set(None),
+        host_kind: Set(None),
+        memory_peak_mb: Set(None),
+        memory_limit_mb: Set(None),
+        memory_exhausted: Set(None),
+        retry_of_run_id: Set(None),
+        retried_as_run_id: Set(None),
+        tier_change: Set(None),
     };
 
     tracing::info!(run_id = %run_id, "Dispatching HTTP sink");
@@ -2551,6 +2609,15 @@ pub async fn trigger_telegram(
         ))),
         nodes: Set(None),
         logs_count: Set(None),
+        logs_not_kept: Set(None),
+        execution_tier: Set(None),
+        host_kind: Set(None),
+        memory_peak_mb: Set(None),
+        memory_limit_mb: Set(None),
+        memory_exhausted: Set(None),
+        retry_of_run_id: Set(None),
+        retried_as_run_id: Set(None),
+        tier_change: Set(None),
     };
 
     tracing::info!(run_id = %run_id, "Dispatching Telegram webhook (async)");
@@ -2927,6 +2994,15 @@ pub async fn trigger_discord(
         ))),
         nodes: Set(None),
         logs_count: Set(None),
+        logs_not_kept: Set(None),
+        execution_tier: Set(None),
+        host_kind: Set(None),
+        memory_peak_mb: Set(None),
+        memory_limit_mb: Set(None),
+        memory_exhausted: Set(None),
+        retry_of_run_id: Set(None),
+        retried_as_run_id: Set(None),
+        tier_change: Set(None),
     };
 
     tracing::info!(run_id = %run_id, "Dispatching Discord webhook (async)");
@@ -3514,27 +3590,32 @@ pub(crate) fn mark_sink_token_revoked(jti: &str) {
     REVOKED_SINK_TOKENS.insert(jti.to_string(), ());
 }
 
-/// Check if a sink token has been revoked
-async fn is_token_revoked(db: &sea_orm::DatabaseConnection, jti: &str) -> Result<bool, ApiError> {
+/// Whether the registered sink token `jti` is revoked; `None` for a token never registered.
+async fn registered_revocation(
+    db: &sea_orm::DatabaseConnection,
+    jti: &str,
+) -> Result<Option<bool>, ApiError> {
     use crate::entity::sink_token;
     use sea_orm::EntityTrait;
 
     if REVOKED_SINK_TOKENS.contains_key(jti) {
-        return Ok(true);
+        return Ok(Some(true));
     }
 
     let token = sink_token::Entity::find_by_id(jti)
         .one(db)
         .await
-        .map_err(|e| ApiError::internal_error(anyhow!("Database error: {}", e)))?;
+        .map_err(|e| ApiError::internal_error(anyhow!("Sink token {jti} lookup: {e}")))?;
+    if token.as_ref().is_some_and(|token| token.revoked) {
+        REVOKED_SINK_TOKENS.insert(jti.to_string(), ());
+    }
+    Ok(token.map(|token| token.revoked))
+}
 
-    match token {
-        Some(t) => {
-            if t.revoked {
-                REVOKED_SINK_TOKENS.insert(jti.to_string(), ());
-            }
-            Ok(t.revoked)
-        }
+/// Check if a sink token has been revoked
+async fn is_token_revoked(db: &sea_orm::DatabaseConnection, jti: &str) -> Result<bool, ApiError> {
+    match registered_revocation(db, jti).await? {
+        Some(revoked) => Ok(revoked),
         // If token not found in DB, it's either an old token (pre-registration system)
         // or an invalid jti. We allow it for backward compatibility but log a warning.
         None => {
@@ -3542,6 +3623,44 @@ async fn is_token_revoked(db: &sea_orm::DatabaseConnection, jti: &str) -> Result
             Ok(false)
         }
     }
+}
+
+/// The bearer token of a sink service request.
+fn service_bearer(headers: &HeaderMap) -> Result<&str, ApiError> {
+    crate::middleware::jwt::viewer_authorization(headers)
+        .ok_or_else(|| ApiError::unauthorized("Missing Authorization header"))?
+        .strip_prefix("Bearer ")
+        .ok_or_else(|| ApiError::unauthorized("Invalid Authorization header format"))
+}
+
+/// The claims of an ingress service token: scoped to `sink_type`, registered and not revoked.
+/// Ingress routes refuse tokens minted before registration existed, so revoking one stops it
+/// at once. `disabled` answers when the platform has no sink secret.
+pub(crate) async fn authenticate_registered(
+    state: &AppState,
+    headers: &HeaderMap,
+    sink_type: &str,
+    disabled: &'static str,
+) -> Result<SinkTriggerClaims, ApiError> {
+    let token = service_bearer(headers)?;
+    let secret = state
+        .sink_secret
+        .as_deref()
+        .ok_or_else(|| ApiError::forbidden(disabled))?;
+    let claims = validate_sink_trigger_jwt(token, secret)?;
+    if !claims.sink_types.iter().any(|allowed| allowed == sink_type) {
+        return Err(ApiError::forbidden(format!(
+            "Token is not scoped to {sink_type}"
+        )));
+    }
+    let jti = claims
+        .jti
+        .as_deref()
+        .ok_or_else(|| ApiError::unauthorized("A registered sink token is required"))?;
+    if registered_revocation(&state.db, jti).await? != Some(false) {
+        return Err(ApiError::unauthorized("Sink token is revoked or unknown"));
+    }
+    Ok(claims)
 }
 
 /// Refuses a sink service token an admin revoked. Every route a sink service calls asks this:
@@ -3614,21 +3733,39 @@ pub async fn trigger_service(
     headers: HeaderMap,
     Json(request): Json<ServiceTriggerRequest>,
 ) -> Result<Json<ServiceTriggerResponse>, ApiError> {
-    // Extract and validate Bearer token
-    let auth_header = crate::middleware::jwt::viewer_authorization(&headers)
-        .ok_or_else(|| ApiError::unauthorized("Missing Authorization header"))?;
+    let (token, claims) = authenticate_service(&state, &headers).await?;
+    let idempotency_header = headers
+        .get("idempotency-key")
+        .and_then(|header| header.to_str().ok())
+        .filter(|key| !key.is_empty());
+    fire_authenticated(&state, &token, &claims, idempotency_header, request)
+        .await
+        .map(Json)
+}
 
-    let token = auth_header
-        .strip_prefix("Bearer ")
-        .ok_or_else(|| ApiError::unauthorized("Invalid Authorization header format"))?;
-
+/// The service token of a request, checked and not revoked.
+pub(super) async fn authenticate_service(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Result<(String, SinkTriggerClaims), ApiError> {
+    let token = service_bearer(headers)?;
     let sink_secret = state
         .sink_secret
         .as_deref()
         .ok_or_else(|| ApiError::internal_error(anyhow!("SINK_SECRET not configured")))?;
     let claims = validate_sink_trigger_jwt(token, sink_secret)?;
     ensure_not_revoked(&state.db, &claims).await?;
+    Ok((token.to_string(), claims))
+}
 
+/// One service fire after authentication: every per-fire check, then the run.
+pub(super) async fn fire_authenticated(
+    state: &AppState,
+    token: &str,
+    claims: &SinkTriggerClaims,
+    idempotency_header: Option<&str>,
+    request: ServiceTriggerRequest,
+) -> Result<ServiceTriggerResponse, ApiError> {
     // Check if this JWT is allowed to trigger this sink type
     if !claims.sink_types.contains(&request.sink_type) {
         tracing::warn!(
@@ -3643,9 +3780,7 @@ pub async fn trigger_service(
     }
 
     if let Some(task_id) = crate::bot_host::task_schedules::task_of(&request.event_id) {
-        return fire_bot_task(&state, &claims, &request, task_id)
-            .await
-            .map(Json);
+        return fire_bot_task(state, claims, &request, task_id).await;
     }
 
     // On or off: only a missing sink is the 404 that makes the AWS scheduler delete the
@@ -3661,7 +3796,7 @@ pub async fn trigger_service(
         None => {
             let reason = format!("No active sink found for event {}", request.event_id);
             let _ = record_trigger_rejection(
-                &state,
+                state,
                 &request.event_id,
                 rejection::RejectionStage::Trigger,
                 &reason,
@@ -3687,7 +3822,7 @@ pub async fn trigger_service(
             request.event_id, sink.sink_type, request.sink_type
         );
         let _ = record_trigger_rejection(
-            &state,
+            state,
             &request.event_id,
             rejection::RejectionStage::Trigger,
             &reason,
@@ -3711,15 +3846,12 @@ pub async fn trigger_service(
 
     // Both cache layers share a credential- and operation-bound key. Check
     // current authorization before replaying a previous dispatch response.
-    let idempotency_key = headers
-        .get("idempotency-key")
-        .and_then(|header| header.to_str().ok())
-        .filter(|key| !key.is_empty())
+    let idempotency_key = idempotency_header
         .map(|key| scoped_trigger_idempotency_key(token, &sink.app_id, &request, key));
     if let Some(ref key) = idempotency_key
         && let Some(cached) = state.trigger_idempotency.get(key)
     {
-        return Ok(Json(cached));
+        return Ok(cached);
     }
 
     if !sink.active {
@@ -3728,7 +3860,7 @@ pub async fn trigger_service(
             app_id = %sink.app_id,
             "Service trigger: the event's trigger is off, not dispatched"
         );
-        return Ok(Json(ServiceTriggerResponse::inactive()));
+        return Ok(ServiceTriggerResponse::inactive());
     }
 
     // Check device claim and load the event concurrently to save one DB round trip on
@@ -3751,7 +3883,7 @@ pub async fn trigger_service(
             sink_type = %sink.sink_type,
             "Service trigger: a device runs this schedule or bot, not dispatched"
         );
-        return Ok(Json(ServiceTriggerResponse::runs_on_device()));
+        return Ok(ServiceTriggerResponse::runs_on_device());
     }
 
     // Get the event to access its config for additional payload
@@ -3770,14 +3902,14 @@ pub async fn trigger_service(
     let merged_payload = merge_payloads(event_payload, request.payload);
 
     let claim = match idempotency_key.as_deref() {
-        Some(key) => claim_trigger_idempotency(&state, key, &request.event_id).await,
+        Some(key) => claim_trigger_idempotency(state, key, &request.event_id).await,
         None => IdempotencyClaim::Unreserved,
     };
     if let IdempotencyClaim::Replay(response) = claim {
         if let Some(key) = idempotency_key {
             state.trigger_idempotency.insert(key, response.clone());
         }
-        return Ok(Json(response));
+        return Ok(response);
     }
 
     tracing::info!(
@@ -3789,7 +3921,7 @@ pub async fn trigger_service(
 
     // Use the existing trigger_event utility
     let response = match trigger_event(
-        &state,
+        state,
         sink,
         event,
         TriggerEventInput {
@@ -3815,7 +3947,7 @@ pub async fn trigger_service(
         Ok(result) => {
             tracing::error!(message = %result.message, "Service trigger was not dispatched");
             let _ = record_trigger_rejection(
-                &state,
+                state,
                 &request.event_id,
                 rejection::RejectionStage::Dispatch,
                 &result.message,
@@ -3840,9 +3972,9 @@ pub async fn trigger_service(
             // Recorded by the run-as check. Not replayed, so the scheduler's retry asks again.
             Some(error) if error.public_code() == SINK_RUN_AS_UNAVAILABLE => {
                 release_trigger_claim(&claim, idempotency_key.as_deref()).await;
-                return Ok(Json(ServiceTriggerResponse::failed(
+                return Ok(ServiceTriggerResponse::failed(
                     error.public_message().unwrap_or("Try again later"),
-                )));
+                ));
             }
             // Recorded, and the sink paused, by the run-as check.
             Some(error) if is_run_as_refusal(error) => ServiceTriggerResponse::refused(),
@@ -3850,7 +3982,7 @@ pub async fn trigger_service(
                 tracing::error!(error = %e, "Service trigger failed");
                 let reason = e.to_string();
                 let run_id = record_trigger_rejection(
-                    &state,
+                    state,
                     &request.event_id,
                     rejection::RejectionStage::Trigger,
                     &reason,
@@ -3871,15 +4003,115 @@ pub async fn trigger_service(
     };
 
     if let Some(key) = idempotency_key {
-        state
-            .trigger_idempotency
-            .insert(key.clone(), response.clone());
-        if let IdempotencyClaim::Owned(cache) = claim {
-            publish_trigger_result(&cache, &key, &response).await;
-        }
+        let Some((key, claim)) = park_until_dispatched(&response, key, claim) else {
+            return Ok(response);
+        };
+        finish_idempotency(state, key, claim, &response).await;
     }
 
-    Ok(Json(response))
+    Ok(response)
+}
+
+/// Records a finished fire's response for replays on any replica.
+async fn finish_idempotency(
+    state: &AppState,
+    key: String,
+    claim: IdempotencyClaim,
+    response: &ServiceTriggerResponse,
+) {
+    state
+        .trigger_idempotency
+        .insert(key.clone(), response.clone());
+    if let IdempotencyClaim::Owned(cache) = claim {
+        publish_trigger_result(&cache, &key, response).await;
+    }
+}
+
+/// The runs of one batch of fires whose dispatch waits for the rest of the batch, and the
+/// idempotency records that wait for their dispatch.
+#[derive(Default)]
+pub(super) struct FireBatch {
+    requests: Vec<DispatchRequest>,
+    parked: HashMap<String, (String, IdempotencyClaim, ServiceTriggerResponse)>,
+}
+
+pub(super) type SharedFireBatch = Arc<std::sync::Mutex<FireBatch>>;
+
+tokio::task_local! {
+    pub(super) static FIRE_BATCH: SharedFireBatch;
+}
+
+fn lock_batch(batch: &SharedFireBatch) -> std::sync::MutexGuard<'_, FireBatch> {
+    batch
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Hands the request to the batch of the fire being served, if there is one. Without a batch
+/// the request comes back to be dispatched on its own.
+fn defer_to_batch(request: DispatchRequest) -> Result<(), DispatchRequest> {
+    let mut slot = Some(request);
+    let _ = FIRE_BATCH.try_with(|batch| {
+        if let Some(request) = slot.take() {
+            lock_batch(batch).requests.push(request);
+        }
+    });
+    slot.map_or(Ok(()), Err)
+}
+
+/// Keeps a deferred run's idempotency record back until its dispatch is known. Anything else
+/// is handed straight back.
+fn park_until_dispatched(
+    response: &ServiceTriggerResponse,
+    key: String,
+    claim: IdempotencyClaim,
+) -> Option<(String, IdempotencyClaim)> {
+    let Some(run_id) = response.run_id.as_ref().filter(|_| response.success) else {
+        return Some((key, claim));
+    };
+    let mut parked = Some((key, claim));
+    let _ = FIRE_BATCH.try_with(|batch| {
+        let mut batch = lock_batch(batch);
+        if batch
+            .requests
+            .iter()
+            .any(|request| &request.run_id == run_id)
+            && let Some((key, claim)) = parked.take()
+        {
+            batch
+                .parked
+                .insert(run_id.clone(), (key, claim, response.clone()));
+        }
+    });
+    parked
+}
+
+impl FireBatch {
+    pub(super) fn take_requests(&mut self) -> Vec<DispatchRequest> {
+        std::mem::take(&mut self.requests)
+    }
+}
+
+/// Settles the idempotency record of a deferred run once its dispatch is known: a dispatched
+/// run replays its response, an undispatched one frees the key so the retry fires again.
+pub(super) async fn settle_parked(
+    state: &AppState,
+    batch: &SharedFireBatch,
+    run_id: &str,
+    dispatched: bool,
+) {
+    let Some((key, claim, response)) = lock_batch(batch).parked.remove(run_id) else {
+        return;
+    };
+    if dispatched {
+        finish_idempotency(state, key, claim, &response).await;
+    } else {
+        release_trigger_claim(&claim, Some(&key)).await;
+    }
+}
+
+pub(super) fn drain_batch(batch: &SharedFireBatch) -> Vec<DispatchRequest> {
+    lock_batch(batch).take_requests()
 }
 
 /// A bot task's schedule calling: only a cron token for every app may fire one. A task that is
@@ -3935,20 +4167,7 @@ pub async fn get_cron_sinks(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Result<Json<Vec<CronScheduleInfo>>, ApiError> {
-    // Extract and validate Bearer token
-    let auth_header = crate::middleware::jwt::viewer_authorization(&headers)
-        .ok_or_else(|| ApiError::unauthorized("Missing Authorization header"))?;
-
-    let token = auth_header
-        .strip_prefix("Bearer ")
-        .ok_or_else(|| ApiError::unauthorized("Invalid Authorization header format"))?;
-
-    let sink_secret = state
-        .sink_secret
-        .as_deref()
-        .ok_or_else(|| ApiError::internal_error(anyhow!("SINK_SECRET not configured")))?;
-    let claims = validate_sink_trigger_jwt(token, sink_secret)?;
-    ensure_not_revoked(&state.db, &claims).await?;
+    let (_, claims) = authenticate_service(&state, &headers).await?;
 
     // Only allow tokens with cron access to list schedules
     if !claims.sink_types.contains(&"cron".to_string()) {
@@ -4049,20 +4268,7 @@ pub async fn get_sink_configs(
     headers: HeaderMap,
     axum::extract::Query(query): axum::extract::Query<SinkConfigsQuery>,
 ) -> Result<Json<Vec<SinkConfigInfo>>, ApiError> {
-    // Extract and validate Bearer token
-    let auth_header = crate::middleware::jwt::viewer_authorization(&headers)
-        .ok_or_else(|| ApiError::unauthorized("Missing Authorization header"))?;
-
-    let token = auth_header
-        .strip_prefix("Bearer ")
-        .ok_or_else(|| ApiError::unauthorized("Invalid Authorization header format"))?;
-
-    let sink_secret = state
-        .sink_secret
-        .as_deref()
-        .ok_or_else(|| ApiError::internal_error(anyhow!("SINK_SECRET not configured")))?;
-    let claims = validate_sink_trigger_jwt(token, sink_secret)?;
-    ensure_not_revoked(&state.db, &claims).await?;
+    let (_, claims) = authenticate_service(&state, &headers).await?;
 
     // Only allow tokens with access to the requested sink type
     if !claims.sink_types.contains(&query.sink_type)
@@ -4388,9 +4594,18 @@ mod tests {
 
     /// The body of the handler `name` in this file.
     fn handler<'a>(source: &'a str, name: &str) -> &'a str {
+        body_after(source, &format!("\npub async fn {name}("))
+    }
+
+    /// The body of the module function `name`: the per-fire part the service routes share.
+    fn shared<'a>(source: &'a str, name: &str) -> &'a str {
+        body_after(source, &format!("\npub(super) async fn {name}("))
+    }
+
+    fn body_after<'a>(source: &'a str, signature: &str) -> &'a str {
         let body = source
-            .split_once(&format!("\npub async fn {name}("))
-            .unwrap_or_else(|| panic!("handler {name} exists"))
+            .split_once(signature)
+            .unwrap_or_else(|| panic!("{signature} exists"))
             .1;
         body.split_once("\n}\n").map_or(body, |(body, _)| body)
     }
@@ -4528,16 +4743,60 @@ mod tests {
     #[test]
     fn every_sink_service_route_refuses_a_revoked_token() {
         let source = include_str!("trigger.rs");
-        for name in ["trigger_service", "get_cron_sinks", "get_sink_configs"] {
+        for name in ["get_cron_sinks", "get_sink_configs"] {
             in_order(
                 handler(source, name),
                 name,
                 &[
-                    "validate_sink_trigger_jwt(",
-                    "ensure_not_revoked(&state.db, &claims).await?",
+                    "authenticate_service(&state, &headers).await?",
                     "event_sink::Entity::find()",
                 ],
             );
+        }
+        in_order(
+            shared(source, "authenticate_service"),
+            "authenticate_service",
+            &[
+                "validate_sink_trigger_jwt(",
+                "ensure_not_revoked(&state.db, &claims).await?",
+            ],
+        );
+        let batch = include_str!("batch.rs");
+        for (file, name) in [(source, "trigger_service"), (batch, "trigger_batch")] {
+            in_order(
+                handler(file, name),
+                name,
+                &["authenticate_service(", "fire_authenticated("],
+            );
+        }
+    }
+
+    /// Mail and folder ingress take only registered tokens scoped to their own sink type, so a
+    /// token minted before registration, or one an admin revoked, never reaches them.
+    #[test]
+    fn ingress_routes_take_only_registered_tokens_of_their_type() {
+        let source = include_str!("trigger.rs");
+        in_order(
+            body_after(source, "\npub(crate) async fn authenticate_registered("),
+            "authenticate_registered",
+            &[
+                "validate_sink_trigger_jwt(",
+                "allowed == sink_type",
+                "registered_revocation(&state.db, jti).await? != Some(false)",
+            ],
+        );
+        for (file, sink_type) in [
+            (include_str!("files_added.rs"), "push_trigger::FILES_ADDED"),
+            (
+                include_str!("../../mail_ingress/mod.rs"),
+                "\"inbound_email\"",
+            ),
+        ] {
+            let call = &file[file
+                .find("authenticate_registered(")
+                .expect("the ingress authenticates")..];
+            let arguments = &call[..call.find(".await").expect("the call is awaited")];
+            assert!(arguments.contains(sink_type), "{sink_type}");
         }
     }
 
@@ -4551,7 +4810,7 @@ mod tests {
             configs,
             "get_sink_configs",
             &[
-                "validate_sink_trigger_jwt(",
+                "authenticate_service(&state, &headers).await?",
                 "event_sink::Entity::find()",
                 "without_device_bots(&state.db, &query.sink_type, sinks)",
                 "event::Entity::find()",
@@ -4583,11 +4842,7 @@ mod tests {
             .split_once("\n}\n")
             .map_or(listing, |(body, _)| body);
         assert!(!listing.contains("left_to_device") && !listing.contains("runs_on_device"));
-        let funnel = source
-            .split_once("\npub async fn trigger_service(")
-            .expect("the funnel exists")
-            .1;
-        let funnel = funnel.split_once("\n}\n").map_or(funnel, |(body, _)| body);
+        let funnel = shared(source, "fire_authenticated");
         let skip = funnel.find("left_to_device(").expect("the funnel asks");
         for later in [
             "get_event_from_db(",
@@ -4624,6 +4879,7 @@ mod tests {
             method: None,
             run_as_user_id: None,
             run_as_released_at: None,
+            paused_reason: None,
         }
     }
 
@@ -4791,7 +5047,7 @@ mod tests {
     #[test]
     fn the_service_trigger_records_no_rejection_of_its_own_for_a_refusal() {
         let source = include_str!("trigger.rs");
-        let funnel = handler(source, "trigger_service");
+        let funnel = shared(source, "fire_authenticated");
         let errors = &funnel[funnel
             .find("Err(e) => match e.downcast_ref::<ApiError>() {")
             .expect("the error arms")..];
@@ -4809,7 +5065,7 @@ mod tests {
         );
         in_order(
             funnel,
-            "trigger_service",
+            "fire_authenticated",
             &[
                 "state.trigger_idempotency.get(key)",
                 "if !sink.active {",
@@ -4850,6 +5106,7 @@ mod tests {
             active: false,
             run_as_user_id: None,
             run_as_released_at: Some(chrono::Utc::now().fixed_offset()),
+            paused_reason: None,
             ..sink(None)
         };
         for (case, read, current, run_as, person) in [
@@ -4878,6 +5135,7 @@ mod tests {
                     active: true,
                     run_as_user_id: Some("editor".into()),
                     run_as_released_at: None,
+                    paused_reason: None,
                     ..released.clone()
                 },
                 false,
@@ -4955,6 +5213,7 @@ mod tests {
             let sink = event_sink::Model {
                 active,
                 run_as_released_at: released_at,
+                paused_reason: None,
                 ..sink(None)
             };
             assert_eq!(SinkUse::RunAs.admits(&sink), run_as, "{case}");
@@ -5411,6 +5670,7 @@ mod tests {
             active: false,
             run_as_user_id: None,
             run_as_released_at: Some(now),
+            paused_reason: None,
             oauth_tokens_encrypted: None,
             ..pinned.clone()
         };
@@ -5422,6 +5682,7 @@ mod tests {
                 "switched off",
                 event_sink::Model {
                     run_as_released_at: None,
+                    paused_reason: None,
                     ..paused.clone()
                 },
             ),
@@ -5431,6 +5692,7 @@ mod tests {
                     active: true,
                     run_as_user_id: Some("editor".into()),
                     run_as_released_at: None,
+                    paused_reason: None,
                     ..paused.clone()
                 },
             ),

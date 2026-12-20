@@ -797,7 +797,7 @@ function AppFlowsPane({
 				boardId,
 				boardCreation.name,
 				boardCreation.description,
-				ILogLevel.Debug,
+				ILogLevel.Info,
 				IExecutionStage.Dev,
 			);
 			await Promise.allSettled([boards.refetch(), app.refetch()]);

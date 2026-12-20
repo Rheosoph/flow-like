@@ -32,6 +32,7 @@ struct ConversationRow {
     title: Option<String>,
     image: Option<String>,
     encryption: String,
+    direct_key: Option<String>,
     created_by: String,
     created_at: DateTime<FixedOffset>,
     last_activity_at: DateTime<FixedOffset>,
@@ -41,6 +42,54 @@ struct ConversationRow {
     cleared_legacy_at: Option<DateTime<FixedOffset>>,
     unread_count: i64,
     last_entry_id: Option<String>,
+}
+
+/// Match the navigation badge's pinned list window and active human membership
+/// without loading message envelopes, names, images or bot permissions.
+pub(super) async fn person_unread_total<C: ConnectionTrait>(
+    db: &C,
+    reader: &str,
+) -> Result<u64, DbErr> {
+    #[derive(FromQueryResult)]
+    struct BadgeRow {
+        unread: i64,
+        limits: Option<serde_json::Value>,
+    }
+    let unread =
+        super::summary::unread_sql("$1", r#"p."conversationId""#, "$2", r#"p."lastReadAt""#);
+    let sql = format!(
+        r#"SELECT p.limits,
+        CASE WHEN p."unreadCount" IS NULL THEN {unread} ELSE p."unreadCount" END AS unread
+        FROM (
+            SELECT m."conversationId", m."unreadCount", m."lastReadAt", m.limits
+            FROM "ConversationMember" m
+            JOIN "Conversation" c ON c.id = m."conversationId"
+            LEFT JOIN "PinnedConversation" pc ON pc."principalId" = $1 AND pc."conversationId" = c.id
+            WHERE m."principalId" = $1 AND m."leftAt" IS NULL AND m.status = 'ACTIVE' AND m."hiddenAt" IS NULL
+            ORDER BY (pc."pinnedAt" IS NULL), pc."pinnedAt" DESC, c."lastActivityAt" DESC, c.id DESC
+            LIMIT {MAX_LISTED_CONVERSATIONS}
+        ) p
+        WHERE (p."unreadCount" IS NULL OR p."unreadCount" > 0) AND EXISTS (
+            SELECT 1 FROM "ConversationMember" other
+            WHERE other."conversationId" = p."conversationId" AND other."principalId" <> $1
+              AND other."principalKind" = 'USER' AND other.status = 'ACTIVE' AND other."leftAt" IS NULL
+        )"#
+    );
+    let rows = BadgeRow::find_by_statement(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        sql,
+        [
+            reader.into(),
+            stored(InboxEntryKind::Message.as_str()).into(),
+        ],
+    ))
+    .all(db)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .filter(|row| !super::person_push::is_watching(row.limits.as_ref()))
+        .map(|row| row.unread.max(0) as u64)
+        .sum())
 }
 
 /// The reader's conversations: pinned ones first, newest pin first, then newest activity first,
@@ -70,14 +119,14 @@ fn conversations_statement(
     let newest = super::summary::newest_sql("$1", r#"p."id""#, "$2");
     let sql = format!(
         r#"SELECT p."id" AS id, p."kind" AS kind, p."title" AS title, p."image" AS image,
-       p."encryption" AS encryption,
+       p."encryption" AS encryption, p."directKey" AS direct_key,
        p."createdBy" AS created_by, p."createdAt" AS created_at,
        p."lastActivityAt" AS last_activity_at, p."pinnedAt" AS pinned_at, p."clearedAt" AS history_cleared_at,
        p."clearedSeq" AS cleared_seq, p."clearedLegacyAt" AS cleared_legacy_at,
        CASE WHEN p."unreadCount" IS NULL THEN {unread} ELSE p."unreadCount" END AS unread_count,
        CASE WHEN p."unreadCount" IS NULL THEN {newest} ELSE p."lastEntryId" END AS last_entry_id
 FROM (
-    SELECT c."id", c."kind", c."title", c."image", c."encryption", c."createdBy", c."createdAt",
+    SELECT c."id", c."kind", c."title", c."image", c."encryption", c."directKey", c."createdBy", c."createdAt",
            c."lastActivityAt", m."lastReadAt", m."clearedAt", m."clearedSeq", m."clearedLegacyAt",
            m."unreadCount", m."lastEntryId", pc."pinnedAt"
     FROM "ConversationMember" m
@@ -137,6 +186,7 @@ pub(super) async fn conversations_for<C: ConnectionTrait>(
                 .last_entry_id
                 .as_deref()
                 .and_then(|id| last_entries.remove(id)),
+            extra_chat: row.direct_key.is_none() && row.kind.eq_ignore_ascii_case("direct"),
             kind: row.kind.to_ascii_lowercase(),
             encryption: row.encryption.to_ascii_lowercase(),
             id: row.id,

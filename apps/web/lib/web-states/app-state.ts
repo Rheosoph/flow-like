@@ -45,6 +45,8 @@ import type {
 	IForkSettings,
 	IOnlineForkBody,
 	IOnlineForkResponse,
+	IUpstreamRequest,
+	IUpstreamReview,
 } from "@flow-like/flow-like-ui/lib/schema/app/fork";
 import {
 	type IAppShowcase,
@@ -130,7 +132,7 @@ export class WebAppState implements IAppState {
 				name: template?.name ?? "Initial Board",
 				description:
 					template?.description ?? "A blank canvas ready for your ideas",
-				log_level: template?.log_level ?? ILogLevel.Debug,
+				log_level: ILogLevel.Info,
 				stage: IExecutionStage.Dev,
 				execution_mode: template?.execution_mode,
 				template,
@@ -427,6 +429,17 @@ export class WebAppState implements IAppState {
 		);
 	}
 
+	async mergeUpstream(
+		appId: string,
+		request: IUpstreamRequest,
+	): Promise<IUpstreamReview> {
+		return apiPost<IUpstreamReview>(
+			`apps/${appId}/fork/upstream`,
+			request,
+			this.backend.auth,
+		);
+	}
+
 	async getForkPreview(
 		appId: string,
 		target: IForkPreviewTarget,
@@ -541,6 +554,10 @@ export class WebAppState implements IAppState {
 
 	async deleteAppComment(appId: string, commentId: string): Promise<void> {
 		await apiDelete(`apps/${appId}/comments/${commentId}`, this.backend.auth);
+	}
+
+	async recordAppActivity(appId: string): Promise<void> {
+		await apiPost(`apps/${appId}/activity`, {}, this.backend.auth);
 	}
 
 	async listPackages(appId: string): Promise<Record<string, string>> {

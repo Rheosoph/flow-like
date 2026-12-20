@@ -90,6 +90,10 @@ pub(crate) trait ToolExecutor: Send + Sync {
         job: String,
         timeout: Duration,
     ) -> Result<ToolReply, ToolExecutorError>;
+
+    /// Starts, without running anything, an executor for the jobs `owner` pays for, so the next
+    /// one starts warm.
+    fn warm(&self, _owner: &str) {}
 }
 
 /// The deployment's executor, reached through the dispatcher.
@@ -161,6 +165,10 @@ impl ToolExecutor for DispatcherExecutor {
             .invoke_tool(owner, &envelope, timeout)
             .await
             .map_err(Into::into)
+    }
+
+    fn warm(&self, owner: &str) {
+        super::apps::warm_executor(&self.state, owner);
     }
 }
 

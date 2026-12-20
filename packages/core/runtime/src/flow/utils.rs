@@ -6,7 +6,96 @@ use std::{
 use ahash::AHashSet;
 use flow_like_types::Value;
 
+use super::cell::Cell;
 use super::execution::internal_pin::InternalPin;
+
+/// Hasher for sets that live for one node execution. Keys are node ids and pointers inside
+/// a run, so seeding from the process RNG on every construction buys nothing.
+#[inline]
+pub(crate) fn execution_hasher() -> ahash::RandomState {
+    ahash::RandomState::with_seeds(
+        0x243f_6a88_85a3_08d3,
+        0x1319_8a2e_0370_7344,
+        0xa409_3822_299f_31d0,
+        0x082e_fa98_ec4e_6c89,
+    )
+}
+
+#[inline]
+pub(crate) fn execution_set<T>() -> AHashSet<T> {
+    AHashSet::with_hasher(execution_hasher())
+}
+
+/// A recursion guard: the node ids one exec path has run, a handful per trigger.
+#[inline]
+pub(crate) fn guard_set() -> AHashSet<String> {
+    AHashSet::with_capacity_and_hasher(8, execution_hasher())
+}
+
+/// A pointer-keyed set that stays on the stack for the few keys one dependency walk sees.
+pub(crate) struct InlineKeySet<const N: usize> {
+    inline: [usize; N],
+    len: usize,
+    overflow: Option<AHashSet<usize>>,
+}
+
+impl<const N: usize> InlineKeySet<N> {
+    #[inline]
+    pub(crate) fn new() -> Self {
+        Self {
+            inline: [0; N],
+            len: 0,
+            overflow: None,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn contains(&self, key: usize) -> bool {
+        match &self.overflow {
+            Some(overflow) => overflow.contains(&key),
+            None => self.inline[..self.len].contains(&key),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn insert(&mut self, key: usize) -> bool {
+        if let Some(overflow) = &mut self.overflow {
+            return overflow.insert(key);
+        }
+        if self.inline[..self.len].contains(&key) {
+            return false;
+        }
+        if self.len < N {
+            self.inline[self.len] = key;
+            self.len += 1;
+            return true;
+        }
+        let mut overflow = AHashSet::with_capacity_and_hasher(N * 2, execution_hasher());
+        overflow.extend(self.inline);
+        let inserted = overflow.insert(key);
+        self.overflow = Some(overflow);
+        inserted
+    }
+
+    pub(crate) fn keys(&self) -> Vec<usize> {
+        match &self.overflow {
+            Some(overflow) => overflow.iter().copied().collect(),
+            None => self.inline[..self.len].to_vec(),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn remove(&mut self, key: usize) {
+        if let Some(overflow) = &mut self.overflow {
+            overflow.remove(&key);
+            return;
+        }
+        if let Some(position) = self.inline[..self.len].iter().position(|k| *k == key) {
+            self.inline.swap(position, self.len - 1);
+            self.len -= 1;
+        }
+    }
+}
 
 /// Tracks the small pin chains seen in normal execution without allocating.
 ///
@@ -54,6 +143,15 @@ impl<const N: usize> InlineVisitedPins<N> {
 }
 
 pub async fn evaluate_pin_value_reference(pin: Arc<InternalPin>) -> flow_like_types::Result<Value> {
+    evaluate_pin_shared_reference(pin)
+        .await
+        .map(Arc::unwrap_or_clone)
+}
+
+/// `evaluate_pin_value_reference` without copying the value out of its cell.
+pub async fn evaluate_pin_shared_reference(
+    pin: Arc<InternalPin>,
+) -> flow_like_types::Result<Arc<Value>> {
     let mut current_pin = pin;
     let mut geometry_contracts = Vec::new();
     let mut visited_pins = InlineVisitedPins::<16>::new();
@@ -70,7 +168,7 @@ pub async fn evaluate_pin_value_reference(pin: Arc<InternalPin>) -> flow_like_ty
         }
 
         // Case 1: Pin has a value - directly return from here
-        if let Some(value) = current_pin.get_raw_value().await {
+        if let Some(value) = current_pin.get_shared_value() {
             return validate_geometry_pin_chain(value, &geometry_contracts);
         }
 
@@ -85,10 +183,7 @@ pub async fn evaluate_pin_value_reference(pin: Arc<InternalPin>) -> flow_like_ty
 
         // Case 3: Use default value if available
         if let Some(default_value) = &current_pin.default_value {
-            return validate_geometry_pin_chain(
-                default_value.as_ref().clone(),
-                &geometry_contracts,
-            );
+            return validate_geometry_pin_chain(default_value.clone(), &geometry_contracts);
         }
 
         // Case 4: No value found
@@ -122,6 +217,95 @@ pub async fn evaluate_pin_value_borrowed(
     pin: Arc<InternalPin>,
     overrides: Option<&BTreeMap<String, Arc<Value>>>,
 ) -> flow_like_types::Result<Value> {
+    evaluate_pin_shared(pin, overrides)
+        .await
+        .map(Arc::unwrap_or_clone)
+}
+
+/// Resolve a pin to the value cell it reads, without copying the value.
+pub async fn evaluate_pin_shared(
+    pin: Arc<InternalPin>,
+    overrides: Option<&BTreeMap<String, Arc<Value>>>,
+) -> flow_like_types::Result<Arc<Value>> {
+    resolve_pin_shared(pin, overrides)
+}
+
+/// [`evaluate_pin_shared`] for callers that cannot await: the read never waits.
+pub fn resolve_pin_shared(
+    pin: Arc<InternalPin>,
+    overrides: Option<&BTreeMap<String, Arc<Value>>>,
+) -> flow_like_types::Result<Arc<Value>> {
+    if let Some(value) = resolve_short_chain(&pin, overrides) {
+        return Ok(value);
+    }
+    resolve_pin_chain(pin, overrides)
+}
+
+/// The value a pin reads as its writer wrote it: [`resolve_pin_shared`]'s chain, returning a
+/// typed cell where one is stored and the JSON otherwise.
+pub fn resolve_pin_cell(
+    pin: Arc<InternalPin>,
+    overrides: Option<&BTreeMap<String, Arc<Value>>>,
+) -> flow_like_types::Result<Cell> {
+    if let Some(cell) = short_chain(&pin, overrides, InternalPin::get_cell, |value| {
+        Cell::Json(value.clone())
+    }) {
+        return Ok(cell);
+    }
+    resolve_pin_chain(pin, overrides).map(Cell::Json)
+}
+
+fn resolve_short_chain(
+    pin: &Arc<InternalPin>,
+    overrides: Option<&BTreeMap<String, Arc<Value>>>,
+) -> Option<Arc<Value>> {
+    short_chain(pin, overrides, InternalPin::get_shared_value, Arc::clone)
+}
+
+/// `resolve_pin_shared` for the common chain: a few pins, no geometry contract, a value
+/// found. `stored` reads a pin's value, `shared` takes an override or a default. Walked
+/// without cycle tracking; `None` hands the pin to the full walk, which reports cycles and
+/// missing values.
+fn short_chain<T>(
+    pin: &Arc<InternalPin>,
+    overrides: Option<&BTreeMap<String, Arc<Value>>>,
+    stored: impl Fn(&InternalPin) -> Option<T>,
+    shared: impl Fn(&Arc<Value>) -> T,
+) -> Option<T> {
+    const SHORT_CHAIN: usize = 8;
+    let mut current_pin = pin.clone();
+    for _ in 0..SHORT_CHAIN {
+        if current_pin.data_type == super::variable::VariableType::Geometry {
+            return None;
+        }
+        if let Some(found_override) = overrides.and_then(|map| map.get(current_pin.id())) {
+            return Some(shared(found_override));
+        }
+        if overrides.is_none()
+            && let Some(value) = stored(&current_pin)
+        {
+            return Some(value);
+        }
+        match current_pin
+            .depends_on()
+            .first()
+            .and_then(|dep| dep.upgrade())
+        {
+            Some(dep_pin) => current_pin = dep_pin,
+            None if overrides.is_some() => {
+                return stored(&current_pin)
+                    .or_else(|| current_pin.default_value.as_ref().map(&shared));
+            }
+            None => return current_pin.default_value.as_ref().map(&shared),
+        }
+    }
+    None
+}
+
+fn resolve_pin_chain(
+    pin: Arc<InternalPin>,
+    overrides: Option<&BTreeMap<String, Arc<Value>>>,
+) -> flow_like_types::Result<Arc<Value>> {
     let mut current_pin = pin;
     let mut geometry_contracts = Vec::new();
     let mut visited_pins = InlineVisitedPins::<16>::new();
@@ -139,10 +323,7 @@ pub async fn evaluate_pin_value_borrowed(
 
         // Check overrides first — they short-circuit the entire chain
         if let Some(found_override) = overrides.and_then(|map| map.get(current_pin.id())) {
-            return validate_geometry_pin_chain(
-                found_override.as_ref().clone(),
-                &geometry_contracts,
-            );
+            return validate_geometry_pin_chain(found_override.clone(), &geometry_contracts);
         }
 
         let deps = current_pin.depends_on();
@@ -152,7 +333,7 @@ pub async fn evaluate_pin_value_borrowed(
         // dependency chain over shared pin values. Shared pins may carry stale
         // data from previous invocations due to dual-write. Only fall back to
         // shared pin at leaf pins (no deps) where it's the sole value source.
-        if !has_overrides && let Some(value) = current_pin.get_raw_value().await {
+        if !has_overrides && let Some(value) = current_pin.get_shared_value() {
             return validate_geometry_pin_chain(value, &geometry_contracts);
         }
 
@@ -162,15 +343,12 @@ pub async fn evaluate_pin_value_borrowed(
         }
 
         // Leaf pin — no dependency chain to follow. Use shared pin or default.
-        if has_overrides && let Some(value) = current_pin.get_raw_value().await {
+        if has_overrides && let Some(value) = current_pin.get_shared_value() {
             return validate_geometry_pin_chain(value, &geometry_contracts);
         }
 
         if let Some(default_value) = &current_pin.default_value {
-            return validate_geometry_pin_chain(
-                default_value.as_ref().clone(),
-                &geometry_contracts,
-            );
+            return validate_geometry_pin_chain(default_value.clone(), &geometry_contracts);
         }
 
         return Err(flow_like_types::anyhow!(
@@ -181,9 +359,9 @@ pub async fn evaluate_pin_value_borrowed(
 }
 
 fn validate_geometry_pin_chain(
-    value: Value,
+    value: Arc<Value>,
     pins: &[Arc<InternalPin>],
-) -> flow_like_types::Result<Value> {
+) -> flow_like_types::Result<Arc<Value>> {
     for pin in pins {
         pin.validate_value(&value)?;
     }
@@ -201,9 +379,10 @@ mod tests {
 
     use super::{
         InlineVisitedPins, evaluate_pin_value, evaluate_pin_value_borrowed,
-        evaluate_pin_value_reference,
+        evaluate_pin_value_reference, resolve_pin_cell,
     };
     use crate::flow::{
+        cell::Cell,
         execution::internal_pin::InternalPin,
         pin::{Pin, PinType, ValueType},
         variable::VariableType,
@@ -399,5 +578,46 @@ mod tests {
             .await
             .expect("scope resolves through the dependency chain");
         assert_eq!(scoped, json!("scoped"));
+    }
+
+    #[tokio::test]
+    async fn typed_cells_reach_cell_readers_as_written_and_json_readers_as_json() {
+        let source = internal_pin(0);
+        let consumer = internal_pin(1);
+        consumer.init_depends_on(vec![Arc::downgrade(&source)]);
+        source.set_cell(Cell::F64s(Arc::new(vec![1.5, 2.0])));
+
+        let cell = resolve_pin_cell(consumer.clone(), None).unwrap();
+        assert!(matches!(cell, Cell::F64s(_)), "{cell:?}");
+        assert_eq!(
+            evaluate_pin_value(consumer.clone(), &None).await.unwrap(),
+            json!([1.5, 2.0])
+        );
+        assert_eq!(
+            source.get_value::<Vec<f32>>().await,
+            Some(vec![1.5f32, 2.0])
+        );
+        assert!(Arc::ptr_eq(
+            &source.get_shared_value().unwrap(),
+            &source.get_shared_value().unwrap()
+        ));
+
+        let empty = BTreeMap::new();
+        assert!(matches!(
+            resolve_pin_cell(consumer.clone(), Some(&empty)).unwrap(),
+            Cell::F64s(_)
+        ));
+        let scope = BTreeMap::from([(source.id.to_string(), Arc::new(json!(3)))]);
+        let scoped = resolve_pin_cell(consumer.clone(), Some(&scope)).unwrap();
+        assert!(
+            matches!(&scoped, Cell::Json(value) if **value == json!(3)),
+            "{scoped:?}"
+        );
+
+        source.set_value(json!({"a": 1})).await;
+        assert!(matches!(
+            resolve_pin_cell(consumer, None).unwrap(),
+            Cell::Json(_)
+        ));
     }
 }

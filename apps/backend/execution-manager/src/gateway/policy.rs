@@ -9,7 +9,14 @@ use percent_encoding::percent_decode_str;
 use serde::{Deserialize, Serialize};
 use tokio::net::lookup_host;
 
-use super::{BoxError, MAX_CAPABILITY_SECONDS};
+use super::{BoxError, MAX_BODY, MAX_CAPABILITY_SECONDS, MAX_STORAGE_TRANSFER};
+
+/// Where one CONNECT tunnel goes and how many bytes it may carry.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Tunnel {
+    pub address: SocketAddr,
+    pub limit: u64,
+}
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -230,6 +237,15 @@ impl Policy {
         Origin::parse(uri).is_ok_and(|origin| origin == self.callback)
     }
 
+    /// Bytes one proxied request to `uri` may carry each way.
+    pub fn transfer_limit(&self, uri: &Uri) -> u64 {
+        if Origin::parse(uri).is_ok_and(|origin| origin == self.storage) {
+            MAX_STORAGE_TRANSFER
+        } else {
+            MAX_BODY
+        }
+    }
+
     pub fn authorize(
         &self,
         method: &Method,
@@ -282,9 +298,18 @@ impl Policy {
                     && app_route.is_some_and(|route| {
                         matches!(
                             route,
-                            "widgets" | "package-widgets" | "locked/status" | "user" | "hub"
+                            "widgets"
+                                | "package-widgets"
+                                | "locked/status"
+                                | "user"
+                                | "hub"
+                                | "cache"
+                                | "cache/exists"
                         ) || route.strip_prefix("bits/").is_some_and(component)
                     }))
+                || (method == Method::PUT && app_route == Some("cache"))
+                || (method == Method::DELETE
+                    && app_route.is_some_and(|route| matches!(route, "cache" | "cache/namespace")))
                 || (method == Method::POST
                     && app_route.is_some_and(|route| {
                         matches!(
@@ -295,6 +320,7 @@ impl Policy {
                                 | "teams/members"
                                 | "mail/send"
                                 | "mail/reply"
+                                | "realtime/publish"
                                 | "bots/ask"
                                 | "locked/list"
                                 | "locked/get"
@@ -386,7 +412,7 @@ impl Policy {
         Err("Destination denied")
     }
 
-    pub async fn connect_destination(&self, target: &str) -> Result<SocketAddr, BoxError> {
+    pub async fn connect_destination(&self, target: &str) -> Result<Tunnel, BoxError> {
         let (host, port) = target.rsplit_once(':').ok_or("Invalid CONNECT target")?;
         if !hostname(host)
             || port.is_empty()
@@ -421,7 +447,14 @@ impl Policy {
         .await??
         .take(33)
         .collect();
-        self.checked_addresses(&addresses, storage || nats)
+        Ok(Tunnel {
+            address: self.checked_addresses(&addresses, storage || nats)?,
+            limit: if storage {
+                MAX_STORAGE_TRANSFER
+            } else {
+                MAX_BODY
+            },
+        })
     }
 
     fn checked_addresses(
@@ -496,13 +529,47 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn only_storage_transfers_get_the_storage_limit() {
+        let mut input = data();
+        input.object_store_url = "https://127.0.0.1:9443".into();
+        input.object_store_tls_gateway = true;
+        input.allowed_https_hosts.push("localhost".into());
+        let policy = Policy::new(input).unwrap();
+        assert_eq!(
+            policy.connect_destination("127.0.0.1:9443").await.unwrap(),
+            Tunnel {
+                address: "127.0.0.1:9443".parse().unwrap(),
+                limit: MAX_STORAGE_TRANSFER,
+            }
+        );
+        let storage: Uri = "https://127.0.0.1:9443/flow-like-meta/apps/a/package.cwasm"
+            .parse()
+            .unwrap();
+        assert_eq!(policy.transfer_limit(&storage), MAX_STORAGE_TRANSFER);
+        for other in [
+            "http://callback:8080/api/v1/execution/runs/run-1/events",
+            "https://localhost/data",
+            "http://127.0.0.1:9443/flow-like-meta/key",
+        ] {
+            assert_eq!(
+                policy.transfer_limit(&other.parse().unwrap()),
+                MAX_BODY,
+                "{other}"
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn nats_connect_is_scoped_to_one_broker_and_execution_lifetime() {
         let mut input = data();
         input.channel_nats_url = Some("nats://127.0.0.1:4222".into());
         let mut policy = Policy::new(input).unwrap();
         assert_eq!(
             policy.connect_destination("127.0.0.1:4222").await.unwrap(),
-            "127.0.0.1:4222".parse::<SocketAddr>().unwrap()
+            Tunnel {
+                address: "127.0.0.1:4222".parse().unwrap(),
+                limit: MAX_BODY,
+            }
         );
         for target in [
             "127.0.0.1:8222",
@@ -879,6 +946,73 @@ mod tests {
                 false,
             ),
             (Method::POST, "/api/v1/apps/app-1/mail/send", true, false),
+            (Method::PUT, "/api/v1/apps/app-1/cache", true, false),
+            (
+                Method::PUT,
+                "/api/v1/execution/apps/app-2/cache",
+                true,
+                false,
+            ),
+            (
+                Method::POST,
+                "/api/v1/execution/apps/app-1/cache",
+                true,
+                false,
+            ),
+            (
+                Method::PUT,
+                "/api/v1/execution/apps/app-1/cache/exists",
+                true,
+                false,
+            ),
+            (
+                Method::GET,
+                "/api/v1/execution/apps/app-1/cache/namespace",
+                true,
+                false,
+            ),
+            (
+                Method::DELETE,
+                "/api/v1/execution/apps/app-1/cache/other",
+                true,
+                false,
+            ),
+            (
+                Method::POST,
+                "/api/v1/execution/apps/app-1/realtime/publish",
+                true,
+                true,
+            ),
+            (
+                Method::GET,
+                "/api/v1/execution/apps/app-1/realtime/publish",
+                true,
+                false,
+            ),
+            (
+                Method::POST,
+                "/api/v1/execution/apps/app-2/realtime/publish",
+                true,
+                false,
+            ),
+            (
+                Method::POST,
+                "/api/v1/execution/apps/app-1/realtime/publish",
+                false,
+                false,
+            ),
+            (
+                Method::POST,
+                "/api/v1/execution/apps/app-1/realtime/publish/extra",
+                true,
+                false,
+            ),
+            (
+                Method::POST,
+                "/api/v1/apps/app-1/realtime/channels/publish",
+                true,
+                false,
+            ),
             (
                 Method::GET,
                 "/api/v1/execution/apps/app-1/locked/status",
@@ -1184,6 +1318,7 @@ mod tests {
             (Method::POST, "teams/members"),
             (Method::POST, "mail/send"),
             (Method::POST, "mail/reply"),
+            (Method::POST, "realtime/publish"),
             (Method::GET, "locked/status"),
             (Method::POST, "locked/list"),
             (Method::POST, "locked/get"),
@@ -1198,6 +1333,11 @@ mod tests {
             (Method::GET, "user"),
             (Method::POST, "models/chat/completions"),
             (Method::POST, "models/systemone"),
+            (Method::GET, "cache"),
+            (Method::PUT, "cache"),
+            (Method::DELETE, "cache"),
+            (Method::GET, "cache/exists"),
+            (Method::DELETE, "cache/namespace"),
         ] {
             let target = format!("http://callback:8080/api/v1/execution/apps/app-1/{route}");
             let mut headers = auth(&target, true);

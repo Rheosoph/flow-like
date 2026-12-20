@@ -1,4 +1,3 @@
-use crate::utils::pure_scores;
 use flow_like::flow::{
     board::Board,
     execution::context::ExecutionContext,
@@ -98,8 +97,6 @@ impl NodeLogic for SwitchNode {
         );
         node.set_flowscript_name("control", "switch");
         node.add_icon("/flow/icons/split.svg");
-        node.set_scores(pure_scores());
-
         node.add_input_pin("exec_in", "In", "Trigger Pin", VariableType::Execution);
         node.add_input_pin(
             "value",

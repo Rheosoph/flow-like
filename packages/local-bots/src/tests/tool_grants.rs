@@ -375,3 +375,66 @@ fn a_grant_lapses_after_ninety_days_unused_and_a_use_slides_it_once_a_day() {
     fixture.store.grant_tool(&bot.id, &grant).unwrap();
     assert!(!fixture.store.tool_grants(&bot.id).unwrap().is_empty());
 }
+
+#[test]
+fn an_approval_lands_in_the_further_chat_of_its_turn() {
+    let fixture = fixture();
+    let bot = fixture.bot("Scout");
+    let main = fixture.direct(&bot);
+    let further = fixture.further_chat(&bot, None);
+    let posted = card("bt_f");
+    fixture
+        .store
+        .park_turn("bt_f", &bot.id, &further.id, "m1", &posted)
+        .unwrap();
+    assert_eq!(fixture.all_entries(&further.id).len(), 1);
+    assert!(fixture.all_entries(&main.id).is_empty());
+    let right = ApprovalResponse {
+        approval_id: posted.id.clone(),
+        decision: ApprovalDecision::Once,
+        items: Vec::new(),
+        rest_of_run: false,
+    };
+    let released = fixture
+        .store
+        .resolve_parked(&bot.id, "bt_f", &right)
+        .unwrap()
+        .unwrap();
+    assert_eq!(released.conversation_id, further.id);
+    assert_eq!(fixture.all_entries(&further.id).len(), 2);
+    assert!(fixture.all_entries(&main.id).is_empty());
+
+    fixture
+        .store
+        .park_turn("bt_old", &bot.id, &further.id, "m2", &card("bt_old"))
+        .unwrap();
+    fixture
+        .raw()
+        .execute(
+            "UPDATE parked_turns SET parked_at = parked_at - ?1",
+            params![8 * 86_400_000_000_i64],
+        )
+        .unwrap();
+    assert_eq!(fixture.store.expire_parked().unwrap().len(), 1);
+    assert_eq!(fixture.all_entries(&further.id).len(), 4);
+    assert!(fixture.all_entries(&main.id).is_empty());
+}
+
+#[test]
+fn a_group_turn_approval_still_lands_in_the_main_chat() {
+    let fixture = fixture();
+    let bot = fixture.bot("Scout");
+    let main = fixture.direct(&bot);
+    let group = fixture.group(&[&bot]);
+    fixture
+        .store
+        .park_turn("bt_g", &bot.id, &group.id, "m1", &card("bt_g"))
+        .unwrap();
+    assert_eq!(fixture.all_entries(&main.id).len(), 1);
+    assert!(
+        fixture
+            .all_entries(&group.id)
+            .iter()
+            .all(|entry| entry.kind.as_str() != "message")
+    );
+}

@@ -75,12 +75,15 @@ pub(crate) async fn chat_bot(
             super::workspace::chat_workspace(state, owner_id, &bot.context).await;
         bot.context.host_tools = crate::bot_tools::host_tools(state);
         if bot.context.has(BotCapability::Skills) {
-            bot.context.skills = super::skills::active_index(&state.db, &bot.context.bot_id)
-                .await
-                .unwrap_or_else(|error| {
+            match super::skills::active_skills(&state.db, &bot.context).await {
+                Ok((skills, workflow_tools)) => {
+                    bot.context.skills = skills;
+                    bot.context.workflow_tools = workflow_tools;
+                }
+                Err(error) => {
                     tracing::warn!(%error, "Bot skills: the active skills were not loaded");
-                    Vec::new()
-                });
+                }
+            }
         }
     }
     Ok(bot)
@@ -186,6 +189,7 @@ pub(super) async fn load_chat_bot<C: ConnectionTrait>(
             host_tools: Default::default(),
             skills: Vec::new(),
             skills_ranked: false,
+            workflow_tools: Vec::new(),
             requester: None,
             permissions: Default::default(),
             connectors,

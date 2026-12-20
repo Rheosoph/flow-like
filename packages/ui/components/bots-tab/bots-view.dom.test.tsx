@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, mock, test } from "bun:test";
-import { Fragment, act, createElement } from "react";
+import { act, createElement } from "react";
 import type { IBot } from "../../state/backend-state/bot-state";
 import type { IConversation } from "../../state/backend-state/inbox-state";
 import type { IUserLookup } from "../../state/backend-state/types";
@@ -227,68 +227,46 @@ const backend = {
 };
 
 const previousBackend = useBackendStore.getState().backend;
-const previousChat = useGlobalChatStore.getState();
 const client = new QueryClient({
 	defaultOptions: { queries: { retry: false } },
 });
 let root: ReturnType<typeof createRoot>;
 let container: HTMLElement;
 
-function buttonContaining(...texts: string[]) {
-	const matches = (button: HTMLButtonElement) =>
-		texts.every((text) => button.textContent?.includes(text));
-	return Array.from(container.querySelectorAll("button")).find(matches);
-}
-
-function chatRow(name: string) {
-	return Array.from(
-		container.querySelectorAll<HTMLButtonElement>("nav button"),
-	).find(
+function headerButton(label: string) {
+	return Array.from(container.querySelectorAll("header button")).find(
 		(button) =>
-			button.querySelector(".font-semibold span.truncate")?.textContent ===
-				name || button.querySelector(".font-semibold")?.textContent === name,
+			button.textContent === label ||
+			button.getAttribute("aria-label") === label,
+	) as HTMLButtonElement | undefined;
+}
+
+async function show(search: string) {
+	navigation.params = new URLSearchParams(search);
+	window.history.replaceState(null, "", `/bots${search ? `?${search}` : ""}`);
+	navigation.replace.mockClear();
+	await act(async () =>
+		root.render(
+			createElement(QueryClientProvider, { client }, createElement(BotsView)),
+		),
 	);
-}
-
-function showsGlobalChat() {
-	return container.querySelector("aside [data-testid='global-chat']") !== null;
-}
-
-async function click(element: { click(): void } | null | undefined) {
-	expect(element ?? undefined).toBeDefined();
-	await act(async () => {
-		element?.click();
-	});
 	await settle();
+	await settle(100);
 }
 
 beforeAll(async () => {
 	installDomGlobals();
 	useAuthStatusStore.getState().setSignedIn(true);
 	useBackendStore.getState().setBackend(backend as never);
-	useGlobalChatStore.setState({ mode: "overlay" });
 	container = window.document.createElement("div") as unknown as HTMLElement;
 	window.document.body.appendChild(container as never);
 	root = createRoot(container);
-	const view = createElement(
-		Fragment,
-		null,
-		createElement(ChatActivityMenu),
-		createElement(BotsView),
-	);
-	await act(async () =>
-		root.render(createElement(QueryClientProvider, { client }, view)),
-	);
-	await settle();
-	await settle(100);
 });
 
 afterAll(async () => {
 	await act(async () => root.unmount());
 	client.clear();
 	useBackendStore.setState({ backend: previousBackend });
-	useGlobalChatStore.setState(previousChat, true);
-	useChatActivityStore.getState().clear();
 	window.sessionStorage.clear();
 	window.history.replaceState(null, "", "/bots");
 	await new Promise((resolve) => setTimeout(resolve, 0));
@@ -304,405 +282,43 @@ afterAll(async () => {
 	restoreDomGlobals();
 });
 
-function activeConversation() {
-	return useGlobalChatStore.getState().activeConversationId;
-}
-
-function dockText() {
-	return container.querySelector("aside")?.textContent ?? "";
-}
-
-function dockTitle() {
-	return container.querySelector(
-		"aside [data-slot='bot-pill'] [data-slot='bot-pill-name']",
-	)?.textContent;
-}
-
-function panelText() {
-	return (
-		container.querySelector("aside section[aria-label^='About']")
-			?.textContent ?? ""
-	);
-}
-
-async function openPanel() {
-	await click(
-		container.querySelector<HTMLButtonElement>("aside [data-slot='bot-pill']"),
-	);
-}
-
-function panelButton(label: string) {
-	return Array.from(
-		container.querySelectorAll<HTMLButtonElement>(
-			"aside section[aria-label^='About'] button",
-		),
-	).find(
-		(button) =>
-			button.textContent === label ||
-			button.getAttribute("aria-label") === label,
-	);
-}
-
-describe("BotsView", () => {
-	test("closes the floating chat and opens the Assistant's own chat, named by its account id", async () => {
-		expect(useGlobalChatStore.getState().mode).toBe("closed");
-		expect(showsGlobalChat()).toBe(true);
-		expect(dockTitle()).toBe("Assistant");
-		expect(activeConversation()).toBe("bot:bot_general");
-		await openPanel();
-		expect(panelText()).toContain("Your everyday helper");
-		await click(panelButton("Back to the chat"));
+describe("BotsView, the org chart", () => {
+	test("shows the org chart under a header with New bot and the profile's visibility", async () => {
+		await show("");
+		expect(navigation.replace).not.toHaveBeenCalled();
+		expect(container.textContent).toContain("Org chart");
+		expect(headerButton("New bot")?.disabled).toBe(false);
+		expect(headerButton("Bots in this profile")).toBeDefined();
+		expect(headerButton("Starred")).toBeUndefined();
+		expect(headerButton("New room")).toBeUndefined();
+		expect(container.querySelector("[data-testid='global-chat']")).toBeNull();
 	});
 
-	test("heads the tab and shows nothing that needs the user", () => {
-		const text = container.textContent ?? "";
-		expect(text).toContain("Bots");
-		expect(text).not.toContain("Needs you");
-		expect(buttonContaining("Open chat")).toBeUndefined();
-	});
-
-	test("lists the bots with their descriptions and settings only on custom ones", () => {
-		const text = container.textContent ?? "";
-		expect(text).toContain("Your bots");
-		expect(chatRow("Assistant")?.textContent).toContain("Your everyday helper");
-		expect(chatRow("Flux")).toBeDefined();
-		expect(chatRow("Scout")?.textContent).toContain(
-			"Research digest, weekdays at 7:00",
-		);
-		expect(
-			container.querySelector("button[aria-label='Settings for Scout']"),
-		).not.toBeNull();
-		expect(
-			container.querySelector("button[aria-label='Settings for Assistant']"),
-		).toBeNull();
-		expect(
-			container.querySelector("button[aria-label='Settings for Flux']"),
-		).toBeNull();
-		expect(text).not.toContain("Shared with you");
-	});
-
-	test("shows rooms and people", () => {
-		const text = container.textContent ?? "";
-		expect(text).toContain("Rooms");
-		expect(text).toContain("People");
-		expect(chatRow("Q4 launch")?.textContent).toContain(
-			"Scout: Digest is ready.",
-		);
-		expect(chatRow("Q4 launch")?.textContent).toContain("2");
-		expect(chatRow("Anna Weber")?.textContent).toContain("No messages yet");
-	});
-
-	test("Latest lists every chat newest first without groups, and opens that way next time", async () => {
-		const layoutKey = "flow-like:bots:chat-list-layout";
-		const chip = (label: string) =>
-			Array.from(
-				container.querySelectorAll<HTMLButtonElement>("nav fieldset button"),
-			).find((button) => button.textContent === label);
-		const rowNames = () =>
-			Array.from(
-				container.querySelectorAll("nav button .font-semibold span.truncate"),
-			).map((name) => name.textContent);
-
-		await click(chip("Latest"));
-		expect(chip("Latest")?.getAttribute("aria-pressed")).toBe("true");
-		expect(
-			container.querySelectorAll("nav section > button[aria-expanded]"),
-		).toHaveLength(0);
-		expect(rowNames()).toEqual([
-			"Anna Weber",
-			"Q4 launch",
-			"Assistant",
-			"Flux",
-			"Scout",
-		]);
-		expect(window.localStorage.getItem(layoutKey)).toBe("latest");
-
-		await click(chip("All"));
-		expect(container.textContent).toContain("Your bots");
-		expect(window.localStorage.getItem(layoutKey)).toBe("all");
-	});
-
-	test("opens a custom bot's chat, with where it runs and what it may do in its details, and mirrors it in the URL", async () => {
-		await click(chatRow("Scout"));
-		expect(navigation.replace).toHaveBeenLastCalledWith("/bots?bot=bot_scout", {
-			scroll: false,
+	test("New bot opens the editor", async () => {
+		await act(async () => headerButton("New bot")?.click());
+		const props = renderEditor.mock.calls.at(-1)?.[0];
+		expect({ open: props?.open, botId: props?.botId }).toEqual({
+			open: true,
+			botId: null,
 		});
-		expect(showsGlobalChat()).toBe(true);
-		expect(activeConversation()).toBe("bot:bot_scout");
-		expect(dockTitle()).toBe("Scout");
-		expect(dockText()).not.toContain("Research digest, weekdays at 7:00");
-		await openPanel();
+	});
+
+	test("an old link to a bot's chat opens the chat page", async () => {
+		await show("bot=bot_scout&panel=files");
 		expect(navigation.replace).toHaveBeenLastCalledWith(
-			"/bots?bot=bot_scout&panel=details",
-			{ scroll: false },
+			"/chat?bot=bot_scout&panel=files",
 		);
-		const details = panelText();
-		expect(details).toContain("Research digest, weekdays at 7:00");
-		expect(details).toContain("Cloud");
-		expect(details).toContain("Internet");
-		expect(details).toContain("End-to-end encryption");
-		expect(details).not.toContain("runtime is live");
-		expect(details).not.toContain("Move to your account");
-		expect(panelButton("Edit bot")).toBeDefined();
-		await click(panelButton("Back to the chat"));
 	});
 
-	test("each bot keeps its one conversation, and Flux keeps today's chat", async () => {
-		await click(chatRow("Assistant"));
-		expect(activeConversation()).toBe("bot:bot_general");
-		await click(chatRow("Flux"));
-		expect(navigation.replace).toHaveBeenLastCalledWith("/bots?bot=flux", {
-			scroll: false,
-		});
-		expect(activeConversation().startsWith("bot:")).toBe(false);
-		expect(dockTitle()).toBe("Flux");
-		await openPanel();
-		expect(panelText()).toContain("Builds and fixes your apps and workflows");
-		expect(panelText()).toContain("FlowPilot");
-		expect(panelText()).not.toContain("No abilities yet");
-		await click(panelButton("Edit bot"));
-		const editor = renderEditor.mock.calls.at(-1)?.[0];
-		expect(editor?.open).toBe(true);
-		expect(editor?.botId).toBe("bot_flux");
-		await act(async () => editor?.onOpenChange(false));
-		await click(panelButton("Back to the chat"));
-		const fluxConversation = activeConversation();
-		await act(async () => {
-			useGlobalChatStore
-				.getState()
-				.appendMessage(
-					makeGlobalChatMessage(
-						IRole.User,
-						"Build me an app",
-						fluxConversation,
-					),
-				);
-		});
-		await click(chatRow("Scout"));
-		expect(activeConversation()).toBe("bot:bot_scout");
-		expect(dockTitle()).toBe("Scout");
-		await click(chatRow("Flux"));
-		expect(activeConversation()).toBe(fluxConversation);
-		expect(dockTitle()).toBe("Flux");
-	});
-
-	test("an explicit approval appears in Needs you and opens its conversation", async () => {
-		await act(async () => {
-			client.setQueryData<IConversation[]>(inboxKeys.conversations(), (list) =>
-				list?.map((conversation): IConversation => {
-					if (conversation.id !== "c1" || !conversation.last_entry)
-						return conversation;
-					return {
-						...conversation,
-						last_entry: {
-							...conversation.last_entry,
-							envelope: {
-								v: 1,
-								enc: "none",
-								body: {
-									text: "Send the digest",
-									approval: {
-										id: "ap-1",
-										turn_id: "turn-1",
-										tool: "send_message",
-										summary: "Send the digest",
-										scope: "",
-										args_hash: "h",
-									},
-								},
-							},
-						},
-					};
-				}),
-			);
-		});
-		await settle();
-		expect(container.textContent).toContain("Needs you");
-		await click(buttonContaining("Open chat"));
+	test("an old link to a conversation keeps its other parameters", async () => {
+		await show("conversation=room-1&voice=1");
 		expect(navigation.replace).toHaveBeenLastCalledWith(
-			"/bots?conversation=c1",
-			{ scroll: false },
-		);
-		expect(buttonContaining("Open chat")).toBeUndefined();
-	});
-
-	test("keeps the room open when the global chat switches conversations on its own", async () => {
-		await act(async () => {
-			useGlobalChatStore.setState({ activeConversationId: "chat-2" });
-		});
-		await settle();
-		expect(container.querySelector("aside")).not.toBeNull();
-		expect(showsGlobalChat()).toBe(false);
-		expect(navigation.params.get("conversation")).toBe("c1");
-	});
-
-	async function openActivity(sessionId: string, title: string) {
-		await act(async () => {
-			useChatActivityStore.setState({
-				entries: [
-					{
-						id: `flowpilot:${sessionId}`,
-						target: { kind: "flowpilot", sessionId },
-						messageId: "m-reply",
-						title,
-						preview: "The report is ready.",
-						createdAt: Date.now(),
-					},
-				],
-			});
-		});
-		await click(
-			container.querySelector<HTMLElement>(
-				"button[aria-label='Conversation updates']",
-			),
-		);
-		await click(
-			Array.from(window.document.body.querySelectorAll("button")).find(
-				(button) => button.textContent?.includes(title),
-			),
-		);
-		await settle();
-	}
-
-	test("activity from a bot's chat opens that bot's chat over the open room", async () => {
-		await openActivity("bot:bot_scout", "Scout replied about the digest");
-		expect(restoreConversation).toHaveBeenCalledWith("bot:bot_scout");
-		expect(showsGlobalChat()).toBe(true);
-		expect(dockTitle()).toBe("Scout");
-		expect(navigation.replace).toHaveBeenLastCalledWith("/bots?bot=bot_scout", {
-			scroll: false,
-		});
-	});
-
-	test("FlowPilot activity opened from the bell opens Flux's chat", async () => {
-		await openActivity("chat-1", "Weekly report");
-		expect(restoreConversation).toHaveBeenCalledWith("chat-1");
-		expect(activeConversation()).toBe("chat-1");
-		expect(dockTitle()).toBe("Flux");
-		expect(navigation.replace).toHaveBeenLastCalledWith("/bots?bot=flux", {
-			scroll: false,
-		});
-	});
-
-	test("activity reopens a closed Flux dock on the selected session and updates its bookmark", async () => {
-		expect(new URLSearchParams(window.location.search).get("session")).toBe(
-			"chat-1",
-		);
-		await click(
-			container.querySelector<HTMLElement>(
-				"aside button[aria-label='Close chat']",
-			),
-		);
-		expect(showsGlobalChat()).toBe(false);
-		await openActivity("chat-activity", "Another report is ready");
-		expect(activeConversation()).toBe("chat-activity");
-		expect(showsGlobalChat()).toBe(true);
-		expect(new URLSearchParams(window.location.search).get("session")).toBe(
-			"chat-activity",
+			"/chat?conversation=room-1&voice=1",
 		);
 	});
 
-	test("a draft is FlowPilot's: queued while a bot's chat is closed, it opens Flux's chat", async () => {
-		await click(chatRow("Scout"));
-		await click(
-			container.querySelector<HTMLElement>(
-				"aside button[aria-label='Close chat']",
-			),
-		);
-		expect(showsGlobalChat()).toBe(false);
-		await act(async () => {
-			useGlobalChatStore.getState().setDraft({ prompt: "Plan my week" });
-		});
-		await settle();
-		expect(showsGlobalChat()).toBe(true);
-		expect(dockTitle()).toBe("Flux");
-		expect(activeConversation().startsWith("bot:")).toBe(false);
-		expect(navigation.replace).toHaveBeenLastCalledWith("/bots?bot=flux", {
-			scroll: false,
-		});
-		useGlobalChatStore.setState({ draft: null, nativeDrafts: [] });
-	});
-
-	test("a closed Flux chat reopens for a draft without touching the URL", async () => {
-		await click(
-			container.querySelector<HTMLElement>(
-				"aside button[aria-label='Close chat']",
-			),
-		);
-		const urlWrites = navigation.replace.mock.calls.length;
-		await act(async () => {
-			useGlobalChatStore.getState().setDraft({ prompt: "Plan my week" });
-		});
-		await settle();
-		expect(showsGlobalChat()).toBe(true);
-		expect(navigation.replace.mock.calls.length).toBe(urlWrites);
-		useGlobalChatStore.setState({ draft: null, nativeDrafts: [] });
-	});
-
-	test("a draft written to a bot opens that bot's chat, not Flux's", async () => {
-		await click(
-			container.querySelector<HTMLElement>(
-				"aside button[aria-label='Close chat']",
-			),
-		);
-		await act(async () => {
-			useGlobalChatStore
-				.getState()
-				.setDraft({ prompt: "Summarize the launch", botId: "bot_scout" });
-		});
-		await settle();
-		expect(showsGlobalChat()).toBe(true);
-		expect(dockTitle()).toBe("Scout");
-		expect(navigation.replace).toHaveBeenLastCalledWith("/bots?bot=bot_scout", {
-			scroll: false,
-		});
-		useGlobalChatStore.setState({ draft: null, nativeDrafts: [] });
-	});
-
-	test("a copy made with Duplicate in the settings opens in the dock", async () => {
-		const copy = bot("bot_scout_copy", { name: "Scout copy" });
-		// The clone mutation has already put the copy in the list.
-		client.setQueryData(botKeys.list(), [...bots, copy]);
-		const editor = renderEditor.mock.calls.at(-1)?.[0];
-		expect(editor?.onDuplicated).toBeDefined();
-		await act(async () => editor?.onDuplicated?.(copy));
-		await settle();
-		expect(navigation.replace).toHaveBeenLastCalledWith(
-			"/bots?bot=bot_scout_copy",
-			{ scroll: false },
-		);
-		expect(activeConversation()).toBe("bot:bot_scout_copy");
-		expect(dockTitle()).toBe("Scout copy");
-	});
-
-	test("the profile hides a bot from the crew and shows it again, a built-in one by its system key", async () => {
-		const assistantCard = () => chatRow("Assistant");
-		const dialog = () =>
-			window.document.body.querySelector(
-				"[role='dialog']",
-			) as unknown as HTMLElement | null;
-		const assistantSwitch = () =>
-			Array.from(dialog()?.querySelectorAll("li") ?? [])
-				.find((row) => row.textContent?.startsWith("Assistant"))
-				?.querySelector<HTMLButtonElement>("[role='switch']");
-		expect(assistantCard()).toBeDefined();
-
-		await click(
-			container.querySelector<HTMLButtonElement>(
-				"button[aria-label='Bots in this profile']",
-			),
-		);
-		expect(dialog()?.textContent).toContain("“Work”");
-		expect(assistantSwitch()?.getAttribute("aria-checked")).toBe("true");
-
-		await click(assistantSwitch());
-		expect(updateProfileHiddenBots.mock.calls.at(-1)?.[1]).toEqual(["general"]);
-		expect(assistantSwitch()?.getAttribute("aria-checked")).toBe("false");
-		expect(assistantCard()).toBeUndefined();
-		expect(chatRow("Flux")).toBeDefined();
-
-		await click(assistantSwitch());
-		expect(updateProfileHiddenBots.mock.calls.at(-1)?.[1]).toEqual([]);
-		expect(assistantCard()).toBeDefined();
+	test("a move review request stays on the org chart", async () => {
+		await show("move=local&bot=bot_scout");
+		expect(navigation.replace).not.toHaveBeenCalled();
 	});
 });

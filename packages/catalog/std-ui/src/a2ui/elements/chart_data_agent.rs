@@ -3,7 +3,7 @@ use flow_like::{
     bit::Bit,
     flow::{
         execution::context::ExecutionContext,
-        node::{Node, NodeLogic, NodeScores},
+        node::{Node, NodeEffect, NodeLogic},
         pin::PinOptions,
         variable::VariableType,
     },
@@ -11,7 +11,7 @@ use flow_like::{
 use flow_like_types::{async_trait, json::json};
 
 #[cfg(feature = "execute")]
-use flow_like_catalog_data_support::data::datafusion::query::batches_to_rows;
+use flow_like_catalog_data_support::data::datafusion::query::batches_to_row_values;
 use flow_like_catalog_data_support::data::datafusion::session::DataFusionSession;
 #[cfg(feature = "execute")]
 use flow_like_model_provider::history::{History, HistoryMessage, Role};
@@ -125,16 +125,7 @@ impl NodeLogic for ChartDataAgent {
         node.set_version(6);
         node.add_icon("/flow/icons/a2ui.svg");
 
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(6)
-                .set_security(7)
-                .set_performance(5)
-                .set_governance(7)
-                .set_reliability(6)
-                .set_cost(4)
-                .build(),
-        );
+        node.set_effects(&[NodeEffect::ModelCall, NodeEffect::ReadsData]);
 
         node.add_input_pin(
             "exec_in",
@@ -317,9 +308,9 @@ impl NodeLogic for ChartDataAgent {
 
         let data_df = cached_session.ctx.sql(&sql).await?;
         let data_batches = data_df.collect().await?;
-        let rows = batches_to_rows(&data_batches)?;
+        let rows = batches_to_row_values(&data_batches)?;
 
-        context.set_pin_value("data", json!(rows)).await?;
+        context.set_pin_value("data", rows).await?;
         context.set_pin_value("sql", json!(sql)).await?;
         context
             .set_pin_value("explanation", json!(explanation))

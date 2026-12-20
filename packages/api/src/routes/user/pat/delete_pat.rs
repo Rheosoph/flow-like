@@ -1,4 +1,7 @@
-use crate::{audit, entity::pat, error::ApiError, middleware::jwt::AppUser, state::AppState};
+use crate::{
+    audit::TxnAudit, audit_in, entity::pat, error::ApiError, middleware::jwt::AppUser,
+    state::AppState,
+};
 use axum::{
     Extension, Json,
     extract::{Path, State},
@@ -29,14 +32,22 @@ pub async fn delete_pat(
 ) -> Result<Json<()>, ApiError> {
     let sub = user.sub()?;
 
-    let deleted = pat::Entity::delete_many()
-        .filter(pat::Column::Id.eq(&pat_id).and(pat::Column::UserId.eq(sub)))
-        .exec(&state.db)
+    let audit = TxnAudit::resolve(&state, &user).await;
+    state
+        .transaction(|txn| {
+            let (sub, pat_id, audit) = (sub.clone(), pat_id.clone(), audit.clone());
+            Box::pin(async move {
+                let deleted = pat::Entity::delete_many()
+                    .filter(pat::Column::Id.eq(&pat_id).and(pat::Column::UserId.eq(sub)))
+                    .exec(txn)
+                    .await?;
+                if deleted.rows_affected > 0 {
+                    audit_in!(txn, audit, "pat.delete", "PersonalAccessToken", pat_id)?;
+                }
+                Ok::<_, ApiError>(())
+            })
+        })
         .await?;
-
-    if deleted.rows_affected > 0 {
-        audit!(state, user, "pat.delete", "PersonalAccessToken", pat_id);
-    }
 
     Ok(Json(()))
 }

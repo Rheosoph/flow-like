@@ -1,6 +1,7 @@
 //! The memory wiring of an account bot's turn: its conversation over the hub as the engine's
 //! history, summaries written to the hub as the bot. Groups keep separate history and recall
-//! only the private and shared knowledge their current settings allow.
+//! only the private and shared knowledge their current settings allow. Further chats with the
+//! owner keep their own history positions and share the owner's facts.
 
 use crate::hub::TurnHub;
 use async_trait::async_trait;
@@ -397,9 +398,21 @@ fn hub_memory_room(conversation: &Value, bot_id: &str, owner_id: Option<&str>) -
     (room && bot_member).then_some(true)
 }
 
+/// Whether the hub's conversation is one of the owner's further chats with their bot rather than
+/// its main chat. Hubs from before further chats send no flag: every chat is the main one there.
+pub fn hub_extra_chat(conversation: &Value) -> bool {
+    conversation
+        .get("extra_chat")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct HubMemoryAccess {
     pub room: bool,
+    /// A further 1:1 chat with the owner.
+    #[serde(default)]
+    pub chat: bool,
     pub use_owner_memory: bool,
     pub shared_room_keys: Vec<String>,
 }
@@ -444,6 +457,7 @@ pub async fn hub_source_for(
     if access.room != room {
         return None;
     }
+    let chat = !room && (access.chat || hub_extra_chat(&conversation));
     let entries = PositionEntries::new(HubPages {
         hub: hub.clone(),
         bot_id: bot_id.to_string(),
@@ -473,6 +487,7 @@ pub async fn hub_source_for(
         }),
         key: format!("account/{conversation_id}"),
         room,
+        chat,
         use_owner_memory: access.use_owner_memory,
         shared_room_keys: access.shared_room_keys,
         trigger_seq,
@@ -518,5 +533,20 @@ mod eligibility_tests {
         );
         conversation["members"][0]["kind"] = json!("bot");
         assert_eq!(hub_memory_room(&conversation, "bot", Some("owner")), None);
+    }
+
+    #[test]
+    fn only_flagged_direct_chats_are_further_chats() {
+        let mut conversation = json!({"kind": "direct", "members": []});
+        assert!(!hub_extra_chat(&conversation), "older hubs send no flag");
+        conversation["extra_chat"] = json!(false);
+        assert!(!hub_extra_chat(&conversation));
+        conversation["extra_chat"] = json!(true);
+        assert!(hub_extra_chat(&conversation));
+        let access: HubMemoryAccess = serde_json::from_value(json!({
+            "room": false, "use_owner_memory": true, "shared_room_keys": []
+        }))
+        .unwrap();
+        assert!(!access.chat);
     }
 }

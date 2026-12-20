@@ -40,11 +40,11 @@ use lancedb::{
 
 use std::{any::Any, collections::HashMap, path::PathBuf, sync::Arc};
 
-use crate::arrow_utils::record_batch_to_value;
 use crate::arrow_utils::{
     ValueBatchReader, reject_unknown_columns, value_to_batch_reader_with_fields,
     value_to_batch_reader_with_utc_timestamp_inference,
 };
+use crate::arrow_utils::{record_batch_to_value, renders_infallibly};
 use crate::databases::column_access::{is_hidden, restrict_provider, without_hidden_columns};
 use crate::databases::df_provider::{lance_table_provider, with_lance_order_pushdown};
 use crate::databases::lance_filter_params::orient_spatial_relations;
@@ -54,6 +54,7 @@ use super::append_commit::{
     APPEND_ID_PROPERTY, AppendCommit, AppendCommitSlot, AppendCommitter, AppendScope,
     CommitOutcome, find_committed_append,
 };
+use super::batch_input::{InsertBatches, fit_to_table, for_new_table};
 use super::schema::{
     PrimaryKeyRejected, TableInputRejected, primary_key_columns, primary_key_ineligibility,
     primary_key_marker_update, without_managed_field_metadata,
@@ -82,8 +83,13 @@ mod append_commit_tests;
 
 /// Tables live at the database root, so LanceDB's namespace manifest only
 /// costs a LIST + GET per connect and creates `__manifest` in fresh roots.
+/// On Android, local tables are served by stores that never hard link.
 pub fn connect_lance(uri: &str) -> lancedb::connection::ConnectBuilder {
-    connect(uri).namespace_client_property("manifest_enabled", "false")
+    let builder = connect(uri).namespace_client_property("manifest_enabled", "false");
+    if cfg!(target_os = "android") {
+        return builder.session(crate::android_store::session_without_hard_links());
+    }
+    builder
 }
 
 #[derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema, Clone, Debug)]
@@ -1861,32 +1867,8 @@ impl LanceDBVectorStore {
         let items = vec![batch];
 
         self.heal_open_error().await?;
-        if self.table.is_none() {
-            let builder = self
-                .connection
-                .create_table(&self.table_name, items.clone())
-                .write_options(self.creation_write_options());
-            match builder.execute().await {
-                Ok(table) => {
-                    self.table = Some(table);
-                    return Ok(());
-                }
-                Err(lancedb::Error::TableAlreadyExists { .. }) => {
-                    self.table = Some(
-                        self.connection
-                            .open_table(&self.table_name)
-                            .execute()
-                            .await?,
-                    );
-                }
-                Err(err) => {
-                    eprintln!(
-                        "[LanceDB] Error creating table '{}' from record batch: {err:#}",
-                        self.table_name
-                    );
-                    return Err(anyhow!("Error creating table '{}': {err}", self.table_name));
-                }
-            }
+        if self.table.is_none() && self.create_from_batches(items.clone()).await? {
+            return Ok(());
         }
 
         let table = self.table.clone().unwrap();
@@ -1903,6 +1885,37 @@ impl LanceDBVectorStore {
         }
         add.execute().await?;
         Ok(())
+    }
+
+    /// Creates the table from `batches`. `false` when another writer created it first: the
+    /// table is then open and `batches` are not written.
+    async fn create_from_batches(&mut self, batches: Vec<RecordBatch>) -> Result<bool> {
+        let builder = self
+            .connection
+            .create_table(&self.table_name, batches)
+            .write_options(self.creation_write_options());
+        match builder.execute().await {
+            Ok(table) => {
+                self.table = Some(table);
+                Ok(true)
+            }
+            Err(lancedb::Error::TableAlreadyExists { .. }) => {
+                self.table = Some(
+                    self.connection
+                        .open_table(&self.table_name)
+                        .execute()
+                        .await?,
+                );
+                Ok(false)
+            }
+            Err(err) => {
+                eprintln!(
+                    "[LanceDB] Error creating table '{}' from record batches: {err:#}",
+                    self.table_name
+                );
+                Err(anyhow!("Error creating table '{}': {err}", self.table_name))
+            }
+        }
     }
 
     async fn write_batch_reader(&self, mut items: Vec<Value>) -> Result<ValueBatchReader> {
@@ -2596,27 +2609,128 @@ fn split_hybrid_fields(
     (vector_column, fts_fields)
 }
 
-#[async_trait]
-impl VectorStore for LanceDBVectorStore {
-    fn is_durably_managed(&self) -> bool {
-        self.mutation_adapter.is_some()
-    }
+/// The rows a read returns: its batches when rendering them later cannot fail (see
+/// [`renders_infallibly`]), rendered as [`record_batches_to_vec`] renders them otherwise.
+pub enum QueryRows {
+    Batches(Vec<RecordBatch>),
+    Values(Vec<Value>),
+}
 
-    fn ensure_writable(&self) -> Result<()> {
-        LanceDBVectorStore::ensure_writable(self)
+impl QueryRows {
+    fn from_batches(batches: Vec<RecordBatch>) -> Result<Self> {
+        if renders_infallibly(&batches) {
+            return Ok(Self::Batches(batches));
+        }
+        record_batches_to_vec(Some(batches)).map(Self::Values)
     }
+}
 
-    async fn vector_search(
+fn rendered_rows(batches: Vec<RecordBatch>) -> Result<Vec<Value>> {
+    record_batches_to_vec(Some(batches))
+}
+
+/// The reads of [`VectorStore`], finished inside the read's retry by `finish`: the trait
+/// renders the rows there, and the `*_rows` methods keep the batches where they can.
+impl LanceDBVectorStore {
+    pub async fn vector_search_rows(
         &self,
         vector: Vec<f64>,
         filter: Option<&str>,
         select: Option<Vec<String>>,
         limit: usize,
         offset: usize,
-    ) -> Result<Vec<Value>> {
+    ) -> Result<QueryRows> {
+        self.vector_search_as(
+            vector,
+            filter,
+            select,
+            limit,
+            offset,
+            QueryRows::from_batches,
+        )
+        .await
+    }
+
+    pub async fn fts_search_rows(
+        &self,
+        text: &str,
+        filter: Option<&str>,
+        select: Option<Vec<String>>,
+        fields: Option<Vec<String>>,
+        limit: usize,
+        offset: usize,
+    ) -> Result<QueryRows> {
+        self.fts_search_as(
+            text,
+            filter,
+            select,
+            fields,
+            limit,
+            offset,
+            QueryRows::from_batches,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn hybrid_search_rows(
+        &self,
+        vector: Vec<f64>,
+        text: &str,
+        filter: Option<&str>,
+        select: Option<Vec<String>>,
+        fields: Option<Vec<String>>,
+        limit: usize,
+        offset: usize,
+        rerank: bool,
+    ) -> Result<QueryRows> {
+        self.hybrid_search_as(
+            vector,
+            text,
+            filter,
+            select,
+            fields,
+            limit,
+            offset,
+            rerank,
+            QueryRows::from_batches,
+        )
+        .await
+    }
+
+    pub async fn filter_rows(
+        &self,
+        filter: &str,
+        select: Option<Vec<String>>,
+        limit: usize,
+        offset: usize,
+    ) -> Result<QueryRows> {
+        self.filter_as(filter, select, limit, offset, QueryRows::from_batches)
+            .await
+    }
+
+    pub async fn list_rows(
+        &self,
+        select: Option<Vec<String>>,
+        limit: usize,
+        offset: usize,
+    ) -> Result<QueryRows> {
+        self.list_as(select, limit, offset, QueryRows::from_batches)
+            .await
+    }
+
+    async fn vector_search_as<T>(
+        &self,
+        vector: Vec<f64>,
+        filter: Option<&str>,
+        select: Option<Vec<String>>,
+        limit: usize,
+        offset: usize,
+        finish: fn(Vec<RecordBatch>) -> Result<T>,
+    ) -> Result<T> {
         let mut retried = false;
         loop {
-            let read: Result<Vec<Value>> = async {
+            let read: Result<T> = async {
                 let table = self.require_readable_table().await?;
                 let scope = self.read_scope(&table).await?;
                 scope.check_vector_column(None)?;
@@ -2639,7 +2753,7 @@ impl VectorStore for LanceDBVectorStore {
 
                 let result = query.execute().await?;
                 let result = result.try_collect::<Vec<_>>().await?;
-                record_batches_to_vec(Some(result))
+                finish(result)
             }
             .await;
             if let Some(result) = self.recover_read(read, &mut retried).await {
@@ -2648,7 +2762,8 @@ impl VectorStore for LanceDBVectorStore {
         }
     }
 
-    async fn fts_search(
+    #[allow(clippy::too_many_arguments)]
+    async fn fts_search_as<T>(
         &self,
         text: &str,
         filter: Option<&str>,
@@ -2656,10 +2771,11 @@ impl VectorStore for LanceDBVectorStore {
         fields: Option<Vec<String>>,
         limit: usize,
         offset: usize,
-    ) -> Result<Vec<Value>> {
+        finish: fn(Vec<RecordBatch>) -> Result<T>,
+    ) -> Result<T> {
         let mut retried = false;
         loop {
-            let read: Result<Vec<Value>> = async {
+            let read: Result<T> = async {
                 let table = self.require_readable_table().await?;
                 let scope = self.read_scope(&table).await?;
                 let fields = scope.search_fields(&table, fields.clone()).await?;
@@ -2690,7 +2806,7 @@ impl VectorStore for LanceDBVectorStore {
 
                 let result = query.execute().await?;
                 let result = result.try_collect::<Vec<_>>().await?;
-                record_batches_to_vec(Some(result))
+                finish(result)
             }
             .await;
             if let Some(result) = self.recover_read(read, &mut retried).await {
@@ -2699,7 +2815,8 @@ impl VectorStore for LanceDBVectorStore {
         }
     }
 
-    async fn hybrid_search(
+    #[allow(clippy::too_many_arguments)]
+    async fn hybrid_search_as<T>(
         &self,
         vector: Vec<f64>,
         text: &str,
@@ -2709,10 +2826,11 @@ impl VectorStore for LanceDBVectorStore {
         limit: usize,
         offset: usize,
         rerank: bool,
-    ) -> Result<Vec<Value>> {
+        finish: fn(Vec<RecordBatch>) -> Result<T>,
+    ) -> Result<T> {
         let mut retried = false;
         loop {
-            let read: Result<Vec<Value>> = async {
+            let read: Result<T> = async {
                 let table = self.require_readable_table().await?;
                 let schema = table.schema().await?;
                 let scope = self.read_scope(&table).await?;
@@ -2759,7 +2877,7 @@ impl VectorStore for LanceDBVectorStore {
                     .execute_hybrid(QueryExecutionOptions::default())
                     .await?;
                 let result = result.try_collect::<Vec<_>>().await?;
-                record_batches_to_vec(Some(result))
+                finish(result)
             }
             .await;
             if let Some(result) = self.recover_read(read, &mut retried).await {
@@ -2768,16 +2886,17 @@ impl VectorStore for LanceDBVectorStore {
         }
     }
 
-    async fn filter(
+    async fn filter_as<T>(
         &self,
         filter: &str,
         select: Option<Vec<String>>,
         limit: usize,
         offset: usize,
-    ) -> Result<Vec<Value>> {
+        finish: fn(Vec<RecordBatch>) -> Result<T>,
+    ) -> Result<T> {
         let mut retried = false;
         loop {
-            let read: Result<Vec<Value>> = async {
+            let read: Result<T> = async {
                 let table = self.require_readable_table().await?;
                 let scope = self.read_scope(&table).await?;
                 scope.check_expression(filter)?;
@@ -2794,13 +2913,151 @@ impl VectorStore for LanceDBVectorStore {
 
                 let result = query.execute().await?;
                 let result = result.try_collect::<Vec<_>>().await?;
-                record_batches_to_vec(Some(result))
+                finish(result)
             }
             .await;
             if let Some(result) = self.recover_read(read, &mut retried).await {
                 return result;
             }
         }
+    }
+
+    async fn list_as<T>(
+        &self,
+        select: Option<Vec<String>>,
+        limit: usize,
+        offset: usize,
+        finish: fn(Vec<RecordBatch>) -> Result<T>,
+    ) -> Result<T> {
+        let mut retried = false;
+        loop {
+            let read: Result<T> = async {
+                let table = self.require_readable_table().await?;
+                let scope = self.read_scope(&table).await?;
+
+                let mut query = table.query().limit(limit).offset(offset);
+
+                if let Some(select) = scope.select(select.clone())? {
+                    query = query.select(lancedb::query::Select::Columns(select));
+                }
+
+                let result = query.execute().await?;
+                let result = result.try_collect::<Vec<_>>().await?;
+                finish(result)
+            }
+            .await;
+            if let Some(result) = self.recover_read(read, &mut retried).await {
+                return result;
+            }
+        }
+    }
+}
+
+/// A durably logged table records JSON rows, so its writes keep that path.
+#[async_trait]
+impl InsertBatches for LanceDBVectorStore {
+    async fn insert_batches(&mut self, batches: &[RecordBatch]) -> Result<bool> {
+        if self.is_durably_managed() || batches.iter().all(|batch| batch.num_rows() == 0) {
+            return Ok(false);
+        }
+        self.ensure_writable()?;
+        self.heal_open_error().await?;
+        if self.table.is_none() {
+            let Some(created) = for_new_table(batches) else {
+                return Ok(false);
+            };
+            if self.create_from_batches(created).await? {
+                return Ok(true);
+            }
+        }
+        let table = self
+            .table
+            .clone()
+            .ok_or_else(|| anyhow!("Table '{}' is not open", self.table_name))?;
+        let Some(batches) = fit_to_table(batches, &table.schema().await?) else {
+            return Ok(false);
+        };
+        if self.try_committed_append(&batches).await? {
+            return Ok(true);
+        }
+        let mut add = table.add(batches);
+        if let Some(opts) = &self.write_options {
+            add = add.write_options(opts.clone());
+        }
+        add.execute().await?;
+        Ok(true)
+    }
+}
+
+#[async_trait]
+impl VectorStore for LanceDBVectorStore {
+    fn is_durably_managed(&self) -> bool {
+        self.mutation_adapter.is_some()
+    }
+
+    fn ensure_writable(&self) -> Result<()> {
+        LanceDBVectorStore::ensure_writable(self)
+    }
+
+    async fn vector_search(
+        &self,
+        vector: Vec<f64>,
+        filter: Option<&str>,
+        select: Option<Vec<String>>,
+        limit: usize,
+        offset: usize,
+    ) -> Result<Vec<Value>> {
+        self.vector_search_as(vector, filter, select, limit, offset, rendered_rows)
+            .await
+    }
+
+    async fn fts_search(
+        &self,
+        text: &str,
+        filter: Option<&str>,
+        select: Option<Vec<String>>,
+        fields: Option<Vec<String>>,
+        limit: usize,
+        offset: usize,
+    ) -> Result<Vec<Value>> {
+        self.fts_search_as(text, filter, select, fields, limit, offset, rendered_rows)
+            .await
+    }
+
+    async fn hybrid_search(
+        &self,
+        vector: Vec<f64>,
+        text: &str,
+        filter: Option<&str>,
+        select: Option<Vec<String>>,
+        fields: Option<Vec<String>>,
+        limit: usize,
+        offset: usize,
+        rerank: bool,
+    ) -> Result<Vec<Value>> {
+        self.hybrid_search_as(
+            vector,
+            text,
+            filter,
+            select,
+            fields,
+            limit,
+            offset,
+            rerank,
+            rendered_rows,
+        )
+        .await
+    }
+
+    async fn filter(
+        &self,
+        filter: &str,
+        select: Option<Vec<String>>,
+        limit: usize,
+        offset: usize,
+    ) -> Result<Vec<Value>> {
+        self.filter_as(filter, select, limit, offset, rendered_rows)
+            .await
     }
 
     async fn upsert(&mut self, items: Vec<Value>, id_field: String) -> Result<()> {
@@ -2950,27 +3207,7 @@ impl VectorStore for LanceDBVectorStore {
         limit: usize,
         offset: usize,
     ) -> Result<Vec<Value>> {
-        let mut retried = false;
-        loop {
-            let read: Result<Vec<Value>> = async {
-                let table = self.require_readable_table().await?;
-                let scope = self.read_scope(&table).await?;
-
-                let mut query = table.query().limit(limit).offset(offset);
-
-                if let Some(select) = scope.select(select.clone())? {
-                    query = query.select(lancedb::query::Select::Columns(select));
-                }
-
-                let result = query.execute().await?;
-                let result = result.try_collect::<Vec<_>>().await?;
-                record_batches_to_vec(Some(result))
-            }
-            .await;
-            if let Some(result) = self.recover_read(read, &mut retried).await {
-                return result;
-            }
-        }
+        self.list_as(select, limit, offset, rendered_rows).await
     }
 
     async fn index(&self, column: &str, index_type: Option<&str>) -> Result<()> {

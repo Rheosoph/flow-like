@@ -2,6 +2,7 @@ import {
 	deleteBoardSnapshots,
 	summarizeBoardSnapshots,
 } from "../../db/board-last-seen-db";
+import { CONFIG_NAV_DB } from "../../db/config-nav-db";
 import { summarizeBoardHistories } from "../flow-history-db";
 import { clearConversationHistory } from "../idb-cleanup";
 import {
@@ -59,6 +60,7 @@ export type BrowserStoreId =
 	| "pageState"
 	| "formPresets"
 	| "appShortcuts"
+	| "configNav"
 	| "lanceSettings"
 	| "preferences"
 	| "oauth"
@@ -199,6 +201,12 @@ const STORE_DEFINITIONS: readonly StoreDefinition[] = [
 		id: "appShortcuts",
 		category: "local",
 		databases: [{ name: "Apps" }],
+	},
+	{
+		id: "configNav",
+		category: "local",
+		databases: [{ name: CONFIG_NAV_DB }],
+		clear: "stores",
 	},
 	{
 		id: "oauth",

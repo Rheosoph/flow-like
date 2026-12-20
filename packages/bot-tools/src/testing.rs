@@ -953,11 +953,13 @@ impl DataBackend for FakeDataBackend {
     }
 }
 
-/// Answers every run with `reply` (or a small successful default) and records the requests.
+/// Answers every run with `reply` (or a small successful default) and records the requests and
+/// warm-ups.
 #[derive(Default)]
 pub struct FakeSandbox {
     pub requests: Mutex<Vec<RunRequest>>,
     pub reply: Mutex<Option<RunResponse>>,
+    pub prewarms: Mutex<Vec<(String, bool)>>,
 }
 
 impl FakeSandbox {
@@ -1017,5 +1019,13 @@ impl SandboxBackend for FakeSandbox {
             truncated: false,
             duration_ms: 12,
         }
+    }
+
+    async fn prewarm(&self, language: &str, packages: bool) -> std::result::Result<(), String> {
+        self.prewarms
+            .lock()
+            .expect("prewarms")
+            .push((language.to_string(), packages));
+        Ok(())
     }
 }

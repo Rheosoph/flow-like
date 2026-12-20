@@ -1,6 +1,5 @@
 use super::key::{CompareMode, KEY_DESCRIPTION, resolve_path, sort_key};
 use super::sort::{generic_array_pin, harmonized_element_type};
-use crate::utils::pure_scores;
 use flow_like::flow::{
     board::Board,
     execution::context::ExecutionContext,
@@ -111,8 +110,6 @@ impl NodeLogic for FilterArrayByNode {
         node.set_flowscript_name("array", "filterBy");
         node.set_receiver("array_in");
         node.add_icon("/flow/icons/filter.svg");
-        node.set_scores(pure_scores());
-
         generic_array_pin(&mut node, "array_in", "Array", "Your Array", false);
         node.add_input_pin("key", "Key", KEY_DESCRIPTION, VariableType::String)
             .set_default_value(Some(json!("")));

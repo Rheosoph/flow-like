@@ -1,6 +1,5 @@
 use super::truncate::days_in_month;
 use super::util::read_date;
-use crate::utils::pure_scores;
 use chrono::{Datelike, NaiveDate, TimeZone, Utc, Weekday};
 use flow_like::flow::{
     execution::context::ExecutionContext,
@@ -30,8 +29,6 @@ impl NodeLogic for DateFromPartsNode {
         );
         node.set_flowscript_name("datetime", "fromParts");
         node.add_icon("/flow/icons/calendar.svg");
-        node.set_scores(pure_scores());
-
         for (name, label, default) in [
             ("year", "Year", 1970),
             ("month", "Month", 1),
@@ -93,8 +90,6 @@ impl NodeLogic for DateCalendarInfoNode {
         node.set_flowscript_name("datetime", "calendarInfo");
         node.set_receiver("date");
         node.add_icon("/flow/icons/calendar.svg");
-        node.set_scores(pure_scores());
-
         node.add_input_pin("date", "Date", "Input Date", VariableType::Date);
 
         node.add_output_pin(

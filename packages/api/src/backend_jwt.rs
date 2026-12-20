@@ -54,6 +54,8 @@ pub enum TokenType {
     User,
     /// Token for realtime collaboration (y-webrtc)
     Realtime,
+    /// App channel access, presented alongside the viewer's session.
+    AppChannel,
     /// Token for clients to push replies / inbound messages into one run's channel
     ChannelResponder,
     /// Token for one app to call another app it is connected to.
@@ -90,6 +92,7 @@ impl TokenType {
             TokenType::Compiler => "flow-like-compiler",
             TokenType::User => "flow-like-user",
             TokenType::Realtime => "y-webrtc",
+            TokenType::AppChannel => "flow-like-app-channel",
             TokenType::ChannelResponder => "flow-like-channel-responder",
             TokenType::AppConnection => "flow-like-app-connection",
             TokenType::PageAction => "flow-like-page-action",
@@ -107,14 +110,15 @@ impl TokenType {
     /// Get the default TTL in seconds for this token type
     pub fn default_ttl_seconds(&self) -> i64 {
         match self {
-            TokenType::Executor => 24 * 60 * 60,     // 24 hours
-            TokenType::Compiler => 24 * 60 * 60,     // 24 hours
-            TokenType::User => 60 * 60,              // 1 hour
-            TokenType::Realtime => 3 * 60 * 60,      // 3 hours
-            TokenType::ChannelResponder => 60 * 60,  // 1 hour; callers pass the channel lifetime
-            TokenType::AppConnection => 10 * 60,     // 10 minutes
-            TokenType::PageAction => 24 * 60 * 60,   // 24 hours
-            TokenType::WidgetGrant => 60 * 60,       // 1 hour
+            TokenType::Executor => 24 * 60 * 60, // 24 hours
+            TokenType::Compiler => 24 * 60 * 60, // 24 hours
+            TokenType::User => 60 * 60,          // 1 hour
+            TokenType::Realtime => 3 * 60 * 60,  // 3 hours
+            TokenType::AppChannel => 5 * 60,
+            TokenType::ChannelResponder => 60 * 60, // 1 hour; callers pass the channel lifetime
+            TokenType::AppConnection => 10 * 60,    // 10 minutes
+            TokenType::PageAction => 24 * 60 * 60,  // 24 hours
+            TokenType::WidgetGrant => 60 * 60,      // 1 hour
             TokenType::WidgetAccess => 12 * 60 * 60, // 12 hours
             TokenType::DeviceEnrollment => 24 * 60 * 60,
             TokenType::DeviceSession => 10 * 60,

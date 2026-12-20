@@ -4,10 +4,10 @@ import { Trans, useTranslation } from "@flow-like/locales";
 import ArrowUpRight from "lucide-react/dist/esm/icons/arrow-up-right.js";
 import Check from "lucide-react/dist/esm/icons/check.js";
 import CircleMinus from "lucide-react/dist/esm/icons/circle-minus.js";
-import Loader2 from "lucide-react/dist/esm/icons/loader-2.js";
-import Search from "lucide-react/dist/esm/icons/search.js";
+import Globe from "lucide-react/dist/esm/icons/globe.js";
 import { useLayoutEffect, useRef, useState } from "react";
 import { cn } from "../../../lib/utils";
+import { DotList, RailRow, StepNode } from "./activity-rail";
 import type { IPlanStep, PlanStepStatus } from "./chat-db";
 import { type ActivitySource, WebsiteIcon, siteKey } from "./tool-activity";
 
@@ -17,6 +17,9 @@ import { type ActivitySource, WebsiteIcon, siteKey } from "./tool-activity";
  */
 const QUERY_PREVIEW_COUNT = 4;
 const SOURCE_PREVIEW_COUNT = 4;
+
+const TEXT_BUTTON_CLASS =
+	"rounded text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
 
 const SEARCH_TOOLS = new Set(["internet_search", "web_search", "websearch"]);
 const READ_TOOLS = new Set([
@@ -133,60 +136,45 @@ function SourceCard({ source }: { source: ResearchSource }) {
 	};
 	const pending = source.state === "reading" || source.state === "checking";
 	const className = cn(
-		"group/source relative flex min-w-0 flex-col gap-2 rounded-lg border bg-background/70 p-3 transition-colors",
-		pending ? "border-primary/35 bg-primary/[0.04]" : "border-border/60",
+		"group/source flex min-w-0 items-start gap-2 rounded-md py-0.5 text-[12.5px] leading-5 transition-colors",
+		source.state === "unavailable" && "opacity-60",
 		source.linkable !== false &&
-			"hover:border-primary/35 hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50",
+			"hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
 	);
 	const content = (
 		<>
-			<span className="flex min-w-0 items-center gap-2">
-				<span className="flex size-7 shrink-0 items-center justify-center rounded-md border border-border/50 bg-background">
-					<WebsiteIcon source={source} />
-				</span>
-				<span className="min-w-0 flex-1 truncate text-[11px] font-medium text-foreground/80">
-					{source.hostname.replace(/^www\./, "")}
-				</span>
-				<span
-					className={cn(
-						"flex shrink-0 items-center gap-1 text-[10px]",
-						pending
-							? "text-primary"
-							: source.state === "read"
-								? "text-emerald-700 dark:text-emerald-400"
-								: "text-muted-foreground",
-					)}
-				>
-					{pending && (
-						<Loader2
-							className="size-3 motion-safe:animate-spin"
+			<span className="flex h-5 shrink-0 items-center">
+				<WebsiteIcon source={source} className="size-3.5" />
+			</span>
+			<span className="min-w-0 flex-1">
+				<span className="flex min-w-0 items-center gap-1.5">
+					<span className="min-w-0 truncate text-foreground/80">
+						{source.hostname.replace(/^www\./, "")}
+					</span>
+					<span
+						className={cn(
+							"flex shrink-0 items-center gap-1 text-xs",
+							pending ? "text-primary" : "text-muted-foreground/70",
+						)}
+					>
+						{pending && (
+							<span
+								className="size-1.5 rounded-full bg-primary motion-safe:animate-pulse-soft"
+								aria-hidden="true"
+							/>
+						)}
+						{sourceLabels[source.state]}
+					</span>
+					{source.linkable !== false && (
+						<ArrowUpRight
+							className="size-3 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover/source:opacity-70"
 							aria-hidden="true"
 						/>
 					)}
-					{source.state === "read" && (
-						<Check className="size-3" aria-hidden="true" />
-					)}
-					{source.state === "unavailable" && (
-						<CircleMinus className="size-3" aria-hidden="true" />
-					)}
-					{sourceLabels[source.state]}
 				</span>
-			</span>
-			{source.title && (
-				<span className="line-clamp-2 text-xs font-medium leading-relaxed text-foreground/90">
-					{source.title}
+				<span className="block truncate text-muted-foreground">
+					{source.title ?? source.path ?? source.url}
 				</span>
-			)}
-			<span className="flex min-w-0 items-end gap-2">
-				<span className="min-w-0 flex-1 break-all font-mono text-[10px] leading-relaxed text-muted-foreground/80">
-					{source.url}
-				</span>
-				{source.linkable !== false && (
-					<ArrowUpRight
-						className="size-3.5 shrink-0 text-muted-foreground/50 transition-colors group-hover/source:text-primary"
-						aria-hidden="true"
-					/>
-				)}
 			</span>
 		</>
 	);
@@ -274,203 +262,166 @@ export function ResearchActivity({ steps }: { steps: IPlanStep[] }) {
 				? sources.length
 					? t("research.researchingSources", "Researching sources")
 					: t("research.planningSearch", "Planning the search")
-				: t("research.activity", "Research activity");
+				: t("research.label", "Web research");
+	const status: PlanStepStatus = running
+		? "progress"
+		: steps.every((step) => step.status === "failed")
+			? "failed"
+			: "done";
+	const count = (
+		<strong
+			key="count"
+			className="font-medium tabular-nums text-foreground/80"
+		/>
+	);
 	return (
-		<section
-			className="relative my-1 min-w-0 overflow-hidden rounded-xl border border-border/70 bg-gradient-to-br from-primary/[0.04] via-background/70 to-background"
-			aria-label={t("research.label", "Web research")}
-			data-research-activity
-		>
-			{running && (
-				<div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-primary/70 to-transparent motion-safe:animate-pulse" />
-			)}
-			<div className="flex items-center gap-3 px-4 pt-4 pb-3">
-				<span
-					className="relative flex size-9 shrink-0 items-center justify-center rounded-full border border-primary/20 bg-primary/10 text-primary"
-					aria-hidden="true"
-				>
+		<RailRow
+			node={
+				<StepNode status={status}>
 					{activeRead ? (
-						<WebsiteIcon source={activeRead} />
+						<WebsiteIcon source={activeRead} className="size-3" />
 					) : (
-						<Search className="size-4" />
+						<Globe aria-hidden="true" />
 					)}
-					{running && (
-						<span className="absolute -right-0.5 bottom-0 size-2.5 rounded-full border-2 border-background bg-primary motion-safe:animate-pulse" />
+				</StepNode>
+			}
+		>
+			<section
+				className="min-w-0"
+				aria-label={t("research.label", "Web research")}
+				data-research-activity
+			>
+				<output
+					className={cn(
+						"block truncate font-medium",
+						running ? "text-foreground" : "text-foreground/80",
 					)}
-				</span>
-				<div className="min-w-0 flex-1">
-					<div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-						{t("research.trail", "Research trail")}
-					</div>
-					<output className="mt-0.5 block truncate text-sm font-medium">
-						{summary}
-					</output>
-				</div>
-				{running && (
-					<span className="flex shrink-0 items-center gap-1.5 rounded-full border border-primary/20 bg-primary/5 px-2 py-1 text-[9px] font-semibold tracking-wider text-primary">
-						<span className="size-1.5 rounded-full bg-primary motion-safe:animate-pulse" />
-						{t("research.live", "LIVE")}
+				>
+					{summary}
+				</output>
+				<DotList>
+					<span key="searches">
+						<Trans
+							t={t}
+							i18nKey="research.searchCount"
+							count={queries.length}
+							components={[count]}
+						/>
 					</span>
-				)}
-			</div>
-			<div className="mx-4 flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border/60 pb-3 text-[11px] text-muted-foreground">
-				<span>
-					<Trans
-						t={t}
-						i18nKey="research.searchCount"
-						count={queries.length}
-						components={[
-							<strong
-								key="count"
-								className="font-semibold tabular-nums text-foreground/85"
-							/>,
-						]}
-					/>
-				</span>
-				<span
-					className="size-0.5 rounded-full bg-muted-foreground/40"
-					aria-hidden="true"
-				/>
-				<span>
-					<Trans
-						t={t}
-						i18nKey="research.pageCount"
-						count={sources.length}
-						components={[
-							<strong
-								key="count"
-								className="font-semibold tabular-nums text-foreground/85"
-							/>,
-						]}
-					/>
-				</span>
-				<span
-					className="size-0.5 rounded-full bg-muted-foreground/40"
-					aria-hidden="true"
-				/>
-				<span>
-					<Trans
-						t={t}
-						i18nKey="research.websiteCount"
-						count={websites}
-						components={[
-							<strong
-								key="count"
-								className="font-semibold tabular-nums text-foreground/85"
-							/>,
-						]}
-					/>
-				</span>
-			</div>
-			{queries.length > 0 && (
-				<div className="px-4 pt-3">
-					<div className="mb-2 flex items-center justify-between gap-2">
-						<h4 className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-							{t("research.searches", "Searches")}
-						</h4>
+					<span key="pages">
+						<Trans
+							t={t}
+							i18nKey="research.pageCount"
+							count={sources.length}
+							components={[count]}
+						/>
+					</span>
+					<span key="websites">
+						<Trans
+							t={t}
+							i18nKey="research.websiteCount"
+							count={websites}
+							components={[count]}
+						/>
+					</span>
+				</DotList>
+				{queries.length > 0 && (
+					<div className="mt-1.5">
 						{earlierQueries > 0 && (
 							<button
 								type="button"
 								onClick={() => setShowAllQueries(!showAllQueries)}
 								aria-expanded={showAllQueries}
-								className="rounded px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground transition-colors hover:bg-muted/40 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+								className={TEXT_BUTTON_CLASS}
 							>
 								{showAllQueries
 									? t("research.hideEarlier", "Hide earlier searches")
 									: t("research.showEarlier", { count: earlierQueries })}
 							</button>
 						)}
-					</div>
-					<ol
-						aria-label={t("research.queries", "Search queries")}
-						start={queryOffset + 1}
-						className="space-y-1"
-					>
-						{queries.slice(queryOffset).map((query, index) => (
-							<li
-								key={query.id}
-								data-research-query
-								className="flex items-start gap-2.5 rounded-md bg-muted/30 px-2.5 py-2 text-xs"
-							>
-								<span className="mt-px shrink-0 font-mono text-[10px] tabular-nums text-muted-foreground/55">
-									{String(queryOffset + index + 1).padStart(2, "0")}
-								</span>
-								<span className="min-w-0 flex-1 break-words leading-relaxed text-foreground/85">
-									{query.text}
-								</span>
-								<span
-									className="mt-0.5 shrink-0"
-									aria-label={
-										query.status === "progress"
-											? t("research.searching", "Searching")
-											: query.status === "failed"
-												? t("research.searchFailed", "Search failed")
-												: query.status === "planned"
-													? t("research.queued", "Queued")
-													: t("research.searchComplete", "Search complete")
-									}
-								>
-									{query.status === "progress" ? (
-										<Loader2 className="size-3.5 text-primary motion-safe:animate-spin" />
-									) : query.status === "failed" ? (
-										<CircleMinus className="size-3.5 text-muted-foreground" />
-									) : query.status === "done" ? (
-										<Check className="size-3.5 text-muted-foreground/70" />
-									) : (
-										<span className="block size-1.5 rounded-full bg-muted-foreground/40" />
-									)}
-								</span>
-							</li>
-						))}
-					</ol>
-				</div>
-			)}
-			{sources.length > 0 && (
-				<div className="px-4 pt-3 pb-4">
-					<div className="mb-2 flex flex-wrap items-center justify-between gap-1 text-[10px] text-muted-foreground">
-						<h4 className="text-[10px] font-medium uppercase tracking-wider">
-							{t("research.sources", "Sources")}
-						</h4>
-						<span>
-							{t("research.sourcesHint", "Search results and opened pages")}
-						</span>
-					</div>
-					<section
-						aria-label={t("research.sources", "Sources")}
-						className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,14rem),1fr))] gap-2"
-					>
-						{visibleSources.map((source) => (
-							<SourceCard key={source.url} source={source} />
-						))}
-					</section>
-					{sources.length > SOURCE_PREVIEW_COUNT && (
-						<button
-							ref={sourceFold.anchorRef}
-							type="button"
-							onClick={() => {
-								if (showAllSources) sourceFold.markFold();
-								setShowAllSources(!showAllSources);
-							}}
-							aria-expanded={showAllSources}
-							className="mt-2 w-full rounded-md py-1.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted/40 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+						<ol
+							aria-label={t("research.queries", "Search queries")}
+							start={queryOffset + 1}
+							className="grid gap-0.5"
 						>
-							{showAllSources
-								? t("research.showFewer", "Show fewer pages")
-								: t("research.showAllPages", { count: sources.length })}
-						</button>
-					)}
-				</div>
-			)}
-			{!sources.length && (
-				<p className="px-4 py-4 text-xs text-muted-foreground">
-					{running
-						? t(
-								"research.pendingPages",
-								"Pages will appear here as the search progresses.",
-							)
-						: t("research.noPages", "No source pages were returned.")}
-				</p>
-			)}
-		</section>
+							{queries.slice(queryOffset).map((query, index) => (
+								<li
+									key={query.id}
+									data-research-query
+									className="flex items-start gap-2 text-[12.5px] leading-5"
+								>
+									<span className="w-4 shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground/50">
+										{String(queryOffset + index + 1).padStart(2, "0")}
+									</span>
+									<span className="min-w-0 flex-1 wrap-break-word text-foreground/75">
+										{query.text}
+									</span>
+									<span
+										className="flex h-5 shrink-0 items-center"
+										aria-label={
+											query.status === "progress"
+												? t("research.searching", "Searching")
+												: query.status === "failed"
+													? t("research.searchFailed", "Search failed")
+													: query.status === "planned"
+														? t("research.queued", "Queued")
+														: t("research.searchComplete", "Search complete")
+										}
+									>
+										{query.status === "progress" ? (
+											<span className="size-1.5 rounded-full bg-primary motion-safe:animate-pulse-soft" />
+										) : query.status === "failed" ? (
+											<CircleMinus className="size-3 text-muted-foreground/70" />
+										) : query.status === "done" ? (
+											<Check className="size-3 text-muted-foreground/50" />
+										) : (
+											<span className="size-1.5 rounded-full bg-muted-foreground/40" />
+										)}
+									</span>
+								</li>
+							))}
+						</ol>
+					</div>
+				)}
+				{sources.length > 0 && (
+					<div className="mt-2">
+						<section
+							aria-label={t("research.sources", "Sources")}
+							className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,12rem),1fr))] gap-x-4"
+						>
+							{visibleSources.map((source) => (
+								<SourceCard key={source.url} source={source} />
+							))}
+						</section>
+						{sources.length > SOURCE_PREVIEW_COUNT && (
+							<button
+								ref={sourceFold.anchorRef}
+								type="button"
+								onClick={() => {
+									if (showAllSources) sourceFold.markFold();
+									setShowAllSources(!showAllSources);
+								}}
+								aria-expanded={showAllSources}
+								className={cn(TEXT_BUTTON_CLASS, "mt-0.5")}
+							>
+								{showAllSources
+									? t("research.showFewer", "Show fewer pages")
+									: t("research.showAllPages", { count: sources.length })}
+							</button>
+						)}
+					</div>
+				)}
+				{!sources.length && (
+					<p className="mt-1 text-[12.5px] text-muted-foreground/80">
+						{running
+							? t(
+									"research.pendingPages",
+									"Pages will appear here as the search progresses.",
+								)
+							: t("research.noPages", "No source pages were returned.")}
+					</p>
+				)}
+			</section>
+		</RailRow>
 	);
 }

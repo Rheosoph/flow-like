@@ -101,6 +101,7 @@ import { useCopy } from "../devices/primitives/use-copy";
 import { PermissionNotice } from "../permission/permission-notice";
 import { EventDeleteDialog } from "./event-delete-dialog";
 import {
+	DormantEventsBanner,
 	type EventRunAs,
 	ReleasedEventsBanner,
 	type RunAsAudience,
@@ -505,6 +506,12 @@ export function EventsOverview({
 		[rows],
 	);
 
+	const dormant = useMemo(
+		() =>
+			rows.flatMap((row) => (row.runAs?.kind === "dormant" ? [row.event] : [])),
+		[rows],
+	);
+
 	const filtersActive =
 		search.trim() !== "" || status !== "all" || typeFilter.size > 0;
 
@@ -514,7 +521,7 @@ export function EventsOverview({
 	const handleToggleActive = useCallback(
 		async (row: EventRowModel) => {
 			if (!canEdit) return;
-			if (row.runAs?.kind === "released") {
+			if (row.runAs?.kind === "released" || row.runAs?.kind === "dormant") {
 				await turnOnAsMe(row.event);
 				return;
 			}
@@ -670,6 +677,14 @@ export function EventsOverview({
 					canWrite={canEdit}
 					writeDeniedMessage={writeDeniedMessage}
 					onTurnOn={(event) => void turnOnAsMe(event)}
+				/>
+
+				<DormantEventsBanner
+					events={dormant}
+					pendingId={pendingId}
+					canWrite={canEdit}
+					writeDeniedMessage={writeDeniedMessage}
+					onResume={(event) => turnOnAsMe(event)}
 				/>
 
 				<OnDevicesStrip className="shrink-0" />
@@ -1220,6 +1235,8 @@ function useToggleAction(row: EventRowModel) {
 	const { t } = useTranslation("settings");
 	if (row.runAs?.kind === "released")
 		return { label: t("turnOn", "Turn on"), Icon: PlayIcon };
+	if (row.runAs?.kind === "dormant")
+		return { label: t("resumeEvent", "Resume event"), Icon: PlayIcon };
 	return row.event.active
 		? { label: t("pauseEvent", "Pause event"), Icon: PauseIcon }
 		: { label: t("resumeEvent", "Resume event"), Icon: PlayIcon };
@@ -1452,7 +1469,7 @@ function EventNameBlock({
 								: t("assignedToADevice", "Assigned to a device")}
 					</span>
 				)}
-				{row.runAs?.kind === "released" && (
+				{(row.runAs?.kind === "released" || row.runAs?.kind === "dormant") && (
 					<RunAsChip
 						runAs={row.runAs}
 						audience={row.runAsAudience}
@@ -1489,7 +1506,8 @@ function EventNameBlock({
 					row.sinkActive === false &&
 					!onDevice &&
 					!row.needsToken &&
-					row.runAs?.kind !== "released" && (
+					row.runAs?.kind !== "released" &&
+					row.runAs?.kind !== "dormant" && (
 						<span
 							data-sink-chip="off"
 							title={row.failedReason}
@@ -1518,16 +1536,18 @@ function EventNameBlock({
 						{isOffline ? "Local" : "Online"}
 					</span>
 				)}
-				{row.runAs && row.runAs.kind !== "released" && (
-					<RunAsChip
-						runAs={row.runAs}
-						audience={row.runAsAudience}
-						className={cn(
-							chip,
-							row.runAs.kind === "bound" && "hidden lg:inline-flex",
-						)}
-					/>
-				)}
+				{row.runAs &&
+					row.runAs.kind !== "released" &&
+					row.runAs.kind !== "dormant" && (
+						<RunAsChip
+							runAs={row.runAs}
+							audience={row.runAsAudience}
+							className={cn(
+								chip,
+								row.runAs.kind === "bound" && "hidden lg:inline-flex",
+							)}
+						/>
+					)}
 			</div>
 			<div className="mt-0.5 line-clamp-2 text-xs">
 				{topIssue ? (

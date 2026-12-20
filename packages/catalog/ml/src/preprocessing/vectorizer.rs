@@ -11,7 +11,7 @@ use flow_like::flow::board::Board;
 use flow_like::flow::execution::LogLevel;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::{PinOptions, ValueType},
     variable::VariableType,
 };
@@ -88,17 +88,6 @@ impl NodeLogic for FitTfIdfVectorizerNode {
         );
         node.set_flowscript_name("ml", "fitTfidfVectorizer");
         node.add_icon("/flow/icons/chart-network.svg");
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(5) // The vocabulary is verbatim training text and travels with the model
-                .set_security(6)
-                .set_performance(7)
-                .set_governance(7)
-                .set_reliability(8)
-                .set_cost(8)
-                .build(),
-        );
 
         node.add_input_pin(
             "exec_in",

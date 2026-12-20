@@ -1566,7 +1566,7 @@ pub async fn budgeted_local_connection_with_budget(
         .map(|setup| super::offline_mirror::LazyMirror::open(setup, budget.clone(), &registry))
         .transpose()?;
     let store = Arc::new(LocalBudgetStore {
-        inner: Arc::new(lance_object_store::local::LocalFileSystem::new()),
+        inner: crate::android_store::local_file_system(),
         prefix: Path::from_absolute_path(&root)?,
         root: root.clone(),
         budget: budget.clone(),

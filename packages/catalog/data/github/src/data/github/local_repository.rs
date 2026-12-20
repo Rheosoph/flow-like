@@ -5,7 +5,7 @@ use super::repository;
 use crate::data::path::FlowPath;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic},
+    node::{Node, NodeEffect, NodeLogic},
     pin::{PinOptions, ValueType},
     variable::VariableType,
 };
@@ -15,6 +15,9 @@ use flow_like_types::{JsonSchema, async_trait, json::json};
 use serde::{Deserialize, Serialize};
 #[cfg(feature = "execute")]
 use std::path::{Component, Path};
+
+const LOCAL_READ_EFFECTS: &[NodeEffect] = &[NodeEffect::ReadsData];
+const LOCAL_WRITE_EFFECTS: &[NodeEffect] = &[NodeEffect::WritesData];
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct LocalGitFileStatus {
@@ -1240,6 +1243,7 @@ impl NodeLogic for GetLocalGitStatusNode {
             "Inspect local changes, the current branch, and the checked out commit. Handles repositories before their first commit.",
             "repositoryStatus",
         );
+        node.set_effects(LOCAL_READ_EFFECTS);
         node.add_output_pin(
             "status",
             "Status",
@@ -1319,6 +1323,7 @@ impl NodeLogic for DiffLocalGitRepositoryNode {
             "Read the tracked-file diff for a working tree or its staged changes. Untracked files are available from Repository Status.",
             "diffRepository",
         );
+        node.set_effects(LOCAL_READ_EFFECTS);
         bool_input(
             &mut node,
             "staged",
@@ -1377,6 +1382,7 @@ impl NodeLogic for LogLocalGitRepositoryNode {
             "Read recent commits from a local branch, tag, or revision.",
             "repositoryLog",
         );
+        node.set_effects(LOCAL_READ_EFFECTS);
         string_input(
             &mut node,
             "revision",
@@ -1445,6 +1451,7 @@ impl NodeLogic for ListLocalGitBranchesNode {
             "List local branches and optionally cached remote branches. Fetch first to refresh remote branches.",
             "listLocalBranches",
         );
+        node.set_effects(LOCAL_READ_EFFECTS);
         bool_input(
             &mut node,
             "include_remote",
@@ -1505,6 +1512,7 @@ impl NodeLogic for SwitchLocalGitBranchNode {
             "Switch an existing local branch. Local changes are rejected by default; disabling Require Clean retains normal Git overwrite checks.",
             "switchBranch",
         );
+        node.set_effects(LOCAL_WRITE_EFFECTS);
         string_input(
             &mut node,
             "branch",
@@ -1565,6 +1573,7 @@ impl NodeLogic for CheckoutLocalGitRevisionNode {
             "Check out a commit or tag with detached HEAD. Use Switch Branch to resume work on a local branch.",
             "checkoutRevision",
         );
+        node.set_effects(LOCAL_WRITE_EFFECTS);
         string_input(
             &mut node,
             "revision",
@@ -1625,6 +1634,7 @@ impl NodeLogic for CreateLocalGitBranchNode {
             "Create a local branch at a commit, tag, or branch without changing a GitHub API branch directly.",
             "createLocalBranch",
         );
+        node.set_effects(LOCAL_WRITE_EFFECTS);
         string_input(&mut node, "branch", "Branch", "New local branch name", "");
         string_input(
             &mut node,
@@ -1688,6 +1698,7 @@ impl NodeLogic for DeleteLocalGitBranchNode {
             "Delete a local branch. Git rejects unmerged branches unless Force is enabled and always protects branches checked out in a worktree.",
             "deleteLocalBranch",
         );
+        node.set_effects(LOCAL_WRITE_EFFECTS);
         string_input(&mut node, "branch", "Branch", "Local branch to delete", "");
         bool_input(
             &mut node,
@@ -1738,6 +1749,7 @@ impl NodeLogic for StageLocalGitFilesNode {
             "Stage additions, modifications, and deletions for a commit. Provide literal paths or explicitly enable All.",
             "stageFiles",
         );
+        node.set_effects(LOCAL_WRITE_EFFECTS);
         paths_input(&mut node);
         bool_input(
             &mut node,
@@ -1788,6 +1800,7 @@ impl NodeLogic for UnstageLocalGitFilesNode {
             "Remove selected changes from the staging area while preserving working files, including before the first commit.",
             "unstageFiles",
         );
+        node.set_effects(LOCAL_WRITE_EFFECTS);
         paths_input(&mut node);
         bool_input(
             &mut node,
@@ -1838,6 +1851,7 @@ impl NodeLogic for CommitLocalGitRepositoryNode {
             "Commit the staged changes. Uses the repository identity unless an author name and email are provided. Commit signing is disabled for unattended execution.",
             "commitChanges",
         );
+        node.set_effects(LOCAL_WRITE_EFFECTS);
         string_input(
             &mut node,
             "message",
@@ -1916,6 +1930,7 @@ impl NodeLogic for SaveLocalGitStashNode {
             "Save tracked worktree and staged changes in a stash. Untracked files are included only when requested; ignored files are preserved.",
             "stashChanges",
         );
+        node.set_effects(LOCAL_WRITE_EFFECTS);
         string_input(
             &mut node,
             "message",
@@ -1976,6 +1991,7 @@ impl NodeLogic for PopLocalGitStashNode {
             "Apply a stash and remove it after success. Conflicts route to Error and preserve the stash for recovery.",
             "popStash",
         );
+        node.set_effects(LOCAL_WRITE_EFFECTS);
         integer_input(
             &mut node,
             "index",
@@ -2032,6 +2048,7 @@ impl NodeLogic for ListLocalGitStashesNode {
             "List saved local stashes in newest-first order.",
             "listStashes",
         );
+        node.set_effects(LOCAL_READ_EFFECTS);
         node.add_output_pin(
             "stashes",
             "Stashes",
@@ -2084,6 +2101,7 @@ impl NodeLogic for ResetLocalGitRepositoryNode {
             "Move the current branch to a revision. Soft preserves staged changes; mixed unstages changes; hard discards tracked changes and may remove obstructing untracked files.",
             "resetRepository",
         );
+        node.set_effects(LOCAL_WRITE_EFFECTS);
         string_input(
             &mut node,
             "revision",
@@ -2153,6 +2171,7 @@ impl NodeLogic for MergeLocalGitRepositoryNode {
             "Merge a branch or revision into the current branch. Requires a clean working tree. Conflicts route to Error; Abort Merge cancels an unfinished merge.",
             "mergeBranch",
         );
+        node.set_effects(LOCAL_WRITE_EFFECTS);
         string_input(
             &mut node,
             "revision",
@@ -2207,12 +2226,14 @@ impl AbortLocalGitMergeNode {
 #[async_trait]
 impl NodeLogic for AbortLocalGitMergeNode {
     fn get_node(&self) -> Node {
-        repository::node(
+        let mut node = repository::node(
             "data_github_abort_local_merge",
             "Abort Merge",
             "Cancel an unfinished merge and restore the pre-merge state. Returns an error when no merge is in progress.",
             "abortMerge",
-        )
+        );
+        node.set_effects(LOCAL_WRITE_EFFECTS);
+        node
     }
 
     #[cfg(feature = "execute")]
@@ -2252,6 +2273,7 @@ impl NodeLogic for ListLocalGitRemotesNode {
             "List configured fetch and push URLs with embedded credentials removed.",
             "listRemotes",
         );
+        node.set_effects(LOCAL_READ_EFFECTS);
         node.add_output_pin(
             "remotes",
             "Remotes",
@@ -2304,6 +2326,7 @@ impl NodeLogic for ListLocalGitTagsNode {
             "List tags stored in the repository. Fetch with tags enabled to refresh tags from a remote.",
             "listLocalTags",
         );
+        node.set_effects(LOCAL_READ_EFFECTS);
         node.add_output_pin(
             "tags",
             "Tags",
@@ -2355,6 +2378,7 @@ impl NodeLogic for CreateLocalGitTagNode {
             "Create a tag at a commit. A nonempty message creates an unsigned annotated tag; an empty message creates a lightweight tag. Existing tags are never overwritten.",
             "createLocalTag",
         );
+        node.set_effects(LOCAL_WRITE_EFFECTS);
         string_input(&mut node, "name", "Name", "New local tag name", "");
         string_input(
             &mut node,
@@ -2415,6 +2439,7 @@ impl NodeLogic for DeleteLocalGitTagNode {
             "Delete a named local tag. Remote tags are unchanged.",
             "deleteLocalTag",
         );
+        node.set_effects(LOCAL_WRITE_EFFECTS);
         string_input(&mut node, "name", "Name", "Existing local tag name", "");
         node
     }

@@ -1,4 +1,3 @@
-use crate::utils::pure_scores;
 use flow_like::flow::{
     execution::context::ExecutionContext,
     node::{Node, NodeLogic},
@@ -27,8 +26,6 @@ impl NodeLogic for IntLimitsNode {
         );
         node.set_flowscript_name("int", "limits");
         node.add_icon("/flow/icons/sigma.svg");
-        node.set_scores(pure_scores());
-
         node.add_output_pin(
             "min",
             "Min",

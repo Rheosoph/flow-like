@@ -103,6 +103,7 @@ impl NodeLogic for ListMyPlansNode {
             "Data/Microsoft/Planner",
         );
         node.set_flowscript_name("microsoft.planner", "listMyPlans");
+        node.set_effects(super::READ_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/microsoft.svg");
 
@@ -182,6 +183,7 @@ impl NodeLogic for GetPlanNode {
             "Data/Microsoft/Planner",
         );
         node.set_flowscript_name("microsoft.planner", "getPlan");
+        node.set_effects(super::READ_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/microsoft.svg");
 
@@ -269,6 +271,7 @@ impl NodeLogic for ListPlanTasksNode {
             "Data/Microsoft/Planner",
         );
         node.set_flowscript_name("microsoft.planner", "listTasks");
+        node.set_effects(super::READ_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/microsoft.svg");
 
@@ -354,6 +357,7 @@ impl NodeLogic for ListPlanBucketsNode {
             "Data/Microsoft/Planner",
         );
         node.set_flowscript_name("microsoft.planner", "listBuckets");
+        node.set_effects(super::READ_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/microsoft.svg");
 
@@ -574,6 +578,7 @@ impl NodeLogic for UpdatePlannerTaskNode {
             "Data/Microsoft/Planner",
         );
         node.set_flowscript_name("microsoft.planner", "updateTask");
+        node.set_effects(super::WRITE_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/microsoft.svg");
 
@@ -807,6 +812,7 @@ impl NodeLogic for ListMyTasksNode {
             "Data/Microsoft/Planner",
         );
         node.set_flowscript_name("microsoft.planner", "listMyTasks");
+        node.set_effects(super::READ_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/microsoft.svg");
 

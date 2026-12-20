@@ -17,7 +17,6 @@ import {
 	END_SILENCE_MS,
 	type SttChoice,
 	type Utterance,
-	bytesToBase64,
 	encodeWav,
 } from "../lib/realtime/call-listening";
 import {
@@ -48,9 +47,11 @@ import {
 	deriveLiveCall,
 	peerSubs,
 } from "../lib/realtime/conversation-call";
+import { transcribeWav } from "../lib/realtime/dictation";
 import { useBackend } from "../state/backend-state";
 import type { IAudioState } from "../state/backend-state/audio-state";
 import type { IConversation } from "../state/backend-state/inbox-state";
+import { warmBotCall } from "../state/global-chat/bot-turn-warm";
 import { useGlobalChatStore } from "../state/global-chat/global-chat-store";
 import { cancelGlobalChatRun } from "../state/global-chat/global-chat-stream";
 import {
@@ -58,6 +59,7 @@ import {
 	type VoiceRunSource,
 	type VoiceTranscript,
 	type VoiceTurnRequest,
+	callHoldOf,
 	followVoiceReply,
 	voiceTurnSender,
 } from "../state/global-chat/voice-turn";
@@ -426,10 +428,12 @@ const voiceRunSource = (runId: string): VoiceRunSource => ({
 	subscribe: (listener) => useGlobalChatStore.subscribe(listener),
 	read: () => {
 		const message = useGlobalChatStore.getState().runs[runId]?.message;
+		const hold = callHoldOf(runId);
 		return message
 			? {
 					text: joinContentText(message.inner.content),
 					toolRunning: Boolean(message.current_step_id),
+					...(hold ? { hold } : {}),
 				}
 			: null;
 	},
@@ -531,7 +535,10 @@ export function useConversationCall(
 	options?: ConversationCallOptions,
 ): ConversationCallState {
 	const { mutateAsync: sendEntry } = useSendInboxEntry();
-	const audio = useBackend().audioState;
+	const backend = useBackend();
+	const audio = backend.audioState;
+	const botStateRef = useRef(backend.botState);
+	botStateRef.current = backend.botState;
 	const optionsRef = useRef(options);
 	optionsRef.current = options;
 	const listenRef = useRef<{
@@ -1275,25 +1282,24 @@ export function useConversationCall(
 					const currentStt = currentListen?.stt;
 					if (!isCurrent() || !currentStt || !currentAudio) return "";
 					const startAt = Date.now();
-					const wav = encodeWav(utterance.samples);
-					const local = currentStt.route === "local";
-					const result = await currentAudio.transcribe({
-						bit_id: currentStt.bitId,
-						audio_base64: local ? "" : bytesToBase64(wav),
-						...(local ? { audio_bytes: wav } : {}),
-						mime: "audio/wav",
-						local,
-					});
+					const text = await transcribeWav(
+						currentAudio,
+						currentStt,
+						encodeWav(utterance.samples),
+					);
 					timings.set(`${utterance.offsetMs}:${utterance.samples.length}`, {
 						startAt,
 						doneAt: Date.now(),
 					});
 					if (timings.size > MAX_TIMINGS)
 						timings.delete(timings.keys().next().value as string);
-					return result.text.trim();
+					return text;
 				},
 				onPartial: (text) => {
-					if (isCurrent()) setTranscriptDraft(text);
+					if (!isCurrent()) return;
+					setTranscriptDraft(text);
+					const botId = directBotRef.current;
+					if (botId) warmBotCall(botStateRef.current, botId);
 				},
 				onFinal: async (text, utterance) => {
 					if (!isCurrent()) return;

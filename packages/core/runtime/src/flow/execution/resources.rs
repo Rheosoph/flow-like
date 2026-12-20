@@ -1,9 +1,9 @@
 //! Live resources shared by nodes for the duration of one run.
 
+use ahash::AHashMap;
 use flow_like_types::{Result, anyhow, async_trait};
 use parking_lot::Mutex;
 use std::any::Any;
-use std::collections::HashMap;
 use std::sync::Arc;
 
 /// A host resource that must stop when its run ends.
@@ -27,7 +27,7 @@ struct ResourceEntry {
 #[derive(Default)]
 struct ResourceState {
     closed: bool,
-    entries: HashMap<String, ResourceEntry>,
+    entries: AHashMap<String, ResourceEntry>,
 }
 
 /// A registry created for one execution, never looked up by a reusable run ID.
@@ -79,6 +79,11 @@ impl RunResources {
             .clone()
             .downcast::<T>()
             .ok()
+    }
+
+    /// The keys of the resources this run holds.
+    pub fn keys(&self) -> Vec<String> {
+        self.state.lock().entries.keys().cloned().collect()
     }
 
     pub fn is_closed(&self) -> bool {

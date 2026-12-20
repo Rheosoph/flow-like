@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
 	topic: vi.fn(),
 	latest: vi.fn(),
 	hasHistory: vi.fn(() => true),
+	push: vi.fn(),
 	toast: { info: vi.fn(), success: vi.fn(), error: vi.fn() },
 }));
 
@@ -44,6 +45,9 @@ vi.mock("react-oidc-context", () => ({
 	useAuth: () => ({ user: { access_token: "token" } }),
 }));
 vi.mock("sonner", () => ({ toast: mocks.toast }));
+vi.mock("../../lib/client-navigation", () => ({
+	useClientRouter: () => ({ push: mocks.push }),
+}));
 vi.mock("../../state/global-chat/bot-memory-facts", () => ({
 	listBotFacts: mocks.listFacts,
 	forgetBotFact: mocks.forgetFact,
@@ -431,18 +435,17 @@ describe("the history jump list", () => {
 		);
 		expect(titles).toEqual(["Trip planning", "Setup"]);
 		await click(button("Setup"));
-		expect(mocks.jump).toHaveBeenCalledWith("bot_ada", 1);
+		expect(mocks.jump).toHaveBeenCalledWith("bot:bot_ada", 1);
 	});
 
-	test("New topic writes the marker", async () => {
+	test("New chat opens the start page on a separate chat with the bot", async () => {
 		mocks.segments.mockResolvedValue([]);
-		mocks.topic.mockResolvedValue(true);
 		await render(<BotHistoryPanel botId="bot_ada" name="Ada" />);
 
-		await click(button("New topic"));
+		await click(button("New chat"));
 
-		expect(mocks.topic).toHaveBeenCalledWith("bot_ada");
-		expect(mocks.toast.success).toHaveBeenCalled();
+		expect(mocks.push).toHaveBeenCalledWith("/?mode=chat&bot=bot_ada");
+		expect(mocks.topic).not.toHaveBeenCalled();
 	});
 
 	test("renders nothing for a bot without inbox history", async () => {

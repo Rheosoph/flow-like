@@ -13,7 +13,8 @@ use wasmtime::component::Component;
 
 pub struct WasmComponent {
     component: Component,
-    bytes: Vec<u8>,
+    /// The original component, which only the external Wasmtime CLI fallback reads.
+    bytes: Option<Vec<u8>>,
     hash: String,
     node_definition: parking_lot::RwLock<Option<WasmNodeDefinition>>,
 }
@@ -26,21 +27,22 @@ impl WasmComponent {
 
         Ok(Self {
             component,
-            bytes: bytes.to_vec(),
+            bytes: Some(bytes.to_vec()),
             hash,
             node_definition: parking_lot::RwLock::new(None),
         })
     }
 
-    /// Wrap an already-deserialized (AOT-cached) component
+    /// Wrap an already-deserialized (AOT-cached) component. Without `original_bytes`, the
+    /// external Wasmtime CLI fallback is unavailable to it.
     pub fn from_precompiled(
         component: Component,
-        original_bytes: &[u8],
+        original_bytes: Option<&[u8]>,
         hash: String,
     ) -> WasmResult<Self> {
         Ok(Self {
             component,
-            bytes: original_bytes.to_vec(),
+            bytes: original_bytes.map(<[u8]>::to_vec),
             hash,
             node_definition: parking_lot::RwLock::new(None),
         })
@@ -54,8 +56,8 @@ impl WasmComponent {
         &self.hash
     }
 
-    pub fn bytes(&self) -> &[u8] {
-        &self.bytes
+    pub fn bytes(&self) -> Option<&[u8]> {
+        self.bytes.as_deref()
     }
 
     pub async fn get_node_definition(

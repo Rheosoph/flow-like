@@ -12,7 +12,8 @@ use super::{
     threads::{announce_watcher, classified, seat_members},
 };
 use crate::{
-    audit,
+    audit::TxnAudit,
+    audit_in,
     bot_host::teams::active_team_of,
     bot_notify::display_name,
     entity::{bot, bot_team, bot_team_chat},
@@ -43,7 +44,7 @@ use flow_like_types::{
 };
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition, ConnectionTrait,
-    DatabaseTransaction, EntityTrait, PaginatorTrait, QueryFilter,
+    DatabaseTransaction, DbErr, EntityTrait, PaginatorTrait, QueryFilter,
 };
 
 pub(crate) const TEAM_CHAT_LEAD: &str = "TEAM_CHAT_LEAD";
@@ -551,25 +552,27 @@ pub async fn request_chat(
     Json(body): Json<ChatRequestBody>,
 ) -> Result<Json<BotChat>, ApiError> {
     let sub = user.sub()?;
+    let audit = TxnAudit::resolve(&state, &user).await;
     let (chat, effects) = state
         .transaction(|txn| {
-            let (sub, body) = (sub.clone(), body.clone());
+            let (sub, body, audit) = (sub.clone(), body.clone(), audit.clone());
             Box::pin(async move {
                 lock_chat(txn, &body.bot_id, &sub).await?;
-                request_chat_in(txn, &sub, &body, now_millis()).await
+                let (chat, effects) = request_chat_in(txn, &sub, &body, now_millis()).await?;
+                audit_chat_in(
+                    txn,
+                    &audit,
+                    "bot.team.chat.request",
+                    &chat.bot_id,
+                    &sub,
+                    None,
+                )
+                .await?;
+                Ok::<_, ApiError>((chat, effects))
             })
         })
         .await?;
     settle(&state, effects).await;
-    audit_chat(
-        &state,
-        &user,
-        "bot.team.chat.request",
-        &chat.bot_id,
-        &sub,
-        None,
-    )
-    .await;
     Ok(Json(chat))
 }
 
@@ -603,27 +606,35 @@ pub async fn accept_chat(
     Json(body): Json<AcceptChatRequest>,
 ) -> Result<Json<BotChat>, ApiError> {
     let sub = user.sub()?;
+    let audit = TxnAudit::resolve(&state, &user).await;
     let (chat, effects) = state
         .transaction(|txn| {
-            let (sub, bot_id, user_id, body) =
-                (sub.clone(), bot_id.clone(), user_id.clone(), body.clone());
+            let (sub, bot_id, user_id, body, audit) = (
+                sub.clone(),
+                bot_id.clone(),
+                user_id.clone(),
+                body.clone(),
+                audit.clone(),
+            );
             Box::pin(async move {
                 lock_chat(txn, &bot_id, &user_id).await?;
-                accept_chat_in(txn, &sub, &bot_id, &user_id, &body, now_millis()).await
+                let written =
+                    accept_chat_in(txn, &sub, &bot_id, &user_id, &body, now_millis()).await?;
+                let limited = serde_json::json!({ "limited": body.limits.is_some() });
+                audit_chat_in(
+                    txn,
+                    &audit,
+                    "bot.team.chat.accept",
+                    &bot_id,
+                    &user_id,
+                    Some(limited),
+                )
+                .await?;
+                Ok::<_, ApiError>(written)
             })
         })
         .await?;
     settle(&state, effects).await;
-    let limited = serde_json::json!({ "limited": body.limits.is_some() });
-    audit_chat(
-        &state,
-        &user,
-        "bot.team.chat.accept",
-        &bot_id,
-        &user_id,
-        Some(limited),
-    )
-    .await;
     Ok(Json(chat))
 }
 
@@ -652,24 +663,27 @@ pub async fn decline_chat(
     Path((bot_id, user_id)): Path<(String, String)>,
 ) -> Result<StatusCode, ApiError> {
     let sub = user.sub()?;
+    let audit = TxnAudit::resolve(&state, &user).await;
     state
         .transaction(|txn| {
-            let (sub, bot_id, user_id) = (sub.clone(), bot_id.clone(), user_id.clone());
+            let (sub, bot_id, user_id, audit) =
+                (sub.clone(), bot_id.clone(), user_id.clone(), audit.clone());
             Box::pin(async move {
                 lock_chat(txn, &bot_id, &user_id).await?;
-                decline_chat_in(txn, &sub, &bot_id, &user_id, now_millis()).await
+                decline_chat_in(txn, &sub, &bot_id, &user_id, now_millis()).await?;
+                audit_chat_in(
+                    txn,
+                    &audit,
+                    "bot.team.chat.decline",
+                    &bot_id,
+                    &user_id,
+                    None,
+                )
+                .await?;
+                Ok::<_, ApiError>(())
             })
         })
         .await?;
-    audit_chat(
-        &state,
-        &user,
-        "bot.team.chat.decline",
-        &bot_id,
-        &user_id,
-        None,
-    )
-    .await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -695,49 +709,52 @@ pub async fn end_chat(
     Path((bot_id, user_id)): Path<(String, String)>,
 ) -> Result<StatusCode, ApiError> {
     let sub = user.sub()?;
+    let audit = TxnAudit::resolve(&state, &user).await;
     let effects = state
         .transaction(|txn| {
-            let (sub, bot_id, user_id) = (sub.clone(), bot_id.clone(), user_id.clone());
+            let (sub, bot_id, user_id, audit) =
+                (sub.clone(), bot_id.clone(), user_id.clone(), audit.clone());
             Box::pin(async move {
                 lock_chat(txn, &bot_id, &user_id).await?;
-                end_chat_in(txn, &sub, &bot_id, &user_id, now_millis()).await
+                let effects = end_chat_in(txn, &sub, &bot_id, &user_id, now_millis()).await?;
+                let by = serde_json::json!({ "by_person": sub == user_id });
+                audit_chat_in(
+                    txn,
+                    &audit,
+                    "bot.team.chat.end",
+                    &bot_id,
+                    &user_id,
+                    Some(by),
+                )
+                .await?;
+                Ok::<_, ApiError>(effects)
             })
         })
         .await?;
     settle(&state, effects).await;
-    let by = serde_json::json!({ "by_person": sub == user_id });
-    audit_chat(
-        &state,
-        &user,
-        "bot.team.chat.end",
-        &bot_id,
-        &user_id,
-        Some(by),
-    )
-    .await;
     Ok(StatusCode::NO_CONTENT)
 }
 
 /// Audits a step of the chat between `user_id` and `bot_id`, with the ids and `extra` codes.
-async fn audit_chat(
-    state: &AppState,
-    user: &AppUser,
+async fn audit_chat_in(
+    txn: &DatabaseTransaction,
+    audit: &TxnAudit,
     action: &str,
     bot_id: &str,
     user_id: &str,
     extra: Option<serde_json::Value>,
-) {
+) -> Result<(), DbErr> {
     let mut details = serde_json::json!({ "bot_id": bot_id, "user_id": user_id });
     if let (Some(serde_json::Value::Object(extra)), Some(fields)) = (extra, details.as_object_mut())
     {
         fields.extend(extra);
     }
-    audit!(
-        state,
-        user,
+    audit_in!(
+        txn,
+        audit,
         action,
         "BotTeamChat",
         format!("{bot_id}:{user_id}"),
         details
-    );
+    )
 }

@@ -113,6 +113,9 @@ vi.mock("@flow-like/flow-like-ui/components/ui/tooltip", () => ({
 vi.mock("@flow-like/flow-like-ui/components/upgrade/upgrade-dialog", () => ({
 	GlobalUpgradeDialog: () => null,
 }));
+vi.mock("@flow-like/flow-like-ui/components/account/sign-in-prompt", () => ({
+	GlobalSignInPrompt: () => null,
+}));
 vi.mock("@flow-like/flow-like-ui/lib/use-navigation-provider", () => ({
 	UseNavigationProvider: ({ children }: Children) => children,
 }));
@@ -136,6 +139,9 @@ vi.mock("../../components/ios-webview-hardening", () => ({
 }));
 vi.mock("../../components/local-bots-bridge", () => ({
 	LocalBotsBridge: () => null,
+}));
+vi.mock("../../components/local-mcp-bridge", () => ({
+	LocalMcpBridge: () => null,
 }));
 vi.mock("../../components/local-sink", () => ({
 	LocalSinkConsentProvider: () => null,

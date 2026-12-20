@@ -317,7 +317,7 @@ describe("WidgetNetworkAccessCard", () => {
 		expect(markup).toContain("Subdomains from input");
 		expect(markup).toContain(">tileSubdomains</code>");
 		expect(markup).toContain(
-			"Each address is checked and shown to the viewer for approval when it appears.",
+			"Flow-Like checks each new address and asks the viewer to approve it unless a platform admin has already approved access.",
 		);
 		expect(markup).toContain("Publisher:");
 		expect(markup).toContain(`<bdi>${S3_REASON}</bdi>`);

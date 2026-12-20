@@ -13,6 +13,7 @@ import type { AuthContextProps } from "react-oidc-context";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { accountQueryDeps } from "../lib/account-query";
 import { reportUnauthorized } from "../lib/auth-session";
+import { ProfileSetupRequiredError } from "../lib/web-states/user-state";
 
 const harness = vi.hoisted(() => {
 	let state = {} as AuthContextProps;
@@ -46,6 +47,7 @@ const harness = vi.hoisted(() => {
 		WebBackend,
 		backend: new WebBackend(),
 		path: "/apps/app-1",
+		router: { replace: vi.fn() },
 		childMounts: 0,
 		showLibrary: false,
 		showCallbackReadiness: false,
@@ -82,7 +84,10 @@ vi.mock("@flow-like/flow-like-ui/components/account/account-session", () => ({
 }));
 vi.mock("aws-amplify", () => ({ Amplify: { configure: vi.fn() } }));
 vi.mock("aws-amplify/auth", () => ({ decodeJWT: vi.fn() }));
-vi.mock("next/navigation", () => ({ usePathname: () => harness.path }));
+vi.mock("next/navigation", () => ({
+	usePathname: () => harness.path,
+	useRouter: () => harness.router,
+}));
 vi.mock("oidc-client-ts", () => ({
 	UserManager: class {
 		settings;
@@ -242,6 +247,7 @@ beforeEach(() => {
 		defaultOptions: { queries: { retry: false, staleTime: 30_000 } },
 	});
 	harness.path = "/apps/app-1";
+	harness.router.replace.mockReset();
 	harness.childMounts = 0;
 	harness.showLibrary = false;
 	harness.showCallbackReadiness = false;
@@ -711,6 +717,48 @@ describe("WebAuthProvider", () => {
 		);
 		expect(harness.backend.pushProfile).toHaveBeenCalledOnce();
 		expect(container.textContent).toBe("App content");
+	});
+
+	it("opens setup before mounting the workspace and loads the chosen profile on return", async () => {
+		window.history.replaceState(null, "", "/apps/app-1?view=board#draft");
+		harness.backend.userState.getProfile.mockRejectedValueOnce(
+			new ProfileSetupRequiredError(),
+		);
+		await renderProvider();
+		expect(harness.router.replace).toHaveBeenCalledWith(
+			"/onboarding?next=%2Fapps%2Fapp-1%3Fview%3Dboard%23draft",
+		);
+		expect(harness.childMounts).toBe(0);
+		expect(harness.backend.pushProfile).not.toHaveBeenCalled();
+		expect(harness.backend.appState.getApps).not.toHaveBeenCalled();
+
+		harness.path = "/onboarding/";
+		await renderProvider();
+		expect(container.textContent).toBe("App content");
+		expect(harness.router.replace).toHaveBeenCalledOnce();
+		expect(harness.backend.userState.getProfile).toHaveBeenCalledOnce();
+
+		harness.path = "/apps/app-1";
+		await renderProvider();
+		expect(harness.backend.pushProfile).toHaveBeenCalledWith(
+			expect.objectContaining({ name: "Saved profile" }),
+		);
+		expect(container.textContent).toBe("App content");
+	});
+
+	it("lets sign-in finish on the callback before redirecting the destination to setup", async () => {
+		harness.path = "/callback";
+		harness.backend.userState.getProfile.mockRejectedValue(
+			new ProfileSetupRequiredError(),
+		);
+		await renderProvider();
+		expect(harness.router.replace).not.toHaveBeenCalled();
+		expect(harness.backend.pushProfile).not.toHaveBeenCalled();
+		harness.path = "/";
+		window.history.replaceState(null, "", "/");
+		await renderProvider();
+		expect(harness.router.replace).toHaveBeenCalledWith("/onboarding");
+		expect(container.textContent).toBe("Loading");
 	});
 
 	it("does not substitute a default profile when the profile request returns 401", async () => {

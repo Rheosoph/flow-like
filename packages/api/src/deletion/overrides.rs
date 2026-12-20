@@ -80,6 +80,9 @@ pub fn overrides_for(root: DeletionRoot) -> RootOverrides {
             ],
             soft_sweeps: vec![
                 sweep("AppCacheEntry", "appId"),
+                sweep("AppRealtimePolicy", "appId"),
+                sweep("AppRealtimeMessage", "appId"),
+                sweep("AppRealtimeUsage", "appId"),
                 sweep("UsageInvocation", "appId"),
                 sweep("UsageAlert", "appId"),
                 sweep("UsageLimitAuditLog", "appId"),
@@ -220,6 +223,7 @@ pub fn overrides_for(root: DeletionRoot) -> RootOverrides {
                 sweep("PinnedConversation", "principalId"),
                 sweep("StarredMessage", "principalId"),
                 sweep("BotTeamApp", "pinnedBy"),
+                sweep("AppRealtimeMessage", "userId"),
                 sweep("QuotaWarningState", "payerId"),
             ],
             restrict_as_cascade: vec![
@@ -246,6 +250,16 @@ pub fn overrides_for(root: DeletionRoot) -> RootOverrides {
                     "BotTeamBot",
                     "invitedBy",
                     "attribution only; the bot's membership outlives the inviter",
+                ),
+                keep(
+                    "GovernanceFindingAcceptance",
+                    "acceptedBy",
+                    "attribution only; the review decision belongs to the project and outlives the reviewer",
+                ),
+                keep(
+                    "GovernanceAssessmentPolicy",
+                    "updatedBy",
+                    "attribution only; the platform policy outlives the admin who last changed it",
                 ),
                 keep(
                     "LockedItem",

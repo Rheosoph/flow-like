@@ -766,6 +766,9 @@ async fn invoke_event_impl(
         Option<crate::bot_flow::BotFlowRun>,
     ) = caller?;
     let event = event?;
+    if !hosted {
+        crate::app_activity::touch_for_person(&state, &user, &app_id);
+    }
     // If invoked through an app connection, keep the caller app chain so the
     // run (and any tokens it mints) stays attributable across apps.
     let caller_app_chain = match &user {
@@ -1081,6 +1084,15 @@ async fn invoke_event_impl(
         ))),
         nodes: Set(None),
         logs_count: Set(None),
+        logs_not_kept: Set(None),
+        execution_tier: Set(None),
+        host_kind: Set(None),
+        memory_peak_mb: Set(None),
+        memory_limit_mb: Set(None),
+        memory_exhausted: Set(None),
+        retry_of_run_id: Set(None),
+        retried_as_run_id: Set(None),
+        tier_change: Set(None),
     };
     let execution_audit = crate::audit::ExecutionAudit {
         run_id: run_id.clone(),
@@ -1885,6 +1897,7 @@ mod tests {
             method: None,
             run_as_user_id: (!released).then(|| "run-as".into()),
             run_as_released_at: released.then_some(now),
+            paused_reason: None,
         };
         let signed_in = "visitor-1";
         let anonymous = "frontend:event-1:anonymous-session-1";

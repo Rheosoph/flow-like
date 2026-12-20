@@ -7,7 +7,7 @@ use flow_like::{
         execution::{
             ExecutionEnvironment, LogLevel, context::ExecutionContext, egress::GuardedHttpClient,
         },
-        node::{Node, NodeLogic, NodeScores},
+        node::{Node, NodeEffect, NodeLogic},
         pin::{PinOptions, ValueType},
         variable::VariableType,
     },
@@ -17,7 +17,7 @@ use flow_like_catalog_core::FlowPath;
 use flow_like_catalog_media_support::{
     pins::{
         add_negative_prompt_pin, add_select_pin, eval_optional_text_pin, eval_string_pin,
-        option_node_scores, optional_clean,
+        optional_clean,
     },
     provider::{
         get_bool_param, get_param, get_required_param, google_authorization_header,
@@ -1715,17 +1715,6 @@ async fn generate_with_provider(
     }
 }
 
-fn media_scores() -> NodeScores {
-    NodeScores::new()
-        .set_privacy(4)
-        .set_security(5)
-        .set_performance(5)
-        .set_governance(6)
-        .set_reliability(6)
-        .set_cost(3)
-        .build()
-}
-
 fn add_options_output(node: &mut Node) {
     node.add_output_pin(
         "options",
@@ -1865,7 +1854,6 @@ impl NodeLogic for MakeOpenAiImageOptionsNode {
         node.set_flowscript_name("ai.image.options", "openai");
         node.add_icon("/flow/icons/struct.svg");
         node.set_version(1);
-        node.set_scores(option_node_scores());
 
         add_select_pin(
             &mut node,
@@ -1935,7 +1923,6 @@ impl NodeLogic for MakeGoogleImagenOptionsNode {
         node.set_flowscript_name("ai.image.options", "googleImagen");
         node.add_icon("/flow/icons/struct.svg");
         node.set_version(1);
-        node.set_scores(option_node_scores());
 
         add_select_pin(
             &mut node,
@@ -1988,7 +1975,6 @@ impl NodeLogic for MakeAwsBedrockImageOptionsNode {
         node.set_flowscript_name("ai.image.options", "awsBedrock");
         node.add_icon("/flow/icons/struct.svg");
         node.set_version(1);
-        node.set_scores(option_node_scores());
 
         add_select_pin(
             &mut node,
@@ -2075,7 +2061,6 @@ impl NodeLogic for MakeXaiImageOptionsNode {
         node.set_flowscript_name("ai.image.options", "xai");
         node.add_icon("/flow/icons/struct.svg");
         node.set_version(1);
-        node.set_scores(option_node_scores());
 
         add_select_pin(
             &mut node,
@@ -2121,7 +2106,6 @@ impl NodeLogic for MakeTogetherImageOptionsNode {
         node.set_flowscript_name("ai.image.options", "together");
         node.add_icon("/flow/icons/struct.svg");
         node.set_version(1);
-        node.set_scores(option_node_scores());
 
         add_select_pin(
             &mut node,
@@ -2198,7 +2182,6 @@ impl NodeLogic for MakeHuggingFaceImageOptionsNode {
         node.set_flowscript_name("ai.image.options", "huggingface");
         node.add_icon("/flow/icons/struct.svg");
         node.set_version(1);
-        node.set_scores(option_node_scores());
 
         add_select_pin(
             &mut node,
@@ -2258,7 +2241,6 @@ impl NodeLogic for MakeOpenRouterImageOptionsNode {
         node.set_flowscript_name("ai.image.options", "openrouter");
         node.add_icon("/flow/icons/struct.svg");
         node.set_version(1);
-        node.set_scores(option_node_scores());
 
         add_select_pin(
             &mut node,
@@ -2314,7 +2296,7 @@ impl NodeLogic for GenerateImageNode {
         node.set_flowscript_name("ai.image", "generate");
         node.add_icon("/flow/icons/image.svg");
         node.set_version(5);
-        node.set_scores(media_scores());
+        node.set_effects(&[NodeEffect::ModelCall, NodeEffect::WritesData]);
 
         node.add_input_pin(
             "exec_in",

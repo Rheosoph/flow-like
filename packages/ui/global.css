@@ -1752,20 +1752,21 @@ html[data-desktop-app][data-engine="webkit"] .h-vvh {
 
 /*
  * While a text field is focused (soft keyboard up, see IOSWebviewHardening) the
- * mobile bottom nav gives its space back, so a pinned composer is never squeezed
- * out of the shrunken viewport and left behind the keyboard.
+ * keyboard covers the home indicator, so a composer pinned to the bottom drops
+ * that inset and sits right above the keys.
  */
-html[data-fl-keyboard="open"] .fl-mobile-bottom-nav {
+html[data-fl-keyboard="open"] {
+	--fl-safe-bottom: 0px;
+}
+
+/* The phone's bottom tabs give way to the keys, so the composer sits right above them. */
+html[data-fl-keyboard="open"] [data-fl-phone-tabs] {
 	display: none;
 }
 
-/* The phone chat page sits above an in-flow bottom nav. That nav already owns
- * the home-indicator inset, so keep only a symmetric 12px composer gap here. */
-@media (width < 48rem) {
-	[data-fl-chat-bottom-nav] [data-fl-chat-composer-dock] {
-		--fl-safe-bottom: 0px;
-		--fl-chat-pad-bottom: 0.75rem;
-	}
+/* Under the bottom tabs, which keep the home indicator clear, the page needs no inset of its own. */
+main:has(> [data-fl-phone-tabs]) > [data-slot="sidebar-inset"] {
+	padding-bottom: 0;
 }
 
 /*

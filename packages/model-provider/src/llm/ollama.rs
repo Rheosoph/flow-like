@@ -1,4 +1,4 @@
-use std::any::Any;
+use std::{any::Any, collections::HashMap};
 
 use super::{
     ModelLogic, OPENROUTER_ONLY, ParamDialect, extract_headers, merge_additional_params,
@@ -39,6 +39,29 @@ const OLLAMA: ParamDialect = ParamDialect {
     ],
     rig_owned: &["stream"],
 };
+
+/// Ollama's own default of five minutes unloads a model between the rounds of a slow turn.
+const DEFAULT_KEEP_ALIVE: &str = "30m";
+
+/// Options every request carries so Ollama keeps the model loaded with one context size:
+/// `keep_alive`, and `num_ctx` when the Bit knows its context window. A request naming
+/// another `num_ctx` than the loaded one reloads the model. Values the Bit stores win.
+fn session_params(params: Option<&HashMap<String, Value>>) -> Value {
+    let setting = |key: &str| params.and_then(|params| params.get(key));
+    let keep_alive = match setting("keep_alive") {
+        Some(Value::String(duration)) if !duration.trim().is_empty() => duration.trim().to_owned(),
+        Some(Value::Number(seconds)) => format!("{seconds}s"),
+        _ => DEFAULT_KEEP_ALIVE.to_owned(),
+    };
+    let mut session = json!({ "keep_alive": keep_alive });
+    if let Some(num_ctx) = setting("num_ctx")
+        .and_then(Value::as_u64)
+        .filter(|num_ctx| *num_ctx > 0)
+    {
+        session["num_ctx"] = json!(num_ctx);
+    }
+    session
+}
 
 /// `think: true` on a model without thinking returns 400, so it is sent only for known
 /// thinking families. gpt-oss takes levels and cannot turn thinking off.
@@ -116,6 +139,7 @@ pub struct OllamaModel {
     client: rig::providers::ollama::Client<AuthorizedHttpClient>,
     _provider: ModelProvider,
     default_model: Option<String>,
+    session: Value,
 }
 
 impl OllamaModel {
@@ -141,6 +165,7 @@ impl OllamaModel {
             client,
             _provider: provider.clone(),
             default_model: model_id,
+            session: session_params(provider.params.as_ref()),
         })
     }
 
@@ -173,6 +198,7 @@ impl OllamaModel {
             client,
             default_model: model_id,
             _provider: provider.clone(),
+            session: session_params(Some(&params)),
         })
     }
 }
@@ -202,8 +228,11 @@ impl ModelLogic for OllamaModel {
         let history = history.as_ref()?;
         let model = self.default_model.as_deref().unwrap_or(&history.model);
         merge_additional_params(
-            Some(OLLAMA.params(history)),
-            history.thinking.and_then(|thinking| think(model, thinking)),
+            merge_additional_params(
+                Some(OLLAMA.params(history)),
+                history.thinking.and_then(|thinking| think(model, thinking)),
+            ),
+            Some(self.session.clone()),
         )
     }
 }
@@ -307,6 +336,72 @@ mod tests {
         )
         .await
         .unwrap()
+    }
+
+    #[tokio::test]
+    async fn every_request_keeps_the_model_loaded_with_one_context_size() {
+        for (settings, keep_alive, num_ctx) in [
+            (json!({}), "30m", None),
+            (json!({"num_ctx": 16384}), "30m", Some(16384)),
+            (
+                json!({"keep_alive": " 24h ", "num_ctx": 8192}),
+                "24h",
+                Some(8192),
+            ),
+            (json!({"keep_alive": 3600, "num_ctx": 0}), "3600s", None),
+            (
+                json!({"num_ctx": 8192, "request_params": {"keep_alive": "5m", "options": {"num_ctx": 4096}}}),
+                "5m",
+                Some(4096),
+            ),
+        ] {
+            let (endpoint, server) = serve_once(done()).await;
+            let mut params: HashMap<String, Value> =
+                serde_json::from_value(settings.clone()).unwrap();
+            params.insert("endpoint".to_string(), json!(endpoint));
+            let model = OllamaModel::from_provider(
+                &ModelProvider {
+                    provider_name: "custom:ollama".to_string(),
+                    model_id: Some("qwen3-vl:8b".to_string()),
+                    version: None,
+                    api_surface: None,
+                    params: Some(params),
+                },
+                ProviderEgress::Open,
+            )
+            .await
+            .unwrap();
+            let history = History::new(
+                "qwen3-vl:8b".to_string(),
+                vec![crate::history::HistoryMessage::from_string(
+                    crate::history::Role::User,
+                    "Hello",
+                )],
+            );
+            model.invoke(&history, None).await.unwrap();
+
+            let body: Value = serde_json::from_str(&server.await.unwrap()).unwrap();
+            assert_eq!(body["keep_alive"], keep_alive, "{settings}");
+            assert_eq!(
+                body["options"].get("num_ctx").cloned(),
+                num_ctx.map(|n: u64| json!(n)),
+                "{settings}"
+            );
+            assert!(body["options"].get("keep_alive").is_none(), "{settings}");
+        }
+    }
+
+    #[test]
+    fn standard_bits_read_their_session_settings_too() {
+        assert_eq!(session_params(None), json!({"keep_alive": "30m"}));
+        let params = HashMap::from([
+            ("keep_alive".to_string(), json!(" 2h ")),
+            ("num_ctx".to_string(), json!(32000)),
+        ]);
+        assert_eq!(
+            session_params(Some(&params)),
+            json!({"keep_alive": "2h", "num_ctx": 32000})
+        );
     }
 
     #[tokio::test]

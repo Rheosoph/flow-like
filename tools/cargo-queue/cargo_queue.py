@@ -62,6 +62,7 @@ SCAN_SKIP = {"node_modules", "target"}
 POLL_SECONDS = 1.0
 LIVE_WAITER_SECONDS = 10
 ABANDON_AFTER_SECONDS = 120
+SUSPEND_GAP_SECONDS = 30
 STOP_GRACE_SECONDS = 20
 KEEP_FINISHED_SECONDS = 24 * 3600
 KEEP_FINISHED_JOBS = 200
@@ -356,11 +357,35 @@ def signal_group(pid, sig):
         pass
 
 
+class Wakefulness:
+    """Heartbeats age only while the runner runs. A gap in its own loop means the machine
+    slept or the runner was stopped; the clients were paused with it, so their grace period
+    starts again when the runner resumes."""
+
+    def __init__(self, now):
+        self.since = now
+        self.seen = now
+
+    def awake_since(self, now):
+        if now - self.seen > SUSPEND_GAP_SECONDS:
+            self.since = now
+        self.seen = now
+        return self.since
+
+
+wakefulness = Wakefulness(time.time())
+
+
+def unattended(job_id, now):
+    heard = max(last_heartbeat(job_id), wakefulness.awake_since(now))
+    return now - heard > ABANDON_AFTER_SECONDS
+
+
 def stop_reason(job_id):
     job = read_job(job_id) or {}
     if job.get("cancel"):
         return "cancelled", "stopped by cargo queue cancel"
-    if time.time() - last_heartbeat(job_id) > ABANDON_AFTER_SECONDS:
+    if unattended(job_id, time.time()):
         return (
             "abandoned",
             f"stopped after {ABANDON_AFTER_SECONDS}s without a waiting client",
@@ -428,7 +453,7 @@ def next_job():
     for job in all_jobs():
         if job["state"] != "queued":
             continue
-        if now - last_heartbeat(job["id"]) > ABANDON_AFTER_SECONDS:
+        if unattended(job["id"], now):
             finish(
                 job,
                 "abandoned",

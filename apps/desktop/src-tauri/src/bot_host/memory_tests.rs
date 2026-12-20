@@ -194,12 +194,10 @@ async fn direct_and_group_conversations_remember() {
             .unwrap()
             .room
     );
-    assert!(
-        !source_for(&desk.host, &desk.conversation, &desk.bot.id, Some(&trigger))
-            .await
-            .unwrap()
-            .room
-    );
+    let main = source_for(&desk.host, &desk.conversation, &desk.bot.id, Some(&trigger))
+        .await
+        .unwrap();
+    assert!(!main.room && !main.chat);
     assert!(
         source_for(&desk.host, &group, "bot_other", Some(&trigger))
             .await
@@ -209,6 +207,37 @@ async fn direct_and_group_conversations_remember() {
         source_for(&desk.host, &desk.conversation, &desk.bot.id, None)
             .await
             .is_none()
+    );
+}
+
+#[tokio::test]
+async fn a_further_chat_uses_its_own_scope_and_the_main_chat_stays_unscoped() {
+    let desk = Desk::new();
+    let further = desk
+        .store
+        .create_conversation(
+            serde_json::from_value(json!({
+                "kind": "direct", "members": [&desk.bot.id], "new_chat": true
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    assert_ne!(further.id, desk.conversation.id);
+    assert!(further.extra_chat && !desk.conversation.extra_chat);
+    assert!(is_owner_direct(&further, &desk.bot.id));
+    let trigger = desk.send(LOCAL_OWNER_ID, "t", "message", json!({ "text": "hi" }));
+    let main = source_for(&desk.host, &desk.conversation, &desk.bot.id, Some(&trigger))
+        .await
+        .unwrap();
+    assert!(!main.room && !main.chat && main.use_owner_memory);
+    let chat = source_for(&desk.host, &further, &desk.bot.id, Some(&trigger))
+        .await
+        .unwrap();
+    assert!(!chat.room && chat.chat && chat.use_owner_memory);
+    assert_eq!(chat.shared_room_keys, main.shared_room_keys);
+    assert_ne!(
+        chat.key, main.key,
+        "the session registry keeps the chats apart"
     );
 }
 

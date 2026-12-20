@@ -1,11 +1,13 @@
 import type { IBot } from "../backend-state/bot-state";
 
 /**
- * Every bot keeps one continuous conversation in the global chat, addressed by the bot's id, so the
- * id alone says which bot a conversation, and every turn sent in it, belongs to. Every other
- * conversation is Flux's (FlowPilot), which keeps its own sessions and history.
+ * A bot's chats in the global chat are addressed by the bot's id, so the id alone says which bot a
+ * conversation, and every turn sent in it, belongs to: `bot:<botId>` is the bot's main chat (where
+ * mail, tasks and notices land), `bot:<botId>@<inboxConversationId>` one of its further chats.
+ * Every other conversation is Flux's (FlowPilot), which keeps its own sessions and history.
  */
 const BOT_CONVERSATION_PREFIX = "bot:";
+const CHAT_SEPARATOR = "@";
 
 /** The Assistant's id while it has no account row: signed out, or where bots can't be stored. */
 export const ASSISTANT_BOT_ID = "general";
@@ -13,14 +15,34 @@ export const ASSISTANT_BOT_ID = "general";
 /** Names Flux in a turn, so the host runs it with its own row (its edits apply) or today's defaults. */
 export const FLUX_BOT_ID = "flux";
 
-export function botConversationId(botId: string): string {
-	return `${BOT_CONVERSATION_PREFIX}${botId}`;
+/** The bot's main chat, or with `chatId` its further chat kept in that inbox conversation. */
+export function botConversationId(
+	botId: string,
+	chatId?: string | null,
+): string {
+	const main = `${BOT_CONVERSATION_PREFIX}${botId}`;
+	return chatId ? `${main}${CHAT_SEPARATOR}${chatId}` : main;
 }
 
-/** The bot a conversation belongs to; null for Flux. */
-export function conversationBotId(conversationId: string): string | null {
+function botChatParts(
+	conversationId: string,
+): { botId: string; chatId: string | null } | null {
 	if (!conversationId.startsWith(BOT_CONVERSATION_PREFIX)) return null;
-	return conversationId.slice(BOT_CONVERSATION_PREFIX.length) || null;
+	const rest = conversationId.slice(BOT_CONVERSATION_PREFIX.length);
+	const at = rest.indexOf(CHAT_SEPARATOR);
+	const botId = at < 0 ? rest : rest.slice(0, at);
+	if (!botId) return null;
+	return { botId, chatId: at < 0 ? null : rest.slice(at + 1) || null };
+}
+
+/** The bot a conversation belongs to, whichever of its chats it is; null for Flux. */
+export function conversationBotId(conversationId: string): string | null {
+	return botChatParts(conversationId)?.botId ?? null;
+}
+
+/** The inbox conversation of a bot's further chat; null for its main chat and for Flux. */
+export function conversationChatId(conversationId: string): string | null {
+	return botChatParts(conversationId)?.chatId ?? null;
 }
 
 export function isBotConversation(conversationId: string): boolean {

@@ -1,4 +1,5 @@
 use super::provider::{GOOGLE_PROVIDER_ID, GoogleProvider};
+use super::{READ_EFFECTS, WRITE_EFFECTS};
 use crate::data::path::FlowPath;
 use flow_like::flow::{
     execution::context::ExecutionContext,
@@ -76,6 +77,7 @@ impl NodeLogic for CreateGoogleSlidesNode {
             "Data/Google/Slides",
         );
         node.set_flowscript_name("google.slides", "create");
+        node.set_effects(WRITE_EFFECTS);
         node.add_icon("/flow/icons/google.svg");
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
@@ -185,6 +187,7 @@ impl NodeLogic for GetGoogleSlidesNode {
             "Data/Google/Slides",
         );
         node.set_flowscript_name("google.slides", "get");
+        node.set_effects(READ_EFFECTS);
         node.add_icon("/flow/icons/google.svg");
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
@@ -300,6 +303,7 @@ impl NodeLogic for AddGoogleSlideNode {
             "Data/Google/Slides",
         );
         node.set_flowscript_name("google.slides", "addSlide");
+        node.set_effects(WRITE_EFFECTS);
         node.add_icon("/flow/icons/google.svg");
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
@@ -459,6 +463,7 @@ impl NodeLogic for DeleteGoogleSlideNode {
             "Data/Google/Slides",
         );
         node.set_flowscript_name("google.slides", "deleteSlide");
+        node.set_effects(WRITE_EFFECTS);
         node.add_icon("/flow/icons/google.svg");
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
@@ -568,6 +573,7 @@ impl NodeLogic for AddTextToSlideNode {
             "Data/Google/Slides",
         );
         node.set_flowscript_name("google.slides", "addText");
+        node.set_effects(WRITE_EFFECTS);
         node.add_icon("/flow/icons/google.svg");
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);

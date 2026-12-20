@@ -8,19 +8,16 @@ use crate::{
 };
 use async_trait::async_trait;
 use flow_like::flow::copilot::{
-    decision,
-    tool_authorization::{self, AuthorizationInference, InboxEvent},
+    tool_authorization::{self, BatchedInference, GatedCall, InboxEvent, InferenceHost},
     tool_grants::GrantStore,
 };
+use flow_like::flow_like_model_provider::systemone::{SystemOneRequest, SystemOneResponse};
 use flow_like_local_bots::InboxEntry;
-use flow_like_types::{Result, anyhow, tool_grant::args_hash};
-use serde_json::{Value, json};
+use flow_like_types::{Result, anyhow};
+use serde_json::Value;
 use std::{
     collections::HashSet,
-    sync::{
-        Arc, Mutex, PoisonError,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, Mutex, PoisonError},
     time::Duration,
 };
 
@@ -40,16 +37,17 @@ pub struct RunnerInference {
     job: TurnJob,
     source: Arc<dyn AuthoritySource>,
     refused: Mutex<HashSet<String>>,
-    no_model: AtomicBool,
 }
 
 impl RunnerInference {
+    /// The turn's inference: the gated calls of a round are decided together, see
+    /// [`BatchedInference`].
     pub fn new(
         runner: Arc<dyn TurnRunner>,
         job: &TurnJob,
         grants: Arc<dyn GrantStore>,
         source: Arc<dyn AuthoritySource>,
-    ) -> Arc<Self> {
+    ) -> Arc<BatchedInference> {
         let mut detached = job.clone();
         detached.gate = ApprovalGate::new(grants, &job.run_id);
         detached.prompt.clear();
@@ -57,80 +55,43 @@ impl RunnerInference {
         detached.room_updates = None;
         detached.memory = None;
         detached.recovery = None;
-        Arc::new(Self {
+        BatchedInference::new(Arc::new(Self {
             runner,
             job: detached,
             source,
             refused: Mutex::new(HashSet::new()),
-            no_model: AtomicBool::new(false),
-        })
-    }
-
-    fn call_key(tool: &str, args: &Value, context_app: Option<&str>) -> String {
-        args_hash(tool, &json!({"args": args, "context_app": context_app}))
+        }))
     }
 }
 
 #[async_trait]
-impl AuthorizationInference for RunnerInference {
-    async fn infer(
-        &self,
-        tool: &str,
-        args: &Value,
-        context_app: Option<&str>,
-        description: &str,
-    ) -> bool {
-        if self.no_model.load(Ordering::Relaxed)
-            || self
-                .refused
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .contains(&Self::call_key(tool, args, context_app))
-        {
-            return false;
-        }
-        let authority = match tokio::time::timeout(CONTEXT_TIMEOUT, self.source.context()).await {
-            Ok(Ok(authority)) => authority,
-            _ => return false,
-        };
-        let Ok(request) =
-            tool_authorization::request(tool, args, context_app, description, authority.clone())
-        else {
-            return false;
-        };
-        let authorized = match tokio::time::timeout(
-            Duration::from_secs(decision::TIMEOUT_SECS),
-            self.runner.classify(&self.job, &request),
-        )
-        .await
-        {
-            Ok(Ok(Some(response))) => {
-                tool_authorization::parse(&request, &response).unwrap_or(false)
-            }
-            Ok(Ok(None)) => {
-                self.no_model.store(true, Ordering::Relaxed);
-                false
-            }
-            _ => false,
-        };
-        if !authorized {
-            return false;
-        }
-        matches!(
-            tokio::time::timeout(CONTEXT_TIMEOUT, self.source.context()).await,
-            Ok(Ok(current)) if current == authority
-        ) && !self
-            .refused
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .contains(&Self::call_key(tool, args, context_app))
+impl InferenceHost for RunnerInference {
+    async fn authority(&self) -> Option<Value> {
+        tokio::time::timeout(CONTEXT_TIMEOUT, self.source.context())
+            .await
+            .ok()?
+            .ok()
     }
 
-    fn record_refusal(&self, tool: &str, args: &Value, context_app: Option<&str>) {
+    async fn classify(&self, request: &SystemOneRequest) -> Result<Option<SystemOneResponse>> {
+        self.runner
+            .classify(&self.job, request)
+            .await
+            .map_err(|error| anyhow!("The decision model could not classify the call: {error:?}"))
+    }
+
+    async fn refused(&self, call: &GatedCall) -> bool {
         self.refused
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(Self::call_key(tool, args, context_app));
+            .contains(&call.key())
+    }
+
+    fn record_refusal(&self, call: &GatedCall) {
+        self.refused
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(call.key());
     }
 }
 
@@ -301,12 +262,13 @@ impl AuthoritySource for HubAuthority {
 mod tests {
     use super::*;
     use crate::host::RunError;
+    use flow_like::flow::copilot::tool_authorization::AuthorizationInference;
     use flow_like::flow::copilot::tool_grants::GrantKey;
-    use flow_like::flow_like_model_provider::systemone::{
-        SystemOneAnswer, SystemOneRequest, SystemOneResponse,
-    };
+    use flow_like::flow_like_model_provider::systemone::SystemOneAnswer;
     use flow_like_types::inbox::{InboxEntryKind, plain_envelope};
+    use serde_json::json;
     use std::collections::BTreeMap;
+    use std::sync::atomic::Ordering;
 
     fn entry(seq: i64, sender: &str, kind: InboxEntryKind, body: Value) -> InboxEntry {
         InboxEntry {
@@ -527,7 +489,7 @@ mod tests {
     fn inference(
         source: Arc<MutableAuthority>,
         change_during_decision: bool,
-    ) -> Arc<RunnerInference> {
+    ) -> Arc<BatchedInference> {
         let grants: Arc<dyn GrantStore> = Arc::new(NoGrants);
         let job = TurnJob {
             usage: Default::default(),
@@ -557,6 +519,7 @@ mod tests {
             reply_files: None,
             discussion: None,
             reply_stream: None,
+            triage: None,
         };
         RunnerInference::new(
             Arc::new(DecisionRunner {
@@ -651,6 +614,7 @@ mod tests {
             reply_files: None,
             discussion: None,
             reply_stream: None,
+            triage: None,
         };
         let source = Arc::new(CountingAuthority(Default::default()));
         let inference =

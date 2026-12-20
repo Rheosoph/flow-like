@@ -15,7 +15,7 @@ use flow_like::flow::board::Board;
 use flow_like::flow::execution::LogLevel;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -109,17 +109,6 @@ impl NodeLogic for FitAdaBoostNode {
         );
         node.set_flowscript_name("ml", "fitAdaboost");
         node.add_icon("/flow/icons/chart-network.svg");
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(6)
-                .set_security(6)
-                .set_performance(5) // One sequential tree fit per estimator, no parallelism
-                .set_governance(5) // A weighted vote over many stumps is hard to audit
-                .set_reliability(6) // Strong on weak signal, but noise-sensitive
-                .set_cost(5)
-                .build(),
-        );
 
         node.add_input_pin(
             "exec_in",

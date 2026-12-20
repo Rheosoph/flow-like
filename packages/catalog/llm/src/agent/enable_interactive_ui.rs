@@ -3,7 +3,7 @@ use crate::generative::agent::Agent;
 /// Lets an Agent answer with inline interactive UI (`a2ui` fences rendered by the chat).
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -31,17 +31,6 @@ impl NodeLogic for EnableInteractiveUiNode {
         node.set_receiver("agent_in");
         node.set_version(1);
         node.add_icon("/flow/icons/a2ui.svg");
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(10)
-                .set_security(9)
-                .set_performance(8)
-                .set_governance(9)
-                .set_reliability(8)
-                .set_cost(8)
-                .build(),
-        );
 
         node.add_input_pin(
             "agent_in",

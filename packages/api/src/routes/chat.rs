@@ -29,11 +29,27 @@ pub mod responses;
 pub mod systemone;
 pub mod usage;
 
+/// Under `/chat`; clients build it from
+/// [`flow_like::flow_like_model_provider::authorization::HOSTED_ABANDON_ROUTE`].
+const ABANDON_ROUTE: &str = "/operations/{operation_id}/abandon";
+
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route(
             "/completions",
             post(completions::invoke_llm).layer(model_request_limit()),
         )
+        .route(ABANDON_ROUTE, post(hosted_worker::abandon))
         .route("/usage", get(usage::get_llm_usage))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn clients_abandon_replies_on_the_served_route() {
+        assert_eq!(
+            format!("/chat{}", super::ABANDON_ROUTE),
+            flow_like::flow_like_model_provider::authorization::HOSTED_ABANDON_ROUTE
+        );
+    }
 }

@@ -59,6 +59,8 @@ mock.module("../../hooks/use-bots", () => ({
 	useBotSecrets: () => ({ data: [] }),
 	useConnectedAccounts: () => ({ data: [] }),
 	useBotConnectorAction: () => ({ mutate, reset, isPending: false }),
+	useBotConnectorSignedIn: () => {},
+	useBotConnectorSignIn: () => ({ mutate: mock(() => {}), isPending: false }),
 }));
 
 const { createRoot } = await import("react-dom/client");

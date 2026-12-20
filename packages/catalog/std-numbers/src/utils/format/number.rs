@@ -1,4 +1,3 @@
-use crate::utils::pure_scores;
 use flow_like::flow::{
     execution::context::ExecutionContext,
     node::{Node, NodeLogic},
@@ -10,7 +9,6 @@ use flow_like_types::{async_trait, json::json};
 fn format_node(id: &str, label: &str, description: &str) -> Node {
     let mut node = Node::new(id, label, description, "Utils/Format");
     node.add_icon("/flow/icons/type.svg");
-    node.set_scores(pure_scores());
     node
 }
 
@@ -306,8 +304,6 @@ impl NodeLogic for MapRangeNode {
         node.set_flowscript_name("float", "mapRange");
         node.set_receiver("value");
         node.add_icon("/flow/icons/sigma.svg");
-        node.set_scores(pure_scores());
-
         node.add_input_pin("value", "Value", "Value to rescale", VariableType::Float);
         for (name, label, default) in [
             ("in_min", "In Min", 0.0),
@@ -389,8 +385,6 @@ impl NodeLogic for PercentChangeNode {
         node.set_flowscript_name("float", "percentChange");
         node.set_receiver("from");
         node.add_icon("/flow/icons/sigma.svg");
-        node.set_scores(pure_scores());
-
         node.add_input_pin("from", "From", "Earlier value", VariableType::Float)
             .set_default_value(Some(json!(0.0)));
         node.add_input_pin("to", "To", "Later value", VariableType::Float)
@@ -580,8 +574,6 @@ impl NodeLogic for RoundToMultipleNode {
         node.set_flowscript_name("float", "roundToMultiple");
         node.set_receiver("value");
         node.add_icon("/flow/icons/sigma.svg");
-        node.set_scores(pure_scores());
-
         node.add_input_pin("value", "Value", "Value to snap", VariableType::Float);
         node.add_input_pin(
             "multiple",

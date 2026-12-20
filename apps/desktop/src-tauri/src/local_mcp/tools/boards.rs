@@ -111,7 +111,7 @@ fn authoritative_time(response: &Value) -> Option<SystemTime> {
 }
 
 async fn local_summaries(target: &AppTarget) -> Result<Vec<app::LocalBoardSummary>, String> {
-    app::get_app_board_summaries(target.app(), target.app_id.clone(), Some(false), None)
+    app::get_app_board_summaries(target.app(), target.app_id.clone(), Some(false), None, None)
         .await
         .map_err(err)
 }
@@ -120,9 +120,15 @@ async fn list_boards(ctx: Ctx, args: Value) -> Result<Value, String> {
     let target = AppTarget::resolve(&ctx, &args).await?;
     let boards = if target.local {
         to_json(
-            app::get_app_board_summaries(target.app(), target.app_id.clone(), Some(true), None)
-                .await
-                .map_err(err)?,
+            app::get_app_board_summaries(
+                target.app(),
+                target.app_id.clone(),
+                Some(true),
+                None,
+                None,
+            )
+            .await
+            .map_err(err)?,
         )?
     } else {
         target

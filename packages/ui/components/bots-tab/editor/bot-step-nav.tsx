@@ -1,7 +1,7 @@
 "use client";
 
 import { useTranslation } from "@flow-like/locales";
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { cn } from "../../../lib/utils";
 import type { BotEditorStep } from "./bot-editor-steps";
 
@@ -35,10 +35,24 @@ export function BotStepNav({
 }>) {
 	const { t } = useTranslation("bots");
 	const labels = useBotStepLabels();
+	const nav = useRef<HTMLElement>(null);
+	const scrolled = useRef(false);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: a step reached with Next or Back slides its tab into view
+	useEffect(() => {
+		const strip = nav.current;
+		const active = strip?.querySelector<HTMLElement>("[aria-current='step']");
+		if (!strip || !active || strip.scrollWidth <= strip.clientWidth) return;
+		strip.scrollTo?.({
+			left: active.offsetLeft - (strip.clientWidth - active.offsetWidth) / 2,
+			behavior: scrolled.current ? "smooth" : "instant",
+		});
+		scrolled.current = true;
+	}, [current]);
 	return (
 		<nav
+			ref={nav}
 			aria-label={t("editor.stepsLabel")}
-			className="flex gap-1 overflow-x-auto rounded-xl border border-border bg-muted p-1 [scrollbar-width:none]"
+			className="relative flex gap-1 overflow-x-auto overscroll-x-contain rounded-xl border border-border bg-muted p-1 [scrollbar-width:none]"
 		>
 			{steps.map((step, index) => {
 				const active = step === current;
@@ -49,14 +63,14 @@ export function BotStepNav({
 						aria-current={active ? "step" : undefined}
 						onClick={() => onSelect(step)}
 						className={cn(
-							"flex min-h-10 shrink-0 grow basis-0 items-center justify-center gap-2 rounded-lg px-3 text-[0.8125rem] font-medium whitespace-nowrap text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+							"flex min-h-10 shrink-0 grow basis-0 items-center justify-center gap-2 rounded-lg px-2.5 text-[0.8125rem] font-medium whitespace-nowrap text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset sm:px-3",
 							active && "bg-background text-foreground shadow-sm",
 						)}
 					>
 						<span
 							aria-hidden
 							className={cn(
-								"grid size-[18px] shrink-0 place-items-center rounded-full bg-border text-[0.625rem] tabular-nums",
+								"grid size-4.5 shrink-0 place-items-center rounded-full bg-border text-[0.625rem] tabular-nums",
 								active && "bg-primary text-primary-foreground",
 							)}
 						>

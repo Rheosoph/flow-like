@@ -23,6 +23,7 @@ import { RolePermissions } from "../../../lib/permission/role-permission";
 import { cn } from "../../../lib/utils";
 import { useBackend } from "../../../state/backend-state";
 import type { IEventTimelineRun } from "../../../state/backend-state/event-state";
+import { InstanceChip } from "../../flow/logs/instance-labels";
 import { runKey } from "../../flow/logs/use-log-window";
 import { Button, Tooltip, TooltipContent, TooltipTrigger } from "../../ui";
 import { PermissionNotice } from "../permission/permission-notice";
@@ -332,6 +333,7 @@ function HistoryRunRow({
 									: t("unversioned", "Unversioned")}
 							</small>
 							<small className="text-muted-foreground">{run.version}</small>
+							<InstanceChip instance={run.instance} />
 							{run.actor?.kind === "bot" && (
 								<small className="text-muted-foreground">
 									{t("runByBot", "by {{name}}", {

@@ -32,6 +32,9 @@ spec:
       labels:
         {{- include "flow-like.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: execution-manager
+        {{- if .Values.executionManager.tiers }}
+        flow-like.io/execution-tier: default
+        {{- end }}
     spec:
       serviceAccountName: {{ include "flow-like.fullname" . }}-execution-manager
       automountServiceAccountToken: true
@@ -96,6 +99,7 @@ spec:
             - {name: SANDBOX_MEMORY_MB, value: {{ .Values.executionManager.sandbox.memoryMb | quote }}}
             - {name: SANDBOX_CPUS, value: {{ .Values.executionManager.sandbox.cpus | quote }}}
             - {name: SANDBOX_TMP_MB, value: {{ .Values.executionManager.sandbox.tmpMb | quote }}}
+            - {name: SANDBOX_PACKAGE_CACHE_MB, value: {{ .Values.executionManager.sandbox.packageCacheMb | default 2048 | quote }}}
             - {name: SANDBOX_RUNS_PER_SLOT, value: {{ .Values.executionManager.sandbox.runsPerSlot | quote }}}
             - {name: SANDBOX_RUN_MEMORY_MB, value: {{ .Values.executionManager.sandbox.runMemoryMb | quote }}}
             {{- if gt $slotMemory 0 }}
@@ -152,6 +156,9 @@ spec:
   selector:
     app.kubernetes.io/instance: {{ .Release.Name }}
     app.kubernetes.io/component: execution-manager
+    {{- if .Values.executionManager.tiers }}
+    flow-like.io/execution-tier: default
+    {{- end }}
 ---
 apiVersion: policy/v1
 kind: PodDisruptionBudget
@@ -163,4 +170,7 @@ spec:
     matchLabels:
       app.kubernetes.io/instance: {{ .Release.Name }}
       app.kubernetes.io/component: execution-manager
+      {{- if .Values.executionManager.tiers }}
+      flow-like.io/execution-tier: default
+      {{- end }}
 {{- end }}

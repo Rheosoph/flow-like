@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
+	type ITemporaryMultipartApi,
+	type ITemporaryMultipartStart,
+	TEMPORARY_MULTIPART_THRESHOLD_BYTES,
+} from "./temporary-multipart";
+import {
 	type ITemporaryPresignedUpload,
 	TEMPORARY_PRESIGN_BATCH_SIZE,
 	uploadTemporaryFilesInBatches,
@@ -13,6 +18,7 @@ type XhrOutcome = { status: number; statusText?: string };
 class FakeXMLHttpRequest {
 	static outcomeFor: (url: string) => XhrOutcome = () => ({ status: 200 });
 	static requested: string[] = [];
+	static headersFor = new Map<string, string[]>();
 
 	readonly upload = {
 		addEventListener: (_type: string, _listener: () => void) => {},
@@ -28,7 +34,11 @@ class FakeXMLHttpRequest {
 		this.url = url;
 	}
 
-	setRequestHeader(_name: string, _value: string) {}
+	setRequestHeader(name: string, _value: string) {
+		const names = FakeXMLHttpRequest.headersFor.get(this.url) ?? [];
+		names.push(name.toLowerCase());
+		FakeXMLHttpRequest.headersFor.set(this.url, names);
+	}
 
 	addEventListener(type: string, listener: () => void) {
 		const existing = this.listeners.get(type) ?? [];
@@ -79,6 +89,7 @@ beforeEach(() => {
 		FakeXMLHttpRequest;
 	FakeXMLHttpRequest.outcomeFor = () => ({ status: 200 });
 	FakeXMLHttpRequest.requested = [];
+	FakeXMLHttpRequest.headersFor = new Map();
 	clearTemporaryUploadCache();
 });
 
@@ -250,5 +261,181 @@ describe("uploadTemporaryFilesLocally", () => {
 		);
 
 		expect(peak).toBeLessThanOrEqual(3);
+	});
+});
+
+const PART_SIZE = 16 * 1024 * 1024;
+
+/** A file that reports `size` bytes without allocating them. */
+function largeFile(name: string, size: number): File {
+	const file = new File([new Uint8Array(8)], name, { type: "video/mp4" });
+	Object.defineProperty(file, "size", { value: size });
+	return file;
+}
+
+function fakeMultipartApi(start: (file: File) => ITemporaryMultipartStart) {
+	const calls = {
+		started: [] as string[],
+		signed: [] as number[][],
+		completed: [] as { key: string; uploadId: string; size: number }[],
+		aborted: [] as { key: string; uploadId: string }[],
+	};
+	const api: ITemporaryMultipartApi = {
+		start: async (file) => {
+			calls.started.push(file.name);
+			return start(file);
+		},
+		signParts: async (_key, _uploadId, _size, partNumbers) => {
+			calls.signed.push(partNumbers);
+			return partNumbers.map((partNumber) => ({
+				partNumber,
+				url: `https://storage.test/part/${partNumber}`,
+			}));
+		},
+		complete: async (key, uploadId, file) => {
+			calls.completed.push({ key, uploadId, size: file.size });
+		},
+		abort: async (key, uploadId) => {
+			calls.aborted.push({ key, uploadId });
+		},
+	};
+	return { api, calls };
+}
+
+const multipartStart = (file: File): ITemporaryMultipartStart => ({
+	uploadUrl: "https://storage.test/whole",
+	downloadUrl: `https://storage.test/download/${file.name}`,
+	key: `tmp/user/u/${file.name}`,
+	multipart: {
+		uploadId: "upload-1",
+		partSize: PART_SIZE,
+		partCount: Math.ceil(file.size / PART_SIZE),
+	},
+});
+
+describe("uploadTemporaryFilesInBatches with multipart", () => {
+	test("sends large files in signed parts and completes them", async () => {
+		const file = largeFile("clip.mp4", 2 * PART_SIZE + 10);
+		const { api, calls } = fakeMultipartApi(multipartStart);
+		const presigned: string[] = [];
+
+		const [result] = await uploadTemporaryFilesInBatches([file], {
+			scope: "test",
+			multipart: api,
+			presign: async (batch) => {
+				presigned.push(...batch.map((item) => item.name));
+				return presignFor(batch, 0);
+			},
+		});
+
+		expect(presigned).toEqual([]);
+		expect(calls.started).toEqual(["clip.mp4"]);
+		expect([...FakeXMLHttpRequest.requested].sort()).toEqual([
+			"https://storage.test/part/1",
+			"https://storage.test/part/2",
+			"https://storage.test/part/3",
+		]);
+		expect(FakeXMLHttpRequest.headersFor.size).toBe(0);
+		expect(calls.completed).toEqual([
+			{ key: "tmp/user/u/clip.mp4", uploadId: "upload-1", size: file.size },
+		]);
+		expect(calls.aborted).toEqual([]);
+		expect(result.uploaded?.url).toBe("https://storage.test/download/clip.mp4");
+		expect(result.error).toBeUndefined();
+	});
+
+	test("a failed part aborts the upload without retrying the whole file", async () => {
+		FakeXMLHttpRequest.outcomeFor = (url) =>
+			url.endsWith("/part/2") ? { status: 400 } : { status: 200 };
+		const file = largeFile("clip.mp4", 3 * PART_SIZE);
+		const { api, calls } = fakeMultipartApi(multipartStart);
+
+		const [result] = await uploadTemporaryFilesInBatches([file], {
+			scope: "test",
+			multipart: api,
+			presign: async (batch) => presignFor(batch, 0),
+		});
+
+		expect(result.uploaded).toBeUndefined();
+		expect(result.error).toContain("Part 2 of 3");
+		expect(calls.started).toEqual(["clip.mp4"]);
+		expect(calls.completed).toEqual([]);
+		expect(calls.aborted).toEqual([
+			{ key: "tmp/user/u/clip.mp4", uploadId: "upload-1" },
+		]);
+	});
+
+	test("falls back to one PUT when the storage takes no parts", async () => {
+		const file = largeFile("clip.mp4", TEMPORARY_MULTIPART_THRESHOLD_BYTES);
+		const { api, calls } = fakeMultipartApi((item) => ({
+			...multipartStart(item),
+			multipart: undefined,
+		}));
+
+		const [result] = await uploadTemporaryFilesInBatches([file], {
+			scope: "test",
+			multipart: api,
+			presign: async (batch) => presignFor(batch, 0),
+		});
+
+		expect(FakeXMLHttpRequest.requested).toEqual([
+			"https://storage.test/whole",
+		]);
+		expect(calls.completed).toEqual([]);
+		expect(result.uploaded?.url).toBe("https://storage.test/download/clip.mp4");
+	});
+
+	test("small files keep the batch presign", async () => {
+		const small = fakeFile("note.txt");
+		const { api, calls } = fakeMultipartApi(multipartStart);
+
+		const [result] = await uploadTemporaryFilesInBatches([small], {
+			scope: "test",
+			multipart: api,
+			presign: async (batch) => presignFor(batch, 0),
+		});
+
+		expect(calls.started).toEqual([]);
+		expect(result.uploaded?.url).toContain("note.txt");
+	});
+
+	test("reports why a large file could not start", async () => {
+		const file = largeFile("clip.mp4", 3 * PART_SIZE);
+		const { api } = fakeMultipartApi(() => {
+			throw new Error("The file is too large");
+		});
+
+		const [result] = await uploadTemporaryFilesInBatches([file], {
+			scope: "test",
+			multipart: api,
+			presign: async (batch) => presignFor(batch, 0),
+		});
+
+		expect(result.uploaded).toBeUndefined();
+		expect(result.error).toBe("The file is too large");
+		expect(FakeXMLHttpRequest.requested).toEqual([]);
+	});
+
+	test("cancelling aborts the upload on the server", async () => {
+		const controller = new AbortController();
+		FakeXMLHttpRequest.outcomeFor = () => {
+			controller.abort();
+			return { status: 200 };
+		};
+		const file = largeFile("clip.mp4", 3 * PART_SIZE);
+		const { api, calls } = fakeMultipartApi(multipartStart);
+
+		const [result] = await uploadTemporaryFilesInBatches([file], {
+			scope: "test",
+			multipart: api,
+			signal: controller.signal,
+			presign: async (batch) => presignFor(batch, 0),
+		});
+
+		expect(result.uploaded).toBeUndefined();
+		expect(calls.completed).toEqual([]);
+		expect(calls.aborted).toEqual([
+			{ key: "tmp/user/u/clip.mp4", uploadId: "upload-1" },
+		]);
 	});
 });

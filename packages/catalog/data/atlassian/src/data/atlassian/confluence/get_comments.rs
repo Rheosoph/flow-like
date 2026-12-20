@@ -42,6 +42,7 @@ impl NodeLogic for GetConfluenceCommentsNode {
             "Data/Atlassian/Confluence",
         );
         node.set_flowscript_name("confluence", "getComments");
+        node.set_effects(crate::data::atlassian::READ_EFFECTS);
         node.add_icon("/flow/icons/confluence.svg");
         node.set_version(1);
 

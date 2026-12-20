@@ -1,7 +1,7 @@
 import {
+	type AppBuildState,
 	appBuildStateSchema,
 	validateBuild,
-	type AppBuildState,
 } from "./state";
 
 export interface AppBuildRef {

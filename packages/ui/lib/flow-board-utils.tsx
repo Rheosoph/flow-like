@@ -3,7 +3,7 @@ import { CopyIcon, Import } from "lucide-react";
 import type { RefObject } from "react";
 import { toast } from "sonner";
 import type { FlowSelectorDataRef } from "../components/flow/flow-selector-data";
-import { InnerLayerNodeType } from "../components/flow/layer-inner-node";
+import { InnerLayerNodeType } from "../components/flow/layer-inner-node-type";
 import { typeToColor } from "../components/flow/utils";
 import { collectBoardRefs } from "./board-refs";
 import {

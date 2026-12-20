@@ -487,6 +487,39 @@ describe("processChatEvents", () => {
 		expect(content[1]?.text).toBe("caption");
 	});
 
+	test("a spoken answer keeps its text and gains its audio as a playable part", () => {
+		const wav = "data:audio/wav;base64,UklGRiQAAABXQVZF";
+		const partial = (id: string, delta: Record<string, unknown>) => ({
+			event_type: "chat_stream_partial",
+			payload: { chunk: { id, choices: [{ index: 0, delta }] } },
+		});
+		const result = processChatEvents(
+			[
+				partial("chunk-1", { role: "assistant", content: "Hello " }),
+				partial("chunk-2", { content: "there." }),
+				partial("chunk-3", {
+					role: "assistant",
+					content_parts: [
+						{
+							type: "audio_url",
+							audio_url: wav,
+							media_type: "audio/wav",
+							additional_params: { transcript: "Hello there." },
+						},
+					],
+				}),
+			],
+			baseState(baseMessage()),
+		);
+
+		const content = result.responseMessage.inner.content;
+		if (!Array.isArray(content)) throw new Error("expected content parts");
+		expect(joinContentText(content)).toBe("Hello there.");
+		const audio = content.find((part) => part.audio_url);
+		expect(audio?.audio_url).toBe(wav);
+		expect(audio?.media_type).toBe("audio/wav");
+	});
+
 	test("chat_stream_partial widgets attach to the message", () => {
 		const result = processChatEvents(
 			[widgetPushEvent("inst-1")],

@@ -1,4 +1,4 @@
-use super::{Config, Slot, now};
+use super::{Config, Slot, launch, now};
 use serde_json::{Map, Value, json};
 
 pub const INSTALLATION: &str = "app.kubernetes.io/instance";
@@ -111,6 +111,7 @@ impl Config {
                 ("SLOT_MAX_AGE_SECONDS", common.warm_idle_seconds.to_string()),
                 ("SLOT_RUNS", self.runs_per_slot.to_string()),
                 ("SLOT_TMP_MB", self.tmp_mb.to_string()),
+                ("SLOT_PACKAGE_CACHE_MB", self.package_cache_mb.to_string()),
                 ("HOME", "/tmp".into()),
                 ("TMPDIR", "/tmp".into()),
                 ("RUST_LOG", "warn".into()),
@@ -197,6 +198,18 @@ impl Config {
                     .as_array_mut()
                     .expect("runner mounts")
                     .push(json!({"name":"run-socket","mountPath":RUN_SOCKET}));
+            } else {
+                // On disk, not memory: runs map package code from it. Twice the
+                // supervisor's budget, because an evicted file stays allocated
+                // until the runs that map it end.
+                spec["volumes"].as_array_mut().expect("pod volumes").push(json!({
+                    "name":"packages",
+                    "emptyDir":{"sizeLimit":format!("{}Mi", self.package_cache_mb * 2)}
+                }));
+                spec["containers"][0]["volumeMounts"]
+                    .as_array_mut()
+                    .expect("runner mounts")
+                    .push(json!({"name":"packages","mountPath":launch::PACKAGE_CACHE}));
             }
             spec["runtimeClassName"] = self.runtime_class.clone().into();
             spec["dnsPolicy"] = "None".into();

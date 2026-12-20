@@ -6,6 +6,7 @@ import type {
 } from "../../state/backend-state/inbox-state";
 import {
 	type BotSpeechVoice,
+	HOLD_DELAY_MS,
 	callSpeechChunks,
 	createBotCallSpeech,
 	isBotEcho,
@@ -1703,4 +1704,117 @@ test("a rewrite that is dropped leaves the stored reply to be spoken whole", asy
 	await settle();
 	expect(unheard.played).toEqual([FIRST, "The whole answer."]);
 	unheard.dispose();
+});
+
+function holdHarness(events: string[] = []) {
+	const clock = manualTimers();
+	let at = 0;
+	const gate = deferred<void>();
+	const h = streamHarness({
+		timers: clock.timers,
+		now: () => at,
+		cue: () => ({
+			start: () => events.push("start"),
+			stop: () => events.push("stop"),
+		}),
+		play: async (blob) => {
+			h.played.push(await blob.text());
+			if (h.played.length === 1) await gate.promise;
+		},
+	});
+	return {
+		...h,
+		clock,
+		gate,
+		advance: (ms: number) => {
+			at += ms;
+		},
+	};
+}
+
+test("a holding phrase waits for the hold delay, speaks once and the reply follows it", async () => {
+	const h = holdHarness();
+	const stream = h.controller.stream("spoken", "bot");
+	stream?.hold?.("One moment, let me check.");
+	stream?.hold?.("A second phrase.");
+	await settle();
+	expect(h.spoken).toEqual([]);
+	expect(
+		[...h.clock.pending.values()].filter((t) => t.ms === HOLD_DELAY_MS),
+	).toHaveLength(1);
+	h.clock.fire(HOLD_DELAY_MS);
+	await settle();
+	expect(h.spoken).toEqual(["One moment, let me check."]);
+	stream?.update("The answer is forty-two. And more");
+	h.gate.resolve();
+	await settle();
+	stream?.end("The answer is forty-two. And more");
+	await settle();
+	expect(h.played).toEqual([
+		"One moment, let me check.",
+		"The answer is forty-two.",
+		"And more",
+	]);
+	h.controller.dispose();
+});
+
+test("a phrase that arrives after the delay speaks at once", async () => {
+	const h = holdHarness();
+	const stream = h.controller.stream("spoken", "bot");
+	h.advance(HOLD_DELAY_MS + 100);
+	stream?.hold?.("One moment.");
+	h.clock.fire(0);
+	await settle();
+	expect(h.spoken).toEqual(["One moment."]);
+	h.controller.dispose();
+});
+
+test("no phrase once the reply has begun to speak", async () => {
+	const h = holdHarness();
+	const stream = h.controller.stream("spoken", "bot");
+	stream?.hold?.("One moment.");
+	stream?.update("Quick answer here. Tail");
+	h.clock.fire(HOLD_DELAY_MS);
+	await settle();
+	expect(h.spoken).toEqual(["Quick answer here."]);
+	h.controller.dispose();
+});
+
+test("the phrase is not counted in what the caller heard of the reply", async () => {
+	const h = holdHarness();
+	const stream = h.controller.stream("spoken", "bot");
+	stream?.hold?.("One moment.");
+	h.clock.fire(HOLD_DELAY_MS);
+	await settle();
+	expect(h.controller.playingText("bot")).toBe("One moment.");
+	stream?.end("Answer.");
+	expect(h.controller.interrupt()).toEqual(null);
+	h.controller.dispose();
+});
+
+test("the tone cue stays quiet while the phrase plays and resumes after it", async () => {
+	const events: string[] = [];
+	const h = holdHarness(events);
+	const stream = h.controller.stream("spoken", "bot");
+	stream?.hold?.("One moment.");
+	h.clock.fire(HOLD_DELAY_MS);
+	h.clock.fire(900);
+	await settle();
+	expect(events).toEqual([]);
+	h.gate.resolve();
+	await settle();
+	h.clock.fire(600);
+	expect(events).toEqual(["start"]);
+	h.controller.dispose();
+});
+
+test("barge-in drops a phrase that was waiting for the hold delay", async () => {
+	const h = holdHarness();
+	const stream = h.controller.stream("spoken", "bot");
+	stream?.hold?.("One moment.");
+	stream?.cancel();
+	h.clock.fire(HOLD_DELAY_MS);
+	await settle();
+	expect(h.spoken).toEqual([]);
+	h.controller.dispose();
 });

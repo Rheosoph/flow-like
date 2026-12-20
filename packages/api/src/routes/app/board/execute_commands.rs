@@ -10,9 +10,9 @@ use crate::{
     permission::role_permission::RolePermissions,
     routes::app::{
         board::{
-            scoring::save_board_and_refresh_summary,
             sealed_commands::{CommandSeal, SealedCommand},
             sink_rebind::{rebind_latest_sinks, try_rebind_latest_sinks},
+            summary_row::save_board_and_refresh_summary,
             sync_board::{board_sync_tail, seed_board_revision},
         },
         wasm_catalog::{
@@ -255,6 +255,7 @@ pub async fn execute_commands(
     Json(mut params): Json<ExecuteCommandsBody>,
 ) -> Result<Json<ExecuteCommandsResponse>, ApiError> {
     let permission = ensure_permission!(user, &app_id, &state, RolePermissions::WriteBoards);
+    crate::app_activity::touch_for_person(&state, &user, &app_id);
 
     let sub = permission.sub()?;
     let sync_request = params.sync.take();

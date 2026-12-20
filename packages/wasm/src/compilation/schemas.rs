@@ -34,10 +34,14 @@ pub(super) fn get(name: &str) -> Option<String> {
             } else {
                 "cache_key"
             };
-            json!({
+            let mut schema = json!({
                 "$schema": "https://json-schema.org/draft/2020-12/schema", "title": name,
                 "type":"object", "properties": {field:{"type":"string"}}, "required":[field]
-            })
+            });
+            if name == "NodeImage" {
+                schema["description"] = "An image a pin carries: the id of a decoded image the run holds\n(see [`images`](flow_like::flow::execution::images)).".into();
+            }
+            schema
         }
         _ => return None,
     };

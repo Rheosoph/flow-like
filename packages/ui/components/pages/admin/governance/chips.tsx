@@ -14,7 +14,7 @@ import type {
 
 export type GovTone = "blocking" | "action" | "ok" | "platform" | "muted";
 
-const TONE_CLASS: Record<GovTone, string> = {
+export const TONE_CLASS: Record<GovTone, string> = {
 	blocking: "bg-critical-bg text-critical",
 	action: "bg-warning-bg text-warning",
 	ok: "bg-good-bg text-good",

@@ -4,19 +4,14 @@ import { useTranslation } from "@flow-like/locales";
 import { createId } from "@paralleldrive/cuid2";
 import type { UseQueryResult } from "@tanstack/react-query";
 import {
-	AlertTriangle,
 	Calendar,
 	Cloud,
-	Cpu,
-	DollarSign,
 	ExternalLink,
 	FileText,
 	LoaderCircleIcon,
-	LockKeyhole,
 	Monitor,
 	PlusCircleIcon,
 	Shield,
-	ShieldAlert,
 	Shuffle,
 	SquareMousePointerIcon,
 	Trash2,
@@ -24,16 +19,15 @@ import {
 	WorkflowIcon,
 } from "lucide-react";
 import Link from "next/link";
-import {
-	type ReactNode,
-	useCallback,
-	useEffect,
-	useRef,
-	useState,
-} from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useInvoke } from "../../hooks/use-invoke";
 import { cn, formatRelativeTime } from "../../lib";
+import {
+	type IBoardAssessment,
+	openFindings,
+} from "../../lib/board-assessment";
+import { gradeBand } from "../../lib/board-assessment-view";
 import { getErrorMessage } from "../../lib/error-message";
 import { emitGuideEvent } from "../../lib/guide/guide-events";
 import { asArray } from "../../lib/response-shape";
@@ -64,6 +58,8 @@ import { Label } from "../ui/label";
 import { Skeleton } from "../ui/skeleton";
 import { Textarea } from "../ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
+import { DimensionGrades, ProfileChips } from "./assessment/assessment-parts";
+import { BAND_TEXT } from "./assessment/assessment-tokens";
 
 export interface FlowLibraryBoardCreationState {
 	open: boolean;
@@ -99,137 +95,42 @@ interface FlowLibraryBoardCardProps {
 	href?: string;
 }
 
-interface AggregatedScores {
-	security: number;
-	privacy: number;
-	performance: number;
-	governance: number;
-	reliability: number;
-	cost: number;
-}
-
-interface ScoreConfig {
-	key: keyof AggregatedScores;
-	label: string;
-	icon: ReactNode;
-}
-
-const SCORE_CONFIGS: ScoreConfig[] = [
-	{
-		key: "security",
-		label: "Security",
-		icon: <ShieldAlert className="h-3 w-3" />,
-	},
-	{
-		key: "privacy",
-		label: "Privacy",
-		icon: <LockKeyhole className="h-3 w-3" />,
-	},
-	{
-		key: "governance",
-		label: "Governance",
-		icon: <Shield className="h-3 w-3" />,
-	},
-	{
-		key: "performance",
-		label: "Performance",
-		icon: <Cpu className="h-3 w-3" />,
-	},
-	{
-		key: "reliability",
-		label: "Reliability",
-		icon: <AlertTriangle className="h-3 w-3" />,
-	},
-	{ key: "cost", label: "Cost", icon: <DollarSign className="h-3 w-3" /> },
-];
-
 function stopPropagation(event: { stopPropagation: () => void }) {
 	event.stopPropagation();
 }
 
-function getScoreColor(score: number): string {
-	if (score >= 8) return "bg-emerald-500";
-	if (score >= 6) return "bg-lime-500";
-	if (score >= 4) return "bg-amber-500";
-	if (score >= 2) return "bg-orange-500";
-	return "bg-red-500";
-}
-
-function getOverallHealthColor(avgScore: number): string {
-	if (avgScore >= 8) return "text-emerald-500";
-	if (avgScore >= 6) return "text-lime-500";
-	if (avgScore >= 4) return "text-amber-500";
-	return "text-red-500";
-}
-
-function FlowLibraryScoreBar({ scores }: { scores: AggregatedScores }) {
+function FlowLibraryGrade({
+	assessment,
+}: Readonly<{ assessment: IBoardAssessment }>) {
 	const { t } = useTranslation("flow");
-	const avgScore =
-		Object.values(scores).reduce((a, b) => a + b, 0) /
-		Object.values(scores).length;
-
+	const band = gradeBand(assessment.grade);
+	const open = openFindings(assessment).length;
 	return (
 		<HoverCard openDelay={100} closeDelay={100}>
 			<HoverCardTrigger asChild>
 				<div className="flex items-center gap-1.5 cursor-pointer rounded-md px-1.5 py-0.5 hover:bg-muted/50 transition-colors">
-					<Shield
-						className={cn("h-3.5 w-3.5", getOverallHealthColor(avgScore))}
-					/>
-					<span
-						className={cn(
-							"text-xs font-semibold tabular-nums",
-							getOverallHealthColor(avgScore),
-						)}
-					>
-						{avgScore.toFixed(1)}
+					<Shield className={cn("h-3.5 w-3.5", BAND_TEXT[band])} />
+					<span className={cn("text-xs font-semibold", BAND_TEXT[band])}>
+						{assessment.grade}
 					</span>
-					<div className="hidden sm:flex gap-0.5">
-						{SCORE_CONFIGS.map((config) => (
-							<div
-								key={config.key}
-								className={cn(
-									"w-1.5 h-4 rounded-sm transition-all",
-									getScoreColor(scores[config.key]),
-								)}
-							/>
-						))}
-					</div>
 				</div>
 			</HoverCardTrigger>
-			<HoverCardContent side="left" align="start" className="w-64 p-0">
+			<HoverCardContent side="left" align="start" className="w-72 p-0">
 				<div className="px-3 py-2 bg-muted/50 border-b">
 					<p className="text-xs font-semibold">
-						{t("qualityOverview", "Quality Overview")}
+						{t("qualityRuleGovernance", "Governance")}
 					</p>
 					<p className="text-xs text-muted-foreground">
-						{t(
-							"minimumScoresAcrossAllNodes",
-							"Minimum scores across all nodes",
-						)}
+						{t("countFindings", {
+							defaultValue_one: "1 finding",
+							defaultValue_other: "{{count}} findings",
+							count: open,
+						})}
 					</p>
 				</div>
-				<div className="p-3 space-y-2.5">
-					{SCORE_CONFIGS.map((config) => {
-						const score = scores[config.key];
-						return (
-							<div key={config.key} className="flex items-center gap-2">
-								<span className="text-muted-foreground">{config.icon}</span>
-								<span className="text-xs w-20">{config.label}</span>
-								<div className="flex-1 h-2 bg-muted rounded-full overflow-hidden">
-									<div
-										className={cn(
-											"h-full rounded-full transition-all",
-											getScoreColor(score),
-										)}
-										style={{ width: `${(score / 10) * 100}%` }}
-									/>
-								</div>
-								<span className="text-xs tabular-nums w-6 text-right font-medium">
-									{score.toFixed(0)}
-								</span>
-							</div>
-						);
-					})}
+				<div className="p-3 space-y-2">
+					<DimensionGrades assessment={assessment} />
+					<ProfileChips profile={assessment.profile} />
 				</div>
 			</HoverCardContent>
 		</HoverCard>
@@ -542,10 +443,6 @@ export function FlowLibraryBoardCard({
 	]);
 	const pageList = asArray(pages.data);
 
-	// Summaries carry the server-aggregated minimum per category — the same fold the
-	// card used to run over every node of a full board.
-	const aggregatedScores: AggregatedScores | null = board.scores ?? null;
-
 	return (
 		<BubbleActions
 			actions={[
@@ -580,13 +477,13 @@ export function FlowLibraryBoardCard({
 								<CardTitle className="text-base font-semibold truncate group-hover:text-primary transition-colors">
 									{board.name}
 								</CardTitle>
-								{aggregatedScores && (
+								{board.assessment && (
 									<div
 										className="relative z-10 shrink-0"
 										onClick={stopPropagation}
 										onKeyDown={stopPropagation}
 									>
-										<FlowLibraryScoreBar scores={aggregatedScores} />
+										<FlowLibraryGrade assessment={board.assessment} />
 									</div>
 								)}
 							</div>

@@ -1,7 +1,7 @@
 use flow_like::{
     flow::{
         execution::{ExecutorApiAuth, context::ExecutionContext},
-        node::{Node, NodeLogic, NodeScores},
+        node::{Node, NodeEffect, NodeLogic},
         variable::VariableType,
     },
     hub::{HubRetry, hub_api_url, hub_response_error, send_hub_request},
@@ -35,11 +35,10 @@ enum TeamsReply {
     Update,
 }
 
-fn teams_node(name: &str, label: &str, description: &str, alias: &str, scores: NodeScores) -> Node {
+fn teams_node(name: &str, label: &str, description: &str, alias: &str) -> Node {
     let mut node = Node::new(name, label, description, "Events/Chat/Teams");
     node.set_flowscript_name("teams", alias);
     node.add_icon("/flow/icons/teams.svg");
-    node.set_scores(scores);
     node
 }
 
@@ -71,20 +70,8 @@ fn node(reply: TeamsReply) -> Node {
             "updateMessage",
         ),
     };
-    let mut node = teams_node(
-        name,
-        label,
-        description,
-        alias,
-        NodeScores::new()
-            .set_privacy(5)
-            .set_security(6)
-            .set_performance(6)
-            .set_governance(6)
-            .set_reliability(6)
-            .set_cost(8)
-            .build(),
-    );
+    let mut node = teams_node(name, label, description, alias);
+    node.set_effects(&[NodeEffect::SendsMessage, NodeEffect::UsesCredentials]);
     node.add_input_pin(
         "exec_in",
         "In",
@@ -336,7 +323,6 @@ mod tests {
             nodes.iter().map(|node| node.description.as_str()).collect();
         assert_eq!(descriptions.len(), nodes.len());
         for node in &nodes {
-            assert!(node.scores.is_some(), "{} has no scores", node.name);
             assert_eq!(node.category, "Events/Chat/Teams");
             for pin_type in [PinType::Input, PinType::Output] {
                 let mut names: Vec<_> = node

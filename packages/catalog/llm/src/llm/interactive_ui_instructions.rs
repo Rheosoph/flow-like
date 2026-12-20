@@ -1,7 +1,7 @@
 use crate::generative::agent::interactive_ui_instructions;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     variable::VariableType,
 };
 use flow_like_types::{async_trait, json::json};
@@ -28,16 +28,6 @@ impl NodeLogic for InteractiveUiInstructionsNode {
         node.set_flowscript_name("ai", "interactiveUiInstructions");
         node.add_icon("/flow/icons/a2ui.svg");
         node.set_version(1);
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(10)
-                .set_security(9)
-                .set_performance(9)
-                .set_reliability(10)
-                .set_governance(9)
-                .set_cost(8)
-                .build(),
-        );
 
         node.add_output_pin(
             "instructions",

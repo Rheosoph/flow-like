@@ -1,14 +1,19 @@
 import { useMemo, useState } from "react";
-import { DIRECTORY_PAGE_SIZE, type CatalogSummary } from "./catalog-summary";
+import { type CatalogSummary, DIRECTORY_PAGE_SIZE } from "./catalog-summary";
 
-export interface CatalogScores {
-	privacy: number;
-	security: number;
-	performance: number;
-	governance: number;
-	reliability: number;
-	cost: number;
-}
+export type CatalogEffect =
+	| "model_call"
+	| "network_egress"
+	| "sends_message"
+	| "untrusted_input"
+	| "reads_data"
+	| "writes_data"
+	| "executes_code"
+	| "controls_system"
+	| "uses_credentials"
+	| "external_tools"
+	| "masks_personal_data"
+	| "human_approval";
 
 export interface CatalogPinOptions {
 	sensitive?: boolean;
@@ -48,7 +53,7 @@ export interface CatalogNode {
 	categoryPath: string[];
 	categorySlug: string;
 	icon?: string;
-	scores?: CatalogScores;
+	effects?: string[];
 	pins: CatalogPin[];
 	inputCount: number;
 	outputCount: number;
@@ -70,51 +75,23 @@ export interface CatalogCategory {
 	description: string;
 }
 
-const SCORE_FIELDS: Array<{
-	key: keyof CatalogScores;
-	label: string;
-	help: string;
-}> = [
-	{
-		key: "security",
-		label: "Security",
-		help: "Attack surface and exposure impact.",
-	},
-	{
-		key: "privacy",
-		label: "Privacy",
-		help: "Potential sensitivity of processed data.",
-	},
-	{
-		key: "performance",
-		label: "Performance",
-		help: "Runtime or resource pressure.",
-	},
-	{
-		key: "governance",
-		label: "Governance",
-		help: "Policy, audit, or compliance impact.",
-	},
-	{
-		key: "reliability",
-		label: "Reliability",
-		help: "Operational stability considerations.",
-	},
-	{
-		key: "cost",
-		label: "Cost",
-		help: "External or compute cost impact.",
-	},
-];
+const EFFECT_LABELS: Record<CatalogEffect, string> = {
+	model_call: "AI model",
+	network_egress: "Sends data out",
+	sends_message: "Sends messages",
+	untrusted_input: "Untrusted input",
+	reads_data: "Reads data",
+	writes_data: "Writes data",
+	executes_code: "Runs code",
+	controls_system: "Controls the system",
+	uses_credentials: "Uses credentials",
+	external_tools: "External tools",
+	masks_personal_data: "Masks personal data",
+	human_approval: "Human approval",
+};
 
-function scoreLabel(score: number): "Low" | "Medium" | "High" {
-	if (score >= 7) return "High";
-	if (score >= 4) return "Medium";
-	return "Low";
-}
-
-function scoreClass(score: number): string {
-	return `node-score node-score-${scoreLabel(score).toLowerCase()}`;
+export function effectLabel(effect: string): string {
+	return EFFECT_LABELS[effect as CatalogEffect] ?? effect.replaceAll("_", " ");
 }
 
 function formatType(pin: CatalogPin): string {
@@ -603,33 +580,17 @@ function NodeIcon({
 	);
 }
 
-function ScoreStrip({ scores }: { scores?: CatalogScores }) {
-	if (!scores) {
-		return (
-			<div className="node-score-empty">
-				No score metadata has been set for this node yet.
-			</div>
-		);
+function EffectChips({ effects }: { effects?: string[] }) {
+	if (!effects) return null;
+	if (effects.length === 0) {
+		return <div className="node-effects-empty">No outside effects</div>;
 	}
 
 	return (
-		<div className="node-score-grid" aria-label="Node score ratings">
-			{SCORE_FIELDS.map((field) => {
-				const score = scores[field.key] ?? 0;
-				const label = scoreLabel(score);
-				return (
-					<div className="node-score-item" key={field.key}>
-						<div className="node-score-copy">
-							<strong>{field.label}</strong>
-							<span>{field.help}</span>
-						</div>
-						<div className={scoreClass(score)}>
-							<span>{score}/10</span>
-							<small>{label}</small>
-						</div>
-					</div>
-				);
-			})}
+		<div className="node-tag-row" aria-label="Node effects">
+			{effects.map((effect) => (
+				<span key={effect}>{effectLabel(effect)}</span>
+			))}
 		</div>
 	);
 }
@@ -739,7 +700,6 @@ function PinList({
 }
 
 function NodeCard({ node }: { node: CatalogSummary }) {
-	const security = node.scores?.security;
 	return (
 		<a className="node-card" href={slugHref(node.slug)}>
 			<div className="node-card-header">
@@ -753,13 +713,11 @@ function NodeCard({ node }: { node: CatalogSummary }) {
 			<div className="node-card-footer">
 				<span>{node.inputCount} in</span>
 				<span>{node.outputCount} out</span>
-				{security === undefined ? (
-					<span className="node-score node-score-unrated">
-						Security unrated
+				{node.effects?.map((effect) => (
+					<span className="node-effect" key={effect}>
+						{effectLabel(effect)}
 					</span>
-				) : (
-					<span className={scoreClass(security)}>Security {security}/10</span>
-				)}
+				))}
 			</div>
 		</a>
 	);
@@ -774,7 +732,6 @@ function NodeDirectory({
 }) {
 	const [query, setQuery] = useState("");
 	const [category, setCategory] = useState("all");
-	const [security, setSecurity] = useState("all");
 	const [visibleCount, setVisibleCount] = useState(DIRECTORY_PAGE_SIZE);
 
 	const categories = useMemo(
@@ -795,28 +752,21 @@ function NodeDirectory({
 				normalize(node.description).includes(needle) ||
 				normalize(node.category).includes(needle);
 			const matchesCategory = category === "all" || node.category === category;
-			const securityScore = node.scores?.security;
-			const matchesSecurity =
-				security === "all" ||
-				(security === "unrated"
-					? securityScore === undefined
-					: securityScore !== undefined &&
-						scoreLabel(securityScore).toLowerCase() === security);
-			return matchesQuery && matchesCategory && matchesSecurity;
+			return matchesQuery && matchesCategory;
 		});
-	}, [nodes, query, category, security]);
+	}, [nodes, query, category]);
 
 	return (
 		<section className="node-directory" aria-labelledby="node-directory-title">
 			<div className="node-section-heading">
 				<div>
 					<h2 id="node-directory-title">{title}</h2>
-					<p role="status" aria-live="polite">
+					<output aria-live="polite">
 						Showing {Math.min(visibleCount, filtered.length)} of{" "}
 						{filtered.length} matching nodes
 						{filtered.length !== nodes.length ? ` (${nodes.length} total)` : ""}
 						.
-					</p>
+					</output>
 				</div>
 			</div>
 			<search className="node-toolbar">
@@ -847,22 +797,6 @@ function NodeDirectory({
 								{displayCategoryPath(name)}
 							</option>
 						))}
-					</select>
-				</label>
-				<label>
-					<span>Security</span>
-					<select
-						value={security}
-						onChange={(event) => {
-							setSecurity(event.target.value);
-							setVisibleCount(DIRECTORY_PAGE_SIZE);
-						}}
-					>
-						<option value="all">All ratings</option>
-						<option value="low">Low exposure</option>
-						<option value="medium">Medium exposure</option>
-						<option value="high">High exposure</option>
-						<option value="unrated">Unrated</option>
 					</select>
 				</label>
 			</search>
@@ -914,7 +848,6 @@ export function NodeReference({ node }: { node?: CatalogNode }) {
 
 	const inputs = node.pins.filter((pin) => pin.pinType === "Input");
 	const outputs = node.pins.filter((pin) => pin.pinType === "Output");
-	const security = node.scores?.security;
 
 	return (
 		<div className="node-doc not-content">
@@ -936,24 +869,20 @@ export function NodeReference({ node }: { node?: CatalogNode }) {
 			<section className="node-meta-grid" aria-label="Node metadata">
 				<MetadataPill label="Inputs" value={node.inputCount} />
 				<MetadataPill label="Outputs" value={node.outputCount} />
-				<MetadataPill
-					label="Security exposure"
-					value={security === undefined ? "Unrated" : `${security}/10`}
-				/>
 				<MetadataPill label="Package" value={node.packageName} />
 			</section>
 
 			<section className="node-section">
 				<div className="node-section-heading">
 					<div>
-						<h2>Ratings</h2>
+						<h2>Effects</h2>
 						<p>
-							Scores range from 0 to 10. Higher values mean more impact,
-							exposure, or operational weight.
+							Effects are what this node does outside the flow. Governance
+							checks judge them against the app's data and models.
 						</p>
 					</div>
 				</div>
-				<ScoreStrip scores={node.scores} />
+				<EffectChips effects={node.effects} />
 			</section>
 
 			<section className="node-pin-layout" aria-label="Pins">
@@ -1041,16 +970,16 @@ export function NodeCategoryOverview({
 			</header>
 			{subcategories.length > 0 ? (
 				<section className="node-subcategory-list" aria-label="Subcategories">
-					{subcategories.map((name) => (
-						<a
-							key={name}
-							href={slugHref(
-								nodes.find((node) => node.category === name)!.categorySlug,
-							)}
-						>
-							{displayCategoryPath(name)}
-						</a>
-					))}
+					{subcategories.map((name) => {
+						const slug = nodes.find(
+							(node) => node.category === name,
+						)?.categorySlug;
+						return slug ? (
+							<a key={name} href={slugHref(slug)}>
+								{displayCategoryPath(name)}
+							</a>
+						) : null;
+					})}
 				</section>
 			) : null}
 			<NodeDirectory nodes={nodes} title="Nodes in this category" />
@@ -1068,10 +997,7 @@ export function NodeCatalogOverview({
 	const topCategories = categories
 		.filter((category) => category.depth === 1)
 		.sort((a, b) => a.label.localeCompare(b.label));
-	const scoredNodes = nodes.filter((node) => node.scores);
-	const highSecurityNodes = nodes.filter(
-		(node) => (node.scores?.security ?? 0) >= 7,
-	).length;
+	const nodesWithEffects = nodes.filter((node) => node.effects?.length);
 
 	return (
 		<div className="node-doc not-content">
@@ -1079,18 +1005,17 @@ export function NodeCatalogOverview({
 				<p className="node-kicker">Generated from the native catalog</p>
 				<p>
 					Browse generated documentation for every built-in Flow-Like node.
-					Categories, pins, descriptions, flags, defaults, and available ratings
-					come directly from Rust catalog metadata.
+					Categories, pins, descriptions, flags, defaults, and effects come
+					directly from Rust catalog metadata.
 				</p>
 			</header>
 
 			<section className="node-meta-grid" aria-label="Catalog summary">
 				<MetadataPill label="Nodes" value={nodes.length} />
 				<MetadataPill label="Categories" value={categories.length} />
-				<MetadataPill label="Scored nodes" value={scoredNodes.length} />
 				<MetadataPill
-					label="High security exposure"
-					value={highSecurityNodes}
+					label="Nodes with effects"
+					value={nodesWithEffects.length}
 				/>
 			</section>
 

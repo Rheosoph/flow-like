@@ -131,6 +131,7 @@ fn client(backend: &ScriptedClient) -> AuthorizedHttpClient<ScriptedClient> {
         authorizer: None,
         egress: ProviderEgress::Open,
         request_params: RequestParams::default(),
+        hosted_relay: false,
     }
 }
 

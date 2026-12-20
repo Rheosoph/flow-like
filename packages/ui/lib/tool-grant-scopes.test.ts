@@ -45,6 +45,20 @@ const ROWS: Row[] = [
 		null,
 	],
 	[
+		"a workflow tool's call has its own scope",
+		"call_app_event",
+		{ app_id: "a1", event_id: "e1", payload: {}, workflow_tool: "wf_weekly" },
+		"ctx",
+		["workflow:a1:e1"],
+	],
+	[
+		"a workflow tool's call without its app is never remembered",
+		"call_app_event",
+		{ event_id: "e1", workflow_tool: "wf_weekly" },
+		"ctx",
+		null,
+	],
+	[
 		"app ids are trimmed",
 		"call_app_event",
 		{ app_id: "  orders  " },

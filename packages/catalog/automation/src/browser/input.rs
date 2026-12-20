@@ -1,7 +1,7 @@
 use crate::types::handles::AutomationSession;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic},
+    node::{Node, NodeEffect, NodeLogic},
     variable::VariableType,
 };
 use flow_like_types::{async_trait, json::json};
@@ -25,19 +25,10 @@ impl NodeLogic for BrowserTypeTextNode {
             "Types text into an element matching the selector",
             "Automation/Browser/Input",
         );
+        node.set_effects(&[NodeEffect::ControlsSystem]);
         node.set_flowscript_name("browser", "typeText");
         node.add_icon("/flow/icons/browser.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(3)
-                .set_security(4)
-                .set_performance(8)
-                .set_governance(6)
-                .set_reliability(8)
-                .set_cost(10)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
@@ -151,19 +142,10 @@ impl NodeLogic for BrowserPressKeyNode {
             "Presses a keyboard key (Enter, Tab, Escape, etc.)",
             "Automation/Browser/Input",
         );
+        node.set_effects(&[NodeEffect::ControlsSystem]);
         node.set_flowscript_name("browser", "pressKey");
         node.add_icon("/flow/icons/browser.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(4)
-                .set_security(5)
-                .set_performance(9)
-                .set_governance(6)
-                .set_reliability(8)
-                .set_cost(10)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
@@ -263,19 +245,10 @@ impl NodeLogic for BrowserSelectOptionNode {
             "Selects an option in a dropdown/select element. Fails when no option has this value.",
             "Automation/Browser/Input",
         );
+        node.set_effects(&[NodeEffect::ControlsSystem]);
         node.set_flowscript_name("browser", "selectOption");
         node.add_icon("/flow/icons/browser.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(4)
-                .set_security(5)
-                .set_performance(8)
-                .set_governance(6)
-                .set_reliability(7)
-                .set_cost(10)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);

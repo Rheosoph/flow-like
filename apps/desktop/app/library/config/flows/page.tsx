@@ -1,5 +1,6 @@
 "use client";
 import {
+	FLOWS_OVERVIEW_INCLUDE,
 	type FlowLibraryBoardCreationState,
 	FlowsOverviewPage,
 	IExecutionStage,
@@ -37,7 +38,7 @@ export default function Page() {
 	const boards = useInvoke(
 		backend.boardState.getBoardSummaries,
 		backend.boardState,
-		[id ?? "", ["metrics", "node_types"]],
+		[id ?? "", FLOWS_OVERVIEW_INCLUDE],
 		typeof id === "string" && canReadBoards,
 	);
 
@@ -74,7 +75,7 @@ export default function Page() {
 			boardId,
 			boardCreation.name,
 			boardCreation.description,
-			ILogLevel.Debug,
+			ILogLevel.Info,
 			IExecutionStage.Dev,
 		);
 		await Promise.allSettled([await boards.refetch(), await app.refetch()]);

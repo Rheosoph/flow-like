@@ -113,8 +113,7 @@ function mapAll<T>(
 const toRing = (value: unknown): GeometryRing | null =>
 	mapAll(value, (p) => (isPosition(p) ? [p[0], p[1]] : null));
 
-const toRings = (value: unknown): GeometryShape | null =>
-	mapAll(value, toRing);
+const toRings = (value: unknown): GeometryShape | null => mapAll(value, toRing);
 
 function openRing(ring: GeometryRing): GeometryRing {
 	const first = ring[0];
@@ -264,7 +263,9 @@ export function addDraftPosition(
 ): GeometryDraft {
 	const clamped = clampPosition(position);
 	return updateRing(draft, ref, (ring) =>
-		draftCapabilities(draft.kind).singlePosition ? [clamped] : [...ring, clamped],
+		draftCapabilities(draft.kind).singlePosition
+			? [clamped]
+			: [...ring, clamped],
 	);
 }
 

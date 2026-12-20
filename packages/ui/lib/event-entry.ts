@@ -1,4 +1,5 @@
 import type { IEvent } from "./schema/flow/event";
+import { storageDisplayPath } from "./storage-tree";
 
 /**
  * The one line that says how this event is reached — the URL a caller hits, the
@@ -84,6 +85,18 @@ export function describeEventEntry(
 			return { text: "Microsoft Teams bot", muted: true };
 		case "inbound_email":
 			return { text: "Server email address", muted: true };
+		case "table_rows_added": {
+			const table = str(config.table);
+			if (!table) return { text: "No table", muted: true };
+			return { text: `Rows added to ${table}`, title: table };
+		}
+		case "files_added": {
+			const folder = str(config.folder);
+			const place = folder ? storageDisplayPath(folder) : "app storage";
+			const scope = config.subfolders === true ? " and subfolders" : "";
+			const text = `Files added to ${place}${scope}`;
+			return { text, title: text };
+		}
 		case "discord": {
 			const allowed = count(config.channel_whitelist);
 			return {

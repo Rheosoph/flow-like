@@ -1,5 +1,6 @@
 use crate::{
-    audit_branch, ensure_permission,
+    audit::TxnAudit,
+    audit_branch_in, ensure_permission,
     entity::{membership, role, technical_user},
     error::ApiError,
     middleware::jwt::AppUser,
@@ -135,12 +136,24 @@ pub async fn create_api_key(
         updated_at: Set(chrono::Utc::now().fixed_offset()),
     };
 
-    technical_user.insert(&state.db).await?;
+    let audit = TxnAudit::resolve(&state, &user).await;
+    state
+        .transaction(|txn| {
+            let technical_user = technical_user.clone();
+            let audit = audit.clone();
+            let app_id = app_id.clone();
+            let id = id.clone();
+            Box::pin(async move {
+                technical_user.insert(txn).await?;
+                audit_branch_in!(txn, audit, app_id, "apikey.create", "ApiKey", id)?;
+                Ok::<_, ApiError>(())
+            })
+        })
+        .await?;
 
     // Format: flk_{app_id}.{id}.{secret}
     let api_key = format!("flk_{}.{}.{}", app_id, id, secret_b64);
 
-    audit_branch!(state, user, app_id, "apikey.create", "ApiKey", id);
     Ok(Json(ApiKeyOut {
         id,
         api_key,

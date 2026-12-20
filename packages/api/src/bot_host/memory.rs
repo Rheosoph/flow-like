@@ -1,6 +1,7 @@
 //! The server host's memory wiring: the bot's copy of its conversation as the engine's history,
 //! summaries written to the inbox as the bot, and the rule for which turns remember.
-//! Groups keep separate history and recall only the memory their settings allow.
+//! Groups keep separate history and recall only the memory their settings allow. Further chats
+//! with the owner keep their own history positions and share the owner's facts.
 
 use crate::bot_tools::ApiAccess;
 use crate::state::AppState;
@@ -73,13 +74,25 @@ pub(crate) async fn is_owner_direct<C: ConnectionTrait>(
     Ok(members == HashSet::from([owner_id.to_string(), bot_id.to_string()]))
 }
 
-/// `Some(true)` selects isolated group stores; `Some(false)` keeps the owner's existing stores.
-pub(crate) async fn memory_room<C: ConnectionTrait>(
+/// The stores a bot's turn in a conversation remembers with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MemoryScope {
+    /// The owner's main chat, keyed by the pair key: the bot's unscoped stores.
+    Main,
+    /// A further 1:1 chat with the owner (no pair key): its own positions and summaries, the
+    /// owner's facts and entities.
+    Chat,
+    /// A group: isolated stores.
+    Room,
+}
+
+/// The scope of the bot's memory in `conversation_id`; `None` where it remembers nothing.
+pub(crate) async fn memory_scope<C: ConnectionTrait>(
     db: &C,
     conversation_id: &str,
     owner_id: &str,
     bot_id: &str,
-) -> Result<Option<bool>, DbErr> {
+) -> Result<Option<MemoryScope>, DbErr> {
     let Some(conversation) = conversation::Entity::find_by_id(conversation_id)
         .one(db)
         .await?
@@ -93,11 +106,15 @@ pub(crate) async fn memory_room<C: ConnectionTrait>(
             .filter(crate::routes::inbox::active_member())
             .one(db)
             .await?;
-        return Ok(member.map(|_| true));
+        return Ok(member.map(|_| MemoryScope::Room));
     }
-    Ok(is_owner_direct(db, conversation_id, owner_id, bot_id)
-        .await?
-        .then_some(false))
+    if !is_owner_direct(db, conversation_id, owner_id, bot_id).await? {
+        return Ok(None);
+    }
+    Ok(Some(match conversation.direct_key {
+        Some(_) => MemoryScope::Main,
+        None => MemoryScope::Chat,
+    }))
 }
 
 /// Resolves both directions of group memory sharing from current memberships. No copied facts
@@ -108,9 +125,10 @@ pub(crate) async fn memory_policy<C: ConnectionTrait>(
     owner_id: &str,
     bot_id: &str,
 ) -> Result<Option<BotMemoryPolicy>, DbErr> {
-    let Some(room) = memory_room(db, conversation_id, owner_id, bot_id).await? else {
+    let Some(scope) = memory_scope(db, conversation_id, owner_id, bot_id).await? else {
         return Ok(None);
     };
+    let room = scope == MemoryScope::Room;
     let Some(conversation) = conversation::Entity::find_by_id(conversation_id)
         .one(db)
         .await?
@@ -175,6 +193,7 @@ pub(crate) async fn memory_policy<C: ConnectionTrait>(
     }
     Ok(Some(BotMemoryPolicy {
         room,
+        chat: scope == MemoryScope::Chat,
         use_owner_memory: !room || limits.use_owner_memory,
         shared_room_keys,
     }))
@@ -473,6 +492,7 @@ pub(crate) async fn open_turn(
         sink,
         key: format!("account/{}", turn.conversation_id),
         room,
+        chat: policy.chat,
         use_owner_memory: policy.use_owner_memory,
         shared_room_keys: policy.shared_room_keys,
         trigger_seq,

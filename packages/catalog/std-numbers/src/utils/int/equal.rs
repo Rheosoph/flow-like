@@ -1,9 +1,12 @@
+use flow_like::flow::cell::Cell;
+use flow_like::flow::execution::inline::{InlineBinder, InlineOp};
 use flow_like::flow::{
     execution::context::ExecutionContext,
     node::{Node, NodeLogic},
     variable::VariableType,
 };
 use flow_like_types::{async_trait, json::json};
+use std::sync::Arc;
 
 #[crate::register_node]
 #[derive(Default)]
@@ -49,6 +52,10 @@ impl NodeLogic for EqualIntegerNode {
         );
 
         node
+    }
+
+    fn inline(&self, pins: &InlineBinder<'_>) -> Option<Arc<dyn InlineOp>> {
+        super::inline::IntBinary::bind(pins, "equal", |a, b| Some(Cell::Bool(a == b)))
     }
 
     async fn run(&self, context: &mut ExecutionContext) -> flow_like_types::Result<()> {

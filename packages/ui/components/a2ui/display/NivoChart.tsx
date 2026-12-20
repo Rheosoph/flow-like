@@ -19,6 +19,7 @@ import {
 	fitNivoLegendItemWidth,
 	useNivoTooltipBounds,
 } from "../../../lib/nivo-chart-fit";
+import { toOrdinalNivoColors } from "../../../lib/nivo-colors";
 import { cn } from "../../../lib/utils";
 import { useComponentEventTrigger } from "../ActionHandler";
 import type { ComponentProps } from "../ComponentRegistry";
@@ -1038,11 +1039,10 @@ export function A2UINivoChart({
 
 	const theme = useMemo(() => getNivoChartTheme(), []);
 
-	const colorScheme = useMemo(() => {
-		if (Array.isArray(colors)) return colors;
-		if (typeof colors === "string") return { scheme: colors };
-		return [...CHAT_CHART_PALETTE_VARS];
-	}, [colors]);
+	const colorScheme = useMemo(
+		() => toOrdinalNivoColors(colors) ?? [...CHAT_CHART_PALETTE_VARS],
+		[colors],
+	);
 
 	const isSmallContainer = containerSize.width > 0 && containerSize.width < 400;
 	const isSmallMarginChart = CHARTS_WITH_SMALL_MARGINS.includes(chartType);
@@ -1516,7 +1516,14 @@ export function A2UINivoChart({
 	]);
 
 	const finalProps = useMemo(() => {
-		const merged = rawConfig ? { ...chartProps, ...rawConfig } : chartProps;
+		const usesOrdinalColors = chartProps.colors === colorScheme;
+		const configColors =
+			rawConfig && "colors" in rawConfig && usesOrdinalColors
+				? { colors: toOrdinalNivoColors(rawConfig.colors) ?? colorScheme }
+				: {};
+		const merged = rawConfig
+			? { ...chartProps, ...rawConfig, ...configColors }
+			: chartProps;
 		return {
 			...merged,
 			legends:
@@ -1537,6 +1544,7 @@ export function A2UINivoChart({
 	}, [
 		chartProps,
 		chartType,
+		colorScheme,
 		component,
 		containerSize.width,
 		legends,

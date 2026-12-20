@@ -646,6 +646,25 @@
 	"chat": {
 		"defaultModelHint": ""
 	},
+	"chats": {
+		"loadFailed": "",
+		"loadFailedTitle": "",
+		"moveLocal": "",
+		"newChat": "",
+		"openProfile": "",
+		"orgChart": "",
+		"rename": {
+			"action": "",
+			"description": "",
+			"failed": "",
+			"label": "",
+			"save": "",
+			"title": ""
+		},
+		"retry": "",
+		"unavailable": "",
+		"unavailableTitle": ""
+	},
 	"computer": {
 		"action": {
 			"chord": "",
@@ -821,9 +840,19 @@
 			"add": "",
 			"auth": "",
 			"authNone": "",
+			"authOauth": "",
 			"authSecret": "",
+			"clientId": "",
+			"clientIdPlaceholder": "",
+			"finishInBrowser": "",
 			"label": "",
 			"labelPlaceholder": "",
+			"oauthHint": "",
+			"signedIn": "",
+			"signedInAt": "",
+			"signIn": "",
+			"signInAgain": "",
+			"signInMissing": "",
 			"url": "",
 			"urlPlaceholder": ""
 		},
@@ -853,6 +882,8 @@
 		"away": "",
 		"browser": "",
 		"busy": "",
+		"busyTimes_one": "",
+		"busyTimes_other": "",
 		"changed": "",
 		"concise": "",
 		"decline": "",
@@ -861,6 +892,8 @@
 		"device": "",
 		"directAudience": "",
 		"expired": "",
+		"expiredShort": "",
+		"expiresIn": "",
 		"failed": "",
 		"fields": {
 			"availability": "",
@@ -888,6 +921,7 @@
 		"native": "",
 		"once": "",
 		"onceRetention": "",
+		"openMap": "",
 		"place": "",
 		"precise": "",
 		"publicStatus": "",
@@ -897,6 +931,7 @@
 		"session": "",
 		"sessionAccessDirect": "",
 		"sessionAccessGroup": "",
+		"sessionLeft": "",
 		"sessionShared": "",
 		"shared": "",
 		"sharing": "",
@@ -910,6 +945,7 @@
 		"unavailable": "",
 		"units": "",
 		"unspecified": "",
+		"until": "",
 		"you": ""
 	},
 	"crew": {
@@ -1260,11 +1296,6 @@
 			"width": ""
 		},
 		"encrypted": "",
-		"eyebrow": "",
-		"header": {
-			"create": "",
-			"more": ""
-		},
 		"invitations": {
 			"aBot": "",
 			"accept": "",
@@ -1477,7 +1508,6 @@
 			"instruction": "",
 			"mail": {
 				"attachments": "",
-				"body": "",
 				"cc": "",
 				"from": "",
 				"notKept": "",
@@ -1571,11 +1601,6 @@
 			"upload": ""
 		},
 		"roomTag": "",
-		"search": {
-			"empty": "",
-			"label": "",
-			"placeholder": ""
-		},
 		"status": {
 			"desktop": "",
 			"device": "",
@@ -2005,7 +2030,7 @@
 		"needs": {
 			"empty": ""
 		},
-		"openBots": "",
+		"openOrgChart": "",
 		"rooms": {
 			"empty": "",
 			"title": ""
@@ -2192,7 +2217,8 @@
 			"map_one": "",
 			"map_other": "",
 			"timeline": ""
-		}
+		},
+		"otherChat": ""
 	},
 	"move": {
 		"account": "",
@@ -2315,6 +2341,7 @@
 		"needsYou": "",
 		"openBots": "",
 		"openChat": "",
+		"openOrgChart": "",
 		"pointedAt": "",
 		"prompt": "",
 		"promptHere": "",
@@ -2358,6 +2385,31 @@
 	"panel": {
 		"back": "",
 		"cancelTurn": "",
+		"card": {
+			"abilitiesIntro": "",
+			"abilitiesMore": "",
+			"activity": "",
+			"approvalsIntro": "",
+			"asking": "",
+			"autoHint": "",
+			"back": "",
+			"changeAbilities": "",
+			"channelsHint": "",
+			"edit": "",
+			"encryption": "",
+			"more": "",
+			"noExchanges": "",
+			"noProjects": "",
+			"none": "",
+			"notSetUp": "",
+			"notifyHint": "",
+			"places": "",
+			"presence": "",
+			"projects": "",
+			"reach": "",
+			"safety": "",
+			"status": ""
+		},
 		"channels": {
 			"discord": {
 				"allow": "",
@@ -2454,19 +2506,44 @@
 			"aliasRules": "",
 			"available": "",
 			"back": "",
+			"ccLine": "",
 			"change": "",
 			"checking": "",
 			"claim": "",
 			"claimed": "",
+			"copied": "",
+			"copyAddress": "",
+			"date": "",
+			"deliveredTo": "배달 주소",
+			"download": "",
+			"downloadFailed": "",
 			"empty": "",
 			"emptyNoAddress": "",
+			"frameTitle": "",
+			"hideDetails": "",
+			"hideQuoted": "",
+			"loadFailed": "",
 			"localNote": "",
+			"messages_one": "",
+			"messages_other": "",
 			"noAddress": "",
-			"received": "",
+			"noSubject": "",
+			"openInFiles": "",
 			"release": "",
-			"sent": "",
+			"remoteHidden": "",
+			"retry": "",
+			"security": "",
+			"showDetails": "",
+			"showPictures": "",
+			"showQuoted": "",
+			"showWhole": "",
 			"taken": "",
-			"unverified": ""
+			"threadFailed": "",
+			"toLine": "",
+			"unread_one": "",
+			"unread_other": "",
+			"unverified": "",
+			"wholeFailed": ""
 		},
 		"notifications": {
 			"failed": "",
@@ -2732,6 +2809,11 @@
 		},
 		"mentionedOnly": "",
 		"mentionedOnlyHint": "",
+		"ownerMemoryHint": {
+			"dismiss": "",
+			"text": "",
+			"turnOn": ""
+		},
 		"setup": {
 			"back": "",
 			"continue": "",
@@ -2864,11 +2946,6 @@
 			"startChat": "",
 			"startChatFailed": "",
 			"undo": "",
-			"view": {
-				"chats": "",
-				"label": "",
-				"org": ""
-			},
 			"waitingFor": ""
 		},
 		"needs": {

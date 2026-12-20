@@ -1,6 +1,6 @@
 use flow_like::flow::{
     execution::{LogLevel, context::ExecutionContext},
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -80,17 +80,6 @@ impl NodeLogic for HasPermissionNode {
             "Has Permission",
             "True if the user has the specified permission (or is Admin/Owner)",
             VariableType::Boolean,
-        );
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(8) // Only checks permissions, doesn't expose user data
-                .set_security(9) // Important for access control
-                .set_performance(10) // Very fast, just bitwise check
-                .set_governance(9) // Essential for authorization
-                .set_reliability(10) // Always succeeds
-                .set_cost(10) // No external calls
-                .build(),
         );
 
         node

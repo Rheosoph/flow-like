@@ -38,6 +38,8 @@ const EVENT_TYPE_TO_SINK_MAP: Record<string, keyof ISupportedSinks> = {
 	slack: "slack",
 	email: "email",
 	inbound_email: "inbound_email",
+	table_rows_added: "table_rows_added",
+	files_added: "files_added",
 	mqtt: "mqtt",
 	github: "github",
 	rss: "rss",

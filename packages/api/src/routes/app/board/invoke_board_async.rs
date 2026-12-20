@@ -115,6 +115,7 @@ pub async fn invoke_board_async(
         .master_board_shared(&app_id, &board_id, &state, params.version)
         .await?;
     let technical_user_id = permission.technical_user_id().map(ToOwned::to_owned);
+    crate::app_activity::touch_for_person(&state, &user, &app_id);
     crate::routes::oauth::authorize_incoming_oauth_tokens(&state, &user, &mut params.oauth_tokens)
         .await?;
     let caller_app_chain = match &user {
@@ -213,6 +214,15 @@ pub async fn invoke_board_async(
         event_version: Set(None),
         nodes: Set(None),
         logs_count: Set(None),
+        logs_not_kept: Set(None),
+        execution_tier: Set(None),
+        host_kind: Set(None),
+        memory_peak_mb: Set(None),
+        memory_limit_mb: Set(None),
+        memory_exhausted: Set(None),
+        retry_of_run_id: Set(None),
+        retried_as_run_id: Set(None),
+        tier_change: Set(None),
     };
     let execution_audit = crate::audit::ExecutionAudit {
         run_id: run_id.clone(),

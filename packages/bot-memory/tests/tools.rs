@@ -116,6 +116,8 @@ fn fact(id: &str, text: &str, seq: Seq) -> Fact {
             quote: text.into(),
             at: start() + Duration::minutes(seq as i64),
             partial: false,
+            chat: None,
+            trust: None,
         }],
         segment_id: None,
         source: FactSource::UserStated,

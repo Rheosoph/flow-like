@@ -1,4 +1,3 @@
-use crate::utils::pure_scores;
 use flow_like::flow::{
     execution::context::ExecutionContext,
     node::{Node, NodeLogic},
@@ -31,8 +30,6 @@ impl NodeLogic for StringLengthNode {
         node.set_receiver("string");
         node.add_icon("/flow/icons/string.svg");
         node.set_version(1);
-        node.set_scores(pure_scores());
-
         node.add_input_pin("string", "String", "Input String", VariableType::String);
         node.add_input_pin(
             "mode",

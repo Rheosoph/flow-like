@@ -328,6 +328,30 @@ impl ApiError {
         error
     }
 
+    /// A hosted schedule fires more often than the plan allows; `limit` and `requested` are seconds.
+    pub fn cron_interval_exceeded(plan: &str, payer_id: &str, limit: i64, requested: i64) -> Self {
+        let mut error = Self::quota_exceeded(QuotaLimitDetails {
+            resource: "cron_interval".into(),
+            scope: "account".into(),
+            payer_id: payer_id.into(),
+            plan: plan.into(),
+            used: 0,
+            reserved: 0,
+            requested,
+            limit,
+            unit: "seconds".into(),
+            required_model_tier: None,
+            period_end: None,
+            actions: vec!["upgrade".into()],
+        });
+        error.public_message = Some(format!(
+            "The {plan} plan runs hosted schedules at most once every {}, but this schedule runs every {}. Choose a slower schedule, deploy the event to one of your devices or upgrade your plan.",
+            format_interval(limit),
+            format_interval(requested)
+        ));
+        error
+    }
+
     pub fn hosted_model_unavailable(payer_id: &str, plan: &str, required_tier: &str) -> Self {
         let mut error = Self::quota_exceeded(QuotaLimitDetails {
             resource: "hosted_model_access".into(),
@@ -735,6 +759,20 @@ impl From<flow_like_storage::datafusion::error::DataFusionError> for ApiError {
             ReportPolicy::Report,
         )
         .with_report(format!("{:?}", err), Some(err.to_string()))
+    }
+}
+
+fn format_interval(secs: i64) -> String {
+    let (value, unit) = match secs {
+        s if s >= 86_400 && s % 86_400 == 0 => (s / 86_400, "day"),
+        s if s >= 3_600 && s % 3_600 == 0 => (s / 3_600, "hour"),
+        s if s >= 60 && s % 60 == 0 => (s / 60, "minute"),
+        s => (s, "second"),
+    };
+    if value == 1 {
+        unit.to_string()
+    } else {
+        format!("{value} {unit}s")
     }
 }
 

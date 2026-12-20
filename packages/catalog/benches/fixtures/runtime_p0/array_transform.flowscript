@@ -1,0 +1,32 @@
+@description("Benchmark result") @category("Benchmark")
+let result = 0
+@description("Source values") @category("Benchmark")
+let items: int[] = []
+@description("Even values after sorting") @category("Benchmark")
+let evens: int[] = []
+@description("Every value tripled") @category("Benchmark")
+let tripled: int[] = []
+
+eventsSimple() {
+    let i = 0
+    while (control::whileLoop({ condition: i < __N__, maxIter: __N__ })) {
+        const scrambled = i * 7 % 1000
+        array::pushRef({ varRef: "items", value: scrambled })
+        i = i + 1
+    }
+
+    const sorted = array::sort({ arrayIn: items, descending: true })
+
+    for (const [index, value] of sorted) {
+        if (value % 2 == 0) {
+            array::pushRef({ varRef: "evens", value: value })
+        }
+    }
+
+    for (const [index, value] of sorted) {
+        array::pushRef({ varRef: "tripled", value: value * 3 })
+    }
+
+    const total = int::sum({ integers: tripled }).result
+    result = total + array::length({ array: evens })
+}

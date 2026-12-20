@@ -6,7 +6,7 @@ use super::utils::{
 use crate::data::path::FlowPath;
 use flow_like::flow::{
     execution::{LogLevel, context::ExecutionContext, egress::GuardedHttpClient},
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeEffect, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -103,18 +103,13 @@ fn extract_download_url(file_url: &str, file_object: &Value) -> Option<String> {
         .map(String::from)
 }
 
-fn add_standard_scores(node: &mut Node) {
+fn add_standard_scopes(node: &mut Node) {
     node.add_required_oauth_scopes(NOTION_PROVIDER_ID, vec![]);
-    node.set_scores(
-        NodeScores::new()
-            .set_privacy(6)
-            .set_security(8)
-            .set_performance(5)
-            .set_governance(7)
-            .set_reliability(7)
-            .set_cost(7)
-            .build(),
-    );
+    node.set_effects(&[
+        NodeEffect::ReadsData,
+        NodeEffect::WritesData,
+        NodeEffect::UsesCredentials,
+    ]);
 }
 
 #[crate::register_node]
@@ -213,7 +208,7 @@ impl NodeLogic for UploadNotionFileNode {
             VariableType::Integer,
         );
 
-        add_standard_scores(&mut node);
+        add_standard_scopes(&mut node);
         node
     }
 
@@ -457,16 +452,12 @@ impl NodeLogic for DownloadNotionFileNode {
             VariableType::String,
         );
 
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(7)
-                .set_security(7)
-                .set_performance(6)
-                .set_governance(7)
-                .set_reliability(8)
-                .set_cost(8)
-                .build(),
-        );
+        node.set_effects(&[
+            NodeEffect::ReadsData,
+            NodeEffect::UntrustedInput,
+            NodeEffect::WritesData,
+            NodeEffect::UsesCredentials,
+        ]);
         node
     }
 

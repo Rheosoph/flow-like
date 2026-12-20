@@ -7311,6 +7311,10 @@ export const generatedNodeSidebar = [
         "slug": "nodes/events/events-chat"
       },
       {
+        "label": "Files Added to Folder Event",
+        "slug": "nodes/events/events-files-added"
+      },
+      {
         "label": "Generic Event",
         "slug": "nodes/events/events-generic"
       },
@@ -7321,6 +7325,10 @@ export const generatedNodeSidebar = [
       {
         "label": "Location Event",
         "slug": "nodes/events/events-location"
+      },
+      {
+        "label": "Rows Added to Table Event",
+        "slug": "nodes/events/events-table-rows-added"
       },
       {
         "label": "Simple Event",
@@ -8717,6 +8725,20 @@ export const generatedNodeSidebar = [
             "slug": "nodes/processing/privacy/processing-pii-mask-regex"
           }
         ]
+      }
+    ]
+  },
+  {
+    "label": "Realtime",
+    "collapsed": true,
+    "items": [
+      {
+        "label": "Overview",
+        "slug": "nodes/realtime"
+      },
+      {
+        "label": "Publish Realtime Message",
+        "slug": "nodes/realtime/publish-realtime-message"
       }
     ]
   },
@@ -11313,6 +11335,10 @@ export const generatedNodeSidebar = [
           {
             "label": "Concatenate Videos",
             "slug": "nodes/video/editing/video-concat"
+          },
+          {
+            "label": "Render Film",
+            "slug": "nodes/video/editing/video-render-film"
           },
           {
             "label": "Trim On Keyframes",

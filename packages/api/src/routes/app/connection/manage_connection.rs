@@ -1,5 +1,6 @@
 use crate::{
-    audit_branch, ensure_permission,
+    audit::TxnAudit,
+    audit_branch_in, ensure_permission,
     entity::{app_connection, sea_orm_active_enums::AppConnectionStatus},
     error::ApiError,
     middleware::jwt::{AppUser, app_connection_cache_sub},
@@ -76,7 +77,27 @@ pub async fn accept_connection_request(
     active.status = Set(AppConnectionStatus::Active);
     active.approved_by_user_id = Set(permission.effective_user_id().ok());
     active.updated_at = Set(chrono::Utc::now().fixed_offset());
-    active.update(&state.db).await?;
+    let audit = TxnAudit::resolve(&state, &user).await;
+    state
+        .transaction(|txn| {
+            let active = active.clone();
+            let audit = audit.clone();
+            let app_id = app_id.clone();
+            let connection_id = connection_id.clone();
+            Box::pin(async move {
+                active.update(txn).await?;
+                audit_branch_in!(
+                    txn,
+                    audit,
+                    app_id,
+                    "app_connection.accept",
+                    "AppConnection",
+                    connection_id
+                )?;
+                Ok::<_, ApiError>(())
+            })
+        })
+        .await?;
 
     state.invalidate_permission(&app_connection_cache_sub(&source_app_id), &app_id);
 
@@ -88,15 +109,6 @@ pub async fn accept_connection_request(
         "Your app can now work with the connected app.".to_string(),
     )
     .await;
-
-    audit_branch!(
-        state,
-        user,
-        app_id,
-        "app_connection.accept",
-        "AppConnection",
-        connection_id
-    );
 
     Ok(Json(()))
 }
@@ -147,7 +159,27 @@ pub async fn reject_connection_request(
 
     let source_app_id = request.source_app_id.clone();
     let request: app_connection::ActiveModel = request.into();
-    request.delete(&state.db).await?;
+    let audit = TxnAudit::resolve(&state, &user).await;
+    state
+        .transaction(|txn| {
+            let request = request.clone();
+            let audit = audit.clone();
+            let app_id = app_id.clone();
+            let connection_id = connection_id.clone();
+            Box::pin(async move {
+                request.delete(txn).await?;
+                audit_branch_in!(
+                    txn,
+                    audit,
+                    app_id,
+                    "app_connection.reject",
+                    "AppConnection",
+                    connection_id
+                )?;
+                Ok::<_, ApiError>(())
+            })
+        })
+        .await?;
 
     // Declining is not agreeing to be known: an unlisted app is named by the id it was asked by.
     let target = crate::routes::app::connection::listed_app_name(&state, &app_id)
@@ -160,15 +192,6 @@ pub async fn reject_connection_request(
         "The app did not grant access.".to_string(),
     )
     .await;
-
-    audit_branch!(
-        state,
-        user,
-        app_id,
-        "app_connection.reject",
-        "AppConnection",
-        connection_id
-    );
 
     Ok(Json(()))
 }

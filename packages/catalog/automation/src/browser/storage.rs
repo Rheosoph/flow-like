@@ -3,7 +3,7 @@ use super::driver::PageContext;
 use crate::types::handles::AutomationSession;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic},
+    node::{Node, NodeEffect, NodeLogic},
     variable::VariableType,
 };
 #[cfg(feature = "execute")]
@@ -179,19 +179,10 @@ impl NodeLogic for BrowserGetLocalStorageNode {
             "Gets a value from browser localStorage",
             "Automation/Browser/Storage",
         );
+        node.set_effects(&[NodeEffect::UntrustedInput]);
         node.set_flowscript_name("browser", "getLocalStorage");
         node.add_icon("/flow/icons/browser.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(4)
-                .set_security(5)
-                .set_performance(9)
-                .set_governance(5)
-                .set_reliability(9)
-                .set_cost(10)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
@@ -287,19 +278,10 @@ impl NodeLogic for BrowserSetLocalStorageNode {
             "Sets a value in browser localStorage",
             "Automation/Browser/Storage",
         );
+        node.set_effects(&[NodeEffect::ControlsSystem, NodeEffect::UsesCredentials]);
         node.set_flowscript_name("browser", "setLocalStorage");
         node.add_icon("/flow/icons/browser.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(4)
-                .set_security(5)
-                .set_performance(9)
-                .set_governance(5)
-                .set_reliability(9)
-                .set_cost(10)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
@@ -375,19 +357,10 @@ impl NodeLogic for BrowserGetSessionStorageNode {
             "Gets a value from browser sessionStorage",
             "Automation/Browser/Storage",
         );
+        node.set_effects(&[NodeEffect::UntrustedInput]);
         node.set_flowscript_name("browser", "getSessionStorage");
         node.add_icon("/flow/icons/browser.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(4)
-                .set_security(5)
-                .set_performance(9)
-                .set_governance(5)
-                .set_reliability(9)
-                .set_cost(10)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
@@ -483,19 +456,10 @@ impl NodeLogic for BrowserSetSessionStorageNode {
             "Sets a value in browser sessionStorage",
             "Automation/Browser/Storage",
         );
+        node.set_effects(&[NodeEffect::ControlsSystem, NodeEffect::UsesCredentials]);
         node.set_flowscript_name("browser", "setSessionStorage");
         node.add_icon("/flow/icons/browser.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(4)
-                .set_security(5)
-                .set_performance(9)
-                .set_governance(5)
-                .set_reliability(9)
-                .set_cost(10)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
@@ -571,19 +535,10 @@ impl NodeLogic for BrowserClearStorageNode {
             "Clears localStorage and/or sessionStorage",
             "Automation/Browser/Storage",
         );
+        node.set_effects(&[NodeEffect::ControlsSystem]);
         node.set_flowscript_name("browser", "clearStorage");
         node.add_icon("/flow/icons/browser.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(7)
-                .set_security(7)
-                .set_performance(9)
-                .set_governance(7)
-                .set_reliability(9)
-                .set_cost(10)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
@@ -682,19 +637,10 @@ impl NodeLogic for BrowserGetAllStorageNode {
             "Gets all key-value pairs from localStorage or sessionStorage",
             "Automation/Browser/Storage",
         );
+        node.set_effects(&[NodeEffect::UntrustedInput]);
         node.set_flowscript_name("browser", "getAllStorage");
         node.add_icon("/flow/icons/browser.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(3)
-                .set_security(4)
-                .set_performance(8)
-                .set_governance(5)
-                .set_reliability(9)
-                .set_cost(10)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);

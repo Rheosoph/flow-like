@@ -159,16 +159,6 @@ fn state_node(id: &str, title: &str, description: &str, flowscript: &str) -> Nod
     let mut node = super::manage::base_node(id, title, description);
     node.category = "Automation/Browser/Extract".to_string();
     node.set_flowscript_name("browser", flowscript);
-    node.set_scores(
-        flow_like::flow::node::NodeScores::new()
-            .set_privacy(5)
-            .set_security(7)
-            .set_performance(8)
-            .set_governance(7)
-            .set_reliability(8)
-            .set_cost(10)
-            .build(),
-    );
     add_target_pins(&mut node);
     node
 }

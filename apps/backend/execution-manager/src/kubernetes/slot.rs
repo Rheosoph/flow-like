@@ -12,7 +12,7 @@
 //! memory, which includes tmpfs and excludes the executor binary's file pages:
 //! those live once in the node's page cache. The external manager and gateway
 //! still enforce cancellation, lifetime and egress if this adapter is compromised.
-use super::{launch, read_line};
+use super::{launch, packages::PackageCache, read_line};
 use crate::{
     Dispatch, EVENT_STALL_TIMEOUT, Error, MAX_EVENT, MAX_INPUT, MAX_OUTPUT, Mode, Result,
     config::{positive, safe_id},
@@ -26,6 +26,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
+use flow_like_types_contracts::dispatch::PACKAGE_CACHE_ENV;
 use hyper_util::{
     rt::{TokioIo, TokioTimer},
     service::TowerToHyperService,
@@ -37,7 +38,7 @@ use std::{
     convert::Infallible,
     env,
     os::unix::fs::DirBuilderExt,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::Stdio,
     sync::{
         Arc, Mutex, OnceLock,
@@ -46,7 +47,7 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    io::{AsyncWriteExt, BufReader},
+    io::{AsyncRead, AsyncWrite, AsyncWriteExt, BufReader},
     net::{TcpListener, TcpStream, UnixListener},
     process::{Child, Command},
     sync::{Notify, Semaphore, mpsc},
@@ -74,6 +75,9 @@ const SPARE_LANES: usize = 2;
 /// the executor binary's pages in the host page cache (lab, runsc 2026-11).
 const UNCOUNTED_MEMORY: u64 = 192 * MIB;
 const EXECUTOR_WORKERS: usize = 2;
+/// The longest a run waits for its packages to reach the slot's cache; after
+/// that its executor downloads what is missing itself.
+const PACKAGE_PREFETCH_LIMIT: Duration = Duration::from_secs(600);
 
 type Chunk = std::result::Result<Bytes, Infallible>;
 
@@ -106,6 +110,8 @@ struct Settings {
     maximum_duration: u64,
     gateway: (String, u16),
     workers: usize,
+    /// Disk budget of the package cache; `None` without one.
+    package_cache: Option<u64>,
 }
 
 impl Settings {
@@ -134,6 +140,12 @@ impl Settings {
             workers: std::thread::available_parallelism()
                 .map_or(1, usize::from)
                 .min(EXECUTOR_WORKERS),
+            package_cache: (shared
+                && env::var_os("SLOT_PACKAGE_CACHE_MB").is_some()
+                && Path::new(launch::PACKAGE_CACHE).is_dir())
+            .then(|| positive("SLOT_PACKAGE_CACHE_MB", 2048, 1_048_576))
+            .transpose()?
+            .map(|mb| mb * MIB),
         })
     }
 
@@ -338,11 +350,19 @@ struct Supervisor {
     finished: CancellationToken,
     generation: AtomicU64,
     refill: bool,
+    packages: Option<PackageCache>,
 }
 
 impl Supervisor {
     fn new(settings: Settings, refill: bool) -> Self {
         Self {
+            packages: settings.package_cache.map(|budget| {
+                PackageCache::new(
+                    launch::PACKAGE_CACHE.into(),
+                    budget,
+                    settings.gateway.clone(),
+                )
+            }),
             settings,
             state: Mutex::new(Tenancy {
                 app: None,
@@ -578,6 +598,9 @@ impl Supervisor {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .kill_on_drop(true);
+        if self.packages.is_some() {
+            command.env(PACKAGE_CACHE_ENV, launch::RUN_PACKAGE_DIRECTORY);
+        }
         let child = command.spawn().map_err(|_| LaneFailure::at("spawn"))?;
         let relay = Arc::new(Relay::default());
         tokio::spawn(forward(
@@ -781,7 +804,7 @@ async fn forward(listener: UnixListener, relay: Arc<Relay>, gateway: (String, u1
             _ = relay.closed.cancelled() => return,
             accepted = listener.accept() => accepted,
         };
-        let Ok((mut incoming, _)) = accepted else {
+        let Ok((incoming, _)) = accepted else {
             tokio::time::sleep(Duration::from_millis(50)).await;
             continue;
         };
@@ -797,26 +820,39 @@ async fn forward(listener: UnixListener, relay: Arc<Relay>, gateway: (String, u1
         let gateway = gateway.clone();
         tokio::spawn(async move {
             let _permit = permit;
-            let Ok(Ok(mut outgoing)) = tokio::time::timeout(
-                Duration::from_secs(5),
-                TcpStream::connect((gateway.0.as_str(), gateway.1)),
-            )
-            .await
-            else {
-                return;
-            };
-            let mut preamble = Vec::with_capacity(PREAMBLE.len() + token.len() + 1);
-            preamble.extend_from_slice(PREAMBLE);
-            preamble.extend_from_slice(token.as_bytes());
-            preamble.push(b'\n');
-            if outgoing.write_all(&preamble).await.is_err() {
-                return;
-            }
-            tokio::select! {
-                _ = closed.cancelled() => {}
-                _ = tokio::io::copy_bidirectional(&mut incoming, &mut outgoing) => {}
-            }
+            relay_to_gateway(incoming, &token, &gateway, &closed).await;
         });
+    }
+}
+
+/// Joins `incoming` to a new gateway connection opened under a run's proxy
+/// token, until either side closes or `closed` fires.
+pub(super) async fn relay_to_gateway<S>(
+    mut incoming: S,
+    token: &str,
+    gateway: &(String, u16),
+    closed: &CancellationToken,
+) where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let Ok(Ok(mut outgoing)) = tokio::time::timeout(
+        Duration::from_secs(5),
+        TcpStream::connect((gateway.0.as_str(), gateway.1)),
+    )
+    .await
+    else {
+        return;
+    };
+    let mut preamble = Vec::with_capacity(PREAMBLE.len() + token.len() + 1);
+    preamble.extend_from_slice(PREAMBLE);
+    preamble.extend_from_slice(token.as_bytes());
+    preamble.push(b'\n');
+    if outgoing.write_all(&preamble).await.is_err() {
+        return;
+    }
+    tokio::select! {
+        _ = closed.cancelled() => {}
+        _ = tokio::io::copy_bidirectional(&mut incoming, &mut outgoing) => {}
     }
 }
 
@@ -919,6 +955,17 @@ async fn execute(State(supervisor): State<Arc<Supervisor>>, request: Request) ->
     // never sees free capacity this supervisor has not released yet.
     let held = sender.clone();
     tokio::spawn(async move {
+        if let (Some(cache), Some(packages), Some(token)) = (
+            &state.packages,
+            envelope.payload.wasm_packages.as_ref(),
+            lane.relay.token.get(),
+        ) {
+            tokio::select! {
+                _ = cache.prefetch(packages, token) => {}
+                _ = run.stop.cancelled() => {}
+                _ = tokio::time::sleep(PACKAGE_PREFETCH_LIMIT) => {}
+            }
+        }
         let assignment = Assignment {
             mode: envelope.mode,
             payload: envelope.payload,
@@ -1446,6 +1493,7 @@ mod tests {
             maximum_duration: 10,
             gateway: ("127.0.0.1".into(), 9),
             workers: 1,
+            package_cache: None,
         }
     }
 

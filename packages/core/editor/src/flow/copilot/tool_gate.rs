@@ -112,6 +112,33 @@ impl PlatformToolBridge for GatedBridge {
     async fn is_cancelled(&self) -> bool {
         self.gate.is_shut() || self.inner.is_cancelled().await
     }
+
+    fn cancel_poll_interval(&self) -> std::time::Duration {
+        self.inner.cancel_poll_interval()
+    }
+
+    async fn prewarm(&self, tool_name: &str) {
+        if !self.gate.is_shut() {
+            self.inner.prewarm(tool_name).await
+        }
+    }
+
+    async fn prewarm_call(&self, tool_name: &str, arguments: &Value) {
+        if !self.gate.is_shut() {
+            self.inner.prewarm_call(tool_name, arguments).await
+        }
+    }
+
+    async fn side_by_side_reads(&self, tool_name: &str, arguments: &Value) -> usize {
+        if self.gate.is_shut() {
+            return 1;
+        }
+        self.inner.side_by_side_reads(tool_name, arguments).await
+    }
+
+    async fn drain_surface_events(&self) -> Vec<String> {
+        self.inner.drain_surface_events().await
+    }
 }
 
 #[cfg(test)]

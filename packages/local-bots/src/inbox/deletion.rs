@@ -21,6 +21,17 @@ pub(super) fn entry_source(principal_id: &str) -> &'static str {
     }
 }
 
+pub(super) fn is_hidden(db: &Connection, conversation_id: &str) -> Result<bool> {
+    Ok(db
+        .query_row(
+            "SELECT owner_hidden FROM conversations WHERE id = ?1",
+            [conversation_id],
+            |row| row.get(0),
+        )
+        .optional()?
+        .unwrap_or(false))
+}
+
 pub(super) fn restore(db: &Connection, conversation_id: &str) -> Result<bool> {
     Ok(db.execute(
         "UPDATE conversations SET owner_hidden = 0 WHERE id = ?1 AND owner_hidden <> 0",

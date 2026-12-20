@@ -9,7 +9,6 @@
 
 use super::schema::{resolve_schema, resolve_schema_ref, unwrap_item_schema, value_matches_schema};
 use crate::utils::json::parse_with_schema::into_json_schema;
-use crate::utils::pure_scores;
 use flow_like::flow::{
     board::Board,
     execution::{LogLevel, context::ExecutionContext},
@@ -31,8 +30,6 @@ use flow_like_types::{
 fn add_cast_pins(node: &mut Node) {
     node.add_icon("/flow/icons/struct.svg");
     node.set_receiver("struct_in");
-    node.set_scores(pure_scores());
-
     node.add_input_pin("exec_in", "In", "Run the cast", VariableType::Execution);
     node.add_input_pin(
         "struct_in",

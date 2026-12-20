@@ -2,7 +2,7 @@ use crate::types::handles::AutomationSession;
 use crate::types::screen_frame::ScreenFrame;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic},
+    node::{Node, NodeEffect, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -49,20 +49,11 @@ impl NodeLogic for ScreenshotToFileNode {
             "Captures a display and optionally saves it as PNG",
             "Automation/Vision",
         );
+        node.set_effects(&[NodeEffect::UntrustedInput, NodeEffect::WritesData]);
         node.set_version(2);
         node.set_flowscript_name("automation.vision", "screenshotToFile");
         node.add_icon("/flow/icons/vision.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(2)
-                .set_security(4)
-                .set_performance(8)
-                .set_governance(5)
-                .set_reliability(8)
-                .set_cost(9)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
@@ -179,20 +170,11 @@ impl NodeLogic for ScreenshotRegionNode {
             "Captures a region of a display, given in that display's screenshot pixels, and optionally saves it. Frame converts pixels of the result to mouse coordinates",
             "Automation/Vision",
         );
+        node.set_effects(&[NodeEffect::UntrustedInput]);
         node.set_version(2);
         node.set_flowscript_name("automation.vision", "screenshotRegion");
         node.add_icon("/flow/icons/vision.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(2)
-                .set_security(4)
-                .set_performance(8)
-                .set_governance(5)
-                .set_reliability(8)
-                .set_cost(9)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
@@ -367,20 +349,11 @@ impl NodeLogic for GetPixelColorNode {
             "Gets the color at a screen position. By default X/Y are desktop coordinates, the same ones the mouse nodes and Assert Color use; set Coordinate Space to pixels for the version 1 behaviour (screenshot pixels of Monitor)",
             "Automation/Vision",
         );
+        node.set_effects(&[NodeEffect::UntrustedInput]);
         node.set_version(2);
         node.set_flowscript_name("automation.vision", "getPixelColor");
         node.add_icon("/flow/icons/vision.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(2)
-                .set_security(4)
-                .set_performance(9)
-                .set_governance(5)
-                .set_reliability(8)
-                .set_cost(9)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
@@ -521,20 +494,11 @@ impl NodeLogic for GetScreenSizeNode {
             "Gets the size of a monitor in desktop coordinates (as Get Display reports it) and in screenshot pixels",
             "Automation/Vision",
         );
+        node.set_effects(&[]);
         node.set_version(2);
         node.set_flowscript_name("automation.vision", "getScreenSize");
         node.add_icon("/flow/icons/vision.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(4)
-                .set_security(6)
-                .set_performance(10)
-                .set_governance(6)
-                .set_reliability(9)
-                .set_cost(10)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);

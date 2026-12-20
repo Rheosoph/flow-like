@@ -1,6 +1,6 @@
 use super::{
     calendar_tasks,
-    fixture::{assert_code, at, database as inbox_database, insert_bot},
+    fixture::{assert_code, at, conversation, database as inbox_database, insert_bot},
     place_tasks::{Crossed, Dropped, fire_crossing_locked_in, place_task_of, watched_list_in},
     tasks::{Fired, due_in, fire_locked_in, schedule_of},
 };
@@ -1899,4 +1899,80 @@ async fn changing_the_calendar_settings_works_every_event_out_again() {
     assert_eq!(changed.len(), 1);
     assert!(reload(&db, &plain.id).await.enabled);
     assert!(!reload(&db, &all_day.id).await.enabled);
+}
+
+#[tokio::test]
+async fn native_summaries_require_the_live_bot_owner_and_bound_the_request() {
+    use crate::routes::bots::tasks::task_summaries;
+    let db = database().await;
+    let task = make(&db, TaskKind::Once).await;
+    let ids = vec![BOT.to_string(), "unknown".into()];
+    assert!(
+        task_summaries(&db, "someone-else", ids.clone())
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let rows = task_summaries(&db, OWNER, ids.clone()).await.unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].id, task.id);
+    assert!(
+        task_summaries(&db, OWNER, vec![BOT.into(); 101])
+            .await
+            .is_err()
+    );
+    bot::ActiveModel {
+        id: Set(BOT.into()),
+        deleted_at: Set(Some(now())),
+        ..Default::default()
+    }
+    .update(&db)
+    .await
+    .unwrap();
+    assert!(task_summaries(&db, OWNER, ids).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_turn_in_a_further_chat_keeps_its_tasks_there_and_the_owner_scope_reaches_all() {
+    let db = database().await;
+    let main = trigger_conversation(&db, OWNER, BOT, now())
+        .await
+        .unwrap()
+        .expect("plain conversation");
+    let further = "side";
+    conversation(&db, further, "DIRECT", "PLAIN", &[OWNER, BOT]).await;
+    asked_in(&db, "turn-side", further, OWNER).await;
+    asked_in(&db, "turn-main", &main, OWNER).await;
+
+    assert_eq!(
+        origin_of_turn(&db, OWNER, BOT, "turn-main").await.unwrap(),
+        None
+    );
+    let origin = origin_of_turn(&db, OWNER, BOT, "turn-side")
+        .await
+        .unwrap()
+        .expect("a further chat keeps its tasks");
+    assert_eq!(
+        origin,
+        TaskOrigin {
+            conversation_id: further.into(),
+            requested_by: OWNER.into(),
+        }
+    );
+    let task = create_in(
+        &db,
+        OWNER,
+        BOT,
+        request(TaskKind::Once),
+        TaskCreator::Bot,
+        Some(&origin),
+        now(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(task.conversation_id.as_deref(), Some(further));
+    assert_eq!(
+        scope_of_turn(&db, OWNER, BOT, "turn-side").await.unwrap(),
+        TaskScope::Everything
+    );
 }

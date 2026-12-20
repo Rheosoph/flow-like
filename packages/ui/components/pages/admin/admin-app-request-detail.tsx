@@ -48,66 +48,13 @@ import {
 	Textarea,
 } from "../../ui";
 import { AdminAiActAssessmentCard } from "./admin-ai-act-assessment-card";
+import {
+	BoardFindingsDigest,
+	useBoardFindingsById,
+} from "./governance/findings-digest";
+import type { GovFindingBoard } from "./governance/types";
 
 type RequestStatus = "pending" | "on_hold" | "accepted" | "rejected";
-
-interface BoardScores {
-	security: number;
-	privacy: number;
-	performance: number;
-	governance: number;
-	reliability: number;
-	cost: number;
-}
-
-const SCORE_CATEGORIES = [
-	"security",
-	"privacy",
-	"performance",
-	"governance",
-	"reliability",
-	"cost",
-] as const;
-
-type ScoreCategory = (typeof SCORE_CATEGORIES)[number];
-
-const SCORE_LABELS: Record<ScoreCategory, string> = {
-	security: "Security",
-	privacy: "Privacy",
-	performance: "Performance",
-	governance: "Governance",
-	reliability: "Reliability",
-	cost: "Cost",
-};
-
-interface FlaggedPattern {
-	node: string;
-	category: string;
-	score: number;
-	count?: number;
-}
-
-interface BoardScoreItem {
-	boardId: string;
-	security: number;
-	privacy: number;
-	performance: number;
-	governance: number;
-	reliability: number;
-	cost: number;
-	worstScore: number;
-	nodeCount: number;
-	scoredNodeCount: number;
-	flaggedPatterns: FlaggedPattern[];
-	computedAt: string;
-	updatedAt: string;
-}
-
-interface AppScoreDetailResponse {
-	appId: string;
-	appName?: string | null;
-	boards: BoardScoreItem[];
-}
 
 interface PageInfo {
 	appId: string;
@@ -130,7 +77,6 @@ interface BoardSummary {
 	variableCount: number;
 	layerCount: number;
 	commentCount: number;
-	scores?: BoardScores;
 	pages: PageInfo[];
 }
 
@@ -493,51 +439,6 @@ function ReviewTimeline({ logs }: { logs: PublicationLogItem[] }) {
 	);
 }
 
-function ScoreBar({ label, value }: { label: string; value: number }) {
-	const color =
-		value >= 7 ? "bg-green-500" : value >= 4 ? "bg-yellow-500" : "bg-red-500";
-	return (
-		<div className="flex items-center gap-2 text-xs">
-			<span className="w-20 text-muted-foreground">{label}</span>
-			<div className="flex-1 h-1.5 bg-muted rounded-full overflow-hidden">
-				<div
-					className={`h-full rounded-full ${color}`}
-					style={{ width: `${value * 10}%` }}
-				/>
-			</div>
-			<span className="w-4 text-right font-medium">{value}</span>
-		</div>
-	);
-}
-
-function scoreTextColor(value: number): string {
-	if (value >= 7) return "text-green-600 dark:text-green-400";
-	if (value >= 4) return "text-yellow-600 dark:text-yellow-400";
-	return "text-red-600 dark:text-red-400";
-}
-
-function scoreBgColor(value: number): string {
-	if (value >= 7) return "bg-green-500";
-	if (value >= 4) return "bg-yellow-500";
-	return "bg-red-500";
-}
-
-function scoresFromDetail(detail?: BoardScoreItem): BoardScores | undefined {
-	if (!detail || detail.scoredNodeCount <= 0) return undefined;
-	return {
-		security: detail.security,
-		privacy: detail.privacy,
-		performance: detail.performance,
-		governance: detail.governance,
-		reliability: detail.reliability,
-		cost: detail.cost,
-	};
-}
-
-function worstScore(scores: BoardScores): number {
-	return Math.min(...SCORE_CATEGORIES.map((category) => scores[category] ?? 0));
-}
-
 function formatLogLevel(logLevel: number): string {
 	switch (logLevel) {
 		case 0:
@@ -555,121 +456,55 @@ function formatLogLevel(logLevel: number): string {
 	}
 }
 
-function BoardScoreOverview({
-	board,
-	scoreDetail,
-	scoresLoading,
+function BoardChecksOverview({
+	appId,
+	findings,
+	loading,
 }: {
-	board: BoardSummary;
-	scoreDetail?: BoardScoreItem;
-	scoresLoading?: boolean;
+	appId: string;
+	findings?: GovFindingBoard;
+	loading?: boolean;
 }) {
 	const { t } = useTranslation("admin");
-	const scores = board.scores ?? scoresFromDetail(scoreDetail);
-	const scoredNodeCount = scoreDetail?.scoredNodeCount;
-	const effectiveNodeCount = scoreDetail?.nodeCount ?? board.nodeCount;
-
-	if (!scores) {
+	if (!findings) {
 		return (
-			<div className="rounded-md border border-dashed p-3 text-xs text-muted-foreground">
-				<div className="flex items-center gap-2">
-					<BarChart3 className="h-3.5 w-3.5" />
-					<span>
-						{scoresLoading
-							? t("loadingGovernanceScores", "Loading governance scores...")
-							: t(
-									"noGovernanceScoresRecorded",
-									"No governance scores recorded.",
-								)}
-					</span>
-				</div>
-				{typeof scoredNodeCount === "number" && (
-					<p className="mt-1">{`${scoredNodeCount}/${effectiveNodeCount} nodes scored`}</p>
-				)}
+			<div className="flex items-center gap-2 rounded-md border border-dashed p-3 text-xs text-muted-foreground">
+				<BarChart3 className="h-3.5 w-3.5" />
+				<span>
+					{loading
+						? t("govFindingsLoading", "Loading board checks")
+						: t("govFindingsNotChecked", "This board hasn’t been checked yet.")}
+				</span>
 			</div>
 		);
 	}
-
-	const worst = scoreDetail?.worstScore ?? worstScore(scores);
-	const flagged = scoreDetail?.flaggedPatterns ?? [];
-
 	return (
-		<div className="space-y-3 rounded-md border bg-muted/10 p-3">
-			<div className="flex flex-wrap items-center justify-between gap-2">
-				<div className="flex items-center gap-2">
-					<BarChart3 className="h-3.5 w-3.5 text-muted-foreground" />
-					<span className="text-xs font-medium">
-						{t("governanceScores2", "Governance scores")}
-					</span>
-					{typeof scoredNodeCount === "number" && (
-						<span className="text-[10px] text-muted-foreground">{`${scoredNodeCount}/${effectiveNodeCount} nodes scored`}</span>
-					)}
-				</div>
-				<div className="flex items-center gap-1.5">
-					<span className="text-[10px] text-muted-foreground">
-						{t("worst", "Worst")}
-					</span>
-					<span
-						className={`inline-flex h-6 min-w-6 items-center justify-center rounded-md px-1.5 text-xs font-semibold tabular-nums text-white ${scoreBgColor(
-							worst,
-						)}`}
-					>
-						{worst}
-					</span>
-				</div>
+		<div className="space-y-2 rounded-md border bg-muted/10 p-3">
+			<div className="flex items-center gap-2">
+				<BarChart3 className="h-3.5 w-3.5 text-muted-foreground" />
+				<span className="text-xs font-medium">
+					{t("govProjectTabChecks", "Board checks")}
+				</span>
 			</div>
-
-			<div className="grid grid-cols-1 gap-x-6 gap-y-1.5 sm:grid-cols-2">
-				{SCORE_CATEGORIES.map((category) => (
-					<ScoreBar
-						key={category}
-						label={SCORE_LABELS[category]}
-						value={scores[category]}
-					/>
-				))}
-			</div>
-
-			{flagged.length > 0 && (
-				<div className="flex flex-wrap gap-1.5 border-t pt-2">
-					{flagged.slice(0, 8).map((pattern, index) => (
-						<Badge
-							key={`${pattern.node}-${pattern.category}-${index}`}
-							variant="outline"
-							className="text-[10px]"
-						>
-							<span className="max-w-36 truncate">{pattern.node}</span>
-							<span className="text-muted-foreground">{pattern.category}</span>
-							<span className={scoreTextColor(pattern.score)}>
-								{pattern.score}
-							</span>
-							{(pattern.count ?? 1) > 1 && (
-								<span className="text-muted-foreground">{`x${pattern.count}`}</span>
-							)}
-						</Badge>
-					))}
-					{flagged.length > 8 && (
-						<Badge variant="secondary" className="text-[10px]">
-							+{flagged.length - 8} more
-						</Badge>
-					)}
-				</div>
-			)}
+			<BoardFindingsDigest appId={appId} board={findings} />
 		</div>
 	);
 }
 
 function BoardsSection({
+	appId,
 	boards,
 	onPreview,
 	onPreviewPage,
-	boardScoresById,
-	boardScoresLoading,
+	boardFindingsById,
+	boardFindingsLoading,
 }: {
+	appId: string;
 	boards: BoardSummary[];
 	onPreview: (boardId: string) => void;
 	onPreviewPage: (page: PageInfo) => void;
-	boardScoresById?: Record<string, BoardScoreItem>;
-	boardScoresLoading?: boolean;
+	boardFindingsById?: ReadonlyMap<string, GovFindingBoard>;
+	boardFindingsLoading?: boolean;
 }) {
 	const { t } = useTranslation("admin");
 	if (boards.length === 0) {
@@ -785,10 +620,10 @@ function BoardsSection({
 							</div>
 						</div>
 
-						<BoardScoreOverview
-							board={board}
-							scoreDetail={boardScoresById?.[board.id]}
-							scoresLoading={boardScoresLoading}
+						<BoardChecksOverview
+							appId={appId}
+							findings={boardFindingsById?.get(board.id)}
+							loading={boardFindingsLoading}
 						/>
 
 						{board.pages.length > 0 && (
@@ -981,8 +816,8 @@ function DetailView({
 	isPending,
 	content,
 	contentLoading,
-	boardScoresById,
-	boardScoresLoading,
+	boardFindingsById,
+	boardFindingsLoading,
 	onPreviewBoard,
 	onPreviewPage,
 	previewBoard,
@@ -999,8 +834,8 @@ function DetailView({
 	isPending: boolean;
 	content?: AppContentResponse;
 	contentLoading: boolean;
-	boardScoresById?: Record<string, BoardScoreItem>;
-	boardScoresLoading?: boolean;
+	boardFindingsById?: ReadonlyMap<string, GovFindingBoard>;
+	boardFindingsLoading?: boolean;
 	onPreviewBoard: (boardId: string) => void;
 	onPreviewPage: (page: PageInfo) => void;
 	previewBoard?: IBoard;
@@ -1175,11 +1010,12 @@ function DetailView({
 				content && (
 					<>
 						<BoardsSection
+							appId={req.appId}
 							boards={content.boards}
 							onPreview={onPreviewBoard}
 							onPreviewPage={onPreviewPage}
-							boardScoresById={boardScoresById}
-							boardScoresLoading={boardScoresLoading}
+							boardFindingsById={boardFindingsById}
+							boardFindingsLoading={boardFindingsLoading}
 						/>
 						<EventsSection events={content.events} />
 						<PagesSection pages={content.pages} onPreview={onPreviewPage} />
@@ -1322,7 +1158,10 @@ function DetailView({
 								</div>
 							</div>
 						) : previewBoard ? (
-							<AdminBoardPreview board={previewBoard} />
+							<AdminBoardPreview
+								board={previewBoard}
+								assessment={boardFindingsById?.get(previewBoard.id)?.assessment}
+							/>
 						) : (
 							<div className="flex items-center justify-center h-full">
 								<div className="text-sm text-muted-foreground">
@@ -1390,28 +1229,7 @@ export function AdminAppRequestDetail({
 		enabled: !!profile.data && !!appId,
 	});
 
-	const governanceScoresQuery = useQuery<AppScoreDetailResponse>({
-		queryKey: ["admin", "governance", "scores", appId],
-		queryFn: async () => {
-			if (!profile.data || !appId) throw new Error("Not ready");
-			return backend.apiState.get<AppScoreDetailResponse>(
-				profile.data,
-				`admin/governance/scores/${encodeURIComponent(appId)}`,
-			);
-		},
-		enabled: !!profile.data && !!appId,
-	});
-
-	const boardScoresById = useMemo(
-		() =>
-			Object.fromEntries(
-				(governanceScoresQuery.data?.boards ?? []).map((board) => [
-					board.boardId,
-					board,
-				]),
-			) as Record<string, BoardScoreItem>,
-		[governanceScoresQuery.data?.boards],
-	);
+	const boardFindings = useBoardFindingsById(appId);
 
 	const [previewBoardId, setPreviewBoardId] = useState<string | null>(null);
 	const [previewPageInfo, setPreviewPageInfo] = useState<PageInfo | null>(null);
@@ -1588,8 +1406,8 @@ export function AdminAppRequestDetail({
 			isPending={reviewMutation.isPending}
 			content={contentQuery.data}
 			contentLoading={contentQuery.isLoading}
-			boardScoresById={boardScoresById}
-			boardScoresLoading={governanceScoresQuery.isLoading}
+			boardFindingsById={boardFindings.byId}
+			boardFindingsLoading={boardFindings.query.isLoading}
 			onPreviewBoard={handlePreviewBoard}
 			onPreviewPage={handlePreviewPage}
 			previewBoard={boardQuery.data}

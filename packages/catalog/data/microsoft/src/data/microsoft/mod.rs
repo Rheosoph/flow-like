@@ -13,6 +13,34 @@ pub mod teams;
 pub mod todo;
 pub mod workiq;
 
+use flow_like::flow::node::NodeEffect;
+
+pub(crate) const READ_EFFECTS: &[NodeEffect] = &[
+    NodeEffect::ReadsData,
+    NodeEffect::UntrustedInput,
+    NodeEffect::UsesCredentials,
+];
+pub(crate) const WRITE_EFFECTS: &[NodeEffect] =
+    &[NodeEffect::WritesData, NodeEffect::UsesCredentials];
+pub(crate) const MODEL_READ_EFFECTS: &[NodeEffect] = &[
+    NodeEffect::ModelCall,
+    NodeEffect::ReadsData,
+    NodeEffect::UntrustedInput,
+    NodeEffect::UsesCredentials,
+];
+pub(crate) const AGENT_EFFECTS: &[NodeEffect] = &[
+    NodeEffect::ModelCall,
+    NodeEffect::UntrustedInput,
+    NodeEffect::UsesCredentials,
+];
+pub(crate) const SEND_EFFECTS: &[NodeEffect] =
+    &[NodeEffect::SendsMessage, NodeEffect::UsesCredentials];
+pub(crate) const EVENT_INVITE_EFFECTS: &[NodeEffect] = &[
+    NodeEffect::WritesData,
+    NodeEffect::SendsMessage,
+    NodeEffect::UsesCredentials,
+];
+
 // Re-export types for external use
 pub use calendar::{Calendar, CalendarEvent, MeetingTimeSuggestion};
 pub use copilot::{

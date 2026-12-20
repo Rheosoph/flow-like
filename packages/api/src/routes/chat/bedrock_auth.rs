@@ -115,6 +115,7 @@ pub(super) async fn request_builder(
             ApiError::service_unavailable("Bedrock request expired while resolving AWS credentials")
         })?;
         signed_request(
+            &state.hosted_provider_clients.non_redirecting,
             url,
             payload,
             &credentials,
@@ -150,8 +151,10 @@ async fn resolve_credentials(
     .map_err(|_| ApiError::service_unavailable("AWS credentials for Bedrock are unavailable"))
 }
 
+/// `client` must not follow redirects: a redirect would replay role credentials elsewhere.
 #[cfg(feature = "aws")]
 fn signed_request(
+    client: &reqwest::Client,
     url: &str,
     payload: Vec<u8>,
     credentials: &aws_credential_types::Credentials,
@@ -186,10 +189,6 @@ fn signed_request(
     let (instructions, _) = sign(request, &params)
         .map_err(|_| ApiError::service_unavailable("Could not sign the Bedrock request"))?
         .into_parts();
-    let client = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|_| ApiError::service_unavailable("Could not create the Bedrock client"))?;
     // Reuse the signed bytes so later JSON serialization cannot invalidate the signature.
     let mut request = client
         .post(url)
@@ -322,6 +321,9 @@ mod tests {
         );
         let time = std::time::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
         let timeout = Duration::from_secs(20);
+        let client = crate::state::HostedProviderClients::new()
+            .unwrap()
+            .non_redirecting;
         let payload = serde_json::to_vec(&serde_json::json!({
             "model": "openai.gpt-oss-120b-1:0",
             "messages": [{"role": "user", "content": "Hello ☀"}],
@@ -338,10 +340,11 @@ mod tests {
                 "/eu-west-1/bedrock-mantle/aws4_request",
             ),
         ] {
-            let request = signed_request(url, payload.clone(), &credentials, time, timeout)
-                .unwrap()
-                .build()
-                .unwrap();
+            let request =
+                signed_request(&client, url, payload.clone(), &credentials, time, timeout)
+                    .unwrap()
+                    .build()
+                    .unwrap();
             let headers = request.headers();
             let authorization = headers["authorization"].to_str().unwrap();
             assert!(authorization.starts_with("AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20231114"));
@@ -361,7 +364,7 @@ mod tests {
             );
             assert_eq!(request.timeout(), Some(&timeout));
 
-            let changed = signed_request(url, b"{}".to_vec(), &credentials, time, timeout)
+            let changed = signed_request(&client, url, b"{}".to_vec(), &credentials, time, timeout)
                 .unwrap()
                 .build()
                 .unwrap();

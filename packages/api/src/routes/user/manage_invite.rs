@@ -1,5 +1,6 @@
 use crate::{
-    audit_branch,
+    audit::TxnAudit,
+    audit_branch_in,
     entity::{
         app::{self},
         invitation, membership,
@@ -42,28 +43,38 @@ pub async fn reject_invite(
 ) -> Result<Json<()>, ApiError> {
     let sub = user.sub()?;
 
-    let invite = invitation::Entity::find_by_id(&invite_id)
-        .filter(invitation::Column::UserId.eq(&sub))
-        .one(&state.db)
-        .await?;
-    let deleted = invitation::Entity::delete_many()
-        .filter(invitation::Column::Id.eq(invite_id.clone()))
-        .filter(invitation::Column::UserId.eq(&sub))
-        .exec(&state.db)
+    let audit = TxnAudit::resolve(&state, &user).await;
+    let rejected = state
+        .transaction(|txn| {
+            let (sub, invite_id, audit) = (sub.clone(), invite_id.clone(), audit.clone());
+            Box::pin(async move {
+                let invite = invitation::Entity::find_by_id(&invite_id)
+                    .filter(invitation::Column::UserId.eq(&sub))
+                    .one(txn)
+                    .await?;
+                let deleted = invitation::Entity::delete_many()
+                    .filter(invitation::Column::Id.eq(invite_id.clone()))
+                    .filter(invitation::Column::UserId.eq(&sub))
+                    .exec(txn)
+                    .await?;
+                let rejected = deleted.rows_affected > 0 && invite.is_some();
+                if let Some(invite) = invite.filter(|_| rejected) {
+                    audit_branch_in!(
+                        txn,
+                        audit,
+                        invite.app_id,
+                        "team.invite.reject",
+                        "Invitation",
+                        invite_id
+                    )?;
+                }
+                Ok::<_, ApiError>(rejected)
+            })
+        })
         .await?;
 
-    if deleted.rows_affected > 0
-        && let Some(invite) = invite
-    {
+    if rejected {
         state.channels.publish_realtime_invalidation(&sub).await;
-        audit_branch!(
-            state,
-            user,
-            invite.app_id,
-            "team.invite.reject",
-            "Invitation",
-            invite_id
-        );
     }
 
     Ok(Json(()))
@@ -96,10 +107,12 @@ pub async fn accept_invite(
 
     let max_prototype = state.platform_config.max_users_prototype.unwrap_or(-1);
 
-    let app_id = state
+    let audit = TxnAudit::resolve(&state, &user).await;
+    state
         .transaction(|txn| {
             let sub = sub.clone();
             let invite_id = invite_id.clone();
+            let audit = audit.clone();
             Box::pin(async move {
                 let (invite, app) = invitation::Entity::find_by_id(invite_id)
                     .filter(invitation::Column::UserId.eq(sub.clone()))
@@ -180,22 +193,23 @@ pub async fn accept_invite(
                         .await?;
                 }
 
+                let consumed_id = invite.id.clone();
                 let invite: invitation::ActiveModel = invite.into();
                 invite.delete(txn).await?;
-                Ok::<_, ApiError>(app.id)
+                audit_branch_in!(
+                    txn,
+                    audit,
+                    app.id,
+                    "team.invite.accept",
+                    "Invitation",
+                    consumed_id
+                )?;
+                Ok::<_, ApiError>(())
             })
         })
         .await?;
 
     state.channels.publish_realtime_invalidation(&sub).await;
-    audit_branch!(
-        state,
-        user,
-        app_id,
-        "team.invite.accept",
-        "Invitation",
-        invite_id
-    );
 
     Ok(Json(()))
 }

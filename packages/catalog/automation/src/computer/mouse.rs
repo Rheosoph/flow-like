@@ -1,7 +1,7 @@
 use crate::types::handles::AutomationSession;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic},
+    node::{Node, NodeEffect, NodeLogic},
     variable::VariableType,
 };
 use flow_like_catalog_core::FlowPath;
@@ -28,20 +28,11 @@ impl NodeLogic for ComputerMouseMoveNode {
             "Moves the mouse cursor to the specified screen coordinates",
             "Automation/Computer/Mouse",
         );
+        node.set_effects(&[NodeEffect::ControlsSystem]);
         node.set_version(1);
         node.set_flowscript_name("computer", "mouseMove");
         node.add_icon("/flow/icons/computer.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(2)
-                .set_security(3)
-                .set_performance(8)
-                .set_governance(5)
-                .set_reliability(8)
-                .set_cost(10)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
@@ -171,20 +162,11 @@ impl NodeLogic for ComputerNaturalMouseMoveNode {
             "Moves the mouse cursor naturally using curved paths with variable speed to avoid bot detection",
             "Automation/Computer/Mouse",
         );
+        node.set_effects(&[NodeEffect::ControlsSystem]);
         node.set_version(1);
         node.set_flowscript_name("computer", "naturalMouseMove");
         node.add_icon("/flow/icons/computer.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(2)
-                .set_security(3)
-                .set_performance(6)
-                .set_governance(5)
-                .set_reliability(8)
-                .set_cost(10)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
@@ -549,20 +531,11 @@ impl NodeLogic for ComputerMouseClickNode {
             "Clicks the mouse at the specified coordinates",
             "Automation/Computer/Mouse",
         );
+        node.set_effects(&[NodeEffect::ControlsSystem]);
         node.set_version(1);
         node.set_flowscript_name("computer", "mouseClick");
         node.add_icon("/flow/icons/computer.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(2)
-                .set_security(3)
-                .set_performance(8)
-                .set_governance(5)
-                .set_reliability(8)
-                .set_cost(10)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
@@ -823,20 +796,11 @@ impl NodeLogic for ComputerMouseDoubleClickNode {
             "Double-clicks the mouse at the specified coordinates",
             "Automation/Computer/Mouse",
         );
+        node.set_effects(&[NodeEffect::ControlsSystem]);
         node.set_version(1);
         node.set_flowscript_name("computer", "mouseDoubleClick");
         node.add_icon("/flow/icons/computer.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(2)
-                .set_security(3)
-                .set_performance(8)
-                .set_governance(5)
-                .set_reliability(8)
-                .set_cost(10)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
@@ -1083,20 +1047,11 @@ impl NodeLogic for ComputerMouseDragNode {
             "Presses the button at the start point, moves to the end point in small steps over the duration, pauses, and releases so applications register a real drag",
             "Automation/Computer/Mouse",
         );
+        node.set_effects(&[NodeEffect::ControlsSystem]);
         node.set_version(2);
         node.set_flowscript_name("computer", "mouseDrag");
         node.add_icon("/flow/icons/computer.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(2)
-                .set_security(3)
-                .set_performance(7)
-                .set_governance(5)
-                .set_reliability(8)
-                .set_cost(10)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
@@ -1251,20 +1206,11 @@ impl NodeLogic for ComputerScrollNode {
             "Scrolls the mouse wheel at the current pointer position, one wheel tick at a time. Positive Delta Y scrolls down (towards the end of a page); note that RPA Scroll uses the opposite sign",
             "Automation/Computer/Mouse",
         );
+        node.set_effects(&[NodeEffect::ControlsSystem]);
         node.set_version(2);
         node.set_flowscript_name("computer", "scroll");
         node.add_icon("/flow/icons/computer.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(2)
-                .set_security(4)
-                .set_performance(8)
-                .set_governance(5)
-                .set_reliability(8)
-                .set_cost(10)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
@@ -1507,17 +1453,6 @@ fn add_optional_position_pins(node: &mut Node) {
     }
 }
 
-fn mouse_scores(performance: u8) -> flow_like::flow::node::NodeScores {
-    flow_like::flow::node::NodeScores::new()
-        .set_privacy(2)
-        .set_security(3)
-        .set_performance(performance)
-        .set_governance(5)
-        .set_reliability(8)
-        .set_cost(10)
-        .build()
-}
-
 #[cfg(feature = "execute")]
 async fn optional_position(
     context: &ExecutionContext,
@@ -1555,7 +1490,6 @@ impl NodeLogic for ComputerMouseTripleClickNode {
         node.set_version(1);
         node.set_flowscript_name("computer", "mouseTripleClick");
         node.add_icon("/flow/icons/computer.svg");
-        node.set_scores(mouse_scores(8));
         node.set_only_offline(true);
 
         add_session_pins(&mut node);
@@ -1624,7 +1558,6 @@ impl NodeLogic for ComputerMouseDownNode {
         node.set_version(1);
         node.set_flowscript_name("computer", "mouseDown");
         node.add_icon("/flow/icons/computer.svg");
-        node.set_scores(mouse_scores(9));
         node.set_only_offline(true);
 
         add_session_pins(&mut node);
@@ -1698,7 +1631,6 @@ impl NodeLogic for ComputerMouseUpNode {
         node.set_version(1);
         node.set_flowscript_name("computer", "mouseUp");
         node.add_icon("/flow/icons/computer.svg");
-        node.set_scores(mouse_scores(9));
         node.set_only_offline(true);
 
         add_session_pins(&mut node);
@@ -1773,16 +1705,6 @@ impl NodeLogic for ComputerCursorPositionNode {
         node.set_version(1);
         node.set_flowscript_name("computer", "cursorPosition");
         node.add_icon("/flow/icons/computer.svg");
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(6)
-                .set_security(7)
-                .set_performance(9)
-                .set_governance(6)
-                .set_reliability(8)
-                .set_cost(10)
-                .build(),
-        );
         node.set_only_offline(true);
 
         add_session_pins(&mut node);

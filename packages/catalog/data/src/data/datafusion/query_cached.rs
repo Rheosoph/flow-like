@@ -1,24 +1,26 @@
 #[cfg(feature = "execute")]
 use crate::data::cache::{CacheScope, FlowCache, cache_get, cache_set};
 #[cfg(feature = "execute")]
+use crate::data::datafusion::query::CachedResultCell;
+#[cfg(feature = "execute")]
 use crate::data::datafusion::query::batches_to_csv_table;
-#[cfg(any(feature = "execute", test))]
-use crate::data::datafusion::query::{QueryRow, ensure_unique_columns};
 use crate::data::datafusion::session::DataFusionSession;
 use crate::data::excel::CSVTable;
 use crate::data::query_params as params;
-#[cfg(feature = "execute")]
-use flow_like::flow::execution::LogLevel;
 use flow_like::flow::{
     board::Board,
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeEffect, NodeLogic},
     pin::{PinOptions, ValueType},
     variable::VariableType,
 };
+#[cfg(feature = "execute")]
+use flow_like::flow::{cell::Cell, execution::LogLevel};
 #[cfg(any(feature = "execute", test))]
 use flow_like_types::Value;
 use flow_like_types::{async_trait, json::json};
+#[cfg(feature = "execute")]
+use std::sync::Arc;
 
 const SCOPE_APP: &str = "App";
 const SCOPE_USER: &str = "User";
@@ -77,19 +79,6 @@ fn result_cache_key(
         );
     }
     format!("dfq_{}", hasher.finalize().to_hex())
-}
-
-/// Row objects rebuilt from the columnar table, so the `rows` output is identical
-/// whether the result came from the engine or from the cache.
-#[cfg(any(feature = "execute", test))]
-fn table_to_rows(table: &CSVTable) -> flow_like_types::Result<Vec<QueryRow>> {
-    let headers = table.headers();
-    ensure_unique_columns(&headers)?;
-    Ok(table
-        .rows_as_values()
-        .into_iter()
-        .map(|row| headers.iter().cloned().zip(row).collect::<QueryRow>())
-        .collect())
 }
 
 #[async_trait]
@@ -198,14 +187,7 @@ impl NodeLogic for CachedSqlQueryNode {
             VariableType::Boolean,
         );
 
-        node.scores = Some(NodeScores {
-            privacy: 8,
-            security: 8,
-            performance: 9,
-            governance: 8,
-            reliability: 8,
-            cost: 9,
-        });
+        node.set_effects(&[NodeEffect::ReadsData, NodeEffect::ExecutesCode]);
 
         node
     }
@@ -323,11 +305,15 @@ impl NodeLogic for CachedSqlQueryNode {
             }
         };
 
-        let rows = table_to_rows(&csv_table)?;
-        let row_count = csv_table.row_count() as i64;
+        let (table, rows) = CachedResultCell::pair(csv_table)?;
+        let row_count = rows.row_count() as i64;
 
-        context.set_pin_value("table", json!(csv_table)).await?;
-        context.set_pin_value("rows", json!(rows)).await?;
+        context
+            .set_pin_cell("table", Cell::Table(Arc::new(table)))
+            .await?;
+        context
+            .set_pin_cell("rows", Cell::Table(Arc::new(rows)))
+            .await?;
         context.set_pin_value("row_count", json!(row_count)).await?;
         context
             .set_pin_value("from_cache", json!(from_cache))
@@ -429,6 +415,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "execute")]
     #[test]
     fn duplicate_headers_are_refused_instead_of_dropped() {
         let table = CSVTable::new(
@@ -437,12 +424,15 @@ mod tests {
             None,
         );
 
-        let error = table_to_rows(&table).unwrap_err().to_string();
+        let error = CachedResultCell::pair(table).unwrap_err().to_string();
         assert!(error.contains("'id'"), "{error}");
     }
 
+    #[cfg(feature = "execute")]
     #[test]
-    fn cached_table_roundtrips_into_identical_rows() {
+    fn cached_table_roundtrips_into_identical_rows_in_column_order() {
+        use flow_like::flow::cell::TableCell;
+
         let table = CSVTable::new(
             vec!["id".to_string(), "name".to_string(), "score".to_string()],
             vec![
@@ -451,21 +441,29 @@ mod tests {
             ],
             None,
         );
-
-        let direct_rows = table_to_rows(&table).unwrap();
-
         let cached: Value = json!(table);
-        let restored: CSVTable = flow_like_types::json::from_value(cached).unwrap();
-        let restored_rows = table_to_rows(&restored).unwrap();
+        let restored: CSVTable = flow_like_types::json::from_value(cached.clone()).unwrap();
+        let expected = json!([
+            {"id": 1, "name": "alice", "score": 10.5},
+            {"id": 2, "name": "bob", "score": null},
+        ]);
 
-        assert_eq!(restored.row_count(), 2);
-        assert_eq!(restored.headers(), table.headers());
-        assert_eq!(direct_rows, restored_rows);
+        for table in [table, restored] {
+            let (table, rows) = CachedResultCell::pair(table).unwrap();
+            assert_eq!(table.to_json(), cached);
+            assert_eq!(table.rows(), None);
+            assert_eq!(rows.row_count(), 2);
+            assert_eq!(rows.rows(), Some(2));
 
-        assert_eq!(direct_rows[0].get("id"), Some(&json!(1)));
-        assert_eq!(direct_rows[0].get("name"), Some(&json!("alice")));
-        assert_eq!(direct_rows[0].get("score"), Some(&json!(10.5)));
-        assert_eq!(direct_rows[1].get("score"), Some(&Value::Null));
+            let rendered = rows.to_json();
+            assert_eq!(rendered, expected);
+            for row in rendered.as_array().unwrap() {
+                let columns: Vec<&String> = row.as_object().unwrap().keys().collect();
+                assert_eq!(columns, ["id", "name", "score"]);
+            }
+            assert_eq!(rows.row(1), expected.get(1).cloned());
+            assert_eq!(rows.row(2), None);
+        }
     }
 
     #[test]

@@ -13,8 +13,8 @@ use crate::{
         bots::owned_bot,
         inbox::{
             approvals::{
-                card_in, holds_sealed_card, lock, open_conversation, post_answer_in, post_card_in,
-                post_notice_in, post_sealed_in, sealed_owner_chat,
+                card_in, holds_sealed_card, is_owner_chat, lock, open_conversation, post_answer_in,
+                post_card_in, post_notice_in, post_sealed_in, sealed_owner_chat,
             },
             entries::Sent,
             now_millis, wake,
@@ -957,11 +957,21 @@ pub(crate) async fn cancel(
                 turn_id.to_string(),
             );
             Box::pin(async move {
-                let direct = conversation::Entity::find()
+                let turn_chat = match ledger::find(txn, &turn, Some(owner.as_str())).await? {
+                    Some(row) if row.bot_id == bot => {
+                        is_owner_chat(txn, &owner, &bot, &row.conversation_id)
+                            .await?
+                            .then_some(row.conversation_id)
+                    }
+                    _ => None,
+                };
+                if let Some(id) = turn_chat {
+                    lock(txn, &id).await?;
+                } else if let Some(direct) = conversation::Entity::find()
                     .filter(conversation::Column::DirectKey.eq(direct_pair_key(&owner, &bot)))
                     .one(txn)
-                    .await?;
-                if let Some(direct) = direct {
+                    .await?
+                {
                     lock(txn, &direct.id).await?;
                 }
                 cancel_in(txn, &owner, &bot, &turn, now_millis()).await

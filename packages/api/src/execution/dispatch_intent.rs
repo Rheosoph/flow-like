@@ -38,7 +38,7 @@ pub async fn stage_and_claim(
         blake3::hash(id.as_bytes()).to_hex(),
         blake3::hash(job_id.as_bytes()).to_hex()
     ));
-    let bucket = state.ephemeral_bucket();
+    let bucket = &state.meta_bucket;
     match bucket
         .as_generic()
         .put_opts(
@@ -128,7 +128,7 @@ pub async fn stage(
         blake3::hash(id.as_bytes()).to_hex(),
         blake3::hash(job_id.as_bytes()).to_hex()
     ));
-    let bucket = state.ephemeral_bucket();
+    let bucket = &state.meta_bucket;
     match bucket
         .as_generic()
         .put_opts(
@@ -224,7 +224,7 @@ pub async fn due(state: &AppState) -> Result<Vec<DispatchIntent>, ApiError> {
 }
 pub async fn payload(state: &AppState, intent: &DispatchIntent) -> Result<Vec<u8>, ApiError> {
     let response = state
-        .ephemeral_bucket()
+        .meta_bucket
         .as_generic()
         .get(&Path::from(intent.payload_path.as_str()))
         .await?;
@@ -311,4 +311,17 @@ pub async fn prune_expired(
         }
     }
     Ok(deleted)
+}
+
+/// The staged dispatch of a run, if one exists.
+pub async fn find(state: &AppState, id: &str) -> Result<Option<DispatchIntent>, ApiError> {
+    let row = state
+        .db
+        .query_one_raw(sql(
+            r#"SELECT id,"jobId","functionName","tenantId","payloadPath" FROM "CloudDispatchIntent" WHERE id=$1"#,
+            vec![id.into()],
+        ))
+        .await?;
+    row.map(|row| DispatchIntent::from_query_result(&row, "").map_err(ApiError::from))
+        .transpose()
 }

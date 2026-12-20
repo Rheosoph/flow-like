@@ -11,13 +11,7 @@
 		"isPublished": true,
 		"iconUrl": null,
 		"bannerUrl": null,
-		"tags": [
-			"events",
-			"triggers",
-			"routes",
-			"api",
-			"automation"
-		],
+		"tags": ["events", "triggers", "routes", "api", "automation"],
 		"position": 21,
 		"description": "Pin a tested flow version, promote a change and restore the prior target.",
 		"longDescription": "20 minutes required. Prerequisite: Events. Use a log-only practice flow so promotion and rollback have observable results without external effects. This course owns flow snapshots and Event version pins; package distribution and infrastructure deployment remain separate workflows.",
@@ -76,9 +70,7 @@
 											"label": "The Event automatically adopted release B but changed the log."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							}
 						],
@@ -117,9 +109,7 @@
 											"label": "Repair the Event/entry contract and test through the candidate Event."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							}
 						],
@@ -158,9 +148,7 @@
 											"label": "Repointing deletes every effect from the bad version."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							}
 						],
@@ -207,9 +195,7 @@
 											"label": "Rely on the new display label to update every caller."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							},
 							{
@@ -234,9 +220,7 @@
 											"label": "No. Check or restore dependency compatibility before relying on the prior flow."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							},
 							{
@@ -261,9 +245,7 @@
 											"label": "Save the draft and assume every pin follows it."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							},
 							{
@@ -292,10 +274,7 @@
 											"label": "The old snapshot restores every external dependency to its earlier state."
 										}
 									],
-									"correct": [
-										"future",
-										"verify"
-									]
+									"correct": ["future", "verify"]
 								}
 							}
 						],

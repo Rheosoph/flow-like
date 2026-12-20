@@ -17,6 +17,10 @@ import {
 } from "../../../hooks/use-bots";
 import { ApiResponseError } from "../../../lib/api-error";
 import { getErrorMessage } from "../../../lib/error-message";
+import {
+	normalizeInboundEmailAlias,
+	validateInboundEmailAlias,
+} from "../../../lib/inbound-email";
 import { useBackend } from "../../../state/backend-state";
 import type { IBot } from "../../../state/backend-state/bot-state";
 import { forgetBotChat } from "../../../state/global-chat/global-chat-stream";
@@ -141,8 +145,12 @@ export function useBotEditorSubmit(
 	};
 
 	const claimPendingAddress = async (bot: IBot) => {
-		const alias = editor.pendingEmailAlias.trim().toLowerCase();
+		const alias = normalizeInboundEmailAlias(editor.pendingEmailAlias);
 		if (!alias || bot.local || !bot.capabilities.includes("email")) return;
+		if (validateInboundEmailAlias(alias)) {
+			toast.warning(t("editor.emailClaimFailed", { alias }));
+			return;
+		}
 		try {
 			await claimMailAddress({ botId: bot.id, alias });
 		} catch (cause) {

@@ -11,6 +11,7 @@ pub mod equal;
 pub mod floor;
 pub mod gt;
 pub mod gte;
+mod inline;
 pub mod log;
 pub mod lt;
 pub mod lte;

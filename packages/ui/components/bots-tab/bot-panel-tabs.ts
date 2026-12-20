@@ -6,10 +6,14 @@ import {
 	SYSTEM_BOT_CAPABILITIES,
 } from "../../state/backend-state/bot-state";
 import { ASSISTANT_BOT_ID } from "../../state/global-chat/global-chat-bots";
+import { offersChannels } from "./bot-channels";
+import { offersEncryption } from "./bot-encryption";
 import { offersEmail } from "./bot-mail";
+import { offersTasks } from "./bot-tasks";
+import { offersWebhooks } from "./bot-webhooks";
 import { hasFlowPilot } from "./editor/bot-draft";
 
-/** The tabs of a bot's overview panel, in order. `?panel=` names the open one. */
+/** The card and the places of the bot's workspace it opens, in order. */
 export const BOT_PANEL_TABS = [
 	"details",
 	"files",
@@ -128,11 +132,59 @@ export function botPanelTabs(subject: BotPanelSubject): BotPanelTab[] {
 	return tabs;
 }
 
-/** The tab on screen: the one asked for while the bot has it, else Details; `null` keeps it closed. */
-export function shownBotPanelTab(
-	requested: BotPanelTab | null,
-	tabs: readonly BotPanelTab[],
-): BotPanelTab | null {
+/** The sections of the card that open a page of their own, in the card's order. */
+export const BOT_DETAIL_PAGES = [
+	"abilities",
+	"approvals",
+	"asking",
+	"projects",
+	"encryption",
+	"tasks",
+	"email",
+	"webhooks",
+	"channels",
+	"exchanges",
+] as const;
+export type BotDetailPage = (typeof BOT_DETAIL_PAGES)[number];
+
+/** What `?panel=` names: the card (`details`), a place of the bot's workspace or a section's page. */
+export type BotPanelPage = BotPanelTab | BotDetailPage;
+
+export function isBotDetailPage(value: string): value is BotDetailPage {
+	return (BOT_DETAIL_PAGES as readonly string[]).includes(value);
+}
+
+export function isBotPanelPage(value: string): value is BotPanelPage {
+	return isBotPanelTab(value) || isBotDetailPage(value);
+}
+
+/**
+ * Every bot lists its abilities; the other pages need a bot row other than Flux, and the ones an
+ * ability brings need that ability.
+ */
+export function botDetailPages(subject: BotPanelSubject): BotDetailPage[] {
+	const { bot } = subject;
+	const pages: BotDetailPage[] = ["abilities"];
+	if (!bot || bot.system === "flux") return pages;
+	pages.push("approvals", "asking", "projects");
+	if (offersEncryption(bot)) pages.push("encryption");
+	if (offersTasks(bot)) pages.push("tasks");
+	if (offersEmail(bot)) pages.push("email");
+	if (offersWebhooks(bot)) pages.push("webhooks");
+	if (offersChannels(bot)) pages.push("channels");
+	pages.push("exchanges");
+	return pages;
+}
+
+/** The page on screen: the one asked for while the bot has it, else the card; `null` keeps it closed. */
+export function shownBotPanelPage(
+	requested: BotPanelPage | null,
+	subject: BotPanelSubject,
+): BotPanelPage | null {
 	if (requested === null) return null;
-	return tabs.includes(requested) ? requested : DEFAULT_BOT_PANEL_TAB;
+	const pages: readonly BotPanelPage[] = [
+		...botPanelTabs(subject),
+		...botDetailPages(subject),
+	];
+	return pages.includes(requested) ? requested : DEFAULT_BOT_PANEL_TAB;
 }

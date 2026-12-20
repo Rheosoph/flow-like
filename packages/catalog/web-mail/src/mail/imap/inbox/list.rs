@@ -1,5 +1,6 @@
 #[cfg(feature = "execute")]
 use chrono::{DateTime, Utc};
+use flow_like::flow::node::NodeEffect;
 use flow_like::flow::{
     board::Board,
     execution::context::ExecutionContext,
@@ -193,6 +194,11 @@ impl NodeLogic for ListMailsNode {
             "Lists email UIDs for a mailbox page with selectable filters",
             "Email/IMAP",
         );
+        node.set_effects(&[
+            NodeEffect::ReadsData,
+            NodeEffect::UntrustedInput,
+            NodeEffect::UsesCredentials,
+        ]);
         node.set_flowscript_name("imap", "listMails");
         node.set_receiver("inbox");
         node.add_icon("/flow/icons/mail.svg");

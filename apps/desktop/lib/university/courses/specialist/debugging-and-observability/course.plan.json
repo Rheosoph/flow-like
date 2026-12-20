@@ -11,13 +11,7 @@
 		"isPublished": true,
 		"iconUrl": null,
 		"bannerUrl": null,
-		"tags": [
-			"debugging",
-			"runs",
-			"logs",
-			"testing",
-			"versions"
-		],
+		"tags": ["debugging", "runs", "logs", "testing", "versions"],
 		"position": 10,
 		"description": "Trace a wrong value to its source and prove the repair.",
 		"longDescription": "35 minutes required. Prerequisites: Thinking in Flows and Events. Build a harmless broken text flow from a supplied fixture, inspect evidence, change one producer and test the complete invocation path. Release and Rollback covers snapshots and production promotion.",
@@ -76,9 +70,7 @@
 											"label": "The input could not have affected the result."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							}
 						],
@@ -117,9 +109,7 @@
 											"label": "Follow the Body data input to the producer and inspect the value there."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							}
 						],
@@ -158,9 +148,7 @@
 											"label": "The associated node no longer exists."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							}
 						],
@@ -199,9 +187,7 @@
 											"label": "Whether the success log is long enough."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							}
 						],
@@ -248,9 +234,7 @@
 											"label": "The values before and after the intended trimming stage."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							},
 							{
@@ -275,9 +259,7 @@
 											"label": "Promote because the original failure is gone."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							},
 							{
@@ -302,9 +284,7 @@
 											"label": "Delete the historic evidence."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							}
 						],

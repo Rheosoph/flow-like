@@ -1,5 +1,6 @@
 use crate::{
-    audit_branch, ensure_permission,
+    audit::TxnAudit,
+    audit_branch_in, ensure_permission,
     entity::{membership, role},
     error::ApiError,
     middleware::jwt::AppUser,
@@ -57,6 +58,7 @@ pub async fn upsert_role(
     let permission = RolePermissions::from_bits(payload.permissions).ok_or(ApiError::FORBIDDEN)?;
     let is_owner = permission.contains(RolePermissions::Owner);
     let new_role_id = create_id();
+    let audit = TxnAudit::resolve(&state, &user).await;
 
     let written = state
         .transaction(|txn| {
@@ -64,8 +66,9 @@ pub async fn upsert_role(
             let role_id = role_id.clone();
             let new_role_id = new_role_id.clone();
             let mut payload = payload.clone();
+            let audit = audit.clone();
             Box::pin(async move {
-                let role = role::Entity::find_by_id(role_id)
+                let role = role::Entity::find_by_id(role_id.clone())
                     .filter(role::Column::AppId.eq(app_id.clone()))
                     .one(txn)
                     .await?;
@@ -92,6 +95,7 @@ pub async fn upsert_role(
                         .is_some_and(|after| loses_execute_events(permission, after));
                     let payload: role::ActiveModel = payload.into();
                     payload.reset_all().update(txn).await?;
+                    audit_branch_in!(txn, audit, app_id, "role.update", "Role", role_id)?;
                     return Ok(RoleWrite::Updated { demotes });
                 }
 
@@ -100,32 +104,27 @@ pub async fn upsert_role(
                     return Err(ApiError::FORBIDDEN);
                 }
 
-                payload.id = new_role_id;
+                payload.id = new_role_id.clone();
                 payload.created_at = chrono::Utc::now().fixed_offset();
                 payload.updated_at = chrono::Utc::now().fixed_offset();
-                payload.app_id = Some(app_id);
+                payload.app_id = Some(app_id.clone());
 
                 let role: role::ActiveModel = payload.into();
                 role.reset_all().insert(txn).await?;
+                audit_branch_in!(txn, audit, app_id, "role.create", "Role", new_role_id)?;
                 Ok::<_, ApiError>(RoleWrite::Created)
             })
         })
         .await?;
 
-    let (action, resource_id) = match written {
-        RoleWrite::Updated { .. } => ("role.update", role_id.clone()),
-        RoleWrite::Created => ("role.create", new_role_id),
-    };
-
     if let Err(e) = state.invalidate_role_permissions(&role_id, &app_id).await {
-        tracing::warn!(error = %e, "Failed to invalidate permission cache after {}", action);
+        tracing::warn!(error = %e, %role_id, "Failed to invalidate permission cache after a role save");
     }
     crate::package_license::refresh_app(&state, &app_id).await;
     if let RoleWrite::Updated { demotes: true } = written {
         release_role_members(&state, &app_id, &role_id).await;
     }
 
-    audit_branch!(state, user, app_id, action, "Role", resource_id);
     Ok(Json(()))
 }
 

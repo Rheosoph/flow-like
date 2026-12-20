@@ -42,7 +42,9 @@ export default function Onboarding() {
 	const [loading, setLoading] = useState(true);
 	const [submitting, setSubmitting] = useState(false);
 	const [error, setError] = useState<string | null>(null);
+	const [loadAttempt, setLoadAttempt] = useState(0);
 
+	// biome-ignore lint/correctness/useExhaustiveDependencies: Retry the hub lookup on request.
 	useEffect(() => {
 		if (auth.isLoading) return;
 		if (!auth.isAuthenticated) {
@@ -92,7 +94,7 @@ export default function Onboarding() {
 		return () => {
 			cancelled = true;
 		};
-	}, [auth.isAuthenticated, auth.isLoading, backend, router, t]);
+	}, [auth.isAuthenticated, auth.isLoading, backend, router, t, loadAttempt]);
 
 	const finishOnboarding = useCallback(
 		async (activeProfileId?: string) => {
@@ -117,8 +119,7 @@ export default function Onboarding() {
 
 	const handleContinue = async () => {
 		if (selectedIds.length === 0 || submitting) return;
-		const instantiate = backend.userState.instantiateProfileTemplate;
-		if (!instantiate) {
+		if (!backend.userState.instantiateProfileTemplate) {
 			setError(
 				t(
 					"onboarding.setupUnavailable",
@@ -133,7 +134,12 @@ export default function Onboarding() {
 		try {
 			for (const templateId of selectedIds) {
 				if (done.has(templateId)) continue;
-				done.set(templateId, await instantiate({ template_id: templateId }));
+				done.set(
+					templateId,
+					await backend.userState.instantiateProfileTemplate({
+						template_id: templateId,
+					}),
+				);
 				setCompleted(new Map(done));
 			}
 		} catch (err) {
@@ -208,8 +214,8 @@ export default function Onboarding() {
 			: t("onboarding.continueSelected", "Continue with selected");
 
 	return (
-		<div className="relative z-10 mx-auto w-full max-w-4xl py-8">
-			<div className="space-y-6 rounded-3xl border bg-card/95 p-6 shadow-xl backdrop-blur sm:p-8">
+		<main className="flex h-dvh overflow-y-auto p-4 sm:p-8">
+			<div className="m-auto w-full min-w-0 max-w-5xl space-y-6 rounded-3xl border bg-card p-5 pb-0 shadow-xl sm:p-8 sm:pb-0">
 				<div className="space-y-2">
 					<div className="inline-flex items-center gap-2 rounded-full border bg-muted/50 px-3 py-1 text-xs font-medium text-muted-foreground">
 						<Sparkles className="h-3.5 w-3.5 text-primary" />
@@ -221,18 +227,29 @@ export default function Onboarding() {
 					<p className="max-w-2xl text-sm text-muted-foreground">
 						{t(
 							"onboarding.hubProfilesHint",
-							"Pick one or more pre-configured profiles from this hub. You can import more profiles or customize your workspace anytime from the sidebar.",
+							"Choose one or more profiles from this hub. You can add more later from the sidebar.",
 						)}
 					</p>
 				</div>
 
-				<ProfileTemplatePicker
-					mode="multiple"
-					templates={templates}
-					selectedIds={selectedIds}
-					onSelectIds={setSelectedIds}
-					loading={loading}
-				/>
+				{error && !templates.length ? (
+					<Button
+						type="button"
+						variant="outline"
+						onClick={() => setLoadAttempt((attempt) => attempt + 1)}
+					>
+						{t("profileTemplates.import.retry", "Try again")}
+					</Button>
+				) : (
+					<ProfileTemplatePicker
+						mode="multiple"
+						templates={templates}
+						selectedIds={selectedIds}
+						onSelectIds={setSelectedIds}
+						loading={loading}
+						disabled={submitting}
+					/>
+				)}
 
 				{error && (
 					<p role="alert" className="text-sm text-destructive">
@@ -240,7 +257,7 @@ export default function Onboarding() {
 					</p>
 				)}
 
-				<div className="flex flex-col-reverse gap-3 border-t pt-5 sm:flex-row sm:items-center sm:justify-between">
+				<div className="sticky -bottom-4 -mx-5 flex flex-col-reverse gap-2 rounded-b-3xl border-t bg-card px-5 py-3 sm:-bottom-8 sm:-mx-8 sm:flex-row sm:items-center sm:justify-between sm:px-8 sm:py-5">
 					<Button
 						type="button"
 						variant="ghost"
@@ -263,6 +280,6 @@ export default function Onboarding() {
 					</Button>
 				</div>
 			</div>
-		</div>
+		</main>
 	);
 }

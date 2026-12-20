@@ -137,6 +137,13 @@ export class EmptyUserState implements IUserState {
 		throw new Error("Method not implemented.");
 	}
 
+	updateProfilePinnedBots(
+		profile: ISettingsProfile,
+		pinnedBots: string[],
+	): Promise<void> {
+		throw new Error("Method not implemented.");
+	}
+
 	createPAT(
 		name: string,
 		validUntil?: Date,

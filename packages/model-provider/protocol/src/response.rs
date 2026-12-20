@@ -1,5 +1,5 @@
 use super::response_chunk::{Delta, DeltaFunctionCall, ResponseChunk};
-use crate::history::{Content, ContentType};
+use crate::history::{Content, ContentType, HistoryThinking};
 use anyhow::Result;
 use rig::OneOrMany;
 use rig::completion::{Message as RigMessage, Usage as RigUsage};
@@ -340,7 +340,11 @@ impl TryFrom<ResponseMessage> for RigMessage {
                 }));
             }
             for part in msg.content_parts {
-                rig_contents.push(part.try_into_rig_assistant()?);
+                // Rig assistant messages hold text and images. A spoken answer travels on as its
+                // transcript, which is the message text.
+                if matches!(part, Content::Text { .. } | Content::Image { .. }) {
+                    rig_contents.push(part.try_into_rig_assistant()?);
+                }
             }
         }
 
@@ -508,6 +512,23 @@ impl Usage {
         u32::try_from(value).unwrap_or(u32::MAX)
     }
 
+    /// Turns the counts a provider reported as zero into `Some(0)`: Rig cannot tell a cache
+    /// miss from a response that said nothing, the raw response can.
+    pub fn with_cache_report(mut self, report: CacheReport) -> Self {
+        if report.read || report.write {
+            let details = self
+                .prompt_tokens_details
+                .get_or_insert_with(Default::default);
+            if report.read {
+                details.cached_tokens.get_or_insert(0);
+            }
+            if report.write {
+                details.cache_write_tokens.get_or_insert(0);
+            }
+        }
+        self
+    }
+
     pub fn accumulate(&mut self, other: &Self) {
         self.prompt_tokens = self.prompt_tokens.saturating_add(other.prompt_tokens);
         self.completion_tokens = self
@@ -525,6 +546,20 @@ impl Usage {
             add_count(&mut total.cache_write_tokens, details.cache_write_tokens);
             add_count(&mut total.audio_tokens, details.audio_tokens);
         }
+    }
+}
+
+/// Which cache counts a provider's raw response stated, whatever their value.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CacheReport {
+    pub read: bool,
+    pub write: bool,
+}
+
+impl CacheReport {
+    pub fn merge(&mut self, other: Self) {
+        self.read |= other.read;
+        self.write |= other.write;
     }
 }
 
@@ -724,6 +759,24 @@ pub struct ModelCallEntry {
     pub duration_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub purpose: Option<String>,
+    /// From sending the request to the first streamed item of any kind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ttft_ms: Option<u64>,
+    /// From sending the request to the first tool call whose arguments are complete.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_tool_call_ms: Option<u64>,
+    /// Why the provider read less of the prompt from cache than the previous request offered,
+    /// when it says so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_miss_reason: Option<String>,
+}
+
+/// When one streamed model call reached its milestones, measured from sending the request.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CallTiming {
+    pub duration_ms: u64,
+    pub ttft_ms: Option<u64>,
+    pub first_tool_call_ms: Option<u64>,
 }
 
 /// The most recent answer request. Estimates include system text, tools and image reserves.
@@ -756,6 +809,14 @@ pub struct CompactionStats {
     pub error: Option<String>,
 }
 
+/// The thinking level a turn's last model request sent and when it finished, kept on the reply
+/// so the conversation's next turn can tell whether the provider's prompt cache is still warm.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TurnEffortReceipt {
+    pub at_ms: i64,
+    pub level: HistoryThinking,
+}
+
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, Default)]
 pub struct LLMUsageStats {
     pub usage: Usage,
@@ -775,6 +836,8 @@ pub struct LLMUsageStats {
     pub compactions: Vec<CompactionStats>,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub compactions_omitted: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_effort: Option<TurnEffortReceipt>,
 }
 
 fn is_zero(value: &u32) -> bool {
@@ -786,8 +849,7 @@ impl LLMUsageStats {
         let call = ModelCallEntry {
             model: response.model.clone().unwrap_or_default(),
             usage: response.usage.clone(),
-            duration_ms: None,
-            purpose: None,
+            ..Default::default()
         };
         Self {
             usage: response.usage.clone(),
@@ -817,16 +879,35 @@ impl LLMUsageStats {
         self.calls.push(ModelCallEntry {
             model: model.unwrap_or_default().to_string(),
             usage: other.clone(),
-            duration_ms: None,
-            purpose: None,
+            ..Default::default()
         });
     }
 
     pub fn record_call(&mut self, usage: &Usage, model: &str, purpose: &str, duration_ms: u64) {
+        self.record_timed_call(
+            usage,
+            model,
+            purpose,
+            CallTiming {
+                duration_ms,
+                ..Default::default()
+            },
+        );
+    }
+
+    pub fn record_timed_call(
+        &mut self,
+        usage: &Usage,
+        model: &str,
+        purpose: &str,
+        timing: CallTiming,
+    ) {
         self.accumulate(usage, Some(model));
         if let Some(call) = self.calls.last_mut() {
             call.purpose = Some(purpose.to_string());
-            call.duration_ms = Some(duration_ms);
+            call.duration_ms = Some(timing.duration_ms);
+            call.ttft_ms = timing.ttft_ms;
+            call.first_tool_call_ms = timing.first_tool_call_ms;
         }
     }
 
@@ -840,6 +921,9 @@ impl LLMUsageStats {
             .saturating_add(other.compactions_omitted);
         if let Some(context) = &other.context {
             self.context = Some(context.clone());
+        }
+        if other.turn_effort.is_some() {
+            self.turn_effort = other.turn_effort;
         }
     }
 }
@@ -922,6 +1006,70 @@ mod tests {
         assert_eq!(value["calls"][1]["duration_ms"], 10);
         let restored: LLMUsageStats = serde_json::from_value(value).unwrap();
         assert_eq!(restored.calls.len(), 2);
+    }
+
+    #[test]
+    fn a_cache_report_turns_a_reported_zero_into_some_zero_and_nothing_else() {
+        let measured = |cached: u64, created: u64| {
+            let mut usage = RigUsage::new();
+            usage.input_tokens = 100;
+            usage.cached_input_tokens = cached;
+            usage.cache_creation_input_tokens = created;
+            usage
+        };
+        let report = |read, write| CacheReport { read, write };
+        let details = |usage: Usage| {
+            usage
+                .prompt_tokens_details
+                .map(|d| (d.cached_tokens, d.cache_write_tokens))
+        };
+
+        let silent = Usage::from_rig(measured(0, 0)).with_cache_report(report(false, false));
+        assert_eq!(details(silent), None);
+        let miss = Usage::from_rig(measured(0, 0)).with_cache_report(report(true, false));
+        assert_eq!(details(miss), Some((Some(0), None)));
+        let miss_and_no_write =
+            Usage::from_rig(measured(0, 0)).with_cache_report(report(true, true));
+        assert_eq!(details(miss_and_no_write), Some((Some(0), Some(0))));
+        let hit = Usage::from_rig(measured(80, 0)).with_cache_report(report(true, true));
+        assert_eq!(details(hit), Some((Some(80), Some(0))));
+        let write = Usage::from_rig(measured(0, 20)).with_cache_report(report(true, true));
+        assert_eq!(details(write), Some((Some(0), Some(20))));
+    }
+
+    #[test]
+    fn accumulating_keeps_a_reported_miss_apart_from_silence() {
+        let call = |cached: Option<u32>| Usage {
+            prompt_tokens: 100,
+            prompt_tokens_details: cached.map(|cached| PromptTokenDetails {
+                cached_tokens: Some(cached),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let cached = |usage: &Usage| {
+            usage
+                .prompt_tokens_details
+                .as_ref()
+                .and_then(|d| d.cached_tokens)
+        };
+
+        let mut silent = Usage::default();
+        silent.accumulate(&call(None));
+        silent.accumulate(&call(None));
+        assert_eq!(cached(&silent), None);
+
+        let mut misses = Usage::default();
+        misses.accumulate(&call(Some(0)));
+        misses.accumulate(&call(Some(0)));
+        assert_eq!(cached(&misses), Some(0));
+
+        let mut mixed = Usage::default();
+        mixed.accumulate(&call(Some(0)));
+        mixed.accumulate(&call(None));
+        mixed.accumulate(&call(Some(40)));
+        assert_eq!(cached(&mixed), Some(40));
+        assert_eq!(mixed.prompt_tokens, 300);
     }
 
     #[test]

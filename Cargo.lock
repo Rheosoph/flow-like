@@ -2215,6 +2215,7 @@ dependencies = [
  "flow-like-executor",
  "flow-like-types",
  "flow-like-types-contracts",
+ "futures 0.3.34",
  "lambda_runtime 1.1.2",
  "mimalloc",
  "serde",
@@ -10934,6 +10935,7 @@ dependencies = [
  "aws-sdk-sqs",
  "aws-sdk-sts",
  "aws-sigv4",
+ "aws-smithy-runtime-api",
  "aws_lambda_events 1.1.2",
  "axum 0.8.8",
  "azure_core 0.32.0",
@@ -11163,10 +11165,12 @@ dependencies = [
  "flow-like-local-bots",
  "flow-like-types",
  "iana-time-zone",
+ "rig-core",
  "serde",
  "serde_json",
  "tokio",
  "tracing",
+ "tracing-subscriber",
  "zeroize",
 ]
 
@@ -11224,6 +11228,7 @@ dependencies = [
  "flow-like-catalog-media-document",
  "flow-like-catalog-media-image",
  "flow-like-catalog-processing",
+ "flow-like-frame-gate",
  "flow-like-model-provider",
  "flow-like-runtime",
  "flow-like-storage",
@@ -11242,6 +11247,8 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "tokio",
+ "tracing",
+ "urlencoding",
  "zip",
 ]
 
@@ -11855,6 +11862,7 @@ dependencies = [
  "re_mp4",
  "schemars 1.2.1",
  "serde",
+ "serde_path_to_error",
  "symphonia",
  "tempfile",
  "tokio",
@@ -12555,6 +12563,7 @@ dependencies = [
  "async-trait",
  "axum 0.8.8",
  "base64 0.22.1",
+ "blake3",
  "bytes",
  "chrono",
  "constant_time_eq 0.4.2",
@@ -12630,6 +12639,7 @@ dependencies = [
  "reqwest 0.12.28",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -12640,10 +12650,24 @@ dependencies = [
 name = "flow-like-file-accounting"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "blake3",
  "flow-like-db",
+ "percent-encoding",
+ "reqwest 0.12.28",
  "sea-orm",
+ "serde",
+ "serde_json",
  "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "flow-like-frame-gate"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "serde",
 ]
 
 [[package]]
@@ -13005,6 +13029,7 @@ dependencies = [
  "futures 0.3.34",
  "highway",
  "image",
+ "indexmap 2.14.2",
  "json5",
  "jsonschema",
  "lz4_flex 0.11.6",
@@ -13080,6 +13105,7 @@ dependencies = [
  "async-trait",
  "aws-config",
  "aws-sdk-scheduler",
+ "blake3",
  "chrono",
  "chrono-tz",
  "cron",

@@ -1,15 +1,56 @@
 use flow_like::flow::{
     board::Board,
-    execution::context::ExecutionContext,
+    execution::{
+        context::ExecutionContext,
+        inline::{Inline, InlineBinder, InlineIo, InlineOp, InlinePin, InlineVariable},
+    },
     node::{Node, NodeLogic},
     pin::ValueType,
     variable::VariableType,
 };
 use flow_like_types::{Value, async_trait, bail};
+use std::sync::Arc;
 
 #[crate::register_node]
 #[derive(Default)]
 pub struct PushArrayRefNode {}
+
+/// `run` pushes onto the variable's own value through its guard. Only the pushed value is
+/// read typed, so only one that carries a byte handle falls back.
+struct InlinePushRef {
+    var_ref: InlinePin,
+    variable: Option<InlineVariable>,
+    value: InlinePin,
+    exec_out: InlinePin,
+}
+
+impl InlinePushRef {
+    fn apply(&self, io: &mut InlineIo<'_>) -> Option<()> {
+        let id = io.read(self.var_ref)?;
+        let value = io.read(self.value)?;
+        if io.expands(&value) {
+            return None;
+        }
+        let cell = io.variable(self.variable.as_ref(), id.as_str()?)?;
+        let mut guard = cell.try_lock().ok()?;
+        if !matches!(&*guard, Value::Array(_) | Value::Null) {
+            return None;
+        }
+        let value = Arc::unwrap_or_clone(value);
+        match &mut *guard {
+            Value::Array(items) => items.push(value),
+            slot => *slot = Value::Array(vec![value]),
+        }
+        io.fire(self.exec_out, true);
+        Some(())
+    }
+}
+
+impl InlineOp for InlinePushRef {
+    fn run(&self, io: &mut InlineIo<'_>) -> Inline {
+        self.apply(io).into()
+    }
+}
 
 impl PushArrayRefNode {
     pub fn new() -> Self {
@@ -48,6 +89,16 @@ impl NodeLogic for PushArrayRefNode {
         node.add_output_pin("exec_out", "Out", "", VariableType::Execution);
 
         node
+    }
+
+    fn inline(&self, pins: &InlineBinder<'_>) -> Option<Arc<dyn InlineOp>> {
+        let var_ref = pins.input("var_ref")?;
+        Some(Arc::new(InlinePushRef {
+            var_ref,
+            variable: pins.variable(var_ref),
+            value: pins.input("value")?,
+            exec_out: pins.exec_output("exec_out")?,
+        }))
     }
 
     async fn run(&self, context: &mut ExecutionContext) -> flow_like_types::Result<()> {

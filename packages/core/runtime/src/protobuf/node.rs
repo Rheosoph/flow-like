@@ -1,34 +1,25 @@
 use flow_like_types::{FromProto, ToProto};
 
 use crate::flow::{
-    node::{FnRefs, Node, NodeScores, NodeWasm},
+    node::{FnRefs, Node, NodeEffect, NodeWasm},
     pin::Pin,
 };
 
-impl ToProto<flow_like_types::proto::NodeScores> for NodeScores {
-    fn to_proto(&self) -> flow_like_types::proto::NodeScores {
-        flow_like_types::proto::NodeScores {
-            privacy: self.privacy as u32,
-            security: self.security as u32,
-            performance: self.performance as u32,
-            governance: self.governance as u32,
-            reliability: self.reliability as u32,
-            cost: self.cost as u32,
-        }
+fn effects_to_proto(effects: &[NodeEffect]) -> flow_like_types::proto::StringList {
+    flow_like_types::proto::StringList {
+        values: effects
+            .iter()
+            .map(|effect| effect.as_str().to_string())
+            .collect(),
     }
 }
 
-impl FromProto<flow_like_types::proto::NodeScores> for NodeScores {
-    fn from_proto(proto: flow_like_types::proto::NodeScores) -> Self {
-        NodeScores {
-            privacy: proto.privacy as u8,
-            security: proto.security as u8,
-            performance: proto.performance as u8,
-            governance: proto.governance as u8,
-            reliability: proto.reliability as u8,
-            cost: proto.cost as u8,
-        }
-    }
+/// Unknown values are dropped: a board written by a newer build must still load.
+fn effects_from_proto(list: flow_like_types::proto::StringList) -> Vec<NodeEffect> {
+    list.values
+        .iter()
+        .filter_map(|value| NodeEffect::parse(value))
+        .collect()
 }
 
 impl ToProto<flow_like_types::proto::FnRefs> for FnRefs {
@@ -89,7 +80,7 @@ impl ToProto<flow_like_types::proto::Node> for Node {
             coord_y,
             coord_z,
             category: self.category.clone(),
-            scores: self.scores.as_ref().map(|s| s.to_proto()),
+            effects: self.effects.as_deref().map(effects_to_proto),
             pins: self
                 .pins
                 .iter()
@@ -148,7 +139,7 @@ impl FromProto<flow_like_types::proto::Node> for Node {
             description: proto.description,
             coordinates: Some((proto.coord_x, proto.coord_y, proto.coord_z)),
             category: proto.category,
-            scores: proto.scores.map(NodeScores::from_proto),
+            effects: proto.effects.map(effects_from_proto),
             pins: proto
                 .pins
                 .into_iter()

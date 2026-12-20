@@ -1,13 +1,34 @@
 use flow_like::flow::{
-    execution::context::ExecutionContext,
+    execution::{
+        context::ExecutionContext,
+        inline::{Inline, InlineBinder, InlineIo, InlineOp, InlinePin},
+    },
     node::{Node, NodeLogic},
     variable::VariableType,
 };
 use flow_like_types::async_trait;
+use std::sync::Arc;
 
 #[crate::register_node]
 #[derive(Default)]
 pub struct BranchNode {}
+
+struct InlineBranch {
+    condition: InlinePin,
+    on_true: InlinePin,
+    on_false: InlinePin,
+}
+
+impl InlineOp for InlineBranch {
+    fn run(&self, io: &mut InlineIo<'_>) -> Inline {
+        let Some(condition) = io.read_bool(self.condition) else {
+            return Inline::Fallback;
+        };
+        io.fire(self.on_true, condition);
+        io.fire(self.on_false, !condition);
+        Inline::Done
+    }
+}
 
 impl BranchNode {
     pub fn new() -> Self {
@@ -50,6 +71,14 @@ impl NodeLogic for BranchNode {
         );
 
         node
+    }
+
+    fn inline(&self, pins: &InlineBinder<'_>) -> Option<Arc<dyn InlineOp>> {
+        Some(Arc::new(InlineBranch {
+            condition: pins.input("condition")?,
+            on_true: pins.exec_output("true")?,
+            on_false: pins.exec_output("false")?,
+        }))
     }
 
     async fn run(&self, context: &mut ExecutionContext) -> flow_like_types::Result<()> {

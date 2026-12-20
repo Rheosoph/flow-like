@@ -31,6 +31,9 @@ vi.mock("./app-references", () => ({ AppReferences: () => null }));
 vi.mock("./message-widgets", () => ({ MessageWidgets: () => null }));
 vi.mock("./agent-debug-report", () => ({ AgentDebugReport: () => null }));
 vi.mock("./usage-stats", () => ({ UsageStats: () => null }));
+vi.mock("../../bots-tab/user-context-card", () => ({
+	UserContextCard: () => <div data-slot="user-context-card-stub" />,
+}));
 
 let root: Root | undefined;
 let chatDb: typeof import("./chat-db").chatDb | undefined;
@@ -313,6 +316,54 @@ describe("message reactions", () => {
 		}
 		expect(reply).not.toHaveBeenCalled();
 		expect(reaction).not.toHaveBeenCalled();
+	});
+
+	test("a context request without text shows its card and no answer actions", async () => {
+		const { root, container } = await setup();
+		const { MessageComponent } = await import("./message");
+		const now = Date.now();
+		await act(async () =>
+			root.render(
+				<MessageComponent
+					message={{
+						id: "context-request",
+						appId: "app",
+						sessionId: "session",
+						timestamp: 1,
+						inner: { role: IRole.Assistant, content: "" },
+						files: [],
+						userContext: {
+							request: {
+								id: "context-request",
+								bot_id: "bot_1",
+								subject_id: "person_1",
+								conversation_id: "room_1",
+								purpose: "Find events nearby",
+								fields: ["location"],
+								precision: "approximate",
+								audience: "direct",
+								audience_member_ids: ["person_1", "bot_1"],
+								created_at: now,
+								expires_at: now + 60_000,
+							},
+						},
+					}}
+					onReply={vi.fn()}
+					onReaction={vi.fn(async () => {})}
+					onMessageUpdate={vi.fn()}
+				/>,
+			),
+		);
+		expect(
+			container.querySelector('[data-slot="user-context-card-stub"]'),
+		).not.toBeNull();
+		for (const selector of [
+			'button[aria-label="Add reaction"]',
+			'button[aria-label="Reply to message"]',
+			'button[title="Copy message"]',
+			'button[title="Edit message"]',
+		])
+			expect(container.querySelector(selector)).toBeNull();
 	});
 
 	test("click removes directly while hover replaces the selected emoji in one action", async () => {

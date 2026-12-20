@@ -73,6 +73,23 @@ afterEach(async () => {
 });
 
 describe("desktop Hub request authentication", () => {
+	test("an offline fork can request a public snapshot without signing in while hosted merges require a session", async () => {
+		const post = { method: "POST", body: "{}" };
+		await fetcher(profile, "apps/source/fork/upstream/snapshot", post);
+		expect(
+			new Headers(mocks.fetch.mock.calls[0][1].headers).has("Authorization"),
+		).toBe(false);
+		for (const path of [
+			"apps/forked/fork/upstream",
+			"apps/source/fork/upstream/snapshot/extra",
+		]) {
+			await expect(fetcher(profile, path, post)).rejects.toThrow(
+				"Authentication token required",
+			);
+		}
+		expect(mocks.fetch).toHaveBeenCalledTimes(1);
+	});
+
 	test("keeps the bound token origin while a session is inactive or rebinding is refused", () => {
 		const { auth } = authSession();
 		expect(hubAuthOrigin(auth)).toBe("https://first-hub.test");

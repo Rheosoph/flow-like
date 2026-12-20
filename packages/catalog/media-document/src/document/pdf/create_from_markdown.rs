@@ -1,6 +1,6 @@
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeEffect, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -28,16 +28,12 @@ impl NodeLogic for PdfCreateFromMarkdownNode {
         );
         node.set_flowscript_name("pdf", "fromMarkdown");
         node.add_icon("/flow/icons/text.svg");
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(8)
-                .set_security(8)
-                .set_performance(6)
-                .set_governance(8)
-                .set_reliability(7)
-                .set_cost(9)
-                .build(),
-        );
+        node.set_effects(&[
+            NodeEffect::ReadsData,
+            NodeEffect::WritesData,
+            NodeEffect::NetworkEgress,
+            NodeEffect::UntrustedInput,
+        ]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 

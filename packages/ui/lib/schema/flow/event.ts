@@ -24,6 +24,8 @@ export interface IEvent {
 	 * (never Hybrid). Defaults to "Local" when unset for backward compatibility.
 	 */
 	execution_mode?: IEventExecutionMode;
+	/** Hub execution tier id for hosted runs; null or absent means Automatic. */
+	execution_tier?: string | null;
 	/**
 	 * Public HTTP surface for `rest`/`mcp` events. `PUBLIC` (default) serves the
 	 * event on its own inbound router with the configured auth; `INTERNAL`
@@ -36,6 +38,11 @@ export interface IEvent {
 	 * run so process cases group by business object automatically.
 	 */
 	correlation_mappings?: { [key: string]: string } | null;
+	/**
+	 * Hosted runs nobody starts from the editor keep their full per-run log
+	 * table only when they have issues; this keeps it for every run.
+	 */
+	keep_full_logs?: boolean;
 	id: string;
 	/** Input pins copied from the node */
 	inputs?: IEventInput[];

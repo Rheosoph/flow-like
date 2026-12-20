@@ -9,6 +9,8 @@ import type {
 export const DEFAULT_DISCUSSION_HOPS = 9;
 /** Bot turns the longest discussion a person may allow reaches: 40 messages, 20 rounds. */
 export const MAX_DISCUSSION_HOPS = 39;
+/** Questions a bot may ask the same bot for one request (core `MAX_EXCHANGE_ROUNDS`). */
+export const MAX_EXCHANGE_ROUNDS = 5;
 const MAX_OUTCOME_CHARS = 280;
 
 function count(value: unknown, max: number): number | undefined {
@@ -46,6 +48,19 @@ export function readDiscussionOutcome(
 	};
 }
 
+/** A bot's `ask_bot` question to another bot. */
+export interface DiscussionAsk {
+	/** Which of the asker's questions to that bot for one request it is, from 1. */
+	round?: number;
+}
+
+/** A message's `ask`, with its round when that is a positive whole number. */
+export function readAsk(value: unknown): DiscussionAsk | undefined {
+	if (!isRecord(value)) return undefined;
+	const round = readHops(value.round);
+	return round ? { round } : {};
+}
+
 /** What the discussion fold reads from a room message. */
 export interface DiscussionThreadMessage {
 	id: string;
@@ -54,6 +69,7 @@ export interface DiscussionThreadMessage {
 	replyTo?: string;
 	mentions: readonly string[];
 	hops?: number;
+	ask?: DiscussionAsk;
 	discussionHops?: number;
 	discussionOutcome?: IInboxDiscussionOutcome;
 	discussionProposal?: IInboxDiscussionProposal;
@@ -99,12 +115,15 @@ interface Thread {
 	opener: DiscussionThreadMessage;
 	messages: DiscussionThreadMessage[];
 	index: Map<string, number>;
+	/** An `ask_bot` exchange: answers wake the asker at low hops again, so places count messages. */
+	exchange: boolean;
 }
 
 function budgetOf(
 	thread: Thread,
 	byId: ReadonlyMap<string, DiscussionThreadMessage>,
 ): number {
+	if (thread.exchange) return MAX_EXCHANGE_ROUNDS * 2 - 1;
 	for (const message of [...thread.messages].reverse()) {
 		if (message.discussionHops !== undefined) return message.discussionHops;
 	}
@@ -143,11 +162,30 @@ function nextOf(
 	);
 }
 
+function lastPlaceIn(thread: Thread): number {
+	const last = thread.messages.at(-1);
+	return (last && thread.index.get(last.id)) ?? 0;
+}
+
+/** A question's place in its exchange: its round's first message, else one after `after`. */
+function questionIndex(ask: DiscussionAsk, after: number): number {
+	return ask.round ? ask.round * 2 - 1 : after + 1;
+}
+
+/** Whether a question goes on with the pair's exchange: no round to tell, or a later round. */
+function followsUp(exchange: Thread, ask: DiscussionAsk): boolean {
+	return (
+		ask.round === undefined || ask.round > Math.ceil(lastPlaceIn(exchange) / 2)
+	);
+}
+
 /**
  * The discussions between bots in a room, oldest first. A bot's message that answers another bot's
- * message continues that bot's discussion, mention or not; any other bot message may open one,
- * and does when another bot answers it or it names another bot. A message's place is its `hops`
- * where it carries them, else one after the message it answers.
+ * message continues that bot's discussion, mention or not; an `ask_bot` question goes on with the
+ * asker's exchange with that bot unless it is the first question of a new request; any other bot
+ * message may open one, and does when another bot answers it or it names another bot. A room
+ * message's place is its `hops` where it carries them, else one after the message it answers. In
+ * an exchange a question's place follows from its round, an answer's from its question.
  */
 export function roomDiscussions(
 	messages: readonly DiscussionThreadMessage[],
@@ -155,7 +193,17 @@ export function roomDiscussions(
 ): RoomDiscussion[] {
 	const byId = new Map(messages.map((message) => [message.id, message]));
 	const threadOf = new Map<string, Thread>();
+	const exchanges = new Map<string, Thread>();
 	const threads: Thread[] = [];
+	const add = (
+		thread: Thread,
+		message: DiscussionThreadMessage,
+		index: number,
+	) => {
+		thread.messages.push(message);
+		thread.index.set(message.id, index);
+		threadOf.set(message.id, thread);
+	};
 	for (const message of messages) {
 		if (!isBot(message.senderId)) continue;
 		const parent = message.replyTo ? byId.get(message.replyTo) : undefined;
@@ -164,21 +212,33 @@ export function roomDiscussions(
 				? threadOf.get(parent.id)
 				: undefined;
 		if (continued && parent) {
-			continued.messages.push(message);
-			continued.index.set(
-				message.id,
-				message.hops ?? (continued.index.get(parent.id) ?? 0) + 1,
+			const after = (continued.index.get(parent.id) ?? 0) + 1;
+			add(
+				continued,
+				message,
+				continued.exchange ? after : (message.hops ?? after),
 			);
-			threadOf.set(message.id, continued);
+			continue;
+		}
+		const callee = message.ask
+			? message.mentions.find((id) => id !== message.senderId && isBot(id))
+			: undefined;
+		const pair = callee && `${message.senderId}\u0000${callee}`;
+		const ask = pair ? message.ask : undefined;
+		const exchange = pair ? exchanges.get(pair) : undefined;
+		if (exchange && ask && followsUp(exchange, ask)) {
+			add(exchange, message, questionIndex(ask, lastPlaceIn(exchange)));
 			continue;
 		}
 		const thread: Thread = {
 			opener: message,
-			messages: [message],
-			index: new Map([[message.id, message.hops ?? 1]]),
+			messages: [],
+			index: new Map(),
+			exchange: Boolean(ask),
 		};
 		threads.push(thread);
-		threadOf.set(message.id, thread);
+		add(thread, message, ask ? questionIndex(ask, 0) : (message.hops ?? 1));
+		if (pair && ask) exchanges.set(pair, thread);
 	}
 	const latest = messages.reduce(
 		(time, message) => Math.max(time, message.time),

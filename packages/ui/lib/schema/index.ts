@@ -71,7 +71,6 @@ export {
 } from "./flow/board";
 export {
 	type IBoardEntryNode,
-	type IBoardFlaggedPattern,
 	type IBoardListing,
 	type IBoardSummary,
 	type IBoardSummaryMetrics,

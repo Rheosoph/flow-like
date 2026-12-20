@@ -1,22 +1,19 @@
 "use client";
-import { ChevronDownIcon, HomeIcon, InfoIcon } from "lucide-react";
+import { InfoIcon } from "lucide-react";
 import Link from "next/link";
 import {
 	type ReactNode,
 	memo,
 	useEffect,
 	useImperativeHandle,
-	useMemo,
 	useState,
 } from "react";
-import { normalizeRoutePath } from "../../lib/route-path";
+import { useIsMobile } from "../../hooks/use-mobile";
+import type { IMetadata } from "../../lib/schema/bit/bit";
+import type { IEvent } from "../../lib/schema/flow/event";
 import type { IRouteMapping } from "../../state/backend-state/route-state";
 import {
 	Button,
-	DropdownMenu,
-	DropdownMenuContent,
-	DropdownMenuItem,
-	DropdownMenuTrigger,
 	Select,
 	SelectContent,
 	SelectItem,
@@ -25,27 +22,27 @@ import {
 	useMobileHeader,
 } from "../ui";
 import type { IToolBarActions } from "./interfaces";
+import { PhoneAppTitle } from "./phone-app-title";
 
 interface HeaderProps {
 	routes?: IRouteMapping[];
 	currentRoutePath?: string;
 	onNavigateRoute?: (path: string) => void;
 	usableEvents: Set<string>;
-	currentEvent: any;
-	sortedEvents: any[];
-	metadata: any;
+	currentEvent?: IEvent | null;
+	sortedEvents: IEvent[];
+	metadata?: IMetadata;
 	appId: string;
 	switchEvent: (eventId: string) => void;
+	/** Name the app in the phone's app bar; off for a page embedded in another surface. */
+	phoneTitle?: boolean;
 }
 
-function getRouteLabel(route: IRouteMapping): string {
-	if (route.path === "/") return "Home";
-	return route.path.replace(/^\//, "").replace(/-/g, " ").replace(/\//g, " / ");
-}
-
-function getRouteIcon(route: IRouteMapping): ReactNode {
-	if (route.path === "/") return <HomeIcon className="h-4 w-4" />;
-	return null;
+function ToolbarSlots({ elements }: Readonly<{ elements: ReactNode[] }>) {
+	return elements.map((element, index) => (
+		// biome-ignore lint/suspicious/noArrayIndexKey: pushed toolbar elements have no ids and keep their order.
+		<div key={index}>{element}</div>
+	));
 }
 
 const HeaderInner = ({
@@ -59,6 +56,7 @@ const HeaderInner = ({
 	metadata,
 	appId,
 	switchEvent,
+	phoneTitle = false,
 }: HeaderProps & {
 	ref: React.RefObject<IToolBarActions>;
 }) => {
@@ -75,122 +73,12 @@ const HeaderInner = ({
 	}));
 
 	const { update } = useMobileHeader();
-
-	const sortedRoutes = useMemo(() => {
-		const list = (routes ?? []).slice();
-		list.sort((a, b) => a.path.localeCompare(b.path));
-		return list;
-	}, [routes]);
-
-	const hasRoutes = sortedRoutes.length > 0;
-	const normalizedCurrentRoutePath = normalizeRoutePath(currentRoutePath);
-	const activeRoute = useMemo(() => {
-		if (!hasRoutes) return null;
-		return (
-			sortedRoutes.find(
-				(r) => normalizeRoutePath(r.path) === normalizedCurrentRoutePath,
-			) ??
-			sortedRoutes.find((r) => r.path === "/") ??
-			sortedRoutes[0] ??
-			null
-		);
-	}, [hasRoutes, sortedRoutes, normalizedCurrentRoutePath]);
-
-	const routeNav = useMemo(() => {
-		if (!hasRoutes || !onNavigateRoute) return null;
-
-		// Single route: clean pill button
-		if (sortedRoutes.length === 1) {
-			const r = sortedRoutes[0];
-			const icon = getRouteIcon(r);
-			return (
-				<Button
-					variant="outline"
-					size="sm"
-					onClick={() => onNavigateRoute(r.path)}
-					className="rounded-full px-4 gap-2 font-medium"
-				>
-					{icon}
-					{getRouteLabel(r)}
-				</Button>
-			);
-		}
-
-		// Two routes: segmented control style
-		if (sortedRoutes.length === 2) {
-			return (
-				<div className="inline-flex items-center rounded-full bg-muted/50 p-0.5">
-					{sortedRoutes.map((r) => {
-						const isActive =
-							normalizeRoutePath(r.path) === normalizedCurrentRoutePath;
-						const icon = getRouteIcon(r);
-						return (
-							<button
-								key={r.path}
-								type="button"
-								onClick={() => onNavigateRoute(r.path)}
-								className={`
-									inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-full transition-all
-									${
-										isActive
-											? "bg-background text-foreground shadow-sm"
-											: "text-muted-foreground hover:text-foreground"
-									}
-								`}
-							>
-								{icon}
-								{getRouteLabel(r)}
-							</button>
-						);
-					})}
-				</div>
-			);
-		}
-
-		// 3+ routes: dropdown with current selection shown
-		return (
-			<DropdownMenu>
-				<DropdownMenuTrigger asChild>
-					<Button
-						variant="outline"
-						size="sm"
-						className="rounded-full px-4 gap-2 font-medium"
-					>
-						{activeRoute && getRouteIcon(activeRoute)}
-						{activeRoute ? getRouteLabel(activeRoute) : "Navigate"}
-						<ChevronDownIcon className="h-3.5 w-3.5 opacity-60" />
-					</Button>
-				</DropdownMenuTrigger>
-				<DropdownMenuContent align="start" className="min-w-[160px]">
-					{sortedRoutes.map((r) => {
-						const isActive =
-							normalizeRoutePath(r.path) === normalizedCurrentRoutePath;
-						const icon = getRouteIcon(r);
-						return (
-							<DropdownMenuItem
-								key={r.path}
-								onSelect={() => onNavigateRoute(r.path)}
-								className={`gap-2 ${isActive ? "bg-muted" : ""}`}
-							>
-								{icon}
-								{getRouteLabel(r)}
-							</DropdownMenuItem>
-						);
-					})}
-				</DropdownMenuContent>
-			</DropdownMenu>
-		);
-	}, [
-		hasRoutes,
-		onNavigateRoute,
-		sortedRoutes,
-		normalizedCurrentRoutePath,
-		activeRoute,
-	]);
+	const isMobile = useIsMobile();
+	const hasRoutes = (routes?.length ?? 0) > 0;
 
 	useEffect(() => {
 		const right: ReactNode[] = [];
-		if (appId && currentEvent) {
+		if (appId && currentEvent && !(isMobile && phoneTitle)) {
 			right.push(
 				<Link
 					key="info"
@@ -238,11 +126,25 @@ const HeaderInner = ({
 		const rightWithNav = [...navElements, ...right];
 
 		update({
+			title:
+				appId && phoneTitle ? (
+					<PhoneAppTitle
+						appId={appId}
+						routes={routes}
+						currentRoutePath={currentRoutePath}
+						onNavigateRoute={onNavigateRoute}
+					/>
+				) : undefined,
 			right: rightWithNav.length > 0 ? rightWithNav : undefined,
 			left: toolbarElements.length > 0 ? toolbarElements : undefined,
 		});
 	}, [
 		update,
+		isMobile,
+		phoneTitle,
+		routes,
+		currentRoutePath,
+		onNavigateRoute,
 		appId,
 		currentEvent,
 		sortedEvents,
@@ -251,7 +153,6 @@ const HeaderInner = ({
 		toolbarElements,
 		navElements,
 		hasRoutes,
-		routeNav,
 	]);
 
 	if (!appId) return null;
@@ -277,15 +178,11 @@ const HeaderInner = ({
 					</Select>
 				)}
 				<div className="flex items-center gap-1">
-					{toolbarElements.map((element, index) => (
-						<div key={index}>{element}</div>
-					))}
+					<ToolbarSlots elements={toolbarElements} />
 				</div>
 				{navElements.length > 0 && (
 					<div className="flex items-center gap-1">
-						{navElements.map((element, index) => (
-							<div key={index}>{element}</div>
-						))}
+						<ToolbarSlots elements={navElements} />
 					</div>
 				)}
 			</div>

@@ -3,7 +3,6 @@ use super::{
     agent::{CopilotStudioAgent, add_agent_input_pin},
     engine::{EngineRequest, run_engine_request},
     provider::{CopilotStudioProvider, add_provider_input_pin},
-    scores,
     turn::{BotActivity, StreamEmitter, Turn, TurnCollector, add_turn_output_pins},
 };
 use flow_like::flow::{
@@ -146,7 +145,7 @@ impl NodeLogic for CopilotStudioChatNode {
         add_turn_output_pins(&mut node);
 
         node.set_long_running(true);
-        node.set_scores(scores(5, 5, 3));
+        node.set_effects(crate::data::microsoft::AGENT_EFFECTS);
         node
     }
 
@@ -212,7 +211,7 @@ impl NodeLogic for CopilotStudioStartConversationNode {
         add_turn_output_pins(&mut node);
 
         node.set_long_running(true);
-        node.set_scores(scores(6, 6, 5));
+        node.set_effects(crate::data::microsoft::AGENT_EFFECTS);
         node
     }
 
@@ -288,7 +287,7 @@ impl NodeLogic for CopilotStudioSendActivityNode {
         add_turn_output_pins(&mut node);
 
         node.set_long_running(true);
-        node.set_scores(scores(5, 5, 3));
+        node.set_effects(crate::data::microsoft::AGENT_EFFECTS);
         node
     }
 

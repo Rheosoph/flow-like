@@ -284,7 +284,9 @@ impl DataFusionContext {
 
         if !self.table_schemas.is_empty() {
             prompt.push_str("**Available Tables:**\n");
-            for (table_name, schema) in &self.table_schemas {
+            let mut tables: Vec<_> = self.table_schemas.iter().collect();
+            tables.sort_unstable_by_key(|(table_name, _)| *table_name);
+            for (table_name, schema) in tables {
                 if let Some(table_desc) = self.table_descriptions.get(table_name) {
                     prompt.push_str(&format!("- `{}`: {}\n", table_name, table_desc));
                 } else {
@@ -411,6 +413,11 @@ pub struct Agent {
     /// interactive interface. Adds the fence rules and component reference to the system prompt.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub generative_ui: bool,
+
+    /// Probability, from 0 to 1, at which the early done check ends the run after a round that
+    /// acted. `None` leaves the check off. Only runs when the profile has a decision model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub early_done_threshold: Option<f64>,
 }
 
 const DATA_ANALYSIS_PROMPT: &str = "\n\n## Data Analysis Capabilities\n\n\
@@ -491,6 +498,7 @@ impl Agent {
             lazy_embedding_model: None,
             memory: None,
             generative_ui: false,
+            early_done_threshold: None,
         }
     }
 

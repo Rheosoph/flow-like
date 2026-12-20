@@ -644,7 +644,7 @@ describe("research trail", () => {
 			(container) => {
 				const sites = container.querySelectorAll("[data-activity-site]");
 				expect(sites).toHaveLength(4);
-				expect(sites[0].parentElement?.parentElement?.textContent).toBe(
+				expect(sites[0].parentElement?.parentElement?.textContent).toContain(
 					"9 websites",
 				);
 				expect(

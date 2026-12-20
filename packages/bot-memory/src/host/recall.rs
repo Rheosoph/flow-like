@@ -120,7 +120,10 @@ pub(crate) async fn structured_memory(
         let line = if scope == "local" {
             format!(
                 "{}{}",
-                escape_angles(&truncate_chars(&hit.fact.line(tz), 700)),
+                escape_angles(&truncate_chars(
+                    &hit.fact.line(tz, stores.facts.chat()),
+                    700
+                )),
                 escape_angles(&truncate_chars(&hit.fact.context_suffix(), 400))
             )
         } else {

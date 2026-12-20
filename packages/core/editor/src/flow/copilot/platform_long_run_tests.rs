@@ -45,6 +45,12 @@ struct ScriptedModel {
     fail_chunk_at: Option<usize>,
     /// Requests the provider drops mid-stream as overloaded, after a few words.
     overloaded: Vec<usize>,
+    /// The wait before each streamed chunk, as a provider that writes token by token.
+    pace: Option<Duration>,
+    /// Requests whose scripted chunks end in an overloaded error instead of a final response.
+    overloaded_after: Vec<usize>,
+    /// When each scripted reply sent its last chunk.
+    finished_at: Arc<Mutex<Vec<tokio::time::Instant>>>,
 }
 
 impl CompletionModel for ScriptedModel {
@@ -113,7 +119,7 @@ impl CompletionModel for ScriptedModel {
                 futures::stream::pending(),
             )));
         }
-        let mut chunks = if checkpoint {
+        let chunks = if checkpoint {
             if self.fail_checkpoint {
                 Vec::new()
             } else {
@@ -128,10 +134,34 @@ impl CompletionModel for ScriptedModel {
                 .pop_front()
                 .expect("unexpected model round")
         };
-        chunks.push(RawStreamingChoice::FinalResponse(()));
-        Ok(StreamingCompletionResponse::stream(Box::pin(
-            futures::stream::iter(chunks.into_iter().map(Ok)),
-        )))
+        let mut chunks: Vec<_> = chunks.into_iter().map(Ok).collect();
+        chunks.push(if self.overloaded_after.contains(&round) {
+            Err(CompletionError::ProviderError(
+                "server_is_overloaded: Our servers are currently overloaded. Please try again later.".into(),
+            ))
+        } else {
+            Ok(RawStreamingChoice::FinalResponse(()))
+        });
+        let last = chunks.len();
+        let pace = self.pace;
+        let finished_at = self.finished_at.clone();
+        let chunks =
+            futures::stream::iter(chunks.into_iter().enumerate()).then(move |(index, chunk)| {
+                let finished_at = finished_at.clone();
+                async move {
+                    if let Some(pace) = pace {
+                        tokio::time::sleep(pace).await;
+                    }
+                    if index + 1 == last {
+                        finished_at
+                            .lock()
+                            .unwrap()
+                            .push(tokio::time::Instant::now());
+                    }
+                    chunk
+                }
+            });
+        Ok(StreamingCompletionResponse::stream(Box::pin(chunks)))
     }
 }
 
@@ -150,6 +180,9 @@ impl Client {
             fail_stream_at: None,
             fail_chunk_at: None,
             overloaded: Vec::new(),
+            pace: None,
+            overloaded_after: Vec::new(),
+            finished_at: Arc::default(),
         })
     }
 }
@@ -163,12 +196,16 @@ impl CompletionClientDyn for Client {
     }
 }
 
+#[derive(Default)]
 struct Bridge {
     calls: AtomicUsize,
     cancellation_checks: AtomicUsize,
     cancelled: Arc<AtomicBool>,
     large_results: bool,
     steering: Mutex<Vec<String>>,
+    tool_delay: Duration,
+    /// A host with a live surface: every call changes it, and the next round hears about it.
+    surface_events: Option<Mutex<Vec<String>>>,
 }
 
 #[async_trait]
@@ -176,6 +213,15 @@ impl PlatformToolBridge for Bridge {
     async fn call(&self, name: &str, _: Value) -> String {
         assert_eq!(name, "list_apps", "work-plan tools must execute in core");
         let index = self.calls.fetch_add(1, Ordering::Relaxed);
+        if let Some(events) = &self.surface_events {
+            events
+                .lock()
+                .unwrap()
+                .push(format!("The browser tab moved to page {index}."));
+        }
+        if !self.tool_delay.is_zero() {
+            tokio::time::sleep(self.tool_delay).await;
+        }
         if self.large_results {
             json!({
                 "status": "ok", "apps": [], "observation": "x".repeat(20_000), "page": index,
@@ -192,6 +238,12 @@ impl PlatformToolBridge for Bridge {
     }
     async fn drain_steering(&self) -> Vec<String> {
         std::mem::take(&mut *self.steering.lock().unwrap())
+    }
+    async fn drain_surface_events(&self) -> Vec<String> {
+        self.surface_events
+            .as_ref()
+            .map(|events| std::mem::take(&mut *events.lock().unwrap()))
+            .unwrap_or_default()
     }
 }
 
@@ -292,6 +344,8 @@ async fn run_turn(
         cancelled: client.0.cancelled.clone(),
         large_results,
         steering: Mutex::new(vec!["Keep the report in German.".into()]),
+        tool_delay: Duration::ZERO,
+        ..Default::default()
     });
     let answer = PlatformCopilot::new(state, None)
         .with_tool_specs(vec![find_global_tool_spec("list_apps").unwrap()])
@@ -340,7 +394,17 @@ async fn extended_bot_turns_execute_more_than_twelve_rounds_and_reserve_synthesi
             .iter()
             .any(|tool| tool.name == UPDATE_WORK_PLAN_TOOL)
     );
-    assert!(requests.last().unwrap().tools.is_empty());
+    let synthesis = requests.last().unwrap();
+    assert_eq!(synthesis.tools, requests[0].tools);
+    assert!(matches!(
+        synthesis.tool_choice,
+        Some(rig::message::ToolChoice::None)
+    ));
+    assert!(
+        requests[..16]
+            .iter()
+            .all(|request| request.tool_choice.is_none())
+    );
 }
 
 #[tokio::test]
@@ -364,12 +428,13 @@ async fn every_tool_request_states_the_rounds_left_and_the_answer_request_does_n
     assert!(requests[0].contains("Turn budget: 3 of 3 tool rounds left, counting this one."));
     assert!(requests[1].contains("Turn budget: 2 of 3 tool rounds left, counting this one."));
     assert!(requests[2].contains("Turn budget: this is the last of 3 tool rounds"));
-    assert!(!requests[3].contains("Turn budget:"));
-    assert!(
+    assert_eq!(
         requests
             .iter()
-            .all(|request| request.matches("Turn budget:").count() <= 1),
-        "an earlier budget note stayed in the history"
+            .map(|request| request.matches("Turn budget:").count())
+            .collect::<Vec<_>>(),
+        [1, 2, 3, 3],
+        "each budget note stays where it was sent, and the answer request adds none"
     );
     assert!(!requests[0].contains("until the turn deadline"));
 }
@@ -536,6 +601,8 @@ async fn final_usage_frame_reports_context_and_compaction_without_provider_usage
         cancelled: client.0.cancelled.clone(),
         large_results: true,
         steering: Mutex::new(Vec::new()),
+        tool_delay: Duration::ZERO,
+        ..Default::default()
     });
     let frames = Arc::new(Mutex::new(Vec::<String>::new()));
     let sink = frames.clone();
@@ -1112,6 +1179,8 @@ async fn initial_model_failures_and_cancellation_remain_errors() {
         cancelled: Arc::new(AtomicBool::new(true)),
         large_results: false,
         steering: Mutex::new(Vec::new()),
+        tool_delay: Duration::ZERO,
+        ..Default::default()
     });
     let result =
         context::model_result::<(), _>(Err("provider disconnected"), true, &bridge, "Stream error")
@@ -1119,6 +1188,8 @@ async fn initial_model_failures_and_cancellation_remain_errors() {
     assert!(result.unwrap_err().to_string().contains("cancelled"));
 }
 
+#[path = "platform_early_tests.rs"]
+mod early;
 #[path = "platform_recovery_tests.rs"]
 mod recovery;
 
@@ -1233,4 +1304,606 @@ async fn a_link_the_model_made_up_is_refused_and_never_attached() {
     assert!(image_links(&requests[2]).is_empty());
     let refused = serde_json::to_string(&requests[2]).unwrap();
     assert!(refused.contains("no_viewable_image"));
+}
+
+const TURN_REQUEST: &str = "Inspect every page and save the report.";
+const LATE_CONTEXT: &str = "The owner prefers short reports.";
+
+/// A long-running bot turn that carries host context and triage hints, as a bot run starts one,
+/// on a host whose browser moves with every call.
+async fn run_bot_turn<F: Fn(String) + Send + Sync + 'static>(
+    client: &Client,
+    rounds: usize,
+    turn_context: &str,
+    history: Vec<ChatMessage>,
+    tool_delay: Duration,
+    on_frame: Option<F>,
+) -> String {
+    let bridge = Arc::new(Bridge {
+        cancelled: client.0.cancelled.clone(),
+        tool_delay,
+        surface_events: Some(Mutex::default()),
+        ..Default::default()
+    });
+    let hints = TurnHints::settled(super::super::turn_hints::Hints {
+        effort: Some(super::super::turn_hints::TurnEffort::Low),
+        late_context: vec![LATE_CONTEXT.into()],
+        ..Default::default()
+    });
+    PlatformCopilot::new(
+        Arc::new(FlowLikeState::new(
+            FlowLikeConfig::new(),
+            HTTPClient::new_without_refetch(),
+        )),
+        None,
+    )
+    .with_tool_specs(vec![find_global_tool_spec("list_apps").unwrap()])
+    .with_tool_rounds(rounds)
+    .with_long_running()
+    .with_turn_context(turn_context.into())
+    .with_turn_hints(hints)
+    .chat_with_client(
+        PlatformSurface::Orchestrator,
+        "Help the owner.".into(),
+        TURN_REQUEST.into(),
+        None,
+        history,
+        "scripted".into(),
+        client,
+        None,
+        bridge,
+        None,
+        on_frame,
+    )
+    .await
+    .unwrap()
+}
+
+fn turn_requests(client: &Client) -> Vec<CompletionRequest> {
+    client
+        .0
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|request| !is_checkpoint(request))
+        .cloned()
+        .collect()
+}
+
+/// A request's messages as role-tagged blocks, without the turn context, which only the requests
+/// of its own turn carry.
+fn wire_blocks(request: &CompletionRequest, turn_context: &str) -> Vec<String> {
+    let block = context::host_context_block(turn_context);
+    let tagged = |role: &str, item: String| format!("{role}: {item}");
+    request
+        .chat_history
+        .iter()
+        .flat_map(|message| match message {
+            rig::message::Message::System { content } => {
+                vec![tagged("system", content.clone())]
+            }
+            rig::message::Message::User { content } => content
+                .iter()
+                .filter(|item| !matches!(item, UserContent::Text(text) if text.text == block))
+                .map(|item| tagged("user", serde_json::to_string(item).unwrap()))
+                .collect(),
+            rig::message::Message::Assistant { content, .. } => content
+                .iter()
+                .map(|item| tagged("assistant", serde_json::to_string(item).unwrap()))
+                .collect(),
+        })
+        .collect()
+}
+
+/// The first block of the newest user message that holds the turn's request.
+fn turn_opening(request: &CompletionRequest) -> Option<UserContent> {
+    let messages: Vec<_> = request.chat_history.iter().collect();
+    messages
+        .into_iter()
+        .rev()
+        .find_map(|message| match message {
+            rig::message::Message::User { content }
+                if content.iter().any(
+                    |item| matches!(item, UserContent::Text(text) if text.text == TURN_REQUEST),
+                ) =>
+            {
+                content.iter().next().cloned()
+            }
+            _ => None,
+        })
+}
+
+#[tokio::test]
+async fn every_request_of_a_turn_extends_the_one_before() {
+    let first = Client::new(vec![
+        call("first", "list_apps", json!({})),
+        call("second", "list_apps", json!({})),
+        call("third", "list_apps", json!({})),
+        text("Verified all pages."),
+    ]);
+    let answer = run_bot_turn(
+        &first,
+        3,
+        "It is 09:30.",
+        Vec::new(),
+        Duration::ZERO,
+        None::<fn(String)>,
+    )
+    .await;
+    assert!(answer.starts_with("Verified all pages."));
+    let requests = turn_requests(&first);
+    assert_eq!(requests.len(), 4);
+    let block = context::host_context_block("It is 09:30.");
+    for request in &requests {
+        assert_eq!(
+            turn_opening(request),
+            Some(UserContent::text(block.clone()))
+        );
+        let sent = serde_json::to_string(request).unwrap();
+        assert_eq!(sent.matches("It is 09:30.").count(), 1);
+        assert_eq!(sent.matches(LATE_CONTEXT).count(), 1);
+    }
+    for (index, pair) in requests.windows(2).enumerate() {
+        let before = wire_blocks(&pair[0], "It is 09:30.");
+        let after = wire_blocks(&pair[1], "It is 09:30.");
+        assert!(
+            after.len() > before.len(),
+            "request {} sent less",
+            index + 1
+        );
+        assert_eq!(
+            after[..before.len()],
+            before[..],
+            "request {} changed what request {index} sent",
+            index + 1
+        );
+    }
+    for (index, request) in requests.iter().enumerate() {
+        let sent = serde_json::to_string(request).unwrap();
+        assert_eq!(
+            sent.matches(SURFACE_NOTE_LEAD).count(),
+            index,
+            "request {index} carries one surface note per earlier round"
+        );
+    }
+    assert_eq!(requests[3].tools, requests[2].tools);
+    assert!(matches!(
+        requests[3].tool_choice,
+        Some(rig::message::ToolChoice::None)
+    ));
+    assert!(
+        requests[..3]
+            .iter()
+            .all(|request| request.tool_choice.is_none())
+    );
+
+    let mut history = Vec::from(exchange(&answer));
+    history[0].content = TURN_REQUEST.into();
+    let second = Client::new(vec![text("Still verified.")]);
+    run_bot_turn(
+        &second,
+        3,
+        "It is 10:00.",
+        history,
+        Duration::ZERO,
+        None::<fn(String)>,
+    )
+    .await;
+    let next = turn_requests(&second).remove(0);
+    let opened = wire_blocks(&requests[0], "It is 09:30.");
+    let own = opened
+        .iter()
+        .position(|block| block.contains(TURN_REQUEST))
+        .unwrap();
+    assert_eq!(
+        wire_blocks(&next, "It is 10:00.")[..=own],
+        opened[..=own],
+        "the next turn does not start with the history the last one sent"
+    );
+    let sent = serde_json::to_string(&next).unwrap();
+    assert!(!sent.contains("09:30"), "a turn's context was replayed");
+    assert_eq!(
+        turn_opening(&next),
+        Some(UserContent::text(context::host_context_block(
+            "It is 10:00."
+        )))
+    );
+}
+
+#[test]
+fn only_openai_responses_takes_the_turn_context_as_a_system_message() {
+    let provider = |name: &str, surface: Option<ModelApiSurface>| ModelProvider {
+        provider_name: name.into(),
+        model_id: None,
+        version: None,
+        api_surface: surface,
+        params: None,
+    };
+    for (configured, placement) in [
+        (
+            Some(provider("openai", None)),
+            ContextPlacement::SystemMessage,
+        ),
+        (
+            Some(provider("openai", Some(ModelApiSurface::Responses))),
+            ContextPlacement::SystemMessage,
+        ),
+        (
+            Some(provider("openai", Some(ModelApiSurface::ChatCompletions))),
+            ContextPlacement::UserBlock,
+        ),
+        (
+            Some(provider("anthropic", None)),
+            ContextPlacement::UserBlock,
+        ),
+        (
+            Some(provider("openrouter", None)),
+            ContextPlacement::UserBlock,
+        ),
+        (Some(provider("ollama", None)), ContextPlacement::UserBlock),
+        (None, ContextPlacement::UserBlock),
+    ] {
+        assert_eq!(
+            context_placement(configured.as_ref()),
+            placement,
+            "{configured:?}"
+        );
+    }
+}
+
+#[test]
+fn the_system_message_placement_follows_the_turn_request() {
+    let turn_context =
+        TurnContext::new("It is 09:30.".into(), ContextPlacement::SystemMessage).unwrap();
+    let mut prompt = rig::message::Message::user(TURN_REQUEST);
+    let mut history = vec![rig::message::Message::assistant("Earlier reply.")];
+    turn_context.place(TURN_REQUEST, &mut prompt, &mut history);
+    assert_eq!(prompt, rig::message::Message::system("It is 09:30."));
+    assert_eq!(history[1], rig::message::Message::user(TURN_REQUEST));
+
+    let mut prompt = rig::message::Message::user("Tool results");
+    let mut history = vec![
+        rig::message::Message::user(TURN_REQUEST),
+        rig::message::Message::assistant("Calling a tool."),
+    ];
+    turn_context.place(TURN_REQUEST, &mut prompt, &mut history);
+    assert_eq!(history[1], rig::message::Message::system("It is 09:30."));
+    assert_eq!(prompt, rig::message::Message::user("Tool results"));
+}
+
+#[test]
+fn recalled_memory_follows_the_conversation_and_its_guidance_stays() {
+    let sections = "\n\n## RELEVANT MEMORY\nFacts you remembered that may help:\n- Likes tea\n\n\n## MEMORY\nYou have your own persistent memory.";
+    let (recalled, guidance) = split_memory_sections(sections);
+    assert!(recalled.contains("Likes tea"));
+    assert!(!recalled.contains("persistent memory"));
+    assert_eq!(
+        guidance,
+        "\n\n## MEMORY\nYou have your own persistent memory."
+    );
+    assert_eq!(split_memory_sections(""), ("", ""));
+}
+
+/// The first request of a bot turn whose memory recalled `fact`, as `chat` hands recall over.
+async fn turn_recalling(fact: &str) -> CompletionRequest {
+    let client = Client::new(vec![text("Noted.")]);
+    let sections = format!(
+        "\n\n## RELEVANT MEMORY\nFacts you remembered that may help:\n- {fact}\n\n\n## MEMORY\nYou have your own persistent memory."
+    );
+    PlatformCopilot::new(
+        Arc::new(FlowLikeState::new(
+            FlowLikeConfig::new(),
+            HTTPClient::new_without_refetch(),
+        )),
+        None,
+    )
+    .with_tool_specs(vec![find_global_tool_spec("list_apps").unwrap()])
+    .with_tool_rounds(8)
+    .with_long_running()
+    .with_turn_context("It is 09:30.".into())
+    .chat_with_model(
+        PlatformSurface::Orchestrator,
+        "Help the owner.".into(),
+        TURN_REQUEST.into(),
+        None,
+        Vec::new(),
+        "scripted".into(),
+        &client,
+        None,
+        ModelContext {
+            start: TurnStart {
+                memory: Some(sections),
+                ..TurnStart::default()
+            },
+            ..ModelContext::default()
+        },
+        Arc::new(Bridge::default()),
+        None,
+        None::<fn(String)>,
+    )
+    .await
+    .unwrap();
+    turn_requests(&client).remove(0)
+}
+
+/// The system prompt as a request sends it, wherever the provider client put it.
+fn system_text(request: &CompletionRequest) -> String {
+    request
+        .preamble
+        .iter()
+        .cloned()
+        .chain(
+            request
+                .chat_history
+                .iter()
+                .filter_map(|message| match message {
+                    rig::message::Message::System { content } => Some(content.clone()),
+                    _ => None,
+                }),
+        )
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[tokio::test]
+async fn turns_that_recall_different_memories_share_one_system_prompt() {
+    let tea = turn_recalling("Likes tea").await;
+    let coffee = turn_recalling("Likes coffee").await;
+    let system = system_text(&tea);
+    assert_eq!(system, system_text(&coffee));
+    assert!(!system.contains("Likes tea"));
+    assert!(serde_json::to_string(&tea).unwrap().contains("Likes tea"));
+    let memory = system.find("## MEMORY").unwrap();
+    assert!(system.find(WORK_PLAN_PROMPT).unwrap() < memory);
+    assert!(system.find(call_refs::CALL_REFERENCES_PROMPT).unwrap() < memory);
+}
+
+#[test]
+fn the_turn_request_is_found_in_its_checkpoint_but_never_in_tool_results() {
+    let folded = context::checkpoint_message(TURN_REQUEST, &[], "Inspected two pages.", &[]);
+    assert!(context::opens_turn(&folded, TURN_REQUEST));
+    assert!(!context::opens_turn(
+        &context::checkpoint_message("Another request", &[], "Done.", &[]),
+        TURN_REQUEST
+    ));
+    assert!(context::opens_turn(
+        &rig::message::Message::user(TURN_REQUEST),
+        TURN_REQUEST
+    ));
+    let results = rig::message::Message::User {
+        content: OneOrMany::many(vec![
+            UserContent::text(TURN_REQUEST),
+            UserContent::tool_result("call", OneOrMany::one(ToolResultContent::text("[]"))),
+        ])
+        .unwrap(),
+    };
+    assert!(!context::opens_turn(&results, TURN_REQUEST));
+}
+
+#[test]
+fn a_round_note_equal_to_the_last_of_its_kind_is_not_added_again() {
+    let mut prompt = rig::message::Message::user(TURN_REQUEST);
+    let mut history = Vec::new();
+    let note = || turn_budget_note(3, 3, None);
+    add_round_note(&mut prompt, &mut history, note(), BUDGET_NOTE_LEAD);
+    add_round_note(&mut prompt, &mut history, note(), BUDGET_NOTE_LEAD);
+    add_round_note(
+        &mut prompt,
+        &mut history,
+        turn_budget_note(2, 3, None),
+        BUDGET_NOTE_LEAD,
+    );
+    let sent = serde_json::to_string(&prompt).unwrap();
+    assert_eq!(sent.matches("Turn budget:").count(), 2);
+    assert!(history.is_empty());
+}
+
+/// Where a bot turn's time goes with a provider that writes 40 tokens a second and tools that take
+/// 300 ms. Run with `--ignored --nocapture`.
+#[tokio::test]
+#[ignore = "latency bench: prints per-phase timings"]
+async fn bot_turn_latency_bench() {
+    use super::super::stream::frame_tag;
+    let words = |text: &str| -> Vec<RawStreamingChoice<()>> {
+        text.split_inclusive(' ')
+            .map(|word| RawStreamingChoice::Message(word.into()))
+            .collect()
+    };
+    let mut rounds = Vec::new();
+    for index in 0..4 {
+        let mut round = words("I will look at the next page of the inventory now. ");
+        round.extend(call(&format!("call-{index}"), "list_apps", json!({})));
+        rounds.push(round);
+    }
+    rounds.push(words(
+        "Every page is verified and the report is saved to workspace/report.txt.",
+    ));
+    let mut client = Client::new(rounds);
+    client.0.pace = Some(Duration::from_millis(25));
+    let frames = Arc::new(Mutex::new(Vec::<(u128, String)>::new()));
+    let sink = frames.clone();
+    let started = std::time::Instant::now();
+    run_bot_turn(
+        &client,
+        8,
+        "It is 09:30.",
+        Vec::new(),
+        Duration::from_millis(300),
+        Some(move |frame: String| {
+            sink.lock()
+                .unwrap()
+                .push((started.elapsed().as_millis(), frame))
+        }),
+    )
+    .await;
+    println!("turn: {} ms", started.elapsed().as_millis());
+    let mut round_started = 0;
+    let mut first_text = None;
+    for (at, frame) in frames.lock().unwrap().iter() {
+        match frame_tag(frame) {
+            None if first_text.is_none() => first_text = Some(*at),
+            Some("tool_start") => {
+                println!(
+                    "model round: first text after {} ms, tool call after {} ms",
+                    first_text.unwrap_or(*at) - round_started,
+                    at - round_started
+                );
+                first_text = None;
+            }
+            Some("tool_end") => {
+                let end: Value = serde_json::from_str(
+                    frame
+                        .strip_prefix("<tool_end>")
+                        .and_then(|body| body.strip_suffix("</tool_end>"))
+                        .unwrap(),
+                )
+                .unwrap();
+                println!(
+                    "tool {}: dispatch {} ms, run {} ms, done at {at} ms",
+                    end["tool_call_id"], end["dispatch_ms"], end["duration_ms"]
+                );
+                round_started = *at;
+            }
+            _ => {}
+        }
+    }
+    println!(
+        "answer round: first text after {} ms",
+        first_text.map_or(0, |at| at - round_started)
+    );
+    fan_out_round_bench().await;
+}
+
+/// A call streamed as a provider writes it: its name, its arguments in `pieces` chunks, then the
+/// finished call.
+fn streamed_call(
+    id: &str,
+    name: &str,
+    arguments: Value,
+    pieces: usize,
+) -> Vec<RawStreamingChoice<()>> {
+    let delta = |content| RawStreamingChoice::ToolCallDelta {
+        id: id.into(),
+        internal_call_id: id.into(),
+        content,
+    };
+    let text = arguments.to_string();
+    let chars: Vec<char> = text.chars().collect();
+    let size = chars.len().div_ceil(pieces.max(1)).max(1);
+    let mut chunks = vec![delta(ToolCallDeltaContent::Name(name.into()))];
+    chunks.extend(
+        chars
+            .chunks(size)
+            .map(|piece| delta(ToolCallDeltaContent::Delta(piece.iter().collect()))),
+    );
+    chunks.extend(call(id, name, arguments));
+    chunks
+}
+
+/// One round with two reads and one research call, written at 40 chunks a second, with reads
+/// that take 300 ms and a researcher that writes for about a second.
+async fn fan_out_round_bench() {
+    use super::super::stream::frame_tag;
+    let words = |text: &str| -> Vec<RawStreamingChoice<()>> {
+        text.split_inclusive(' ')
+            .map(|word| RawStreamingChoice::Message(word.into()))
+            .collect()
+    };
+    let mut inventory = words("I will list the apps first. ");
+    inventory.extend(streamed_call("inventory", "list_apps", json!({}), 1));
+    let mut fan_out = words("Now I read both apps and research the market. ");
+    fan_out.extend(streamed_call(
+        "read-a",
+        "list_apps",
+        json!({"query": "alpha"}),
+        4,
+    ));
+    fan_out.extend(streamed_call(
+        "read-b",
+        "list_apps",
+        json!({"query": "beta"}),
+        4,
+    ));
+    fan_out.extend(streamed_call(
+        "research",
+        RESEARCH_AGENT_TOOL,
+        json!({
+            "question": "How large is the market for hexagonal spatial indexes in logistics software this year?",
+            "context": "The owner compares two inventory apps and needs a market size to decide which one to extend."
+        }),
+        24,
+    ));
+    let findings = words(
+        "The market is small but growing quickly, and most logistics vendors index with square grids or geohashes today. ",
+    );
+    let answer = words("Both apps are listed and the market research is in.");
+    let mut client = Client::new(vec![inventory, fan_out, findings, answer]);
+    client.0.pace = Some(Duration::from_millis(25));
+    let bridge = Arc::new(Bridge {
+        calls: AtomicUsize::new(0),
+        cancellation_checks: AtomicUsize::new(0),
+        cancelled: client.0.cancelled.clone(),
+        large_results: false,
+        steering: Mutex::new(Vec::new()),
+        tool_delay: Duration::from_millis(300),
+        ..Default::default()
+    });
+    let frames = Arc::new(Mutex::new(Vec::<(u128, String)>::new()));
+    let sink = frames.clone();
+    let started = std::time::Instant::now();
+    PlatformCopilot::new(
+        Arc::new(FlowLikeState::new(
+            FlowLikeConfig::new(),
+            HTTPClient::new_without_refetch(),
+        )),
+        None,
+    )
+    .with_tool_specs(vec![
+        find_global_tool_spec("list_apps").unwrap(),
+        find_global_tool_spec(RESEARCH_AGENT_TOOL).unwrap(),
+    ])
+    .with_tool_rounds(8)
+    .with_long_running()
+    .chat_with_client(
+        PlatformSurface::Orchestrator,
+        "Help the owner.".into(),
+        TURN_REQUEST.into(),
+        None,
+        Vec::new(),
+        "scripted".into(),
+        &client,
+        None,
+        bridge,
+        None,
+        Some(move |frame: String| {
+            sink.lock()
+                .unwrap()
+                .push((started.elapsed().as_millis(), frame))
+        }),
+    )
+    .await
+    .unwrap();
+    println!("fan-out turn: {} ms", started.elapsed().as_millis());
+    let mut after_tools = true;
+    for (at, frame) in frames.lock().unwrap().iter() {
+        match frame_tag(frame) {
+            Some(tag @ ("tool_start" | "tool_end")) => {
+                let body: Value = serde_json::from_str(
+                    frame
+                        .strip_prefix(&format!("<{tag}>"))
+                        .and_then(|body| body.strip_suffix(&format!("</{tag}>")))
+                        .unwrap(),
+                )
+                .unwrap();
+                println!("{at:>6} ms {tag} {}", body["tool_call_id"]);
+                after_tools = true;
+            }
+            None if after_tools => {
+                println!("{at:>6} ms text");
+                after_tools = false;
+            }
+            _ => {}
+        }
+    }
 }

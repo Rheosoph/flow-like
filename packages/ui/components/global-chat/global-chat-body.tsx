@@ -23,7 +23,9 @@ import { useAuth } from "react-oidc-context";
 import { toast } from "sonner";
 import { useOrg } from "../../hooks/use-bot-teams";
 import { useBotLabels } from "../../hooks/use-bots";
+import { useDictation } from "../../hooks/use-dictation";
 import { inboxKeys } from "../../hooks/use-inbox";
+import { useIsMobile } from "../../hooks/use-mobile";
 import {
 	IBitTypes,
 	IRole,
@@ -65,11 +67,13 @@ import {
 	sendInteractiveMessage,
 	webInteractiveBody,
 } from "../../state/global-chat/bot-inbox";
+import { warmActiveBotChat } from "../../state/global-chat/bot-turn-warm";
 import { takeCompactionRequest } from "../../state/global-chat/compaction-request";
 import {
 	ASSISTANT_BOT_ID,
 	answersInThisChat,
 	conversationBotId,
+	conversationChatId,
 	currentConversationId,
 	desktopChatBotArgs,
 	isBotConversation,
@@ -127,6 +131,10 @@ import {
 } from "../../state/global-chat/global-chat-stream";
 import { runGlobalChatTool } from "../../state/global-chat/global-chat-tool-registry";
 import { webGlobalChatStart } from "../../state/global-chat/global-chat-web-transport";
+import {
+	stageInlineAppPage,
+	unstageInlineAppPage,
+} from "../../state/global-chat/inline-app-page-stage";
 import { useFollowBotChat } from "../../state/global-chat/use-follow-bot-chat";
 import {
 	type VoiceSend,
@@ -180,6 +188,10 @@ import { BotReplyNote } from "./bot-reply-note";
 import { useChatActivityVisible } from "./chat-activity";
 import { InlineAppChatCard } from "./inline-app-chat-card";
 import { InlineAppPageCard } from "./inline-app-page-card";
+import {
+	InlineAppPagePreviewCard,
+	ParkedAppPagePill,
+} from "./inline-app-page-preview-card";
 import { InlineAppSurfaceCard } from "./inline-app-surface-card";
 import { InlineToolPrompt, ToolPromptElsewhere } from "./inline-tool-prompt";
 import {
@@ -188,6 +200,11 @@ import {
 	selectedModelLabel,
 } from "./model-selection";
 import { PendingComponentsCard } from "./pending-components-card";
+import {
+	PhoneAppPageStage,
+	usePhoneAppPageStage,
+	usePhoneAppPageStageHost,
+} from "./phone-app-page-stage";
 import { useHydrateAgentSelection } from "./use-agent-persistence";
 import {
 	type GlobalChatBotView,
@@ -272,6 +289,14 @@ interface InlineCardSources {
 	onCloseSurface: (id: string) => void;
 	onCloseChat: (id: string) => void;
 	compact: boolean;
+	/** On a phone a page shows as a card in its reply that opens it full screen. */
+	phonePages?: PhonePageCards;
+}
+
+interface PhonePageCards {
+	stagedPageId: string | null;
+	onOpen: (page: InlineAppPage) => void;
+	onClose: (page: InlineAppPage) => void;
 }
 
 interface InlineCardLayout {
@@ -298,8 +323,22 @@ function layoutInlineCards(
 		if (entries) entries.push(entry);
 		else layout.byMessage.set(messageId, [entry]);
 	};
-	const { compact } = sources;
+	const { compact, phonePages } = sources;
 	for (const page of sources.pages) {
+		if (phonePages) {
+			place(
+				page,
+				<InlineAppPagePreviewCard
+					key={page.id}
+					page={page}
+					staged={phonePages.stagedPageId === page.id}
+					onOpen={phonePages.onOpen}
+					onClose={phonePages.onClose}
+				/>,
+			);
+			continue;
+		}
+		if (page.closed) continue;
 		place(
 			page,
 			<InlineAppPageCard
@@ -345,6 +384,8 @@ interface GlobalChatBodyProps {
 	 * Flux's. Omitted, the surface shows whichever conversation is active.
 	 */
 	botId?: string | null;
+	/** The dock's further chat with its bot (its inbox conversation); unset is the bot's main chat. */
+	chatId?: string | null;
 	/** The bot's pill floats over the top: the transcript starts below it and scrolls under it. */
 	pillInset?: boolean;
 }
@@ -359,6 +400,7 @@ export function GlobalChatBody({
 	variant = "page",
 	onDraftChange,
 	botId: dockBotId,
+	chatId: dockChatId = null,
 	pillInset = false,
 }: GlobalChatBodyProps) {
 	const { t, i18n } = useTranslation("chat");
@@ -418,6 +460,7 @@ export function GlobalChatBody({
 	const voiceLocalOnly = Boolean(
 		chatBot.bot?.capabilities?.includes("encryption"),
 	);
+	const dictate = useDictation({ bot: chatBot.bot });
 	const noteBotId = chatBot.bot?.id ?? chatBot.botId;
 	const { org, available: teamsAvailable } = useOrg();
 	const botLabels = useBotLabels();
@@ -505,6 +548,44 @@ export function GlobalChatBody({
 	const removeInlineAppChat = useGlobalChatStore((s) => s.removeInlineAppChat);
 	const inlineAppPages = useGlobalChatStore((s) => s.inlineAppPages);
 	const removeInlineAppPage = useGlobalChatStore((s) => s.removeInlineAppPage);
+	const closeInlineAppPage = useGlobalChatStore((s) => s.closeInlineAppPage);
+	const reopenInlineAppPage = useGlobalChatStore((s) => s.reopenInlineAppPage);
+	const phone = useIsMobile();
+	const stagedPage = usePhoneAppPageStage(phone);
+	const drawsStage = usePhoneAppPageStageHost(phone);
+	const openPhonePage = useCallback(
+		(page: InlineAppPage) => {
+			if (page.closed) reopenInlineAppPage(page.id);
+			stageInlineAppPage(page.id);
+		},
+		[reopenInlineAppPage],
+	);
+	const closePhonePage = useCallback(
+		(page: InlineAppPage) => {
+			unstageInlineAppPage(page.id);
+			closeInlineAppPage(page.id);
+		},
+		[closeInlineAppPage],
+	);
+	const showChatBehindPage = useCallback(() => unstageInlineAppPage(), []);
+	const phonePages = useMemo<PhonePageCards | undefined>(
+		() =>
+			phone
+				? {
+						stagedPageId: stagedPage?.id ?? null,
+						onOpen: openPhonePage,
+						onClose: closePhonePage,
+					}
+				: undefined,
+		[phone, stagedPage?.id, openPhonePage, closePhonePage],
+	);
+	const parkedPage = useMemo(
+		() =>
+			phone && !stagedPage
+				? inlineAppPages.findLast((page) => !page.closed)
+				: undefined,
+		[phone, stagedPage, inlineAppPages],
+	);
 	const inlineAppSurfaces = useGlobalChatStore((s) => s.inlineAppSurfaces);
 	const removeInlineAppSurface = useGlobalChatStore(
 		(s) => s.removeInlineAppSurface,
@@ -607,6 +688,15 @@ export function GlobalChatBody({
 	// Embedding models available in the current profile power profile-scoped memory (opt-in).
 	const backend = useBackend();
 	registerBotInbox(backend.inboxState ?? null);
+	const botsBackend = backend.botState;
+	const warmOnDraft = useCallback(
+		(draft: string) => {
+			onDraftChange?.(draft);
+			if (draft.trim() && answersHereRef.current)
+				warmActiveBotChat(botsBackend, activeConversationId);
+		},
+		[onDraftChange, botsBackend, activeConversationId],
+	);
 	const settingsProfile = useInvoke(
 		backend.userState.getSettingsProfile,
 		backend.userState,
@@ -941,7 +1031,7 @@ export function GlobalChatBody({
 			// user previously dismissed the dock, later agent/navigation activity may show it again.
 			if (variant === "page") state.enableOverlayAutoOpen();
 
-			// A bot's one conversation is named after the bot, so its activity reads as the bot's.
+			// A bot's chats are named after the bot, so their activity reads as the bot's.
 			const sessionTitle = isBotConversation(sessionId)
 				? botName || trimmed
 				: trimmed || "Image message";
@@ -1271,7 +1361,8 @@ export function GlobalChatBody({
 			return (
 				answersHereRef.current &&
 				conversationBotId(state.activeConversationId) === dockBotId &&
-				botHasInboxHistory(dockBotId) &&
+				conversationChatId(state.activeConversationId) === dockChatId &&
+				botHasInboxHistory(state.activeConversationId) &&
 				!isGlobalChatAtRunCapacity(state, state.activeConversationId)
 			);
 		};
@@ -1288,7 +1379,7 @@ export function GlobalChatBody({
 				),
 			),
 		);
-	}, [dockBotId, sendPreparedMessage]);
+	}, [dockBotId, dockChatId, sendPreparedMessage]);
 	const sendMessage = useCallback(
 		async (
 			content: string,
@@ -1587,6 +1678,27 @@ export function GlobalChatBody({
 		[activeRuns, t],
 	);
 
+	const pageWorking =
+		preparingReplies.length > 0 ||
+		activeRuns.some((run) => run.status === "streaming");
+	const pageLiveMessages = useMemo(
+		() => activeRuns.flatMap((run) => (run.message ? [run.message] : [])),
+		[activeRuns],
+	);
+	const sendFromPageDock = useCallback(
+		async (content: string) => {
+			if (activeRuns.some((run) => run.status === "streaming"))
+				return handleSteer(content);
+			await sendMessage(content);
+			return true;
+		},
+		[activeRuns, handleSteer, sendMessage],
+	);
+	const stopFromPageDock = useCallback(() => {
+		for (const run of activeRuns)
+			if (run.status === "streaming") handleStopRun(run.runId);
+	}, [activeRuns, handleStopRun]);
+
 	// Auto-send a pending draft exactly once — handed off from the landing hero bar or attached to
 	// a surface's requestOpenAssistant(prompt). Subscribing to the draft (instead of running only on
 	// mount) lets it fire in BOTH variants, including when the overlay body is already mounted;
@@ -1653,11 +1765,15 @@ export function GlobalChatBody({
 		// requests) name none, so Flux takes them. The overlay switches to that bot itself, a dock
 		// waits until the Bots tab shows it.
 		const draftBotId = pendingDraft.botId ?? null;
+		const draftChatId =
+			draftBotId === null ? null : (pendingDraft.chatId ?? null);
 		if (
 			chatBot.botId !== draftBotId ||
-			(pinnedToDock && dockBotId !== draftBotId)
+			conversationChatId(activeConversationId) !== draftChatId ||
+			(pinnedToDock && (dockBotId !== draftBotId || dockChatId !== draftChatId))
 		) {
-			if (!pinnedToDock) void switchGlobalChatBot(draftBotId);
+			if (!pinnedToDock)
+				void switchGlobalChatBot(draftBotId, { chatId: draftChatId });
 			return;
 		}
 		if (
@@ -1679,8 +1795,10 @@ export function GlobalChatBody({
 		draftReady,
 		activeRuns.length,
 		chatBot.botId,
+		activeConversationId,
 		pinnedToDock,
 		dockBotId,
+		dockChatId,
 		consumeDraft,
 		setSelectedModelId,
 	]);
@@ -1741,11 +1859,13 @@ export function GlobalChatBody({
 					onCloseSurface: removeInlineAppSurface,
 					onCloseChat: removeInlineAppChat,
 					compact,
+					phonePages,
 				},
 				transcriptMessageIds,
 			),
 		[
 			compact,
+			phonePages,
 			inlineAppChats,
 			inlineAppPages,
 			inlineAppSurfaces,
@@ -1789,11 +1909,12 @@ export function GlobalChatBody({
 			<BotChatActions
 				chatBot={chatBot}
 				defaultModelLabel={defaultModelLabel}
+				chooseModel={!isAgent}
 				onOpenSettings={openSettings}
 				canCompact={answersHere}
 			/>
 		),
-		[chatBot, defaultModelLabel, openSettings, answersHere],
+		[chatBot, defaultModelLabel, isAgent, openSettings, answersHere],
 	);
 
 	const openAppId = useOpenAppId();
@@ -1839,13 +1960,51 @@ export function GlobalChatBody({
 
 	const chipsShown = Boolean(boardSurface || flowscriptWorkspace);
 	const pillOverTranscript = pillInset && !chipsShown;
+	// While a page fills the phone, a tool approval moves into its dock so it is never answered
+	// behind the page.
+	const stageShown = Boolean(stagedPage && drawsStage);
+	const chatPrompt =
+		(stageShown ? undefined : promptSlot) ??
+		(hostedTurnText ? (
+			<output aria-live="polite" className="block px-1">
+				<ThinkingIndicator text={hostedTurnText} />
+			</output>
+		) : undefined);
+	const inlinePrompt =
+		parkedPage || chatPrompt ? (
+			<div className="flex flex-col gap-2">
+				{parkedPage && (
+					<ParkedAppPagePill
+						page={parkedPage}
+						onOpen={openPhonePage}
+						onClose={closePhonePage}
+					/>
+				)}
+				{chatPrompt}
+			</div>
+		) : undefined;
 
 	return (
 		<div
 			onPointerDownCapture={handlePageInteraction}
 			onKeyDownCapture={handlePageInteraction}
+			inert={stageShown ? true : undefined}
 			className="flex flex-col flex-1 min-h-0 w-full h-full"
 		>
+			{stagedPage && stageShown && (
+				<PhoneAppPageStage
+					key={stagedPage.id}
+					page={stagedPage}
+					bot={chatBot}
+					working={pageWorking}
+					liveMessages={pageLiveMessages}
+					prompt={promptSlot}
+					onSend={sendFromPageDock}
+					onStop={stopFromPageDock}
+					onShowChat={showChatBehindPage}
+					onClose={closePhonePage}
+				/>
+			)}
 			{chipsShown && (
 				<header
 					className={cn(
@@ -1945,7 +2104,7 @@ export function GlobalChatBody({
 									sessionId={activeConversationId}
 									messages={messages}
 									onSendMessage={handleSendMessage}
-									onDraftChange={onDraftChange}
+									onDraftChange={warmOnDraft}
 									isStreamActive={isStreaming || preparingReplies.length > 0}
 									loadingText={preparingReplyText}
 									// Supplying this is what unlocks the composer: sends are never
@@ -1955,6 +2114,7 @@ export function GlobalChatBody({
 									thinking={thinkingPicker}
 									composerActions={composerActions}
 									attachSources={attachSources}
+									dictate={dictate}
 									activeInteractions={activeInteractions}
 									onRespondToInteraction={handleRespondToInteraction}
 									onMessageUpdate={handleMessageUpdate}
@@ -1962,14 +2122,7 @@ export function GlobalChatBody({
 									showAiDisclosure
 									inlineContent={inlineArtifacts}
 									messageInlineContent={inlineCards.byMessage}
-									inlinePrompt={
-										promptSlot ??
-										(hostedTurnText ? (
-											<output aria-live="polite" className="block px-1">
-												<ThinkingIndicator text={hostedTurnText} />
-											</output>
-										) : undefined)
-									}
+									inlinePrompt={inlinePrompt}
 									group={botNotes}
 								/>
 							</MessageVoicesProvider>

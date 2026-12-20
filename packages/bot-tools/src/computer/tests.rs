@@ -17,15 +17,54 @@ struct FakeScreen {
     launches: Mutex<Vec<(String, Vec<String>)>>,
     reads: Mutex<Vec<TextRead>>,
     text: Mutex<String>,
+    /// The focused window's title; Notes when unset.
+    front: Mutex<Option<String>>,
+    /// The focused window's app; notes when unset.
+    app: Mutex<Option<String>>,
+    /// The picture a screenshot returns; a stub that is no image when unset.
+    png: Mutex<Option<Vec<u8>>>,
+    /// The focused window's controls on each `ui_tree` call in turn; the last one stays.
+    trees: Mutex<Vec<UiNode>>,
+    tree_reads: Mutex<Vec<Option<String>>>,
 }
 
 type TextRead = (TextSource, Option<(f64, f64)>);
+
+fn ui(role: &str, name: &str, children: Vec<UiNode>) -> UiNode {
+    UiNode {
+        role: role.into(),
+        name: name.into(),
+        children,
+        ..UiNode::default()
+    }
+}
+
+fn compose(to: &str, extra: Vec<UiNode>) -> UiNode {
+    let mut body = vec![
+        UiNode {
+            role: "text_field".into(),
+            name: "To".into(),
+            value: Some(to.into()),
+            states: vec!["focused".into()],
+            ..UiNode::default()
+        },
+        ui("button", "Send", vec![]),
+    ];
+    body.extend(extra);
+    ui("window", "New Message", vec![ui("group", "", body)])
+}
 
 #[async_trait]
 impl ComputerBackend for FakeScreen {
     async fn screenshot(&self) -> Result<Screen> {
         *self.shots.lock().unwrap() += 1;
-        Ok(Screen::new(vec![0x89, b'P', b'N', b'G'], 1280, 800))
+        let png = self
+            .png
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or_else(|| vec![0x89, b'P', b'N', b'G']);
+        Ok(Screen::new(png, 1280, 800))
     }
 
     async fn act(&self, action: &ComputerAction) -> Result<String> {
@@ -43,10 +82,17 @@ impl ComputerBackend for FakeScreen {
     }
 
     async fn windows(&self) -> Result<Vec<WindowSummary>> {
+        let title = self.front.lock().unwrap().clone();
         Ok(vec![WindowSummary {
             id: "7".into(),
-            title: "Notes".into(),
-            app: Some("notes".into()),
+            title: title.unwrap_or_else(|| "Notes".into()),
+            app: Some(
+                self.app
+                    .lock()
+                    .unwrap()
+                    .clone()
+                    .unwrap_or_else(|| "notes".into()),
+            ),
             x: 0,
             y: 0,
             width: 400,
@@ -79,6 +125,19 @@ impl ComputerBackend for FakeScreen {
             text: self.text.lock().unwrap().clone(),
             method: TextMethod::Accessibility,
         })
+    }
+
+    async fn ui_tree(&self, window: Option<&str>, _depth: usize) -> Result<UiNode> {
+        self.tree_reads
+            .lock()
+            .unwrap()
+            .push(window.map(str::to_string));
+        let mut trees = self.trees.lock().unwrap();
+        match trees.len() {
+            0 => Err(not_supported("read the controls of a window")),
+            1 => Ok(trees[0].clone()),
+            _ => Ok(trees.remove(0)),
+        }
     }
 }
 
@@ -619,4 +678,362 @@ fn reading_and_pasting_tell_the_owner_what_happens() {
     let read = specs.iter().find(|s| s.name == COMPUTER_READ_TEXT).unwrap();
     assert_eq!(read.approval, crate::Approval::Ask);
     assert!(!read.mutating);
+    assert_eq!(
+        ask_message(COMPUTER_READ_TEXT, &json!({ "source": "ui" })).as_deref(),
+        Some("The bot wants to read the controls and text of the focused window on your screen.")
+    );
+    assert_eq!(
+        ask_message(
+            COMPUTER_READ_TEXT,
+            &json!({ "source": "ui", "window": "Mail" })
+        )
+        .as_deref(),
+        Some("The bot wants to read the controls and text of the window “Mail” on your screen.")
+    );
+}
+
+#[tokio::test]
+async fn a_ui_read_lists_the_controls_and_then_only_what_changed() {
+    let (screen, env) = setup().await;
+    *screen.trees.lock().unwrap() = vec![
+        compose("ann@", vec![]),
+        compose("ann@example.com", vec![ui("text", "Draft saved", vec![])]),
+        compose("ann@example.com", vec![ui("text", "Draft saved", vec![])]),
+    ];
+    let read = |args: Value| call(&env, COMPUTER_READ_TEXT, args);
+
+    let whole = read(json!({ "source": "ui", "changes": true })).await;
+    assert!(whole.is_ok(), "{:?}", whole.error);
+    assert_eq!(
+        whole.result["text"],
+        "- window \"New Message\"\n  - text_field \"To\" [focused]: ann@\n  - button \"Send\""
+    );
+    assert_eq!(whole.result["elements"], 3);
+    assert!(
+        whole.result["note"]
+            .as_str()
+            .unwrap()
+            .contains("No earlier ui read")
+    );
+    assert!(whole.images.is_empty());
+
+    let changed = read(json!({ "source": "ui", "changes": true })).await;
+    assert_eq!(
+        changed.result["changes"],
+        "~ text_field \"To\" [focused]: ann@example.com\n+ text \"Draft saved\""
+    );
+    assert!(changed.result.get("text").is_none());
+
+    let same = read(json!({ "source": "ui", "changes": true })).await;
+    assert_eq!(same.result["unchanged"], true);
+
+    let named = read(json!({ "source": "ui", "window": " Mail " })).await;
+    assert_eq!(named.result["window"], "Mail");
+    assert_eq!(
+        *screen.tree_reads.lock().unwrap(),
+        [None, None, None, Some("Mail".to_string())]
+    );
+    assert!(screen.reads.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn ui_reads_and_field_reads_refuse_each_others_arguments() {
+    let (screen, env) = setup().await;
+    *screen.trees.lock().unwrap() = vec![compose("ann@", vec![])];
+    for args in [
+        json!({ "source": "ui", "x": 5, "y": 6 }),
+        json!({ "source": "field", "window": "Mail" }),
+        json!({ "source": "selection", "changes": true }),
+    ] {
+        let outcome = call(&env, COMPUTER_READ_TEXT, args.clone()).await;
+        assert_eq!(
+            outcome.error.map(|e| e.code),
+            Some(crate::error::code::INVALID_ARGS),
+            "{args}"
+        );
+    }
+    assert!(screen.tree_reads.lock().unwrap().is_empty());
+    assert!(screen.reads.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn waiting_returns_once_the_controls_change() {
+    let (screen, env) = setup().await;
+    *screen.trees.lock().unwrap() = vec![
+        compose("ann@", vec![]),
+        compose("ann@", vec![ui("text", "Sending…", vec![])]),
+    ];
+    let outcome = call(&env, COMPUTER_WAIT, json!({ "ms": 8_000 })).await;
+    assert!(outcome.is_ok(), "{:?}", outcome.error);
+    assert_eq!(outcome.result["woke"], "controls_changed");
+    assert!(outcome.result["waited_ms"].as_u64().unwrap() < 3_000);
+    assert_eq!(outcome.images.len(), 1);
+}
+
+#[tokio::test]
+async fn waiting_until_an_element_shows_ignores_other_changes() {
+    let (screen, env) = setup().await;
+    *screen.trees.lock().unwrap() = vec![
+        compose("ann@", vec![]),
+        compose("ann@example.com", vec![]),
+        compose("ann@example.com", vec![ui("text", "Message sent", vec![])]),
+    ];
+    let outcome = call(
+        &env,
+        COMPUTER_WAIT,
+        json!({ "ms": 8_000, "until": "SENT", "on_change": false }),
+    )
+    .await;
+    assert_eq!(outcome.result["woke"], "appeared");
+    assert!(outcome.result["waited_ms"].as_u64().unwrap() < 3_000);
+    assert_eq!(screen.tree_reads.lock().unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn waiting_returns_once_another_window_comes_to_the_front() {
+    let (screen, env) = setup().await;
+    let screen_for_switch = screen.clone();
+    let switch = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        *screen_for_switch.front.lock().unwrap() = Some("Mail".into());
+    });
+    let outcome = call(&env, COMPUTER_WAIT, json!({ "ms": 8_000 })).await;
+    switch.await.unwrap();
+    assert_eq!(outcome.result["woke"], "window_changed");
+    assert!(outcome.result["waited_ms"].as_u64().unwrap() < 3_000);
+}
+
+#[tokio::test]
+async fn a_screen_that_cannot_be_watched_is_waited_on_the_whole_time() {
+    let (screen, env) = setup().await;
+    let outcome = call(&env, COMPUTER_WAIT, json!({ "ms": 600 })).await;
+    assert_eq!(outcome.result["woke"], "timeout");
+    assert!(outcome.result["waited_ms"].as_u64().unwrap() >= 600);
+    assert_eq!(screen.tree_reads.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_new_frontmost_window_is_reported_once() {
+    let (screen, env) = setup().await;
+    ok_call(&env, COMPUTER_SCREENSHOT, json!({})).await;
+    *screen.front.lock().unwrap() = Some("Mail".into());
+    let clicked = ok_call(
+        &env,
+        COMPUTER_ACT,
+        json!({ "action": "click", "x": 1, "y": 2 }),
+    )
+    .await;
+    assert_eq!(clicked.result["frontmost"], "'Mail' (notes)");
+    assert!(crate::browser::drain_surface_events(&env).await.is_empty());
+
+    let again = ok_call(
+        &env,
+        COMPUTER_ACT,
+        json!({ "action": "click", "x": 1, "y": 2 }),
+    )
+    .await;
+    assert!(again.result.get("frontmost").is_none());
+
+    *screen.front.lock().unwrap() = Some("Safari".into());
+    assert_eq!(
+        crate::browser::drain_surface_events(&env).await,
+        ["computer: the frontmost window is now 'Safari' (notes)"]
+    );
+    assert!(crate::browser::drain_surface_events(&env).await.is_empty());
+}
+
+#[tokio::test]
+async fn the_frontmost_window_is_not_watched_before_a_computer_tool_ran() {
+    let (screen, env) = setup().await;
+    *screen.front.lock().unwrap() = Some("Mail".into());
+    assert!(crate::browser::drain_surface_events(&env).await.is_empty());
+}
+
+async fn ok_call(env: &CapEnv, tool: &str, args: Value) -> ToolOutcome {
+    let outcome = call(env, tool, args).await;
+    assert!(outcome.is_ok(), "{tool}: {:?}", outcome.error);
+    outcome
+}
+
+struct NotesHost(Vec<flow_like_types::bot_skill::BotSkill>);
+
+#[async_trait]
+impl crate::skills::SkillHost for NotesHost {
+    async fn get(&self, name: &str) -> Result<Option<flow_like_types::bot_skill::BotSkill>> {
+        Ok(self.0.iter().find(|skill| skill.name == name).cloned())
+    }
+
+    async fn propose(
+        &self,
+        _request: flow_like_types::bot_skill::CreateBotSkill,
+    ) -> Result<flow_like_types::bot_skill::BotSkill> {
+        Err(anyhow!("not here"))
+    }
+}
+
+fn notes_skill(
+    body: &str,
+    status: flow_like_types::bot_skill::SkillStatus,
+) -> flow_like_types::bot_skill::BotSkill {
+    use flow_like_types::bot_skill::{APP_NOTES_SKILL, BotSkill, SkillSource};
+    BotSkill {
+        id: "notes".into(),
+        bot_id: "bot".into(),
+        name: APP_NOTES_SKILL.into(),
+        description: "Notes per app".into(),
+        body: body.into(),
+        source: SkillSource::Owner,
+        status,
+        tools: Vec::new(),
+        updated_at: "2026-12-15T00:00:00Z".into(),
+    }
+}
+
+fn give_notes(env: &CapEnv, body: &str, status: flow_like_types::bot_skill::SkillStatus) {
+    *env.inner.skills.lock().unwrap() = Some(Arc::new(NotesHost(vec![notes_skill(body, status)])));
+}
+
+fn switch_to(screen: &FakeScreen, app: &str, title: &str) {
+    *screen.app.lock().unwrap() = Some(app.into());
+    *screen.front.lock().unwrap() = Some(title.into());
+}
+
+#[tokio::test]
+async fn the_owners_notes_arrive_when_their_app_comes_to_the_front_and_only_then() {
+    use flow_like_types::bot_skill::SkillStatus;
+    let (screen, env) = setup().await;
+    give_notes(
+        &env,
+        "## Mail\n- Sign with Felix\n- Never reply to all\n## Terminal\n- Ask first\n",
+        SkillStatus::Active,
+    );
+    switch_to(&screen, "Safari", "Start");
+    ok_call(&env, COMPUTER_SCREENSHOT, json!({})).await;
+    assert!(crate::browser::drain_surface_events(&env).await.is_empty());
+
+    switch_to(&screen, "Mail.app", "Inbox");
+    assert_eq!(
+        crate::browser::drain_surface_events(&env).await,
+        [
+            "computer: the frontmost window is now 'Inbox' (Mail.app)",
+            "computer: your owner's notes for Mail:\n- Sign with Felix\n- Never reply to all",
+        ]
+    );
+    assert_eq!(
+        crate::browser::drain_surface_events(&env).await.len(),
+        0,
+        "the notes are not repeated while the app stays in front"
+    );
+
+    switch_to(&screen, "Safari", "Start");
+    assert_eq!(
+        crate::browser::drain_surface_events(&env).await,
+        ["computer: the frontmost window is now 'Start' (Safari)"]
+    );
+}
+
+#[tokio::test]
+async fn notes_come_with_the_first_computer_action_in_their_app() {
+    use flow_like_types::bot_skill::SkillStatus;
+    let (screen, env) = setup().await;
+    give_notes(&env, "## NOTES\n- Short\n", SkillStatus::Active);
+    ok_call(&env, COMPUTER_SCREENSHOT, json!({})).await;
+    drop(screen);
+    assert_eq!(
+        crate::browser::drain_surface_events(&env).await,
+        ["computer: your owner's notes for NOTES:\n- Short"]
+    );
+}
+
+#[tokio::test]
+async fn notes_that_the_owner_has_not_approved_are_never_delivered() {
+    use flow_like_types::bot_skill::SkillStatus;
+    for status in [SkillStatus::Pending, SkillStatus::Disabled] {
+        let (_, env) = setup().await;
+        give_notes(&env, "## Notes\n- Short\n", status);
+        ok_call(&env, COMPUTER_SCREENSHOT, json!({})).await;
+        assert!(crate::browser::drain_surface_events(&env).await.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn an_unchanged_screen_skips_the_picture_only_when_since_last_is_set() {
+    use flow_like_frame_gate::synth;
+    let (screen, env) = setup().await;
+    let base = synth::screen(640, 400, 3);
+    *screen.png.lock().unwrap() = Some(synth::png(&base));
+
+    let first = ok_call(&env, COMPUTER_SCREENSHOT, json!({})).await;
+    assert_eq!(first.images.len(), 1);
+
+    let whole = ok_call(&env, COMPUTER_SCREENSHOT, json!({})).await;
+    assert_eq!(whole.images.len(), 1, "the default is a whole picture");
+
+    let primed = ok_call(&env, COMPUTER_SCREENSHOT, json!({ "since_last": true })).await;
+    assert_eq!(primed.images.len(), 1, "the first since_last is whole");
+
+    let again = ok_call(&env, COMPUTER_SCREENSHOT, json!({ "since_last": true })).await;
+    assert!(again.images.is_empty());
+    assert_eq!(again.result["unchanged"], true);
+    assert_eq!(again.result["screen"]["width"], 1280);
+
+    let kept = ok_call(
+        &env,
+        COMPUTER_SCREENSHOT,
+        json!({ "since_last": true, "keep": true }),
+    )
+    .await;
+    assert_eq!(kept.images.len(), 1);
+
+    let mut dialog = base.clone();
+    synth::dialog(&mut dialog);
+    *screen.png.lock().unwrap() = Some(synth::png(&dialog));
+    let changed = ok_call(&env, COMPUTER_SCREENSHOT, json!({ "since_last": true })).await;
+    assert_eq!(changed.images.len(), 1);
+    assert!(changed.result.get("unchanged").is_none());
+}
+
+#[tokio::test]
+async fn an_action_makes_the_next_screenshot_a_whole_picture() {
+    use flow_like_frame_gate::synth;
+    let (screen, env) = setup().await;
+    *screen.png.lock().unwrap() = Some(synth::png(&synth::screen(640, 400, 3)));
+    ok_call(&env, COMPUTER_SCREENSHOT, json!({})).await;
+    ok_call(
+        &env,
+        COMPUTER_ACT,
+        json!({ "action": "click", "x": 1, "y": 2 }),
+    )
+    .await;
+    let after = ok_call(&env, COMPUTER_SCREENSHOT, json!({ "since_last": true })).await;
+    assert_eq!(after.images.len(), 1);
+}
+
+#[tokio::test]
+async fn crop_sends_only_the_changed_part_and_says_where_it_sits() {
+    use flow_like_frame_gate::synth;
+    let (screen, env) = setup().await;
+    let base = synth::screen(1280, 800, 3);
+    *screen.png.lock().unwrap() = Some(synth::png(&base));
+    ok_call(&env, COMPUTER_SCREENSHOT, json!({ "since_last": true })).await;
+    let mut dialog = base;
+    synth::dialog(&mut dialog);
+    *screen.png.lock().unwrap() = Some(synth::png(&dialog));
+    let alone = ok_call(&env, COMPUTER_SCREENSHOT, json!({ "crop": true })).await;
+    assert!(alone.result.get("crop").is_none(), "crop needs since_last");
+    *screen.png.lock().unwrap() = Some(synth::png(&synth::screen(1280, 800, 3)));
+    ok_call(&env, COMPUTER_SCREENSHOT, json!({})).await;
+    *screen.png.lock().unwrap() = Some(synth::png(&dialog));
+    let part = ok_call(
+        &env,
+        COMPUTER_SCREENSHOT,
+        json!({ "since_last": true, "crop": true }),
+    )
+    .await;
+    assert_eq!(part.images.len(), 1);
+    let crop = &part.result["crop"];
+    assert!(crop["width"].as_u64().unwrap() < 1280);
+    assert!(crop["height"].as_u64().unwrap() < 800);
+    let shown = flow_like_types::image::load_from_memory(&part.images[0].data).unwrap();
+    assert_eq!(u64::from(shown.width()), crop["width"].as_u64().unwrap());
 }

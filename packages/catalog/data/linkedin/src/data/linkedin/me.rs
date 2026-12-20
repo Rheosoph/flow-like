@@ -1,7 +1,7 @@
 use crate::data::linkedin::provider::{LINKEDIN_PROVIDER_ID, LinkedInProvider};
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeEffect, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -124,16 +124,7 @@ impl NodeLogic for GetMeNode {
         );
 
         node.add_required_oauth_scopes(LINKEDIN_PROVIDER_ID, vec!["openid", "profile", "email"]);
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(7)
-                .set_security(9)
-                .set_performance(9)
-                .set_governance(7)
-                .set_reliability(9)
-                .set_cost(10)
-                .build(),
-        );
+        node.set_effects(&[NodeEffect::ReadsData, NodeEffect::UsesCredentials]);
 
         node
     }

@@ -1,0 +1,12 @@
+@description("Benchmark result") @category("Benchmark")
+let result = 0
+
+eventsSimple() {
+    const session = df::createSession({ sessionName: "runtime-p0-aggregate", targetPartitions: 8 })
+    const out = df::sqlQuery({
+        session: session,
+        query: "SELECT CAST(sum(value % 7) AS BIGINT) AS total FROM range(__N__)"
+    })
+    const first = array::get({ arrayIn: out.rows, index: 0 })
+    result = struct::get({ struct: first.element, field: "total" }).value
+}

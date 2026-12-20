@@ -1,19 +1,16 @@
 "use client";
 import { useTranslation } from "@flow-like/locales";
 import {
-	Building,
 	Calendar,
 	CopyIcon,
 	Edit2,
 	ExternalLink,
 	FileText,
 	Globe,
-	Lock,
 	Shield,
 	Star,
 	Tag,
 	X,
-	Zap,
 } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import { useInvoke } from "../../../hooks";
@@ -118,47 +115,6 @@ function TemplateReadState({
 		</>
 	);
 }
-
-const QualityMetric = ({
-	label,
-	score,
-	icon: Icon,
-}: { label: string; score: number; icon: any }) => {
-	const getScoreColor = (score: number) => {
-		if (score <= 3) return "bg-green-500";
-		if (score <= 6) return "bg-yellow-500";
-		return "bg-red-500";
-	};
-
-	const getScoreLabel = (score: number) => {
-		if (score <= 3) return "Excellent";
-		if (score <= 6) return "Good";
-		return "Needs Attention";
-	};
-
-	return (
-		<div className="flex items-center justify-between p-3 rounded-lg bg-muted/50">
-			<div className="flex items-center gap-2">
-				<Icon className="h-4 w-4 text-muted-foreground" />
-				<span className="text-sm font-medium">{label}</span>
-			</div>
-			<div className="flex items-center gap-3">
-				<div className="w-16 h-2 bg-background rounded-full overflow-hidden">
-					<div
-						className={`h-full ${getScoreColor(score)}`}
-						style={{ width: `${Math.max(10, (10 - score) * 10)}%` }}
-					/>
-				</div>
-				<Badge
-					variant="outline"
-					className="text-xs min-w-[70px] justify-center"
-				>
-					{getScoreLabel(score)}
-				</Badge>
-			</div>
-		</div>
-	);
-};
 
 const TagsInput = ({
 	tags,
@@ -418,29 +374,6 @@ export function TemplatePreview({
 		);
 
 	const templateNodes = Object.values(template.data?.nodes ?? {});
-	const nodeScores = templateNodes.map((node) => node.scores).filter(Boolean);
-
-	const avgScores =
-		nodeScores.length > 0
-			? {
-					privacy:
-						nodeScores.reduce((sum, score) => sum + (score?.privacy ?? 0), 0) /
-						nodeScores.length,
-					security:
-						nodeScores.reduce((sum, score) => sum + (score?.security ?? 0), 0) /
-						nodeScores.length,
-					performance:
-						nodeScores.reduce(
-							(sum, score) => sum + (score?.performance ?? 0),
-							0,
-						) / nodeScores.length,
-					governance:
-						nodeScores.reduce(
-							(sum, score) => sum + (score?.governance ?? 0),
-							0,
-						) / nodeScores.length,
-				}
-			: null;
 
 	return (
 		<div className="flex h-full bg-background">
@@ -648,7 +581,7 @@ export function TemplatePreview({
 											{t("updateTemplateSource", "Update Template Source")}
 										</CardTitle>
 										<CardDescription>
-											{`Import a new workflow version into this template`}
+											Import a new workflow version into this template
 										</CardDescription>
 									</CardHeader>
 									<CardContent className="space-y-4">
@@ -734,45 +667,6 @@ export function TemplatePreview({
 												</Select>
 											</div>
 										)}
-									</CardContent>
-								</Card>
-							)}
-
-							{avgScores && (
-								<Card>
-									<CardHeader>
-										<CardTitle className="flex items-center gap-2">
-											<Shield className="h-5 w-5" />
-											{t("qualityMetrics", "Quality Metrics")}
-										</CardTitle>
-										<CardDescription>
-											{t(
-												"averageScoresAcrossAllNodes",
-												"Average scores across all nodes",
-											)}
-										</CardDescription>
-									</CardHeader>
-									<CardContent className="space-y-3">
-										<QualityMetric
-											label="Privacy"
-											score={avgScores.privacy}
-											icon={Lock}
-										/>
-										<QualityMetric
-											label="Security"
-											score={avgScores.security}
-											icon={Shield}
-										/>
-										<QualityMetric
-											label="Performance"
-											score={avgScores.performance}
-											icon={Zap}
-										/>
-										<QualityMetric
-											label="Governance"
-											score={avgScores.governance}
-											icon={Building}
-										/>
 									</CardContent>
 								</Card>
 							)}

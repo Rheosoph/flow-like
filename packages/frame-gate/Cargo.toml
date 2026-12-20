@@ -1,0 +1,9 @@
+[package]
+name = "flow-like-frame-gate"
+version = "0.1.0"
+edition = "2024"
+description = "A luma-grid change gate for screenshots: whether a frame changed since a baseline, and where"
+
+[dependencies]
+image.workspace = true
+serde.workspace = true

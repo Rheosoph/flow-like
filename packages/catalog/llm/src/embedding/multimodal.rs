@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::{PinOptions, ValueType},
     variable::VariableType,
 };
@@ -120,16 +120,6 @@ fn base_node(name: &str, label: &str, description: &str, method: &str) -> Node {
     node.set_flowscript_name("ai.embedding", method);
     node.set_version(1);
     node.add_icon("/flow/icons/bot-invoke.svg");
-    node.set_scores(
-        NodeScores::new()
-            .set_privacy(10)
-            .set_security(10)
-            .set_performance(10)
-            .set_governance(9)
-            .set_reliability(9)
-            .set_cost(10)
-            .build(),
-    );
     node.add_input_pin(
         "exec_in",
         "Input",
@@ -155,16 +145,6 @@ fn base_node(name: &str, label: &str, description: &str, method: &str) -> Node {
 
 fn add_request_pins(node: &mut Node) {
     node.set_long_running(true);
-    node.set_scores(
-        NodeScores::new()
-            .set_privacy(6)
-            .set_security(6)
-            .set_performance(7)
-            .set_governance(6)
-            .set_reliability(7)
-            .set_cost(6)
-            .build(),
-    );
     node.add_input_pin(
         "purpose",
         "Purpose",
@@ -277,7 +257,7 @@ impl NodeLogic for EmbedContentNode {
                 "Model must return one vector for one content item",
             )?;
             context
-                .set_pin_value("vector", json!(result.embeddings[0]))
+                .set_pin_cell("vector", result.embeddings[0].clone())
                 .await?;
             context.set_pin_value("result", json!(result)).await?;
             context.activate_exec_pin("exec_out").await?;

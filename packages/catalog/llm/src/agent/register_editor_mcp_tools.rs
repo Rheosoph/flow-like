@@ -6,7 +6,7 @@ use super::{
 };
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic},
+    node::{Node, NodeEffect, NodeLogic},
     pin::{PinOptions, ValueType},
     variable::VariableType,
 };
@@ -30,6 +30,11 @@ impl NodeLogic for RegisterEditorMcpToolsNode {
         node.set_flowscript_name("agent", "registerEditorMcpTools");
         node.set_receiver("agent_in");
         node.add_icon("/flow/icons/bot-invoke.svg");
+        node.set_effects(&[
+            NodeEffect::ExternalTools,
+            NodeEffect::ReadsData,
+            NodeEffect::WritesData,
+        ]);
         node.add_input_pin(
             "agent_in",
             "Agent",

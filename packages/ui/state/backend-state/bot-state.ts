@@ -34,6 +34,7 @@ export const BOT_CAPABILITIES = [
 	"connectors",
 	"channels",
 	"skills",
+	"workflows",
 	"image_generation",
 	"delegation",
 	"command_line",
@@ -49,6 +50,20 @@ export const FLOWPILOT_CAPABILITY: BotCapability = "flowpilot";
 
 /** Recalls and saves what matters from the bot's chats. FlowPilot bots always remember. */
 export const MEMORY_CAPABILITY: BotCapability = "memory";
+
+/** Capabilities that work only next to another: Workflows saves its proposals as skills. */
+export const BOT_CAPABILITY_REQUIRES: Readonly<
+	Partial<Record<BotCapability, BotCapability>>
+> = { workflows: "skills" };
+
+/** The capability `capability` still needs among `capabilities`, or `null`. */
+export function unmetBotCapabilityRequirement(
+	capability: BotCapability,
+	capabilities: readonly BotCapability[],
+): BotCapability | null {
+	const required = BOT_CAPABILITY_REQUIRES[capability];
+	return required && !capabilities.includes(required) ? required : null;
+}
 
 export const BOT_LOCATIONS = ["server", "desktop", "device"] as const;
 export type BotLocation = (typeof BOT_LOCATIONS)[number];
@@ -749,7 +764,9 @@ export type BotConnectorAuth =
 	| { type: "none" }
 	| { type: "secret"; name: string }
 	| { type: "oauth"; provider_id: string }
-	| { type: "basic"; username: string };
+	| { type: "basic"; username: string }
+	/** Signed in at the MCP server's own authorization server. */
+	| { type: "mcp_oauth"; issuer: string };
 
 /** One calendar a CalDAV account offers, as the last discovery saw it. */
 export interface IBotConnectorCalendar {
@@ -814,6 +831,24 @@ export interface IUpdateBotConnectorRequest {
 	scopes?: string[];
 	/** Tools whose changed schema the owner has looked at and accepts. */
 	confirm_tools?: string[];
+}
+
+/** Signs an MCP server in with OAuth: `label` and `url` for a new one, `connector_id` again. */
+export interface IConnectorSignInRequest {
+	connector_id?: string;
+	label?: string;
+	url?: string;
+	/** Only for a server that lets no client register itself. */
+	client_id?: string;
+	default_policy?: BotConnectorPolicy;
+}
+
+/** A started connector sign-in: where the person signs in, and the host's sealed record. */
+export interface IConnectorSignIn {
+	authorize_url: string;
+	pending: string;
+	issuer: string;
+	scopes: string[];
 }
 
 /** An account the person connected, as the picker lists it. */
@@ -889,19 +924,26 @@ export interface IMailAddress {
 	email?: string | null;
 }
 
+/** A file the mail left in the bot's workspace. */
+export interface IBotMailFile {
+	app_id: string;
+	/** Relative to the workspace's upload root. */
+	path: string;
+	bytes: number;
+	sha256: string;
+	mime: string;
+}
+
 export interface IBotMailAttachment {
 	name: string;
 	content_type: string;
 	size: number;
 	/** The file in the bot's workspace; open it in Files. */
-	handle?: {
-		app_id: string;
-		path: string;
-		bytes: number;
-		sha256: string;
-		mime: string;
-	};
+	handle?: IBotMailFile;
 	skipped?: string;
+	/** Shown inside the HTML body through `cid:` rather than attached. */
+	embedded?: boolean;
+	content_id?: string | null;
 }
 
 export interface IBotMail {
@@ -912,11 +954,18 @@ export interface IBotMail {
 	from: IMailAddress[] | string;
 	to: IMailAddress[] | string[];
 	cc: IMailAddress[] | string[];
+	/** The SMTP delivery address can differ from the visible To header. */
+	recipient?: string | null;
+	recipient_tag?: string | null;
 	subject: string;
 	text: string;
 	/** False when the sender could not be verified. */
 	authenticated: boolean;
 	attachments: IBotMailAttachment[];
+	/** The whole plain text, when `text` is shortened. */
+	text_file?: IBotMailFile | null;
+	/** The HTML body of a received mail that had one. */
+	html_file?: IBotMailFile | null;
 }
 
 export interface IBotMailThreadView {
@@ -925,6 +974,11 @@ export interface IBotMailThreadView {
 }
 
 export type BotTaskKind = "once" | "cron" | "place" | "event";
+
+export type IBotTaskSummary = Pick<
+	IBotTask,
+	"id" | "bot_id" | "title" | "enabled"
+>;
 
 /** A task a bot runs for its owner at a time: once or on a cron schedule in a time zone. */
 export interface IBotTask {
@@ -1172,6 +1226,14 @@ export interface IUpdateBotSkillRequest {
 	tools?: string[];
 }
 
+export interface IBotTurnWarmOptions {
+	/** The chat's selected model, as the turn will receive it. */
+	modelId?: string;
+	embeddingModelId?: string;
+	/** The turn will be a spoken one. */
+	liveCall?: boolean;
+}
+
 export interface IBotState {
 	/** Recent turns across this person's hosts, for mobile status surfaces. */
 	getMobileStatus?(): Promise<IBotTurn[]>;
@@ -1185,6 +1247,16 @@ export interface IBotState {
 	readonly computer?: IBotComputerHost;
 	/** Credentials to watch a bot's computer live; absent where the app has no account session. */
 	getScreenAccess?(): Promise<IBotScreenAccess>;
+	/**
+	 * Prepares the bot's next turn while the person types or speaks, at no model cost: caches only,
+	 * no model request, message or run. Present where the turn runs on this device (desktop);
+	 * failures are silent.
+	 */
+	warmTurn?(
+		botId: string,
+		conversationId: string,
+		options?: IBotTurnWarmOptions,
+	): Promise<void>;
 	/** Per bot id, for the account's bots. Absent where the hub has no presence. */
 	getPresence?(): Promise<Record<string, IBotPresence>>;
 	/** Standing grants of one bot: whom it may ask and who may ask it. */
@@ -1219,6 +1291,8 @@ export interface IBotState {
 	): Promise<void>;
 	/** Scheduled tasks of a bot with the scheduling capability, soonest first. */
 	listTasks?(botId: string): Promise<IBotTask[]>;
+	/** Missing keys are unavailable. An empty list means the bot has no scheduled tasks. */
+	listTaskSummaries?(botIds: string[]): Promise<Map<string, IBotTaskSummary[]>>;
 	createTask?(botId: string, request: ICreateBotTaskRequest): Promise<IBotTask>;
 	updateTask?(
 		botId: string,
@@ -1291,6 +1365,21 @@ export interface IBotState {
 	deleteConnector?(botId: string, connectorId: string): Promise<void>;
 	/** Asks the MCP server for its tools and keeps the list with the connector. */
 	refreshConnector?(botId: string, connectorId: string): Promise<IBotConnector>;
+	/**
+	 * Opens the sign-in of an MCP server at its own authorization server. The connector is
+	 * attached (or signed in again) when the redirect returns.
+	 */
+	signInConnector?(
+		botId: string,
+		request: IConnectorSignInRequest,
+	): Promise<IConnectorSignIn>;
+	/** Finishes a connector sign-in with the code its redirect returned. */
+	finishConnectorSignIn?(
+		botId: string,
+		pending: string,
+		state: string,
+		code: string,
+	): Promise<IBotConnector>;
 	/** The accounts the person connected, to attach to a bot. */
 	listConnectedAccounts?(): Promise<IConnectedAccount[]>;
 	/** The bot's own mail address; absent where bots have no mail domain. */

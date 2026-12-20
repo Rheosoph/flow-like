@@ -1,10 +1,11 @@
 //! Auto-derived signals that feed the EU AI Act classifier and questionnaire
 //! prefill. Everything here is observed from data already on the platform
-//! (boards, board scores, category, monitoring) so the owner confirms rather
+//! (boards, board assessments, category, monitoring) so the owner confirms rather
 //! than types. See todo/EU-AI.md §2.1.
 
+use flow_like::flow::assessment::{Dimension, Grade};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// A model discovered on a board (static scan) or from monitoring.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -57,9 +58,9 @@ pub struct Signals {
     /// App primary/secondary category (HEALTH, FINANCE, EDUCATION, ...).
     pub primary_category: Option<String>,
     pub secondary_category: Option<String>,
-    /// MIN security score across boards (0-10), if scored.
+    /// Weakest board security grade as [`grade_points`] (0-10), if any board was assessed.
     pub min_security: Option<i32>,
-    /// MIN governance score across boards (0-10), if scored.
+    /// Weakest board governance grade as [`grade_points`] (0-10), if any board was assessed.
     pub min_governance: Option<i32>,
     /// Exposure scale.
     pub download_count: i64,
@@ -94,5 +95,53 @@ impl Signals {
                 )
             })
             .collect()
+    }
+}
+
+/// A board grade on the 0–10 scale the conformity score weighs: A 10, B 8, C 6, D 3, F 0.
+pub fn grade_points(grade: Grade) -> i32 {
+    match grade {
+        Grade::A => 10,
+        Grade::B => 8,
+        Grade::C => 6,
+        Grade::D => 3,
+        Grade::F => 0,
+    }
+}
+
+/// The weakest `(security, governance)` points across these boards' dimension grades; `None`
+/// when no board was assessed.
+pub fn min_board_points<'a>(
+    boards: impl IntoIterator<Item = &'a BTreeMap<Dimension, Grade>>,
+) -> (Option<i32>, Option<i32>) {
+    let mut security = None::<i32>;
+    let mut governance = None::<i32>;
+    for grades in boards {
+        let points = |dimension| grades.get(&dimension).copied().map_or(10, grade_points);
+        let lower =
+            |current: Option<i32>, points: i32| Some(current.map_or(points, |c| c.min(points)));
+        security = lower(security, points(Dimension::Security));
+        governance = lower(governance, points(Dimension::Governance));
+    }
+    (security, governance)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn board_points_follow_the_weakest_security_and_governance_grade() {
+        assert_eq!(min_board_points(std::iter::empty()), (None, None));
+        let first = BTreeMap::from([
+            (Dimension::Security, Grade::B),
+            (Dimension::Governance, Grade::F),
+        ]);
+        let second = BTreeMap::from([
+            (Dimension::Security, Grade::D),
+            (Dimension::Governance, Grade::A),
+        ]);
+        assert_eq!(min_board_points([&first, &second]), (Some(3), Some(0)));
+        assert_eq!(min_board_points([&BTreeMap::new()]), (Some(10), Some(10)));
     }
 }

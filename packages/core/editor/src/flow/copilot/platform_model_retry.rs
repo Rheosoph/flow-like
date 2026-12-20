@@ -25,7 +25,7 @@ const PASSING_STATUSES: [u16; 13] = [
     408, 425, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524, 529,
 ];
 
-const PASSING: [&str; 26] = [
+const PASSING: [&str; 29] = [
     "overload",
     "server_error",
     "server error",
@@ -51,11 +51,18 @@ const PASSING: [&str; 26] = [
     "broken pipe",
     "unexpected eof",
     "body error",
+    // reqwest's text for any failed body read, such as a stream cut on its way to the caller.
+    "error decoding response body",
+    // The Flow-Like API's in-band report of a provider stream that broke mid-reply.
+    "upstream_stream_error",
+    "disconnected",
     "try again later",
 ];
 
 /// Waiting does not fix these, even when the same message also reads like a rate limit.
-const LASTING: [&str; 20] = [
+const LASTING: [&str; 21] = [
+    // The Flow-Like API cut a reply still streaming at the request's time limit.
+    "upstream_time_limit",
     "insufficient_quota",
     "quota",
     "usage_limit",
@@ -242,6 +249,26 @@ mod tests {
         let reset = std::io::Error::new(ErrorKind::ConnectionReset, "peer reset");
         assert!(passing_failure(&CompletionError::HttpError(
             http_client::Error::Instance(Box::new(reset))
+        )));
+    }
+
+    #[test]
+    fn a_stream_cut_mid_reply_is_passing() {
+        assert!(passing_failure(&provider(
+            "Http client error: error decoding response body"
+        )));
+        assert!(passing_failure(&provider(
+            "Http client error: Hosted model failed (upstream_stream_error): Upstream stream failed mid-response: connection reset"
+        )));
+        assert!(passing_failure(&provider(
+            "Http client error: Hosted model failed (502): Provider disconnected"
+        )));
+    }
+
+    #[test]
+    fn a_reply_cut_at_its_time_limit_ends_the_round() {
+        assert!(!passing_failure(&provider(
+            "Http client error: Hosted model failed (upstream_time_limit): The model was still answering when this request reached its time limit; error decoding response body"
         )));
     }
 

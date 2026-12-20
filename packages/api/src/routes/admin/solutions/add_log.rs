@@ -1,5 +1,6 @@
 use crate::{
-    audit,
+    audit::TxnAudit,
+    audit_in,
     error::ApiError,
     mail::{EmailMessage, templates::solution_log_added},
     middleware::jwt::AppUser,
@@ -62,7 +63,19 @@ pub async fn add_solution_log(
         created_at: Set(chrono::Utc::now().fixed_offset()),
     };
 
-    new_log.insert(&state.db).await?;
+    let audit = TxnAudit::resolve(&state, &user).await;
+    state
+        .transaction(|txn| {
+            let new_log = new_log.clone();
+            let log_id = log_id.clone();
+            let audit = audit.clone();
+            Box::pin(async move {
+                new_log.insert(txn).await?;
+                audit_in!(txn, audit, "admin.solution.log", "solution_log", log_id)?;
+                Ok::<_, ApiError>(())
+            })
+        })
+        .await?;
 
     if body.notify_customer
         && let Some(mail_client) = &state.mail_client
@@ -104,7 +117,6 @@ pub async fn add_solution_log(
         "Solution log added by admin"
     );
 
-    audit!(state, user, "admin.solution.log", "solution_log", log_id);
     Ok(Json(AddLogResponse {
         success: true,
         log_id,

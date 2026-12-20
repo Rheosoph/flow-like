@@ -7,9 +7,10 @@
 use super::{lock_bot, owned_bot, workspace};
 use crate::{
     bot_tools::skills as skill_jobs,
-    entity::{app_package, bot, bot_skill, membership, wasm_package, wasm_package_version},
+    entity::{app_package, bot, bot_skill, event, membership, wasm_package, wasm_package_version},
     error::ApiError,
     middleware::jwt::AppUser,
+    routes::app::events::db::db_model_to_event,
     state::AppState,
 };
 use axum::{
@@ -18,6 +19,10 @@ use axum::{
     http::StatusCode,
 };
 use chrono::{DateTime, FixedOffset, Utc};
+use flow_like::flow::copilot::{
+    BotRunContext, MAX_WORKFLOW_TOOLS, WORKFLOW_SKILL_PREFIX, WorkflowSpec, WorkflowTool,
+    offers_workflows, workflow_spec,
+};
 use flow_like_types::bot_skill::{
     self as contract, BotSkill, CreateBotSkill, MAX_SKILLS_PER_BOT, MAX_ZIP_BYTES, SkillSource,
     SkillStatus, UpdateBotSkill,
@@ -27,6 +32,7 @@ use sea_orm::{
     QueryFilter, QueryOrder,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use utoipa::ToSchema;
 
 pub(crate) const SKILL_PACKAGE_UNCOVERED: &str = "BOT_SKILL_PACKAGE_UNCOVERED";
@@ -202,22 +208,92 @@ pub(crate) async fn by_name<C: ConnectionTrait>(
         .await?)
 }
 
-/// What the bot's prompt names: its active skills and nothing else.
-pub(crate) async fn active_index<C: ConnectionTrait>(
+async fn active_rows<C: ConnectionTrait>(
     db: &C,
     bot_id: &str,
-) -> Result<Vec<contract::SkillIndexEntry>, ApiError> {
+) -> Result<Vec<bot_skill::Model>, ApiError> {
     Ok(bot_skill::Entity::find()
         .filter(bot_skill::Column::BotId.eq(bot_id))
         .filter(bot_skill::Column::Status.eq(SkillStatus::Active.stored()))
         .order_by_asc(bot_skill::Column::Name)
         .all(db)
-        .await?
-        .into_iter()
+        .await?)
+}
+
+fn index_of(rows: &[bot_skill::Model]) -> Vec<contract::SkillIndexEntry> {
+    rows.iter()
         .map(|row| contract::SkillIndexEntry {
-            name: row.name,
-            description: row.description,
+            name: row.name.clone(),
+            description: row.description.clone(),
         })
+        .collect()
+}
+
+/// The bot's active skills for a turn: the index its prompt names (active skills and nothing
+/// else), and its approved workflows whose Event exists in an app it may use, as tools.
+/// Workflows that cannot be read leave the index whole.
+pub(crate) async fn active_skills<C: ConnectionTrait>(
+    db: &C,
+    context: &BotRunContext,
+) -> Result<(Vec<contract::SkillIndexEntry>, Vec<WorkflowTool>), ApiError> {
+    let rows = active_rows(db, &context.bot_id).await?;
+    let specs = workflow_specs(&rows, context);
+    let tools = workflow_tools(db, &specs).await.unwrap_or_else(|error| {
+        tracing::warn!(%error, "Bot workflows: the approved workflows were not loaded");
+        Vec::new()
+    });
+    Ok((index_of(&rows), tools))
+}
+
+/// The approved workflows among the active skills `rows`, each in an app the bot may use; none
+/// while the bot does not build its own workflows ([`offers_workflows`]). Switching that off
+/// deletes nothing.
+pub(super) fn workflow_specs(
+    rows: &[bot_skill::Model],
+    context: &BotRunContext,
+) -> Vec<WorkflowSpec> {
+    if !offers_workflows(context) {
+        return Vec::new();
+    }
+    rows.iter()
+        .filter(|row| row.name.starts_with(WORKFLOW_SKILL_PREFIX))
+        .filter_map(|row| workflow_spec(&row.body))
+        .filter(|spec| context.allows_app(&spec.app_id))
+        .collect()
+}
+
+/// The Event types a workflow is built as.
+const WORKFLOW_EVENT_TYPES: [&str; 2] = ["api", "quick_action"];
+
+/// Each workflow whose app holds an active Event named after its tool, with that Event's pins,
+/// from one query; no query without workflows.
+pub(super) async fn workflow_tools<C: ConnectionTrait>(
+    db: &C,
+    specs: &[WorkflowSpec],
+) -> Result<Vec<WorkflowTool>, ApiError> {
+    if specs.is_empty() {
+        return Ok(Vec::new());
+    }
+    let apps: BTreeSet<&str> = specs.iter().map(|spec| spec.app_id.as_str()).collect();
+    let names: BTreeSet<&str> = specs.iter().map(|spec| spec.tool.as_str()).collect();
+    let events = event::Entity::find()
+        .filter(event::Column::AppId.is_in(apps))
+        .filter(event::Column::Name.is_in(names))
+        .filter(event::Column::Active.eq(true))
+        .filter(event::Column::EventType.is_in(WORKFLOW_EVENT_TYPES))
+        .order_by_asc(event::Column::Id)
+        .all(db)
+        .await?;
+    Ok(specs
+        .iter()
+        .filter_map(|spec| {
+            let model = events
+                .iter()
+                .find(|event| event.app_id == spec.app_id && event.name == spec.tool)?;
+            let event = db_model_to_event(model.clone()).ok()?;
+            Some(WorkflowTool::of(spec, &event.id, &event.inputs))
+        })
+        .take(MAX_WORKFLOW_TOOLS)
         .collect())
 }
 

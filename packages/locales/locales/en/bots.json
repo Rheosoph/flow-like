@@ -641,10 +641,33 @@
 		"webhook": {
 			"description": "A URL that wakes the bot when something calls it",
 			"label": "Webhook"
+		},
+		"workflows": {
+			"description": "Proposes workflows from tool sequences it repeats; you approve each one",
+			"label": "Workflows"
 		}
 	},
 	"chat": {
 		"defaultModelHint": "{{name}} has no model of its own, so it uses the chat's default model"
+	},
+	"chats": {
+		"loadFailed": "Their chats open once the list loads.",
+		"loadFailedTitle": "Couldn't load your bots",
+		"moveLocal": "Move local bots",
+		"newChat": "New chat",
+		"openProfile": "Open {{name}}'s profile",
+		"orgChart": "Org chart",
+		"rename": {
+			"action": "Rename chat",
+			"description": "A name helps you find this chat again. Without one, it shows your bot's name.",
+			"failed": "Couldn't rename the chat. Try again.",
+			"label": "Name",
+			"save": "Save",
+			"title": "Rename chat"
+		},
+		"retry": "Try again",
+		"unavailable": "This chat isn't in your list anymore. It may have been deleted.",
+		"unavailableTitle": "Chat unavailable"
 	},
 	"computer": {
 		"action": {
@@ -821,9 +844,19 @@
 			"add": "Add server",
 			"auth": "Sign-in",
 			"authNone": "No sign-in",
+			"authOauth": "Sign in at the server (OAuth)",
 			"authSecret": "Bearer token from secret {{name}}",
+			"clientId": "Client ID (optional)",
+			"clientIdPlaceholder": "Client ID, only if the server can't register Flow-Like itself",
+			"finishInBrowser": "Finish signing in in your browser. The server appears here once you are back.",
 			"label": "Name",
 			"labelPlaceholder": "Name, e.g. Docs",
+			"oauthHint": "Your browser opens the server's sign-in page. The bot gets only the access you approve there.",
+			"signedIn": "{{label}} is signed in",
+			"signedInAt": "Signed in at {{issuer}}",
+			"signIn": "Sign in",
+			"signInAgain": "Sign in again",
+			"signInMissing": "Not signed in. Sign in again to use it.",
 			"url": "Server URL",
 			"urlPlaceholder": "https://example.com/mcp"
 		},
@@ -853,6 +886,8 @@
 		"away": "Away",
 		"browser": "browser",
 		"busy": "Busy",
+		"busyTimes_one": "{{count}} busy time",
+		"busyTimes_other": "{{count}} busy times",
 		"changed": "The conversation changed. Ask the bot for a new request.",
 		"concise": "Concise",
 		"decline": "Decline",
@@ -861,6 +896,8 @@
 		"device": "Source: this device ({{platform}}). Context is collected only while this app is open.",
 		"directAudience": "Shared in this direct conversation and usable in the bot's replies.",
 		"expired": "This request has expired.",
+		"expiredShort": "Request expired",
+		"expiresIn": "Expires in {{time}}",
 		"failed": "Couldn't share your context. Check the request and try again.",
 		"fields": {
 			"availability": "Availability",
@@ -888,6 +925,7 @@
 		"native": "Flow-Like app",
 		"once": "Share once",
 		"onceRetention": "Share once: the snapshot is current for up to five minutes and is used for the bot's next answer only. Shared messages remain in this conversation.",
+		"openMap": "Open in OpenStreetMap",
 		"place": "City or place",
 		"precise": "Precise device location",
 		"publicStatus": "Other people will see this status across Flow-Like. It replaces your current manual or calendar status until the timer ends.",
@@ -897,6 +935,7 @@
 		"session": "Allow for this session",
 		"sessionAccessDirect": "Allow for this session: for up to 30 minutes the bot can keep using what you share in this conversation, and this device answers its new requests for these fields automatically. You can revoke it here at any time.",
 		"sessionAccessGroup": "Allow for this session: for up to 30 minutes this device answers the bot's new requests for these fields in this group automatically. You can revoke it here at any time.",
+		"sessionLeft": "Session access for {{minutes}} more min",
 		"sessionShared": "Shared for this session",
 		"shared": "Context shared for this request",
 		"sharing": "Sharing…",
@@ -910,6 +949,7 @@
 		"unavailable": "Unavailable: {{fields}}",
 		"units": "Units",
 		"unspecified": "No preference",
+		"until": "until {{time}}",
 		"you": "you"
 	},
 	"crew": {
@@ -1260,11 +1300,6 @@
 			"width": "Chat width: {{width}} pixels"
 		},
 		"encrypted": "End-to-end encrypted",
-		"eyebrow": "Bots",
-		"header": {
-			"create": "Create",
-			"more": "More"
-		},
 		"invitations": {
 			"aBot": "your bot",
 			"accept": "Accept",
@@ -1477,7 +1512,6 @@
 			"instruction": "What the bot was asked",
 			"mail": {
 				"attachments": "Attachments",
-				"body": "Message",
 				"cc": "Cc",
 				"from": "From",
 				"notKept": "not kept: {{reason}}",
@@ -1571,11 +1605,6 @@
 			"upload": "Upload picture"
 		},
 		"roomTag": "Room",
-		"search": {
-			"empty": "Nothing matches “{{query}}”.",
-			"label": "Search bots, people and chats",
-			"placeholder": "Search bots, people, chats"
-		},
 		"status": {
 			"desktop": "Runs in the desktop app",
 			"device": "Runs on a managed device",
@@ -1679,6 +1708,7 @@
 				"talk": "Talk",
 				"web": "Web"
 			},
+			"needsCapability": "Needs {{capability}}. Switch it on first.",
 			"needsLocal": "Needs the desktop app or a device. Change where it runs to switch this on.",
 			"notOnDevice": "Not available on a device yet.",
 			"profile": "Profile",
@@ -1976,7 +2006,8 @@
 		"webPrivateWrite": "Write to {{site}} on a private network",
 		"webRead": "Read from {{site}}",
 		"webSecret": "Send {{secret}} to {{site}}",
-		"webWrite": "Write to {{site}}"
+		"webWrite": "Write to {{site}}",
+		"workflow": "Run the workflow on event {{id}} of app {{app}}"
 	},
 	"history": {
 		"busy": "Wait for the reply to finish, then try again.",
@@ -2005,7 +2036,7 @@
 		"needs": {
 			"empty": "Nothing needs you right now."
 		},
-		"openBots": "Open Bots",
+		"openOrgChart": "Open org chart",
 		"rooms": {
 			"empty": "No rooms yet. Bring people and bots together in one.",
 			"title": "Rooms"
@@ -2144,6 +2175,7 @@
 		"noticeModel": "{{name}} can't remember anything yet: no memory model is selected.",
 		"off": "Memory is off. Choose an embedding model in bot settings to recall and save memories. You can still review and delete saved memories here.",
 		"openMessage": "Open message #{{seq}}",
+		"otherChat": "another chat",
 		"place": {
 			"area": "Area",
 			"around": "Around {{coordinates}}",
@@ -2315,6 +2347,7 @@
 		"needsYou": "Needs you",
 		"openBots": "Open Bots",
 		"openChat": "Open chat",
+		"openOrgChart": "Open org chart",
 		"pointedAt": "On {{target}}",
 		"prompt": "What should {{name}} do?",
 		"promptHere": "What should {{name}} do here?",
@@ -2358,6 +2391,31 @@
 	"panel": {
 		"back": "Back to the chat",
 		"cancelTurn": "Cancel",
+		"card": {
+			"abilitiesIntro": "What {{name}} can use.",
+			"abilitiesMore": "{{list}} and {{rest}} more",
+			"activity": "Activity",
+			"approvalsIntro": "{{name}} asks you before it acts, except for what you allow here.",
+			"asking": "Asking other bots",
+			"autoHint": "Deleting data, changing settings and new sites still ask",
+			"back": "Back to {{name}}",
+			"changeAbilities": "Change abilities",
+			"channelsHint": "Microsoft Teams, Discord",
+			"edit": "Edit",
+			"encryption": "Encrypted chats",
+			"more": "More for {{name}}",
+			"noExchanges": "No bots yet",
+			"noProjects": "{{name}} doesn't work in any of your projects yet. Add projects in its settings.",
+			"none": "None",
+			"notSetUp": "Not set up",
+			"notifyHint": "What it sends on its own reaches you under its name",
+			"places": "{{name}}'s workspace",
+			"presence": "{{state}}, last seen {{when}}",
+			"projects": "In your projects",
+			"reach": "Reach",
+			"safety": "Safety",
+			"status": "Status"
+		},
 		"channels": {
 			"discord": {
 				"allow": "Only these channels",
@@ -2454,19 +2512,44 @@
 			"aliasRules": "3-64 letters, numbers or hyphens; start and end with a letter or number.",
 			"available": "Available",
 			"back": "Back to threads",
+			"ccLine": "cc {{list}}",
 			"change": "Change",
 			"checking": "Checking...",
 			"claim": "Claim",
 			"claimed": "Email address saved",
+			"copied": "Copied",
+			"copyAddress": "Copy the address",
+			"date": "Date",
+			"deliveredTo": "Delivered to",
+			"download": "Download {{name}}",
+			"downloadFailed": "Couldn't download the file",
 			"empty": "No mail yet. Mail sent to the address shows up here.",
 			"emptyNoAddress": "Claim an address in Details to let the bot receive mail.",
+			"frameTitle": "Mail from {{sender}}",
+			"hideDetails": "Hide details",
+			"hideQuoted": "Hide the quoted mail",
+			"loadFailed": "Couldn't load the mail.",
 			"localNote": "Bots that only live on this computer have no address; move the bot to your account to give it one.",
+			"messages_one": "{{count}} message",
+			"messages_other": "{{count}} messages",
 			"noAddress": "Pick a name and the bot gets its own address. Mail to it wakes the bot; the bot answers with its email tools.",
-			"received": "Received",
+			"noSubject": "(no subject)",
+			"openInFiles": "Open {{name}} in Files",
 			"release": "Release",
-			"sent": "Sent",
+			"remoteHidden": "Pictures from the web are hidden, so the sender can't tell you opened this mail.",
+			"retry": "Try again",
+			"security": "Sender",
+			"showDetails": "Show details",
+			"showPictures": "Show pictures",
+			"showQuoted": "Show the quoted mail",
+			"showWhole": "Show the whole message",
 			"taken": "Not available",
-			"unverified": "The sender could not be verified. It may be spoofed."
+			"threadFailed": "Couldn't load this conversation.",
+			"toLine": "to {{list}}",
+			"unread_one": "{{count}} unread",
+			"unread_other": "{{count}} unread",
+			"unverified": "The sender could not be verified. It may be spoofed.",
+			"wholeFailed": "Couldn't load the rest of the message."
 		},
 		"notifications": {
 			"failed": "The notification setting could not be saved",
@@ -2732,6 +2815,11 @@
 		},
 		"mentionedOnly": "Answer only when mentioned",
 		"mentionedOnlyHint": "Without this, the bot reads along with messages from people in this room and decides itself whether to answer.",
+		"ownerMemoryHint": {
+			"dismiss": "Keep it off",
+			"text": "{{bot}} doesn't use what you told it in your 1:1 chat here.",
+			"turnOn": "Use 1:1 memory here"
+		},
 		"setup": {
 			"back": "Back",
 			"continue": "Continue to bot setup",
@@ -2864,11 +2952,6 @@
 			"startChat": "Start a chat",
 			"startChatFailed": "Couldn't start the chat. Try again.",
 			"undo": "Undo",
-			"view": {
-				"chats": "Chats",
-				"label": "Bots view",
-				"org": "Org chart"
-			},
 			"waitingFor": "Waiting for {{name}}"
 		},
 		"needs": {

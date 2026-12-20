@@ -6,6 +6,10 @@
 mod chat;
 mod data;
 mod mcp;
+mod reads;
+mod warm;
+
+pub(crate) use warm::warm_executor;
 
 use std::{sync::Arc, time::Duration};
 
@@ -97,6 +101,8 @@ pub(crate) struct AppTools {
     bot: BotRunContext,
     /// The files attached to the message the turn answers, which an app chat may be handed.
     files: Option<Arc<dyn TurnFiles>>,
+    /// How many calls of each event and MCP tool may run side by side, and since when.
+    widths: reads::Widths,
 }
 
 fn text<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
@@ -423,6 +429,7 @@ impl AppTools {
             principal,
             bot: bot.clone(),
             files: None,
+            widths: Default::default(),
         }
     }
 

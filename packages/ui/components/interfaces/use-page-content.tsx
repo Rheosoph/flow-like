@@ -17,6 +17,7 @@ import { useAuth } from "react-oidc-context";
 import { useInvoke } from "../../hooks/use-invoke";
 import { useNetworkStatus } from "../../hooks/use-network-status";
 import { useRecentAppScope } from "../../hooks/use-recent-apps";
+import { useReportAppActivity } from "../../hooks/use-report-app-activity";
 import { isTransportFailure } from "../../lib/api-error";
 import { getApiOrigin } from "../../lib/api-url";
 import {
@@ -52,6 +53,7 @@ import type {
 	IPageState,
 } from "../../state/backend-state/page-state";
 import type { IRouteMapping } from "../../state/backend-state/route-state";
+import { InterfaceApprovalProvider } from "../../state/interface-approval";
 import type { ISettingsProfile } from "../../types";
 import { ScopedCustomCss } from "../scoped-custom-css";
 import { Container } from "./container";
@@ -69,6 +71,7 @@ import type {
 } from "./interfaces";
 import { NoDefaultInterface } from "./no-default";
 import { PageTransition, type PageView } from "./page-transition";
+import { PhoneAppFullScreen } from "./phone-app-handle";
 
 export {
 	type IRouteResolution,
@@ -945,6 +948,7 @@ export function UsePageContent({
 	}, [effectiveRouteEvent, resolvedCurrentEvent]);
 
 	const recentUseScope = JSON.stringify(useRecentAppScope());
+	const reportActivity = useReportAppActivity();
 	const lastTrackedApp = useRef("");
 	useEffect(() => {
 		if (!active || !appId) {
@@ -956,7 +960,15 @@ export function UsePageContent({
 		if (lastTrackedApp.current === key) return;
 		lastTrackedApp.current = key;
 		recordRecentApp(JSON.parse(recentUseScope), appId);
-	}, [active, appId, activeEvent?.active, authCheckPending, recentUseScope]);
+		reportActivity(appId);
+	}, [
+		active,
+		appId,
+		activeEvent?.active,
+		authCheckPending,
+		recentUseScope,
+		reportActivity,
+	]);
 
 	const pageEvent = useMemo(() => {
 		if (effectiveRouteEvent?.default_page_id) return effectiveRouteEvent;
@@ -1748,9 +1760,24 @@ export function UsePageContent({
 							metadata={metadata.data}
 							appId={appId}
 							switchEvent={switchEvent}
+							phoneTitle={!embedded}
+						/>
+					) : appId && !embedded ? (
+						<PhoneAppFullScreen
+							active={active}
+							appId={appId}
+							routes={availableRoutes}
+							currentRoutePath={effectiveRouteMapping?.path ?? routePath}
+							onNavigateRoute={switchRoute}
 						/>
 					) : null}
-					<PageTransition scope={pageTransitionScope} view={view} />
+					<InterfaceApprovalProvider
+						appId={appId}
+						scope={pageTransitionScope}
+						online={isOnline && hasAccessToken}
+					>
+						<PageTransition scope={pageTransitionScope} view={view} />
+					</InterfaceApprovalProvider>
 				</div>
 			</Container>
 		</Root>

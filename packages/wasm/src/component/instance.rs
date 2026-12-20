@@ -325,7 +325,13 @@ impl WasmComponentInstance {
             timestamp
         ));
 
-        fs::write(&temp_path, self.component.bytes()).map_err(|e| {
+        let bytes = self.component.bytes().ok_or_else(|| {
+            WasmError::execution(
+                "wasi:cli/run",
+                "The external Wasmtime fallback needs the component's original bytes, which this host did not keep",
+            )
+        })?;
+        fs::write(&temp_path, bytes).map_err(|e| {
             WasmError::execution(
                 "wasi:cli/run",
                 format!("Failed to write temp component file: {}", e),

@@ -6,7 +6,7 @@
 //! accepted for triggering events.
 
 use crate::{
-    audit, entity::sink_token, error::ApiError, middleware::jwt::AppUser,
+    audit::TxnAudit, audit_in, entity::sink_token, error::ApiError, middleware::jwt::AppUser,
     permission::global_permission::GlobalPermission, state::AppState,
 };
 use axum::{
@@ -76,15 +76,25 @@ pub async fn revoke_sink(
     active_model.revoked_by = Set(revoked_by.clone());
     active_model.updated_at = Set(now);
 
-    active_model
-        .update(&state.db)
-        .await
-        .map_err(|e| ApiError::internal_error(anyhow!("Failed to revoke token: {}", e)))?;
+    let audit = TxnAudit::resolve(&state, &user).await;
+    state
+        .transaction(|txn| {
+            let active_model = active_model.clone();
+            let jti = jti.clone();
+            let audit = audit.clone();
+            Box::pin(async move {
+                active_model.update(txn).await.map_err(|e| {
+                    ApiError::internal_error(anyhow!("Failed to revoke token: {}", e))
+                })?;
+                audit_in!(txn, audit, "admin.sink.revoke", "sink_token", jti)?;
+                Ok::<_, ApiError>(())
+            })
+        })
+        .await?;
     crate::routes::sink::trigger::mark_sink_token_revoked(&jti);
 
     tracing::info!(jti = %jti, revoked_by = ?revoked_by, "Revoked sink token");
 
-    audit!(state, user, "admin.sink.revoke", "sink_token", jti);
     Ok(Json(RevokeSinkResponse {
         success: true,
         jti,

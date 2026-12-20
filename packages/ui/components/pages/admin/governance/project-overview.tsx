@@ -4,12 +4,15 @@ import { useTranslation } from "@flow-like/locales";
 import { ChevronRight } from "lucide-react";
 import Link from "next/link";
 import { useMemo } from "react";
+import { gradeRank } from "../../../../lib/board-assessment";
 import { Button } from "../../../ui/button";
 import { RelativeTime } from "../../../ui/relative-time";
 import { formatCost } from "../admin-usage-shared";
 import { SEVERITY_TONE, StatusChip } from "./chips";
-import { useDimensionLabel, useIssueCopy } from "./copy";
+import { useIssueCopy } from "./copy";
+import { GradeChip, useCountsText } from "./findings-parts";
 import { type GovProjectTab, govHref } from "./links";
+import { ProjectInterfaceApproval } from "./project-interface-approval";
 import {
 	EmptyNote,
 	SectionCard,
@@ -123,6 +126,36 @@ function useModelFact(detail: GovProjectDetail) {
 	}, [detail.uses.models, t]);
 }
 
+function useBoardFact(boards: GovBoard[]) {
+	const { t } = useTranslation("admin");
+	return useMemo((): { detail: string; tone: StatDetailTone } => {
+		if (boards.length === 0)
+			return { detail: t("govFactBoardsNone", "none yet"), tone: "muted" };
+		const blocking = boards.filter((board) => board.counts.blocking > 0).length;
+		const high = boards.filter(
+			(board) => board.counts.blocking === 0 && board.counts.high > 0,
+		).length;
+		if (blocking > 0)
+			return {
+				detail: t("govFactBoardsBlocking", "{{count}} blocking", {
+					count: blocking,
+				}),
+				tone: "critical",
+			};
+		if (high > 0)
+			return {
+				detail: t("govFactBoardsAction", "{{count}} need action", {
+					count: high,
+				}),
+				tone: "warning",
+			};
+		return {
+			detail: t("govFactBoardsClear", "none need action"),
+			tone: "muted",
+		};
+	}, [boards, t]);
+}
+
 function AtAGlance({
 	detail,
 	onTab,
@@ -130,7 +163,7 @@ function AtAGlance({
 	const { t } = useTranslation("admin");
 	const models = useModelFact(detail);
 	const { uses, people, cost } = detail;
-	const lowBoards = uses.boards.filter((board) => board.worstScore < 5).length;
+	const boards = useBoardFact(uses.boards);
 	const technical = people.technicalUsers.length;
 	const budgetPercent = percentOf(
 		cost.budget.usedMicros,
@@ -185,15 +218,9 @@ function AtAGlance({
 				<StatCard
 					label={t("govFactBoards", "Boards")}
 					value={uses.boards.length}
-					detail={
-						uses.boards.length === 0
-							? t("govFactBoardsNone", "none yet")
-							: lowBoards > 0
-								? t("govFactBoardsLow", "{{n}} score below 5", { n: lowBoards })
-								: t("govFactBoardsOk", "all score 5 or more")
-					}
-					detailTone={lowBoards > 0 ? "warning" : "muted"}
-					onClick={() => onTab("uses")}
+					detail={boards.detail}
+					detailTone={boards.tone}
+					onClick={() => onTab("checks")}
 				/>
 				<StatCard
 					label={t("govFactPeople", "People")}
@@ -256,52 +283,51 @@ function Purpose({ description }: { description: string | null }) {
 	);
 }
 
-function lowestBoard(boards: GovBoard[]) {
-	return boards.reduce<GovBoard | null>(
-		(lowest, board) =>
-			!lowest || board.worstScore < lowest.worstScore ? board : lowest,
-		null,
-	);
-}
+const BOARD_PREVIEW = 4;
 
-function Quality({ boards, onTab }: { boards: GovBoard[]; onTab: OnTab }) {
+function BoardChecks({ boards, onTab }: { boards: GovBoard[]; onTab: OnTab }) {
 	const { t } = useTranslation("admin");
-	const dimension = useDimensionLabel();
-	const lowest = useMemo(() => lowestBoard(boards), [boards]);
+	const countsText = useCountsText();
+	const worst = useMemo(
+		() =>
+			[...boards]
+				.sort((a, b) => gradeRank(b.grade) - gradeRank(a.grade))
+				.slice(0, BOARD_PREVIEW),
+		[boards],
+	);
 	return (
-		<GovCard aria-labelledby="gov-project-quality" className="px-5 py-4">
+		<GovCard aria-labelledby="gov-project-checks" className="px-5 py-4">
 			<SectionHeading
-				id="gov-project-quality"
-				title={t("govQuality", "Quality")}
+				id="gov-project-checks"
+				title={t("govProjectTabChecks", "Board checks")}
 			/>
-			{lowest ? (
-				<p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-					{t("govQualityLowest", "Lowest score")}{" "}
-					<strong
-						className={
-							lowest.worstScore < 5 ? "text-warning" : "text-foreground"
-						}
-					>
-						{t("govQualityScore", "{{score}}/10 {{dimension}}", {
-							score: lowest.worstScore,
-							dimension: dimension(lowest.worstDimension),
-						})}
-					</strong>{" "}
-					{t("govQualityIn", "in “{{board}}”.", {
-						board: lowest.name ?? t("govUnnamedBoard", "Unnamed board"),
-					})}
-				</p>
+			{worst.length > 0 ? (
+				<ul className="mt-2 flex flex-col gap-2">
+					{worst.map((board) => (
+						<li key={board.boardId} className="flex items-center gap-2.5">
+							<GradeChip grade={board.grade} />
+							<span className="min-w-0 flex-1">
+								<span className="block truncate text-sm font-medium">
+									{board.name ?? t("govUnnamedBoard", "Unnamed board")}
+								</span>
+								<span className="block text-xs text-muted-foreground">
+									{countsText(board.counts)}
+								</span>
+							</span>
+						</li>
+					))}
+				</ul>
 			) : (
 				<p className="mt-2 text-sm text-muted-foreground">
-					{t("govQualityEmpty", "No board has been scored yet.")}
+					{t("govFindingsNoBoards", "This project has no boards yet.")}
 				</p>
 			)}
 			<Button
 				variant="link"
 				className="mt-1 h-auto px-0 py-1"
-				onClick={() => onTab("uses")}
+				onClick={() => onTab("checks")}
 			>
-				{t("govQualityAll", "All board scores")}
+				{t("govBoardChecksAll", "All board checks")}
 			</Button>
 		</GovCard>
 	);
@@ -364,7 +390,13 @@ export function ProjectOverviewTab({
 					<OpenReviews reviews={detail.openReviews} />
 				) : null}
 				<Purpose description={detail.description} />
-				<Quality boards={detail.uses.boards} onTab={onTab} />
+				<ProjectInterfaceApproval
+					key={detail.project.appId}
+					appId={detail.project.appId}
+					name={detail.project.name}
+					approved={detail.interfaceApproved}
+				/>
+				<BoardChecks boards={detail.uses.boards} onTab={onTab} />
 			</aside>
 		</div>
 	);

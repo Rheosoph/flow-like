@@ -53,23 +53,27 @@ const EMPTY_CONVERSATION: IConversation = {
 	last_entry: null,
 };
 
-/** Keeps direct calls in the bot's existing inbox, alongside its text chat. */
+/** Keeps direct calls in the bot's existing inbox, alongside its text chat: `chatId`, else the main chat. */
 export function BotDirectCall({
 	bot,
+	chatId = null,
 	children,
 }: {
 	bot?: IBot;
+	chatId?: string | null;
 	children: (controls: { button: ReactNode; bar: ReactNode }) => ReactNode;
 }) {
 	const { t } = useTranslation("bots");
 	const inbox = useBackend().inboxState;
 	const me = bot ? (bot.local ? LOCAL_OWNER_ID : bot.owner_id) : null;
 	const conversationQuery = useQuery({
-		queryKey: ["bot-call-conversation", bot?.id, me],
+		queryKey: ["bot-call-conversation", bot?.id, me, chatId],
 		enabled: Boolean(bot && inbox),
 		queryFn: async () => {
 			if (!bot || !inbox) throw new Error("Bot calls need an inbox");
-			return inbox.getConversation(await botConversation(inbox, bot.id));
+			return inbox.getConversation(
+				chatId ?? (await botConversation(inbox, bot.id)),
+			);
 		},
 	});
 	const conversation = conversationQuery.data ?? EMPTY_CONVERSATION;

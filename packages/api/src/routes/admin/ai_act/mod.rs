@@ -10,12 +10,16 @@ pub mod reconcile;
 
 use crate::{
     entity::{
-        ai_act_assessment, ai_act_model_observation, ai_act_model_registry, app_board_score,
+        ai_act_assessment, ai_act_model_observation, ai_act_model_registry,
         embedding_usage_tracking, llm_usage_tracking, meta, sea_orm_active_enums::AiGpaiPosture,
     },
     error::ApiError,
     middleware::jwt::{AppUser, ExecutorUse},
     permission::global_permission::GlobalPermission,
+    routes::{
+        admin::governance::register::{self, ProjectEntry},
+        app::ai_act::signals::min_board_points,
+    },
     state::AppState,
 };
 use axum::{
@@ -24,6 +28,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post, put},
 };
+use flow_like::flow::assessment::{Dimension, Grade};
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, QueryOrder,
     QuerySelect, sea_query::Expr,
@@ -90,26 +95,68 @@ pub struct InventoryItem {
     pub model_count: i64,
     pub unvetted_model_count: i64,
     pub drift_count: i64,
-    /// Aggregated worst (minimum) board score across the six quality
-    /// categories, or `None` when the app has no computed board scores.
-    pub worst_score: Option<i32>,
-    pub security_score: Option<i32>,
-    pub privacy_score: Option<i32>,
-    pub governance_score: Option<i32>,
+    /// Worst flow grade of the app, or `None` when no flow was assessed.
+    pub grade: Option<Grade>,
+    pub security_grade: Option<Grade>,
+    pub privacy_grade: Option<Grade>,
+    pub governance_grade: Option<Grade>,
+    /// Open blocking findings across the app's flows.
+    pub blocking_findings: u32,
+    /// Open high findings across the app's flows.
+    pub high_findings: u32,
     pub board_count: i64,
     pub updated_at: String,
 }
 
-/// Aggregated board scores per app, joined into the inventory listing.
-#[derive(sea_orm::FromQueryResult)]
-struct AppScoreAgg {
-    app_id: String,
-    security: i32,
-    privacy: i32,
-    governance: i32,
-    worst_score: i32,
+/// The app's flows as the governance register assessed them.
+#[derive(Clone, Debug, Default)]
+struct AppGrades {
+    grade: Option<Grade>,
+    security: Option<Grade>,
+    privacy: Option<Grade>,
+    governance: Option<Grade>,
+    blocking: u32,
+    high: u32,
     board_count: i64,
-    updated_at: Option<chrono::DateTime<chrono::FixedOffset>>,
+    min_security_points: Option<i32>,
+    min_governance_points: Option<i32>,
+    updated_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+impl AppGrades {
+    fn of(entry: &ProjectEntry) -> Self {
+        let worst = |dimension: Dimension| {
+            entry
+                .boards
+                .iter()
+                .filter_map(|board| board.grades.get(&dimension).copied())
+                .max()
+        };
+        let (min_security_points, min_governance_points) =
+            min_board_points(entry.boards.iter().map(|board| &board.grades));
+        Self {
+            grade: entry.boards.iter().map(|board| board.grade).max(),
+            security: worst(Dimension::Security),
+            privacy: worst(Dimension::Privacy),
+            governance: worst(Dimension::Governance),
+            blocking: entry.boards.iter().map(|board| board.counts.blocking).sum(),
+            high: entry.boards.iter().map(|board| board.counts.high).sum(),
+            board_count: entry.board_count as i64,
+            min_security_points,
+            min_governance_points,
+            updated_at: entry.boards.iter().map(|board| board.computed_at).max(),
+        }
+    }
+}
+
+async fn load_app_grades(state: &AppState) -> Result<HashMap<String, AppGrades>, ApiError> {
+    Ok(register::load(state)
+        .await?
+        .projects
+        .iter()
+        .filter(|entry| entry.board_count > 0)
+        .map(|entry| (entry.app_id.clone(), AppGrades::of(entry)))
+        .collect())
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -237,43 +284,11 @@ async fn load_inventory_items(
             .or_insert(assessment);
     }
 
-    // Aggregated board governance/quality scores per app (MIN per category =
-    // worst board) so the inventory surfaces security posture even before an
-    // EU AI Act questionnaire has been completed.
-    let score_aggs: Vec<AppScoreAgg> = app_board_score::Entity::find()
-        .select_only()
-        .column_as(app_board_score::Column::AppId, "app_id")
-        .column_as(
-            Expr::col(app_board_score::Column::Security).min(),
-            "security",
-        )
-        .column_as(Expr::col(app_board_score::Column::Privacy).min(), "privacy")
-        .column_as(
-            Expr::col(app_board_score::Column::Governance).min(),
-            "governance",
-        )
-        .column_as(
-            Expr::col(app_board_score::Column::WorstScore).min(),
-            "worst_score",
-        )
-        .column_as(
-            Expr::col(app_board_score::Column::BoardId).count(),
-            "board_count",
-        )
-        .column_as(
-            Expr::col(app_board_score::Column::UpdatedAt).max(),
-            "updated_at",
-        )
-        .group_by(app_board_score::Column::AppId)
-        .into_model::<AppScoreAgg>()
-        .all(&state.db)
-        .await?;
-    let scores: HashMap<String, AppScoreAgg> = score_aggs
-        .into_iter()
-        .map(|agg| (agg.app_id.clone(), agg))
-        .collect();
+    // Flow grades per app (worst board per dimension) so the inventory surfaces
+    // security posture even before an EU AI Act questionnaire has been completed.
+    let grades = load_app_grades(state).await?;
 
-    refresh_inventory_scores(state, &mut assessments, &scores).await?;
+    refresh_inventory_scores(state, &mut assessments, &grades).await?;
 
     let observation_count_if = |condition: sea_orm::sea_query::SimpleExpr| {
         Expr::expr(Expr::case(
@@ -321,7 +336,7 @@ async fn load_inventory_items(
 
     let mut app_ids: HashSet<String> = HashSet::new();
     app_ids.extend(assessments.keys().cloned());
-    app_ids.extend(scores.keys().cloned());
+    app_ids.extend(grades.keys().cloned());
     app_ids.extend(model_counts.keys().cloned());
     let app_ids: Vec<String> = app_ids.into_iter().collect();
     let names = load_app_names(state, &app_ids).await;
@@ -330,11 +345,11 @@ async fn load_inventory_items(
         .into_iter()
         .map(|app_id| {
             let assessment = assessments.get(&app_id);
-            let score = scores.get(&app_id);
+            let flows = grades.get(&app_id).cloned().unwrap_or_default();
             let models = model_counts.get(&app_id).copied().unwrap_or_default();
             let updated_at = assessment
                 .map(|a| a.updated_at.to_rfc3339())
-                .or_else(|| score.and_then(|s| s.updated_at).map(|ts| ts.to_rfc3339()))
+                .or_else(|| flows.updated_at.map(|ts| ts.to_rfc3339()))
                 .or_else(|| models.updated_at.map(|ts| ts.to_rfc3339()))
                 .unwrap_or_default();
 
@@ -351,11 +366,13 @@ async fn load_inventory_items(
                 model_count: models.model_count,
                 unvetted_model_count: models.unvetted_model_count,
                 drift_count: models.drift_count,
-                worst_score: score.map(|s| s.worst_score),
-                security_score: score.map(|s| s.security),
-                privacy_score: score.map(|s| s.privacy),
-                governance_score: score.map(|s| s.governance),
-                board_count: score.map(|s| s.board_count).unwrap_or(0),
+                grade: flows.grade,
+                security_grade: flows.security,
+                privacy_grade: flows.privacy,
+                governance_grade: flows.governance,
+                blocking_findings: flows.blocking,
+                high_findings: flows.high,
+                board_count: flows.board_count,
                 updated_at,
                 app_id,
             }
@@ -389,8 +406,8 @@ async fn load_inventory_items(
         }
     }
 
-    // Sort: high-risk first, then lowest conformity score, then lowest
-    // governance score so unassessed scored apps are still actionable.
+    // Sort: high-risk first, then lowest conformity score, then worst flow
+    // grade so unassessed apps with weak flows are still actionable.
     items.sort_by(|a, b| {
         risk_rank(&a.risk_category)
             .cmp(&risk_rank(&b.risk_category))
@@ -399,11 +416,7 @@ async fn load_inventory_items(
                     .unwrap_or(101)
                     .cmp(&b.conformity_score.unwrap_or(101)),
             )
-            .then(
-                a.worst_score
-                    .unwrap_or(11)
-                    .cmp(&b.worst_score.unwrap_or(11)),
-            )
+            .then(b.grade.cmp(&a.grade))
             .then_with(|| {
                 a.app_name
                     .as_deref()
@@ -429,7 +442,7 @@ type ModelObservationRow = (
 async fn refresh_inventory_scores(
     state: &AppState,
     assessments: &mut HashMap<String, AssessmentSummary>,
-    scores: &HashMap<String, AppScoreAgg>,
+    grades: &HashMap<String, AppGrades>,
 ) -> Result<(), ApiError> {
     use crate::routes::app::ai_act::{
         model_posture::apply_registry_postures,
@@ -505,14 +518,16 @@ async fn refresh_inventory_scores(
     };
 
     // Use one registry query for the whole listing. Saved answers remain the
-    // source for classification; current observations and scores supply posture.
+    // source for classification; current observations and flow grades supply posture.
     for (app_id, signals) in &mut signals_by_app {
         if !observed_apps.contains(app_id) {
             apply_registry_postures(&mut signals.models, &registry);
         }
-        if let Some(scores) = scores.get(app_id) {
-            signals.min_security = Some(scores.security);
-            signals.min_governance = Some(scores.governance);
+        if let Some(flows) = grades.get(app_id)
+            && flows.min_security_points.is_some()
+        {
+            signals.min_security = flows.min_security_points;
+            signals.min_governance = flows.min_governance_points;
         }
         if let Some(assessment) = assessments.get_mut(app_id) {
             let classification = questionnaire::classify(&assessment.answers, signals);
@@ -1624,7 +1639,7 @@ pub async fn export_inventory(
     // CSV
     let mut csv = String::from(concat!(
         "appId,appName,riskCategory,status,conformityScore,conformityBand,",
-        "securityScore,privacyScore,worstScore,modelCount,unvettedModelCount,driftCount,updatedAt\n"
+        "grade,blockingFindings,highFindings,modelCount,unvettedModelCount,driftCount,updatedAt\n"
     ));
     for row in rows {
         let name = row.app_name.unwrap_or_default();
@@ -1638,11 +1653,11 @@ pub async fn export_inventory(
                 .map(|s| s.to_string())
                 .unwrap_or_default(),
             row.conformity_band.unwrap_or_default(),
-            row.security_score
-                .map(|s| s.to_string())
+            row.grade
+                .map(|grade| format!("{grade:?}"))
                 .unwrap_or_default(),
-            row.privacy_score.map(|s| s.to_string()).unwrap_or_default(),
-            row.worst_score.map(|s| s.to_string()).unwrap_or_default(),
+            row.blocking_findings,
+            row.high_findings,
             row.model_count,
             row.unvetted_model_count,
             row.drift_count,

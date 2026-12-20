@@ -13,6 +13,7 @@ export type UpgradeReason =
 	| "concurrency"
 	| "ai-budget"
 	| "ai-calls"
+	| "cron-interval"
 	| "generic";
 
 export interface UpgradeDialogTrigger {
@@ -89,6 +90,7 @@ export function handleUpgradeRequiredError(
 		cloud_starts: "executions",
 		hosted_ai_cost_micros: "ai-budget",
 		hosted_ai_calls: "ai-calls",
+		cron_interval: "cron-interval",
 		hosted_model_access: "model-tier",
 		storage_bytes: "storage",
 		projects: "project-limit",

@@ -1,7 +1,7 @@
 use crate::types::handles::AutomationSession;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic},
+    node::{Node, NodeEffect, NodeLogic},
     variable::VariableType,
 };
 use flow_like_types::{async_trait, json::json};
@@ -25,20 +25,11 @@ impl NodeLogic for LocateByTemplateNode {
             "Finds an element on screen using template matching",
             "Automation/RPA",
         );
+        node.set_effects(&[NodeEffect::UntrustedInput]);
         node.set_version(1);
         node.set_flowscript_name("rpa", "locateTemplate");
         node.add_icon("/flow/icons/rpa.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(2)
-                .set_security(4)
-                .set_performance(6)
-                .set_governance(5)
-                .set_reliability(7)
-                .set_cost(8)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
@@ -151,20 +142,11 @@ impl NodeLogic for LocateByColorNode {
             "Finds a pixel on screen matching a specific color",
             "Automation/RPA",
         );
+        node.set_effects(&[NodeEffect::UntrustedInput]);
         node.set_version(1);
         node.set_flowscript_name("rpa", "locateColor");
         node.add_icon("/flow/icons/rpa.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(2)
-                .set_security(4)
-                .set_performance(7)
-                .set_governance(5)
-                .set_reliability(6)
-                .set_cost(9)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);

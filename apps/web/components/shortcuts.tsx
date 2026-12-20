@@ -6,22 +6,20 @@ import {
 	useInvalidateInvoke,
 	useInvoke,
 } from "@flow-like/flow-like-ui";
+import type { PinnedSectionSlot } from "@flow-like/flow-like-ui/components/app-shell/pinned-section";
 import { useClientRouter } from "@flow-like/flow-like-ui/lib/client-navigation";
 import { useTranslation } from "@flow-like/locales";
 import { useLiveQuery } from "dexie-react-hooks";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useCallback } from "react";
-import { useAuth } from "react-oidc-context";
 import { toast } from "sonner";
 import { appsDB } from "../lib/apps-db";
 
-export function Shortcuts() {
+/** Creates a coding project with its first flow and opens it. */
+export function useCreateFlowProject() {
 	const { t } = useTranslation("common");
 	const backend = useBackend();
 	const router = useClientRouter();
-	const pathname = usePathname();
-	const searchParams = useSearchParams();
-	const auth = useAuth();
 	const invalidate = useInvalidateInvoke();
 	const currentProfile = useInvoke(
 		backend.userState.getSettingsProfile,
@@ -29,18 +27,7 @@ export function Shortcuts() {
 		[],
 	);
 
-	const shortcuts = useLiveQuery(async () => {
-		if (!currentProfile.data?.hub_profile.id) return [];
-		return await appsDB.shortcuts
-			.where("profileId")
-			.equals(currentProfile.data.hub_profile.id)
-			.sortBy("order");
-	}, [currentProfile.data?.hub_profile.id]);
-
-	// Fetch metadata for all apps
-	const appMetadata = useInvoke(backend.appState.getApps, backend.appState, []);
-
-	const handleCreateProject = useCallback(
+	return useCallback(
 		async (projectName: string, isOnline: boolean) => {
 			const meta = {
 				name: projectName,
@@ -91,9 +78,33 @@ export function Shortcuts() {
 			t,
 		],
 	);
+}
+
+/** The page shortcuts of the current profile, after whatever the Pinned slot puts first. */
+export function Shortcuts(slot: Readonly<Partial<PinnedSectionSlot>>) {
+	const backend = useBackend();
+	const router = useClientRouter();
+	const pathname = usePathname();
+	const searchParams = useSearchParams();
+	const currentProfile = useInvoke(
+		backend.userState.getSettingsProfile,
+		backend.userState,
+		[],
+	);
+
+	const shortcuts = useLiveQuery(async () => {
+		if (!currentProfile.data?.hub_profile.id) return [];
+		return await appsDB.shortcuts
+			.where("profileId")
+			.equals(currentProfile.data.hub_profile.id)
+			.sortBy("order");
+	}, [currentProfile.data?.hub_profile.id]);
+
+	const appMetadata = useInvoke(backend.appState.getApps, backend.appState, []);
 
 	return (
 		<ShortcutsUI
+			{...slot}
 			db={appsDB}
 			shortcuts={shortcuts}
 			currentProfileId={currentProfile.data?.hub_profile.id}
@@ -102,16 +113,14 @@ export function Shortcuts() {
 			onNavigate={(path: string) => router.push(path)}
 			backend={backend}
 			appMetadata={appMetadata.data}
-			getAppMetadataById={(appId: string, metadata: any) => {
-				const appData = metadata.find((a: any) => a[0].id === appId);
-				return appData?.[1] || null;
+			getAppMetadataById={(appId, metadata) => {
+				const meta = metadata.find(([app]) => app.id === appId)?.[1];
+				return meta ? { name: meta.name, icon: meta.icon ?? undefined } : null;
 			}}
-			getBoardsByAppId={async (backend: any, appId: string) => {
-				return await backend.boardState.getBoardSummaries(appId);
-			}}
+			getBoardsByAppId={(backend, appId) =>
+				backend.boardState.getBoardSummaries(appId)
+			}
 			toast={toast}
-			auth={auth}
-			onCreateProject={handleCreateProject}
 			onShortcutsChanged={async (_profileId, nextShortcuts) => {
 				if (!currentProfile.data) return;
 				await backend.userState.updateProfileShortcuts(

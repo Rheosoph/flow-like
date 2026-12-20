@@ -78,7 +78,7 @@ beforeEach(() => {
 	window.sessionStorage.clear();
 	useGlobalChatStore.setState(previousChat, true);
 	useGlobalChatStore.getState().loadConversation("previous-chat", []);
-	setUrl("/bots?bot=flux");
+	setUrl("/chat?bot=flux");
 	controls.restoreWait = undefined;
 	restoreConversation.mockReset();
 	switchBot.mockReset();
@@ -117,7 +117,7 @@ afterAll(() => {
 describe("Flux conversation bookmarks", () => {
 	test("an explicit session wins over the open conversation and the tab's last chat", async () => {
 		rememberGlobalChatConversation("remembered-chat");
-		setUrl("/bots?bot=flux&session=bookmarked-chat");
+		setUrl("/chat?bot=flux&session=bookmarked-chat");
 		await render();
 		expect(activeConversation()).toBe("bookmarked-chat");
 		expect(urlSession()).toBe("bookmarked-chat");
@@ -146,7 +146,7 @@ describe("Flux conversation bookmarks", () => {
 
 	test("opening Flux, picking history and starting a new chat keep the URL current", async () => {
 		rememberGlobalChatConversation("last-flux");
-		setUrl("/bots?bot=flux&panel=memory&voice=1#latest");
+		setUrl("/chat?bot=flux&panel=memory&voice=1#latest");
 		await render();
 		expect(urlSession()).toBe("last-flux");
 		await act(async () => {
@@ -163,9 +163,9 @@ describe("Flux conversation bookmarks", () => {
 	});
 
 	test("an external session change wins before rendered search params catch up", async () => {
-		setUrl("/bots?bot=flux&session=first-chat");
+		setUrl("/chat?bot=flux&session=first-chat");
 		await render();
-		window.history.replaceState(null, "", "/bots?bot=flux&session=linked-chat");
+		window.history.replaceState(null, "", "/chat?bot=flux&session=linked-chat");
 		await act(async () => {
 			useGlobalChatStore.getState().loadConversation("background-chat", []);
 		});
@@ -177,7 +177,7 @@ describe("Flux conversation bookmarks", () => {
 	});
 
 	test("acknowledging a history URL write preserves the conversation already on screen", async () => {
-		setUrl("/bots?bot=flux&session=first-chat");
+		setUrl("/chat?bot=flux&session=first-chat");
 		await render();
 		const messages = [{ id: "unsaved" }] as never;
 		await act(async () => {
@@ -201,10 +201,10 @@ describe("Flux conversation bookmarks", () => {
 	});
 
 	test("an optimistic switch to Flux waits for its own URL before adding a session", async () => {
-		setUrl("/bots?bot=scout");
+		setUrl("/chat?bot=scout");
 		await render(null, { type: "system", system: "flux" });
 		expect(window.location.search).toBe("?bot=scout");
-		setUrl("/bots?bot=flux");
+		setUrl("/chat?bot=flux");
 		await render(null, { type: "system", system: "flux" });
 		expect(urlSession()).toBe("fresh-flux");
 	});
@@ -214,11 +214,11 @@ describe("Flux conversation bookmarks", () => {
 		controls.restoreWait = new Promise<void>((resolve) => {
 			finishRestore = resolve;
 		});
-		setUrl("/bots?bot=flux&session=slow-chat");
+		setUrl("/chat?bot=flux&session=slow-chat");
 		await render();
 		const signal = restoreConversation.mock.calls[0]?.[1]?.signal;
 		expect(signal?.aborted).toBe(false);
-		setUrl("/bots?conversation=room-1");
+		setUrl("/chat?conversation=room-1");
 		await act(async () => root.render(null));
 		expect(signal?.aborted).toBe(true);
 		await act(async () => finishRestore());
@@ -231,11 +231,11 @@ describe("Flux conversation bookmarks", () => {
 		controls.restoreWait = new Promise<void>((resolve) => {
 			finishRestore = resolve;
 		});
-		setUrl("/bots?bot=flux&session=slow-chat");
+		setUrl("/chat?bot=flux&session=slow-chat");
 		await render();
 		const previousSignal = restoreConversation.mock.calls[0]?.[1]?.signal;
 		controls.restoreWait = undefined;
-		setUrl("/bots?bot=flux&session=latest-chat");
+		setUrl("/chat?bot=flux&session=latest-chat");
 		await render();
 		expect(previousSignal?.aborted).toBe(true);
 		expect(activeConversation()).toBe("latest-chat");
@@ -245,7 +245,7 @@ describe("Flux conversation bookmarks", () => {
 	});
 
 	test("a bot opens its own continuous conversation without adding a Flux session", async () => {
-		setUrl("/bots?bot=bot_scout");
+		setUrl("/chat?bot=bot_scout");
 		await render("bot_scout");
 		expect(activeConversation()).toBe("bot:bot_scout");
 		expect(switchBot.mock.calls[0]?.[0]).toBe("bot_scout");
@@ -263,7 +263,7 @@ describe("Flux conversation bookmarks", () => {
 	];
 	for (const [name, query, selection] of aliases) {
 		test(`Flux opened through its ${name} restores and updates its session`, async () => {
-			setUrl(`/bots?${query}&session=linked-flux`);
+			setUrl(`/chat?${query}&session=linked-flux`);
 			await render(null, selection);
 			expect(activeConversation()).toBe("linked-flux");
 			expect(restoreConversation.mock.calls[0]?.[0]).toBe("linked-flux");
@@ -279,16 +279,16 @@ describe("Flux conversation bookmarks", () => {
 		controls.restoreWait = new Promise<void>((resolve) => {
 			finishRestore = resolve;
 		});
-		setUrl("/bots?bot=flux&session=slow-chat");
+		setUrl("/chat?bot=flux&session=slow-chat");
 		await render();
-		window.history.replaceState(null, "", "/bots?conversation=room-2#latest");
+		window.history.replaceState(null, "", "/chat?conversation=room-2#latest");
 		await act(async () => finishRestore());
 		expect(window.location.search).toBe("?conversation=room-2");
 		expect(window.location.hash).toBe("#latest");
 	});
 
 	test("a bot conversation ID in Flux's session parameter is not restored", async () => {
-		setUrl("/bots?bot=flux&session=bot%3Abot_scout");
+		setUrl("/chat?bot=flux&session=bot%3Abot_scout");
 		await render();
 		expect(restoreConversation).not.toHaveBeenCalled();
 		expect(switchBot.mock.calls[0]?.[0]).toBeNull();
@@ -304,7 +304,7 @@ describe("Flux conversation bookmarks", () => {
 		const error = new Error("History unavailable");
 		const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
 		try {
-			setUrl("/bots?bot=flux&session=unavailable-chat");
+			setUrl("/chat?bot=flux&session=unavailable-chat");
 			await render();
 			await act(async () => failRestore(error));
 			expect(urlSession()).toBe("unavailable-chat");

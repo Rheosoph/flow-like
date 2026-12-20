@@ -249,8 +249,41 @@
 	scrollbar-color: var(--fl-scrollbar-thumb) transparent;
 }
 
+[data-fl-table-appearance="chat"] [data-slot="table-scroll"] {
+	--fl-table-fade-start: 0px;
+	--fl-table-fade-end: 0px;
+}
+[data-fl-table-appearance="chat"]
+	[data-slot="table-scroll"][data-overflow-start] {
+	--fl-table-fade-start: 1.5rem;
+}
+[data-fl-table-appearance="chat"]
+	[data-slot="table-scroll"][data-overflow-end] {
+	--fl-table-fade-end: 2.5rem;
+}
+/* The mask would also hide the focus outline drawn outside the region. */
+[data-fl-table-appearance="chat"]
+	[data-slot="table-scroll"]:is([data-overflow-start], [data-overflow-end]):not(
+		:focus-visible
+	) {
+	mask-image: linear-gradient(
+		to right,
+		transparent,
+		#000 var(--fl-table-fade-start),
+		#000 calc(100% - var(--fl-table-fade-end)),
+		transparent
+	);
+}
+
 @media (max-width: 480px) {
 	[data-fl-table-appearance="chat"] :is(th, td) {
 		padding: 0.65rem 0.6rem;
+	}
+}
+
+/* Phone-width messages: a 3-column table should fit rather than scroll. */
+@container table (max-width: 30rem) {
+	[data-fl-table-appearance="chat"] :is(th, td, td[data-numeric]) {
+		min-width: 4.5rem;
 	}
 }

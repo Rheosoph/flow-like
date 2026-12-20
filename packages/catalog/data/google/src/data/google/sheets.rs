@@ -1,4 +1,5 @@
 use super::provider::{GOOGLE_PROVIDER_ID, GoogleProvider};
+use super::{READ_EFFECTS, WRITE_EFFECTS};
 use flow_like::flow::{
     execution::context::ExecutionContext,
     node::{Node, NodeLogic},
@@ -81,6 +82,7 @@ impl NodeLogic for CreateGoogleSpreadsheetNode {
             "Data/Google/Sheets",
         );
         node.set_flowscript_name("google.sheets", "create");
+        node.set_effects(WRITE_EFFECTS);
         node.add_icon("/flow/icons/google.svg");
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
@@ -189,6 +191,7 @@ impl NodeLogic for GetGoogleSpreadsheetNode {
             "Data/Google/Sheets",
         );
         node.set_flowscript_name("google.sheets", "get");
+        node.set_effects(READ_EFFECTS);
         node.add_icon("/flow/icons/google.svg");
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
@@ -299,6 +302,7 @@ impl NodeLogic for ReadGoogleSheetsRangeNode {
             "Data/Google/Sheets",
         );
         node.set_flowscript_name("google.sheets", "readRange");
+        node.set_effects(READ_EFFECTS);
         node.add_icon("/flow/icons/google.svg");
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
@@ -428,6 +432,7 @@ impl NodeLogic for WriteGoogleSheetsRangeNode {
             "Data/Google/Sheets",
         );
         node.set_flowscript_name("google.sheets", "writeRange");
+        node.set_effects(WRITE_EFFECTS);
         node.add_icon("/flow/icons/google.svg");
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
@@ -560,6 +565,7 @@ impl NodeLogic for AppendGoogleSheetsRowsNode {
             "Data/Google/Sheets",
         );
         node.set_flowscript_name("google.sheets", "appendRows");
+        node.set_effects(WRITE_EFFECTS);
         node.add_icon("/flow/icons/google.svg");
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
@@ -697,6 +703,7 @@ impl NodeLogic for ClearGoogleSheetsRangeNode {
             "Data/Google/Sheets",
         );
         node.set_flowscript_name("google.sheets", "clearRange");
+        node.set_effects(WRITE_EFFECTS);
         node.add_icon("/flow/icons/google.svg");
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
@@ -800,6 +807,7 @@ impl NodeLogic for AddGoogleSheetNode {
             "Data/Google/Sheets",
         );
         node.set_flowscript_name("google.sheets", "addSheet");
+        node.set_effects(WRITE_EFFECTS);
         node.add_icon("/flow/icons/google.svg");
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
@@ -912,6 +920,7 @@ impl NodeLogic for DeleteGoogleSheetNode {
             "Data/Google/Sheets",
         );
         node.set_flowscript_name("google.sheets", "deleteSheet");
+        node.set_effects(WRITE_EFFECTS);
         node.add_icon("/flow/icons/google.svg");
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);

@@ -3,6 +3,24 @@
 import type { WidgetMediaState } from "@flow-like/widget-sdk";
 import { useApiAccountId } from "../../../hooks/use-api-account-id";
 import {
+	useElementOnScreen,
+	watchElementOnScreen,
+} from "../../../hooks/use-element-on-screen";
+import {
+	type MicroWidgetCameraRequest,
+	createMicroWidgetCamera,
+} from "../micro-widget-camera";
+import { MicroWidgetCameraDialog } from "../micro-widget-camera-dialog";
+import {
+	browserDevicePlatform,
+	createMicroWidgetDevice,
+	elementInViewport,
+	frameActivation,
+	microWidgetDeviceSupport,
+	pageHasBeenTapped,
+} from "../micro-widget-device";
+import { createMicroWidgetLocation } from "../micro-widget-location";
+import {
 	createMicroWidgetMedia,
 	publicWidgetProps,
 	readPublicMediaGrants,
@@ -18,7 +36,7 @@ import type {
 	ValueChangedPayload,
 } from "@flow-like/widget-sdk";
 import { validateSchema } from "@flow-like/widget-sdk";
-import { TriangleAlert } from "lucide-react";
+import { MinimizeIcon, TriangleAlert } from "lucide-react";
 import { useTheme } from "next-themes";
 import {
 	useCallback,
@@ -39,6 +57,8 @@ import type {
 import { cn, humanFileSize } from "../../../lib/utils";
 import type { WidgetStorageScope } from "../../../lib/widget-storage/store";
 import { useBackend, useSignedIn } from "../../../state/backend-state";
+import { useInterfaceApproval } from "../../../state/interface-approval";
+import { Button } from "../../ui/button";
 import { Card, CardContent } from "../../ui/card";
 import { Progress } from "../../ui/progress";
 import { Skeleton } from "../../ui/skeleton";
@@ -81,7 +101,12 @@ import {
 	shouldUseHttpSchemeBridge,
 } from "../micro-widget-host";
 import { createMicroWidgetMicrophone } from "../micro-widget-microphone";
+import { createMicroWidgetMotion } from "../micro-widget-motion";
 import { createMicroWidgetParking } from "../micro-widget-parking";
+import {
+	createMicroWidgetRealtime,
+	widgetRealtimeScope,
+} from "../micro-widget-realtime";
 import { useMicroWidgetReloader } from "../micro-widget-reload";
 import {
 	createMicroWidgetResources,
@@ -374,6 +399,36 @@ function mediaStateLabel(media: WidgetMediaState, t: Translate): string {
 	}
 }
 
+/** The platform asks for motion access only from a tap on the host page itself. */
+function MicroWidgetMotionPrompt({
+	onAllow,
+	onDecline,
+}: {
+	readonly onAllow: () => void;
+	readonly onDecline: () => void;
+}) {
+	const { t } = useTranslation("common");
+	return (
+		<fieldset
+			className="absolute inset-x-2 bottom-2 z-50 m-0 flex min-w-0 items-center gap-2 rounded-md border bg-background p-2 text-sm shadow"
+			aria-label={t("widgetCapabilityMotion", "Motion and tilt")}
+		>
+			<span className="min-w-0 flex-1">
+				{t(
+					"widgetMotionPrompt",
+					"This widget wants to know how your device is tilted.",
+				)}
+			</span>
+			<Button size="sm" onClick={onAllow}>
+				{t("allow", "Allow")}
+			</Button>
+			<Button size="sm" variant="ghost" onClick={onDecline}>
+				{t("notNow", "Not now")}
+			</Button>
+		</fieldset>
+	);
+}
+
 function MicroWidgetErrorCard({
 	elementRef,
 	widgetId,
@@ -463,6 +518,7 @@ function MicroWidgetFrame({
 	const setElementValue = useSetElementValue();
 	const { executeAction } = useExecuteAction();
 	const { appId } = useActionContext();
+	const interfaceApproved = useInterfaceApproval(preview ? undefined : appId);
 	const resourceStorageRef = useRef({ appId, storage: backend.storageState });
 	resourceStorageRef.current = { appId, storage: backend.storageState };
 	const uploadTargetRef = useMicroWidgetUploadTarget();
@@ -484,9 +540,11 @@ function MicroWidgetFrame({
 		widgetId,
 		preview: preview === true,
 		appId,
+		interfaceApproved,
 		contract,
 		props: component.props,
-		enabled: !desktop || Boolean(bundleHash),
+		enabled:
+			interfaceApproved !== undefined && (!desktop || Boolean(bundleHash)),
 	});
 	const grantState = grant.state;
 	const frame = grantState.status === "ready" ? grantState.frame : null;
@@ -505,10 +563,13 @@ function MicroWidgetFrame({
 		reviewGrant();
 	}, [jumpToFront, reviewGrant]);
 	const containerRef = useRef<HTMLDivElement | null>(null);
+	const [containerElement, setContainerElement] =
+		useState<HTMLDivElement | null>(null);
 	const reviewButtonRef = useRef<HTMLButtonElement>(null);
 	const setContainer = useCallback(
 		(element: HTMLDivElement | null) => {
 			containerRef.current = element;
+			setContainerElement(element);
 			elementRef?.(element);
 		},
 		[elementRef],
@@ -556,6 +617,37 @@ function MicroWidgetFrame({
 	const microphoneRef = useRef<ReturnType<
 		typeof createMicroWidgetMicrophone
 	> | null>(null);
+	const motionRef = useRef<ReturnType<typeof createMicroWidgetMotion> | null>(
+		null,
+	);
+	const [motionPrompt, setMotionPrompt] = useState(false);
+	const motionGranted = preview !== true && framePolicy?.motion === true;
+	const locationRef = useRef<ReturnType<
+		typeof createMicroWidgetLocation
+	> | null>(null);
+	const locationGranted = preview !== true && framePolicy?.location === true;
+	const cameraRef = useRef<ReturnType<typeof createMicroWidgetCamera> | null>(
+		null,
+	);
+	const [cameraRequest, setCameraRequest] =
+		useState<MicroWidgetCameraRequest | null>(null);
+	const cameraGranted = preview !== true && framePolicy?.camera === true;
+	const deviceRef = useRef<ReturnType<typeof createMicroWidgetDevice> | null>(
+		null,
+	);
+	const [fullscreenOverlay, setFullscreenOverlay] = useState(false);
+	const deviceSupport = useMemo(
+		() => microWidgetDeviceSupport(preview === true),
+		[preview],
+	);
+	const pageActiveRef = useRef(pageActive);
+	pageActiveRef.current = pageActive;
+	const sensorsOnScreen = useElementOnScreen(
+		motionGranted || locationGranted || cameraGranted ? containerElement : null,
+	);
+	const sensorsVisible = pageActive && sensorsOnScreen;
+	const sensorsVisibleRef = useRef(sensorsVisible);
+	sensorsVisibleRef.current = sensorsVisible;
 	const uploadRef = useRef<MicroWidgetUpload | null>(null);
 	const resourcesRef = useRef<ReturnType<
 		typeof createMicroWidgetResources
@@ -563,16 +655,40 @@ function MicroWidgetFrame({
 	const storageRef = useRef<ReturnType<typeof createMicroWidgetStorage> | null>(
 		null,
 	);
+	const realtimeRef = useRef<ReturnType<
+		typeof createMicroWidgetRealtime
+	> | null>(null);
+	const realtimeScope = widgetRealtimeScope(
+		backend,
+		frame,
+		appId,
+		apiAccountId,
+		pageActive && preview !== true && phase !== "error",
+	);
+	const realtime = !!realtimeScope && framePolicy?.realtime === true;
+	const realtimePublish = realtime && framePolicy?.realtimePublish === true;
+	const realtimePeers =
+		!!realtimeScope &&
+		framePolicy?.realtimePeers === true &&
+		typeof RTCPeerConnection !== "undefined" &&
+		typeof RTCPeerConnection.generateCertificate === "function";
 	const hostCapabilities: InitCapabilities = {
 		preview: preview === true,
 		resources: preview !== true,
 		media: mediaGranted,
 		mediaIds: mediaGrants.map((mediaGrant) => mediaGrant.id),
 		microphone: framePolicy?.microphone === true,
+		motion: motionGranted,
+		location: locationGranted,
+		camera: cameraGranted,
+		device: deviceSupport,
 		uploads: preview !== true && framePolicy?.uploads === true,
 		links: framePolicy?.links === true,
 		storage:
 			preview !== true && framePolicy?.storage === true && appId !== undefined,
+		realtime,
+		realtimePublish,
+		realtimePeers,
 	};
 	const capabilitiesRef = useRef(hostCapabilities);
 	capabilitiesRef.current = hostCapabilities;
@@ -633,6 +749,18 @@ function MicroWidgetFrame({
 		}
 	}, [frame, access, desktop, profile.isLoading, profile.data, t]);
 	const src = frameSource.src;
+	// A grant URL can outlive a sign-in. Discard realtime data held in the
+	// document on identity changes, including while its page is parked.
+	const documentKey =
+		src && (framePolicy?.realtime || framePolicy?.realtimePeers)
+			? JSON.stringify([
+					src,
+					appId,
+					apiAccountId,
+					backend.profile?.hub,
+					backend.profile?.secure,
+				])
+			: src;
 
 	// The frame is the host-authored wrapper; it relays envelopes to the widget.
 	const post = useCallback(
@@ -682,9 +810,18 @@ function MicroWidgetFrame({
 	 */
 	const onGrantFrameLoad = grant.onFrameLoad;
 	const onGrantFrameHello = grant.onFrameHello;
+	// The SDK can subscribe after hello, before the wrapper's first load event.
+	// That event repeats init for the same document. A later load replaces it.
+	const firstHello = useRef<Window | null>(null);
 	const { onFrameLoad: onAccessFrameLoad, onFrameFailed: onAccessFrameFailed } =
 		frameAccess;
 	const handleFrameLoad = useCallback(() => {
+		if (
+			!firstHello.current ||
+			firstHello.current !== iframeRef.current?.contentWindow
+		)
+			realtimeRef.current?.reset();
+		firstHello.current = null;
 		onGrantFrameLoad();
 		onAccessFrameLoad();
 		if (initSentRef.current) {
@@ -692,6 +829,10 @@ function MicroWidgetFrame({
 			setPhase("loading");
 			correlatorRef.current?.dispose();
 			microphoneRef.current?.revoke();
+			motionRef.current?.reset();
+			locationRef.current?.reset();
+			cameraRef.current?.reset();
+			deviceRef.current?.reset();
 			uploadRef.current?.revoke("failed");
 			mediaRef.current?.stop();
 			resourcesRef.current?.reset();
@@ -746,11 +887,18 @@ function MicroWidgetFrame({
 		(envelope: FlwEnvelope) => {
 			resourcesRef.current?.handle(envelope);
 			microphoneRef.current?.handle(envelope);
+			motionRef.current?.handle(envelope);
+			locationRef.current?.handle(envelope);
+			cameraRef.current?.handle(envelope);
+			deviceRef.current?.handle(envelope);
 			uploadRef.current?.handle(envelope);
 			storageRef.current?.handle(envelope);
+			realtimeRef.current?.handle(envelope);
 			mediaRef.current?.handle(envelope);
 			switch (envelope.type) {
 				case "hello":
+					realtimeRef.current?.reset();
+					firstHello.current = iframeRef.current?.contentWindow ?? null;
 					onGrantFrameHello();
 					sendInit();
 					break;
@@ -808,21 +956,19 @@ function MicroWidgetFrame({
 		return () => window.removeEventListener("message", listener);
 	}, [instanceId, nonce]);
 
-	// A changed URL is a new document (a new grant, a replaced access token), and no URL means
-	// the next document is not fetched yet: either way the frame is loading again, so the
-	// skeleton shows and the document gets the ready timeout from the moment it is requested.
+	// Show the skeleton until the new document completes its handshake.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: every document starts loading
 	useEffect(() => {
 		readyRef.current = false;
 		setPhase((prev) => (prev === "error" ? prev : "loading"));
-	}, [src]);
+	}, [documentKey]);
 
 	// Ready timeout: once the document URL is known, the widget must complete
 	// the flw/1 handshake within the window or the surface shows an error card.
-	// Keyed on the phase as well as the URL so a reloaded sandbox is held to the
+	// Keyed on the phase as well as the document so a reloaded sandbox is held to the
 	// same deadline as the first load.
 	useEffect(() => {
-		if (!src || phase !== "loading") return;
+		if (!documentKey || phase !== "loading") return;
 		const timer = setTimeout(() => {
 			if (readyRef.current) return;
 			setErrorMessage(
@@ -835,7 +981,7 @@ function MicroWidgetFrame({
 			setPhase("error");
 		}, MICRO_WIDGET_READY_TIMEOUT_MS);
 		return () => clearTimeout(timer);
-	}, [src, phase, t]);
+	}, [documentKey, phase, t]);
 
 	useEffect(() => {
 		if (phase === "error") onAccessFrameFailed();
@@ -881,8 +1027,107 @@ function MicroWidgetFrame({
 		};
 	}, [instanceId, nonce, post]);
 
-	// biome-ignore lint/correctness/useExhaustiveDependencies: every document gets its own microphone, upload, storage and media session
+	// Scope changes must close the old connections before the next document can send requests.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: compare the scope by value so prop edits keep the session
+	useLayoutEffect(() => {
+		const bridge = createMicroWidgetRealtime({
+			scope: realtimeScope,
+			capabilities: { realtime, realtimePublish, realtimePeers },
+			open: async (target, emit, signal) => {
+				const { openWidgetRealtime } = await import(
+					"../../../lib/realtime/app-realtime"
+				);
+				signal.throwIfAborted();
+				return openWidgetRealtime(target, emit, signal);
+			},
+			result: (payload) =>
+				post(createEnvelope("realtime:result", payload, nonce, instanceId)),
+			event: (payload) =>
+				post(createEnvelope("realtime:event", payload, nonce, instanceId)),
+		});
+		realtimeRef.current = bridge;
+		return () => {
+			bridge.dispose();
+			realtimeRef.current = null;
+		};
+	}, [
+		instanceId,
+		nonce,
+		post,
+		documentKey,
+		realtime,
+		realtimePublish,
+		realtimePeers,
+		realtimeScope?.backend,
+		realtimeScope?.appId,
+		realtimeScope?.accountId,
+		realtimeScope?.packageId,
+		realtimeScope?.packageVersion,
+		realtimeScope?.widgetId,
+		realtimeScope?.bundleHash,
+		backend.profile?.hub,
+		backend.profile?.secure,
+	]);
+
+	// biome-ignore lint/correctness/useExhaustiveDependencies: every document gets its own microphone, motion, location, camera, device, upload, storage and media session
 	useEffect(() => {
+		const motion = createMicroWidgetMotion({
+			enabled: () => capabilitiesRef.current.motion === true,
+			state: (status) =>
+				post(createEnvelope("motion:state", { status }, nonce, instanceId)),
+			sample: (sample) =>
+				post(createEnvelope("motion:sample", sample, nonce, instanceId)),
+			prompt: setMotionPrompt,
+		});
+		motion.setVisible(sensorsVisibleRef.current);
+		const location = createMicroWidgetLocation({
+			enabled: () => capabilitiesRef.current.location === true,
+			result: (payload) =>
+				post(createEnvelope("location:result", payload, nonce, instanceId)),
+			locate: async (request, signal) => {
+				const { readLocationForUserContext } = await import(
+					"../../../lib/device-bridge"
+				);
+				return readLocationForUserContext(
+					{ ...request },
+					{ appId: resourceStorageRef.current.appId ?? "", signal },
+				);
+			},
+		});
+		location.setVisible(sensorsVisibleRef.current);
+		const camera = createMicroWidgetCamera({
+			enabled: () => capabilitiesRef.current.camera === true,
+			activated: () => frameActivation(iframeRef.current) === "widget",
+			result: (payload, transfer) =>
+				post(
+					createEnvelope("camera:result", payload, nonce, instanceId),
+					transfer,
+				),
+			open: setCameraRequest,
+		});
+		camera.setVisible(sensorsVisibleRef.current);
+		const device = createMicroWidgetDevice({
+			support: () => capabilitiesRef.current.device ?? deviceSupport,
+			activation: () => frameActivation(iframeRef.current),
+			hasTapped: pageHasBeenTapped,
+			onScreen: () => elementInViewport(containerRef.current),
+			watchScreen: (onChange) => {
+				const element = containerRef.current;
+				if (element) return watchElementOnScreen(element, onChange);
+				onChange(false);
+				return () => {};
+			},
+			result: (payload) =>
+				post(createEnvelope("device:result", payload, nonce, instanceId)),
+			state: (state) =>
+				post(createEnvelope("device:state", state, nonce, instanceId)),
+			overlay: setFullscreenOverlay,
+			platform: browserDevicePlatform({
+				element: () => containerRef.current,
+				appId: () => resourceStorageRef.current.appId,
+			}),
+		});
+		device.setPageActive(pageActiveRef.current);
 		const microphone = createMicroWidgetMicrophone({
 			enabled: () => capabilitiesRef.current.microphone === true,
 			beforeCapture: () => mediaRef.current?.pause(),
@@ -904,8 +1149,10 @@ function MicroWidgetFrame({
 		});
 		const upload = createMicroWidgetUpload({
 			enabled: () => capabilitiesRef.current.uploads === true,
-			upload: (file, signal) =>
-				uploadWidgetFile(file, uploadTargetRef.current, signal),
+			upload: (file, signal, onProgress) =>
+				uploadWidgetFile(file, uploadTargetRef.current, signal, onProgress),
+			progress: (payload) =>
+				post(createEnvelope("file:progress", payload, nonce, instanceId)),
 			result: (payload) =>
 				post(createEnvelope("file:result", payload, nonce, instanceId)),
 		});
@@ -940,21 +1187,33 @@ function MicroWidgetFrame({
 		resourcesRef.current = resources;
 		mediaRef.current = media;
 		microphoneRef.current = microphone;
+		motionRef.current = motion;
+		locationRef.current = location;
+		cameraRef.current = camera;
+		deviceRef.current = device;
 		uploadRef.current = upload;
 		storageRef.current = storage;
 		return () => {
 			microphone.dispose();
+			motion.dispose();
+			location.dispose();
+			camera.dispose();
+			device.dispose();
 			media.dispose();
 			upload.dispose();
 			resources.dispose();
 			storage.dispose();
 			mediaRef.current = null;
 			microphoneRef.current = null;
+			motionRef.current = null;
+			locationRef.current = null;
+			cameraRef.current = null;
+			deviceRef.current = null;
 			uploadRef.current = null;
 			resourcesRef.current = null;
 			storageRef.current = null;
 		};
-	}, [instanceId, nonce, post, src]);
+	}, [instanceId, nonce, post, documentKey]);
 
 	// The frame keeps running while its page is parked behind another route. What the host
 	// plays or records for it is audible and live outside the frame, so that stops.
@@ -964,11 +1223,33 @@ function MicroWidgetFrame({
 		microphoneRef.current?.stop();
 	}, [pageActive]);
 
+	useEffect(() => {
+		deviceRef.current?.setPageActive(pageActive);
+	}, [pageActive]);
+
+	useEffect(() => {
+		motionRef.current?.setVisible(sensorsVisible);
+		locationRef.current?.setVisible(sensorsVisible);
+		cameraRef.current?.setVisible(sensorsVisible);
+	}, [sensorsVisible]);
+
+	useEffect(() => {
+		if (!fullscreenOverlay) return;
+		const onKey = (event: KeyboardEvent) => {
+			if (event.key === "Escape") deviceRef.current?.exitFullscreen();
+		};
+		window.addEventListener("keydown", onKey);
+		return () => window.removeEventListener("keydown", onKey);
+	}, [fullscreenOverlay]);
+
 	const mediaGrantsKey = JSON.stringify(mediaGrants);
 	const capabilitiesKey = JSON.stringify(hostCapabilities);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: serialized capability changes revoke outstanding work
 	useEffect(() => {
 		if (!capabilitiesRef.current.microphone) microphoneRef.current?.revoke();
+		if (!capabilitiesRef.current.motion) motionRef.current?.revoke();
+		if (!capabilitiesRef.current.location) locationRef.current?.revoke();
+		if (!capabilitiesRef.current.camera) cameraRef.current?.revoke();
 		if (!capabilitiesRef.current.uploads) uploadRef.current?.revoke();
 		if (!capabilitiesRef.current.resources) resourcesRef.current?.reset();
 		mediaRef.current?.revoke();
@@ -1111,8 +1392,13 @@ function MicroWidgetFrame({
 			className={cn(
 				"relative w-full overflow-hidden outline-none",
 				resolveStyle(style),
+				fullscreenOverlay &&
+					"fixed inset-0 z-[100] m-0 h-auto w-auto max-w-none rounded-none bg-background pt-[var(--fl-safe-top,0px)] pb-[var(--fl-safe-bottom,0px)]",
 			)}
-			style={{ ...resolveInlineStyle(style), height }}
+			style={
+				fullscreenOverlay ? undefined : { ...resolveInlineStyle(style), height }
+			}
+			data-widget-fullscreen={fullscreenOverlay ? "overlay" : undefined}
 			data-widget-instance={instanceId}
 			data-widget-id={widgetId}
 			data-widget-consent={grant.consent}
@@ -1160,14 +1446,44 @@ function MicroWidgetFrame({
 					{t("stopWidgetRecording", "Stop recording")}
 				</button>
 			)}
+			{motionPrompt && (
+				<MicroWidgetMotionPrompt
+					onAllow={() => motionRef.current?.authorize()}
+					onDecline={() => motionRef.current?.decline()}
+				/>
+			)}
+			{fullscreenOverlay && (
+				<Button
+					size="icon"
+					variant="secondary"
+					className="absolute top-[calc(var(--fl-safe-top,0px)+0.5rem)] right-2 z-50 shadow"
+					aria-label={t("exitFullscreen", "Exit fullscreen")}
+					title={t("exitFullscreen", "Exit fullscreen")}
+					onClick={() => deviceRef.current?.exitFullscreen()}
+				>
+					<MinimizeIcon />
+				</Button>
+			)}
+			{cameraRequest && (
+				<MicroWidgetCameraDialog
+					key={cameraRequest.requestId}
+					request={cameraRequest}
+					widgetName={widgetId}
+					onCapture={(photo) =>
+						void cameraRef.current?.capture(cameraRequest.requestId, photo)
+					}
+					onClose={(code) =>
+						cameraRef.current?.dismiss(cameraRequest.requestId, code)
+					}
+				/>
+			)}
 			{phase !== "ready" && <Skeleton className="absolute inset-0" />}
 			{phase !== "ready" && transfer && (
 				<MicroWidgetDownload progress={transfer} />
 			)}
 			{src ? (
 				<iframe
-					// A new grant is a new document URL and a new handshake.
-					key={src}
+					key={documentKey}
 					ref={iframeRef}
 					src={src}
 					title={t("widgetWidgetid", "Widget {{widgetId}}", { widgetId })}

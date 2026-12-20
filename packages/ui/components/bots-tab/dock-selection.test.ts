@@ -1,14 +1,15 @@
 import { describe, expect, test } from "bun:test";
 import type { IBot } from "../../state/backend-state/bot-state";
 import {
-	botsViewQuery,
+	chatBotIdForSelection,
 	dockMoveRoute,
 	dockPanelQuery,
 	dockRoute,
 	dockSelectionForBot,
+	dockSelectionForSession,
 	dockSelectionKey,
 	dockSelectionQuery,
-	parseBotsView,
+	legacyChatRoute,
 	parseDockPanel,
 	resolveDockSelection,
 	systemDockBot,
@@ -138,17 +139,20 @@ describe("the bot's panel in the URL", () => {
 		).toBe("voice=1&conversation=room-1");
 	});
 
-	test("links into the Bots tab carry the panel or the move review", () => {
-		expect(dockRoute({ type: "system", system: "general" })).toBe("/bots");
+	test("links open the chat page with the panel, the move review the org chart", () => {
+		expect(dockRoute({ type: "system", system: "general" })).toBe(
+			"/chat?bot=general",
+		);
 		expect(dockRoute({ type: "bot", botId: "bot_scout" }, "files")).toBe(
-			"/bots?bot=bot_scout&panel=files",
+			"/chat?bot=bot_scout&panel=files",
 		);
 		expect(dockRoute({ type: "system", system: "flux" }, "memory")).toBe(
-			"/bots?bot=flux&panel=memory",
+			"/chat?bot=flux&panel=memory",
 		);
-		expect(dockMoveRoute({ type: "bot", botId: "bot_here" })).toBe(
-			"/bots?bot=bot_here&move=local",
+		expect(dockRoute({ type: "conversation", conversationId: "room-1" })).toBe(
+			"/chat?conversation=room-1",
 		);
+		expect(dockMoveRoute()).toBe("/bots?move=local");
 	});
 });
 
@@ -168,6 +172,10 @@ describe("a bot's direct conversation opens as the bot's chat", () => {
 		}) as never;
 	const conversations = [
 		direct("c_pip", "bot_pip"),
+		{
+			...(direct("c_pip_trip", "bot_pip") as object),
+			extra_chat: true,
+		} as never,
 		direct("c_other", "bot_other"),
 		direct("c_flux", "bot_flux"),
 		direct("c_local", "bot_general_here"),
@@ -194,6 +202,35 @@ describe("a bot's direct conversation opens as the bot's chat", () => {
 		expect(resolve("c_local")).toEqual({ type: "system", system: "general" });
 	});
 
+	test("a further chat with an owned bot opens as itself, keyed and linked by its conversation", () => {
+		const chat = resolve("c_pip_trip");
+		expect(chat).toEqual({
+			type: "chat",
+			botId: "bot_pip",
+			conversationId: "c_pip_trip",
+		});
+		expect(dockSelectionKey(chat)).toBe("conversation:c_pip_trip");
+		expect(dockSelectionKey(chat)).not.toBe(dockSelectionKey(resolve("c_pip")));
+		expect(dockRoute(chat)).toBe("/chat?conversation=c_pip_trip");
+		expect(chatBotIdForSelection(chat, bots)).toBe("bot_pip");
+	});
+
+	test("a global chat session opens the dock it belongs to", () => {
+		expect(dockSelectionForSession("bot:bot_pip@c_pip_trip")).toEqual({
+			type: "chat",
+			botId: "bot_pip",
+			conversationId: "c_pip_trip",
+		});
+		expect(dockSelectionForSession("bot:bot_pip")).toEqual({
+			type: "bot",
+			botId: "bot_pip",
+		});
+		expect(dockSelectionForSession("flux-session")).toEqual({
+			type: "system",
+			system: "flux",
+		});
+	});
+
 	test("Flux's DM stays a conversation: Flux's chat shows its own sessions, not the DM", () => {
 		expect(resolve("c_flux")).toEqual({
 			type: "conversation",
@@ -208,18 +245,25 @@ describe("a bot's direct conversation opens as the bot's chat", () => {
 	});
 });
 
-describe("bots view and dock target", () => {
-	test("view=org is read and written without touching other parameters", () => {
-		expect(parseBotsView(new URLSearchParams("view=org"))).toBe("org");
-		expect(parseBotsView(new URLSearchParams("view=table"))).toBe("chats");
-		expect(botsViewQuery("org", "bot=a")).toBe("bot=a&view=org");
-		expect(botsViewQuery("chats", "bot=a&view=org")).toBe("bot=a");
-		expect(botsViewQuery("chats", "view=table")).toBe("view=table");
+describe("old /bots chat links land on the chat page", () => {
+	const route = (query: string) => legacyChatRoute(new URLSearchParams(query));
+
+	test("a bot's link opens its chat with the same panel", () => {
+		expect(route("bot=bot_1")).toBe("/chat?bot=bot_1");
+		expect(route("bot=bot_1&panel=calendar")).toBe(
+			"/chat?bot=bot_1&panel=calendar",
+		);
 	});
 
-	test("selecting a chat leaves the org view even for the same selection", () => {
-		expect(
-			dockSelectionQuery({ type: "bot", botId: "a" }, "bot=a&view=org"),
-		).toBe("bot=a");
+	test("a person's push keeps the call it rings for", () => {
+		expect(route("conversation=room%26x&call=call%231")).toBe(
+			"/chat?conversation=room%26x&call=call%231",
+		);
+	});
+
+	test("the org chart's own addresses stay put", () => {
+		expect(route("")).toBeNull();
+		expect(route("move=local")).toBeNull();
+		expect(route("bot=bot_1&move=local")).toBeNull();
 	});
 });

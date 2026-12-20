@@ -86,6 +86,16 @@ pub struct LogSummary {
     pub visited: Option<Vec<String>>,
     pub groups: Vec<LogGroup>,
     pub groups_truncated: bool,
+    /// False when the run's log table was not kept; the counts above still cover every row.
+    #[serde(default = "full_logs_default")]
+    pub full_logs: bool,
+    /// Rows counted in `total` that are not stored.
+    #[serde(default)]
+    pub logs_not_kept: u64,
+}
+
+fn full_logs_default() -> bool {
+    true
 }
 
 #[derive(Clone)]
@@ -223,6 +233,8 @@ impl LogSummaryBuilder {
             visited,
             groups,
             groups_truncated,
+            full_logs: true,
+            logs_not_kept: 0,
         }
     }
 }

@@ -1,3 +1,4 @@
+use flow_like::flow::node::NodeEffect;
 use flow_like::flow::{
     node::{Node, NodeLogic},
     pin::PinOptions,
@@ -37,19 +38,10 @@ impl NodeLogic for WebSocketSendNode {
             "Sends a message through an open WebSocket connection",
             "Web/WebSocket",
         );
+        node.set_effects(&[NodeEffect::NetworkEgress]);
         node.set_flowscript_name("websocket", "send");
         node.set_receiver("session");
         node.add_icon("/flow/icons/web.svg");
-        node.scores = Some(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(7)
-                .set_security(6)
-                .set_performance(8)
-                .set_governance(5)
-                .set_reliability(7)
-                .set_cost(9)
-                .build(),
-        );
 
         node.add_input_pin(
             "exec_in",

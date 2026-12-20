@@ -12,7 +12,8 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use crate::{
-    audit_branch, ensure_permission,
+    audit::TxnAudit,
+    audit_branch_in, ensure_permission,
     entity::{
         app_group, publication_log, publication_request,
         sea_orm_active_enums::{PublicationRequestStatus, Visibility},
@@ -132,12 +133,34 @@ pub async fn change_group_visibility(
     // reviewed — and once reviewed, switching between the two public levels is
     // free, because that review already covered public exposure.
     let self_serve = !wants_public || currently_public;
+    let audit = TxnAudit::resolve(&state, &user).await;
 
     if self_serve {
         let mut active = group.clone().into_active_model();
         active.visibility = Set(target_visibility.clone());
         active.updated_at = Set(now);
-        active.update(&state.db).await?;
+        state
+            .transaction(|txn| {
+                let active = active.clone();
+                let audit = audit.clone();
+                let app_id = app_id.clone();
+                let group_id = group_id.clone();
+                let target_visibility = target_visibility.clone();
+                Box::pin(async move {
+                    active.update(txn).await?;
+                    audit_branch_in!(
+                        txn,
+                        audit,
+                        app_id,
+                        "app_group.visibility",
+                        "AppGroup",
+                        group_id,
+                        serde_json::json!({ "visibility": target_visibility })
+                    )?;
+                    Ok::<_, ApiError>(())
+                })
+            })
+            .await?;
 
         notify_group_members_of_visibility(
             &state,
@@ -146,16 +169,6 @@ pub async fn change_group_visibility(
             &target_visibility,
         )
         .await;
-
-        audit_branch!(
-            state,
-            user,
-            app_id,
-            "app_group.visibility",
-            "AppGroup",
-            group_id,
-            serde_json::json!({ "visibility": target_visibility })
-        );
 
         return Ok(Json(ChangeGroupVisibilityResponse {
             review_requested: false,
@@ -196,7 +209,11 @@ pub async fn change_group_visibility(
             let author_id = author_id.clone();
             let message = payload.message.clone();
             let current = current.clone();
+            let audit = audit.clone();
+            let app_id = app_id.clone();
             Box::pin(async move {
+                let audited_group_id = group_id.clone();
+                let audited_visibility = target_visibility.clone();
                 new_request(
                     request_id.clone(),
                     &PublicationTarget::Group(group_id),
@@ -218,20 +235,19 @@ pub async fn change_group_visibility(
                 }
                 .insert(txn)
                 .await?;
+                audit_branch_in!(
+                    txn,
+                    audit,
+                    app_id,
+                    "app_group.visibility.request",
+                    "AppGroup",
+                    audited_group_id,
+                    serde_json::json!({ "visibility": audited_visibility })
+                )?;
                 Ok::<_, ApiError>(())
             })
         })
         .await?;
-
-    audit_branch!(
-        state,
-        user,
-        app_id,
-        "app_group.visibility.request",
-        "AppGroup",
-        group_id,
-        serde_json::json!({ "visibility": target_visibility })
-    );
 
     Ok(Json(ChangeGroupVisibilityResponse {
         review_requested: true,

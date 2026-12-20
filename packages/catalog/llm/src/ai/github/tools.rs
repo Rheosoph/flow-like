@@ -5,7 +5,7 @@
 use super::CopilotToolConfig;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::{PinOptions, ValueType},
     variable::VariableType,
 };
@@ -26,17 +26,6 @@ impl NodeLogic for CopilotToolConfigNode {
         );
         node.set_flowscript_name("github.copilot", "toolConfig");
         node.add_icon("/flow/icons/github.svg");
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(9)
-                .set_security(8)
-                .set_performance(10)
-                .set_governance(9)
-                .set_reliability(9)
-                .set_cost(10)
-                .build(),
-        );
 
         node.add_input_pin("name", "Name", "Tool name", VariableType::String);
 
@@ -97,17 +86,6 @@ impl NodeLogic for CopilotToolListNode {
         );
         node.set_flowscript_name("github.copilot", "toolList");
         node.add_icon("/flow/icons/github.svg");
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(10)
-                .set_security(10)
-                .set_performance(10)
-                .set_governance(10)
-                .set_reliability(10)
-                .set_cost(10)
-                .build(),
-        );
 
         for i in 1..=8 {
             node.add_input_pin(

@@ -230,7 +230,7 @@ describe("incoming calls across the app", () => {
 			conversationId: "chat_1",
 			callId: "call_1",
 		});
-		expect(mocks.push).toHaveBeenCalledWith("/bots?conversation=chat_1");
+		expect(mocks.push).toHaveBeenCalledWith("/chat?conversation=chat_1");
 		expect(document.querySelector('[role="alertdialog"]')).toBeNull();
 		expect(mocks.clearJoin).not.toHaveBeenCalled();
 	});

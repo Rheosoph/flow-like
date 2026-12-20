@@ -6,6 +6,13 @@ export interface PricingBit {
 	parameters?: RecordValue | null;
 }
 
+/** USD per 1M audio input, audio output and image output tokens, each only where listed. */
+export interface ListedMediaRates {
+	audio_input?: number;
+	audio_output?: number;
+	image_output?: number;
+}
+
 export type ReferenceDisplayPrice =
 	| {
 			kind: "tokens";
@@ -13,6 +20,7 @@ export type ReferenceDisplayPrice =
 			output: number;
 			request: number;
 			fromBenchmark: false;
+			media?: ListedMediaRates;
 	  }
 	| { kind: "image"; perImage: number }
 	| { kind: "speech"; perMillion: number; unit: "characters" | "bytes" }
@@ -69,6 +77,8 @@ export interface OpenRouterPricingPlan {
 	expected_model_id: string;
 	pricing_reference: PricingReference;
 	changed: boolean;
+	/** What the one model this Bit reaches can answer in, from its OpenRouter architecture. */
+	output_modalities?: string[];
 }
 
 function record(value: unknown): RecordValue {
@@ -158,6 +168,22 @@ function sourceData(
 	return source?.status === 200 ? record(source.data) : {};
 }
 
+const LISTED_MEDIA_RATES = [
+	["audio_input", "audio"],
+	["audio_output", "audio_output"],
+	["image_output", "image_output"],
+] as const;
+
+/** OpenRouter lists these per token, in the same unit as `prompt` and `completion`. */
+function listedMediaRates(pricing: RecordValue): ListedMediaRates | undefined {
+	const rates: ListedMediaRates = {};
+	for (const [name, key] of LISTED_MEDIA_RATES) {
+		const rate = openRouterRate(pricing[key]);
+		if (rate !== null) rates[name] = rate * 1_000_000;
+	}
+	return Object.keys(rates).length ? rates : undefined;
+}
+
 function unitPrice(
 	type: string,
 	pricing: RecordValue,
@@ -168,16 +194,18 @@ function unitPrice(
 	const request =
 		pricing.request === undefined ? 0 : openRouterRate(pricing.request);
 	if (prompt === null || request === null) return null;
-	if (["Llm", "Vlm", "SystemOne"].includes(type))
-		return output === null
-			? null
-			: {
-					kind: "tokens",
-					input: prompt * 1_000_000,
-					output: output * 1_000_000,
-					request,
-					fromBenchmark: false,
-				};
+	if (["Llm", "Vlm", "SystemOne"].includes(type)) {
+		if (output === null) return null;
+		const media = type === "SystemOne" ? undefined : listedMediaRates(pricing);
+		return {
+			kind: "tokens",
+			input: prompt * 1_000_000,
+			output: output * 1_000_000,
+			request,
+			fromBenchmark: false,
+			...(media ? { media } : {}),
+		};
+	}
 	if (type === "Embedding" || type === "ImageEmbedding")
 		return {
 			kind: "embedding",
@@ -204,6 +232,7 @@ function unitPrice(
 
 function representativeImage(
 	endpoint: RecordValue,
+	model: string,
 ): { display: ReferenceDisplayPrice; configuration: RecordValue } | null {
 	const rates = list(endpoint.pricing).filter(
 		(rate) =>
@@ -220,6 +249,23 @@ function representativeImage(
 		.filter((candidate) => candidate.priority < 99)
 		.sort((a, b) => a.priority - b.priority);
 	const rate = candidates[0]?.rate;
+	// Google publishes an approximate output token count for each resolution.
+	if (model === "google/gemini-nano-banana-3" && rate?.unit === "token") {
+		const sizes = record(
+			record(endpoint.supported_parameters).resolution,
+		).values;
+		if (!Array.isArray(sizes) || !sizes.includes("1K")) return null;
+		return {
+			display: { kind: "image", perImage: Number(rate.cost_usd) * 1120 },
+			configuration: {
+				resolution: "1K",
+				output_images: 1,
+				input_references: 0,
+				label:
+					"Estimated 1K image output, about 1,120 tokens. Prompt costs extra.",
+			},
+		};
+	}
 	if (!rate || !["image", "megapixel"].includes(String(rate.unit))) return null;
 	const variant = text(rate.variant);
 	const resolutions = record(
@@ -293,12 +339,14 @@ export function planOpenRouterPricing(
 			caveats: [],
 			provider_options: [],
 		};
+		let outputModalities: string[] | undefined;
 		const finish = () => [
 			{
 				bit_id: bit.id,
 				expected_model_id: requested,
 				pricing_reference: reference,
 				changed: stable(parameters.pricing_reference) !== stable(reference),
+				...(outputModalities ? { output_modalities: outputModalities } : {}),
 			},
 		];
 		if (!resolved) {
@@ -402,6 +450,8 @@ export function planOpenRouterPricing(
 				"The model's current output modality does not match this catalog category.";
 			return finish();
 		}
+		if (modalities.every((modality) => typeof modality === "string"))
+			outputModalities = modalities;
 		const endpointUrl =
 			bit.type === "ImageGeneration"
 				? `https://openrouter.ai/api/v1/images/models/${resolved}/endpoints`
@@ -475,7 +525,13 @@ export function planOpenRouterPricing(
 			});
 		for (const endpoint of endpoints) {
 			const image =
-				bit.type === "ImageGeneration" ? representativeImage(endpoint) : null;
+				bit.type === "ImageGeneration"
+					? representativeImage(endpoint, resolved)
+					: null;
+			if (image && resolved === "google/gemini-nano-banana-3")
+				reference.source_urls.push(
+					"https://cloud.google.com/model-garden/pricing",
+				);
 			const display =
 				image?.display ??
 				unitPrice(bit.type, record(endpoint.pricing), audioUnit?.unit);
@@ -556,7 +612,15 @@ export function planOpenRouterPricing(
 			reference.caveats.push(
 				"The example uses the lowest listed provider rate for this workload; routing and provider availability can change the charge.",
 			);
-		if (bit.type === "ImageGeneration")
+		if (
+			resolved === "google/lyria-4" &&
+			reference.display.kind === "tokens" &&
+			reference.display.input === 0 &&
+			reference.display.output === 0 &&
+			reference.display.request > 0
+		)
+			reference.basis = "OpenRouter charges per song.";
+		else if (bit.type === "ImageGeneration")
 			reference.caveats.push(
 				"Image examples use the stated output configuration. Higher resolutions, editing inputs and optional features can cost more.",
 			);

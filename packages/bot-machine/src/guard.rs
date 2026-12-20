@@ -6,11 +6,11 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use flow_like_bot_tools::browser::{
     BrowserBackend, BrowserScreen, BrowserStep, Challenge, Download, OpenOptions, PageState,
-    SnapshotRequest, SnapshotView,
+    SnapshotRequest, SnapshotView, SurfaceEvent,
 };
 use flow_like_bot_tools::computer::{
-    ComputerAction, ComputerBackend, DisplaySummary, ReadText, Screen, TextSource, WindowBounds,
-    WindowOp, WindowSummary,
+    ComputerAction, ComputerBackend, DisplaySummary, ElementOp, ReadText, Screen, TextSource,
+    UiNode, WindowBounds, WindowOp, WindowSummary,
 };
 use flow_like_bot_tools::error::{ToolError, code};
 use flow_like_types::Result;
@@ -164,6 +164,10 @@ impl BrowserBackend for GuardedBrowser {
         self.inner.take_downloads().await
     }
 
+    async fn surface_events(&self) -> Result<Vec<SurfaceEvent>> {
+        self.inner.surface_events().await
+    }
+
     async fn close(&self) -> Result<()> {
         self.inner.close().await
     }
@@ -283,6 +287,34 @@ impl ComputerBackend for GuardedComputer {
         self.enter_fresh().await?;
         self.inner.read_text(source, at).await
     }
+
+    /// Watched between calls and while waiting: never takes the desk or the takeover note, and
+    /// knows nothing while the owner has the computer.
+    async fn frontmost(&self) -> Result<Option<WindowSummary>> {
+        if self.channel.takeover.guard().is_err() {
+            return Ok(None);
+        }
+        self.inner.frontmost().await
+    }
+
+    /// Reads without input, so it leaves the desk and the takeover note to the next screenshot.
+    async fn ui_tree(&self, window: Option<&str>, depth: usize) -> Result<UiNode> {
+        self.channel.takeover.guard().map_err(failure)?;
+        self.inner.ui_tree(window, depth).await
+    }
+
+    async fn act_element(&self, element: &UiNode, op: &ElementOp) -> Result<String> {
+        let note = self.enter_fresh().await?;
+        let done = self.inner.act_element(element, op).await?;
+        Ok(match note {
+            Some(note) => format!("{done}. {note}"),
+            None => done,
+        })
+    }
+
+    async fn desktop_point(&self, x: f64, y: f64) -> Result<Option<(i32, i32)>> {
+        self.inner.desktop_point(x, y).await
+    }
 }
 
 /// The computer of a machine with no display: every call says what to install.
@@ -321,6 +353,10 @@ impl ComputerBackend for NoDisplay {
     }
 
     async fn read_text(&self, _source: TextSource, _at: Option<(f64, f64)>) -> Result<ReadText> {
+        self.error()
+    }
+
+    async fn ui_tree(&self, _window: Option<&str>, _depth: usize) -> Result<UiNode> {
         self.error()
     }
 }

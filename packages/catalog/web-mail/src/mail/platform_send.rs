@@ -4,7 +4,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use flow_like::{
     flow::{
         execution::{ExecutionEnvironment, context::ExecutionContext},
-        node::{Node, NodeLogic, NodeScores},
+        node::{Node, NodeLogic},
         pin::{PinOptions, ValueType},
         variable::VariableType,
     },
@@ -289,17 +289,6 @@ pub(super) async fn submit(
     Ok(result)
 }
 
-pub(super) fn mail_scores() -> NodeScores {
-    NodeScores::new()
-        .set_privacy(4)
-        .set_security(6)
-        .set_performance(6)
-        .set_governance(6)
-        .set_reliability(6)
-        .set_cost(7)
-        .build()
-}
-
 pub(super) fn add_result_pins(node: &mut Node) {
     node.add_output_pin(
         "exec_out",
@@ -349,7 +338,6 @@ impl NodeLogic for PlatformSendMailNode {
         node.set_flowscript_name("email", "sendPlatform");
         node.set_receiver("session");
         node.add_icon("/flow/icons/mail.svg");
-        node.set_scores(mail_scores());
         node.add_input_pin("exec_in", "In", "Send the email", VariableType::Execution);
         node.add_input_pin(
             "session",
@@ -488,7 +476,6 @@ mod tests {
             sender_name.default_value,
             Some(flow_like_types::json::to_vec(&json!("")).unwrap())
         );
-        assert!(node.scores.is_some());
         let session = node.get_pin_by_name("session").unwrap();
         assert_eq!(session.data_type, VariableType::Struct);
         assert_eq!(session.options.as_ref().unwrap().enforce_schema, Some(true));

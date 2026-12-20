@@ -211,6 +211,98 @@
 	"modelSetupReady": "",
 	"modelSetupResending": "",
 	"modelUsage": "モデル使用状況",
+	"models": {
+		"catalog": {
+			"allMakers": "",
+			"autoHint": "",
+			"clear": "",
+			"description": "",
+			"empty": "",
+			"emptyHint": "",
+			"error": "",
+			"keepAuto": "",
+			"kinds": "",
+			"listTitle": "",
+			"maker": "",
+			"picks": "",
+			"retry": "",
+			"search": "",
+			"searchLabel": "",
+			"searchTitle": "",
+			"showMore": "",
+			"subtitle": "",
+			"title": ""
+		},
+		"chip": {
+			"browse": "",
+			"catalogCount": "",
+			"choose": "",
+			"chosen": "",
+			"heading": "",
+			"headingAny": "",
+			"label": ""
+		},
+		"chosenModel": "",
+		"filter": {
+			"device": "",
+			"free": "",
+			"hosted": "",
+			"images": "",
+			"label": "",
+			"long": "",
+			"mine": ""
+		},
+		"hint": {
+			"auto": "",
+			"device": "",
+			"fast": "",
+			"thorough": ""
+		},
+		"kind": {
+			"all": "",
+			"chat": "",
+			"forecasts": "",
+			"listening": "",
+			"media": "",
+			"other": "",
+			"search": "",
+			"voice": ""
+		},
+		"mode": {
+			"auto": "",
+			"device": "",
+			"fast": "",
+			"thorough": ""
+		},
+		"pick": {
+			"device": "",
+			"fast": "",
+			"thorough": ""
+		},
+		"row": {
+			"about": "",
+			"add": "",
+			"addAria": "",
+			"added": "",
+			"inUse": "",
+			"inUseAria": "",
+			"use": "",
+			"useAria": ""
+		},
+		"run": {
+			"hosted": "",
+			"local": "",
+			"ownKey": ""
+		},
+		"sort": {
+			"context": "",
+			"label": "",
+			"name": "",
+			"price": "",
+			"rating": "",
+			"suggested": ""
+		}
+	},
 	"moreReactions": "",
 	"needsAnAnswer": "回答が必要です",
 	"needsYourApproval": "承認が必要です",
@@ -232,6 +324,27 @@
 	"openInFullAppView": "フルアプリ表示で開く",
 	"openReferencedApp": "",
 	"output": "出力",
+	"pageStage": {
+		"answer": "",
+		"askAbout": "",
+		"asking": "",
+		"backToPage": "",
+		"close": "",
+		"closed": "",
+		"composerPlaceholder": "",
+		"dialogLabel": "",
+		"dockLabel": "",
+		"done": "",
+		"idle": "",
+		"onScreen": "",
+		"open": "",
+		"openAgain": "",
+		"send": "",
+		"showChat": "",
+		"showChatLabel": "",
+		"stop": "",
+		"working": ""
+	},
 	"pending": "保留中",
 	"preparingBotReply": "了解しました。取りかかります。",
 	"preview": "プレビュー -",
@@ -330,6 +443,50 @@
 	"sortFiles": "ファイルを並べ替え",
 	"speaking": "話しています…",
 	"speechRecognitionIsUnavailableTapTheOrbToRecordAudioInstead": "音声認識は利用できません。オーブをタップして代わりに音声を録音してください。",
+	"start": {
+		"apps": {
+			"all": "",
+			"heading": "",
+			"opened_one": "",
+			"opened_other": "",
+			"order": "",
+			"pin": "",
+			"pinFailed": "",
+			"pinned": "",
+			"unpin": ""
+		},
+		"bots": {
+			"heading": "",
+			"new": "",
+			"pin": "",
+			"pinFailed": "",
+			"trigger": "",
+			"unpin": ""
+		},
+		"chat": "",
+		"composer": {
+			"failed": "",
+			"placeholder": ""
+		},
+		"dashboard": "",
+		"disclaimer": "",
+		"greeting": {
+			"afternoon": "",
+			"afternoonName": "",
+			"evening": "",
+			"eveningName": "",
+			"morning": "",
+			"morningName": ""
+		},
+		"modeSwitch": "",
+		"newApp": {
+			"badge": ""
+		},
+		"question": {
+			"named": "",
+			"plain": ""
+		}
+	},
 	"stopAll": "",
 	"stopAllResponses": "",
 	"stopping": "停止中 —",

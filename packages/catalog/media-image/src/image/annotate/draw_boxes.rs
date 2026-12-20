@@ -197,7 +197,7 @@ impl NodeLogic for DrawBoxesNode {
         {
             let mut img_guard = img.lock().await;
             let img_annotated = draw_bboxes(img_guard.clone(), &bboxes)?;
-            *img_guard = img_annotated;
+            img_guard.replace(img_annotated);
         }
 
         // set outputs

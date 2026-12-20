@@ -1,6 +1,6 @@
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic},
+    node::{Node, NodeEffect, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -29,6 +29,7 @@ impl NodeLogic for CypherQueryNode {
             "Data/Database/Graph/Query",
         );
         node.set_flowscript_name("db.graph", "cypherQuery");
+        node.set_effects(&[NodeEffect::ReadsData, NodeEffect::ExecutesCode]);
         node.set_receiver("graph");
         node.add_icon("/flow/icons/database.svg");
 

@@ -381,6 +381,26 @@ pub(crate) async fn record_in(
     write(txn, prepare(report)?).await
 }
 
+/// [`record_in`] for evidence that rides along with another write: in a savepoint of `txn`,
+/// so a refused report is undone alone and the caller's write still commits. `Some(false)`
+/// when the report was refused, `None` without one. `Err` is a conflict that reruns `txn`.
+pub(crate) async fn record_in_savepoint(
+    txn: &DatabaseTransaction,
+    report: Option<AttemptReport>,
+) -> Result<Option<bool>, ApiError> {
+    let Some(report) = report else {
+        return Ok(None);
+    };
+    let operation_id = report.operation_id.clone();
+    match crate::db::savepoint(txn, |sp| Box::pin(record_in(sp, report))).await? {
+        Ok(()) => Ok(Some(true)),
+        Err(error) => {
+            tracing::warn!(operation_id = ?operation_id, error = %error, "Failed to record bundled compute evidence");
+            Ok(Some(false))
+        }
+    }
+}
+
 /// Routes call this after resolving the operation and payer on the server.
 pub async fn associate_current(
     db: &DatabaseConnection,
@@ -544,6 +564,71 @@ mod tests {
         );
         db.close().await.unwrap();
     }
+
+    fn measured(request_id: &str) -> AttemptReport {
+        AttemptReport {
+            function_name: "executor".into(),
+            request_id: request_id.into(),
+            operation_id: Some("run".into()),
+            payer_id: Some("payer".into()),
+            role: "executor".into(),
+            cost_class: "workflow_compute".into(),
+            memory_mb: 2048,
+            architecture: "arm64".into(),
+            region: "eu-west-1".into(),
+            measured_duration_ms: Some(812),
+            billed_duration_ms: None,
+            cost_micro_usd: None,
+            evidence: "measured_estimate".into(),
+            rate_version: RATE_VERSION.into(),
+            status: "completed".into(),
+            started_at: Utc::now(),
+            revision: "executor-finished".into(),
+        }
+    }
+
+    #[flow_like_types::tokio::test]
+    async fn refused_evidence_is_undone_alone_and_the_transaction_commits() {
+        use sea_orm::TransactionTrait;
+        let mut options = ConnectOptions::new("sqlite::memory:");
+        options.max_connections(1);
+        let db = Database::connect(options).await.unwrap();
+        db.execute_unprepared("CREATE TABLE settled (id TEXT PRIMARY KEY)")
+            .await
+            .unwrap();
+        let mut invalid = measured("invalid");
+        invalid.evidence = "guess".into();
+        let txn = db.begin().await.unwrap();
+        txn.execute_unprepared("INSERT INTO settled VALUES ('quota')")
+            .await
+            .unwrap();
+        assert_eq!(record_in_savepoint(&txn, None).await.unwrap(), None);
+        assert_eq!(
+            record_in_savepoint(&txn, Some(invalid)).await.unwrap(),
+            Some(false)
+        );
+        // No evidence tables here: the write itself fails inside its savepoint.
+        assert_eq!(
+            record_in_savepoint(&txn, Some(measured("request")))
+                .await
+                .unwrap(),
+            Some(false)
+        );
+        txn.execute_unprepared("INSERT INTO settled VALUES ('after')")
+            .await
+            .expect("the transaction is still usable");
+        txn.commit().await.unwrap();
+        let settled = db
+            .query_one_raw(Statement::from_string(
+                sea_orm::DatabaseBackend::Sqlite,
+                "SELECT COUNT(*) AS n FROM settled",
+            ))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(settled.try_get::<i64>("", "n").unwrap(), 2);
+    }
+
     #[test]
     fn lambda_legs_have_separate_reference_estimates() {
         assert_eq!(estimate_cost_micro_usd(1000, 2048, "x86_64").unwrap(), 34);

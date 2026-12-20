@@ -217,8 +217,8 @@ export function BotEditorFooter({
 	const primaryDisabled =
 		blocked || submit.saving || submit.deleting || (!creating && !editor.dirty);
 	return (
-		<footer className="flex shrink-0 flex-col gap-3 border-t border-border px-4 py-3 sm:flex-row sm:items-center sm:px-6">
-			<div className="flex min-h-9 min-w-0 flex-1 items-center">
+		<footer className="flex shrink-0 flex-col gap-2.5 border-t border-border px-4 py-3 sm:flex-row sm:items-center sm:gap-3 sm:px-6">
+			<div className="flex min-h-9 min-w-0 flex-1 items-center max-sm:empty:hidden">
 				<FooterStatus
 					editor={editor}
 					submit={submit}
@@ -238,6 +238,7 @@ export function BotEditorFooter({
 				{!isLast && (
 					<Button
 						variant={creating ? "default" : "outline"}
+						className="max-sm:flex-1"
 						onClick={() => editor.goTo(editor.steps[index + 1])}
 					>
 						{t("editor.actions.next")}
@@ -247,6 +248,7 @@ export function BotEditorFooter({
 				{showPrimary && (
 					<Button
 						disabled={primaryDisabled}
+						className="max-sm:flex-1"
 						onClick={() => void submit.submit()}
 					>
 						{creating

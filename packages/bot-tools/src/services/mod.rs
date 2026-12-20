@@ -9,6 +9,7 @@
 
 pub(crate) mod egress;
 mod mcp;
+pub mod mcp_auth;
 pub(crate) mod rest;
 
 use std::collections::BTreeMap;

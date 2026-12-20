@@ -315,8 +315,28 @@ impl PlatformToolBridge for DiscussionBridge {
         self.inner.is_cancelled().await
     }
 
+    fn cancel_poll_interval(&self) -> std::time::Duration {
+        self.inner.cancel_poll_interval()
+    }
+
     async fn bot_secret(&self, name: &str) -> Option<String> {
         self.inner.bot_secret(name).await
+    }
+
+    async fn prewarm(&self, tool_name: &str) {
+        self.inner.prewarm(tool_name).await
+    }
+
+    async fn prewarm_call(&self, tool_name: &str, arguments: &Value) {
+        self.inner.prewarm_call(tool_name, arguments).await
+    }
+
+    async fn side_by_side_reads(&self, tool_name: &str, arguments: &Value) -> usize {
+        self.inner.side_by_side_reads(tool_name, arguments).await
+    }
+
+    async fn drain_surface_events(&self) -> Vec<String> {
+        self.inner.drain_surface_events().await
     }
 }
 

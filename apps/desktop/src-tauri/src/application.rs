@@ -27,6 +27,8 @@ mod device_models;
 mod device_tunnels;
 #[cfg(desktop)]
 mod diffusion_runtime;
+#[cfg(not(target_os = "android"))]
+mod downloads;
 #[cfg(debug_assertions)]
 mod e2e_isolation;
 mod e2e_runtime;
@@ -609,12 +611,6 @@ pub fn run() {
         connect_lance(directory.to_string_lossy().as_ref())
     }));
 
-    // On Android, use a custom ObjectStore wrapper to avoid hard_link() which fails on Android SELinux
-    #[cfg(target_os = "android")]
-    config.register_lance_write_options(
-        flow_like::flow_like_storage::android_store::android_write_options(),
-    );
-
     settings_state.set_config(&config);
     // Wires the panic hook's crash buffer before any managed state exists, so
     // startup panics are captured too.
@@ -758,6 +754,8 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .setup(move |app| {
+            #[cfg(not(target_os = "android"))]
+            downloads::create_main_window(app)?;
             native_auth::initialize(app.handle().clone());
             functions::native::setup(app.handle());
             #[cfg(desktop)]
@@ -1368,6 +1366,7 @@ pub fn run() {
             functions::settings::profiles::profile_update_app,
             functions::settings::profiles::profile_update_shortcuts,
             functions::settings::profiles::profile_update_hidden_bots,
+            functions::settings::profiles::profile_update_pinned_bots,
             functions::app::app_configured,
             functions::app::upsert_board,
             functions::app::delete_app_board,
@@ -1380,6 +1379,7 @@ pub fn run() {
             functions::app::get_app_board,
             functions::app::get_app_boards,
             functions::app::get_app_board_summaries,
+            functions::app::assess_board,
             functions::app::get_app_board_variables,
             functions::app::set_app_config,
             functions::app::get_apps,
@@ -1404,6 +1404,7 @@ pub fn run() {
             functions::app::sharing::inspect_app_archive,
             functions::app::sharing::cancel_archive_operation,
             functions::app::fork::apply_fork_bundle,
+            functions::app::fork::merge_upstream,
             functions::app::fork::download_fork_files,
             functions::app::fork::summarize_local_app_bundle,
             functions::app::fork::list_local_app_content,
@@ -1590,6 +1591,7 @@ pub fn run() {
             functions::ai::native_specialist_tools::flowpilot_get_home_proposal,
             functions::ai::native_specialist_tools::flowpilot_resolve_home_proposal,
             functions::ai::copilot::global_chat_resume,
+            functions::ai::copilot::bot_warm_turn,
             functions::ai::copilot::global_chat_steer,
             functions::ai::copilot::global_chat_take_unconsumed_steering,
             functions::ai::copilot::global_chat_memory_status,
@@ -1728,6 +1730,8 @@ pub fn run() {
             bot_host::connector_commands::local_bot_update_connector,
             bot_host::connector_commands::local_bot_delete_connector,
             bot_host::connector_commands::local_bot_refresh_connector,
+            bot_host::mcp_sign_in::local_bot_connector_sign_in,
+            bot_host::mcp_sign_in::local_bot_connector_sign_in_finish,
             bot_host::grant_commands::local_bot_delete_tool_grant,
             bot_host::grant_commands::local_bot_answer_approval,
             bot_host::task_commands::local_bot_tasks,
@@ -1881,6 +1885,8 @@ pub fn run() {
 
     #[cfg(desktop)]
     let context = tray::prepare_start(context);
+    #[cfg(not(target_os = "android"))]
+    let context = downloads::defer_main_window(context);
 
     let app = frontend_assets::register(builder, &context)
         .build(context)

@@ -3,7 +3,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { useCallback, useMemo } from "react";
-import { useInvoke } from "../../hooks/use-invoke";
+import { useInvalidateInvoke, useInvoke } from "../../hooks/use-invoke";
 import { APP_CATEGORY_ORDER } from "../../lib/category-meta";
 import { emitGuideEvent } from "../../lib/guide/guide-events";
 import { asArray, isRecord } from "../../lib/response-shape";
@@ -26,23 +26,15 @@ interface ProfileEntry extends LibraryPrefs {
 }
 
 /**
- * Everything the library shows, derived from three queries: the profile (which
- * apps are in the library, pinned, favorite), the apps, and the suites.
+ * The current profile's library entries and the pin/favorite flags quick
+ * settings read and write. Shared by the library and the phone Apps tab.
  */
-export function useLibraryModel({
-	visibilityMode,
-	sortMode,
-}: Readonly<{ visibilityMode: boolean; sortMode: SortMode }>) {
+export function useLibraryPrefs() {
 	const backend = useBackend();
+	const invalidate = useInvalidateInvoke();
 	const currentProfile = useInvoke(
 		backend.userState.getSettingsProfile,
 		backend.userState,
-		[],
-	);
-	const apps = useInvoke(backend.appState.getApps, backend.appState, []);
-	const myGroups = useInvoke(
-		backend.appState.getMyGroups,
-		backend.appState,
 		[],
 	);
 
@@ -58,6 +50,60 @@ export function useLibraryModel({
 		}
 		return map;
 	}, [currentProfile.data]);
+
+	const prefsOf = useCallback(
+		(appId: string): LibraryPrefs => ({
+			pinned: profileAppMap.get(appId)?.pinned ?? false,
+			favorite: profileAppMap.get(appId)?.favorite ?? false,
+		}),
+		[profileAppMap],
+	);
+
+	const setPrefs = useCallback(
+		async (appId: string, prefs: LibraryPrefs) => {
+			if (!currentProfile.data) return;
+			const existing = profileAppMap.get(appId);
+			await backend.userState.updateProfileApp(
+				currentProfile.data,
+				{
+					app_id: appId,
+					pinned: prefs.pinned,
+					favorite: prefs.favorite,
+					pinned_order: prefs.pinned ? (existing?.pinned_order ?? null) : null,
+					favorite_order: prefs.favorite
+						? (existing?.favorite_order ?? null)
+						: null,
+				},
+				"Upsert",
+			);
+			await Promise.all([
+				currentProfile.refetch(),
+				invalidate(backend.userState.getProfile, []),
+			]);
+		},
+		[currentProfile, profileAppMap, backend.userState, invalidate],
+	);
+
+	return { currentProfile, profileAppMap, prefsOf, setPrefs };
+}
+
+/**
+ * Everything the library shows, derived from three queries: the profile (which
+ * apps are in the library, pinned, favorite), the apps, and the suites.
+ */
+export function useLibraryModel({
+	visibilityMode,
+	sortMode,
+}: Readonly<{ visibilityMode: boolean; sortMode: SortMode }>) {
+	const backend = useBackend();
+	const { currentProfile, profileAppMap, prefsOf, setPrefs } =
+		useLibraryPrefs();
+	const apps = useInvoke(backend.appState.getApps, backend.appState, []);
+	const myGroups = useInvoke(
+		backend.appState.getMyGroups,
+		backend.appState,
+		[],
+	);
 
 	const activeAppIds = useMemo(
 		() => new Set(profileAppMap.keys()),
@@ -144,36 +190,6 @@ export function useLibraryModel({
 			await currentProfile.refetch();
 		},
 		[currentProfile, activeAppIds, backend.userState],
-	);
-
-	const prefsOf = useCallback(
-		(appId: string): LibraryPrefs => ({
-			pinned: profileAppMap.get(appId)?.pinned ?? false,
-			favorite: profileAppMap.get(appId)?.favorite ?? false,
-		}),
-		[profileAppMap],
-	);
-
-	const setPrefs = useCallback(
-		async (appId: string, prefs: LibraryPrefs) => {
-			if (!currentProfile.data) return;
-			const existing = profileAppMap.get(appId);
-			await backend.userState.updateProfileApp(
-				currentProfile.data,
-				{
-					app_id: appId,
-					pinned: prefs.pinned,
-					favorite: prefs.favorite,
-					pinned_order: prefs.pinned ? (existing?.pinned_order ?? null) : null,
-					favorite_order: prefs.favorite
-						? (existing?.favorite_order ?? null)
-						: null,
-				},
-				"Upsert",
-			);
-			await currentProfile.refetch();
-		},
-		[currentProfile, profileAppMap, backend.userState],
 	);
 
 	const refetchApps = useCallback(async () => {

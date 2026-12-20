@@ -21,6 +21,11 @@ function generateRandomString(length: number): string {
  */
 export type OAuthPlatform = "desktop" | "web-dev" | "web-prod";
 
+/** The `providerId` of a pending bot connector sign-in. */
+export const CONNECTOR_SIGN_IN_PROVIDER = "bot-connector";
+/** Fired on `window` once a bot connector finished signing in; `detail` is `{ botId }`. */
+export const BOT_CONNECTOR_SIGNED_IN = "flow:bot-connector-signed-in";
+
 /**
  * Encodes platform info into the OAuth state parameter.
  * Format: platform_randomState
@@ -372,6 +377,47 @@ export function createOAuthService(config: OAuthServiceConfig) {
 			await runtime.openUrl(authUrl);
 
 			return { state, authUrl };
+		},
+
+		/**
+		 * Starts a bot connector's sign-in that its host runs: `begin` asks the host for the
+		 * sign-in with this app's state and redirect, the host's sealed record waits for the
+		 * redirect here, and the server's sign-in page opens.
+		 */
+		async startConnectorSignIn<
+			T extends { authorize_url: string; pending: string },
+		>(
+			botId: string,
+			begin: (callback: { state: string; redirectUri: string }) => Promise<T>,
+		): Promise<T> {
+			const provider: IOAuthProvider = {
+				id: CONNECTOR_SIGN_IN_PROVIDER,
+				name: "MCP server",
+				auth_url: "",
+				token_url: "",
+				client_id: "",
+				scopes: [],
+				pkce_required: true,
+				requires_secret_proxy: false,
+				use_device_flow: false,
+			};
+			const binding = await tokenStore.getBinding?.(provider);
+			await tokenStore.cleanupPendingAuth();
+			const state = encodeStateWithPlatform(generateRandomString(32), platform);
+			const started = await begin({ state, redirectUri });
+			await tokenStore.setPendingAuth({
+				state,
+				binding,
+				providerId: provider.id,
+				provider,
+				codeVerifier: "",
+				redirectUri,
+				scopes: [],
+				initiatedAt: Date.now(),
+				connectorSignIn: { botId, pending: started.pending },
+			});
+			await runtime.openUrl(started.authorize_url);
+			return started;
 		},
 
 		async handleCallback(

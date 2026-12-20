@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import {
+	type PlateDocument,
 	parsePlateDocument,
 	replacePlateDocumentChildren,
 	serializePlateDocument,
-	type PlateDocument,
 } from "./plate-document";
 import { plainTextFromRichContent } from "./plate-text";
 

@@ -1754,7 +1754,10 @@ pub async fn jwt_middleware(
 }
 
 fn reserved_credential_principal(token: &str) -> Option<AppUser> {
-    crate::devices::jwt::is_device_credential(token).then_some(AppUser::Unauthorized)
+    crate::devices::jwt::is_reserved_credential(token, |typ| {
+        matches!(typ, "flow-like-app-channel+jwt" | "flow-like-app-room+jwt")
+    })
+    .then_some(AppUser::Unauthorized)
 }
 
 /// The principal a current executor token stands for, with the token's expiry.
@@ -2252,12 +2255,14 @@ mod tests {
     }
 
     #[test]
-    fn device_tokens_never_expose_their_attributed_subject_to_ordinary_routes() {
+    fn device_and_app_realtime_tokens_never_expose_their_attributed_subject_to_ordinary_routes() {
         crate::backend_jwt::init_for_tests();
         for (header_type, payload_type) in [
             ("flow-like-device-enrollment+jwt", "device_enrollment"),
             ("flow-like-device-session+jwt", "device_session"),
             ("flow-like-device-future+jwt", "future_profile"),
+            ("flow-like-app-channel+jwt", "app_channel"),
+            ("flow-like-app-room+jwt", "app_room"),
             ("JWT", "instance_resource"),
             ("JWT", "device_future_profile"),
         ] {
@@ -2268,7 +2273,7 @@ mod tests {
             .unwrap();
             for credential in [token.clone(), format!("DPoP {token}")] {
                 let principal = reserved_credential_principal(&credential)
-                    .expect("reserved device credential is rejected before the user-auth cache");
+                    .expect("reserved credential is rejected before the user-auth cache");
                 assert!(matches!(principal, AppUser::Unauthorized));
                 assert!(principal.sub().is_err());
                 assert!(principal.executor_scoped_sub().is_err());

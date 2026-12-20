@@ -638,6 +638,34 @@ pub fn detailed_tool_end_frame(
     result_summary: Option<&str>,
     result_preview: Option<&str>,
 ) -> String {
+    timed_tool_end_frame(
+        tool_call_id,
+        tool,
+        status,
+        terminal_status,
+        result_summary,
+        result_preview,
+        None,
+    )
+}
+
+/// When a tool call ran. `dispatch_ms` counts from the moment the whole call was known to the
+/// moment it started; `duration_ms` is how long it ran.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ToolTiming {
+    pub dispatch_ms: u64,
+    pub duration_ms: u64,
+}
+
+pub fn timed_tool_end_frame(
+    tool_call_id: &str,
+    tool: &str,
+    status: &str,
+    terminal_status: Option<&str>,
+    result_summary: Option<&str>,
+    result_preview: Option<&str>,
+    timing: Option<ToolTiming>,
+) -> String {
     let mut payload = json!({
         "tool_call_id": tool_call_id,
         "tool": tool,
@@ -661,6 +689,10 @@ pub fn detailed_tool_end_frame(
                 "result_preview".to_string(),
                 Value::String(result_preview.to_string()),
             );
+        }
+        if let Some(timing) = timing {
+            object.insert("dispatch_ms".to_string(), json!(timing.dispatch_ms));
+            object.insert("duration_ms".to_string(), json!(timing.duration_ms));
         }
     }
     stream_frame("tool_end", &payload)
@@ -1980,6 +2012,32 @@ function pollSupportInbox() {
         assert!(end.contains("terminal_status"));
         assert!(end.contains("timeout"));
         assert!(end.contains("\"status\":\"error\""));
+        assert!(!end.contains("dispatch_ms"));
+    }
+
+    #[test]
+    fn timed_tool_end_frames_carry_dispatch_and_run_time() {
+        let end = timed_tool_end_frame(
+            "call-1",
+            "list_apps",
+            "done",
+            None,
+            None,
+            None,
+            Some(ToolTiming {
+                dispatch_ms: 12,
+                duration_ms: 340,
+            }),
+        );
+        let payload: Value = serde_json::from_str(
+            end.strip_prefix("<tool_end>")
+                .and_then(|rest| rest.strip_suffix("</tool_end>"))
+                .expect("a tool_end frame"),
+        )
+        .expect("the frame payload is JSON");
+        assert_eq!(payload["dispatch_ms"], 12);
+        assert_eq!(payload["duration_ms"], 340);
+        assert_eq!(payload["status"], "done");
     }
 
     #[test]

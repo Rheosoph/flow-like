@@ -1,6 +1,6 @@
 use crate::{
     error::ApiError,
-    usage_accounting::{HostedRateSnapshot, TokenTariff},
+    usage_accounting::{HostedRateSnapshot, ModalTariff, PRICED_MODALITIES, TokenTariff},
 };
 use flow_like::bit::{Bit, BitTypes};
 use flow_like::flow_like_model_provider::{
@@ -21,6 +21,12 @@ struct BitPricing {
     /// with is charged on top at its tariff here.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     routed_models: BTreeMap<String, TokenTariff>,
+    /// Audio and image token prices where they differ from text: `{"audio": {"input_…":
+    /// n, "output_…": n}, "image": {…}}`. A hosted request may ask for audio or image answers
+    /// only when its medium has an output price here (OpenRouter, which states its own cost,
+    /// excepted for callers billed the full cost).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    modalities: BTreeMap<String, ModalTariff>,
 }
 
 fn read_bit_pricing(bit: &Bit) -> Result<Option<BitPricing>, String> {
@@ -47,6 +53,13 @@ fn read_bit_pricing(bit: &Bit) -> Result<Option<BitPricing>, String> {
         || routed_invalid
     {
         return Err("Bit pricing must contain nonnegative integer micro-USD amounts".into());
+    }
+    if let Some((modality, _)) = pricing.modalities.iter().find(|(modality, tariff)| {
+        !PRICED_MODALITIES.contains(&modality.as_str()) || !tariff.is_valid()
+    }) {
+        return Err(format!(
+            "Bit pricing for {modality:?} must name audio or image with nonnegative integer micro-USD rates"
+        ));
     }
     if let Some(model) = pricing
         .routed_models
@@ -139,6 +152,7 @@ pub(crate) fn hosted_image_rate(
         serving_request_micro_usd: 1,
         max_request_ms: 240_000,
         routed_models: Default::default(),
+        modalities: Default::default(),
     };
     crate::routes::chat::hosted_worker::apply_worker_tariff(&mut rate);
     rate.validate()?;
@@ -242,6 +256,7 @@ pub(crate) fn hosted_embedding_rate(bit: &Bit) -> Result<HostedRateSnapshot, Api
         serving_request_micro_usd: 1,
         max_request_ms: 120_000,
         routed_models: Default::default(),
+        modalities: Default::default(),
     };
     rate.validate()?;
     Ok(rate)
@@ -319,8 +334,10 @@ pub(crate) fn hosted_bit_rate(bit: &Bit) -> (HostedRateSnapshot, bool) {
             funding_basis_points: 550,
             api_micro_usd_per_million_ms: 20_001,
             serving_request_micro_usd: 1,
-            max_request_ms: 240_000,
+            // A long answer streams for minutes; a shorter cap cuts healthy replies mid-stream.
+            max_request_ms: crate::usage_accounting::MAX_HOSTED_REQUEST_MS,
             routed_models: pricing.routed_models,
+            modalities: pricing.modalities,
         },
         pricing_available,
     )
@@ -369,6 +386,10 @@ mod tests {
         assert_eq!(rate.request_micro_usd, 0);
         assert_eq!(rate.context_tokens, 200_000);
         assert!(rate.version.starts_with("bit:flowpilot-sonnet:pricing:v1:"));
+        assert_eq!(
+            rate.max_request_ms,
+            crate::usage_accounting::MAX_HOSTED_REQUEST_MS
+        );
         rate.validate().unwrap();
     }
 

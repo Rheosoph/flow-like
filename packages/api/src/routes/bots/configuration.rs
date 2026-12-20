@@ -12,7 +12,9 @@ use super::{
     model::{Bot, UpdateBotRequest},
     owned_bot,
 };
-use crate::{audit, error::ApiError, middleware::jwt::AppUser, state::AppState};
+use crate::{
+    audit::TxnAudit, audit_in, error::ApiError, middleware::jwt::AppUser, state::AppState,
+};
 
 /// Applies only the supplied configuration fields to the row read under the caller's bot lock.
 pub(crate) async fn patch_in<C: ConnectionTrait>(
@@ -75,16 +77,32 @@ pub async fn update_configuration(
     Json(changes): Json<Value>,
 ) -> Result<Json<Bot>, ApiError> {
     let owner = user.sub()?;
-    let patched = apply(&state, &owner, &bot_id, changes).await?;
-    if !patched.changed.is_empty() {
-        audit!(
-            state,
-            user,
-            "bot.update",
-            "Bot",
-            bot_id,
-            json!({"fields": patched.changed, "source": "configuration_patch"})
-        );
-    }
+    validate_changes(&changes).map_err(|error| ApiError::bad_request(error.to_string()))?;
+    let audit = TxnAudit::resolve(&state, &user).await;
+    let patched = state
+        .transaction(|txn| {
+            let (owner, bot_id, changes, audit) = (
+                owner.clone(),
+                bot_id.clone(),
+                changes.clone(),
+                audit.clone(),
+            );
+            Box::pin(async move {
+                lock_bot(txn, &bot_id).await?;
+                let patched = patch_in(txn, &owner, &bot_id, changes).await?;
+                if !patched.changed.is_empty() {
+                    audit_in!(
+                        txn,
+                        audit,
+                        "bot.update",
+                        "Bot",
+                        bot_id,
+                        json!({"fields": patched.changed, "source": "configuration_patch"})
+                    )?;
+                }
+                Ok::<_, ApiError>(patched)
+            })
+        })
+        .await?;
     Ok(Json(Bot::from(patched.bot)))
 }

@@ -14,6 +14,9 @@ import type { ProjectRunHealth } from "./use-project-runs";
 
 export type SignalTone = "critical" | "warning" | "info";
 
+const FLOWS_SECTION = "/library/config/flows";
+const EVENTS_SECTION = "/library/config/pages";
+
 export interface AttentionSignal {
 	id: string;
 	tone: SignalTone;
@@ -25,6 +28,8 @@ export interface AttentionSignal {
 	actionLabel: string;
 	/** The config route where the fix lives. */
 	href: string;
+	/** The config section the signal belongs to, for its badge and suggestion. */
+	section?: string;
 	/** Which Launch Path stage this belongs to, when it maps to one. */
 	stage?: number;
 	/**
@@ -308,6 +313,7 @@ export function useProjectSignals({
 					subject: boardNames.get(boardId) ?? "Deleted flow",
 					actionLabel: "Open runs",
 					href: `/flow?id=${boardId}&app=${appId}`,
+					section: FLOWS_SECTION,
 					stage: 3,
 				});
 			}
@@ -322,7 +328,8 @@ export function useProjectSignals({
 					label: "Trigger is paused",
 					subject: event.name,
 					actionLabel: "Manage",
-					href: `/library/config/pages?id=${appId}`,
+					href: `${EVENTS_SECTION}?id=${appId}`,
+					section: EVENTS_SECTION,
 					stage: 2,
 				});
 			}
@@ -335,6 +342,7 @@ export function useProjectSignals({
 				label: "EU AI Act assessment not submitted",
 				actionLabel: "Answer",
 				href: configHref(CONFIG_ROUTES.publishing, appId),
+				section: CONFIG_ROUTES.publishing,
 				stage: 6,
 			});
 		}
@@ -346,6 +354,7 @@ export function useProjectSignals({
 				label: "A prohibited use is selected — publication is blocked",
 				actionLabel: "Review",
 				href: configHref(CONFIG_ROUTES.publishing, appId),
+				section: CONFIG_ROUTES.publishing,
 				stage: 6,
 			});
 		}
@@ -357,6 +366,7 @@ export function useProjectSignals({
 				label: "Team and Roles need Prototype",
 				actionLabel: "Change visibility",
 				href: configHref(CONFIG_ROUTES.settings, appId, "access"),
+				section: CONFIG_ROUTES.settings,
 				stage: 4,
 				lock: "visibility",
 			});
@@ -374,6 +384,7 @@ export function useProjectSignals({
 				label: `Listing ${listingDone} of ${listingTotal} complete`,
 				actionLabel: "Finish",
 				href: configHref(CONFIG_ROUTES.listing, appId),
+				section: CONFIG_ROUTES.listing,
 				stage: 5,
 			});
 		}

@@ -1,13 +1,13 @@
 import { createId } from "@paralleldrive/cuid2";
 import { isChatEventType } from "../event-definitions";
-import { scenarioReceiptDetails } from "./scenario-receipt";
 import type { CompiledAppSpec } from "./compiler";
+import { scenarioReceiptDetails } from "./scenario-receipt";
 import {
-	runAppBehaviorScenario,
 	type AppScenarioHostAdapter,
 	type AppScenarioResolvedResource,
+	runAppBehaviorScenario,
 } from "./scenarios";
-import { recordScenarioEvidence, type AppBuildState } from "./state";
+import { type AppBuildState, recordScenarioEvidence } from "./state";
 import type { AppBuildRef, AppBuildStore } from "./store";
 import { readRequiredBuild } from "./store";
 

@@ -24,19 +24,10 @@ impl NodeLogic for SaveCheckpointNode {
             "Creates checkpoint data for potential recovery",
             "Automation/RPA",
         );
+        node.set_effects(&[]);
         node.set_flowscript_name("rpa", "saveCheckpoint");
         node.add_icon("/flow/icons/rpa.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(5)
-                .set_security(5)
-                .set_performance(8)
-                .set_governance(6)
-                .set_reliability(8)
-                .set_cost(9)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
@@ -124,19 +115,10 @@ impl NodeLogic for ParseCheckpointNode {
             "Parses checkpoint data from a saved JSON string",
             "Automation/RPA",
         );
+        node.set_effects(&[]);
         node.set_flowscript_name("rpa", "parseCheckpoint");
         node.add_icon("/flow/icons/rpa.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(6)
-                .set_security(6)
-                .set_performance(9)
-                .set_governance(6)
-                .set_reliability(8)
-                .set_cost(9)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);

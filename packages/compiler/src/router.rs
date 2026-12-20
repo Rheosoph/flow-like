@@ -1,5 +1,6 @@
 use crate::compile::compile;
 use crate::config::CompilerConfig;
+use crate::error::CompilerError;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::routing::{get, post};
@@ -62,15 +63,44 @@ async fn handle_compile(
     State(state): State<Arc<CompilerState>>,
     Json(job): Json<CompilationJob>,
 ) -> Result<Json<CompileResponse>, (StatusCode, String)> {
-    let _permit = state.slots.clone().try_acquire_owned().map_err(|_| {
+    run_job(&state, job, |job, config| async move {
+        compile(job, &config).await
+    })
+    .await
+}
+
+/// Runs the job in its own task. The API waits on this request only up to its
+/// own deadline, and a large module compiles for longer: once the caller hangs
+/// up the job keeps its slot and finishes, and its callback publishes the result.
+async fn run_job<F, Fut>(
+    state: &CompilerState,
+    job: CompilationJob,
+    compile: F,
+) -> Result<Json<CompileResponse>, (StatusCode, String)>
+where
+    F: FnOnce(CompilationJob, CompilerConfig) -> Fut,
+    Fut: std::future::Future<Output = Result<CompilationResult, CompilerError>> + Send + 'static,
+{
+    let permit = state.slots.clone().try_acquire_owned().map_err(|_| {
         (
             StatusCode::TOO_MANY_REQUESTS,
             "Compiler capacity exhausted".to_string(),
         )
     })?;
     let job_id = job.job_id.clone();
+    let running = compile(job, state.config.clone());
+    let outcome = tokio::spawn(async move {
+        let _permit = permit;
+        running.await
+    })
+    .await
+    .unwrap_or_else(|join| {
+        Err(CompilerError::Compilation(format!(
+            "compilation task ended abnormally: {join}"
+        )))
+    });
 
-    match compile(job, &state.config).await {
+    match outcome {
         Ok(result) => Ok(Json(CompileResponse {
             job_id: result.job_id,
             status: "compiled".to_string(),
@@ -140,5 +170,61 @@ mod tests {
         let failed = handle_compile(State(clone), Json(job())).await.unwrap();
         assert_eq!(failed.status, "failed");
         assert_eq!(state.slots.available_permits(), 1);
+    }
+
+    async fn permits_reach(state: &CompilerState, expected: usize) -> bool {
+        for _ in 0..200 {
+            if state.slots.available_permits() == expected {
+                return true;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        false
+    }
+
+    #[tokio::test]
+    async fn a_job_keeps_running_and_holding_its_slot_after_the_caller_hangs_up() {
+        let state = Arc::new(CompilerState {
+            config: CompilerConfig::default(),
+            slots: Arc::new(Semaphore::new(1)),
+        });
+        let release = Arc::new(tokio::sync::Notify::new());
+        let finished = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let request = tokio::spawn({
+            let state = state.clone();
+            let release = release.clone();
+            let finished = finished.clone();
+            async move {
+                run_job(&state, job(), move |job, _config| async move {
+                    release.notified().await;
+                    finished.store(true, std::sync::atomic::Ordering::SeqCst);
+                    Err(CompilerError::Compilation(format!(
+                        "{} stopped",
+                        job.job_id
+                    )))
+                })
+                .await
+            }
+        });
+        assert!(
+            permits_reach(&state, 0).await,
+            "the job never took its slot"
+        );
+
+        request.abort();
+        assert!(request.await.unwrap_err().is_cancelled());
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        assert_eq!(
+            state.slots.available_permits(),
+            0,
+            "the job ended with its caller"
+        );
+
+        release.notify_one();
+        assert!(
+            permits_reach(&state, 1).await,
+            "the job never gave its slot back"
+        );
+        assert!(finished.load(std::sync::atomic::Ordering::SeqCst));
     }
 }

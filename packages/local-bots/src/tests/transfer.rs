@@ -2545,3 +2545,22 @@ async fn a_group_deleted_during_move_retries_its_account_deletion_before_finishi
     assert!(w.hub.account().deleted_chats.contains(&account_chat));
     assert!(!w.here(&w.ada.id));
 }
+
+#[test]
+fn a_further_chat_is_sent_as_its_own_chat() {
+    let f = fixture();
+    let bot = f.bot("Scout");
+    let main = f.direct(&bot).id;
+    let further = f.further_chat(&bot, Some("Side")).id;
+    f.text(&main, LOCAL_OWNER_ID, "a");
+    f.text(&further, LOCAL_OWNER_ID, "b");
+    let bundle = f.store.export_bot(&bot.id).unwrap();
+    let ids = AccountIds::new(SUB, [(bot.id.clone(), "server_bot".into())]);
+
+    let main_wire = serde_json::to_value(&requests(exported(&bundle, &main), &ids)[0]).unwrap();
+    let further_wire =
+        serde_json::to_value(&requests(exported(&bundle, &further), &ids)[0]).unwrap();
+    assert!(main_wire.get("extra_chat").is_none());
+    assert_eq!(further_wire["extra_chat"], true);
+    assert_eq!(further_wire["title"], "Side");
+}

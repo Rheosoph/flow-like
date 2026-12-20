@@ -132,7 +132,7 @@ pub(crate) fn unknown_columns(
 
 /// Columns a Lance search adds to its results. A row read back from a search
 /// and written again carries them, so they are dropped rather than rejected.
-const LANCE_RESULT_COLUMNS: [&str; 5] = [
+pub(crate) const LANCE_RESULT_COLUMNS: [&str; 5] = [
     "_rowid",
     "_rowaddr",
     "_distance",
@@ -331,10 +331,14 @@ fn infer_fields(records: &[Value]) -> Result<Vec<FieldRef>> {
     trace_fields(records, records)
 }
 
+/// Mixed number kinds in one column widen instead of failing: integers of both signs
+/// to `Int64`, integers with fractions to `Float64`. The types never depend on row order.
 fn trace_fields<T: Serialize>(samples: &[T], records: &[Value]) -> Result<Vec<FieldRef>> {
-    let mut fields: Vec<FieldRef> =
-        Vec::<FieldRef>::from_samples(samples, TracingOptions::default().allow_null_fields(true))
-            .map_err(|error| TableInputRejected(error.to_string()))?;
+    let options = TracingOptions::default()
+        .allow_null_fields(true)
+        .coerce_numbers(true);
+    let mut fields: Vec<FieldRef> = Vec::<FieldRef>::from_samples(samples, options)
+        .map_err(|error| TableInputRejected(error.to_string()))?;
 
     for field in &mut fields {
         if field.name() == "vector" {
@@ -346,10 +350,71 @@ fn trace_fields<T: Serialize>(samples: &[T], records: &[Value]) -> Result<Vec<Fi
                 ),
                 true,
             ));
+        } else {
+            let values: Vec<&Value> = records
+                .iter()
+                .filter_map(|record| record.get(field.name()))
+                .collect();
+            if let Some(data_type) = signed_integers(field.data_type(), &values) {
+                *field = Arc::new(field.as_ref().clone().with_data_type(data_type));
+            }
         }
     }
 
     Ok(fields)
+}
+
+/// `data_type` with its `UInt64` parts as `Int64`, the integer type SQL results and Arrow
+/// inserts carry, or `None` when nothing changes. A part keeps `UInt64` when one of its
+/// `values` exceeds `i64::MAX`, so no write that traces today fails.
+fn signed_integers(data_type: &DataType, values: &[&Value]) -> Option<DataType> {
+    match data_type {
+        DataType::UInt64 => values
+            .iter()
+            .all(|value| {
+                value
+                    .as_u64()
+                    .is_none_or(|number| number <= i64::MAX as u64)
+            })
+            .then_some(DataType::Int64),
+        DataType::List(item) | DataType::LargeList(item) => {
+            let items: Vec<&Value> = values
+                .iter()
+                .filter_map(|value| value.as_array())
+                .flatten()
+                .collect();
+            let item = Arc::new(
+                item.as_ref()
+                    .clone()
+                    .with_data_type(signed_integers(item.data_type(), &items)?),
+            );
+            Some(match data_type {
+                DataType::List(_) => DataType::List(item),
+                _ => DataType::LargeList(item),
+            })
+        }
+        DataType::Struct(fields) => {
+            let mut changed = false;
+            let fields: arrow_schema::Fields = fields
+                .iter()
+                .map(|field| {
+                    let members: Vec<&Value> = values
+                        .iter()
+                        .filter_map(|value| value.get(field.name()))
+                        .collect();
+                    match signed_integers(field.data_type(), &members) {
+                        Some(data_type) => {
+                            changed = true;
+                            Arc::new(field.as_ref().clone().with_data_type(data_type))
+                        }
+                        None => field.clone(),
+                    }
+                })
+                .collect();
+            changed.then_some(DataType::Struct(fields))
+        }
+        _ => None,
+    }
 }
 
 fn promote_rfc3339_instants(records: &[Value], mut fields: Vec<FieldRef>) -> Vec<FieldRef> {
@@ -862,6 +927,73 @@ pub fn record_batch_to_value(record_batch: &RecordBatch) -> Result<Vec<Value>> {
         }
     }
     Ok(rows.into_iter().map(Value::Object).collect())
+}
+
+/// Whether [`record_batch_to_value`] renders every row of `batches`, so rendering can wait
+/// until the rows are read. Of the column types serde_arrow decodes, some fail on the values
+/// themselves: geometry (its bytes are parsed), maps (a key need not be a string), unions
+/// (JSON has no enum), and nulls in a column declared non-nullable. Those render at once.
+/// A type serde_arrow cannot decode fails on every row, so one row of each batch is rendered
+/// here. What remains are buffers that contradict their data type, which Arrow's checked
+/// constructors refuse.
+pub fn renders_infallibly(batches: &[RecordBatch]) -> bool {
+    batches.iter().any(|batch| batch.num_rows() > 0)
+        && batches.iter().all(|batch| {
+            let schema = batch.schema();
+            let mut names = HashSet::new();
+            schema
+                .fields()
+                .iter()
+                .zip(batch.columns())
+                .all(|(field, column)| {
+                    names.insert(field.name())
+                        && (field.is_nullable() || column.null_count() == 0)
+                        && !crate::geometry::is_geometry_field(field)
+                        && !crate::geometry::contains_geometry_field(field)
+                        && decodes_every_value(field.data_type())
+                })
+                && (batch.num_rows() == 0 || record_batch_to_value(&batch.slice(0, 1)).is_ok())
+        })
+}
+
+fn decodes_every_value(data_type: &DataType) -> bool {
+    match data_type {
+        DataType::Null
+        | DataType::Boolean
+        | DataType::Int8
+        | DataType::Int16
+        | DataType::Int32
+        | DataType::Int64
+        | DataType::UInt8
+        | DataType::UInt16
+        | DataType::UInt32
+        | DataType::UInt64
+        | DataType::Float16
+        | DataType::Float32
+        | DataType::Float64
+        | DataType::Decimal128(..)
+        | DataType::Date32
+        | DataType::Date64
+        | DataType::Time32(_)
+        | DataType::Time64(_)
+        | DataType::Duration(_)
+        | DataType::Timestamp(_, None)
+        | DataType::Utf8
+        | DataType::LargeUtf8
+        | DataType::Utf8View
+        | DataType::Binary
+        | DataType::LargeBinary
+        | DataType::BinaryView
+        | DataType::FixedSizeBinary(_) => true,
+        DataType::Timestamp(_, Some(zone)) => zone.to_lowercase() == "utc",
+        DataType::List(child) | DataType::LargeList(child) | DataType::FixedSizeList(child, _) => {
+            decodes_every_value(child.data_type())
+        }
+        DataType::Struct(fields) => fields
+            .iter()
+            .all(|field| decodes_every_value(field.data_type())),
+        _ => false,
+    }
 }
 
 #[cfg(test)]
@@ -1598,23 +1730,77 @@ mod tests {
     }
 
     #[test]
-    fn integer_columns_keep_their_inferred_type() -> Result<()> {
-        let batch = value_to_record_batch(vec![json!({ "count": 7, "delta": -7 })])?;
-
-        assert_eq!(
-            batch.schema().field_with_name("count")?.data_type(),
-            &DataType::UInt64
-        );
-        assert_eq!(
-            batch.schema().field_with_name("delta")?.data_type(),
-            &DataType::Int64
-        );
-        assert_eq!(
-            record_batch_to_value(&batch)?[0],
-            json!({ "count": 7, "delta": -7 })
-        );
+    fn integer_columns_infer_as_int64() -> Result<()> {
+        let rows = vec![json!({ "count": 7, "delta": -7 })];
+        for batch in [
+            value_to_record_batch(rows.clone())?,
+            value_to_record_batch_with_utc_timestamp_inference(rows.clone())?,
+        ] {
+            assert_eq!(inferred_type(&batch, "count"), DataType::Int64);
+            assert_eq!(inferred_type(&batch, "delta"), DataType::Int64);
+            assert_eq!(record_batch_to_value(&batch)?, rows);
+        }
 
         Ok(())
+    }
+
+    #[test]
+    fn mixed_number_kinds_widen_in_any_row_order() -> Result<()> {
+        let signs = [json!({ "n": -4 }), json!({ "n": null }), json!({ "n": 7 })];
+        let fractions = [json!({ "n": 1 }), json!({ "n": 2.5 }), json!({ "n": -3 })];
+        for (rows, widened) in [(signs, DataType::Int64), (fractions, DataType::Float64)] {
+            for rows in [rows.to_vec(), rows.iter().rev().cloned().collect()] {
+                let batch = value_to_record_batch_with_utc_timestamp_inference(rows.clone())?;
+                assert_eq!(inferred_type(&batch, "n"), widened, "{rows:?}");
+                let written: Vec<Option<f64>> = record_batch_to_value(&batch)?
+                    .iter()
+                    .map(|row| row["n"].as_f64())
+                    .collect();
+                let given: Vec<Option<f64>> = rows.iter().map(|row| row["n"].as_f64()).collect();
+                assert_eq!(written, given);
+            }
+        }
+
+        Ok(())
+    }
+
+    #[test]
+    fn integers_above_i64_max_keep_uint64_where_they_occur() -> Result<()> {
+        let rows = vec![
+            json!({ "counter": u64::MAX, "tags": [1, 300], "meta": { "big": u64::MAX, "n": 5 } }),
+            json!({ "counter": 1, "tags": [2], "meta": { "big": 1, "n": 6 } }),
+        ];
+        let batch = value_to_record_batch(rows.clone())?;
+
+        assert_eq!(inferred_type(&batch, "counter"), DataType::UInt64);
+        let DataType::LargeList(item) = inferred_type(&batch, "tags") else {
+            panic!("tags should be a list");
+        };
+        assert_eq!(item.data_type(), &DataType::Int64);
+        let DataType::Struct(members) = inferred_type(&batch, "meta") else {
+            panic!("meta should be a struct");
+        };
+        assert_eq!(
+            members.find("big").unwrap().1.data_type(),
+            &DataType::UInt64
+        );
+        assert_eq!(members.find("n").unwrap().1.data_type(), &DataType::Int64);
+        assert_eq!(record_batch_to_value(&batch)?, rows);
+
+        Ok(())
+    }
+
+    #[test]
+    fn integers_above_i64_max_with_negatives_are_rejected() {
+        let error = value_to_record_batch_with_utc_timestamp_inference(vec![
+            json!({ "n": u64::MAX }),
+            json!({ "n": -1 }),
+        ])
+        .unwrap_err();
+        assert!(
+            error.downcast_ref::<TableInputRejected>().is_some(),
+            "{error:#}"
+        );
     }
 
     #[test]
@@ -1639,6 +1825,267 @@ mod tests {
             chrono::DateTime::parse_from_rfc3339("2026-08-09T12:34:56.789Z")?.timestamp_millis()
         );
 
+        Ok(())
+    }
+
+    const ROWS: i64 = 13;
+
+    fn cast_to(array: &arrow_array::ArrayRef, to: DataType) -> arrow_array::ArrayRef {
+        arrow::compute::cast(array, &to).unwrap_or_else(|error| panic!("cast to {to}: {error}"))
+    }
+
+    fn column(name: &str, array: arrow_array::ArrayRef) -> (Field, arrow_array::ArrayRef) {
+        (Field::new(name, array.data_type().clone(), true), array)
+    }
+
+    fn batch_of(columns: Vec<(Field, arrow_array::ArrayRef)>) -> Result<RecordBatch> {
+        let (fields, arrays): (Vec<_>, Vec<_>) = columns.into_iter().unzip();
+        Ok(RecordBatch::try_new(
+            Arc::new(arrow_schema::Schema::new(fields)),
+            arrays,
+        )?)
+    }
+
+    fn every_decodable_type() -> Result<RecordBatch> {
+        use arrow_array::{
+            ArrayRef, BinaryArray, BooleanArray, FixedSizeBinaryArray, FixedSizeListArray,
+            Float64Array, Int32Array, Int64Array, ListArray, NullArray, StringArray, StructArray,
+            builder::{ListBuilder, StringBuilder},
+            types::{Float32Type, Int32Type},
+        };
+        let present = |row: i64| row % 4 != 1;
+        let ints: ArrayRef = Arc::new(Int64Array::from_iter(
+            (0..ROWS).map(|row| present(row).then_some(row * 7 - 20)),
+        ));
+        let small_ints: ArrayRef = Arc::new(Int32Array::from_iter(
+            (0..ROWS).map(|row| present(row).then_some(row as i32 * 3)),
+        ));
+        let floats: ArrayRef = Arc::new(Float64Array::from_iter(
+            (0..ROWS).map(|row| present(row).then_some(row as f64 * 1.25 - 3.0)),
+        ));
+        let strings: ArrayRef = Arc::new(StringArray::from_iter(
+            (0..ROWS).map(|row| (row % 3 != 2).then(|| format!("s{row}"))),
+        ));
+        let bytes: ArrayRef =
+            Arc::new(BinaryArray::from_iter((0..ROWS).map(|row| {
+                present(row).then(|| vec![row as u8, 255 - row as u8])
+            })));
+        let bools: ArrayRef = Arc::new(BooleanArray::from_iter(
+            (0..ROWS).map(|row| (row % 5 != 3).then_some(row % 3 == 0)),
+        ));
+        let mut labels = ListBuilder::new(StringBuilder::new());
+        for row in 0..ROWS {
+            if row % 6 == 4 {
+                labels.append_null();
+                continue;
+            }
+            for label in 0..row % 3 {
+                labels.values().append_value(format!("l{row}.{label}"));
+            }
+            labels.append(true);
+        }
+        let labels: ArrayRef = Arc::new(labels.finish());
+        let struct_fields = vec![
+            Field::new("a", DataType::Int64, true),
+            Field::new("b", DataType::Utf8, true),
+            Field::new("c", DataType::Boolean, true),
+        ];
+        let structs: ArrayRef = Arc::new(StructArray::try_new(
+            struct_fields.into(),
+            vec![ints.clone(), strings.clone(), bools.clone()],
+            Some(arrow::buffer::NullBuffer::from(
+                (0..ROWS).map(|row| row % 5 != 2).collect::<Vec<bool>>(),
+            )),
+        )?);
+
+        let utc = Some("UTC".into());
+        batch_of(vec![
+            column("null", Arc::new(NullArray::new(ROWS as usize))),
+            column("bool", bools.clone()),
+            column("i8", cast_to(&small_ints, DataType::Int8)),
+            column("i16", cast_to(&small_ints, DataType::Int16)),
+            column("i32", small_ints.clone()),
+            column("i64", ints.clone()),
+            column("u8", cast_to(&small_ints, DataType::UInt8)),
+            column("u16", cast_to(&small_ints, DataType::UInt16)),
+            column("u32", cast_to(&small_ints, DataType::UInt32)),
+            column("u64", cast_to(&small_ints, DataType::UInt64)),
+            column("f16", cast_to(&floats, DataType::Float16)),
+            column("f32", cast_to(&floats, DataType::Float32)),
+            column("f64", floats.clone()),
+            column("decimal", cast_to(&floats, DataType::Decimal128(10, 3))),
+            column("date32", cast_to(&small_ints, DataType::Date32)),
+            column("date64", cast_to(&ints, DataType::Date64)),
+            column(
+                "time32",
+                cast_to(&small_ints, DataType::Time32(TimeUnit::Second)),
+            ),
+            column(
+                "time64",
+                cast_to(&ints, DataType::Time64(TimeUnit::Microsecond)),
+            ),
+            column(
+                "duration",
+                cast_to(&ints, DataType::Duration(TimeUnit::Millisecond)),
+            ),
+            column(
+                "timestamp",
+                cast_to(&ints, DataType::Timestamp(TimeUnit::Millisecond, None)),
+            ),
+            column(
+                "timestamp_utc",
+                cast_to(&ints, DataType::Timestamp(TimeUnit::Microsecond, utc)),
+            ),
+            column("utf8", strings.clone()),
+            column("large_utf8", cast_to(&strings, DataType::LargeUtf8)),
+            column("utf8_view", cast_to(&strings, DataType::Utf8View)),
+            column("binary", bytes.clone()),
+            column("large_binary", cast_to(&bytes, DataType::LargeBinary)),
+            column("binary_view", cast_to(&bytes, DataType::BinaryView)),
+            column(
+                "fixed_binary",
+                Arc::new(FixedSizeBinaryArray::try_from_sparse_iter_with_size(
+                    (0..ROWS).map(|row| present(row).then_some([row as u8, 7])),
+                    2,
+                )?),
+            ),
+            column(
+                "list",
+                Arc::new(ListArray::from_iter_primitive::<Int32Type, _, _>(
+                    (0..ROWS).map(|row| {
+                        present(row).then(|| {
+                            (0..row % 4)
+                                .map(|item| Some(item as i32))
+                                .collect::<Vec<_>>()
+                        })
+                    }),
+                )),
+            ),
+            column("labels", labels.clone()),
+            column(
+                "large_labels",
+                cast_to(
+                    &labels,
+                    DataType::LargeList(Arc::new(Field::new_list_field(DataType::Utf8, true))),
+                ),
+            ),
+            column(
+                "vector",
+                Arc::new(
+                    FixedSizeListArray::from_iter_primitive::<Float32Type, _, _>(
+                        (0..ROWS).map(|row| {
+                            (row % 7 != 5).then(|| {
+                                (0..3)
+                                    .map(|axis| Some((row * 3 + axis) as f32 / 8.0))
+                                    .collect::<Vec<_>>()
+                            })
+                        }),
+                        3,
+                    ),
+                ),
+            ),
+            column("struct", structs),
+        ])
+    }
+
+    #[test]
+    fn rows_rendered_from_slices_are_the_rows_of_the_whole_batch() -> Result<()> {
+        let batch = every_decodable_type()?;
+        assert!(renders_infallibly(std::slice::from_ref(&batch)));
+        let rows = record_batch_to_value(&batch)?;
+        assert_eq!(rows.len(), ROWS as usize);
+        for start in 0..rows.len() {
+            for len in [1, 2, 3, 5, rows.len() - start] {
+                let len = len.min(rows.len() - start);
+                assert_eq!(
+                    record_batch_to_value(&batch.slice(start, len))?,
+                    rows[start..start + len],
+                    "rows {start}..{}",
+                    start + len
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn results_that_can_fail_while_rendering_are_not_deferred() -> Result<()> {
+        use arrow_array::{
+            ArrayRef, BinaryArray, Int64Array, StringArray, StructArray,
+            builder::{Int64Builder, MapBuilder, StringBuilder},
+        };
+        let ints: ArrayRef = Arc::new(Int64Array::from(vec![Some(1), None, Some(3)]));
+        let plain = batch_of(vec![column("a", ints.clone())])?;
+        assert!(renders_infallibly(std::slice::from_ref(&plain)));
+        assert!(renders_infallibly(&[plain.slice(0, 0), plain.clone()]));
+
+        assert!(!renders_infallibly(&[]));
+        assert!(!renders_infallibly(&[plain.slice(0, 0)]));
+
+        let duplicate = batch_of(vec![column("a", ints.clone()), column("a", ints.clone())])?;
+        assert!(record_batch_to_value(&duplicate).is_err());
+        assert!(!renders_infallibly(&[plain.clone(), duplicate]));
+
+        let geometry: ArrayRef = Arc::new(BinaryArray::from(vec![None::<&[u8]>, None, None]));
+        let top_level = batch_of(vec![(
+            crate::geometry::geometry_field("location", true),
+            geometry.clone(),
+        )])?;
+        assert!(!renders_infallibly(&[top_level]));
+        let nested_fields = vec![crate::geometry::geometry_field("location", true)];
+        let nested: ArrayRef = Arc::new(StructArray::try_new(
+            nested_fields.into(),
+            vec![geometry],
+            None,
+        )?);
+        assert!(!renders_infallibly(&[batch_of(vec![column(
+            "place", nested
+        )])?]));
+
+        let mut map = MapBuilder::new(None, StringBuilder::new(), Int64Builder::new());
+        for row in 0..3 {
+            map.keys().append_value(format!("k{row}"));
+            map.values().append_value(row);
+            map.append(true)?;
+        }
+        let map: ArrayRef = Arc::new(map.finish());
+        assert!(!renders_infallibly(&[batch_of(vec![column("map", map)])?]));
+
+        let berlin = cast_to(
+            &ints,
+            DataType::Timestamp(TimeUnit::Millisecond, Some("+01:00".into())),
+        );
+        let berlin = batch_of(vec![column("at", berlin)])?;
+        assert!(record_batch_to_value(&berlin).is_err());
+        assert!(!renders_infallibly(&[berlin]));
+
+        let words: ArrayRef = Arc::new(StringArray::from(vec!["x", "y", "x"]));
+        let dictionary = cast_to(
+            &words,
+            DataType::Dictionary(Box::new(DataType::Int32), Box::new(DataType::Utf8)),
+        );
+        assert!(
+            record_batch_to_value(&batch_of(vec![column("word", dictionary.clone())])?).is_ok()
+        );
+        assert!(!renders_infallibly(&[batch_of(vec![column(
+            "word", dictionary
+        )])?]));
+
+        let wide = cast_to(&ints, DataType::Decimal256(40, 2));
+        assert!(!renders_infallibly(&[batch_of(vec![column(
+            "wide", wide
+        )])?]));
+
+        let required = Arc::new(arrow_schema::Schema::new(vec![Field::new(
+            "a",
+            DataType::Int64,
+            false,
+        )]));
+        // SAFETY: the column has the schema's type and length; only its declared nullability
+        // is violated, which is the case under test.
+        let unchecked = unsafe { RecordBatch::new_unchecked(required, vec![ints], 3) };
+        assert!(record_batch_to_value(&unchecked).is_err());
+        assert!(!renders_infallibly(&[unchecked]));
         Ok(())
     }
 }

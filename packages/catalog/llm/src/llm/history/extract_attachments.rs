@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use flow_like::flow::{
     execution::{context::ExecutionContext, egress::GuardedHttpClient},
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeEffect, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -144,16 +144,11 @@ impl NodeLogic for ExtractAttachments {
         node.set_flowscript_name("chat", "extractAttachments");
         node.add_icon("/flow/icons/paperclip.svg");
         node.set_version(2);
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(7)
-                .set_security(7)
-                .set_performance(7)
-                .set_reliability(8)
-                .set_governance(7)
-                .set_cost(9)
-                .build(),
-        );
+        node.set_effects(&[
+            NodeEffect::NetworkEgress,
+            NodeEffect::WritesData,
+            NodeEffect::UntrustedInput,
+        ]);
 
         node.add_input_pin(
             "exec_in",

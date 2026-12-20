@@ -45,6 +45,7 @@ import {
 	type IAccountRoute,
 	type IAccountSession,
 	accountSession,
+	settledAccountSession,
 } from "../../lib/local-bots/account";
 import {
 	LOCAL_NOT_FOUND,
@@ -129,7 +130,7 @@ export class InboxState implements IInboxState {
 	private async accountFor(
 		conversationId: string,
 	): Promise<IAccountRoute | undefined> {
-		const session = accountSession(this.backend);
+		const session = await settledAccountSession(this.backend);
 		const ids = this.registries.conversations;
 		if (!session || (await ids.isLocal(conversationId, session.sub))) return;
 		return { ...session, id: ids.accountId(conversationId, session.sub) };
@@ -169,7 +170,7 @@ export class InboxState implements IInboxState {
 		principalId: string | undefined,
 		operation: string,
 	): Promise<IAccountSession> {
-		const session = accountSession(this.backend);
+		const session = await settledAccountSession(this.backend);
 		if (!session) {
 			throw new Error(
 				`Could not ${operation}: inbox keys need an account; sign in first`,
@@ -186,8 +187,14 @@ export class InboxState implements IInboxState {
 		return session;
 	}
 
+	async getPersonUnreadTotal(): Promise<number> {
+		const session = await settledAccountSession(this.backend);
+		if (!session) return 0;
+		return get<number>(session.profile, "inbox/unread-total", session.auth);
+	}
+
 	async listConversations(as?: string): Promise<IConversation[]> {
-		const session = accountSession(this.backend);
+		const session = await settledAccountSession(this.backend);
 		if (!session) {
 			const local = await localInbox.conversations(as);
 			this.registries.conversations.setLocal(idsOf(local));
@@ -249,7 +256,7 @@ export class InboxState implements IInboxState {
 	async createConversation(
 		request: ICreateConversationRequest,
 	): Promise<IConversation> {
-		const session = accountSession(this.backend);
+		const session = await settledAccountSession(this.backend);
 		const local = session
 			? await this.localPrincipals(request.members, session.sub)
 			: request.members;
@@ -702,7 +709,7 @@ export class InboxState implements IInboxState {
 	async listStars(
 		query: IStarredMessagesQuery = {},
 	): Promise<IStarredMessagesPage> {
-		const session = accountSession(this.backend);
+		const session = await settledAccountSession(this.backend);
 		if (query.conversationId) {
 			return this.listConversationStars(query.conversationId, query);
 		}
@@ -804,7 +811,7 @@ export class InboxState implements IInboxState {
 	 * account: keys are public, and conversations on this computer are never encrypted.
 	 */
 	async getKeys(principalIds: string[]): Promise<IInboxKey[]> {
-		const session = accountSession(this.backend);
+		const session = await settledAccountSession(this.backend);
 		if (!session || principalIds.length === 0) return [];
 		const placed = await Promise.all(
 			principalIds.map(
@@ -848,7 +855,7 @@ export class InboxState implements IInboxState {
 	}
 
 	async listInvitations(): Promise<IInvitation[]> {
-		const session = accountSession(this.backend);
+		const session = await settledAccountSession(this.backend);
 		if (!session) return [];
 		const response = await get<{ invitations?: IInvitation[] }>(
 			session.profile,
@@ -859,7 +866,7 @@ export class InboxState implements IInboxState {
 	}
 
 	async listBlocks(): Promise<IBlockedPrincipal[]> {
-		const session = accountSession(this.backend);
+		const session = await settledAccountSession(this.backend);
 		if (!session) return [];
 		const response = await get<{ blocks?: IBlockedPrincipal[] }>(
 			session.profile,
@@ -870,7 +877,7 @@ export class InboxState implements IInboxState {
 	}
 
 	async blockPrincipal(principalId: string): Promise<void> {
-		const session = accountSession(this.backend);
+		const session = await settledAccountSession(this.backend);
 		if (!session) throw new Error("Sign in to block a person or bot.");
 		await put(
 			session.profile,
@@ -881,7 +888,7 @@ export class InboxState implements IInboxState {
 	}
 
 	async unblockPrincipal(principalId: string): Promise<void> {
-		const session = accountSession(this.backend);
+		const session = await settledAccountSession(this.backend);
 		if (!session) throw new Error("Sign in to unblock a person or bot.");
 		await del<void>(
 			session.profile,
@@ -894,7 +901,7 @@ export class InboxState implements IInboxState {
 	async listInvitable(
 		query: { q?: string; conversationId?: string } = {},
 	): Promise<IInvitable[]> {
-		const session = accountSession(this.backend);
+		const session = await settledAccountSession(this.backend);
 		if (!session) return [];
 		const response = await get<{ principals?: IInvitable[] }>(
 			session.profile,
@@ -1024,7 +1031,7 @@ export class InboxState implements IInboxState {
 	async listConversationLinks(
 		conversationId: string,
 	): Promise<IConversationLink[]> {
-		const session = accountSession(this.backend);
+		const session = await settledAccountSession(this.backend);
 		if (!session) return [];
 		const response = await get<{ links?: IConversationLink[] }>(
 			session.profile,

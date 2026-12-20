@@ -1197,6 +1197,10 @@ executionManager:
     cpus: 1
     # /tmp of each run, in memory.
     tmpMb: 256
+    # Node disk a shared slot may fill with its app's verified WASM package
+    # artifacts. Runs map package code from there instead of loading it into
+    # their own memory; the volume's limit is twice this.
+    packageCacheMb: 2048
     # Concurrent runs of one app per runner Pod, each in its own namespaces.
     # 1 keeps one single-use Pod per run.
     runsPerSlot: 1
@@ -1229,6 +1233,33 @@ executionManager:
   # beyond warmPoolSize for waiting runs; they wait for a seat instead. Needs a
   # ClusterRole to read nodes and node metrics. 0 turns it off.
   nodePressureCpu: 0.85
+  # Instance sizes (execution tiers): each Event runs on the size it needs, a run that runs out
+  # of memory is retried one size up, and the run log names the size. Each key is a tier id
+  # from the hub's execution_tiers and renders one more manager (own warm pool, capacity and
+  # Service), plus a queue bridge on its own Redis queue when runs are queued. memoryMb must
+  # equal the hub's memory_mb for that id.
+  #
+  # The API sends a run to its size's manager, else the next larger configured one, else the
+  # manager above, which then takes only runs whose size could not be chosen. That manager is
+  # the smallest, so configure every size up to the largest you allow.
+  #
+  # A runner Pod gets exactly the size's memory, so the executor sees that cgroup limit; keep
+  # runsPerSlot 1, since with more the executor sees the whole slot's memory. warmPoolSize 0
+  # keeps no idle Pod: a run then waits up to admissionWaitSeconds (at most 120) while its Pod
+  # starts. `cpus` is a limit, not a request.
+  #
+  # Also per size: replicaCount, runsPerSlot, tmpMb, nodeSelector, tolerations, affinity,
+  # bridgeReplicaCount. `tiers: null` keeps every run on the manager above and `max: null`
+  # drops one size; `{}` does neither, since Helm merges it with these defaults.
+  #
+  # The default holds one warm Pod each for the two sizes most runs get, about 3 GiB idle, and
+  # starts medium and max Pods on demand. A max Pod needs a node with 10 GiB allocatable; on
+  # smaller nodes lower max here and in the hub's execution_tiers together.
+  tiers:
+    micro: {memoryMb: 1024, maxConcurrentExecutions: 10, warmPoolSize: 1}
+    small: {memoryMb: 2048, maxConcurrentExecutions: 6, warmPoolSize: 1}
+    medium: {memoryMb: 4096, maxConcurrentExecutions: 3, warmPoolSize: 0, admissionWaitSeconds: 30, cpus: 2}
+    max: {memoryMb: 10240, maxConcurrentExecutions: 2, warmPoolSize: 0, admissionWaitSeconds: 60, cpus: 4}
   allowedHttpsHosts: []
   # Enable only when the HTTPS endpoint enforces a bucket-only data API.
   objectStoreTlsGateway: false

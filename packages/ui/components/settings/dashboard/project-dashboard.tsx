@@ -5,7 +5,6 @@ import { GaugeIcon, RouteIcon } from "lucide-react";
 import { useMemo } from "react";
 import { useInvoke } from "../../../hooks";
 import { asArray, isRecord } from "../../../lib/response-shape";
-import { boardListing } from "../../../lib/schema/flow/board-summary";
 import { useBackend } from "../../../state/backend-state";
 import { Button } from "../../ui/button";
 import { Skeleton } from "../../ui/skeleton";
@@ -21,13 +20,7 @@ import { MissionControl } from "./mission-control";
 import { ProjectIdentityRow } from "./project-identity-row";
 import { useProjectSurfaces } from "./surfaces-table";
 import { type DashboardMode, useDashboardMode } from "./use-dashboard-mode";
-import { useProjectRuns } from "./use-project-runs";
-import {
-	useAiActStatus,
-	useDashboardPermissions,
-	useListingChecklist,
-	useProjectSignals,
-} from "./use-project-signals";
+import { useProjectAttention } from "./use-project-attention";
 
 export interface ProjectDashboardProps {
 	appId: string;
@@ -131,47 +124,19 @@ export function ProjectDashboard({
 	canEdit = true,
 }: Readonly<ProjectDashboardProps>) {
 	const backend = useBackend();
-	const permissions = useDashboardPermissions(appId, canEdit);
-	const enabled = appId.length > 0;
-	// Nothing app-scoped is asked for until the role is known: firing a read the
-	// role forbids answers 403, and every consumer here would render that as a
-	// zero. `useDashboardPermissions` degrades open once resolution finishes, so
-	// a local project with no permission model still reads everything.
-	const enabledWithRole = enabled && !permissions.isLoading;
+	const {
+		permissions,
+		enabledWithRole,
+		app,
+		metadata,
+		boards,
+		eventList,
+		runs,
+		aiAct,
+		listing,
+		signals,
+	} = useProjectAttention(appId, { canEdit });
 
-	const app = useInvoke(
-		backend.appState.getApp,
-		backend.appState,
-		[appId],
-		enabled,
-	);
-	const metadata = useInvoke(
-		backend.appState.getAppMeta,
-		backend.appState,
-		[appId],
-		enabled,
-	);
-	const boardSummaries = useInvoke(
-		backend.boardState.getBoardSummaries,
-		backend.boardState,
-		[appId],
-		enabledWithRole && permissions.canReadBoards,
-	);
-	// The dashboard only ever needs names and node counts, so it reads summaries — served from
-	// the database — instead of every board's full graph.
-	const boards = useMemo(
-		() => ({
-			data: asArray(boardSummaries.data).map(boardListing),
-			isLoading: boardSummaries.isLoading,
-		}),
-		[boardSummaries.data, boardSummaries.isLoading],
-	);
-	const events = useInvoke(
-		backend.eventState.getEvents,
-		backend.eventState,
-		[appId],
-		enabledWithRole && permissions.canListEvents,
-	);
 	const pages = useInvoke(
 		backend.pageState.getPages,
 		backend.pageState,
@@ -184,44 +149,14 @@ export function ProjectDashboard({
 		[appId],
 		enabledWithRole && permissions.canListEvents,
 	);
-	const eventList = useMemo(() => asArray(events.data), [events.data]);
 	const pageList = useMemo(() => asArray(pages.data), [pages.data]);
 	const routeList = useMemo(() => asArray(routes.data), [routes.data]);
-
-	const runs = useProjectRuns(
-		appId,
-		boards.data,
-		enabledWithRole && permissions.canReadBoards,
-	);
-	const aiAct = useAiActStatus(
-		appId,
-		app.data?.visibility,
-		enabledWithRole && permissions.canReadCompliance,
-	);
 	const surfaces = useProjectSurfaces(
 		eventList,
 		pageList,
 		routeList,
 		runs.byEvent,
 	);
-	const listing = useListingChecklist(app.data, metadata.data);
-	const boardNames = useMemo(() => {
-		const map = new Map<string, string>();
-		for (const board of boards.data ?? []) map.set(board.id, board.name);
-		return map;
-	}, [boards.data]);
-
-	const signals = useProjectSignals({
-		appId,
-		app: app.data,
-		events: eventList,
-		runs,
-		aiAct,
-		listingDone: listing.done,
-		listingTotal: listing.total,
-		boardNames,
-		permissions,
-	});
 
 	// A role that cannot read the run log can never satisfy "has succeeded", so
 	// the auto rule would park every such account on the Launch Path — the

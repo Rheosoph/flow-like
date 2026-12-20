@@ -7,6 +7,7 @@ import type {
 	IIntercomEvent,
 	INotificationEvent,
 } from "@flow-like/flow-like-ui";
+import { legacyChatRoute } from "@flow-like/flow-like-ui/components/bots-tab/dock-selection";
 import { NotificationIcon } from "@flow-like/flow-like-ui/components/notifications/notification-icon";
 import { useUserAvailability } from "@flow-like/flow-like-ui/hooks/use-user-availability";
 import { getApiOrigin } from "@flow-like/flow-like-ui/lib/api-url";
@@ -84,7 +85,8 @@ async function loadNotificationPlugin(): Promise<NotificationApi | null> {
 	}
 }
 
-const BOT_CHAT_PATH = "/bots";
+/** Bot chat links name `/bots` (what servers still send) or the chat page itself. */
+const BOT_CHAT_PATHS: readonly string[] = ["/bots", "/chat"];
 
 function isBotChatFocused(link?: string | null): boolean {
 	if (!link || typeof window === "undefined" || !document.hasFocus()) {
@@ -92,10 +94,10 @@ function isBotChatFocused(link?: string | null): boolean {
 	}
 	const target = new URL(link, window.location.origin);
 	const botId = target.searchParams.get("bot");
-	if (target.pathname !== BOT_CHAT_PATH || !botId) return false;
+	if (!BOT_CHAT_PATHS.includes(target.pathname) || !botId) return false;
 	const here = new URL(window.location.href);
 	return (
-		here.pathname.replace(/\/$/, "") === BOT_CHAT_PATH &&
+		here.pathname.replace(/\/$/, "") === "/chat" &&
 		here.searchParams.get("bot") === botId
 	);
 }
@@ -158,9 +160,19 @@ function normalizeColdStartPayload(
 	return { title, body, data, badge, sound, category };
 }
 
+/**
+ * Bot pushes still link `/bots?conversation=` (installed apps only know that form); a tap opens
+ * the chat page itself instead of loading the org chart only to be redirected.
+ */
+function chatPathOf(path: string): string {
+	const url = new URL(path, "http://app.invalid");
+	if (url.pathname.replace(/\/$/, "") !== "/bots") return path;
+	return legacyChatRoute(url.searchParams) ?? path;
+}
+
 function appPathFromNotificationLink(link: string): string | null {
 	if (link.startsWith("/") && !link.startsWith("//")) {
-		return link;
+		return chatPathOf(link);
 	}
 
 	try {
@@ -176,7 +188,7 @@ function appPathFromNotificationLink(link: string): string | null {
 			(url.protocol === "https:" || url.protocol === "http:") &&
 			isKnownAppHost
 		) {
-			return `${url.pathname}${url.search}${url.hash}`;
+			return chatPathOf(`${url.pathname}${url.search}${url.hash}`);
 		}
 	} catch {
 		return null;

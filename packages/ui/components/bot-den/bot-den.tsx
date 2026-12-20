@@ -665,7 +665,7 @@ function Den({
 					onSelect: () => openChat(null),
 				},
 				{
-					label: t("notch.openBots", "Open Bots"),
+					label: t("notch.openOrgChart", "Open org chart"),
 					onSelect: () => router.push(BOTS_ROUTE),
 				},
 			];

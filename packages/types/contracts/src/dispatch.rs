@@ -60,6 +60,20 @@ pub struct WasmPackageRef {
     pub permissions: Option<serde_json::Value>,
 }
 
+/// Names the directory of verified `.cwasm` artifacts a k8s slot supervisor
+/// shares, read-only, with its runs.
+pub const PACKAGE_CACHE_ENV: &str = "FLOW_LIKE_PACKAGE_CACHE";
+
+/// File name of a verified artifact in that directory: its blake3 checksum.
+/// `None` unless the checksum is 64 lowercase hex digits, so it is never a path.
+pub fn cached_cwasm_name(checksum: &str) -> Option<String> {
+    (checksum.len() == 64
+        && checksum
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)))
+    .then(|| format!("{checksum}.cwasm"))
+}
+
 /// Deterministic authority revision for the executable WASM package set.
 /// Presigned URLs are transport details and do not participate.
 pub fn wasm_package_set_revision(packages: Option<&HashMap<String, WasmPackageRef>>) -> String {
@@ -289,6 +303,12 @@ pub struct DispatchPayload {
     /// request when the two disagree.
     #[serde(default)]
     pub shadow: bool,
+    /// No person started this run from the editor (a sink, push trigger or API call). The
+    /// executor then keeps the full per-run log table only when the run has issues, unless the
+    /// event asks for full logs. Absent from the wire when false, so signatures of other runs
+    /// do not change.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub automatic_run: bool,
     /// Compiled `.flcb` the executor runs, as a presigned GET. Optional on the
     /// wire so an executor that predates it ignores the field; current executors
     /// require it and fail closed when it is absent.
@@ -351,6 +371,21 @@ mod execution_binding_tests {
             "callback_url": "https://callback.example", "payload": {"z": 1, "a": 2},
             "artifact": {"url": "https://store.example/artifact", "path": "artifact", "registry_fingerprint": "hash"}
         })).unwrap()
+    }
+
+    #[test]
+    fn only_a_blake3_hex_digest_names_a_cached_artifact() {
+        let digest = blake3::hash(b"artifact").to_hex().to_string();
+        assert_eq!(cached_cwasm_name(&digest), Some(format!("{digest}.cwasm")));
+        for checksum in [
+            "",
+            "../../etc/passwd",
+            &digest[..63],
+            digest.to_uppercase().as_str(),
+            format!("{}/", &digest[..63]).as_str(),
+        ] {
+            assert_eq!(cached_cwasm_name(checksum), None, "{checksum}");
+        }
     }
 
     #[test]
@@ -432,6 +467,25 @@ pub enum DispatchPayloadRef {
     },
 }
 
+/// Wire version of [`DispatchBatch`]; an executor rejects a batch it does not know.
+pub const DISPATCH_BATCH_VERSION: u32 = 1;
+
+/// Runs of one tenant delivered in a single asynchronous Lambda invocation. Each entry is a
+/// complete, individually signed dispatch: the batch only shares the invocation.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DispatchBatch {
+    pub batch_version: u32,
+    pub runs: Vec<DispatchPayloadRef>,
+}
+
+/// What a native asynchronous executor receives: a batch, or one dispatch as before.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum DispatchEnvelope {
+    Batch(DispatchBatch),
+    Single(DispatchPayloadRef),
+}
+
 const CLAIM_CHECK_FRAGMENT: &str = "#flow-like-claim-check-v1=";
 
 /// Attach an HTTP-invisible proof without changing the existing remote-reference shape.
@@ -482,6 +536,34 @@ impl ClaimCheckBinding {
 #[cfg(test)]
 mod claim_check_tests {
     use super::*;
+
+    #[test]
+    fn envelope_decodes_batches_and_old_single_payloads() {
+        let remote = serde_json::json!({"remote_url": "https://storage.example/job"});
+        let single: DispatchEnvelope = serde_json::from_value(remote.clone()).unwrap();
+        assert!(matches!(
+            single,
+            DispatchEnvelope::Single(DispatchPayloadRef::Remote { .. })
+        ));
+        let inline = serde_json::json!({
+            "job_id": "job-1", "run_id": "run-1", "app_id": "app-1",
+            "board_id": "board-1", "node_id": "node-1", "user_id": "u",
+            "credentials": {}, "executor_jwt": "jwt",
+            "callback_url": "https://api.example", "stream_state": false
+        });
+        assert!(matches!(
+            serde_json::from_value::<DispatchEnvelope>(inline.clone()).unwrap(),
+            DispatchEnvelope::Single(DispatchPayloadRef::Inline(_))
+        ));
+        let batch = serde_json::json!({
+            "batch_version": DISPATCH_BATCH_VERSION,
+            "runs": [inline, remote]
+        });
+        match serde_json::from_value::<DispatchEnvelope>(batch).unwrap() {
+            DispatchEnvelope::Batch(batch) => assert_eq!(batch.runs.len(), 2),
+            DispatchEnvelope::Single(_) => panic!("a batch decoded as a single dispatch"),
+        }
+    }
 
     #[test]
     fn original_remote_constructors_and_wire_shape_remain_supported() {

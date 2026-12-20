@@ -6,14 +6,13 @@ import {
 	ChevronDownIcon,
 	ChevronRightIcon,
 	DownloadIcon,
-	EllipsisVerticalIcon,
+	EllipsisIcon,
 	GavelIcon,
 	HistoryIcon,
-	LockIcon,
 	UploadIcon,
 } from "lucide-react";
 import { type ReactNode, useState } from "react";
-import { humanFileSize } from "../../lib/utils";
+import { cn, humanFileSize } from "../../lib/utils";
 import type { ILockedItem } from "../../state/backend-state/locked-storage-state";
 import {
 	Badge,
@@ -26,8 +25,9 @@ import {
 	DropdownMenuTrigger,
 } from "../ui";
 import { retentionLabel } from "./locked-storage-entries";
+import { StorageKindTile } from "./storage-kind";
 
-const BADGE_CLASS = "text-xs px-1 py-0 h-4 sm:h-5 sm:px-2 sm:py-1";
+const BADGE_CLASS = "h-4 shrink-0 px-1 py-0 text-[0.6875rem]";
 
 export interface ILockedFileRowActions {
 	onOpen: (item: ILockedItem) => void;
@@ -59,46 +59,43 @@ export function LockedFileRow({
 
 	return (
 		<div
-			className={`group relative rounded-lg border border-border/50 p-3 w-full transition-all duration-200 bg-linear-to-r from-background to-muted/10 hover:border-primary/50 hover:shadow-md cursor-pointer ${
-				highlight ? "border-primary bg-primary/5 shadow-sm" : ""
-			}`}
+			className={cn("group relative w-full min-w-0", highlight && "bg-muted")}
 			data-locked-item={item.id}
 		>
-			<div className="w-full flex flex-row justify-between items-center">
+			<div className="flex min-h-13 w-full min-w-0 items-center gap-1 pr-2">
 				<button
 					type="button"
-					className="flex flex-row items-center gap-3 flex-1 min-w-0"
+					aria-current={highlight ? "page" : undefined}
+					className="flex min-w-0 flex-1 items-center gap-3 self-stretch py-2.5 pl-3.5 text-left transition-colors hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-none"
 					onClick={() => actions.onOpen(item)}
 				>
-					<div className="p-2 rounded-md bg-primary/10 group-hover:bg-primary/20 transition-colors">
-						<LockIcon className="w-5 h-5 text-primary" />
-					</div>
-					<div className="flex flex-col items-start flex-1 min-w-0">
-						<p className="line-clamp-1 text-start font-medium text-foreground truncate w-full text-sm sm:text-base">
+					<StorageKindTile kind="locked" />
+					<span className="flex min-w-0 flex-1 flex-col">
+						<span className="truncate text-[0.9375rem] leading-snug">
 							{item.name}
-						</p>
-						<div className="flex flex-wrap items-center gap-1 sm:gap-2 mt-1">
+						</span>
+						<span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[0.8125rem] leading-snug text-muted-foreground">
 							<Badge variant="secondary" className={BADGE_CLASS}>
 								{t("lockedStorage.versionBadge", "v{{version}}", {
 									version: latest?.version ?? item.latest_version,
 								})}
 							</Badge>
-							<Badge variant="outline" className={BADGE_CLASS}>
-								{humanFileSize(item.live_size, true)}
-							</Badge>
-							{latest && (
-								<span className="text-xs text-muted-foreground">
-									{retentionLabel(latest, language, t)}
-								</span>
-							)}
+							<span className="truncate">
+								{[
+									humanFileSize(item.live_size, true),
+									latest ? retentionLabel(latest, language, t) : "",
+								]
+									.filter(Boolean)
+									.join(" · ")}
+							</span>
 							{legalHold && (
 								<Badge variant="destructive" className={BADGE_CLASS}>
-									<GavelIcon className="h-3 w-3 mr-1" />
+									<GavelIcon className="mr-1 h-3 w-3" />
 									{t("lockedStorage.legalHold", "Legal hold")}
 								</Badge>
 							)}
-						</div>
-					</div>
+						</span>
+					</span>
 				</button>
 				{actions.renderVersions && (
 					<Button
@@ -128,15 +125,15 @@ export function LockedFileRow({
 								"Locked file actions for {{name}}",
 								{ name: item.name },
 							)}
-							className="shrink-0 opacity-0 @max-xl/storage:opacity-100 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
+							className="size-8 shrink-0 rounded-full opacity-0 transition-opacity @max-xl/storage:opacity-100 pointer-coarse:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
 							variant="ghost"
-							size="sm"
+							size="icon"
 							onClick={(event) => {
 								event.stopPropagation();
 								event.preventDefault();
 							}}
 						>
-							<EllipsisVerticalIcon className="h-4 w-4" />
+							<EllipsisIcon className="size-4" />
 						</Button>
 					</DropdownMenuTrigger>
 					<DropdownMenuContent align="end">

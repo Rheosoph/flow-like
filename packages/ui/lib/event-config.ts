@@ -3,6 +3,7 @@ import { CronJobConfig } from "../components/interfaces/configs/cron";
 import { DaemonConfig } from "../components/interfaces/configs/daemon";
 import { DeeplinkConfig } from "../components/interfaces/configs/deeplink";
 import { DiscordConfig } from "../components/interfaces/configs/discord";
+import { FilesAddedConfig } from "../components/interfaces/configs/files-added";
 import { GenericFormConfig } from "../components/interfaces/configs/generic_form";
 import { GeolocationConfig } from "../components/interfaces/configs/geolocation";
 import { HttpConfig } from "../components/interfaces/configs/http";
@@ -10,6 +11,7 @@ import { InboundEmailConfig } from "../components/interfaces/configs/inbound-ema
 import { McpConfig } from "../components/interfaces/configs/mcp";
 import { RestConfig } from "../components/interfaces/configs/rest";
 import { SimpleChatConfig } from "../components/interfaces/configs/simple_chat";
+import { TableRowsAddedConfig } from "../components/interfaces/configs/table-rows-added";
 import { TeamsConfig } from "../components/interfaces/configs/teams";
 import { TelegramConfig } from "../components/interfaces/configs/telegram";
 import { UserMailConfig } from "../components/interfaces/configs/user_mail";
@@ -26,6 +28,16 @@ export const EVENT_CONFIG: IEventMapping = {
 	events_inbound_email: {
 		...EVENT_DEFINITIONS.events_inbound_email,
 		configInterfaces: { inbound_email: InboundEmailConfig },
+		useInterfaces: {},
+	},
+	events_table_rows_added: {
+		...EVENT_DEFINITIONS.events_table_rows_added,
+		configInterfaces: { table_rows_added: TableRowsAddedConfig },
+		useInterfaces: {},
+	},
+	events_files_added: {
+		...EVENT_DEFINITIONS.events_files_added,
+		configInterfaces: { files_added: FilesAddedConfig },
 		useInterfaces: {},
 	},
 	events_location: {

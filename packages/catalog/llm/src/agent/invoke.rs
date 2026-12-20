@@ -8,7 +8,7 @@ use flow_like::flow::execution::LogLevel;
 /// Non-streaming version - waits for complete response before continuing.
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -45,17 +45,6 @@ impl NodeLogic for InvokeAgentNode {
         node.set_receiver("agent");
         node.set_version(5);
         node.add_icon("/flow/icons/bot-invoke.svg");
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(3)
-                .set_security(4)
-                .set_performance(6)
-                .set_governance(4)
-                .set_reliability(5)
-                .set_cost(4)
-                .build(),
-        );
 
         node.add_input_pin(
             "exec_in",

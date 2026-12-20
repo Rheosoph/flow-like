@@ -80,6 +80,7 @@ export interface HostedRoute {
 
 export interface HostedBootstrap {
 	app_id: string;
+	interfaceApproved?: boolean;
 	kind: HostedKind;
 	auth_proxy: boolean;
 	/** The publisher's links; absent from an API older than this field. */

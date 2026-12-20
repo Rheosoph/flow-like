@@ -269,6 +269,8 @@ async function renderWidget(
 	page?: {
 		router: Record<string, unknown>;
 		appId?: string;
+		interfaceAppId?: string;
+		fetchApproval?: (profile: unknown, path: string) => Promise<unknown>;
 		onAction?: (message: { name: string; context?: unknown }) => void;
 		active?: boolean;
 	},
@@ -282,6 +284,7 @@ async function renderWidget(
 		{ AppRouterContext },
 		{ MicroWidgetReloadContext },
 		{ PageActiveProvider },
+		{ InterfaceApprovalProvider },
 	] = await Promise.all([
 		import("./A2UIMicroWidget"),
 		import("../ActionHandler"),
@@ -290,6 +293,7 @@ async function renderWidget(
 		import("next/dist/shared/lib/app-router-context.shared-runtime"),
 		import("../micro-widget-reload"),
 		import("../page-active-context"),
+		import("../../../state/interface-approval"),
 	]);
 	if (!client) {
 		client = new QueryClient();
@@ -298,6 +302,11 @@ async function renderWidget(
 			useBackendStore.setState({ backend: previousBackend });
 		useBackendStore.getState().setBackend({
 			userState: { getProfile: async () => null, getInfo: async () => null },
+			...(page?.fetchApproval && {
+				profile: { id: "profile", hub: "hub.example.com" },
+				apiState: { fetch: page.fetchApproval },
+				isLocalOnly: async () => false,
+			}),
 			eventState: {},
 			boardState: {},
 			registryState,
@@ -340,7 +349,17 @@ async function renderWidget(
 									isPreviewMode: true,
 									components: {},
 								} as never,
-								widgetElement,
+								page.interfaceAppId
+									? createElement(
+											InterfaceApprovalProvider,
+											{
+												appId: page.interfaceAppId,
+												scope: "profile",
+												online: true,
+											} as never,
+											widgetElement,
+										)
+									: widgetElement,
 							)
 						: widgetElement,
 				),
@@ -1134,6 +1153,113 @@ describe("micro widget on a parked page", () => {
 	});
 });
 
+describe("micro widget realtime", () => {
+	const page = { router: {}, appId: "app-1" };
+	const subscribe = { op: "subscribe", name: "scores", publish: false };
+
+	async function setup() {
+		const account = spyOn(
+			await import("../../../hooks/use-api-account-id"),
+			"useApiAccountId",
+		).mockReturnValue("member");
+		let closed = 0;
+		const open = spyOn(
+			await import("../../../lib/realtime/app-realtime"),
+			"openWidgetRealtime",
+		).mockImplementation(async () => ({
+			close: () => {
+				closed++;
+			},
+		}));
+		cleanup.push(() => {
+			account.mockRestore();
+			open.mockRestore();
+		});
+		stubRegistry(() => ({ policy: { realtime: true } }));
+		Object.assign(registryState ?? {}, { appRealtime: async () => ({}) });
+		await renderWidget(component(), page);
+		expect(bodyText()).toContain("Receive live updates");
+		expect(open).not.toHaveBeenCalled();
+		await click("Allow this time");
+		return { account, open, closed: () => closed };
+	}
+
+	test("opens a channel only after consent and disconnects while the page is parked", async () => {
+		const { open, closed } = await setup();
+		const say = await openFrameChannel();
+		await say("realtime:request", { ...subscribe, requestId: "read" });
+		await settle();
+		expect(open.mock.calls[0]?.[0]).toMatchObject({
+			appId: "app-1",
+			accountId: "member",
+			name: "scores",
+			publish: false,
+			kind: "channel",
+			packageId: "com.example.sales",
+			bundleHash: BUNDLE_HASH,
+		});
+		await act(async () =>
+			frame()?.dispatchEvent(new window.Event("load") as never),
+		);
+		await renderWidget(component({ props: { score: 1 } }), page);
+		expect(closed()).toBe(0);
+		const live = frame();
+		await renderWidget(component(), { ...page, active: false });
+		expect(frame() === live).toBe(true);
+		expect(closed()).toBe(1);
+		await say("realtime:request", { ...subscribe, requestId: "parked" });
+		expect(open).toHaveBeenCalledTimes(1);
+	});
+
+	test("discards the previous document on an account change even with the same grant URL", async () => {
+		const { account, open, closed } = await setup();
+		const original = frame();
+		const url = frameSrc();
+		const previous = await openFrameChannel();
+		await previous("realtime:request", { ...subscribe, requestId: "first" });
+		account.mockReturnValue("another-member");
+		await renderWidget(component(), page);
+		expect(closed()).toBe(1);
+		expect(frameSrc()).toBe(url);
+		expect(frame() === original).toBe(false);
+		await previous("realtime:request", { ...subscribe, requestId: "stale" });
+		expect(open).toHaveBeenCalledTimes(1);
+		const next = await openFrameChannel();
+		await next("realtime:request", { ...subscribe, requestId: "next" });
+		expect(open.mock.calls[1]?.[0].accountId).toBe("another-member");
+
+		const second = frame();
+		account.mockReturnValue(undefined);
+		await renderWidget(component(), page);
+		expect(closed()).toBe(2);
+		expect(frame() === second).toBe(false);
+		const anonymous = await openFrameChannel();
+		await anonymous("realtime:request", {
+			...subscribe,
+			requestId: "anonymous",
+		});
+		expect(open).toHaveBeenCalledTimes(2);
+	});
+
+	test("discards the previous document on an app change while parked", async () => {
+		const { open } = await setup();
+		const previous = await openFrameChannel();
+		const original = frame();
+		await renderWidget(component(), { ...page, active: false });
+		const other = { ...page, appId: "app-2" };
+		await renderWidget(component(), { ...other, active: false });
+		expect(frame() === original).toBe(false);
+		await renderWidget(component(), other);
+		expect(frame()).toBeNull();
+		await click("Allow this time");
+		await previous("realtime:request", { ...subscribe, requestId: "stale" });
+		expect(open).not.toHaveBeenCalled();
+		const next = await openFrameChannel();
+		await next("realtime:request", { ...subscribe, requestId: "next" });
+		expect(open.mock.calls[0]?.[0].appId).toBe("app-2");
+	});
+});
+
 describe("micro widget file uploads", () => {
 	const FLOW_PATH = {
 		path: "tmp/user/sub-1/apps/app-1/upload/invoice.pdf",
@@ -1322,11 +1448,226 @@ describe("micro widget file uploads", () => {
 			{ ...scope, bytes: 11, entries: 2 },
 		]);
 	});
+
+	test("relays device motion after Allow and asks on the host where the platform needs a tap", async () => {
+		const answers: (() => Promise<string>)[] = [
+			() => Promise.reject(new Error("NotAllowedError")),
+			() => Promise.resolve("granted"),
+		];
+		let asked = 0;
+		Object.assign(globalThis, {
+			DeviceOrientationEvent: {
+				requestPermission: () => (answers[asked++] ?? answers[1])(),
+			},
+		});
+		cleanup.push(() =>
+			Reflect.deleteProperty(globalThis, "DeviceOrientationEvent"),
+		);
+		stubRegistry(() => ({ policy: { motion: true } }));
+		await renderWidget(component(), { router: {}, appId: "app-1" });
+		expect(bodyText()).toContain("Motion and tilt");
+		await click("Allow this time");
+
+		const say = await openFrameChannel();
+		const posted = () =>
+			(
+				frame()?.contentWindow?.postMessage as unknown as {
+					mock: { calls: [FlwEnvelope][] };
+				}
+			).mock.calls.map(([envelope]) => envelope);
+		const ofType = (type: FlwEnvelope["type"]) =>
+			posted()
+				.filter((envelope) => envelope.type === type)
+				.map((envelope) => envelope.payload);
+		expect(ofType("init")[0]).toMatchObject({
+			capabilities: { motion: true },
+		});
+
+		await say("motion:start", { rateHz: 30 });
+		await settle();
+		expect(ofType("motion:state").at(-1)).toEqual({ status: "permission" });
+		expect(bodyText()).toContain(
+			"This widget wants to know how your device is tilted.",
+		);
+
+		await click("Allow");
+		expect(asked).toBe(2);
+		expect(findButton("Not now")).toBeNull();
+		expect(ofType("motion:state").at(-1)).toEqual({ status: "starting" });
+
+		await act(async () => {
+			window.dispatchEvent(
+				Object.assign(new window.Event("deviceorientation"), {
+					alpha: 90.04,
+					beta: 12.36,
+					gamma: -7.71,
+				}) as never,
+			);
+			await sleep(80);
+		});
+		expect(ofType("motion:state").at(-1)).toEqual({ status: "active" });
+		expect(ofType("motion:sample")[0]).toMatchObject({
+			alpha: 90,
+			beta: 12.4,
+			gamma: -7.7,
+			accelerationIncludingGravity: null,
+		});
+
+		await say("motion:stop", {});
+		const samples = ofType("motion:sample").length;
+		await act(async () => {
+			window.dispatchEvent(
+				Object.assign(new window.Event("deviceorientation"), {
+					alpha: 1,
+					beta: 2,
+					gamma: 3,
+				}) as never,
+			);
+			await sleep(80);
+		});
+		expect(ofType("motion:sample")).toHaveLength(samples);
+	});
+
+	test("fills the window for full screen only after a tap and leaves on the host's exit button", async () => {
+		const activation = { isActive: false, hasBeenActive: true };
+		Object.defineProperty(globalThis.navigator, "userActivation", {
+			value: activation,
+			configurable: true,
+		});
+		cleanup.push(() =>
+			Reflect.deleteProperty(globalThis.navigator, "userActivation"),
+		);
+		stubRegistry();
+		await renderWidget(component(), { router: {}, appId: "app-1" });
+		const say = await openFrameChannel();
+		const container = host.querySelector<HTMLElement>("[data-widget-instance]");
+		if (!container) throw new Error("The widget container is missing");
+		Object.defineProperty(container, "getBoundingClientRect", {
+			value: () => ({
+				width: 320,
+				height: 240,
+				top: 0,
+				left: 0,
+				bottom: 240,
+				right: 320,
+			}),
+			configurable: true,
+		});
+		const posted = () =>
+			(
+				frame()?.contentWindow?.postMessage as unknown as {
+					mock: { calls: [FlwEnvelope][] };
+				}
+			).mock.calls.map(([envelope]) => envelope);
+		const ofType = (type: FlwEnvelope["type"]) =>
+			posted()
+				.filter((envelope) => envelope.type === type)
+				.map((envelope) => envelope.payload);
+		const exitButton = () =>
+			Array.from(window.document.body.querySelectorAll("button")).find(
+				(button) => button.getAttribute("aria-label") === "Exit fullscreen",
+			) ?? null;
+		expect(ofType("init")[0]).toMatchObject({
+			capabilities: { device: { fullscreen: true } },
+		});
+
+		await say("device:request", {
+			requestId: "untapped",
+			action: "fullscreen",
+			on: true,
+		});
+		await settle();
+		expect(ofType("device:result")).toEqual([
+			{
+				requestId: "untapped",
+				ok: false,
+				error: {
+					code: "needs-tap",
+					message: "Call this right after the viewer tapped in the widget",
+				},
+			},
+		]);
+		expect(exitButton()).toBeNull();
+
+		activation.isActive = true;
+		await say("device:request", {
+			requestId: "tapped",
+			action: "fullscreen",
+			on: true,
+		});
+		await settle();
+		expect(ofType("device:result").at(-1)).toEqual({
+			requestId: "tapped",
+			ok: true,
+		});
+		expect(ofType("device:state")).toEqual([
+			{ fullscreen: true, awake: false },
+		]);
+		expect(container.getAttribute("data-widget-fullscreen")).toBe("overlay");
+
+		await act(async () => {
+			exitButton()?.click();
+		});
+		await settle();
+		expect(ofType("device:state").at(-1)).toEqual({
+			fullscreen: false,
+			awake: false,
+		});
+		expect(container.getAttribute("data-widget-fullscreen")).toBeNull();
+		expect(exitButton()).toBeNull();
+	});
 });
 
 describe("micro widget consent and grants", () => {
 	const frameUrl = (grant: string) =>
 		`/com.example.sales/${BUNDLE_HASH}/frame/chart/${grant}`;
+
+	test("an interface waits for approval without flashing a dialog and rechecks on focus", async () => {
+		const calls = stubRegistry(() => ({ policy: { downloads: true } }));
+		const paths: string[] = [];
+		let resolve!: (value: { approved: boolean }) => void;
+		await renderWidget(component(), {
+			router: {},
+			appId: "sales",
+			interfaceAppId: "sales",
+			fetchApproval: async (_, path) => {
+				paths.push(path);
+				return new Promise((done) => {
+					resolve = done;
+				});
+			},
+		});
+		expect(paths).toEqual(["apps/sales/interface-approval"]);
+		expect(dialogs()).toBe(0);
+		expect(frame()).toBeNull();
+		await act(async () => resolve({ approved: true }));
+		await settle();
+		expect(dialogs()).toBe(0);
+		expect(calls.mint).toHaveLength(1);
+		expect(frameSrc()).toContain(frameUrl(GRANT_A));
+
+		await act(async () => {
+			window.dispatchEvent(new window.Event("focus"));
+		});
+		await settle();
+		expect(paths).toHaveLength(2);
+		await act(async () => resolve({ approved: false }));
+		await settle();
+		expect(dialogs()).toBe(1);
+		expect(frame()).toBeNull();
+	});
+
+	test("widgets embedded from another app never inherit interface approval", async () => {
+		const calls = stubRegistry(() => ({ policy: { downloads: true } }));
+		await renderWidget(component(), {
+			router: {},
+			appId: "other",
+			interfaceAppId: "sales",
+			fetchApproval: async () => ({ approved: true }),
+		});
+		expect(dialogs()).toBe(1);
+		expect(calls.mint).toHaveLength(0);
+	});
 
 	test("page JSON without capabilities still prompts when the descriptor lists hosts", async () => {
 		const calls = stubRegistry(() => ({

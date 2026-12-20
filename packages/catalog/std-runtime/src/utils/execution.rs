@@ -1,6 +1,6 @@
 use flow_like::flow::{
     execution::{ExecutionEnvironment, ExecutionMode, context::ExecutionContext},
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -33,17 +33,6 @@ pub struct ExecutionEnvironmentInfo {
     pub is_technical_user: bool,
     pub token_available: bool,
     pub hub: Option<String>,
-}
-
-fn execution_scores() -> NodeScores {
-    NodeScores::new()
-        .set_privacy(4)
-        .set_security(8)
-        .set_performance(10)
-        .set_governance(8)
-        .set_reliability(10)
-        .set_cost(10)
-        .build()
 }
 
 fn user_id(context: &ExecutionContext) -> Option<String> {
@@ -254,8 +243,6 @@ impl NodeLogic for GetExecutionEnvironmentNode {
         .set_schema::<ExecutionEnvironmentInfo>()
         .set_options(PinOptions::new().set_enforce_schema(true).build());
 
-        node.set_scores(execution_scores());
-
         node
     }
 
@@ -328,7 +315,6 @@ impl NodeLogic for IsLocalEnvironmentNode {
             "True for local, desktop, mobile, and browser sandbox execution",
             VariableType::Boolean,
         );
-        node.set_scores(execution_scores());
         node
     }
 
@@ -364,7 +350,6 @@ impl NodeLogic for IsServerEnvironmentNode {
             "True for server-side execution",
             VariableType::Boolean,
         );
-        node.set_scores(execution_scores());
         node
     }
 
@@ -403,7 +388,6 @@ impl NodeLogic for IsMobileEnvironmentNode {
             "True for mobile execution",
             VariableType::Boolean,
         );
-        node.set_scores(execution_scores());
         node
     }
 
@@ -442,7 +426,6 @@ impl NodeLogic for GetRunIdNode {
             "Current run identifier",
             VariableType::String,
         );
-        node.set_scores(execution_scores());
         node
     }
 
@@ -475,7 +458,6 @@ impl NodeLogic for GetAppIdNode {
             "Current app identifier",
             VariableType::String,
         );
-        node.set_scores(execution_scores());
         node
     }
 
@@ -511,7 +493,6 @@ impl NodeLogic for GetUserIdNode {
             "Current user identifier, or empty when unavailable",
             VariableType::String,
         );
-        node.set_scores(execution_scores());
         node
     }
 
@@ -554,7 +535,6 @@ impl NodeLogic for GetExecutionModeNode {
                 ])
                 .build(),
         );
-        node.set_scores(execution_scores());
         node
     }
 

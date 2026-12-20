@@ -47,6 +47,7 @@ describe("isFlwEnvelope", () => {
 			"resize",
 			"value:changed",
 			"file:upload",
+			"file:progress",
 			"file:result",
 			"file:cancel",
 			"storage:request",

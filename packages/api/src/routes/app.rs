@@ -12,6 +12,7 @@ use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 
 pub mod internal;
 
+pub mod activity;
 pub mod ai_act;
 pub mod analytics;
 pub mod api;
@@ -30,6 +31,7 @@ pub mod flowpilot_builds;
 pub mod fork;
 pub mod graph;
 pub mod groups;
+pub mod interface_approval;
 pub mod invoke;
 pub mod locked;
 pub mod mail;
@@ -39,6 +41,7 @@ pub mod packages;
 pub mod page;
 pub mod prerun_shared;
 pub mod publication;
+pub mod realtime;
 pub mod roles;
 pub mod route;
 pub mod sales;
@@ -82,6 +85,11 @@ pub fn routes() -> Router<AppState> {
                 .delete(crate::instances::schedules::give_back),
         )
         .route("/{app_id}/detail", get(internal::get_detail::get_detail))
+        .route("/{app_id}/activity", post(activity::record_activity))
+        .route(
+            "/{app_id}/interface-approval",
+            get(interface_approval::get_interface_approval),
+        )
         .route(
             "/{app_id}/visibility",
             patch(internal::change_visibility::change_visibility),
@@ -131,26 +139,7 @@ pub fn routes() -> Router<AppState> {
                 mail::MAX_REQUEST_BYTES,
             )),
         )
-        .route(
-            "/{app_id}/cache",
-            get(cache::read_cache_entry)
-                .put(cache::write_cache_entry)
-                .delete(cache::delete_cache_entry)
-                // Cache values may exceed axum's 2 MB default body limit. The wire form
-                // can be larger than the stored compact form (escaped strings), so give
-                // it 2x headroom on top of the configured value ceiling.
-                .layer(axum::extract::DefaultBodyLimit::max(
-                    crate::cache::CacheLimits::from_env()
-                        .max_value_bytes
-                        .saturating_mul(2)
-                        .saturating_add(64 * 1024),
-                )),
-        )
-        .route("/{app_id}/cache/exists", get(cache::cache_entry_exists))
-        .route(
-            "/{app_id}/cache/namespace",
-            axum::routing::delete(cache::delete_cache_namespace),
-        )
+        .nest("/{app_id}/cache", cache::routes())
         .nest("/{app_id}/templates", template::routes())
         .nest("/{app_id}/widgets", widget::routes())
         .nest("/{app_id}/pages", page::routes())
@@ -168,6 +157,7 @@ pub fn routes() -> Router<AppState> {
         .merge(fork::root_routes())
         .nest("/{app_id}/comments", comments::routes())
         .nest("/{app_id}/publication", publication::routes())
+        .nest("/{app_id}/realtime", realtime::routes())
         .nest("/{app_id}/packages", packages::routes())
         .nest("/{app_id}/data", data::routes())
         .nest("/{app_id}/locked", locked::routes())

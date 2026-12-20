@@ -289,16 +289,6 @@ impl NodeLogic for BrowserFillFormNode {
         );
         node.category = "Automation/Browser/Input".to_string();
         node.set_flowscript_name("browser", "fillForm");
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(4)
-                .set_security(5)
-                .set_performance(7)
-                .set_governance(6)
-                .set_reliability(8)
-                .set_cost(10)
-                .build(),
-        );
         node.add_input_pin(
             "fields",
             "Fields",
@@ -388,16 +378,6 @@ impl NodeLogic for BrowserTypeSecretNode {
         );
         node.category = "Automation/Browser/Input".to_string();
         node.set_flowscript_name("browser", "typeSecret");
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(6)
-                .set_security(7)
-                .set_performance(8)
-                .set_governance(7)
-                .set_reliability(8)
-                .set_cost(10)
-                .build(),
-        );
         node.add_input_pin(
             "selector",
             "CSS Selector",

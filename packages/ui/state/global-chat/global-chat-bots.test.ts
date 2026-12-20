@@ -7,7 +7,9 @@ import {
 	answersInThisChat,
 	botConversationId,
 	conversationBotId,
+	conversationChatId,
 	desktopChatBotArgs,
+	isBotConversation,
 	webChatBotBody,
 } from "./global-chat-bots";
 import {
@@ -28,6 +30,7 @@ import {
 import {
 	driveGlobalChatStream,
 	forgetBotChat,
+	forgetChatSession,
 	makeGlobalChatMessage,
 	persistGlobalChatMessage,
 	persistGlobalChatSession,
@@ -116,6 +119,20 @@ describe("a bot's one conversation", () => {
 		expect(conversationBotId("bot:")).toBeNull();
 	});
 
+	test("a further chat's session names its bot and its inbox conversation", () => {
+		expect(botConversationId("bot_scout", "conv_2")).toBe(
+			"bot:bot_scout@conv_2",
+		);
+		expect(botConversationId("bot_scout", null)).toBe("bot:bot_scout");
+		expect(conversationBotId("bot:bot_scout@conv_2")).toBe("bot_scout");
+		expect(conversationChatId("bot:bot_scout@conv_2")).toBe("conv_2");
+		expect(conversationChatId("bot:bot_scout")).toBeNull();
+		expect(conversationChatId("bot:bot_scout@")).toBeNull();
+		expect(conversationChatId("ckq1flux")).toBeNull();
+		expect(conversationBotId("bot:@conv_2")).toBeNull();
+		expect(isBotConversation("bot:bot_scout@conv_2")).toBe(true);
+	});
+
 	test("selecting a bot opens its conversation with everything said before", async () => {
 		await saveTurn("bot:bot_scout", "What's new in robotics?");
 		await switchGlobalChatBot("bot_scout");
@@ -134,6 +151,25 @@ describe("a bot's one conversation", () => {
 
 		await switchGlobalChatBot("bot_scout");
 		expect(shown().texts).toEqual(["What's new in robotics?"]);
+	});
+
+	test("a further chat opens as itself, beside the bot's main chat", async () => {
+		await saveTurn("bot:bot_scout", "What's new in robotics?");
+		await saveTurn("bot:bot_scout@conv_trip", "Plan my trip");
+
+		await switchGlobalChatBot("bot_scout", { chatId: "conv_trip" });
+		expect(shown()).toEqual({
+			conversationId: "bot:bot_scout@conv_trip",
+			botId: "bot_scout",
+			texts: ["Plan my trip"],
+		});
+
+		await switchGlobalChatBot("bot_scout");
+		expect(shown()).toEqual({
+			conversationId: "bot:bot_scout",
+			botId: "bot_scout",
+			texts: ["What's new in robotics?"],
+		});
 	});
 
 	test("Flux returns to its own last conversation; New chat starts it over", async () => {
@@ -575,6 +611,21 @@ describe("a deleted bot's chat", () => {
 		});
 		expect(sessionStorage.getItem(LAST_CONVERSATION_KEY)).toBe("flux-launch");
 		expect(useGlobalChatStore.getState().queue).toEqual([]);
+	});
+
+	test("a deleted further chat leaves only that chat; the bot's main chat stays", async () => {
+		await saveTurn("bot:bot_scout", "What's new in robotics?");
+		await switchGlobalChatBot("bot_scout", { chatId: "conv_trip" });
+		sessionStorage.setItem(LAST_CONVERSATION_KEY, "bot:bot_scout@conv_trip");
+
+		await forgetChatSession("bot:bot_scout@conv_trip");
+		expect(sessionStorage.getItem(LAST_CONVERSATION_KEY)).not.toBe(
+			"bot:bot_scout@conv_trip",
+		);
+		expect(shown().botId).toBeNull();
+
+		await switchGlobalChatBot("bot_scout");
+		expect(shown().texts).toEqual(["What's new in robotics?"]);
 	});
 
 	test("isn't restored after a reload even when another chat is open", async () => {

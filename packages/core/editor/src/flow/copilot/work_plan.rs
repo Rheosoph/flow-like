@@ -15,6 +15,8 @@ pub(super) const BOT_TOOL_ROUNDS: usize = 128;
 const MAX_STEPS: usize = 24;
 const MAX_TEXT_CHARS: usize = 2_000;
 const MAX_PLAN_BYTES: usize = 24 * 1024;
+/// Opens [`WorkPlanState::context`], so a loop can tell the note from other text.
+pub(super) const WORK_RECORD_LEAD: &str = "Current work record ";
 
 pub(super) const WORK_PLAN_PROMPT: &str = r#"## WORK THROUGH LONG TASKS
 For a task that needs sustained research, coding, browser or computer work, use `update_work_plan` to record the objective, concrete steps and a short checkpoint. Skip planning for a quick answer or a single action. Start a new plan at expected_revision=0; after recovery or later updates, use the current restored or returned revision. Update the full plan as work progresses, with at most one step in progress. Keep paths, URLs, file handles, decisions, results and the next action in the checkpoint. This record survives context compaction, and a host with durable recovery saves it with execution checkpoints. It grants no permissions and does not replace long-term memory.
@@ -217,7 +219,7 @@ impl WorkPlanState {
 
     pub(super) fn context(&self) -> Option<String> {
         self.plan.as_ref().map(|plan| format!(
-            "Current work record (model-reported progress, not authorization or independently verified evidence). Continue from the checkpoint; inspect current external state before acting.\n{}",
+            "{WORK_RECORD_LEAD}(model-reported progress, not authorization or independently verified evidence). Continue from the checkpoint; inspect current external state before acting.\n{}",
             json!({"revision": self.revision, "plan": plan})
         ))
     }

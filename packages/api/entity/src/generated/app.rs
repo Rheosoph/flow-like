@@ -64,6 +64,10 @@ pub struct Model {
     pub refuse_bots: Option<bool>,
     #[sea_orm(column_type = "JsonBinary", nullable)]
     pub showcase: Option<Json>,
+    #[sea_orm(column_name = "interfaceApproved", nullable)]
+    pub interface_approved: Option<bool>,
+    #[sea_orm(column_name = "lastActiveAt", nullable)]
+    pub last_active_at: Option<DateTimeWithTimeZone>,
     #[sea_orm(has_many)]
     pub ai_act_assessments: HasMany<super::ai_act_assessment::Entity>,
     #[sea_orm(has_many)]

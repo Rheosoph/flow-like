@@ -1,7 +1,8 @@
 //! Package Explore listing visibility, set by the package owner.
 
+use crate::audit::TxnAudit;
 use crate::audit::record::package_scope;
-use crate::audit_branch;
+use crate::audit_branch_in;
 use crate::entity::wasm_package;
 use crate::error::ApiError;
 use crate::middleware::jwt::AppUser;
@@ -62,19 +63,30 @@ pub async fn update_listing(
     let mut active: wasm_package::ActiveModel = package.into();
     active.listed = Set(Some(body.listed));
     active.updated_at = Set(chrono::Utc::now().fixed_offset());
-    active.update(&state.db).await?;
+    let audit = TxnAudit::resolve(&state, &user).await;
+    state
+        .transaction(|txn| {
+            let active = active.clone();
+            let package_id = package_id.clone();
+            let listed = body.listed;
+            let audit = audit.clone();
+            Box::pin(async move {
+                active.update(txn).await?;
+                audit_branch_in!(
+                    txn,
+                    audit,
+                    package_scope(&package_id),
+                    "registry.listing.update",
+                    "WasmPackage",
+                    package_id,
+                    serde_json::json!({ "listed": listed })
+                )?;
+                Ok::<(), ApiError>(())
+            })
+        })
+        .await?;
 
     crate::routes::store::explore::invalidate_live_explore_cache(&state).await;
-
-    audit_branch!(
-        state,
-        user,
-        package_scope(&package_id),
-        "registry.listing.update",
-        "WasmPackage",
-        package_id,
-        serde_json::json!({ "listed": body.listed })
-    );
 
     Ok(Json(PackageListingResponse {
         listed: body.listed,

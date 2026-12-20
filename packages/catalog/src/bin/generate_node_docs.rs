@@ -1,4 +1,5 @@
 use flow_like_catalog::labeled_catalog;
+use flow_like_runtime::flow::{assessment::declared_effects, node::Node};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use std::{
@@ -8,17 +9,6 @@ use std::{
     io::ErrorKind,
     path::{Component, Path, PathBuf},
 };
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct DocScores {
-    privacy: u8,
-    security: u8,
-    performance: u8,
-    governance: u8,
-    reliability: u8,
-    cost: u8,
-}
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -77,7 +67,7 @@ struct DocNode {
     #[serde(skip_serializing_if = "Option::is_none")]
     icon: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    scores: Option<DocScores>,
+    effects: Option<Vec<String>>,
     pins: Vec<DocPin>,
     input_count: usize,
     output_count: usize,
@@ -290,6 +280,7 @@ fn build_doc_nodes() -> Result<Vec<DocNode>, Box<dyn Error>> {
 
     for labeled in labeled_catalog() {
         let raw_node = labeled.node.get_node();
+        let effects = known_effects(&raw_node);
         let raw = serde_json::to_value(raw_node)?;
         let obj = raw.as_object().ok_or("serialized node is not an object")?;
         let name = string_field(obj, "name");
@@ -319,7 +310,7 @@ fn build_doc_nodes() -> Result<Vec<DocNode>, Box<dyn Error>> {
                 category_path,
                 category_slug,
                 icon: opt_string_field(obj, "icon"),
-                scores: scores(obj.get("scores")),
+                effects,
                 pins,
                 input_count,
                 output_count,
@@ -366,7 +357,7 @@ fn build_categories(nodes: &[DocNode]) -> Vec<DocCategory> {
         .into_values()
         .map(|category| DocCategory {
             description: format!(
-                "Browse {} generated Flow-Like node reference{} in {} with pin details and available schema, package, and risk-rating metadata.",
+                "Browse {} generated Flow-Like node reference{} in {} with pin details and available schema, package, and effects metadata.",
                 category.nodes.len(),
                 if category.nodes.len() == 1 { "" } else { "s" },
                 display_category_path(&category.path)
@@ -761,12 +752,10 @@ fn node_seo_description(node: &DocNode) -> String {
 
 fn node_metadata_summary(node: &DocNode) -> String {
     let has_schemas = node.pins.iter().any(|pin| pin.schema.is_some());
-    match (has_schemas, node.scores.is_some()) {
-        (true, true) => {
-            "Includes pin details, schemas, package metadata, and risk ratings.".to_string()
-        }
+    match (has_schemas, node.effects.is_some()) {
+        (true, true) => "Includes pin details, schemas, package metadata, and effects.".to_string(),
         (true, false) => "Includes pin details, schemas, and package metadata.".to_string(),
-        (false, true) => "Includes pin details, package metadata, and risk ratings.".to_string(),
+        (false, true) => "Includes pin details, package metadata, and effects.".to_string(),
         (false, false) => "Includes pin details and package metadata.".to_string(),
     }
 }
@@ -840,7 +829,7 @@ fn category_seo_description(category: &DocCategory) -> String {
                 category.count,
                 if category.count == 1 { "" } else { "s" }
             ),
-            "Browse pin details plus available schema, package, and risk-rating metadata for workflow automation."
+            "Browse pin details plus available schema, package, and effects metadata for workflow automation."
                 .to_string(),
         ],
         158,
@@ -871,7 +860,7 @@ fn bounded_description(parts: &[String], max_chars: usize) -> String {
     }
 
     if out.is_empty() {
-        "Generated Flow-Like node catalog documentation with pin details and available schema, package, and risk-rating metadata."
+        "Generated Flow-Like node catalog documentation with pin details and available schema, package, and effects metadata."
             .to_string()
     } else {
         out
@@ -923,7 +912,7 @@ fn node_keywords(node: &DocNode) -> Vec<String> {
 
     push_keyword(&mut keywords, "pins");
     push_keyword(&mut keywords, "schemas");
-    push_keyword(&mut keywords, "security rating");
+    push_keyword(&mut keywords, "effects");
     keywords.truncate(18);
     keywords
 }
@@ -938,7 +927,7 @@ fn category_keywords(category: &DocCategory) -> Vec<String> {
     push_keyword(&mut keywords, "node reference");
     push_keyword(&mut keywords, "pins");
     push_keyword(&mut keywords, "schemas");
-    push_keyword(&mut keywords, "security ratings");
+    push_keyword(&mut keywords, "effects");
     keywords
 }
 
@@ -1242,6 +1231,18 @@ fn range(value: Option<&Value>) -> Option<[f64; 2]> {
     Some([values[0].as_f64()?, values[1].as_f64()?])
 }
 
+/// What governance assumes the node does outside the flow; `None` when the catalog does not say.
+fn known_effects(node: &Node) -> Option<Vec<String>> {
+    let resolved = declared_effects(node);
+    resolved.is_known().then(|| {
+        resolved
+            .effects
+            .iter()
+            .map(|effect| effect.as_str().to_string())
+            .collect()
+    })
+}
+
 fn string_array(value: Option<&Value>) -> Option<Vec<String>> {
     let values = value?.as_array()?;
     let out = values
@@ -1264,25 +1265,6 @@ fn string_array_map(value: Option<&Value>) -> BTreeMap<String, Vec<String>> {
                 .collect()
         })
         .unwrap_or_default()
-}
-
-fn scores(value: Option<&Value>) -> Option<DocScores> {
-    let obj = value?.as_object()?;
-    Some(DocScores {
-        privacy: u8_field(obj, "privacy"),
-        security: u8_field(obj, "security"),
-        performance: u8_field(obj, "performance"),
-        governance: u8_field(obj, "governance"),
-        reliability: u8_field(obj, "reliability"),
-        cost: u8_field(obj, "cost"),
-    })
-}
-
-fn u8_field(obj: &Map<String, Value>, field: &str) -> u8 {
-    obj.get(field)
-        .and_then(Value::as_u64)
-        .and_then(|value| u8::try_from(value).ok())
-        .unwrap_or(0)
 }
 
 fn fn_refs(value: Option<&Value>) -> Option<DocFnRefs> {

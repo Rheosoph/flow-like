@@ -15,7 +15,7 @@ use super::codes;
 use super::format::{CompiledBoard, NONE_IDX};
 use super::view::reconstruct_board;
 use crate::flow::board::{Board, ExecutionStage, LayerType};
-use crate::flow::execution::{ExecutionEnvironment, LogLevel};
+use crate::flow::execution::{ExecutionEnvironment, LogLevel, internal_pin::LinkLayout};
 use crate::flow::node::{Node, NodeLogic};
 use crate::flow::pin::{PinType, ValueType};
 use crate::flow::variable::{Variable, VariableType};
@@ -23,7 +23,7 @@ use crate::state::FlowNodeRegistryInner;
 use ahash::{AHashMap, AHashSet};
 use flow_like_storage::Path;
 use flow_like_types::{Result, Value, anyhow, sync::Mutex};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 pub struct TemplatePin {
     pub id: Arc<str>,
@@ -173,8 +173,11 @@ pub struct CompiledRunTemplate {
     pub stage: ExecutionStage,
     pub log_level: LogLevel,
     pub(crate) function_topology: Arc<FunctionTopology>,
+    pub(crate) link_layout: Arc<LinkLayout>,
     /// The logic this template runs for each node type it places.
     logic_by_type: Box<[TypeLogic]>,
+    plan: OnceLock<Arc<super::ExecutionPlan>>,
+    fingerprint: OnceLock<[u8; 32]>,
 }
 
 struct TypeLogic {
@@ -183,6 +186,56 @@ struct TypeLogic {
 }
 
 impl CompiledRunTemplate {
+    /// The execution plan of this template, compiled on first use and shared by its runs.
+    pub fn plan(&self) -> &Arc<super::ExecutionPlan> {
+        self.plan
+            .get_or_init(|| Arc::new(super::ExecutionPlan::compile(self)))
+    }
+
+    /// The identity of this template's graph: nodes, pins with their types, defaults and
+    /// wiring, and variables with their types and defaults, at their template indices. Equal
+    /// fingerprints index the same run state the same way, which a run checkpoint relies on.
+    pub fn fingerprint(&self) -> [u8; 32] {
+        *self.fingerprint.get_or_init(|| {
+            let mut hash = FingerprintHasher(blake3::Hasher::new());
+            hash.indices(&[
+                self.nodes.len() as u32,
+                self.pins.len() as u32,
+                self.variables.len() as u32,
+            ]);
+            for node in self.nodes.iter() {
+                hash.bytes(node.id.as_bytes());
+                hash.bytes(node.name.as_bytes());
+                hash.indices(&node.pins);
+            }
+            for pin in self.pins.iter() {
+                hash.bytes(pin.id.as_bytes());
+                hash.bytes(pin.name.as_bytes());
+                hash.0.update(&[
+                    codes::pin_type_code(&pin.pin_type),
+                    codes::variable_type_code(&pin.data_type),
+                    codes::value_type_code(&pin.value_type),
+                ]);
+                hash.optional(pin.schema.as_deref().map(str::as_bytes));
+                hash.value(pin.default_value.as_deref());
+                hash.indices(&[u32::from(pin.index), pin.owner_node]);
+                hash.indices(&pin.depends_on);
+                hash.indices(&pin.connected_to);
+            }
+            for declared in self.variables.iter() {
+                let variable = &declared.variable;
+                hash.bytes(variable.id.as_bytes());
+                hash.bytes(variable.name.as_bytes());
+                hash.0.update(&[
+                    codes::variable_type_code(&variable.data_type),
+                    codes::value_type_code(&variable.value_type),
+                ]);
+                hash.value(declared.parsed_default.as_deref());
+            }
+            *hash.0.finalize().as_bytes()
+        })
+    }
+
     /// Whether the current task may run this board document. A template never
     /// changes and `reconstruct_board` declares the inferred requirement on the
     /// view, so a cache hit compares that number instead of inferring it again
@@ -364,8 +417,10 @@ impl CompiledRunTemplate {
             });
         }
 
-        let mut variables = Vec::with_capacity(view.variables.len());
-        for variable in view.variables.values() {
+        let mut declared: Vec<&Variable> = view.variables.values().collect();
+        declared.sort_unstable_by(|left, right| left.id.cmp(&right.id));
+        let mut variables = Vec::with_capacity(declared.len());
+        for variable in declared {
             let mut variable = variable.clone();
             if variable.data_type == VariableType::Geometry {
                 variable.schema = variable
@@ -411,6 +466,7 @@ impl CompiledRunTemplate {
             widget_snapshot: None,
             baseline: None,
             logic_by_type,
+            link_layout: Arc::new(LinkLayout::new(&pins)),
             pins: pins.into_boxed_slice(),
             nodes: nodes.into_boxed_slice(),
             node_idx_by_id,
@@ -419,7 +475,37 @@ impl CompiledRunTemplate {
             log_level: view.log_level,
             board: view,
             function_topology,
+            plan: OnceLock::new(),
+            fingerprint: OnceLock::new(),
         })
+    }
+}
+
+struct FingerprintHasher(blake3::Hasher);
+
+impl FingerprintHasher {
+    fn bytes(&mut self, bytes: &[u8]) {
+        self.0.update(&(bytes.len() as u64).to_le_bytes());
+        self.0.update(bytes);
+    }
+
+    fn optional(&mut self, bytes: Option<&[u8]>) {
+        self.0.update(&[u8::from(bytes.is_some())]);
+        if let Some(bytes) = bytes {
+            self.bytes(bytes);
+        }
+    }
+
+    fn value(&mut self, value: Option<&Value>) {
+        let encoded = value.map(|value| flow_like_types::json::to_vec(value).unwrap_or_default());
+        self.optional(encoded.as_deref());
+    }
+
+    fn indices(&mut self, indices: &[u32]) {
+        self.0.update(&(indices.len() as u64).to_le_bytes());
+        for index in indices {
+            self.0.update(&index.to_le_bytes());
+        }
     }
 }
 

@@ -220,7 +220,7 @@ pub(super) async fn delete_in<C: ConnectionTrait>(
 
 #[utoipa::path(delete, path = "/inbox/conversations/{conversation_id}", tag = "Inbox",
     params(("conversation_id" = String, Path, description = "The conversation to delete from your inbox")),
-    responses((status = 204, description = "Your history is cleared. Groups are left with your bots; direct chats can reopen on a new message."),
+    responses((status = 204, description = "Your history is cleared. Groups are left with your bots; a bot's main chat reopens when you open it or on a new message, a further chat only on a new message into it."),
         (status = 404, description = "You are not a member of this conversation")), security(("bearer_auth" = [])))]
 pub async fn delete_conversation(
     State(state): State<AppState>,

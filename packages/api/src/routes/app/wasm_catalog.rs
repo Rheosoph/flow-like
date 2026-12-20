@@ -178,7 +178,7 @@ fn package_node_to_node(entry: &PackageNodeEntry, package_id: &str) -> Node {
         description: entry.description.clone(),
         coordinates: None,
         category: entry.category.clone(),
-        scores: entry.scores.clone(),
+        effects: None,
         pins: entry.pins.clone(),
         start: entry.start,
         icon: entry.icon.clone(),

@@ -12,6 +12,8 @@ use super::{
 };
 use crate::{
     audit,
+    audit::TxnAudit,
+    audit_in,
     entity::{bot_team, bot_team_bot},
     error::ApiError,
     middleware::jwt::AppUser,
@@ -25,7 +27,9 @@ use axum::{
 };
 use chrono::{DateTime, FixedOffset};
 use flow_like_types::bot_team::Team;
-use sea_orm::{ActiveModelTrait, ActiveValue::Set, ConnectionTrait, EntityTrait};
+use sea_orm::{
+    ActiveModelTrait, ActiveValue::Set, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait,
+};
 
 fn no_offer(team: &bot_team::Model, bot_id: &str) -> ApiError {
     ApiError::not_found(format!(
@@ -163,17 +167,20 @@ pub async fn accept_lead(
     Path((team_id, bot_id)): Path<(String, String)>,
 ) -> Result<Json<Team>, ApiError> {
     let sub = user.sub()?;
+    let audit = TxnAudit::resolve(&state, &user).await;
     let effects = state
         .transaction(|txn| {
-            let (sub, team_id, bot_id) = (sub.clone(), team_id.clone(), bot_id.clone());
+            let (sub, team_id, bot_id, audit) =
+                (sub.clone(), team_id.clone(), bot_id.clone(), audit.clone());
             Box::pin(async move {
                 lock_scope(txn, &[team_id.as_str()], &[bot_id.as_str()]).await?;
-                accept_lead_in(txn, &sub, &team_id, &bot_id, now_millis()).await
+                let effects = accept_lead_in(txn, &sub, &team_id, &bot_id, now_millis()).await?;
+                audit_lead_in(txn, &audit, "bot.team.lead.accept", &team_id, &bot_id).await?;
+                Ok::<_, ApiError>(effects)
             })
         })
         .await?;
     settle(&state, effects).await;
-    audit_lead(&state, &user, "bot.team.lead.accept", &team_id, &bot_id).await;
     Ok(Json(team_view(&state, &sub, &team_id).await?))
 }
 
@@ -202,16 +209,19 @@ pub async fn decline_lead(
     Path((team_id, bot_id)): Path<(String, String)>,
 ) -> Result<StatusCode, ApiError> {
     let sub = user.sub()?;
+    let audit = TxnAudit::resolve(&state, &user).await;
     state
         .transaction(|txn| {
-            let (sub, team_id, bot_id) = (sub.clone(), team_id.clone(), bot_id.clone());
+            let (sub, team_id, bot_id, audit) =
+                (sub.clone(), team_id.clone(), bot_id.clone(), audit.clone());
             Box::pin(async move {
                 lock_scope(txn, &[team_id.as_str()], &[bot_id.as_str()]).await?;
-                decline_lead_in(txn, &sub, &team_id, &bot_id, now_millis()).await
+                decline_lead_in(txn, &sub, &team_id, &bot_id, now_millis()).await?;
+                audit_lead_in(txn, &audit, "bot.team.lead.decline", &team_id, &bot_id).await?;
+                Ok::<_, ApiError>(())
             })
         })
         .await?;
-    audit_lead(&state, &user, "bot.team.lead.decline", &team_id, &bot_id).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -241,17 +251,20 @@ pub async fn resign_lead(
     Path((team_id, bot_id)): Path<(String, String)>,
 ) -> Result<Json<Team>, ApiError> {
     let sub = user.sub()?;
+    let audit = TxnAudit::resolve(&state, &user).await;
     let effects = state
         .transaction(|txn| {
-            let (sub, team_id, bot_id) = (sub.clone(), team_id.clone(), bot_id.clone());
+            let (sub, team_id, bot_id, audit) =
+                (sub.clone(), team_id.clone(), bot_id.clone(), audit.clone());
             Box::pin(async move {
                 lock_org_scope(txn, &[team_id.as_str()]).await?;
-                resign_lead_in(txn, &sub, &team_id, &bot_id, now_millis()).await
+                let effects = resign_lead_in(txn, &sub, &team_id, &bot_id, now_millis()).await?;
+                audit_lead_in(txn, &audit, "bot.team.lead.resign", &team_id, &bot_id).await?;
+                Ok::<_, ApiError>(effects)
             })
         })
         .await?;
     settle(&state, effects).await;
-    audit_lead(&state, &user, "bot.team.lead.resign", &team_id, &bot_id).await;
     Ok(Json(team_view(&state, &sub, &team_id).await?))
 }
 
@@ -278,6 +291,24 @@ pub(crate) fn lead_events(
         }
     }
     events
+}
+
+/// [`audit_lead`] inside the transaction that changes the lead.
+async fn audit_lead_in(
+    txn: &DatabaseTransaction,
+    audit: &TxnAudit,
+    action: &str,
+    team_id: &str,
+    bot_id: &str,
+) -> Result<(), DbErr> {
+    audit_in!(
+        txn,
+        audit,
+        action,
+        "BotTeam",
+        team_id,
+        serde_json::json!({ "bot_id": bot_id })
+    )
 }
 
 /// Audits a change of the team's lead or lead offer; the bot is the one led or offered.

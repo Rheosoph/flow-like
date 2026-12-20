@@ -73,23 +73,23 @@ function GrantRow({
 		to,
 	});
 	return (
-		<li className="flex items-center gap-2.5 rounded-lg bg-muted/60 py-1.5 pr-1.5 pl-2">
-			<span className="flex size-7 shrink-0 items-end justify-center overflow-hidden rounded-md bg-muted">
+		<li className="flex items-center gap-3 py-2 pr-1.5 pl-3">
+			<span className="flex size-8 shrink-0 items-end justify-center overflow-hidden rounded-lg bg-muted">
 				<BotAvatar
 					appearance={other.bot?.appearance}
-					size={28}
+					size={32}
 					animated={false}
 					decorative
 				/>
 			</span>
-			<span className="min-w-0 flex-1 truncate text-sm font-medium">
+			<span className="min-w-0 flex-1 truncate text-[0.9375rem]">
 				{other.name}
 			</span>
 			<Button
 				type="button"
 				variant="ghost"
 				size="icon"
-				className="size-7 shrink-0 text-muted-foreground"
+				className="size-9 shrink-0 rounded-full text-muted-foreground"
 				disabled={revoking}
 				aria-label={label}
 				title={label}
@@ -182,9 +182,11 @@ function GrantList({
 }>) {
 	if (grants.length === 0) return null;
 	return (
-		<div className="flex flex-col gap-1.5">
-			<h4 className="text-xs text-muted-foreground">{title}</h4>
-			<ul className="flex flex-col gap-1.5">
+		<div className="flex flex-col gap-2">
+			<h4 className="px-1 text-[0.8125rem] font-semibold text-muted-foreground">
+				{title}
+			</h4>
+			<ul className="flex flex-col divide-y divide-border overflow-hidden rounded-xl border bg-card">
 				{grants.map((grant) => (
 					<GrantRow
 						key={grant.id}
@@ -226,12 +228,9 @@ export function BotPermissions({
 	const onRevoke = (grant: IBotPermission) =>
 		revoke({ fromBotId: grant.from_bot_id, toBotId: grant.to_bot_id });
 	return (
-		<section className="flex flex-col gap-3" data-slot="bot-permissions">
-			<h3 className="text-xs text-muted-foreground">
-				{t("panel.permissions.title", "Can ask")}
-			</h3>
+		<section className="flex flex-col gap-4" data-slot="bot-permissions">
 			{granted.length === 0 && received.length === 0 ? (
-				<p className="text-sm text-muted-foreground">
+				<p className="px-1 text-sm text-muted-foreground">
 					{t(
 						"panel.permissions.none",
 						"No standing permissions. {{name}} checks with you before asking another bot.",
@@ -274,6 +273,22 @@ export function BotPermissions({
 	);
 }
 
+/** How many standing permissions name the bot, either way; `null` until read. */
+export function useBotAskingCount(botId: string): number | null {
+	const permissions = useBotPermissions(botId).data;
+	if (!permissions) return null;
+	return permissions.granted.length + permissions.received.length;
+}
+
+/** How many talks the bot had with the owner's other bots; `null` until read. */
+export function useBotExchangeCount(botId: string): number | null {
+	const conversations = useConversations().data;
+	return useMemo(
+		() => (conversations ? exchangesOfBot(conversations, botId).length : null),
+		[botId, conversations],
+	);
+}
+
 /** The conversations in which this bot talked with another of its owner's bots. */
 export function BotExchanges({
 	bot,
@@ -289,9 +304,6 @@ export function BotExchanges({
 	if (!conversations.data) return null;
 	return (
 		<section className="flex flex-col gap-3" data-slot="bot-exchanges">
-			<h3 className="text-xs text-muted-foreground">
-				{t("exchange.title", "Talked with")}
-			</h3>
 			<BotExchangeList
 				entries={entries}
 				nameOf={(botId) => names(botId).name}

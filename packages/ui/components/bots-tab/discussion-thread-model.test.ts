@@ -2,7 +2,9 @@ import { describe, expect, test } from "bun:test";
 import {
 	DEFAULT_DISCUSSION_HOPS,
 	type DiscussionThreadMessage,
+	MAX_EXCHANGE_ROUNDS,
 	discussionPlaces,
+	readAsk,
 	readDiscussionHops,
 	readDiscussionOutcome,
 	readHops,
@@ -176,5 +178,111 @@ describe("room discussions", () => {
 		expect(places.get("m2")?.opens).toBe(false);
 		expect(places.get("m3")?.ends).toBe(true);
 		expect(places.get("ask")).toBeUndefined();
+	});
+});
+
+/**
+ * `ask_bot` questions as the server posts them in the pair's exchange: no `reply_to`, `hops` one
+ * past the asker's turn (which an answer wakes at 1 again), `ask.round` counting the questions.
+ */
+function questions(
+	rounds: readonly number[],
+	asker = "bot_ada",
+	callee = "bot_story",
+): DiscussionThreadMessage[] {
+	return rounds.flatMap((round, at) => [
+		message(`q${at + 1}`, asker, {
+			mentions: [callee],
+			hops: at === 0 ? 1 : 2,
+			ask: { round },
+		}),
+		message(`a${at + 1}`, callee, {
+			replyTo: `q${at + 1}`,
+			hops: at === 0 ? 2 : 3,
+		}),
+	]);
+}
+
+describe("bot exchanges", () => {
+	test("follow-up questions continue the exchange, one round per question", () => {
+		const discussions = roomDiscussions(questions([1, 2, 3, 4]), isBot);
+		expect(discussions).toHaveLength(1);
+		const [discussion] = discussions;
+		expect(discussion?.id).toBe("q1");
+		expect(discussion?.bots).toEqual(["bot_ada", "bot_story"]);
+		expect(discussion?.steps.map((step) => [step.index, step.round])).toEqual([
+			[1, 1],
+			[2, 1],
+			[3, 2],
+			[4, 2],
+			[5, 3],
+			[6, 3],
+			[7, 4],
+			[8, 4],
+		]);
+		expect(discussion?.rounds).toBe(MAX_EXCHANGE_ROUNDS);
+		expect(discussion?.status).toBe("open");
+		expect(discussion?.next).toBe("bot_ada");
+	});
+
+	test("the last allowed answer uses all rounds", () => {
+		expect(roomDiscussions(questions([1, 2, 3, 4, 5]), isBot)[0]?.status).toBe(
+			"rounds_used",
+		);
+	});
+
+	test("a first question again starts a new exchange", () => {
+		const list = [
+			...questions([1, 2]),
+			message("q9", "bot_ada", {
+				mentions: ["bot_story"],
+				hops: 1,
+				ask: { round: 1 },
+			}),
+			message("a9", "bot_story", { replyTo: "q9", hops: 2 }),
+		];
+		const discussions = roomDiscussions(list, isBot);
+		expect(discussions.map((discussion) => discussion.id)).toEqual([
+			"q1",
+			"q9",
+		]);
+		expect(discussions[1]?.steps.map((step) => step.round)).toEqual([1, 1]);
+	});
+
+	test("an exchange whose start isn't loaded keeps its rounds", () => {
+		const [discussion] = roomDiscussions(questions([1, 2, 3]).slice(2), isBot);
+		expect(discussion?.steps.map((step) => step.round)).toEqual([2, 2, 3, 3]);
+	});
+
+	test("questions from hosts without rounds follow the one before", () => {
+		const list = questions([1, 2]).map(({ ask, ...rest }) =>
+			ask ? { ...rest, ask: {} } : rest,
+		);
+		expect(
+			roomDiscussions(list, isBot)[0]?.steps.map((step) => step.index),
+		).toEqual([1, 2, 3, 4]);
+	});
+
+	test("exchanges between other pairs stay apart", () => {
+		const list = [
+			...questions([1]),
+			message("x1", "bot_ledger", {
+				mentions: ["bot_story"],
+				hops: 1,
+				ask: { round: 2 },
+			}),
+		];
+		const discussions = roomDiscussions(list, isBot);
+		expect(discussions.map((discussion) => discussion.id)).toEqual([
+			"q1",
+			"x1",
+		]);
+	});
+
+	test("reads a question's round only when it is a whole number", () => {
+		expect(readAsk({ id: "q", round: 3 })).toEqual({ round: 3 });
+		expect(readAsk({ id: "q" })).toEqual({});
+		expect(readAsk({ id: "q", round: 0 })).toEqual({});
+		expect(readAsk("q")).toBeUndefined();
 	});
 });

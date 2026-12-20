@@ -100,6 +100,7 @@ impl NodeLogic for ListJoinedTeamsNode {
             "Data/Microsoft/Teams",
         );
         node.set_flowscript_name("microsoft.teams", "listJoined");
+        node.set_effects(super::READ_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/teams.svg");
 
@@ -179,6 +180,7 @@ impl NodeLogic for ListTeamChannelsNode {
             "Data/Microsoft/Teams",
         );
         node.set_flowscript_name("microsoft.teams", "listChannels");
+        node.set_effects(super::READ_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/teams.svg");
 
@@ -264,6 +266,7 @@ impl NodeLogic for SendChannelMessageNode {
             "Data/Microsoft/Teams",
         );
         node.set_flowscript_name("microsoft.teams", "sendMessage");
+        node.set_effects(super::SEND_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/teams.svg");
 
@@ -395,6 +398,7 @@ impl NodeLogic for GetChannelMessagesNode {
             "Data/Microsoft/Teams",
         );
         node.set_flowscript_name("microsoft.teams", "getMessages");
+        node.set_effects(super::READ_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/teams.svg");
 
@@ -494,6 +498,7 @@ impl NodeLogic for CreateTeamNode {
             "Data/Microsoft/Teams",
         );
         node.set_flowscript_name("microsoft.teams", "createTeam");
+        node.set_effects(super::WRITE_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/teams.svg");
 
@@ -628,6 +633,7 @@ impl NodeLogic for CreateChannelNode {
             "Data/Microsoft/Teams",
         );
         node.set_flowscript_name("microsoft.teams", "createChannel");
+        node.set_effects(super::WRITE_EFFECTS);
         node.set_version(1);
         node.add_icon("/flow/icons/teams.svg");
 

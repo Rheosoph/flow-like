@@ -76,9 +76,10 @@ pub async fn delete_board(
     app.save().await?;
 
     if let Err(err) =
-        crate::routes::app::board::scoring::delete_board_score(&state.db, &app_id, &board_id).await
+        crate::routes::app::board::summary_row::delete_board_summary(&state.db, &app_id, &board_id)
+            .await
     {
-        tracing::warn!("failed to delete board score for {app_id}/{board_id}: {err:?}");
+        tracing::warn!("failed to delete board summary row for {app_id}/{board_id}: {err:?}");
     }
 
     audit_branch!(state, user, app_id, "board.delete", "Board", board_id);

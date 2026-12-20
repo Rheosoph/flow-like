@@ -186,7 +186,10 @@ export const scenarioJsonValueSchema: z.ZodType<ScenarioJsonValue> = z.lazy(
 		]),
 );
 
-export const scenarioJsonObjectSchema = z.record(z.string(), scenarioJsonValueSchema);
+export const scenarioJsonObjectSchema = z.record(
+	z.string(),
+	scenarioJsonValueSchema,
+);
 
 function valueAssertionSchema<K extends "json" | "state">(kind: K) {
 	return z

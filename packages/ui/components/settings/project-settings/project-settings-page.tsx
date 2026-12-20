@@ -7,9 +7,11 @@ import type { ReactNode } from "react";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { useInvalidateInvoke, useInvoke } from "../../../hooks";
+import { useApiAccountId } from "../../../hooks/use-api-account-id";
 import type { IApp } from "../../../lib";
 import { IAppStatus, IAppVisibility, RolePermissions } from "../../../lib";
 import { removeAppFromProfile } from "../../../lib/add-app-to-profile";
+import { getApiOrigin } from "../../../lib/api-url";
 import { isRecord } from "../../../lib/response-shape";
 import { cn } from "../../../lib/utils";
 import { useBackend } from "../../../state/backend-state";
@@ -22,6 +24,7 @@ import { useDashboardPermissions } from "../dashboard/use-project-signals";
 import { AllowForkingCard } from "../forking/allow-forking-card";
 import { ForkLineageCard } from "../forking/fork-lineage-card";
 import { PermissionNotice } from "../permission";
+import { AppRealtimeSettings } from "../realtime/app-realtime-settings";
 import { VisibilityStatusSwitcher } from "../visibility-status/visibility-status-switcher";
 
 export interface ProjectSettingsPageProps {
@@ -207,6 +210,7 @@ export function ProjectSettingsPage({
 	const invalidate = useInvalidateInvoke();
 	const queryClient = useQueryClient();
 	const permissions = useDashboardPermissions(appId);
+	const accountId = useApiAccountId();
 
 	const app = useInvoke(
 		backend.appState.getApp,
@@ -276,11 +280,21 @@ export function ProjectSettingsPage({
 	const offline = localApp.visibility === IAppVisibility.Offline;
 	const showUsage =
 		permissions.known && permissions.canReadCompliance && !offline;
+	const showRealtime =
+		!offline &&
+		permissions.known &&
+		permissions.canWriteApp &&
+		accountId &&
+		backend.registryState.getAppRealtimePolicy &&
+		backend.registryState.putAppRealtimePolicy;
 
 	const sections: SectionSpec[] = [
 		{ id: "access", label: t("access", "Access") },
 		{ id: "sharing", label: t("sharing", "Sharing") },
 		{ id: "status", label: t("status", "Status") },
+		...(showRealtime
+			? [{ id: "realtime", label: t("realtime.title", "Realtime") }]
+			: []),
 		...(showUsage
 			? [
 					{
@@ -330,7 +344,10 @@ export function ProjectSettingsPage({
 						"Copies of this project, and bots acting for its members.",
 					)}
 				>
-					<ForkLineageCard localApp={localApp} />
+					<ForkLineageCard
+						localApp={localApp}
+						canEdit={offline || (permissions.known && permissions.canWriteApp)}
+					/>
 					{!offline && (
 						<AllowForkingCard
 							localApp={localApp}
@@ -363,6 +380,27 @@ export function ProjectSettingsPage({
 						onChanged={refreshApp}
 					/>
 				</SettingsSection>
+
+				{showRealtime && accountId && (
+					<SettingsSection
+						id="realtime"
+						title={t("realtime.title", "Realtime")}
+						description={t(
+							"realtime.description",
+							"Connect package widgets and workflows through message channels. Use WebRTC rooms for direct data exchange between members.",
+						)}
+					>
+						<AppRealtimeSettings
+							key={JSON.stringify([
+								getApiOrigin(backend.profile),
+								appId,
+								accountId,
+							])}
+							appId={appId}
+							accountId={accountId}
+						/>
+					</SettingsSection>
+				)}
 
 				{showUsage && (
 					<SettingsSection

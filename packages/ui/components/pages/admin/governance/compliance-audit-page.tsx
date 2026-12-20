@@ -341,6 +341,17 @@ function useActivitySentence() {
 					return said(
 						t("govActPublicationReview", "reviewed a publication request"),
 					);
+				case "admin.interface.approval":
+					if (typeof entry.details?.approved !== "boolean")
+						return { text: entry.action, raw: true };
+					return said(
+						entry.details.approved
+							? t(
+									"govActInterfaceApproved",
+									"approved interface permissions for everyone",
+								)
+							: t("govActInterfaceRevoked", "revoked interface approval"),
+					);
 				case "admin.model.upsert":
 				case "admin.model.approval": {
 					const model = detailText(entry, "model") ?? entry.resourceId.trim();

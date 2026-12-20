@@ -25,6 +25,17 @@ pub mod search_repos;
 pub mod security_alerts;
 pub mod workflows;
 
+use flow_like::flow::node::NodeEffect;
+
+pub(crate) const READ_EFFECTS: &[NodeEffect] = &[
+    NodeEffect::ReadsData,
+    NodeEffect::UntrustedInput,
+    NodeEffect::UsesCredentials,
+];
+pub(crate) const WRITE_EFFECTS: &[NodeEffect] =
+    &[NodeEffect::WritesData, NodeEffect::UsesCredentials];
+pub(crate) const PROVIDER_EFFECTS: &[NodeEffect] = &[NodeEffect::UsesCredentials];
+
 // Re-export types for external use
 pub use branches::GitHubBranch;
 pub use commits::{GitHubCommit, GitHubCommitAuthor, GitHubCommitStats};

@@ -4,6 +4,7 @@ import {
 	type IOAuthCallbackData,
 	type IOAuthPendingAuth,
 	type IOAuthProvider,
+	finishConnectorSignInCallback,
 	useBackendStore,
 } from "@flow-like/flow-like-ui";
 import { i18n as i18next } from "@flow-like/locales";
@@ -32,7 +33,6 @@ export function useOAuthCallbackListener(
 	callback: OAuthCallbackListener,
 	deps: React.DependencyList = [],
 ) {
-	// biome-ignore lint/correctness/useExhaustiveDependencies: we want to allow custom deps
 	const memoizedCallback = useCallback(callback, deps);
 
 	useEffect(() => {
@@ -117,6 +117,26 @@ async function processCallback(payload: IOAuthCallbackData) {
 			return;
 		}
 
+		if (pending.connectorSignIn) {
+			if (!code) {
+				toast.error("Invalid callback: no authorization code received");
+				return;
+			}
+			const connector = await finishConnectorSignInCallback(
+				backend?.botState,
+				oauthTokenStore,
+				pending,
+				code,
+			);
+			completedCallbacks.add(state);
+			toast.success(
+				i18next.t("bots:connectors.mcp.signedIn", "{{label}} is signed in", {
+					label: connector.label,
+				}),
+			);
+			return;
+		}
+
 		// Try to get provider from pending auth first (survives page reload),
 		// then fall back to cache (for same-session callbacks)
 		const provider = pending.provider ?? providerCache?.get(pending.providerId);
@@ -135,7 +155,7 @@ async function processCallback(payload: IOAuthCallbackData) {
 		if (isImplicitFlow) {
 			// OIDC Implicit flow: tokens are returned directly, no exchange needed
 			token = await oauthService.handleImplicitCallback(pending, provider, {
-				access_token: access_token!,
+				access_token: access_token ?? "",
 				id_token: id_token ?? undefined,
 				token_type: token_type ?? "Bearer",
 				expires_in: expires_in ? Number.parseInt(expires_in, 10) : undefined,

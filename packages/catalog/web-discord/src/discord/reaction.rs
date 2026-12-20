@@ -5,7 +5,7 @@ use super::session::DiscordSession;
 use super::session::get_discord_client;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic},
+    node::{Node, NodeEffect, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -37,6 +37,7 @@ impl NodeLogic for AddReactionNode {
             "Discord",
         );
         node.add_icon("/flow/icons/discord.svg");
+        node.set_effects(&[NodeEffect::SendsMessage, NodeEffect::UsesCredentials]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 
@@ -142,6 +143,7 @@ impl NodeLogic for RemoveReactionNode {
             "Discord",
         );
         node.add_icon("/flow/icons/discord.svg");
+        node.set_effects(&[NodeEffect::WritesData, NodeEffect::UsesCredentials]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 
@@ -242,6 +244,7 @@ impl NodeLogic for ClearReactionsNode {
             "Discord",
         );
         node.add_icon("/flow/icons/discord.svg");
+        node.set_effects(&[NodeEffect::WritesData, NodeEffect::UsesCredentials]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 

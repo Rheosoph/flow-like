@@ -557,10 +557,12 @@ export function useAppNames(): Map<string, string> {
 export function BotAppAccess({
 	botId,
 	apps: draftApps,
+	heading = true,
 	onRestrictionsChange,
 }: Readonly<{
 	botId: string;
 	apps?: readonly IBotApp[];
+	heading?: boolean;
 	onRestrictionsChange?: (
 		appId: string,
 		restrictions: IBotRestrictions,
@@ -573,9 +575,11 @@ export function BotAppAccess({
 	if (apps.length === 0) return null;
 	return (
 		<section className="flex flex-col gap-2">
-			<h3 className="text-xs text-muted-foreground">
-				{t("restrictions.title", "What it may do in your projects")}
-			</h3>
+			{heading && (
+				<h3 className="text-xs text-muted-foreground">
+					{t("restrictions.title", "What it may do in your projects")}
+				</h3>
+			)}
 			<ul className="flex flex-col gap-2">
 				{apps.map((app) => (
 					<li

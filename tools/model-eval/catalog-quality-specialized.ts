@@ -15,6 +15,7 @@ type Entry = readonly [
 	low: number,
 	high: number,
 	rationale: string,
+	review?: Review,
 ];
 
 const CRITERIA: Record<Category, string> = {
@@ -27,6 +28,34 @@ const CRITERIA: Record<Category, string> = {
 	SystemOne:
 		"Correct choices and useful probability estimates for routing, classification and rubric decisions. Editorial 0–100 scale within decision models; this is not an accuracy percentage.",
 };
+
+interface Review {
+	updatedAt: string;
+	criteria: string;
+	limitations: string;
+}
+
+const decemberReview = {
+	ImageGeneration: {
+		updatedAt: "2026-12-18",
+		criteria:
+			"How closely the picture follows your instructions, how clearly it shows text and how well it preserves details during edits. Scores compare models within image generation on a 0–100 scale.",
+		limitations: " The range reflects our judgment of how results may vary.",
+	},
+	VideoGeneration: {
+		updatedAt: "2026-12-18",
+		criteria:
+			"How natural the movement looks, how consistent details stay from frame to frame and how closely a short clip follows your instructions. Scores compare models within video generation on a 0–100 scale.",
+		limitations: " The range reflects our judgment of how results may vary.",
+	},
+	SystemOne: {
+		updatedAt: "2026-12-18",
+		criteria:
+			"How often the model picks the right option and how well its confidence reflects the result. Scores compare models within the decisions category on a 0–100 scale. They do not predict your success rate.",
+		limitations:
+			" Before automating a decision, try examples where you already know the right answer.",
+	},
+} satisfies Record<string, Review>;
 
 function publisherBenchmarks(id: string): ReportedQualityBenchmark[] {
 	const forecastScores: Record<string, [number, number]> = {
@@ -86,7 +115,7 @@ function makeRating(
 	sources: string[],
 	creator: [string, string],
 ): CatalogQualityRating {
-	const [id, name, score, low, high, rationale] = entry;
+	const [id, name, score, low, high, rationale, review] = entry;
 	const benchmarks = publisherBenchmarks(id);
 	const evidenceSources =
 		id === "perplexity/pplx-decider-flash-v1.2"
@@ -108,19 +137,21 @@ function makeRating(
 		...(benchmarks.length ? { reported_benchmarks: benchmarks } : {}),
 		quality_estimate: {
 			category,
-			criteria: CRITERIA[category],
+			criteria: review?.criteria ?? CRITERIA[category],
 			score,
 			low,
 			high,
 			confidence: "low",
-			reasoning: `Editorial estimate. ${rationale}${limitations}`,
+			reasoning: `Editorial estimate. ${rationale}${review?.limitations ?? limitations}`,
 			sources: evidenceSources,
-			updated_at: "2026-11-16",
+			updated_at: review?.updatedAt ?? "2026-11-16",
 		},
 	};
 }
 
 const CREATORS: Record<string, [string, string]> = {
+	google: ["Google", "google"],
+	meta: ["Meta", "meta"],
 	"black-forest-labs": ["Black Forest Labs", "black-forest-labs"],
 	"bytedance-seed": ["ByteDance Seed", "bytedance-seed"],
 	recraft: ["Recraft", "recraft"],
@@ -147,6 +178,24 @@ const CREATORS: Record<string, [string, string]> = {
 // Provider listings establish the specific variant and intended quality tier.
 // These judgments are deliberately coarser than a benchmark-derived ranking.
 const HOSTED_IMAGES: Entry[] = [
+	[
+		"google/gemini-nano-banana-3",
+		"Nano Banana 3",
+		93,
+		82,
+		98,
+		"Google designed this model to separate objects from their backgrounds and preserve detail during edits. We expect strong results for product pictures. Check fine edges such as hair or glass before publishing.",
+		decemberReview.ImageGeneration,
+	],
+	[
+		"meta/muse-image-2",
+		"Muse Image 2",
+		88,
+		76,
+		96,
+		"Meta designed Muse Image 2 to keep a subject and style consistent across a series of pictures. That makes it a promising choice for product variations. Check small details such as labels across versions.",
+		decemberReview.ImageGeneration,
+	],
 	[
 		"black-forest-labs/flux-3-image",
 		"FLUX 3 Image",
@@ -397,7 +446,28 @@ const HOSTED_IMAGES: Entry[] = [
 	],
 ];
 
+const HOSTED_VIDEOS: Entry[] = [
+	[
+		"meta/muse-video-2",
+		"Muse Video 2",
+		86,
+		72,
+		95,
+		"Meta designed Muse Video 2 for short clips with matching sound and a consistent cast across shots. We expect it to work well for storyboards. Check fast movement and cuts between scenes.",
+		decemberReview.VideoGeneration,
+	],
+];
+
 const HOSTED_DECISIONS: Entry[] = [
+	[
+		"google/gemini-decision-2",
+		"Gemini Decision 2",
+		83,
+		62,
+		95,
+		"Google reports more accurate rankings and better choices when reviewing long documents than with the first Gemini Decision model. The size of the improvement may vary with your questions.",
+		decemberReview.SystemOne,
+	],
 	[
 		"cloudflare/clef",
 		"Clef Decisions",
@@ -460,7 +530,17 @@ const HOSTED_DECISIONS: Entry[] = [
 		80,
 		57,
 		94,
-		"The alias follows the current Jev release. Jev targets typed decisions, but alias changes can alter accuracy and calibration without a catalog version change; validate the resolved model.",
+		"Jev Latest follows the newest release. We expect results similar to Jev 1.16 for sorting requests and checking pictures. The same question can get a different answer after an update.",
+		decemberReview.SystemOne,
+	],
+	[
+		"typesafe/jev-1.16",
+		"Jev 1.16",
+		80,
+		57,
+		94,
+		"Jev 1.16 can answer several questions about the same message or picture at once. We expect results close to earlier Jev versions for sorting requests. We have less evidence for tasks that require locating an exact area in a picture.",
+		decemberReview.SystemOne,
 	],
 	[
 		"typesafe/jev-1.13",
@@ -810,6 +890,14 @@ export const SPECIALIZED_QUALITY_RATINGS: CatalogQualityRating[] = [
 	...HOSTED_IMAGES.map((entry) =>
 		makeRating(
 			"ImageGeneration",
+			entry,
+			[`https://openrouter.ai/${entry[0]}`],
+			CREATORS[entry[0].split("/")[0]],
+		),
+	),
+	...HOSTED_VIDEOS.map((entry) =>
+		makeRating(
+			"VideoGeneration",
 			entry,
 			[`https://openrouter.ai/${entry[0]}`],
 			CREATORS[entry[0].split("/")[0]],

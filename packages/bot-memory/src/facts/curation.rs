@@ -14,7 +14,7 @@ use crate::text::truncate_chars;
 
 const QUESTION: &str = "fact_update";
 
-fn context(fact: &Fact) -> Value {
+fn context(fact: &Fact, chat: Option<&str>) -> Value {
     json!({
         "id": fact.id,
         "text": truncate_chars(&fact.text, 1_000),
@@ -28,7 +28,11 @@ fn context(fact: &Fact) -> Value {
         "expires_at": fact.expires_at,
         "observed_at": fact.observed_at(),
         "evidence": fact.newest_evidence().map(|evidence| json!({
-            "pointer": evidence.pointer().to_string(),
+            "pointer": if evidence.is_in(chat) {
+                evidence.pointer().to_string()
+            } else {
+                super::OTHER_CHAT.to_string()
+            },
             "quote": truncate_chars(&evidence.quote, super::MAX_QUOTE_CHARS),
             "at": evidence.at,
             "partial": evidence.partial,
@@ -64,10 +68,11 @@ pub(super) fn request(
             json!("The candidate corrects or replaces this existing fact because the same attribute changed. Preserve the old fact as history."),
         );
     }
+    let chat = candidate.evidence_chat();
     let request = SystemOneRequest {
         state: json!({
-            "candidate": context(candidate),
-            "existing": neighbours.iter().take(UPDATE_NEIGHBOURS).map(|neighbour| context(&neighbour.fact)).collect::<Vec<_>>(),
+            "candidate": context(candidate, chat),
+            "existing": neighbours.iter().take(UPDATE_NEIGHBOURS).map(|neighbour| context(&neighbour.fact, chat)).collect::<Vec<_>>(),
             "explicit_save": requested,
         }),
         questions: BTreeMap::from([(

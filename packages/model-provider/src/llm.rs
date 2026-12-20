@@ -22,7 +22,8 @@ use lenient_settings::{lenient_thinking, split_thinking_params};
 
 use super::{
     cost_meter::CostMeter,
-    history::History,
+    history::{History, OutputModality},
+    media_capture::MediaCapture,
     response::{Response, Usage as ResponseUsage},
     response_chunk::ResponseChunk,
 };
@@ -38,6 +39,7 @@ pub mod deepseek;
 pub mod external;
 pub mod galadriel;
 pub mod gemini;
+pub(crate) mod gemini_speech;
 pub mod groq;
 pub mod huggingface;
 pub mod hyperbolic;
@@ -272,83 +274,98 @@ pub trait ModelLogic: Send + Sync {
 
     #[allow(deprecated)]
     async fn invoke(&self, history: &History, lambda: Option<LLMCallback>) -> Result<Response> {
-        let mut history = history.clone();
-        self.transform_history(&mut history);
-        history.normalize_for_alternation();
-        let should_stream = lambda.is_some() && history.stream.unwrap_or(true);
-        // The transport method, rather than an additional provider parameter, is authoritative.
-        // Keeping this in sync also prevents a non-stream request from carrying `stream: true`.
-        history.stream = Some(should_stream);
+        invoke_model(self, history, lambda).await
+    }
+}
 
-        let model_name = self
-            .default_model()
-            .await
-            .unwrap_or_else(|| history.model.clone());
+/// The call every model makes unless it brings its own: the history as a Rig request, streamed
+/// to `lambda` when there is one or when the answer carries media.
+#[allow(deprecated)]
+pub(crate) async fn invoke_model<M: ModelLogic + ?Sized>(
+    model: &M,
+    history: &History,
+    lambda: Option<LLMCallback>,
+) -> Result<Response> {
+    let mut history = history.clone();
+    model.transform_history(&mut history);
+    history.normalize_for_alternation();
+    // Media answers always stream: Rig refuses a whole response without text, and only the
+    // stream tap reads images from every OpenAI-compatible and Gemini provider.
+    let answers_with_media =
+        history.wants_output(OutputModality::Audio) || history.wants_output(OutputModality::Image);
+    let should_stream = answers_with_media || (lambda.is_some() && history.stream.unwrap_or(true));
+    // The transport method, rather than an additional provider parameter, is authoritative.
+    // Keeping this in sync also prevents a non-stream request from carrying `stream: true`.
+    history.stream = Some(should_stream);
 
-        let constructor = self.provider().await?;
-        let completion_model = constructor.inner.completion_model(&model_name);
+    let model_name = model
+        .default_model()
+        .await
+        .unwrap_or_else(|| history.model.clone());
 
-        // Extract and remove system prompt so it becomes preamble instead of
-        // being converted to a User message (which would break role alternation
-        // for models that require strict user/assistant/user/assistant ordering).
-        let system_prompt = history.take_system_prompt();
+    let constructor = model.provider().await?;
+    let completion_model = constructor.inner.completion_model(&model_name);
 
-        let (prompt, chat_history) = history
-            .extract_prompt_and_history()
-            .map_err(|e| anyhow!("Failed to convert history into rig messages: {e}"))?;
+    // Extract and remove system prompt so it becomes preamble instead of
+    // being converted to a User message (which would break role alternation
+    // for models that require strict user/assistant/user/assistant ordering).
+    let system_prompt = history.take_system_prompt();
 
-        // A thinking level the model rejects is dropped and the request sent again without it.
-        let (model_additional_params, thinking_params) =
-            split_thinking_params(&mut history, |history| {
-                self.request_params(history, should_stream)
-            })?;
-        let completion_handle = lenient_thinking(
-            CompletionModelHandle::new(Arc::from(completion_model)),
-            thinking_params,
-        );
+    let (prompt, chat_history) = history
+        .extract_prompt_and_history()
+        .map_err(|e| anyhow!("Failed to convert history into rig messages: {e}"))?;
 
-        let mut builder =
-            CompletionModel::completion_request(&completion_handle, prompt).messages(chat_history);
+    // A thinking level the model rejects is dropped and the request sent again without it.
+    let (model_additional_params, thinking_params) =
+        split_thinking_params(&mut history, |history| {
+            model.request_params(history, should_stream)
+        })?;
+    let completion_handle = lenient_thinking(
+        CompletionModelHandle::new(Arc::from(completion_model)),
+        thinking_params,
+    );
 
-        if let Some(preamble) = system_prompt {
-            builder = builder.preamble(preamble);
+    let mut builder =
+        CompletionModel::completion_request(&completion_handle, prompt).messages(chat_history);
+
+    if let Some(preamble) = system_prompt {
+        builder = builder.preamble(preamble);
+    }
+
+    if let Some(temp) = history.temperature {
+        builder = builder.temperature(temp as f64);
+    }
+
+    if let Some(max_tokens) = history.max_completion_tokens {
+        builder = builder.max_tokens(max_tokens as u64);
+    }
+
+    if history.tools.is_some() {
+        let tool_definitions = history.tools_to_rig()?;
+        if !tool_definitions.is_empty() {
+            builder = builder.tools(tool_definitions);
         }
+    }
 
-        if let Some(temp) = history.temperature {
-            builder = builder.temperature(temp as f64);
-        }
+    if let Some(choice) = history.tool_choice_to_rig() {
+        builder = builder.tool_choice(choice);
+    }
 
-        if let Some(max_tokens) = history.max_completion_tokens {
-            builder = builder.max_tokens(max_tokens as u64);
+    if should_stream {
+        invoke_with_stream(
+            builder,
+            lambda.unwrap_or_else(discard_chunks),
+            &model_name,
+            model_additional_params,
+            MediaCapture::asking(history.modalities.as_deref().unwrap_or_default()),
+        )
+        .await
+    } else {
+        let response = invoke_without_stream(builder, &model_name, model_additional_params).await?;
+        if let Some(callback) = lambda {
+            emit_response_to_callback(&response, callback, &model_name).await?;
         }
-
-        if history.tools.is_some() {
-            let tool_definitions = history.tools_to_rig()?;
-            if !tool_definitions.is_empty() {
-                builder = builder.tools(tool_definitions);
-            }
-        }
-
-        if let Some(choice) = history.tool_choice_to_rig() {
-            builder = builder.tool_choice(choice);
-        }
-
-        if should_stream {
-            invoke_with_stream(
-                builder,
-                lambda.expect("streaming requires a callback"),
-                &model_name,
-                model_additional_params,
-            )
-            .await
-        } else {
-            let response =
-                invoke_without_stream(builder, &model_name, model_additional_params).await?;
-            if let Some(callback) = lambda {
-                emit_response_to_callback(&response, callback, &model_name).await?;
-            }
-            Ok(response)
-        }
+        Ok(response)
     }
 }
 
@@ -1191,8 +1208,7 @@ async fn invoke_without_stream<'a>(
 
     let mut response = Response::from_rig_message(message)?;
     response.model = Some(model_name.to_string());
-    response.usage = ResponseUsage::from_rig(completion.usage);
-    response.usage.cost = meter.take();
+    response.usage = meter.settle(completion.usage);
     if let Some(finish_reason) = completion.raw_response.finish_reason
         && let Some(choice) = response.choices.first_mut()
     {
@@ -1240,12 +1256,42 @@ pub(crate) async fn emit_response_to_callback(
     callback(finish).await
 }
 
+/// Hands what `media` caught since the last call to the response and the callback: spoken text
+/// as text, images as content parts, and with `with_audio` the whole spoken answer as one part.
+pub(crate) async fn emit_captured_media(
+    media: &MediaCapture,
+    response: &mut Response,
+    callback: &LLMCallback,
+    model_name: &str,
+    with_audio: bool,
+) -> Result<()> {
+    let transcript = media.take_transcript();
+    let mut chunks = Vec::new();
+    if !transcript.is_empty() {
+        chunks.push(ResponseChunk::from_text(&transcript, model_name));
+    }
+    let audio = with_audio.then(|| media.take_audio()).flatten();
+    for part in media.take_images().into_iter().chain(audio) {
+        chunks.push(ResponseChunk::from_content_part(part, model_name));
+    }
+    for chunk in chunks {
+        response.push_chunk(chunk.clone());
+        callback(chunk).await?;
+    }
+    Ok(())
+}
+
+pub(crate) fn discard_chunks() -> LLMCallback {
+    Arc::new(|_| Box::pin(async { Ok(()) }))
+}
+
 #[allow(deprecated)]
-async fn invoke_with_stream<'a>(
+pub(crate) async fn invoke_with_stream<'a>(
     builder: CompletionRequestBuilder<CompletionModelHandle<'a>>,
     callback: LLMCallback,
     model_name: &str,
     additional_params: Option<serde_json::Value>,
+    media: MediaCapture,
 ) -> Result<Response> {
     let builder = if let Some(params) = additional_params {
         builder.additional_params(params)
@@ -1254,11 +1300,14 @@ async fn invoke_with_stream<'a>(
     };
 
     let meter = CostMeter::default();
-    let mut stream = meter.measure(builder.stream()).await.map_err(|e| {
-        // Extract more detailed error information
-        let error_msg = format!("{:?}", e);
-        anyhow!("Rig streaming error: {} | Details: {}", e, error_msg)
-    })?;
+    let mut stream = media
+        .capture(meter.measure(builder.stream()))
+        .await
+        .map_err(|e| {
+            // Extract more detailed error information
+            let error_msg = format!("{:?}", e);
+            anyhow!("Rig streaming error: {} | Details: {}", e, error_msg)
+        })?;
 
     let mut response = Response::new();
     response.model = Some(model_name.to_string());
@@ -1267,7 +1316,8 @@ async fn invoke_with_stream<'a>(
     let mut finish_reason: Option<String> = None;
     let mut streamed_reasoning = String::new();
 
-    while let Some(item) = meter.measure(stream.next()).await {
+    while let Some(item) = media.capture(meter.measure(stream.next())).await {
+        emit_captured_media(&media, &mut response, &callback, model_name, false).await?;
         let content = item.map_err(|e| {
             let error_msg = format!("{:?}", e);
             anyhow!("Rig streaming error: {} | Details: {}", e, error_msg)
@@ -1345,18 +1395,23 @@ async fn invoke_with_stream<'a>(
             }
         }
     }
+    emit_captured_media(&media, &mut response, &callback, model_name, true).await?;
 
     let cost = meter.take();
+    let cache = meter.take_cache_report();
     let mut finish_chunk =
         ResponseChunk::finish(model_name, final_usage.as_ref(), finish_reason.as_deref());
-    if let Some(usage) = &mut finish_chunk.usage {
-        usage.cost = cost;
+    if let Some(usage) = finish_chunk.usage.take() {
+        finish_chunk.usage = Some(ResponseUsage {
+            cost,
+            ..usage.with_cache_report(cache)
+        });
     }
     response.push_chunk(finish_chunk.clone());
     callback(finish_chunk).await?;
 
     if let Some(usage) = final_usage {
-        response.usage = ResponseUsage::from_rig(usage);
+        response.usage = ResponseUsage::from_rig(usage).with_cache_report(cache);
         response.usage.cost = cost;
     }
 

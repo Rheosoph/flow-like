@@ -9,6 +9,7 @@ mod cost;
 pub mod launch;
 mod manifests;
 mod nodes;
+mod packages;
 pub mod slot;
 mod transport;
 
@@ -58,6 +59,8 @@ struct Config {
     memory_mb: u64,
     cpus: u64,
     tmp_mb: u64,
+    /// Disk a shared slot's supervisor may fill with verified package artifacts.
+    package_cache_mb: u64,
     runs_per_slot: usize,
     run_memory_mb: u64,
     shared_memory_mb: Option<u64>,
@@ -97,6 +100,7 @@ impl Config {
             memory_mb: positive("SANDBOX_MEMORY_MB", 1024, 262144)?,
             cpus: positive("SANDBOX_CPUS", 1, 128)?,
             tmp_mb: positive("SANDBOX_TMP_MB", 256, 65536)?,
+            package_cache_mb: positive("SANDBOX_PACKAGE_CACHE_MB", 2048, 1_048_576)?,
             runs_per_slot: positive("SANDBOX_RUNS_PER_SLOT", 1, 32)? as usize,
             run_memory_mb: positive("SANDBOX_RUN_MEMORY_MB", 512, 262144)?,
             shared_memory_mb: env::var("SANDBOX_SLOT_MEMORY_MB")

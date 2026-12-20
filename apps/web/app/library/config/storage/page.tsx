@@ -5,10 +5,12 @@ import {
 	useAppPermissions,
 	useBackend,
 } from "@flow-like/flow-like-ui";
+import { useTranslation } from "@flow-like/locales";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback } from "react";
 
 export default function Page() {
+	const { t } = useTranslation("common");
 	const backend = useBackend();
 	const searchParams = useSearchParams();
 	const id = searchParams.get("id");
@@ -39,6 +41,7 @@ export default function Page() {
 			appId={id ?? ""}
 			prefix={decodeURIComponent(prefix)}
 			fileToUrl={fileToUrl}
+			title={t("storage", "Storage")}
 			enableCraftEditors
 			canWrite={canWrite}
 			updatePrefix={(prefix) => {

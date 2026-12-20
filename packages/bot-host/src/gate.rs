@@ -6,7 +6,7 @@
 
 use flow_like::flow::copilot::bot_talk::{CrewMember, HeadlessPermission};
 use flow_like::flow::copilot::platform::Clearance;
-use flow_like::flow::copilot::tool_authorization::AuthorizationInference;
+use flow_like::flow::copilot::tool_authorization::{AuthorizationInference, GatedCall};
 use flow_like::flow::copilot::tool_grants::{
     GrantCheck, GrantStore, HeadlessAnswer, ParkedBatch, approval_request, check_call,
     documents_expensive_granted, expensive_documents_request, take_once,
@@ -319,6 +319,17 @@ impl AuthorizationInference for ApprovalGate {
             .clone();
         if let Some(inference) = inference {
             inference.record_refusal(tool, args, context_app);
+        }
+    }
+
+    async fn prefetch(&self, calls: &[GatedCall]) {
+        let inference = self
+            .inference
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if let Some(inference) = inference {
+            inference.prefetch(calls).await;
         }
     }
 }

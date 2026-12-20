@@ -17,6 +17,7 @@ async-trait.workspace = true
 anyhow = "1"
 axum.workspace = true
 base64.workspace = true
+blake3.workspace = true
 bytes.workspace = true
 chrono.workspace = true
 constant_time_eq.workspace = true
@@ -38,6 +39,7 @@ serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.10"
 subtle = "2"
+tempfile = "3"
 thiserror.workspace = true
 tokio = { workspace = true, features = ["full"] }
 tokio-stream = "0.1"
@@ -48,6 +50,3 @@ tracing.workspace = true
 tracing-subscriber = { workspace = true, features = ["env-filter"] }
 url = "2"
 uuid.workspace = true
-
-[dev-dependencies]
-tempfile = "3"

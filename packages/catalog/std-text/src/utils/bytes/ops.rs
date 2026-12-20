@@ -1,5 +1,5 @@
-use crate::utils::pure_scores;
 use flow_like::flow::{
+    cell::Cell,
     execution::{
         byte_store::{handle_hash, handle_len},
         context::ExecutionContext,
@@ -23,7 +23,6 @@ pub fn bytes_output(node: &mut Node, name: &str, label: &str, description: &str)
 pub fn bytes_node(id: &str, label: &str, description: &str) -> Node {
     let mut node = Node::new(id, label, description, "Utils/Bytes");
     node.add_icon("/flow/icons/box.svg");
-    node.set_scores(pure_scores());
     node
 }
 
@@ -60,7 +59,11 @@ impl NodeLogic for BytesLengthNode {
     }
 
     async fn run(&self, context: &mut ExecutionContext) -> flow_like_types::Result<()> {
-        let recorded = handle_len(&context.evaluate_pin_raw("bytes").await?);
+        let recorded = match context.evaluate_cell("bytes").await? {
+            Cell::Bytes(bytes) => Some(bytes.len() as u64),
+            Cell::Json(value) => handle_len(&value),
+            _ => None,
+        };
         let length = match recorded {
             Some(length) => length as i64,
             None => context.evaluate_pin_bytes("bytes").await?.len() as i64,

@@ -11,9 +11,10 @@ use super::{lock_bot, owned_bot, workspace};
 use crate::{
     bot_tools::calendar_jobs::ExecutorCalendars,
     bot_tools::connectors::{
-        AUTH_BASIC, AUTH_NONE, AUTH_OAUTH, AUTH_SECRET, authorization_of, calendars_of, entry_of,
-        open_password, seal_grant, seal_password, to_contract,
+        AUTH_BASIC, AUTH_MCP_OAUTH, AUTH_NONE, AUTH_OAUTH, AUTH_SECRET, authorization_of,
+        calendars_of, entry_of, open_password, seal_grant, seal_password, to_contract,
     },
+    bot_tools::mcp_oauth,
     entity::{bot_connector, bot_secret},
     error::ApiError,
     middleware::jwt::{AppUser, BotUser},
@@ -42,6 +43,8 @@ use sea_orm::{
 };
 use serde::Serialize;
 use utoipa::ToSchema;
+
+pub mod sign_in;
 
 const LIMIT_REACHED: &str = "BOT_CONNECTOR_LIMIT_REACHED";
 const SWITCHED_OFF: &str = "BOT_CONNECTOR_SWITCHED_OFF";
@@ -460,6 +463,11 @@ fn checked_new(state: &AppState, body: CreateBotConnector) -> Result<NewConnecto
             )
         }
         ConnectorAuth::None => (AUTH_NONE, None, None),
+        ConnectorAuth::McpOauth { .. } => {
+            return Err(invalid(
+                "An MCP server signs in with OAuth through the sign-in flow: POST /bots/{bot_id}/connectors/sign-in",
+            ));
+        }
         ConnectorAuth::Secret { name } => {
             if !flow_like_types::bot_message::is_secret_name(name) {
                 return Err(invalid("The secret name is invalid"));
@@ -730,12 +738,17 @@ pub async fn delete_bot_connector(
     Path((bot_id, connector_id)): Path<(String, String)>,
 ) -> Result<StatusCode, ApiError> {
     let sub = user.sub()?;
-    owned_connector(&state.db, &sub, &bot_id, &connector_id).await?;
+    let row = owned_connector(&state.db, &sub, &bot_id, &connector_id).await?;
     bot_connector::Entity::delete_many()
         .filter(bot_connector::Column::Id.eq(&connector_id))
         .filter(bot_connector::Column::BotId.eq(&bot_id))
         .exec(&state.db)
         .await?;
+    if row.auth_kind == AUTH_MCP_OAUTH
+        && let Ok(grant) = mcp_oauth::open_grant(&state, &row)
+    {
+        mcp_oauth::forget(&state, &sub, &grant).await;
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -827,24 +840,34 @@ pub async fn refresh_bot_connector(
             "Only an MCP server or a CalDAV calendar can be refreshed",
         ));
     }
-    let executor = crate::bot_tools::executor_for(&state).ok_or_else(|| {
+    Ok(Json(info(refresh_tool_list(&state, &sub, row).await?)?))
+}
+
+/// Asks an MCP server for its tools on the executor and keeps the list with the connector.
+pub(crate) async fn refresh_tool_list(
+    state: &AppState,
+    sub: &str,
+    row: bot_connector::Model,
+) -> Result<bot_connector::Model, ApiError> {
+    let (bot_id, connector_id) = (row.bot_id.clone(), row.id.clone());
+    let executor = crate::bot_tools::executor_for(state).ok_or_else(|| {
         ApiError::service_unavailable("This server has no executor, so it cannot reach MCP servers")
     })?;
-    let workspace = workspace::ensure(&state, &sub, &bot_id).await?.app_id;
-    let entry = entry_of(&state, &row)
+    let workspace = workspace::ensure(state, sub, &bot_id).await?.app_id;
+    let entry = entry_of(state, &row)
         .ok_or_else(|| ApiError::internal("The connector has an unknown kind or policy"))?;
-    let authorization = authorization_of(&state, &sub, &row)
+    let authorization = authorization_of(state, sub, &row)
         .await
         .map_err(|message| {
             ApiError::coded(StatusCode::CONFLICT, "BOT_CONNECTOR_NO_SIGN_IN", message)
         })?;
-    let credentials = crate::bot_tools::owner_credentials(&state, &sub, &workspace)
+    let credentials = crate::bot_tools::owner_credentials(state, sub, &workspace)
         .await
         .map_err(|error| ApiError::internal(format!("Cannot scope credentials: {error}")))?;
     let job = ToolJob {
         tool: flow_like_bot_tools::services::CONNECTOR_REFRESH.to_string(),
         args: serde_json::json!({ "connector": connector_id }),
-        owner: sub.clone(),
+        owner: sub.to_string(),
         bot_id: bot_id.clone(),
         turn_id: format!("connector-refresh-{}", uuid::Uuid::new_v4().simple()),
         workspace: workspace.clone(),
@@ -878,7 +901,7 @@ pub async fn refresh_bot_connector(
     let text = serde_json::to_string(&job)
         .map_err(|error| ApiError::internal(format!("Cannot encode the job: {error}")))?;
     let reply = executor
-        .run(&sub, &principal, &workspace, text, REFRESH_TIMEOUT)
+        .run(sub, &principal, &workspace, text, REFRESH_TIMEOUT)
         .await
         .map_err(|error| {
             tracing::warn!(%error, "[bot_connectors] the tool list refresh failed on the executor");
@@ -893,5 +916,5 @@ pub async fn refresh_bot_connector(
     let mut active: bot_connector::ActiveModel = row.into();
     active.tools_snapshot = Set(serde_json::json!(tools));
     active.updated_at = Set(Utc::now().fixed_offset());
-    Ok(Json(info(active.update(&state.db).await?)?))
+    Ok(active.update(&state.db).await?)
 }

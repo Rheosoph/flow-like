@@ -8,10 +8,9 @@ sidebar:
     variant: caution
 ---
 
-WASM nodes execute inside Wasmtime rather than as native plugins. That provides
-memory isolation and lets Flow-Like meter execution and gate host functions. It
-does not make arbitrary third-party code trustworthy, so Flow-Like also shows a
-consent prompt before running sideloaded packages.
+WASM nodes run inside Wasmtime. It isolates memory and lets Flow-Like meter
+execution and gate host functions. By default, Flow-Like also asks for consent
+before running sideloaded packages.
 
 ![Conceptual view of a third-party WASM node contained in a sandbox, with approved paths to network, scoped storage, and configured models](../../../../assets/WasmSandbox.webp)
 
@@ -146,7 +145,12 @@ manifest settings and node permissions.
 
 ## Consent before execution
 
-When the UI detects sideloaded WASM packages without saved consent, it shows:
+A platform admin can [approve an app's interfaces](/dev/package-widgets/network/#platform-approval)
+for everyone. This skips the WASM warning for Page, chat and form runs in that
+app. The board editor still checks consent. Approval leaves the sandbox limits
+and each node's capabilities unchanged.
+
+When a run needs consent, the dialog lists the packages and the available choices.
 
 - package IDs;
 - permissions aggregated by package;

@@ -11,13 +11,7 @@
 		"isPublished": true,
 		"iconUrl": null,
 		"bannerUrl": null,
-		"tags": [
-			"ml",
-			"training",
-			"onnx",
-			"vision",
-			"classification"
-		],
+		"tags": ["ml", "training", "onnx", "vision", "classification"],
 		"position": 17,
 		"description": "Train and reload a numeric classifier. Core: 36 min; optional OCR and vision: 24 min.",
 		"longDescription": "Prerequisites: importing JSON into native tables and running a Flow. Supplied synthetic training, holdout and live rows support a 36-minute core with numeric scaling, classification and reloaded inference. Optional OCR and vision classes add 12 minutes each, excluding setup and image preparation. OCR uses the local Desktop engine; the ONNX extension and object detection require compatible exports. Manually inspect results. Fixture scores make no real-world performance claim.",
@@ -88,9 +82,7 @@
 											"label": "Unordered classification"
 										}
 									],
-									"correct": [
-										"a"
-									]
+									"correct": ["a"]
 								}
 							}
 						],
@@ -125,9 +117,7 @@
 											"label": "Training rows only"
 										}
 									],
-									"correct": [
-										"a"
-									]
+									"correct": ["a"]
 								}
 							}
 						],
@@ -170,9 +160,7 @@
 											"label": "Predictions compared with held-out labels"
 										}
 									],
-									"correct": [
-										"a"
-									]
+									"correct": ["a"]
 								}
 							}
 						],
@@ -207,9 +195,7 @@
 											"label": "The saved training-fitted scaler"
 										}
 									],
-									"correct": [
-										"a"
-									]
+									"correct": ["a"]
 								}
 							}
 						],
@@ -252,9 +238,7 @@
 											"label": "Text Detection, Crop Text Regions, Text Recognition"
 										}
 									],
-									"correct": [
-										"a"
-									]
+									"correct": ["a"]
 								}
 							}
 						],
@@ -289,9 +273,7 @@
 											"label": "Detection bounding boxes"
 										}
 									],
-									"correct": [
-										"a"
-									]
+									"correct": ["a"]
 								}
 							}
 						],
@@ -334,9 +316,7 @@
 											"label": "Refit on training rows and evaluate again"
 										}
 									],
-									"correct": [
-										"a"
-									]
+									"correct": ["a"]
 								}
 							},
 							{
@@ -357,9 +337,7 @@
 											"label": "Yes, it fixes every weight"
 										}
 									],
-									"correct": [
-										"a"
-									]
+									"correct": ["a"]
 								}
 							},
 							{
@@ -380,9 +358,7 @@
 											"label": "Only the classifier"
 										}
 									],
-									"correct": [
-										"a"
-									]
+									"correct": ["a"]
 								}
 							},
 							{
@@ -411,11 +387,7 @@
 											"label": "A newly fitted scaler using only the two live rows."
 										}
 									],
-									"correct": [
-										"scaler",
-										"order",
-										"model"
-									]
+									"correct": ["scaler", "order", "model"]
 								}
 							}
 						],

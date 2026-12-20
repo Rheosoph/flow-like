@@ -255,8 +255,9 @@ async fn info_of<C: ConnectionTrait>(
 }
 
 /// Where a task scheduled in `turn_id`, a turn of the owner's bot, fires. `None` keeps it in the
-/// owner's chat with the bot: for a turn in that chat, a turn another bot asked for, or a turn
-/// the server doesn't know. A group or chat the server can't write into is refused, because the
+/// owner's main chat with the bot: for a turn in that chat, a turn another bot asked for, or a
+/// turn the server doesn't know. A turn in a further chat of the owner with the bot keeps its
+/// tasks there. A group or chat the server can't write into is refused, because the
 /// task would never fire.
 pub(crate) async fn origin_of_turn<C: ConnectionTrait>(
     db: &C,
@@ -311,14 +312,16 @@ pub(crate) async fn scope_of_turn<C: ConnectionTrait>(
 ) -> Result<TaskScope, ApiError> {
     Ok(match turn_site(db, owner_id, bot_id, turn_id).await? {
         None => TaskScope::Nothing,
-        Some(TurnSite::OwnersChat) => TaskScope::Everything,
+        Some(TurnSite::OwnersChat(_)) => TaskScope::Everything,
         Some(TurnSite::Foreign(origin, _)) => TaskScope::Conversation(origin),
     })
 }
 
 #[allow(clippy::large_enum_variant, reason = "one per task turn, never stored")]
 enum TurnSite {
-    OwnersChat,
+    /// The owner's own chat with the bot; a further chat carries where its tasks fire, the main
+    /// chat none.
+    OwnersChat(Option<(TaskOrigin, conversation::Model)>),
     Foreign(TaskOrigin, conversation::Model),
 }
 
@@ -330,7 +333,8 @@ async fn foreign_site<C: ConnectionTrait>(
 ) -> Result<Option<(TaskOrigin, conversation::Model)>, ApiError> {
     Ok(match turn_site(db, owner_id, bot_id, turn_id).await? {
         Some(TurnSite::Foreign(origin, conversation)) => Some((origin, conversation)),
-        Some(TurnSite::OwnersChat) | None => None,
+        Some(TurnSite::OwnersChat(further)) => further,
+        None => None,
     })
 }
 
@@ -358,13 +362,23 @@ async fn turn_site<C: ConnectionTrait>(
         return Ok(None);
     };
     let direct = ConversationKind::parse(&conversation.kind) == Some(ConversationKind::Direct);
-    if direct && requester == owner_id {
-        return Ok(Some(TurnSite::OwnersChat));
-    }
     let origin = TaskOrigin {
         conversation_id: conversation.id.clone(),
         requested_by: requester,
     };
+    if direct && origin.requested_by == owner_id {
+        let further = conversation.direct_key.is_none()
+            && crate::routes::inbox::approvals::is_owner_chat(
+                db,
+                owner_id,
+                bot_id,
+                &conversation.id,
+            )
+            .await?;
+        return Ok(Some(TurnSite::OwnersChat(
+            further.then_some((origin, conversation)),
+        )));
+    }
     Ok(Some(TurnSite::Foreign(origin, conversation)))
 }
 
@@ -634,6 +648,22 @@ pub(crate) async fn create_in<C: ConnectionTrait>(
         .kind
         .ok_or_else(|| bad_request("A task needs a kind, once, cron, place or event".into()))?;
     refuse_without_capability(&bot, kind)?;
+    let origin = match origin {
+        Some(origin)
+            if matches!(kind, TaskKind::Place | TaskKind::Event)
+                && origin.requested_by == owner_id
+                && crate::routes::inbox::approvals::is_owner_chat(
+                    db,
+                    owner_id,
+                    bot_id,
+                    &origin.conversation_id,
+                )
+                .await? =>
+        {
+            None
+        }
+        other => other,
+    };
     if kind == TaskKind::Event {
         return create_event_in(db, &bot, request, author, origin, now).await;
     }
@@ -1125,6 +1155,76 @@ pub(crate) fn turn_of_call<'a>(user: &'a AppUser, named_turn: Option<&'a str>) -
         AppUser::Bot(bot) => Some(bot.turn_id.as_str()),
         _ => named_turn,
     }
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct TaskSummaryRequest {
+    pub bot_ids: Vec<String>,
+}
+
+#[derive(Debug, Serialize, ToSchema, sea_orm::FromQueryResult)]
+pub struct BotTaskSummary {
+    pub id: String,
+    pub bot_id: String,
+    pub title: String,
+    pub enabled: bool,
+}
+
+/// The native task picker needs only display fields and the ids for the action.
+/// Running a task still checks the caller and the current task on the server.
+pub(crate) async fn task_summaries<C: ConnectionTrait>(
+    db: &C,
+    owner: &str,
+    ids: Vec<String>,
+) -> Result<Vec<BotTaskSummary>, ApiError> {
+    use sea_orm::{FromQueryResult, Statement, Value};
+    if ids.len() > 100 {
+        return Err(ApiError::bad_request("Request at most 100 bots"));
+    }
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let slots = crate::rolling_usage::placeholders(2, ids.len());
+    let mut values = vec![Value::from(owner)];
+    values.extend(ids.into_iter().map(Value::from));
+    let sql = format!(
+        r#"SELECT t.id, t."botId" AS bot_id, t.title, t.enabled
+        FROM "BotTask" t JOIN "Bot" b ON b.id = t."botId"
+        WHERE b."ownerId" = $1 AND b."deletedAt" IS NULL AND t."ownerId" = $1
+          AND t."botId" IN ({slots}) AND t.kind NOT IN ('PLACE','EVENT')
+        ORDER BY t."botId", t."nextRunAt", t."createdAt", t.id"#
+    );
+    let mut tasks = BotTaskSummary::find_by_statement(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        sql,
+        values,
+    ))
+    .all(db)
+    .await?;
+    let mut counts = HashMap::new();
+    tasks.retain(|task| {
+        let count = counts.entry(task.bot_id.clone()).or_insert(0);
+        *count += 1;
+        *count <= 20
+    });
+    Ok(tasks)
+}
+
+#[utoipa::path(
+    post, path = "/bots/task-summaries", tag = "Bots",
+    request_body = TaskSummaryRequest,
+    responses((status = 200, description = "Up to 20 scheduled tasks per owned bot", body = [BotTaskSummary])),
+    security(("bearer_auth" = []))
+)]
+pub async fn list_task_summaries(
+    State(state): State<AppState>,
+    Extension(user): Extension<AppUser>,
+    Json(request): Json<TaskSummaryRequest>,
+) -> Result<Json<Vec<BotTaskSummary>>, ApiError> {
+    let owner = user.sub()?;
+    Ok(Json(
+        task_summaries(&state.db, &owner, request.bot_ids).await?,
+    ))
 }
 
 #[utoipa::path(

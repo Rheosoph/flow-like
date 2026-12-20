@@ -211,6 +211,98 @@
 	"modelSetupReady": "",
 	"modelSetupResending": "",
 	"modelUsage": "模型使用情况",
+	"models": {
+		"catalog": {
+			"allMakers": "",
+			"autoHint": "",
+			"clear": "",
+			"description": "",
+			"empty": "",
+			"emptyHint": "",
+			"error": "",
+			"keepAuto": "",
+			"kinds": "",
+			"listTitle": "",
+			"maker": "",
+			"picks": "",
+			"retry": "",
+			"search": "",
+			"searchLabel": "",
+			"searchTitle": "",
+			"showMore": "",
+			"subtitle": "",
+			"title": ""
+		},
+		"chip": {
+			"browse": "",
+			"catalogCount": "",
+			"choose": "",
+			"chosen": "",
+			"heading": "",
+			"headingAny": "",
+			"label": ""
+		},
+		"chosenModel": "",
+		"filter": {
+			"device": "",
+			"free": "",
+			"hosted": "",
+			"images": "",
+			"label": "",
+			"long": "",
+			"mine": ""
+		},
+		"hint": {
+			"auto": "",
+			"device": "",
+			"fast": "",
+			"thorough": ""
+		},
+		"kind": {
+			"all": "",
+			"chat": "",
+			"forecasts": "",
+			"listening": "",
+			"media": "",
+			"other": "",
+			"search": "",
+			"voice": ""
+		},
+		"mode": {
+			"auto": "",
+			"device": "",
+			"fast": "",
+			"thorough": ""
+		},
+		"pick": {
+			"device": "",
+			"fast": "",
+			"thorough": ""
+		},
+		"row": {
+			"about": "",
+			"add": "",
+			"addAria": "",
+			"added": "",
+			"inUse": "",
+			"inUseAria": "",
+			"use": "",
+			"useAria": ""
+		},
+		"run": {
+			"hosted": "",
+			"local": "",
+			"ownKey": ""
+		},
+		"sort": {
+			"context": "",
+			"label": "",
+			"name": "",
+			"price": "",
+			"rating": "",
+			"suggested": ""
+		}
+	},
 	"moreReactions": "",
 	"needsAnAnswer": "需要回答",
 	"needsYourApproval": "需要你批准",
@@ -232,6 +324,27 @@
 	"openInFullAppView": "在完整应用视图中打开",
 	"openReferencedApp": "",
 	"output": "输出",
+	"pageStage": {
+		"answer": "",
+		"askAbout": "",
+		"asking": "",
+		"backToPage": "",
+		"close": "",
+		"closed": "",
+		"composerPlaceholder": "",
+		"dialogLabel": "",
+		"dockLabel": "",
+		"done": "",
+		"idle": "",
+		"onScreen": "",
+		"open": "",
+		"openAgain": "",
+		"send": "",
+		"showChat": "",
+		"showChatLabel": "",
+		"stop": "",
+		"working": ""
+	},
 	"pending": "待处理",
 	"preparingBotReply": "收到，我这就开始。",
 	"preview": "预览 -",
@@ -330,6 +443,50 @@
 	"sortFiles": "排序文件",
 	"speaking": "正在说话…",
 	"speechRecognitionIsUnavailableTapTheOrbToRecordAudioInstead": "语音识别不可用. 点击语音球改为录音.",
+	"start": {
+		"apps": {
+			"all": "",
+			"heading": "",
+			"opened_one": "",
+			"opened_other": "",
+			"order": "",
+			"pin": "",
+			"pinFailed": "",
+			"pinned": "",
+			"unpin": ""
+		},
+		"bots": {
+			"heading": "",
+			"new": "",
+			"pin": "",
+			"pinFailed": "",
+			"trigger": "",
+			"unpin": ""
+		},
+		"chat": "",
+		"composer": {
+			"failed": "",
+			"placeholder": ""
+		},
+		"dashboard": "",
+		"disclaimer": "",
+		"greeting": {
+			"afternoon": "",
+			"afternoonName": "",
+			"evening": "",
+			"eveningName": "",
+			"morning": "",
+			"morningName": ""
+		},
+		"modeSwitch": "",
+		"newApp": {
+			"badge": ""
+		},
+		"question": {
+			"named": "",
+			"plain": ""
+		}
+	},
 	"stopAll": "",
 	"stopAllResponses": "",
 	"stopping": "正在停止 —",

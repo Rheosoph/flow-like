@@ -34,6 +34,8 @@ export function speechBitReference(reference: string): {
 
 interface Piece {
 	text: string;
+	/** The server's holding phrase: spoken first, never counted as part of the reply. */
+	hold?: boolean;
 	audio?: Promise<PieceResult>;
 	abort?: AbortController;
 }
@@ -67,6 +69,9 @@ interface LiveReply {
 	flushed: boolean;
 	textSeen: boolean;
 	audioStarted: boolean;
+	opened: number;
+	held: boolean;
+	holdTimer: unknown;
 	cueOn: boolean;
 	timer: unknown;
 	messageId?: string;
@@ -98,6 +103,11 @@ export interface SpeechPlaybackProgress {
 export interface StreamedReply {
 	/** The reply's whole text so far; each call carries everything said before plus what is new. */
 	update(text: string): void;
+	/**
+	 * The server's holding phrase for a turn that needs a moment. It is spoken once, and only when
+	 * the reply has not begun to speak {@link HOLD_DELAY_MS} after the turn was posted.
+	 */
+	hold?(text: string): void;
 	/** The turn is busy without writing (a tool runs): speak the pending text now. */
 	flush(): void;
 	/** No more text follows. `text` replaces the last update when given. */
@@ -129,6 +139,12 @@ const CLAUSE_AFTER = 120;
 const CLAUSE_MINIMUM = 40;
 const PIECE_LIMIT = 240;
 const CUE_AFTER_OPEN_MS = 900;
+/**
+ * A quick reply starts speaking within about a second of the turn being posted (first sentence plus
+ * synthesis), so a phrase before that would talk over it. The first tone cue sounds at
+ * {@link CUE_AFTER_OPEN_MS}; the phrase takes its place just before.
+ */
+export const HOLD_DELAY_MS = 800;
 const CUE_AFTER_FLUSH_MS = 600;
 
 function words(text: string): string[] {
@@ -435,6 +451,8 @@ export function createBotCallSpeech({
 	};
 	const dropLive = (live: LiveReply) => {
 		live.state = "dropped";
+		if (live.holdTimer !== null) timers.clear(live.holdTimer);
+		live.holdTimer = null;
 		stopCue(live);
 		lives.delete(live);
 	};
@@ -513,12 +531,15 @@ export function createBotCallSpeech({
 				const result = await audioOf(piece);
 				if (!valid(reply)) break;
 				if (!result.ok) throw result.error;
-				trace.speechReady(reply.id);
-				if (index === 0) trace.playbackStarted(reply.id);
+				if (!piece.hold) {
+					trace.speechReady(reply.id);
+					if (source.pieces.findIndex((other) => !other.hold) === index)
+						trace.playbackStarted(reply.id);
+				}
 				state.index = index;
 				state.playing = true;
 				if (reply.live) {
-					reply.live.audioStarted = true;
+					if (!piece.hold) reply.live.audioStarted = true;
 					stopCue(reply.live);
 				}
 				const playback = playPiece(result.audio, reply.botId);
@@ -531,9 +552,12 @@ export function createBotCallSpeech({
 					throw error;
 				} finally {
 					state.playing = false;
-					state.playedChars += charCount(piece.text);
+					if (!piece.hold) state.playedChars += charCount(piece.text);
 					source.completed++;
-					if (reply.live?.flushed && reply.live.state === "open")
+					if (
+						(piece.hold || reply.live?.flushed) &&
+						reply.live?.state === "open"
+					)
 						armCue(reply.live, CUE_AFTER_FLUSH_MS);
 				}
 				if (!valid(reply)) break;
@@ -636,7 +660,7 @@ export function createBotCallSpeech({
 		);
 		for (;;) {
 			const next = nextSpeechPiece(live.text, live.handed, {
-				first: source.pieces.length === 0,
+				first: !source.pieces.some((piece) => !piece.hold),
 				final,
 				limit,
 			});
@@ -687,6 +711,9 @@ export function createBotCallSpeech({
 			flushed: false,
 			textSeen: false,
 			audioStarted: false,
+			opened: now(),
+			held: false,
+			holdTimer: null,
 			cueOn: false,
 			timer: null,
 			...(messageId !== undefined ? { messageId, pushed: true } : {}),
@@ -700,7 +727,30 @@ export function createBotCallSpeech({
 		return live;
 	};
 
+	const speakHold = (live: LiveReply, text: string) => {
+		live.holdTimer = null;
+		const { source } = live;
+		if (
+			live.state !== "open" ||
+			live.audioStarted ||
+			live.textSeen ||
+			source.pieces.length > 0
+		)
+			return;
+		source.pieces.push({ text, hold: true });
+		stopCue(live);
+		wakeSource(source);
+	};
+
 	const handleOf = (live: LiveReply): StreamedReply => ({
+		hold(text) {
+			const phrase = text.trim();
+			if (live.state !== "open" || live.held || live.textSeen || !phrase)
+				return;
+			live.held = true;
+			const wait = Math.max(0, live.opened + HOLD_DELAY_MS - now());
+			live.holdTimer = timers.set(() => speakHold(live, phrase), wait);
+		},
 		update(text) {
 			if (live.state !== "open") return;
 			live.rawText = text;
@@ -897,7 +947,10 @@ export function createBotCallSpeech({
 					position && position.durationMs > 0
 						? Math.min(1, Math.max(0, position.elapsedMs / position.durationMs))
 						: 0;
-				const chunk = charCount(target.source.pieces[target.index]?.text ?? "");
+				const playingPiece = target.source.pieces[target.index];
+				const chunk = playingPiece?.hold
+					? 0
+					: charCount(playingPiece?.text ?? "");
 				record = {
 					message_id: messageId,
 					heard_chars: Math.min(

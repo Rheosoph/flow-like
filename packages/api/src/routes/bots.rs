@@ -124,6 +124,7 @@ pub fn routes() -> Router<AppState> {
             post(webhooks::call_bot_webhook)
                 .layer(DefaultBodyLimit::max(webhooks::MAX_PAYLOAD_BYTES + 1)),
         )
+        .route("/task-summaries", post(tasks::list_task_summaries))
         .route("/turns", get(turns::list_turns))
         .route("/turns/{turn_id}/claim", post(turns::claim_turn))
         .route(
@@ -275,6 +276,14 @@ pub fn routes() -> Router<AppState> {
         .route(
             "/{bot_id}/connectors/entries",
             get(connectors::list_bot_connector_entries),
+        )
+        .route(
+            "/{bot_id}/connectors/sign-in",
+            post(connectors::sign_in::start_connector_sign_in),
+        )
+        .route(
+            "/{bot_id}/connectors/sign-in/finish",
+            post(connectors::sign_in::finish_connector_sign_in),
         )
         .route(
             "/{bot_id}/connectors/{connector_id}/credential",

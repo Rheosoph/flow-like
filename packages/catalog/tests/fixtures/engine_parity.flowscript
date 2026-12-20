@@ -1,0 +1,41 @@
+use log::{ info }
+
+@description("Weighted sum of the loop") @category("Parity")
+let total = 0
+@description("Even iterations") @category("Parity")
+let evens = 0
+@description("Odd iterations") @category("Parity")
+let odds = 0
+@description("Remainders, including divisions by zero") @category("Parity")
+let remainders = 0
+@description("Values above the threshold, scaled by position") @category("Parity")
+let picked = 0
+
+function weigh(value: int, factor: int): (weighted: int) {
+    const weighted = value * factor + value % 3
+    return weighted
+}
+
+eventsSimple() {
+    let i = 0
+    while (control::whileLoop({ condition: i < 24, maxIter: 24 })) {
+        if (i % 2 == 0) {
+            evens = evens + 1
+        } else {
+            odds = odds + 1
+        }
+        const { weighted } = weigh(i, 3)
+        total = total + weighted
+        remainders = remainders + i % (i % 4)
+        i = i + 1
+    }
+
+    const values = [3, 1, 4, 1, 5, 9, 2, 6]
+    for (const [index, value] of values) {
+        if (value > 3) {
+            picked = picked + value * index
+        }
+    }
+
+    info(`total ${total}, picked ${picked}`)
+}

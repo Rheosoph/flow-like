@@ -334,6 +334,15 @@ pub struct Event {
     /// every run so cases group by business object automatically.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub correlation_mappings: Option<std::collections::HashMap<String, String>>,
+
+    /// Hosted runs nobody starts from the editor keep their full per-run log
+    /// table only when they have issues; this keeps it for every run.
+    #[serde(default)]
+    pub keep_full_logs: bool,
+
+    /// Instance size hosted runs of this event use. `None` lets the platform choose and learn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub execution_tier: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
@@ -1566,16 +1575,56 @@ impl Event {
         Ok(versions)
     }
 
+    /// The start node of an Event type the server alone receives (Teams, inbound email, rows
+    /// added to a table, files added to a folder). Such Events need an online app and always
+    /// run remotely.
+    pub fn server_only_start_node(event_type: &str) -> Option<&'static str> {
+        match event_type {
+            "teams" => Some("events_chat"),
+            "inbound_email" => Some("events_inbound_email"),
+            "table_rows_added" => Some("events_table_rows_added"),
+            "files_added" => Some("events_files_added"),
+            _ => None,
+        }
+    }
+
+    /// Whether a `files_added` Event config names the folder it watches (empty for the storage
+    /// root).
+    pub fn names_watched_folder(&self) -> bool {
+        serde_json::from_slice::<serde_json::Value>(&self.config)
+            .ok()
+            .is_some_and(|config| {
+                config
+                    .get("folder")
+                    .is_some_and(|folder| folder.is_string())
+            })
+    }
+
+    fn is_server_only(&self) -> bool {
+        Self::server_only_start_node(&self.event_type).is_some()
+    }
+
+    /// The table a `table_rows_added` Event watches, from its config.
+    pub fn watched_table(&self) -> Option<String> {
+        serde_json::from_slice::<serde_json::Value>(&self.config)
+            .ok()?
+            .get("table")?
+            .as_str()
+            .map(str::trim)
+            .filter(|table| !table.is_empty())
+            .map(str::to_owned)
+    }
+
     /// Match the Event mode to a Local or Remote board. Hybrid boards retain
-    /// the selected mode, except Teams and inbound email Events always run remotely.
+    /// the selected mode, except server-only Events always run remotely.
     pub async fn reconcile_execution_mode_with_board(
         &mut self,
         app: &App,
     ) -> flow_like_types::Result<()> {
-        if matches!(self.event_type.as_str(), "inbound_email" | "teams") {
+        if self.is_server_only() {
             if matches!(app.visibility, crate::app::AppVisibility::Offline) {
                 return Err(flow_like_types::anyhow!(
-                    "Server bot and inbound email Events require an online app"
+                    "Server bot, inbound email, table and folder Events require an online app"
                 ));
             }
             self.execution_mode = EventExecutionMode::Remote;
@@ -1595,9 +1644,9 @@ impl Event {
 
         match board_mode {
             super::board::ExecutionMode::Local => {
-                if matches!(self.event_type.as_str(), "inbound_email" | "teams") {
+                if self.is_server_only() {
                     return Err(flow_like_types::anyhow!(
-                        "Server bot and inbound email Events require a Remote or Hybrid board"
+                        "Server bot, inbound email, table and folder Events require a Remote or Hybrid board"
                     ));
                 }
                 if self.execution_mode != EventExecutionMode::Local {
@@ -1621,19 +1670,14 @@ impl Event {
         node_id: &str,
         page_id: Option<&str>,
     ) -> flow_like_types::Result<()> {
-        if !matches!(self.event_type.as_str(), "inbound_email" | "teams") {
+        let Some(expected) = Self::server_only_start_node(&self.event_type) else {
             return Ok(());
-        }
+        };
         if matches!(board.execution_mode, super::board::ExecutionMode::Local) {
             return Err(flow_like_types::anyhow!(
-                "Server bot and inbound email Events require a Remote or Hybrid board"
+                "Server bot, inbound email, table and folder Events require a Remote or Hybrid board"
             ));
         }
-        let expected = if self.event_type == "teams" {
-            "events_chat"
-        } else {
-            "events_inbound_email"
-        };
         if page_id.is_some()
             || !board
                 .nodes
@@ -1641,7 +1685,7 @@ impl Event {
                 .is_some_and(|node| node.name == expected)
         {
             return Err(flow_like_types::anyhow!(
-                "Teams Events must target a Chat Event node; inbound email must target an Inbound Email Event node"
+                "Teams Events must target a Chat Event node; inbound email must target an Inbound Email Event node; table Events must target a Rows Added to Table Event node; folder Events must target a Files Added to Folder Event node"
             ));
         }
         Ok(())
@@ -1693,17 +1737,27 @@ impl Event {
     /// with dangling primary or variant targets saves unvalidated. Known and
     /// accepted: it is validated on the save that activates it.
     pub async fn validate_event_references(&self, app: &App) -> flow_like_types::Result<()> {
-        if matches!(self.event_type.as_str(), "inbound_email" | "teams")
-            && matches!(app.visibility, crate::app::AppVisibility::Offline)
-        {
+        if self.is_server_only() && matches!(app.visibility, crate::app::AppVisibility::Offline) {
             return Err(flow_like_types::anyhow!(
-                "Server bot and inbound email Events require an online app"
+                "Server bot, inbound email, table and folder Events require an online app"
+            ));
+        }
+        if self.event_type == "table_rows_added" && self.watched_table().is_none() {
+            return Err(flow_like_types::anyhow!(
+                "Rows Added to Table Event '{}' must name the table it watches",
+                self.name
+            ));
+        }
+        if self.event_type == "files_added" && !self.names_watched_folder() {
+            return Err(flow_like_types::anyhow!(
+                "Files Added to Folder Event '{}' must name the folder it watches",
+                self.name
             ));
         }
         if let Some(page_id) = self.default_page_id.as_deref() {
-            if matches!(self.event_type.as_str(), "inbound_email" | "teams") {
+            if self.is_server_only() {
                 return Err(flow_like_types::anyhow!(
-                    "Teams Events must target a Chat Event node; inbound email must target an Inbound Email Event node"
+                    "Teams Events must target a Chat Event node; inbound email must target an Inbound Email Event node; table Events must target a Rows Added to Table Event node; folder Events must target a Files Added to Folder Event node"
                 ));
             }
             if self.board_id.trim().is_empty() {
@@ -1981,6 +2035,8 @@ mod tests {
             execution_mode: super::EventExecutionMode::Local,
             exposure: super::EventExposure::Public,
             correlation_mappings: None,
+            keep_full_logs: false,
+            execution_tier: None,
         }
     }
 
@@ -2238,6 +2294,138 @@ mod tests {
         event.validate_event_references(&app).await.unwrap();
         event.variants[0].default_page_id = Some("page".into());
         assert!(event.validate_event_references(&app).await.is_err());
+    }
+
+    async fn table_rows_fixture(
+        mode: crate::flow::board::ExecutionMode,
+    ) -> (crate::app::App, Event) {
+        let (app, mut event) = inbound_email_fixture(mode).await;
+        let board = app
+            .open_board(event.board_id.clone(), Some(false), None)
+            .await
+            .unwrap();
+        {
+            let mut board = board.write().await;
+            let mut node = crate::flow::node::Node::new(
+                "events_table_rows_added",
+                "Rows Added to Table Event",
+                "",
+                "Events",
+            );
+            node.id = "table-node".into();
+            node.add_output_pin("exec_out", "Output", "", VariableType::Execution);
+            node.add_output_pin("table", "Table", "", VariableType::String);
+            node.add_output_pin("rows", "Rows", "", VariableType::Integer);
+            node.add_output_pin("version", "Version", "", VariableType::Integer);
+            board.nodes.insert(node.id.clone(), node);
+            board.save(None).await.unwrap();
+        }
+        event.id = "table-event".into();
+        event.event_type = "table_rows_added".into();
+        event.node_id = "table-node".into();
+        event.config = br#"{"sink_type":"table_rows_added","table":"outbox"}"#.to_vec();
+        (app, event)
+    }
+
+    #[tokio::test]
+    async fn table_rows_added_runs_remotely_from_its_own_node_and_names_a_table() {
+        for mode in [
+            crate::flow::board::ExecutionMode::Hybrid,
+            crate::flow::board::ExecutionMode::Remote,
+        ] {
+            let (app, mut event) = table_rows_fixture(mode).await;
+            event.active = true;
+            let saved = event.upsert(&app, None, true).await.unwrap();
+            assert_eq!(saved.execution_mode, super::EventExecutionMode::Remote);
+            assert_eq!(saved.watched_table().as_deref(), Some("outbox"));
+        }
+
+        let (app, mut event) = table_rows_fixture(crate::flow::board::ExecutionMode::Hybrid).await;
+        event.active = true;
+        event.config = br#"{"sink_type":"table_rows_added","table":" "}"#.to_vec();
+        assert!(
+            event
+                .validate_event_references(&app)
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("must name the table")
+        );
+        event.config = br#"{"table":"outbox"}"#.to_vec();
+        event.node_id = "mail-node".into();
+        assert!(event.validate_event_references(&app).await.is_err());
+
+        let (app, mut event) = table_rows_fixture(crate::flow::board::ExecutionMode::Local).await;
+        assert!(
+            event
+                .upsert(&app, None, true)
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("Remote or Hybrid board")
+        );
+        let (mut app, mut event) =
+            table_rows_fixture(crate::flow::board::ExecutionMode::Hybrid).await;
+        app.visibility = crate::app::AppVisibility::Offline;
+        assert!(
+            event
+                .upsert(&app, None, true)
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("online app")
+        );
+    }
+
+    #[tokio::test]
+    async fn files_added_runs_remotely_from_its_own_node_and_names_a_folder() {
+        let (app, mut event) =
+            inbound_email_fixture(crate::flow::board::ExecutionMode::Hybrid).await;
+        let board = app
+            .open_board(event.board_id.clone(), Some(false), None)
+            .await
+            .unwrap();
+        {
+            let mut board = board.write().await;
+            let mut node = crate::flow::node::Node::new(
+                "events_files_added",
+                "Files Added to Folder Event",
+                "",
+                "Events",
+            );
+            node.id = "files-node".into();
+            node.add_output_pin("exec_out", "Output", "", VariableType::Execution);
+            board.nodes.insert(node.id.clone(), node);
+            board.save(None).await.unwrap();
+        }
+        event.id = "files-event".into();
+        event.event_type = "files_added".into();
+        event.node_id = "files-node".into();
+        event.active = true;
+        event.config = br#"{"sink_type":"files_added","folder":""}"#.to_vec();
+        let saved = event.upsert(&app, None, true).await.unwrap();
+        assert_eq!(saved.execution_mode, super::EventExecutionMode::Remote);
+        assert!(saved.names_watched_folder(), "the storage root is a folder");
+
+        event.config = br#"{"sink_type":"files_added"}"#.to_vec();
+        assert!(
+            event
+                .validate_event_references(&app)
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("must name the folder")
+        );
+        event.config = br#"{"folder":"inbox"}"#.to_vec();
+        event.node_id = "mail-node".into();
+        assert!(
+            event
+                .validate_event_references(&app)
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("Files Added to Folder Event node")
+        );
     }
 
     async fn teams_fixture(mode: crate::flow::board::ExecutionMode) -> (crate::app::App, Event) {

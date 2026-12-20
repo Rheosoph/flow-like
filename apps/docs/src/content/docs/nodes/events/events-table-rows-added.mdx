@@ -1,0 +1,24 @@
+---
+title: "Rows Added to Table Event Node"
+description: "Rows Added to Table Event Flow-Like node: Run a server workflow when rows are added to a table of this app, instead of checking the table on a schedule."
+sidebar:
+  label: "Rows Added to Table Event"
+head:
+  - tag: meta
+    attrs:
+      name: keywords
+      content: "Rows Added to Table Event, Rows Added to Table Event node, Flow-Like node, Flow-Like node catalog, workflow automation node, Events, data, events_table_rows_added, pins, schemas, effects"
+  - tag: meta
+    attrs:
+      property: article:section
+      content: "Events"
+  - tag: script
+    attrs:
+      type: application/ld+json
+    content: "{\"@context\":\"https://schema.org\",\"@type\":\"TechArticle\",\"headline\":\"Rows Added to Table Event Node\",\"name\":\"Rows Added to Table Event\",\"description\":\"Rows Added to Table Event Flow-Like node: Run a server workflow when rows are added to a table of this app, instead of checking the table on a schedule.\",\"url\":\"https://docs.flow-like.com/nodes/events/events-table-rows-added/\",\"isPartOf\":{\"@type\":\"CollectionPage\",\"name\":\"Flow-Like Node Catalog\",\"url\":\"https://docs.flow-like.com/nodes/overview/\"},\"about\":\"Events\",\"keywords\":\"Rows Added to Table Event, Rows Added to Table Event node, Flow-Like node, Flow-Like node catalog, workflow automation node, Events, data, events_table_rows_added, pins, schemas, effects\",\"programmingLanguage\":\"Rust\",\"mainEntity\":{\"@type\":\"SoftwareSourceCode\",\"name\":\"Rows Added to Table Event\",\"description\":\"Run a server workflow when rows are added to a table of this app, instead of checking the table on a schedule. Rows appended by flows and added in the Data Studio start it; updates, deletes, upserts and direct file writes do not. Rows a run of this Event adds never start it again. While a run is queued or running, further additions start one follow-up run when it ends, and an Event that starts more than 120 runs in an hour pauses until the hour ends. Read the rows you have not handled yet from the table, for example by a status column.\",\"codeSampleType\":\"Flow-Like node\",\"runtimePlatform\":\"Flow-Like\",\"programmingLanguage\":\"Rust\"}}"
+---
+
+import { NodeReference } from "../../../../components/node-docs/NodeReference";
+import { nodesBySlug } from "../../../../generated/catalog-nodes";
+
+<NodeReference node={nodesBySlug["nodes/events/events-table-rows-added"]} />

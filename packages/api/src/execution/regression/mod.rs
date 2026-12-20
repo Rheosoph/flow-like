@@ -1360,6 +1360,15 @@ fn replay_run_row(
         event_version: Set(None),
         nodes: Set(None),
         logs_count: Set(None),
+        logs_not_kept: Set(None),
+        execution_tier: Set(None),
+        host_kind: Set(None),
+        memory_peak_mb: Set(None),
+        memory_limit_mb: Set(None),
+        memory_exhausted: Set(None),
+        retry_of_run_id: Set(None),
+        retried_as_run_id: Set(None),
+        tier_change: Set(None),
     }
 }
 
@@ -2117,6 +2126,7 @@ mod tests {
             method: None,
             run_as_user_id: run_as.map(str::to_owned),
             run_as_released_at: None,
+            paused_reason: None,
         }
     }
 
@@ -2474,6 +2484,8 @@ mod tests {
             execution_mode: Default::default(),
             exposure: Default::default(),
             correlation_mappings: None,
+            keep_full_logs: false,
+            execution_tier: None,
         }
     }
 

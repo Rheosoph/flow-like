@@ -1772,6 +1772,20 @@ declare namespace video {
     function concat({ sources: Struct[], target: Struct }): { result: Struct, packetCount: int };
 
     /**
+     * Cuts clips, stills and sound tracks into one MP4 film, with subtitles and one WAV file per track beside it
+     * @node video_render_film @alias videoRenderFilm
+     * @param timeline — Clips, sound tracks and subtitles, with times in whole milliseconds
+     * @param target — Where to write the film, an .mp4 file
+     * @param settings (optional) — Size, frame rate, loudness and range. Empty renders 1920x1080 at 24 frames per second
+     * @returns result — The finished film
+     * @returns stems — One WAV file per sound track
+     * @returns report — Length, loudness, subtitle files and warnings
+     * @returns errorMessage — Why no film was written
+     * @impure has side effects / drives control flow
+     */
+    function renderFilm({ timeline: Struct, target: Struct, settings?: Struct }): { result: Struct, stems: Struct[], report: Struct, errorMessage: string };
+
+    /**
      * Trim a media file using a keyframe-aligned packet range
      * @node video_trim_keyframes @alias videoTrimKeyframes
      * @param source — Source media FlowPath

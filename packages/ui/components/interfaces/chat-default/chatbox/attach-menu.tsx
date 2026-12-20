@@ -70,19 +70,23 @@ export function availableAttachSources(
 	});
 }
 
-/** The composer's "+" menu: device capture, this chat's sources, then files and folders. */
-export function AttachMenu({
+export const ATTACH_SOURCE_ICONS = ICONS;
+
+/**
+ * The sources a "+" offers, their labels, and running one into the composer, for a "+" drawn
+ * elsewhere such as a phone sheet.
+ */
+export function useAttachSources({
 	fileUpload,
 	sources,
-	onFileUpload,
 	onAddFiles,
 	onInsertText,
-	icon = "plus",
-	triggerClassName,
-}: AttachMenuProps) {
+}: Pick<
+	AttachMenuProps,
+	"fileUpload" | "sources" | "onAddFiles" | "onInsertText"
+>) {
 	const { t } = useTranslation();
 	const deviceSources = useComposerCaptureStore((state) => state.sources);
-	const [open, setOpen] = useState(false);
 	const [busy, setBusy] = useState(false);
 
 	const available = useMemo(
@@ -120,7 +124,6 @@ export function AttachMenu({
 
 	const run = useCallback(
 		async (source: ComposerAttachSource) => {
-			setOpen(false);
 			setBusy(true);
 			try {
 				const result = await source.attach();
@@ -140,6 +143,28 @@ export function AttachMenu({
 		},
 		[label, onAddFiles, onInsertText, t],
 	);
+
+	return { available, busy, label, run };
+}
+
+/** The composer's "+" menu: device capture, this chat's sources, then files and folders. */
+export function AttachMenu({
+	fileUpload,
+	sources,
+	onFileUpload,
+	onAddFiles,
+	onInsertText,
+	icon = "plus",
+	triggerClassName,
+}: AttachMenuProps) {
+	const { t } = useTranslation();
+	const [open, setOpen] = useState(false);
+	const { available, busy, label, run } = useAttachSources({
+		fileUpload,
+		sources,
+		onAddFiles,
+		onInsertText,
+	});
 
 	if (!fileUpload && available.length === 0) return null;
 
@@ -180,7 +205,10 @@ export function AttachMenu({
 								key={source.kind}
 								type="button"
 								className={ITEM_CLASS}
-								onClick={() => void run(source)}
+								onClick={() => {
+									setOpen(false);
+									void run(source);
+								}}
 							>
 								<Icon className="size-4 shrink-0 text-muted-foreground" />
 								{label(source.kind)}

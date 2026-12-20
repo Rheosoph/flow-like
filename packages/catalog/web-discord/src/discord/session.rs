@@ -2,7 +2,7 @@
 
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic},
+    node::{Node, NodeEffect, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -193,6 +193,7 @@ impl NodeLogic for ToDiscordSessionNode {
             "Discord",
         );
         node.add_icon("/flow/icons/discord.svg");
+        node.set_effects(&[NodeEffect::UsesCredentials]);
 
         node.add_input_pin("exec_in", "Input", "Trigger", VariableType::Execution);
 

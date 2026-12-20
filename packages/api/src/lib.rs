@@ -65,6 +65,7 @@ pub mod db;
 pub mod deletion;
 pub(crate) mod devices;
 pub use devices::certificates::spawn_sweeper as spawn_device_certificate_sweeper;
+pub mod app_activity;
 pub mod error;
 pub mod execution_usage_rollup;
 pub(crate) mod instances;
@@ -79,6 +80,7 @@ pub mod payments;
 pub mod permission;
 pub mod publication;
 pub mod push_notifications;
+mod push_trigger;
 pub mod query;
 pub mod quota;
 #[cfg(test)]
@@ -125,8 +127,22 @@ pub mod auth {
 
 pub use sea_orm;
 
+const HOSTED_LOG_FILTER: &str = "warn,hosted_job_latency=info,quota_cleanup=info";
+
 pub fn warn_env_filter() -> EnvFilter {
-    env_filter_defaulting_to("warn")
+    env_filter_defaulting_to(HOSTED_LOG_FILTER)
+}
+
+#[test]
+fn hosted_log_filter_exposes_job_latency_and_cleanup_without_general_info() {
+    use tracing_subscriber::prelude::*;
+    let subscriber = tracing_subscriber::registry().with(EnvFilter::new(HOSTED_LOG_FILTER));
+    tracing::subscriber::with_default(subscriber, || {
+        assert!(tracing::enabled!(target: "hosted_job_latency", tracing::Level::INFO));
+        assert!(tracing::enabled!(target: "quota_cleanup", tracing::Level::INFO));
+        assert!(!tracing::enabled!(target: "aws_config", tracing::Level::INFO));
+        assert!(!tracing::enabled!(target: "flow_like_api", tracing::Level::INFO));
+    });
 }
 
 /// Filter for the long-running local API: our own `INFO` startup lines, with

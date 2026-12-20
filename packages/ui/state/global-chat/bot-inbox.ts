@@ -29,14 +29,25 @@ import {
 	FLUX_BOT_ID,
 	botConversationId,
 	conversationBotId,
+	conversationChatId,
+	currentConversationId,
+	isBotConversation,
 } from "./global-chat-bots";
 import { globalChatDb } from "./global-chat-db";
 import { useGlobalChatStore } from "./global-chat-store";
 import type { VoiceTranscript } from "./voice-turn";
 
 let inbox: IInboxState | null = null;
+/** Main chats by bot id, once resolved; a further chat names its inbox conversation itself. */
 const targets = new Map<string, BotHistoryTarget>();
 const resolving = new Map<string, Promise<BotHistoryTarget | null>>();
+
+/** A deleted main chat resolves again when next opened, so the inbox can reopen it. */
+export function forgetBotTarget(botId: string) {
+	targets.delete(botId);
+	resolving.delete(botId);
+	forgetBotConversation(botId);
+}
 
 /** The inbox the bot chats read their history from; null until the backend is known. */
 export function registerBotInbox(next: IInboxState | null) {
@@ -112,12 +123,36 @@ export function resolveBotTarget(
 	return pending;
 }
 
-/** The inbox target of a bot chat that already reads its history from the inbox. */
+/** A further chat's target: its session names the inbox conversation, which needs no resolving. */
+function furtherChatTarget(
+	botId: string,
+	chatId: string,
+): BotHistoryTarget | null {
+	return botChatInInbox(botId) ? { botId, conversationId: chatId } : null;
+}
+
+/** The inbox target of a bot chat session that already reads its history from the inbox. */
 export function activeBotTarget(
 	conversationId: string,
 ): BotHistoryTarget | null {
 	const botId = conversationBotId(conversationId);
-	return botId ? (targets.get(botId) ?? null) : null;
+	if (!botId) return null;
+	const chatId = conversationChatId(conversationId);
+	return chatId
+		? furtherChatTarget(botId, chatId)
+		: (targets.get(botId) ?? null);
+}
+
+/** The inbox target of any bot chat session: the main chat resolves, a further chat names its own. */
+export function resolveChatTarget(
+	conversationId: string,
+): Promise<BotHistoryTarget | null> {
+	const botId = conversationBotId(conversationId);
+	if (!botId) return Promise.resolve(null);
+	const chatId = conversationChatId(conversationId);
+	return chatId
+		? Promise.resolve(furtherChatTarget(botId, chatId))
+		: resolveBotTarget(botId);
 }
 
 /**
@@ -128,10 +163,19 @@ export function activeBotTarget(
 export async function ensureBotTarget(
 	conversationId: string,
 ): Promise<BotHistoryTarget | null> {
-	const known = activeBotTarget(conversationId);
-	if (known) return known;
-	const botId = conversationBotId(conversationId);
-	return botId ? resolveBotTarget(botId) : null;
+	return activeBotTarget(conversationId) ?? resolveChatTarget(conversationId);
+}
+
+/**
+ * The session of a bot chat: a session id names itself; a bot id names the bot's chat on screen
+ * when one of its chats is, else its main chat.
+ */
+export function botChatSession(chat: string): string {
+	if (isBotConversation(chat)) return chat;
+	const active = currentConversationId(
+		useGlobalChatStore.getState().activeConversationId,
+	);
+	return conversationBotId(active) === chat ? active : botConversationId(chat);
 }
 
 /** The message a run answers in the bot's inbox: the run stores its reply there as the bot. */
@@ -274,8 +318,14 @@ export function webInteractiveBody(ref: InteractiveRef | null):
 		: {};
 }
 
-function liveTarget(botId: string): BotHistoryTarget | null {
-	return inbox ? (targets.get(botId) ?? null) : null;
+/** The inbox target of a chat (a session id, or a bot id for its chat on screen) and its session. */
+function liveTarget(
+	chat: string,
+): { target: BotHistoryTarget; sessionId: string } | null {
+	if (!inbox) return null;
+	const sessionId = botChatSession(chat);
+	const target = activeBotTarget(sessionId);
+	return target ? { target, sessionId } : null;
 }
 
 function chatIsBusy(conversationId: string): boolean {
@@ -283,46 +333,43 @@ function chatIsBusy(conversationId: string): boolean {
 	return state.activeConversationId !== conversationId || state.isStreaming;
 }
 
-/** Puts the part of the bot's history around `seq` on screen; false while a reply streams or another chat is open. */
-export async function jumpBotChat(
-	botId: string,
-	seq: number,
-): Promise<boolean> {
-	const target = liveTarget(botId);
+/**
+ * Puts the part of the chat's history around `seq` on screen; false while a reply streams or
+ * another chat is open. `chat` is a session id, or a bot id for that bot's chat on screen.
+ */
+export async function jumpBotChat(chat: string, seq: number): Promise<boolean> {
+	const live = liveTarget(chat);
 	const backend = inbox;
-	const sessionId = botConversationId(botId);
-	if (!target || !backend || chatIsBusy(sessionId)) return false;
-	const page = await loadAround(backend, target, sessionId, seq);
-	useBotHistoryStore.getState().show(botId, page, true);
-	useGlobalChatStore.getState().loadConversation(sessionId, page.messages);
+	if (!live || !backend || chatIsBusy(live.sessionId)) return false;
+	const page = await loadAround(backend, live.target, live.sessionId, seq);
+	useBotHistoryStore.getState().show(live.sessionId, page, true);
+	useGlobalChatStore.getState().loadConversation(live.sessionId, page.messages);
 	return true;
 }
 
-/** Puts the newest messages of the bot's history back on screen. */
-export async function showLatestBotChat(botId: string): Promise<boolean> {
-	const target = liveTarget(botId);
+/** Puts the newest messages of the chat's history back on screen. */
+export async function showLatestBotChat(chat: string): Promise<boolean> {
+	const live = liveTarget(chat);
 	const backend = inbox;
-	const sessionId = botConversationId(botId);
-	if (!target || !backend || chatIsBusy(sessionId)) return false;
-	const page = await loadLatest(backend, target, sessionId);
-	useBotHistoryStore.getState().show(botId, page, false);
-	useGlobalChatStore.getState().loadConversation(sessionId, page.messages);
+	if (!live || !backend || chatIsBusy(live.sessionId)) return false;
+	const page = await loadLatest(backend, live.target, live.sessionId);
+	useBotHistoryStore.getState().show(live.sessionId, page, false);
+	useGlobalChatStore.getState().loadConversation(live.sessionId, page.messages);
 	return true;
 }
 
 /** Adds the page before the oldest message on screen; false at the start of the history. */
-export async function showOlderBotChat(botId: string): Promise<boolean> {
-	const target = liveTarget(botId);
+export async function showOlderBotChat(chat: string): Promise<boolean> {
+	const live = liveTarget(chat);
 	const backend = inbox;
-	const olderTo = useBotHistoryStore.getState().views[botId]?.olderTo;
-	const sessionId = botConversationId(botId);
-	if (!target || !backend || olderTo == null || chatIsBusy(sessionId)) {
-		return false;
-	}
-	const page = await loadOlder(backend, target, sessionId, olderTo);
+	if (!live || !backend) return false;
+	const { sessionId } = live;
+	const olderTo = useBotHistoryStore.getState().views[sessionId]?.olderTo;
+	if (olderTo == null || chatIsBusy(sessionId)) return false;
+	const page = await loadOlder(backend, live.target, sessionId, olderTo);
 	const shown = useGlobalChatStore.getState().messages;
 	const known = new Set(shown.map((message) => message.id));
-	useBotHistoryStore.getState().prepend(botId, page);
+	useBotHistoryStore.getState().prepend(sessionId, page);
 	useGlobalChatStore
 		.getState()
 		.loadConversation(sessionId, [
@@ -332,25 +379,25 @@ export async function showOlderBotChat(botId: string): Promise<boolean> {
 	return true;
 }
 
-/** The bot's summaries for the jump list; empty where the bot has no inbox history. */
-export async function loadBotSegments(botId: string) {
-	const target = liveTarget(botId);
+/** The chat's summaries for the jump list; empty where it has no inbox history. */
+export async function loadBotSegments(chat: string) {
+	const live = liveTarget(chat);
 	const backend = inbox;
-	if (!target || !backend) return [];
-	return loadJumpList(backend, target);
+	if (!live || !backend) return [];
+	return loadJumpList(backend, live.target);
 }
 
-/** Writes a "New topic" marker into the bot's history; false where it has no inbox history. */
+/** Writes a "New topic" marker into the chat's history; false where it has no inbox history. */
 export async function startBotTopic(
-	botId: string,
+	chat: string,
 	title?: string,
 ): Promise<boolean> {
-	const target = liveTarget(botId);
+	const live = liveTarget(chat);
 	const backend = inbox;
-	if (!target || !backend) return false;
-	const entry = await startNewTopic(backend, target, title);
+	if (!live || !backend) return false;
+	const entry = await startNewTopic(backend, live.target, title);
 	if (typeof entry.seq === "number") {
-		useBotHistoryStore.getState().noteTopic(botId, {
+		useBotHistoryStore.getState().noteTopic(live.sessionId, {
 			seq: entry.seq,
 			title: title?.trim() || null,
 			at: Date.parse(entry.created_at) || Date.now(),
@@ -359,7 +406,7 @@ export async function startBotTopic(
 	return true;
 }
 
-/** Whether the bot's chat on screen reads its history from the inbox. */
-export function botHasInboxHistory(botId: string): boolean {
-	return liveTarget(botId) !== null;
+/** Whether the chat (a session id, or a bot id for its chat on screen) reads its history from the inbox. */
+export function botHasInboxHistory(chat: string): boolean {
+	return liveTarget(chat) !== null;
 }

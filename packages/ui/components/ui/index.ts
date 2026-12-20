@@ -57,6 +57,7 @@ export * from "./popover";
 export * from "./portal-container";
 export * from "./progress";
 export * from "./progress-toast";
+export * from "./flow-toast";
 export * from "./radio-group";
 export * from "./relative-time";
 export * from "./resizable";

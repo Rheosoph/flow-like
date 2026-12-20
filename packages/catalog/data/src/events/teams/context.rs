@@ -2,7 +2,7 @@ use super::{add_session_pin, session_id, teams_node};
 use crate::data::path::FlowPath;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeEffect, NodeLogic},
     pin::{PinOptions, ValueType},
     variable::VariableType,
 };
@@ -254,15 +254,8 @@ impl NodeLogic for TeamsContextNode {
             "Teams Context",
             "Read the conversation, user, team, channel, meeting and message details of a Teams Chat Event",
             "context",
-            NodeScores::new()
-                .set_privacy(5)
-                .set_security(8)
-                .set_performance(10)
-                .set_governance(7)
-                .set_reliability(9)
-                .set_cost(10)
-                .build(),
         );
+        node.set_effects(&[NodeEffect::UntrustedInput]);
         node.set_version(1);
         add_session_pin(&mut node, "Local Session from the Teams Chat Event");
         node.add_output_pin(

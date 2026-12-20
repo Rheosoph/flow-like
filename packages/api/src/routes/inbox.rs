@@ -59,7 +59,7 @@ pub(crate) mod requests;
 pub mod retirement;
 pub mod segments;
 pub mod stars;
-mod summary;
+pub(crate) mod summary;
 mod targets;
 pub(crate) mod team_request;
 pub(crate) mod team_room;
@@ -81,6 +81,8 @@ mod bot_token_tests;
 mod concurrency_tests;
 #[cfg(test)]
 mod deletion_tests;
+#[cfg(test)]
+mod extra_chat_tests;
 #[cfg(test)]
 mod files_tests;
 #[cfg(test)]
@@ -151,6 +153,7 @@ const SEND_BODY_LIMIT: usize = MAX_CONVERSATION_MEMBERS * (MAX_ENVELOPE_BYTES + 
 
 pub fn routes() -> Router<AppState> {
     Router::new()
+        .route("/unread-total", get(conversations::unread_total))
         .route("/blocks", get(blocks::list_blocks))
         .route(
             "/blocks/{principal_id}",

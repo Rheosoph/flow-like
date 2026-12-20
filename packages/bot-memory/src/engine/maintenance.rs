@@ -6,7 +6,7 @@ use flow_like_types::tokio::time::Instant;
 
 use super::draft::SegmentDraft;
 use super::{DeletionReport, MemoryEngine};
-use crate::facts::{Evidence, Fact, evidence_trust};
+use crate::facts::{Fact, evidence_trust};
 use crate::model::{FactSource, Role, Seq, SeqSpan};
 use crate::summary::{
     SegmentSummary, SpanSummaryInput, consolidate, merge_summaries, summarize_span,
@@ -91,13 +91,15 @@ impl MemoryEngine {
         Ok(report)
     }
 
-    /// Plans evidence removal and recalculates trust from the surviving history.
+    /// Plans evidence removal and recalculates trust from the surviving history. Only this
+    /// chat's positions are deleted; evidence from other chats survives with its recorded trust.
     async fn prepare_evidence_removal(
         &self,
         deleted: &BTreeSet<Seq>,
         reader: &dyn HistoryReader,
         report: &mut DeletionReport,
     ) -> Result<EvidenceChanges> {
+        let chat = self.stores.facts.chat();
         let seqs: Vec<Seq> = deleted.iter().copied().collect();
         let mut roles: HashMap<Seq, Option<Role>> = HashMap::new();
         let mut gone = Vec::new();
@@ -107,14 +109,14 @@ impl MemoryEngine {
             let mut remaining = fact.clone();
             remaining
                 .evidence
-                .retain(|evidence| !deleted.contains(&evidence.seq));
+                .retain(|evidence| !(evidence.is_in(chat) && deleted.contains(&evidence.seq)));
             let trust = self
-                .remaining_trust(&remaining.evidence, reader, &mut roles)
+                .remaining_trust(&remaining, chat, reader, &mut roles)
                 .await?;
             let unsupported = remaining.evidence.iter().all(|evidence| evidence.partial)
                 || (fact.kind.is_personal() && trust != Some(FactSource::UserStated));
             if unsupported {
-                remine.extend(remaining.evidence_seqs());
+                remine.extend(remaining.evidence_seqs_in(chat));
                 report.facts_deleted.push(fact.id.clone());
                 gone.push(fact);
             } else {
@@ -132,15 +134,22 @@ impl MemoryEngine {
         })
     }
 
-    /// The most trust any surviving evidence carries, based on its history role.
+    /// The most trust any surviving evidence carries: by its history role in `chat`, and by its
+    /// recorded trust (else the fact's) for another chat's evidence, whose history this reader
+    /// cannot see.
     async fn remaining_trust(
         &self,
-        evidence: &[Evidence],
+        fact: &Fact,
+        chat: Option<&str>,
         reader: &dyn HistoryReader,
         roles: &mut HashMap<Seq, Option<Role>>,
     ) -> Result<Option<FactSource>> {
         let mut best = None;
-        for evidence in evidence {
+        for evidence in &fact.evidence {
+            if !evidence.is_in(chat) {
+                best = best.max(Some(evidence.trust.unwrap_or(fact.source)));
+                continue;
+            }
             let role = match roles.get(&evidence.seq) {
                 Some(role) => *role,
                 None => {

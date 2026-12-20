@@ -4,7 +4,7 @@ use crate::data::providers::util::{
 use flow_like::flow::{
     board::Board,
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores, remove_pin_by_name},
+    node::{Node, NodeLogic, remove_pin_by_name},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -200,14 +200,6 @@ impl NodeLogic for AwsProviderNode {
         .set_schema::<AwsProvider>()
         .set_options(PinOptions::new().set_enforce_schema(true).build());
 
-        node.scores = Some(NodeScores {
-            privacy: 5,
-            security: 7,
-            performance: 10,
-            governance: 8,
-            reliability: 9,
-            cost: 10,
-        });
         node
     }
 

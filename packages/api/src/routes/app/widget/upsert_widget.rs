@@ -134,6 +134,17 @@ pub async fn upsert_widget(
     Path((app_id, widget_id)): Path<(String, String)>,
     Json(widget_data): Json<WidgetUpsert>,
 ) -> Result<Json<Widget>, ApiError> {
+    save_widget(state, user, app_id, widget_id, widget_data, None).await
+}
+
+pub(crate) async fn save_widget(
+    state: AppState,
+    user: AppUser,
+    app_id: String,
+    widget_id: String,
+    widget_data: WidgetUpsert,
+    reviewed: Option<&flow_like::app::upstream::Snapshot>,
+) -> Result<Json<Widget>, ApiError> {
     ensure_permission!(user, &app_id, &state, RolePermissions::WriteWidgets);
 
     if widget_id.is_empty() || app_id.is_empty() {
@@ -156,6 +167,28 @@ pub async fn upsert_widget(
     }
     let widget_id = widget.id.clone();
 
+    let guard = super::widget_mutation_guard(&state, &widget_id).await?;
+    if let Some(before) = reviewed {
+        let expected = before.widgets.get(&widget_id);
+        let row = widget::Entity::find_by_id(&widget_id)
+            .one(&state.db)
+            .await?;
+        if row.as_ref().is_some_and(|row| row.app_id != app_id)
+            || row.is_some() != expected.is_some()
+        {
+            return Err(ApiError::conflict("The widget changed after review."));
+        }
+        let store = state
+            .master_credentials()
+            .await?
+            .to_store(true)
+            .await?
+            .as_generic();
+        flow_like::app::upstream::verify_widget(store, &app_id, &widget_id, expected)
+            .await
+            .map_err(|_| ApiError::conflict("The widget changed after review."))?;
+    }
+    guard.ensure_held()?;
     app.save_widget(&widget).await?;
 
     let version = widget.version.map(|v| format!("{}.{}.{}", v.0, v.1, v.2));
@@ -198,6 +231,7 @@ pub async fn upsert_widget(
         app.save().await?;
     }
 
+    guard.release().await;
     audit_branch!(
         state,
         user,

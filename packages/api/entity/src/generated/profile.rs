@@ -54,6 +54,8 @@ pub struct Model {
     pub hubs: Option<crate::json_types::StringList>,
     #[sea_orm(column_name = "hiddenBots", column_type = "JsonBinary", nullable)]
     pub hidden_bots: Option<crate::json_types::StringList>,
+    #[sea_orm(column_name = "pinnedBots", column_type = "JsonBinary", nullable)]
+    pub pinned_bots: Option<crate::json_types::StringList>,
     #[sea_orm(
         belongs_to,
         from = "user_id",

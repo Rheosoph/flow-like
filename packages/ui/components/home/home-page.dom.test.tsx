@@ -3,7 +3,7 @@ import {
 	QueryClientProvider,
 	focusManager,
 } from "@tanstack/react-query";
-import { act } from "react";
+import { type ReactNode, act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HomeEditorProps } from "./home-editor";
@@ -20,6 +20,9 @@ const fixture = vi.hoisted(() => ({
 		home_layout: null as IHomeLayout | null,
 	},
 	editorProps: null as HomeEditorProps | null,
+	homeMode: "dashboard" as "chat" | "dashboard",
+	phone: false,
+	phoneTab: null as "apps" | null,
 	pendingLayout: null as IHomeLayout | null,
 	saveError: undefined as unknown,
 	getProfile: vi.fn(),
@@ -46,6 +49,28 @@ vi.mock("../../state/backend-state", () => {
 });
 vi.mock("../../state/bot-den", () => ({
 	useRequestBotDen: () => {},
+}));
+vi.mock("./chat-start/use-home-mode", () => ({
+	useHomeMode: () => ({
+		mode: fixture.homeMode,
+		tab: fixture.phoneTab ?? fixture.homeMode,
+		setMode: () => {},
+		botParam: null,
+	}),
+}));
+vi.mock("./chat-start/home-mode-switch", () => ({
+	HomeModeSwitch: () => <span>Mode switch</span>,
+}));
+vi.mock("../../hooks/use-mobile", () => ({
+	useIsMobile: () => fixture.phone,
+}));
+vi.mock("./chat-start/phone-apps-hub", () => ({
+	PhoneAppsHub: () => <section aria-label="Apps hub" />,
+}));
+vi.mock("./chat-start/chat-start-page", () => ({
+	ChatStartPage: ({ modeSwitch }: { modeSwitch: ReactNode }) => (
+		<section aria-label="Chat start page">{modeSwitch}</section>
+	),
 }));
 
 // Keep the real page and QueryClient so focus events and failed reads exercise
@@ -103,6 +128,9 @@ beforeEach(() => {
 	vi.useFakeTimers({ toFake: ["Date"] });
 	focusManager.setFocused(true);
 	fixture.editorProps = null;
+	fixture.homeMode = "dashboard";
+	fixture.phone = false;
+	fixture.phoneTab = null;
 	fixture.pendingLayout = layout("Saved changes");
 	fixture.saveError = undefined;
 	fixture.profile.home_layout = layout("Original personal home");
@@ -321,5 +349,76 @@ describe("HomePage synchronized layout queries", () => {
 		await act(async () => finishRead(stale));
 		expect(output("Rendered layout")).toBe("Saved changes");
 		expect(fixture.saveError).toBeUndefined();
+	});
+});
+
+describe("HomePage modes", () => {
+	it("opens the chat start page without loading the dashboard", async () => {
+		fixture.homeMode = "chat";
+		await act(async () => {
+			root.render(
+				<QueryClientProvider client={client}>
+					<HomePage />
+				</QueryClientProvider>,
+			);
+		});
+		await settled(() =>
+			expect(
+				container.querySelector('section[aria-label="Chat start page"]')
+					?.textContent,
+			).toBe("Mode switch"),
+		);
+		expect(fixture.editorProps).toBeNull();
+		expect(fixture.getProfile).not.toHaveBeenCalled();
+	});
+
+	it("shows the switch above the dashboard and hides it while customizing", async () => {
+		await renderPage();
+		expect(container.textContent).toContain("Mode switch");
+		await act(async () => button("Edit").click());
+		expect(container.textContent).not.toContain("Mode switch");
+		await act(async () => button("Discard").click());
+		expect(container.textContent).toContain("Mode switch");
+	});
+});
+
+describe("HomePage on a phone", () => {
+	async function renderPhone() {
+		fixture.phone = true;
+		await act(async () => {
+			root.render(
+				<QueryClientProvider client={client}>
+					<HomePage />
+				</QueryClientProvider>,
+			);
+		});
+	}
+
+	it("opens the chat start page without the switch, which the shell's tabs replace", async () => {
+		fixture.homeMode = "chat";
+		await renderPhone();
+		await settled(() =>
+			expect(
+				container.querySelector('section[aria-label="Chat start page"]'),
+			).not.toBeNull(),
+		);
+		expect(container.textContent).not.toContain("Mode switch");
+	});
+
+	it("shows the dashboard without the switch", async () => {
+		await renderPhone();
+		await settled(() => expect(fixture.editorProps).not.toBeNull());
+		expect(container.textContent).not.toContain("Mode switch");
+	});
+
+	it("opens the Apps tab from ?mode=apps", async () => {
+		fixture.phoneTab = "apps";
+		await renderPhone();
+		await settled(() =>
+			expect(
+				container.querySelector('section[aria-label="Apps hub"]'),
+			).not.toBeNull(),
+		);
+		expect(fixture.getProfile).not.toHaveBeenCalled();
 	});
 });

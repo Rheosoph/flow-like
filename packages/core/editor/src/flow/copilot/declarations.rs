@@ -502,6 +502,11 @@ static DECLARATION_FILES: &[DeclarationFileSource] = &[
         content: include_str!("../../../../../ast/flow.d/processing.flow.d"),
     },
     DeclarationFileSource {
+        path: "realtime.flow.d",
+        stem: "realtime",
+        content: include_str!("../../../../../ast/flow.d/realtime.flow.d"),
+    },
+    DeclarationFileSource {
         path: "streaming.flow.d",
         stem: "streaming",
         content: include_str!("../../../../../ast/flow.d/streaming.flow.d"),

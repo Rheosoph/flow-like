@@ -1,6 +1,6 @@
 use flow_like::flow::{
     execution::{LogLevel, context::ExecutionContext},
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -268,16 +268,7 @@ impl NodeLogic for AtlassianApiTokenProviderNode {
         .set_schema::<AtlassianProvider>()
         .set_options(PinOptions::new().set_enforce_schema(true).build());
 
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(6)
-                .set_security(7)
-                .set_performance(8)
-                .set_governance(7)
-                .set_reliability(9)
-                .set_cost(10)
-                .build(),
-        );
+        node.set_effects(crate::data::atlassian::PROVIDER_EFFECTS);
 
         node
     }
@@ -386,16 +377,7 @@ impl NodeLogic for AtlassianOAuthProviderNode {
             ],
         );
 
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(6)
-                .set_security(8)
-                .set_performance(7)
-                .set_governance(7)
-                .set_reliability(8)
-                .set_cost(7)
-                .build(),
-        );
+        node.set_effects(crate::data::atlassian::PROVIDER_EFFECTS);
 
         node
     }

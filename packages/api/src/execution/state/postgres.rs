@@ -18,8 +18,8 @@ use flow_like_storage::{
 };
 use futures::{StreamExt, TryStreamExt, stream};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, Condition, DatabaseConnection, DbErr, EntityTrait, QueryFilter,
-    QueryOrder, QuerySelect, Select, Set, sea_query::OnConflict,
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DbErr,
+    EntityTrait, QueryFilter, QueryOrder, QuerySelect, Select, Set, sea_query::OnConflict,
 };
 use std::{collections::HashSet, sync::Arc};
 
@@ -403,59 +403,70 @@ impl PostgresStateStore {
         summary: Option<&crate::execution::run_summary::RunSummary>,
         read_back: bool,
     ) -> Result<MirroredRun, StateStoreError> {
-        let mut model = run_mirror_model(run);
-        if let Some(summary) = summary {
-            summary.apply_to(&mut model);
-        }
-        let update = run_mirror_update_with_model(run, model);
-        let applied = if read_back {
-            update
-                .exec_with_returning(self.db.as_ref())
-                .await
-                .map_err(|error| StateStoreError::Database(error.to_string()))?
-                .into_iter()
-                .next()
-                .map(Some)
-        } else {
-            let result = update
-                .exec(self.db.as_ref())
-                .await
-                .map_err(|error| StateStoreError::Database(error.to_string()))?;
-            (result.rows_affected > 0).then_some(None)
-        };
-        if let Some(row) = applied {
-            return Ok(MirroredRun::Applied(row));
-        }
+        mirror_run_update_in(self.db.as_ref(), run, summary, read_back).await
+    }
+}
 
-        // A retried callback may find a terminal SQL row, while an out-of-order
-        // non-terminal callback may find a newer mutable row. Both are safe
-        // no-ops. Other zero-row results indicate a lost or inconsistent
-        // canonical handoff and must remain retryable.
-        let accepted_updated_at = ts_to_datetime(run.updated_at);
-        match crate::execution::run_summary::without_nodes(
-            execution_run::Entity::find_by_id(&run.id)
-                .filter(execution_run::Column::AppId.eq(&run.app_id)),
-        )
-        .one(self.db.as_ref())
-        .await
-        .map_err(|error| StateStoreError::Database(error.to_string()))?
+/// [`PostgresStateStore::mirror_run_update_with_summary`] on any connection, so a caller can
+/// commit the mirror together with writes of its own.
+pub async fn mirror_run_update_in<C: ConnectionTrait>(
+    db: &C,
+    run: &ExecutionRunRecord,
+    summary: Option<&crate::execution::run_summary::RunSummary>,
+    read_back: bool,
+) -> Result<MirroredRun, StateStoreError> {
+    let mut model = run_mirror_model(run);
+    if let Some(summary) = summary {
+        summary.apply_to(&mut model);
+    }
+    let update = run_mirror_update_with_model(run, model);
+    let applied = if read_back {
+        update
+            .exec_with_returning(db)
+            .await
+            .map_err(|error| StateStoreError::Database(error.to_string()))?
+            .into_iter()
+            .next()
+            .map(Some)
+    } else {
+        let result = update
+            .exec(db)
+            .await
+            .map_err(|error| StateStoreError::Database(error.to_string()))?;
+        (result.rows_affected > 0).then_some(None)
+    };
+    if let Some(row) = applied {
+        return Ok(MirroredRun::Applied(row));
+    }
+
+    // A retried callback may find a terminal SQL row, while an out-of-order
+    // non-terminal callback may find a newer mutable row. Both are safe
+    // no-ops. Other zero-row results indicate a lost or inconsistent
+    // canonical handoff and must remain retryable.
+    let accepted_updated_at = ts_to_datetime(run.updated_at);
+    match crate::execution::run_summary::without_nodes(
+        execution_run::Entity::find_by_id(&run.id)
+            .filter(execution_run::Column::AppId.eq(&run.app_id)),
+    )
+    .one(db)
+    .await
+    .map_err(|error| StateStoreError::Database(error.to_string()))?
+    {
+        Some(existing)
+            if accepted_mirror_is_obsolete(
+                &existing.status,
+                existing.updated_at,
+                run,
+                accepted_updated_at,
+            ) =>
         {
-            Some(existing)
-                if accepted_mirror_is_obsolete(
-                    &existing.status,
-                    existing.updated_at,
-                    run,
-                    accepted_updated_at,
-                ) =>
-            {
-                Ok(MirroredRun::Obsolete)
-            }
-            Some(_) => Err(StateStoreError::Database(format!(
-                "canonical SQL run '{}' rejected an accepted state-store update",
-                run.id
-            ))),
-            None => Err(StateStoreError::NotFound),
+            Ok(MirroredRun::Obsolete)
         }
+        Some(_) => Err(StateStoreError::Database(format!(
+            "canonical SQL run '{}' rejected an accepted state-store update",
+            run.id
+        ))),
+        None => Err(StateStoreError::NotFound),
     }
 }
 
@@ -950,6 +961,15 @@ impl ExecutionStateStore for PostgresStateStore {
             event_version: Set(None),
             nodes: Set(None),
             logs_count: Set(None),
+            logs_not_kept: Set(None),
+            execution_tier: Set(None),
+            host_kind: Set(None),
+            memory_peak_mb: Set(None),
+            memory_limit_mb: Set(None),
+            memory_exhausted: Set(None),
+            retry_of_run_id: Set(None),
+            retried_as_run_id: Set(None),
+            tier_change: Set(None),
         };
 
         let result = model

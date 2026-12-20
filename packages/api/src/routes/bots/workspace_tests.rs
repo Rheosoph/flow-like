@@ -794,6 +794,21 @@ fn a_bot_chat_turn_runs_in_its_workspace() {
     assert!(loaded < placed);
 }
 
+#[test]
+fn mail_to_a_bot_saves_its_files_in_a_workspace_made_on_first_use() {
+    let store = body(
+        include_str!("../../mail_ingress/bot.rs"),
+        "async fn store_files(",
+    );
+    let made = position(
+        store,
+        "bot_workspace(state, &bot.owner_id, &bot.id, \"mail\")",
+        "store_files",
+    );
+    let saved = position(store, "save_files(&store, &workspace", "store_files");
+    assert!(made < saved);
+}
+
 /// PostgreSQL checks of what SQLite can't show: first uses racing under the bot's lock with commit
 /// conflicts injected the way DSQL raises them, and the owner's capacity. Each test makes its own
 /// database next to the one the URL names: `FLOW_LIKE_TEST_DATABASE_URL=postgres://… cargo test -p

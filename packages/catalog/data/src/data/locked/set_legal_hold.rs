@@ -29,7 +29,7 @@ impl NodeLogic for LockedSetLegalHoldNode {
             "Set Locked File Legal Hold",
             "Places or lifts a legal hold on a locked version. A held version cannot be deleted even after its retention ends; needs app admin rights and a provider with legal hold support",
             "setLegalHold",
-            5,
+            super::WRITES,
         );
         add_item_id_pin(&mut node, "ID of the locked file");
         add_text_pin(

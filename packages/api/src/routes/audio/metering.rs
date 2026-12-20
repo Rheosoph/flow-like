@@ -203,6 +203,7 @@ pub(super) fn rate(
         serving_request_micro_usd: 1,
         max_request_ms: MAX_REQUEST_MS,
         routed_models: Default::default(),
+        modalities: Default::default(),
     };
     rate.validate()?;
     Ok(rate)

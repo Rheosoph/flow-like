@@ -206,15 +206,12 @@
 				"category": {
 					"type": "string"
 				},
-				"scores": {
-					"anyOf": [
-						{
-							"$ref": "#/$defs/NodeScores"
-						},
-						{
-							"type": "null"
-						}
-					]
+				"effects": {
+					"description": "What the node does to data or the outside world when it runs. Absent on nodes that never declared any.",
+					"type": ["array", "null"],
+					"items": {
+						"$ref": "#/$defs/NodeEffect"
+					}
 				},
 				"pins": {
 					"type": "object",
@@ -337,54 +334,69 @@
 				"pins"
 			]
 		},
-		"NodeScores": {
-			"description": "Represents quality metrics for a node, with scores ranging from 0 to 10 (low - high).\nHigher values indicate higher risk/impact in the given category. Use 0 for \"none/low\"\nand 10 for \"very high\".\n\n# Score Categories\n* `privacy` - Measures data protection and confidentiality (0 low - 10 high).\n* `security` - Assesses resistance against potential attacks and exposure (0 low - 10 high).\n* `performance` - Evaluates computational efficiency and speed. Higher means worse performance.\n* `governance` - Indicates compliance and auditability with policies and regulations.\n* `reliability` - Measures stability, error rates and recoverability.\n* `cost` - Represents resource/cost impact for running this node.",
-			"type": "object",
-			"properties": {
-				"privacy": {
-					"type": "integer",
-					"format": "uint8",
-					"minimum": 0,
-					"maximum": 255
+		"NodeEffect": {
+			"description": "What a node does to data or the outside world when it runs. Declared once per node type in `get_node()`; governance derives every board finding from these facts plus context (which model, which data, which controls), never from per-node grades.",
+			"oneOf": [
+				{
+					"description": "Sends its inputs to an AI model.",
+					"type": "string",
+					"const": "model_call"
 				},
-				"security": {
-					"type": "integer",
-					"format": "uint8",
-					"minimum": 0,
-					"maximum": 255
+				{
+					"description": "Sends data to an external system: HTTP, sockets, SaaS APIs, cloud storage.",
+					"type": "string",
+					"const": "network_egress"
 				},
-				"performance": {
-					"type": "integer",
-					"format": "uint8",
-					"minimum": 0,
-					"maximum": 255
+				{
+					"description": "Delivers a message to people: mail, chat, Teams, Telegram, Discord, notifications.",
+					"type": "string",
+					"const": "sends_message"
 				},
-				"governance": {
-					"type": "integer",
-					"format": "uint8",
-					"minimum": 0,
-					"maximum": 255
+				{
+					"description": "Brings content the organization does not control into the flow: web pages, inbound mail, chat or HTTP requests, uploaded files, third-party API responses.",
+					"type": "string",
+					"const": "untrusted_input"
 				},
-				"reliability": {
-					"type": "integer",
-					"format": "uint8",
-					"minimum": 0,
-					"maximum": 255
+				{
+					"description": "Reads stored business data: tables, databases, files, SaaS records.",
+					"type": "string",
+					"const": "reads_data"
 				},
-				"cost": {
-					"type": "integer",
-					"format": "uint8",
-					"minimum": 0,
-					"maximum": 255
+				{
+					"description": "Creates, changes or deletes stored data or external records.",
+					"type": "string",
+					"const": "writes_data"
+				},
+				{
+					"description": "Runs code that is generated or supplied at run time.",
+					"type": "string",
+					"const": "executes_code"
+				},
+				{
+					"description": "Operates the computer, a browser or a device.",
+					"type": "string",
+					"const": "controls_system"
+				},
+				{
+					"description": "Uses credentials, tokens or OAuth grants.",
+					"type": "string",
+					"const": "uses_credentials"
+				},
+				{
+					"description": "Hands an agent tools whose behaviour is defined outside the board (MCP servers).",
+					"type": "string",
+					"const": "external_tools"
+				},
+				{
+					"description": "Removes personal data from what it outputs.",
+					"type": "string",
+					"const": "masks_personal_data"
+				},
+				{
+					"description": "Waits for a person to decide before the flow continues.",
+					"type": "string",
+					"const": "human_approval"
 				}
-			},
-			"required": [
-				"privacy",
-				"security",
-				"performance",
-				"governance",
-				"reliability",
-				"cost"
 			]
 		},
 		"Pin": {

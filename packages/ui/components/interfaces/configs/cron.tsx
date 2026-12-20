@@ -6,9 +6,23 @@ import { useEffect, useMemo, useState } from "react";
 
 import { CheckIcon, ChevronsUpDown, Clock } from "lucide-react";
 
+import { useInvoke } from "../../../hooks/use-invoke";
+import {
+	DEFAULT_BUSINESS_FROM,
+	DEFAULT_BUSINESS_TO,
+	applyBusinessHours,
+	clearBusinessHours,
+	hostedMinuteStep,
+	minCronIntervalSecs,
+	readBusinessHours,
+} from "../../../lib/cron-schedule";
 import { humanizeCron } from "../../../lib/cron-words";
+import { formatInterval } from "../../../lib/quota";
+import { IAppVisibility } from "../../../lib/schema/app/app";
 import { IEventExecutionMode } from "../../../lib/schema/flow/event";
 import { cn } from "../../../lib/utils";
+import { useBackend, useBackendReady } from "../../../state/backend-state";
+import { openUpgradeDialog } from "../../../state/upgrade-dialog-state";
 import {
 	Alert,
 	AlertDescription,
@@ -34,6 +48,7 @@ import {
 	SelectTrigger,
 	SelectValue,
 	Separator,
+	Switch,
 } from "../../ui";
 import { Calendar } from "../../ui/calendar";
 import type { IConfigInterfaceProps } from "../interfaces";
@@ -58,14 +73,52 @@ export type CronSink = {
 type Mode = "one_time" | "recurring";
 
 const QUICK_CRON_PRESETS = [
-	{ label: "Every 30 seconds", value: "*/30 * * * * *" },
-	{ label: "Every minute", value: "0 * * * * *" },
-	{ label: "Every 5 minutes", value: "0 */5 * * * *" },
-	{ label: "Hourly (:00)", value: "0 0 * * * *" },
-	{ label: "Daily 09:00", value: "0 0 9 * * *" },
-	{ label: "Weekdays 09:00", value: "0 0 9 * * 1-5" },
-	{ label: "Sundays 18:00", value: "0 0 18 * * 0" },
-];
+	{
+		key: "presetEvery30Seconds",
+		label: "Every 30 seconds",
+		value: "*/30 * * * * *",
+		seconds: 30,
+	},
+	{
+		key: "presetEveryMinute",
+		label: "Every minute",
+		value: "0 * * * * *",
+		seconds: 60,
+	},
+	{
+		key: "presetEvery5Minutes",
+		label: "Every 5 minutes",
+		value: "0 */5 * * * *",
+		seconds: 300,
+	},
+	{
+		key: "presetHourly",
+		label: "Hourly (:00)",
+		value: "0 0 * * * *",
+		seconds: 3_600,
+	},
+	{
+		key: "presetDaily0900",
+		label: "Daily 09:00",
+		value: "0 0 9 * * *",
+		seconds: 86_400,
+	},
+	{
+		key: "presetWeekdays0900",
+		label: "Weekdays 09:00",
+		value: "0 0 9 * * 1-5",
+		seconds: 86_400,
+	},
+	{
+		key: "presetSundays1800",
+		label: "Sundays 18:00",
+		value: "0 0 18 * * 0",
+		seconds: 604_800,
+	},
+] as const;
+
+const HOURS = Array.from({ length: 25 }, (_, h) => h);
+const hourLabel = (h: number) => `${String(h).padStart(2, "0")}:00`;
 
 /* -----------------------------------------------------------------------------
    Small Intl helpers (no date libs)
@@ -201,6 +254,7 @@ function formatRelativeTime(iso: string): string {
    Component
 ----------------------------------------------------------------------------- */
 export function CronJobConfig({
+	appId,
 	isEditing,
 	config,
 	onConfigUpdate,
@@ -338,6 +392,26 @@ export function CronJobConfig({
 		return getUnsupportedRemoteCronSeconds(expression);
 	}, [includesRemoteExecution, mode, expression]);
 
+	const backendReady = useBackendReady();
+	const [hosted, setHosted] = useState<HostedSchedule | undefined>();
+	const expressionInterval = useMemo(
+		() => minCronIntervalSecs(expression, timezone),
+		[expression, timezone],
+	);
+	// The hub keeps a schedule that runs no faster than the one it was loaded with.
+	const [loadedInterval] = useState(expressionInterval);
+	const planInterval = hosted?.plan;
+	const planMinSecs = mode === "recurring" ? (planInterval?.minSecs ?? 0) : 0;
+	const intervalTooShort =
+		planMinSecs > 0 &&
+		expressionInterval !== null &&
+		expressionInterval < planMinSecs &&
+		(loadedInterval === null || expressionInterval < loadedInterval);
+	const offsetStep =
+		hosted?.online && mode === "recurring"
+			? hostedMinuteStep(expression)
+			: null;
+
 	const setValue = (k: keyof CronSink | string, v: any) =>
 		onConfigUpdate?.({ ...(config as any), [k]: v });
 
@@ -375,6 +449,9 @@ export function CronJobConfig({
 
 	return (
 		<div className="w-full space-y-6">
+			{backendReady && supportsRemote && appId && (
+				<HostedScheduleProbe appId={appId} onResolve={setHosted} />
+			)}
 			{!section && (
 				<div className="space-y-1">
 					<h3 className="text-lg font-semibold">{t("cronJob", "Cron Job")}</h3>
@@ -728,6 +805,54 @@ export function CronJobConfig({
 								)}
 							</div>
 
+							{intervalTooShort &&
+								planInterval &&
+								expressionInterval !== null && (
+									<Alert variant="destructive">
+										<AlertTitle>
+											{t(
+												"scheduleFasterThanPlanTitle",
+												"This schedule is faster than your plan allows",
+											)}
+										</AlertTitle>
+										<AlertDescription className="space-y-2">
+											<p>
+												{t(
+													"scheduleFasterThanPlanDescription",
+													"Your plan runs hosted schedules at most once every {{limit}}, this one runs every {{interval}}. Pick a slower schedule, deploy the event to one of your devices or upgrade.",
+													{
+														limit: formatInterval(planInterval.minSecs),
+														interval: formatInterval(expressionInterval),
+													},
+												)}
+											</p>
+											<Button
+												type="button"
+												size="sm"
+												variant="outline"
+												onClick={() =>
+													openUpgradeDialog({
+														reason: "cron-interval",
+														quota: {
+															resource: "cron_interval",
+															scope: "account",
+															payerId: "",
+															plan: planInterval.plan,
+															used: 0,
+															reserved: 0,
+															requested: expressionInterval,
+															limit: planInterval.minSecs,
+															unit: "seconds",
+														},
+													})
+												}
+											>
+												{t("upgradePlan", "Upgrade plan")}
+											</Button>
+										</AlertDescription>
+									</Alert>
+								)}
+
 							<div className="space-y-2">
 								<Label>{t("quickPresets", "Quick presets")}</Label>
 								<div className="flex flex-wrap gap-2">
@@ -738,13 +863,29 @@ export function CronJobConfig({
 											variant="secondary"
 											size="sm"
 											onClick={() => setValue("expression", p.value)}
-											disabled={!isEditing}
+											disabled={!isEditing || p.seconds < planMinSecs}
 										>
-											{p.label}
+											{t(p.key, p.label)}
 										</Button>
 									))}
 								</div>
+								{planMinSecs > 0 &&
+									QUICK_CRON_PRESETS.some((p) => p.seconds < planMinSecs) && (
+										<p className="text-sm text-muted-foreground">
+											{t(
+												"presetsFasterThanPlanDisabled",
+												"Presets faster than once every {{interval}} are disabled on your plan.",
+												{ interval: formatInterval(planMinSecs) },
+											)}
+										</p>
+									)}
 							</div>
+
+							<BusinessHoursControl
+								expression={expression}
+								disabled={!isEditing}
+								onChange={(expr) => setValue("expression", expr)}
+							/>
 
 							<GuidedCronBuilder
 								disabled={!isEditing}
@@ -783,7 +924,17 @@ export function CronJobConfig({
 												);
 											})}
 										</ul>
-									) : (
+									) : null}
+									{isCronValid && offsetStep !== null && (
+										<p className="text-sm text-muted-foreground">
+											{t(
+												"hostedMinuteOffsetHint",
+												"On the hub, runs may start up to {{minutes}} minutes later than shown, at the same minute each time, so that schedules do not all start together.",
+												{ minutes: offsetStep - 1 },
+											)}
+										</p>
+									)}
+									{!isCronValid && (
 										<Alert variant="destructive">
 											<AlertTitle>
 												{t("invalidCron", "Invalid cron")}
@@ -827,6 +978,162 @@ export function CronJobConfig({
 						</>
 					)}
 				</>
+			)}
+		</div>
+	);
+}
+
+/* -----------------------------------------------------------------------------
+   Hosted schedule probe (only mounted where a backend and query client exist)
+----------------------------------------------------------------------------- */
+type PlanInterval = { plan: string; minSecs: number };
+/** The hub arms every recurring schedule of an online app, whatever its execution target. */
+type HostedSchedule = { online: boolean; plan?: PlanInterval };
+
+function HostedScheduleProbe({
+	appId,
+	onResolve,
+}: {
+	appId: string;
+	onResolve: (hosted: HostedSchedule | undefined) => void;
+}) {
+	const backend = useBackend();
+	const app = useInvoke(backend.appState.getApp, backend.appState, [appId]);
+	const pricing = useInvoke(
+		backend.userState.getPricing,
+		backend.userState,
+		[],
+	);
+	const online =
+		app.data !== undefined && app.data.visibility !== IAppVisibility.Offline;
+	const plan = (pricing.data?.current_tier ?? "").toUpperCase();
+	const minSecs = pricing.data?.tiers?.[plan]?.min_cron_interval_secs;
+
+	useEffect(() => {
+		onResolve(
+			online
+				? {
+						online,
+						plan:
+							plan && minSecs !== undefined && minSecs > 0
+								? { plan, minSecs }
+								: undefined,
+					}
+				: undefined,
+		);
+	}, [online, plan, minSecs, onResolve]);
+	return null;
+}
+
+/* -----------------------------------------------------------------------------
+   Business hours
+----------------------------------------------------------------------------- */
+function BusinessHoursControl({
+	expression,
+	disabled,
+	onChange,
+}: {
+	expression: string;
+	disabled: boolean;
+	onChange: (expression: string) => void;
+}) {
+	const { t } = useTranslation("interfaces");
+	const state = useMemo(() => readBusinessHours(expression), [expression]);
+	const [range, setRange] = useState({
+		from: DEFAULT_BUSINESS_FROM,
+		to: DEFAULT_BUSINESS_TO,
+	});
+	const hours = state.kind === "on" ? state.hours : range;
+	const unavailable = state.kind === "unavailable";
+
+	const update = (next: { from: number; to: number }) => {
+		setRange(next);
+		if (state.kind === "on") onChange(applyBusinessHours(expression, next));
+	};
+
+	return (
+		<div className="space-y-3 rounded-lg border p-4">
+			<div className="flex items-center justify-between gap-4">
+				<div className="space-y-1">
+					<Label htmlFor="cron_business_hours">
+						{t("businessHoursOnly", "Business hours only")}
+					</Label>
+					<p className="text-sm text-muted-foreground">
+						{unavailable
+							? t(
+									"businessHoursUnavailable",
+									"Available when the hour is a single value, a range or *, and the weekday is * or 1-5.",
+								)
+							: t(
+									"businessHoursDescription",
+									"Runs Monday to Friday between the selected hours.",
+								)}
+					</p>
+				</div>
+				<Switch
+					id="cron_business_hours"
+					checked={state.kind === "on"}
+					disabled={disabled || unavailable}
+					onCheckedChange={(on) =>
+						onChange(
+							on
+								? applyBusinessHours(expression, range)
+								: clearBusinessHours(expression),
+						)
+					}
+				/>
+			</div>
+			{state.kind === "on" && (
+				<div className="grid grid-cols-2 gap-4">
+					<div className="space-y-2">
+						<Label htmlFor="cron_business_from">
+							{t("businessHoursFrom", "From")}
+						</Label>
+						<Select
+							value={String(hours.from)}
+							onValueChange={(v) => {
+								const from = Number(v);
+								update({ from, to: Math.max(hours.to, from + 1) });
+							}}
+							disabled={disabled}
+						>
+							<SelectTrigger id="cron_business_from" className="w-full">
+								<SelectValue />
+							</SelectTrigger>
+							<SelectContent>
+								{HOURS.slice(0, 24).map((h) => (
+									<SelectItem key={h} value={String(h)}>
+										{hourLabel(h)}
+									</SelectItem>
+								))}
+							</SelectContent>
+						</Select>
+					</div>
+					<div className="space-y-2">
+						<Label htmlFor="cron_business_to">
+							{t("businessHoursTo", "Until")}
+						</Label>
+						<Select
+							value={String(hours.to)}
+							onValueChange={(v) => {
+								const to = Number(v);
+								update({ from: Math.min(hours.from, to - 1), to });
+							}}
+							disabled={disabled}
+						>
+							<SelectTrigger id="cron_business_to" className="w-full">
+								<SelectValue />
+							</SelectTrigger>
+							<SelectContent>
+								{HOURS.slice(1).map((h) => (
+									<SelectItem key={h} value={String(h)}>
+										{hourLabel(h)}
+									</SelectItem>
+								))}
+							</SelectContent>
+						</Select>
+					</div>
+				</div>
 			)}
 		</div>
 	);

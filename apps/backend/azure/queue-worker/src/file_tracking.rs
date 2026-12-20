@@ -10,7 +10,9 @@ use crate::blob_events::BlobEvent;
 use flow_like_azure_data::cosmos::{CosmosClient, QueryParameter};
 use flow_like_db::DbDialect;
 use flow_like_file_accounting::{
-    Observation, apply_batch, dataset_prefix, measurement_sequencer, normalize_sequencer, observe,
+    Observation, apply_batch, dataset_prefix,
+    folder_watch::{self, AddedObject, Reporter},
+    measurement_sequencer, normalize_sequencer, observe,
 };
 use flow_like_storage::object_store::{ObjectStore, path::Path};
 use futures_util::TryStreamExt;
@@ -31,7 +33,12 @@ pub struct FileTrackingContext {
     pub store: Arc<dyn ObjectStore>,
     pub database: DatabaseConnection,
     pub dialect: DbDialect,
+    /// Reports files of watched folders for "Files added to folder" Events.
+    pub files_added: Option<Reporter>,
 }
+
+/// How long the worker keeps an app's watched folders before asking the database again.
+pub const WATCH_TTL: Duration = Duration::from_secs(30);
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum FileTrackingError {
@@ -205,13 +212,37 @@ pub async fn process(
     .await;
 
     match results.into_iter().next() {
-        Some(Ok(())) => Ok(()),
+        Some(Ok(())) => {}
         Some(Err(failure)) => {
             tracing::error!(key = %key, error = %failure, "file accounting failed");
-            Err(FileTrackingError::Retryable("file_accounting_failed"))
+            return Err(FileTrackingError::Retryable("file_accounting_failed"));
         }
-        None => Err(FileTrackingError::Retryable("file_accounting_failed")),
+        None => return Err(FileTrackingError::Retryable("file_accounting_failed")),
     }
+    let (Some(reporter), Some(added)) = (&ctx.files_added, added_object(event, &key, created_size))
+    else {
+        return Ok(());
+    };
+    // A redelivery replays the accounting idempotently and reports the file again.
+    reporter
+        .report(&ctx.database, vec![added])
+        .await
+        .map_err(|error| {
+            tracing::warn!(key = %key, %error, "reporting an added file failed");
+            FileTrackingError::Retryable("files_added_report_failed")
+        })
+}
+
+/// The file a created blob adds to an app's storage.
+fn added_object(event: &BlobEvent, key: &str, size: i64) -> Option<AddedObject> {
+    if event.is_deletion() {
+        return None;
+    }
+    folder_watch::upload(key)?;
+    Some(AddedObject {
+        key: key.to_owned(),
+        size: u64::try_from(size).unwrap_or(0),
+    })
 }
 
 #[cfg(test)]

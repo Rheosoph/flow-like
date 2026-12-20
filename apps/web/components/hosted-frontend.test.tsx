@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { useInterfaceApproval } from "@flow-like/flow-like-ui/state/interface-approval";
 import { act, createContext, forwardRef, useEffect } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -41,6 +42,7 @@ const harness = vi.hoisted(() => {
 		backendBuilds: 0,
 		executionScopes: [] as (string | undefined)[],
 		authProxy: false,
+		interfaceApproved: undefined as boolean | undefined,
 		oauthTokens: undefined as unknown,
 		oauthApps: [] as string[],
 		oauthOpened: 0,
@@ -102,6 +104,7 @@ vi.mock("../lib/hosted-backend", () => {
 					return new Response(
 						JSON.stringify({
 							app_id: "app-1",
+							interfaceApproved: harness.interfaceApproved,
 							kind: harness.kind,
 							auth_proxy: harness.authProxy,
 							bootstrap: {
@@ -171,7 +174,13 @@ vi.mock("@flow-like/flow-like-ui/components/interfaces/page-interface", () => ({
 				harness.pageUnmounts += 1;
 			};
 		}, []);
-		return <div data-testid="page" />;
+		return (
+			<div
+				data-testid="page"
+				data-approved={useInterfaceApproval("app-1")}
+				data-other-app={useInterfaceApproval("app-2")}
+			/>
+		);
 	},
 }));
 
@@ -292,6 +301,7 @@ beforeEach(() => {
 	harness.executionScopes = [];
 	localStorage.removeItem("flow-like-hosted-session");
 	harness.authProxy = false;
+	harness.interfaceApproved = undefined;
 	harness.oauthTokens = undefined;
 	harness.oauthApps = [];
 	harness.oauthOpened = 0;
@@ -313,6 +323,18 @@ afterEach(async () => {
 });
 
 describe("HostedSession", () => {
+	it.each([undefined, false, true])(
+		"applies the hosted app's approval only to that app (%s)",
+		async (approved) => {
+			harness.interfaceApproved = approved;
+			await act(async () => root.render(<HostedSession />));
+			await flush();
+			const page = container.querySelector<HTMLElement>('[data-testid="page"]');
+			expect(page?.dataset.approved).toBe(String(approved === true));
+			expect(page?.dataset.otherApp).toBe("false");
+		},
+	);
+
 	it("keeps the runtime mounted when the access token is renewed", async () => {
 		harness.authProxy = true;
 		await act(async () => root.render(<HostedSession />));

@@ -56,6 +56,7 @@ func TestRequiredWorkspaceInputsRemainInContext(t *testing.T) {
 		"apps/backend/aws/file-tracker/Dockerfile", "apps/backend/aws/file-tracker/Cargo.toml",
 		"apps/backend/aws/media-transformer/Dockerfile", "apps/backend/aws/media-transformer/Cargo.toml",
 		"packages/api/Cargo.toml", "packages/api/src/lib.rs",
+		"packages/api/src/routes/tmp/multipart.rs", "packages/api/src/routes/tmp/multipart/s3.rs",
 		"packages/secrets/Cargo.toml", "packages/secrets/src/lib.rs",
 		"packages/compiler/Cargo.toml", "packages/compiler/src/lib.rs",
 		"packages/executor/Cargo.toml", "packages/executor/src/lib.rs",

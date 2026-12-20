@@ -1,7 +1,7 @@
 use crate::types::handles::AutomationSession;
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic},
+    node::{Node, NodeEffect, NodeLogic},
     variable::VariableType,
 };
 use flow_like_types::{async_trait, json::json};
@@ -25,20 +25,11 @@ impl NodeLogic for WaitForTemplateNode {
             "Waits for a template to appear on screen",
             "Automation/RPA",
         );
+        node.set_effects(&[NodeEffect::UntrustedInput]);
         node.set_version(1);
         node.set_flowscript_name("rpa", "waitForTemplate");
         node.add_icon("/flow/icons/rpa.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(2)
-                .set_security(4)
-                .set_performance(5)
-                .set_governance(5)
-                .set_reliability(7)
-                .set_cost(8)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
@@ -183,20 +174,11 @@ impl NodeLogic for WaitForColorNode {
             "Waits for a specific color to appear at a position",
             "Automation/RPA",
         );
+        node.set_effects(&[NodeEffect::UntrustedInput]);
         node.set_version(1);
         node.set_flowscript_name("rpa", "waitForColor");
         node.add_icon("/flow/icons/rpa.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(2)
-                .set_security(4)
-                .set_performance(6)
-                .set_governance(5)
-                .set_reliability(7)
-                .set_cost(8)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
@@ -345,20 +327,11 @@ impl NodeLogic for DelayNode {
             "Pauses execution for a specified duration",
             "Automation/RPA",
         );
+        node.set_effects(&[]);
         node.set_version(1);
         node.set_flowscript_name("rpa", "wait");
         node.add_icon("/flow/icons/rpa.svg");
 
-        node.set_scores(
-            flow_like::flow::node::NodeScores::new()
-                .set_privacy(8)
-                .set_security(8)
-                .set_performance(10)
-                .set_governance(6)
-                .set_reliability(10)
-                .set_cost(10)
-                .build(),
-        );
         node.set_only_offline(true);
 
         node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);

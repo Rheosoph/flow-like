@@ -139,6 +139,8 @@ import { EventCanary } from "./event-canary";
 import { EventEditorHeader } from "./event-editor-header";
 import { EventHistory } from "./event-history";
 import { EventHosting } from "./event-hosting";
+import { EventInstanceSize } from "./event-instance-size";
+import { EventKeepLogs } from "./event-keep-logs";
 import { EventQuality } from "./event-quality";
 import {
 	EventRunAsNotice,
@@ -1732,6 +1734,25 @@ function EventConfiguration({
 							</div>
 						);
 					})()}
+					{!deviceOnly &&
+						(formData.execution_mode === IEventExecutionMode.Remote ||
+							isServerOnlyEventType(formData.event_type)) && (
+							<EventInstanceSize
+								event={formData}
+								hub={hub}
+								canWrite={canWriteEvents}
+								onChange={(tier) => handleInputChange("execution_tier", tier)}
+							/>
+						)}
+					{!deviceOnly &&
+						(formData.execution_mode === IEventExecutionMode.Remote ||
+							isServerOnlyEventType(formData.event_type)) && (
+							<EventKeepLogs
+								checked={formData.keep_full_logs ?? false}
+								canWrite={canWriteEvents}
+								onChange={(keep) => handleInputChange("keep_full_logs", keep)}
+							/>
+						)}
 					{(runAs?.kind === "bound" || runAs?.kind === "unbound") && (
 						<RunAsChip
 							runAs={runAs}

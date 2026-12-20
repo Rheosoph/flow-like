@@ -244,6 +244,8 @@ mod tests {
             execution_mode: Default::default(),
             exposure: Default::default(),
             correlation_mappings: None,
+            keep_full_logs: false,
+            execution_tier: None,
         }
     }
 
@@ -445,7 +447,7 @@ mod tests {
 
     /// Each human write of the board and its pages: the statement its write starts with, found
     /// as the last one before its save, and that save.
-    const HUMAN_WRITES: [(&str, &str, &str, &str); 7] = [
+    const HUMAN_WRITES: [(&str, &str, &str, &str); 8] = [
         (
             include_str!("upsert_board.rs"),
             "pub async fn upsert_board",
@@ -484,14 +486,24 @@ mod tests {
         ),
         (
             include_str!("../page/upsert_page.rs"),
-            "pub async fn upsert_page",
+            "pub(crate) async fn save_page",
             "page_id_guard.ensure_held()?;",
             "board.save_with_source(None)",
+        ),
+        (
+            include_str!("../fork/upstream.rs"),
+            "pub async fn merge_upstream",
+            LEASE_CHECK,
+            "upstream::write_board(",
         ),
     ];
 
     /// How each write gives up the board's lease.
-    const LEASE_RELEASES: [&str; 2] = ["drop(mutation_guard)", "page_id_guard.release()"];
+    const LEASE_RELEASES: [&str; 3] = [
+        "drop(mutation_guard)",
+        "page_id_guard.release()",
+        "mutation_guard.release()",
+    ];
 
     fn body<'a>(source: &'a str, declaration: &str) -> &'a str {
         let body = source
@@ -891,6 +903,7 @@ mod tests {
                 method: None,
                 run_as_user_id: run_as.map(str::to_owned),
                 run_as_released_at: released.then_some(now),
+                paused_reason: None,
             }
         }
 

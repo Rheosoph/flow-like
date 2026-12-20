@@ -1,4 +1,6 @@
 #[cfg(feature = "execute")]
+use flow_like::flow::cell::Cell;
+#[cfg(feature = "execute")]
 use flow_like::flow::execution::LogLevel;
 use flow_like::flow::{
     execution::context::ExecutionContext,
@@ -11,10 +13,14 @@ use flow_like_storage::object_store::ObjectStoreExt;
 #[cfg(feature = "execute")]
 use flow_like_storage::object_store::buffered::BufReader;
 #[cfg(feature = "execute")]
+use flow_like_storage::{arrow_array::RecordBatch, databases::vector::buffered::RenderRows};
+#[cfg(feature = "execute")]
 use flow_like_types::Value;
 use flow_like_types::{async_trait, json::json};
 #[cfg(feature = "execute")]
 use futures::StreamExt;
+#[cfg(feature = "execute")]
+use std::sync::Arc;
 
 use crate::data::path::FlowPath;
 
@@ -180,9 +186,19 @@ impl NodeLogic for BatchInsertLocalDatabaseNode {
 
         let database: NodeDBConnection = context.evaluate_pin("database").await?;
         let database = database.load(context).await?;
-        let value: Vec<Value> = context.evaluate_pin("value").await?;
+        let inserted = match table_rows(context).await {
+            Some((batches, rows)) => {
+                database
+                    .insert_batches_from_with_receipt(context, batches, rows)
+                    .await
+            }
+            None => {
+                let value: Vec<Value> = context.evaluate_pin("value").await?;
+                database.insert_from_with_receipt(context, value).await
+            }
+        };
 
-        match database.insert_from_with_receipt(context, value).await {
+        match inserted {
             Ok(receipt) => {
                 let fallback = if database.has_buffered_writes().await {
                     "buffered"
@@ -213,6 +229,23 @@ impl NodeLogic for BatchInsertLocalDatabaseNode {
             "Node execution is not enabled. Rebuild with the execute feature flag."
         ))
     }
+}
+
+/// The batches of a `value` that holds a Lance read's or a SQL query's rows, with its JSON rows
+/// for where the table takes those instead.
+#[cfg(feature = "execute")]
+async fn table_rows(context: &ExecutionContext) -> Option<(Vec<RecordBatch>, RenderRows)> {
+    let Ok(Cell::Table(table)) = context.evaluate_cell("value").await else {
+        return None;
+    };
+    let batches = super::rows::row_batches(table.as_ref())?;
+    let rows: RenderRows = Arc::new(move || match table.to_json() {
+        Value::Array(rows) => Ok(rows),
+        _ => Err(flow_like_types::anyhow!(
+            "Rendering the rows to insert as JSON failed; the log holds the rendering error"
+        )),
+    });
+    Some((batches, rows))
 }
 
 #[crate::register_node]

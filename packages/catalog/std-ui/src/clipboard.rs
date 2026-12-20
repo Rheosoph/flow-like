@@ -1,6 +1,6 @@
 use flow_like::flow::{
     execution::{context::ExecutionContext, device::local_device_command},
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::PinOptions,
     variable::VariableType,
 };
@@ -37,16 +37,6 @@ fn clipboard_node(image: bool) -> Node {
     );
     node.add_icon("/flow/icons/computer.svg");
     node.set_version(2);
-    node.set_scores(
-        NodeScores::new()
-            .set_privacy(2)
-            .set_security(3)
-            .set_performance(if image { 7 } else { 9 })
-            .set_governance(4)
-            .set_reliability(if image { 7 } else { 8 })
-            .set_cost(10)
-            .build(),
-    );
     node.set_long_running(true);
     node.add_input_pin("exec_in", "▶", "Trigger", VariableType::Execution);
     node.add_input_pin(

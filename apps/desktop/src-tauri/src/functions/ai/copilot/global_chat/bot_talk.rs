@@ -423,6 +423,7 @@ fn exchange_of(
             "{}{EXCHANGE_TITLE_SEPARATOR}{}",
             pair[0].1, pair[1].1
         )),
+        new_chat: false,
         members: vec![pair[0].0.clone(), pair[1].0.clone()],
         encryption: None,
         bot_limits: Default::default(),
@@ -725,6 +726,7 @@ mod tests {
                     .create_conversation(CreateConversationRequest {
                         kind: ConversationKind::Direct,
                         title: None,
+                        new_chat: false,
                         members: vec![member.id.clone()],
                         encryption: None,
                         bot_limits: Default::default(),

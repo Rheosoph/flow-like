@@ -36,6 +36,7 @@ impl NodeLogic for LoadModelNode {
         node.add_icon("/flow/icons/bot-invoke.svg");
         node.set_version(4);
         node.set_long_running(true);
+        node.set_effects(&[]);
 
         node.add_input_pin(
             "exec_in",

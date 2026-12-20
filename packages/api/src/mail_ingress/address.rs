@@ -11,6 +11,7 @@ use axum::{
     Extension, Json,
     extract::{Path, State},
 };
+use flow_like_catalog_core::InboundEmail;
 use sea_orm::{ConnectionTrait, FromQueryResult};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -115,14 +116,69 @@ pub(super) fn is_reserved(local: &str) -> bool {
     RESERVED.iter().any(|name| name.eq_ignore_ascii_case(local))
 }
 
+/// Only the base address has an owner. Keep the full envelope recipient for the workflow.
+pub(super) struct Recipient {
+    pub full: String,
+    pub base: String,
+    pub tag: Option<String>,
+}
+
+impl Recipient {
+    pub fn parse(domain: &str, raw: &str) -> Option<Self> {
+        let full = raw.trim();
+        let (local, host) = full.split_once('@')?;
+        if !host.eq_ignore_ascii_case(domain)
+            || full.len() > 320
+            || local.chars().any(|c| c.is_whitespace() || c.is_control())
+        {
+            return None;
+        }
+        let (base, tag) = InboundEmail::split_recipient_local(local);
+        if base.is_empty() || is_reserved(base) {
+            return None;
+        }
+        // A project ID in the tag can be case-sensitive, even though mailbox names aren't.
+        let suffix = &local[base.len()..];
+        let base = base.to_ascii_lowercase();
+        Some(Self {
+            base: format!("{base}@{domain}"),
+            tag: tag.map(str::to_owned),
+            full: format!("{base}{suffix}@{domain}"),
+        })
+    }
+
+    pub async fn event_address(
+        &self,
+        db: &impl ConnectionTrait,
+    ) -> Result<Option<Address>, ApiError> {
+        Ok(Address::find_by_statement(statement(
+            r#"SELECT * FROM "InboundMailAddress" WHERE "address"=$1 AND "active"=TRUE AND "kind" IN ('primary','alias')"#,
+            vec![self.base.as_str().into()],
+        ))
+        .one(db)
+        .await?)
+    }
+}
+
 /// A role mailbox on this server's inbound domain.
 pub(super) fn reserved_recipient(domain: &str, raw: &str) -> bool {
-    raw.trim()
-        .rsplit_once('@')
-        .is_some_and(|(local, host)| host.eq_ignore_ascii_case(domain) && is_reserved(local))
+    raw.trim().split_once('@').is_some_and(|(local, host)| {
+        host.eq_ignore_ascii_case(domain)
+            && is_reserved(InboundEmail::split_recipient_local(local).0)
+    })
+}
+
+pub(super) fn reject_tagged_alias(value: &str) -> Result<(), ApiError> {
+    if value.contains('+') {
+        return Err(ApiError::bad_request(
+            "Choose a name without +. All plus tags already belong to the base address.",
+        ));
+    }
+    Ok(())
 }
 
 pub(super) fn normalize_alias(raw: &str) -> Result<String, ApiError> {
+    reject_tagged_alias(raw)?;
     let alias = raw.trim().to_ascii_lowercase();
     if !(3..=64).contains(&alias.len())
         || alias.starts_with('-')
@@ -283,8 +339,9 @@ pub async fn update_alias(
     };
     let app_tx = app.clone();
     let event_tx = event.clone();
+    let audit = crate::audit::TxnAudit::resolve(&state, &user).await;
     let updated = state.transaction(move |tx| {
-        let app = app_tx.clone(); let event = event_tx.clone(); let primary = primary.clone(); let alias = alias.clone();
+        let app = app_tx.clone(); let event = event_tx.clone(); let primary = primary.clone(); let alias = alias.clone(); let audit = audit.clone();
         Box::pin(async move {
             // Serialize edits to one event, including concurrent alias removal.
             tx.execute_raw(statement(r#"UPDATE "InboundMailAddress" SET "updatedAt"=$1 WHERE "address"=$2"#, vec![now().into(),primary.into()])).await?;
@@ -294,7 +351,8 @@ pub async fn update_alias(
                 if result.rows_affected() != 1 { return Err(ApiError::conflict("This email alias is already reserved")); }
             }
             // Older aliases are released so one event cannot hoard names.
-            tx.execute_raw(statement(&format!(r#"DELETE FROM "InboundMailAddress" WHERE "address" IN (SELECT "address" FROM "InboundMailAddress" WHERE "appId"=$1 AND "eventId"=$2 AND "kind"='alias' AND "active"=FALSE ORDER BY "updatedAt" DESC, "address" OFFSET {RETAINED_ALIASES})"#),vec![app.into(),event.into()])).await?;
+            tx.execute_raw(statement(&format!(r#"DELETE FROM "InboundMailAddress" WHERE "address" IN (SELECT "address" FROM "InboundMailAddress" WHERE "appId"=$1 AND "eventId"=$2 AND "kind"='alias' AND "active"=FALSE ORDER BY "updatedAt" DESC, "address" OFFSET {RETAINED_ALIASES})"#),vec![app.clone().into(),event.clone().into()])).await?;
+            crate::audit_branch_in!(tx, audit, app, "event.email-alias.update", "Event", event)?;
             Ok::<_,ApiError>(())
         })
     }).await;
@@ -304,7 +362,6 @@ pub async fn update_alias(
         }
         return Err(error);
     }
-    crate::audit_branch!(state, user, app, "event.email-alias.update", "Event", event);
     Ok(Json(view(&state, &app, &event).await?))
 }
 
@@ -381,10 +438,43 @@ mod tests {
             "foo-",
             "föö",
             "a+b",
+            "felix+newtag",
+            " felix+ ",
+            "felix+ads+summer",
+            "felix%2Bnewtag",
+            "+newtag",
             "foo.bar",
         ] {
             assert!(normalize_alias(alias).is_err(), "{alias}");
         }
+    }
+
+    #[test]
+    fn tags_only_affect_the_local_part_of_an_inbound_address() {
+        let domain = "flow-like.me";
+        let recipient = Recipient::parse(domain, " Felix+ERP-A7b+Q2@FLOW-LIKE.ME ").unwrap();
+        assert_eq!(recipient.base, "felix@flow-like.me");
+        assert_eq!(recipient.full, "felix+ERP-A7b+Q2@flow-like.me");
+        assert_eq!(recipient.tag.as_deref(), Some("ERP-A7b+Q2"));
+        for raw in ["felix@flow-like.me", "felix+@flow-like.me"] {
+            let recipient = Recipient::parse(domain, raw).unwrap();
+            assert_eq!(recipient.base, "felix@flow-like.me");
+            assert_eq!(recipient.full, raw);
+            assert_eq!(recipient.tag, None);
+        }
+        for invalid in [
+            "+ads@flow-like.me",
+            "felix+ads@other.me",
+            "felix@flow-like.me+ads",
+            "felix+ads@other.me@flow-like.me",
+            "felix+ad s@flow-like.me",
+            "felix+ads\r\n@flow-like.me",
+            "postmaster+ads@flow-like.me",
+        ] {
+            assert!(Recipient::parse(domain, invalid).is_none(), "{invalid}");
+        }
+        let long = format!("felix+{}@flow-like.me", "a".repeat(320));
+        assert!(Recipient::parse(domain, &long).is_none());
     }
 
     #[test]
@@ -415,6 +505,10 @@ mod tests {
         assert!(reserved_recipient(
             "mail.example.com",
             "PostMaster@Mail.Example.com"
+        ));
+        assert!(reserved_recipient(
+            "mail.example.com",
+            "PostMaster+reports@Mail.Example.com"
         ));
         assert!(reserved_recipient(
             "mail.example.com",

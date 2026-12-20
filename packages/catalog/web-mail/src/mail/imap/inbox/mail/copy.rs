@@ -1,5 +1,6 @@
 #[cfg(feature = "execute")]
 use flow_like::flow::execution::LogLevel;
+use flow_like::flow::node::NodeEffect;
 use flow_like::flow::{
     execution::context::ExecutionContext,
     node::{Node, NodeLogic},
@@ -29,6 +30,7 @@ impl NodeLogic for ImapCopyMailNode {
             "Copies a mail (by UID) to another IMAP mailbox",
             "Email/IMAP",
         );
+        node.set_effects(&[NodeEffect::WritesData, NodeEffect::UsesCredentials]);
         node.set_flowscript_name("imap", "copyMessage");
         node.set_receiver("email");
         node.add_icon("/flow/icons/mail.svg");

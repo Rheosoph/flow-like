@@ -204,6 +204,98 @@
 	"messageActions": "Message actions",
 	"messageReactions": "Message reactions",
 	"messageWithoutText": "Message without text",
+	"models": {
+		"catalog": {
+			"allMakers": "All makers",
+			"autoHint": "Not sure? Auto uses your profile's default model.",
+			"clear": "Clear search and filters",
+			"description": "Find a model for your chats, pictures, voice and search.",
+			"empty": "Nothing matches",
+			"emptyHint": "No model here fits this search and these filters.",
+			"error": "The model catalog could not be loaded.",
+			"keepAuto": "Keep Auto",
+			"kinds": "What the model is for",
+			"listTitle": "{{kind}} · {{count}}",
+			"maker": "Maker",
+			"picks": "Start with one of these",
+			"retry": "Try again",
+			"search": "Search {{count}} models by name, maker or task",
+			"searchLabel": "Search models",
+			"searchTitle": "{{count}} for “{{query}}”",
+			"showMore": "Show {{count}} more · {{shown}} of {{total}} shown",
+			"subtitle": "{{count}} models for chat, pictures, voice and search. A chat model you use here answers in your chats from now on.",
+			"title": "Models"
+		},
+		"chip": {
+			"browse": "Browse all models",
+			"catalogCount": "{{count}} in the catalog",
+			"choose": "Choose a model",
+			"chosen": "Chosen",
+			"heading": "How should {{name}} think?",
+			"headingAny": "How should your bot think?",
+			"label": "Model for this chat: {{label}}"
+		},
+		"chosenModel": "Chosen model",
+		"filter": {
+			"device": "On this device",
+			"free": "Free",
+			"hosted": "Hosted",
+			"images": "Reads images",
+			"label": "Filters",
+			"long": "Long documents",
+			"mine": "In my models"
+		},
+		"hint": {
+			"auto": "Your profile's default model",
+			"device": "Nothing leaves this device",
+			"fast": "Quick answers and drafts",
+			"thorough": "Thinks it through before it answers"
+		},
+		"kind": {
+			"all": "All",
+			"chat": "Chat",
+			"forecasts": "Forecasts",
+			"listening": "Listening",
+			"media": "Images & video",
+			"other": "Other",
+			"search": "Search & memory",
+			"voice": "Voice & music"
+		},
+		"mode": {
+			"auto": "Auto",
+			"device": "On this device",
+			"fast": "Fast",
+			"thorough": "Thorough"
+		},
+		"pick": {
+			"device": "Private, on this device",
+			"fast": "Fastest replies",
+			"thorough": "Most capable"
+		},
+		"row": {
+			"about": "About {{name}}",
+			"add": "Add",
+			"addAria": "Add {{name}} to your models",
+			"added": "Added",
+			"inUse": "In use",
+			"inUseAria": "{{name}} is in use",
+			"use": "Use",
+			"useAria": "Use {{name}} in your chats"
+		},
+		"run": {
+			"hosted": "Hosted",
+			"local": "On this device",
+			"ownKey": "Your API key"
+		},
+		"sort": {
+			"context": "Longest documents first",
+			"label": "Sort",
+			"name": "A to Z",
+			"price": "Lowest price first",
+			"rating": "Best rated first",
+			"suggested": "Suggested"
+		}
+	},
 	"modelSetupAdding": "Adding it to your models…",
 	"modelSetupChoose": "Choose a model",
 	"modelSetupChooseAnother": "Choose another model",
@@ -232,6 +324,27 @@
 	"openInFullAppView": "Open in full app view",
 	"openReferencedApp": "Open app",
 	"output": "Output",
+	"pageStage": {
+		"answer": "Answer",
+		"askAbout": "Ask {{name}}",
+		"asking": "{{name}} is asking you something",
+		"backToPage": "Back to page",
+		"close": "Close {{name}}",
+		"closed": "Closed",
+		"composerPlaceholder": "Tell {{name}} what to change",
+		"dialogLabel": "{{page}}, opened by {{name}}",
+		"dockLabel": "Chat with {{name}}",
+		"done": "Done",
+		"idle": "{{name}} opened this page for you",
+		"onScreen": "On screen",
+		"open": "Open",
+		"openAgain": "Open again",
+		"send": "Send",
+		"showChat": "Chat",
+		"showChatLabel": "Show the chat with {{name}}",
+		"stop": "Stop",
+		"working": "{{name}} is working on it…"
+	},
 	"pending": "Pending",
 	"preparingBotReply": "Got it. I’m getting started.",
 	"preview": "Preview -",
@@ -330,6 +443,50 @@
 	"sortFiles": "Sort files",
 	"speaking": "Speaking…",
 	"speechRecognitionIsUnavailableTapTheOrbToRecordAudioInstead": "Speech recognition is unavailable. Tap the orb to record audio instead.",
+	"start": {
+		"apps": {
+			"all": "All apps",
+			"heading": "Your apps",
+			"opened_one": "Opened once",
+			"opened_other": "Opened {{count}} times",
+			"order": "· pinned first, then most used",
+			"pin": "Pin {{name}}",
+			"pinFailed": "Couldn't change the pin. Try again.",
+			"pinned": "Pinned",
+			"unpin": "Unpin {{name}}"
+		},
+		"bots": {
+			"heading": "Talk to",
+			"new": "New bot",
+			"pin": "Pin {{name}}",
+			"pinFailed": "Couldn't change the pin. Try again.",
+			"trigger": "Choose who you talk to",
+			"unpin": "Unpin {{name}}"
+		},
+		"chat": "Chat",
+		"composer": {
+			"failed": "Couldn't start the chat with {{name}}.",
+			"placeholder": "Ask {{name}}"
+		},
+		"dashboard": "Dashboard",
+		"disclaimer": "{{name}} can make mistakes. Check important answers.",
+		"greeting": {
+			"afternoon": "Good afternoon",
+			"afternoonName": "Good afternoon, {{name}}",
+			"evening": "Good evening",
+			"eveningName": "Good evening, {{name}}",
+			"morning": "Good morning",
+			"morningName": "Good morning, {{name}}"
+		},
+		"modeSwitch": "Start page",
+		"newApp": {
+			"badge": "New app"
+		},
+		"question": {
+			"named": "What should we work on, {{name}}?",
+			"plain": "What should we work on?"
+		}
+	},
 	"stopAll": "Stop all",
 	"stopAllResponses": "Stop all responses",
 	"stopping": "Stopping —",
@@ -508,6 +665,8 @@
 	"usageReceipt": {
 		"callMeta": "{{input}} in · {{output}} out",
 		"callMetaCached": "{{input}} in ({{cached}} cached) · {{output}} out",
+		"cacheMiss": "cache miss: {{reason}}",
+		"cacheMissTitle": "The prompt cache missed: {{reason}}",
 		"calls": "Calls",
 		"close": "Close",
 		"contextTab": "Context & cache",
@@ -515,6 +674,8 @@
 		"copy": "Copy usage as JSON",
 		"copyFailed": "Couldn't copy the usage",
 		"cost": "Cost",
+		"firstToken": "first token after {{time}}",
+		"firstToolCall": "first tool call after {{time}}",
 		"localCost": "local",
 		"model": "Model",
 		"modelCount_one": "{{count}} model",

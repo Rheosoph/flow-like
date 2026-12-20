@@ -162,7 +162,7 @@ impl NodeLogic for ResizeImageNode {
                 _ => img_guard.resize(target_width, target_height, filter),
             };
 
-            *img_guard = resized_img;
+            img_guard.replace(resized_img);
 
             let (result_width, result_height) = img_guard.dimensions();
             (result_width, result_height)

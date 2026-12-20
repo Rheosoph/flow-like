@@ -10,7 +10,8 @@ use serde::Deserialize;
 use utoipa::ToSchema;
 
 use crate::{
-    audit_branch, ensure_permission,
+    audit::TxnAudit,
+    audit_branch_in, ensure_permission,
     entity::{
         app, app_group, app_group_member,
         sea_orm_active_enums::{AppGroupMemberKind, AppGroupMemberStatus},
@@ -107,7 +108,7 @@ pub async fn add_member(
         .unwrap_or(0);
     let now = chrono::Utc::now().fixed_offset();
 
-    app_group_member::ActiveModel {
+    let member = app_group_member::ActiveModel {
         id: Set(create_id()),
         group_id: Set(group_id.clone()),
         app_id: Set(payload.member_app_id.clone()),
@@ -122,9 +123,28 @@ pub async fn add_member(
         }),
         created_at: Set(now),
         updated_at: Set(now),
-    }
-    .insert(&state.db)
-    .await?;
+    };
+    let audit = TxnAudit::resolve(&state, &user).await;
+    state
+        .transaction(|txn| {
+            let member = member.clone();
+            let audit = audit.clone();
+            let app_id = app_id.clone();
+            let group_id = group_id.clone();
+            Box::pin(async move {
+                member.insert(txn).await?;
+                audit_branch_in!(
+                    txn,
+                    audit,
+                    app_id,
+                    "app_group.member.add",
+                    "AppGroup",
+                    group_id
+                )?;
+                Ok::<_, ApiError>(())
+            })
+        })
+        .await?;
 
     let group_name = group_display_name(&state, &group_id).await;
     notify_member_app(
@@ -134,15 +154,6 @@ pub async fn add_member(
         status == AppGroupMemberStatus::Pending,
     )
     .await;
-
-    audit_branch!(
-        state,
-        user,
-        app_id,
-        "app_group.member.add",
-        "AppGroup",
-        group_id
-    );
 
     single_group(&state, &user, &group_id).await
 }
@@ -197,16 +208,27 @@ pub async fn remove_member(
         .ok_or(ApiError::NOT_FOUND)?;
 
     let active: app_group_member::ActiveModel = member.into();
-    active.delete(&state.db).await?;
-
-    audit_branch!(
-        state,
-        user,
-        app_id,
-        "app_group.member.remove",
-        "AppGroup",
-        group_id
-    );
+    let audit = TxnAudit::resolve(&state, &user).await;
+    state
+        .transaction(|txn| {
+            let active = active.clone();
+            let audit = audit.clone();
+            let app_id = app_id.clone();
+            let group_id = group_id.clone();
+            Box::pin(async move {
+                active.delete(txn).await?;
+                audit_branch_in!(
+                    txn,
+                    audit,
+                    app_id,
+                    "app_group.member.remove",
+                    "AppGroup",
+                    group_id
+                )?;
+                Ok::<_, ApiError>(())
+            })
+        })
+        .await?;
 
     Ok(Json(()))
 }
@@ -259,7 +281,27 @@ pub async fn leave_group(
         .ok_or(ApiError::NOT_FOUND)?;
 
     let active: app_group_member::ActiveModel = member.into();
-    active.delete(&state.db).await?;
+    let audit = TxnAudit::resolve(&state, &user).await;
+    state
+        .transaction(|txn| {
+            let active = active.clone();
+            let audit = audit.clone();
+            let app_id = app_id.clone();
+            let group_id = group_id.clone();
+            Box::pin(async move {
+                active.delete(txn).await?;
+                audit_branch_in!(
+                    txn,
+                    audit,
+                    app_id,
+                    "app_group.member.leave",
+                    "AppGroup",
+                    group_id
+                )?;
+                Ok::<_, ApiError>(())
+            })
+        })
+        .await?;
 
     let group_name = group_display_name(&state, &group_id).await;
     notify_app_admins(
@@ -269,15 +311,6 @@ pub async fn leave_group(
         "It no longer appears as part of this suite in the store.".to_string(),
     )
     .await;
-
-    audit_branch!(
-        state,
-        user,
-        app_id,
-        "app_group.member.leave",
-        "AppGroup",
-        group_id
-    );
 
     Ok(Json(()))
 }

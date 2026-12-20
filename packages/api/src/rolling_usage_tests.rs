@@ -80,6 +80,7 @@ async fn fixture() -> DatabaseConnection {
     for migration in [
         include_str!("../prisma/migrations/20260913120007_rolling_usage/migration.sql"),
         include_str!("../prisma/migrations/20260914120001_rolling_usage_batches/migration.sql"),
+        include_str!("../prisma/migrations/20261213120000_rolling_usage_due_index/migration.sql"),
     ] {
         for query in migration
             .split(';')
@@ -366,7 +367,7 @@ async fn maintenance_rotates_busy_counters_and_still_services_later_apps() {
         totals(&txn, app, "", "monthly").await.unwrap();
         txn.commit().await.unwrap();
     }
-    execute(&db,r#"UPDATE "AppRollingUsage" SET ready=false,"sweptAt"=CASE WHEN "appId"='busy' THEN 0 ELSE 1 END"#).await;
+    execute(&db,r#"UPDATE "AppRollingUsage" SET ready=false,"nextSweepAt"=0,"sweptAt"=CASE WHEN "appId"='busy' THEN 0 ELSE 1 END"#).await;
     execute(&db,r#"INSERT INTO "LLMUsageTracking" (id,"modelId","appId","tokenIn","tokenOut",price,"createdAt","updatedAt") SELECT 'later-source-'||n,'model','later',2,3,7,now()-INTERVAL '1 minute',now() FROM generate_series(1,1000) n"#).await;
     let blocked = coordinated(&db, "busy").await;
     let start = std::time::Instant::now();
@@ -391,5 +392,194 @@ async fn maintenance_rotates_busy_counters_and_still_services_later_apps() {
         .await
         .unwrap();
     assert!(load(&db, "busy", "", "monthly").await.ready);
+    db.close().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires FLOW_LIKE_ROLLING_TEST_DATABASE_URL"]
+async fn maintenance_due_index_skips_idle_counters_and_schedules_legacy_rows() {
+    let db = fixture().await;
+    execute(&db, r#"INSERT INTO "AppRollingUsage" (id,"appId","userId",period,ready,"backfillCutoff","cursorAt","nextSweepAt") SELECT 'idle-'||n,'idle-'||n,'','monthly',true,now(),now(),9223372036854775807 FROM generate_series(1,5000) n"#).await;
+    execute(
+        &db,
+        r#"UPDATE "AppRollingUsage" SET "nextSweepAt"=NULL WHERE id='idle-1'"#,
+    )
+    .await;
+    execute(
+        &db,
+        r#"UPDATE "AppRollingUsage" SET "nextSweepAt"=0 WHERE id='idle-2'"#,
+    )
+    .await;
+    execute(&db, r#"ANALYZE "AppRollingUsage""#).await;
+
+    let txn = db.begin().await.unwrap();
+    execute(&txn, "SET LOCAL enable_seqscan=off").await;
+    let mut query = due_counters(Utc::now().timestamp_millis());
+    query.sql = format!("EXPLAIN (ANALYZE,FORMAT JSON) {}", query.sql);
+    let row = txn.query_one_raw(query).await.unwrap().unwrap();
+    let plan: serde_json::Value = row.try_get("", "QUERY PLAN").unwrap();
+    fn check_scans(node: &serde_json::Value) -> usize {
+        let mut found = 0;
+        if node["Relation Name"] == "AppRollingUsage" {
+            assert_eq!(
+                node["Index Name"], "AppRollingUsage_nextSweepAt_sweptAt_id_idx",
+                "{node}"
+            );
+            assert!(
+                node["Actual Rows"].as_u64().unwrap() <= MAINTENANCE_COUNTERS as u64,
+                "{node}"
+            );
+            assert_eq!(
+                node["Rows Removed by Filter"].as_u64().unwrap_or(0),
+                0,
+                "{node}"
+            );
+            found += 1;
+        }
+        for child in node["Plans"].as_array().into_iter().flatten() {
+            found += check_scans(child);
+        }
+        found
+    }
+    assert_eq!(check_scans(&plan[0]["Plan"]), 2);
+    txn.rollback().await.unwrap();
+
+    maintain_with_db(&db, crate::db::DbDialect::Postgres)
+        .await
+        .unwrap();
+    let due = Counter::find_by_statement(due_counters(Utc::now().timestamp_millis()))
+        .all(&db)
+        .await
+        .unwrap();
+    assert!(due.is_empty());
+    let before = db
+        .query_one_raw(statement(
+            r#"SELECT SUM("sweptAt")::BIGINT AS total FROM "AppRollingUsage""#,
+            vec![],
+        ))
+        .await
+        .unwrap()
+        .unwrap();
+    maintain_with_db(&db, crate::db::DbDialect::Postgres)
+        .await
+        .unwrap();
+    let after = db
+        .query_one_raw(statement(
+            r#"SELECT SUM("sweptAt")::BIGINT AS total FROM "AppRollingUsage""#,
+            vec![],
+        ))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        before.try_get::<i64>("", "total").unwrap(),
+        after.try_get::<i64>("", "total").unwrap(),
+        "idle maintenance must not rotate counters"
+    );
+    db.close().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires FLOW_LIKE_ROLLING_TEST_DATABASE_URL"]
+async fn contributions_wake_idle_counters_without_delaying_earlier_expiry() {
+    let db = fixture().await;
+    let txn = coordinated(&db, "scheduled").await;
+    totals(&txn, "scheduled", "", "monthly").await.unwrap();
+    txn.commit().await.unwrap();
+    maintain_with_db(&db, crate::db::DbDialect::Postgres)
+        .await
+        .unwrap();
+    assert!(
+        Counter::find_by_statement(due_counters(i64::MAX))
+            .all(&db)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    let txn = coordinated(&db, "scheduled").await;
+    let counter = load(&txn, "scheduled", "", "monthly").await;
+    let source = Source {
+        source_id: "i:first".into(),
+        occurred_at: Utc::now().fixed_offset(),
+        cost: 0,
+        tokens: 0,
+        calls: 0,
+    };
+    let expiry = source.occurred_at.timestamp_millis() + window_ms("monthly").unwrap();
+    contribute_batch(
+        &txn,
+        &[Target {
+            counter: &counter,
+            source: &source,
+        }],
+        true,
+    )
+    .await
+    .unwrap();
+    assert!(
+        Counter::find_by_statement(due_counters(expiry))
+            .all(&txn)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        Counter::find_by_statement(due_counters(expiry + 1))
+            .all(&txn)
+            .await
+            .unwrap()
+            .len(),
+        1,
+        "even a zero-valued contribution needs expiry cleanup"
+    );
+
+    let earlier = Source {
+        source_id: "i:earlier".into(),
+        occurred_at: source.occurred_at - Duration::days(1),
+        ..source.clone()
+    };
+    contribute_batch(
+        &txn,
+        &[Target {
+            counter: &counter,
+            source: &earlier,
+        }],
+        true,
+    )
+    .await
+    .unwrap();
+    let later = Source {
+        source_id: "i:later".into(),
+        occurred_at: source.occurred_at + Duration::seconds(1),
+        ..source.clone()
+    };
+    contribute_batch(
+        &txn,
+        &[Target {
+            counter: &counter,
+            source: &later,
+        }],
+        true,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        Counter::find_by_statement(due_counters(expiry - 86_400_000 + 1))
+            .all(&txn)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    txn.rollback().await.unwrap();
+    assert!(
+        Counter::find_by_statement(due_counters(i64::MAX))
+            .all(&db)
+            .await
+            .unwrap()
+            .is_empty(),
+        "the deadline rolls back with its contributions"
+    );
     db.close().await.unwrap();
 }

@@ -1,11 +1,11 @@
 use crate::generative::embedding::{CachedEmbeddingModel, CachedEmbeddingModelObject};
 use flow_like::flow::{
     execution::context::ExecutionContext,
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::{PinOptions, ValueType},
     variable::VariableType,
 };
-use flow_like_types::{anyhow, async_trait, bail, json::json};
+use flow_like_types::{anyhow, async_trait, bail};
 
 #[crate::register_node]
 #[derive(Default)]
@@ -28,17 +28,6 @@ impl NodeLogic for EmbedDocumentNode {
         );
         node.set_version(1);
         node.set_flowscript_name("ai.embedding", "embedDocument");
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(6)
-                .set_security(6)
-                .set_performance(7)
-                .set_governance(6)
-                .set_reliability(7)
-                .set_cost(6)
-                .build(),
-        );
 
         node.set_long_running(true);
         node.add_icon("/flow/icons/bot-invoke.svg");
@@ -119,7 +108,7 @@ impl NodeLogic for EmbedDocumentNode {
         }
 
         context
-            .set_pin_value("vector", json!(embeddings[0]))
+            .set_pin_cell("vector", embeddings.swap_remove(0))
             .await?;
 
         context.activate_exec_pin("exec_out").await?;

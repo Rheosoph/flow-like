@@ -150,6 +150,7 @@ async fn main() {
         flow_like_api::bot_host::WorkerConfig::from_env(),
     );
     let _package_license_sweeper = flow_like_api::package_license::spawn_sweeper(state.clone());
+    let _dormant_schedule_sweeper = flow_like_api::app_activity::spawn_sweeper(state.clone());
     let _execution_usage_rollup = flow_like_api::execution_usage_rollup::spawn(state.clone());
     let _device_certificate_sweeper =
         flow_like_api::spawn_device_certificate_sweeper(state.clone());

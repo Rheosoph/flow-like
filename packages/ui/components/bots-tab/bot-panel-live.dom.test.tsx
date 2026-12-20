@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, mock, test } from "bun:test";
-import { act, createElement } from "react";
+import { act, createElement, useState } from "react";
 import type {
 	IBot,
 	IBotPermissions,
@@ -20,11 +20,13 @@ import {
 	domWindow as window,
 } from "./testing/dom-harness";
 
+let refresh = () => {};
 const navigation = {
 	params: new URLSearchParams(),
 	replace: mock((href: string) => {
 		navigation.params = new URLSearchParams(href.split("?")[1] ?? "");
 		window.history.replaceState(null, "", href);
+		refresh();
 	}),
 };
 
@@ -95,7 +97,7 @@ mock.module("@flow-like/locales", () => ({
 mock.module("next/navigation", () => ({
 	...actual.navigation,
 	useRouter: () => ({ replace: navigation.replace, push: () => {} }),
-	usePathname: () => "/bots",
+	usePathname: () => "/chat",
 	useSearchParams: () => navigation.params,
 }));
 mock.module("react-oidc-context", () => ({
@@ -155,7 +157,7 @@ const { useGlobalChatStore } = await import(
 );
 const { botKeys } = await import("../../hooks/use-bots");
 const { BOT_PRESENCE_POLL_MS } = await import("../../hooks/use-bot-presence");
-const { BotsView } = await import("./bots-view");
+const { FocusedChatView } = await import("../global-chat/focused-chat-view");
 
 function bot(id: string, overrides: Partial<IBot> = {}): IBot {
 	return {
@@ -292,17 +294,22 @@ const client = new QueryClient({
 let root: ReturnType<typeof createRoot>;
 let container: HTMLElement;
 
+function Page() {
+	const [, setTick] = useState(0);
+	refresh = () => setTick((tick) => tick + 1);
+	return createElement(FocusedChatView, {
+		conversationId: navigation.params.get("conversation"),
+		botId: navigation.params.get("bot"),
+	});
+}
+
 function view() {
-	return createElement(
-		QueryClientProvider,
-		{ client },
-		createElement(BotsView),
-	);
+	return createElement(QueryClientProvider, { client }, createElement(Page));
 }
 
 beforeAll(async () => {
 	installDomGlobals();
-	window.history.replaceState(null, "", "/bots");
+	window.history.replaceState(null, "", "/chat");
 	useAuthStatusStore.getState().setSignedIn(true);
 	useBackendStore.getState().setBackend(backend as never);
 	container = window.document.createElement("div") as unknown as HTMLElement;
@@ -320,7 +327,7 @@ afterAll(async () => {
 	useAuthStatusStore.setState({ signedIn: previousSignedIn });
 	useGlobalChatStore.setState(previousChat, true);
 	window.sessionStorage.clear();
-	window.history.replaceState(null, "", "/bots");
+	window.history.replaceState(null, "", "/chat");
 	await new Promise((resolve) => setTimeout(resolve, 0));
 	mock.restore();
 	mock.module("@flow-like/locales", () => actual.locales);
@@ -335,7 +342,7 @@ afterAll(async () => {
 });
 
 function dock() {
-	return container.querySelector("aside");
+	return container;
 }
 
 function pill() {
@@ -360,6 +367,15 @@ function panelButton(label: string) {
 	);
 }
 
+/** A row of the card that opens its section's page, by the label it starts with. */
+function panelRow(label: string) {
+	return Array.from(
+		dock()
+			?.querySelector("section[aria-label^='About']")
+			?.querySelectorAll("button") ?? [],
+	).find((button) => button.textContent?.startsWith(label));
+}
+
 async function click(element: { click(): void } | null | undefined) {
 	expect(element ?? undefined).toBeDefined();
 	await act(async () => {
@@ -370,17 +386,22 @@ async function click(element: { click(): void } | null | undefined) {
 
 async function visit(query: string) {
 	navigation.params = new URLSearchParams(query);
-	window.history.replaceState(null, "", query ? `/bots?${query}` : "/bots");
+	window.history.replaceState(null, "", query ? `/chat?${query}` : "/chat");
 	await act(async () => root.render(view()));
 	await settle();
 }
 
 describe("what a bot may ask", () => {
-	test("Details lists the bots it can ask and the bots that can ask it", async () => {
+	test("the card counts them; their page lists the bots it can ask and the bots that can ask it", async () => {
 		await visit("bot=bot_scout&panel=details");
 		expect(listPermissions).toHaveBeenCalledWith("bot_scout");
+		expect(panelRow("Asking other bots")?.textContent).toBe(
+			"Asking other bots2",
+		);
+
+		await click(panelRow("Asking other bots"));
+		expect(navigation.params.get("panel")).toBe("asking");
 		const text = panelText();
-		expect(text).toContain("Can ask");
 		expect(text).toContain("Scout can ask");
 		expect(text).toContain("Can ask Scout");
 		expect(panelButton("Stop Scout asking Writer")).toBeDefined();
@@ -408,6 +429,7 @@ describe("whether a desktop or device bot is online", () => {
 		expect(pill()?.textContent).toContain("Online");
 		expect(panelText()).toContain("Status");
 		expect(panelText()).toContain("Online");
+		expect(panelText()).not.toContain("last seen");
 	});
 
 	test("never reported reads as not seen yet, and a stale report as offline with its last seen", async () => {
@@ -426,7 +448,7 @@ describe("whether a desktop or device bot is online", () => {
 		await settle();
 		await visit("bot=bot_scout&panel=details");
 		expect(pill()?.textContent).toContain("Offline");
-		expect(panelText()).toContain("Last seen");
+		expect(panelText()).toContain("Offline, last seen");
 		expect(panelText()).toContain("hour");
 	});
 

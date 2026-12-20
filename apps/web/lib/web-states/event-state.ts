@@ -840,11 +840,13 @@ export class WebEventState implements IEventState {
 				active: boolean;
 				run_as_user_id?: string | null;
 				legacy_token?: boolean;
+				paused_reason?: string | null;
 			}>(`sink/${eventId}`, this.backend.auth);
 			return {
 				active: result.active,
 				run_as_user_id: result.run_as_user_id,
 				legacy_token: result.legacy_token,
+				paused_reason: result.paused_reason,
 			};
 		} catch (error) {
 			if (isMissingResourceError(error)) return { active: false };

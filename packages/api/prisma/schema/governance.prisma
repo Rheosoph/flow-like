@@ -54,3 +54,60 @@ model PublicationLog {
 
   @@index([authorId])
 }
+
+/// What the platform learned about one event's memory use: the instance size its hosted runs
+/// start on and the recent runs behind it. Event syncs never write it.
+model EventExecutionProfile {
+  /// The event's id
+  id String @id
+
+  app   App    @relation(fields: [appId], references: [id], onDelete: Cascade)
+  appId String
+
+  learnedTier String?
+  /// Recent runs, newest last: `[{tier, peak_mb, duration_ms, ok}, …]`
+  recentRuns  Json?
+  /// Consecutive successful runs that fit the next smaller tier
+  okStreak    Int     @default(0)
+  lastChangeAt DateTime? @db.Timestamptz(3)
+  lastReason  String?
+  /// No step down before this time
+  holdUntil   DateTime? @db.Timestamptz(3)
+
+  updatedAt DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([appId])
+}
+
+/// A reviewer's decision on one board finding. Revoking sets `revokedAt` and keeps the row.
+model GovernanceFindingAcceptance {
+  id String @id
+
+  app   App    @relation(fields: [appId], references: [id], onDelete: Cascade)
+  appId String
+
+  boardId     String
+  /// The finding's stable fingerprint (rule, board, node, discriminator).
+  fingerprint String
+  rule        String
+  /// accepted_risk | false_positive
+  kind        String
+  reason      String
+  acceptedBy  String
+
+  createdAt DateTime  @default(now()) @db.Timestamptz(3)
+  expiresAt DateTime? @db.Timestamptz(3)
+  revokedAt DateTime? @db.Timestamptz(3)
+
+  @@index([appId])
+  @@index([appId, fingerprint])
+}
+
+/// Platform board-check policy (`AssessmentPolicy`): rule switches, severity overrides and
+/// thresholds. One row, id `default`.
+model GovernanceAssessmentPolicy {
+  id        String   @id
+  policy    Json
+  updatedAt DateTime @db.Timestamptz(3)
+  updatedBy String?
+}

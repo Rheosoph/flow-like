@@ -43,10 +43,7 @@ function BotsPageContent() {
 		(auth.isAuthenticated ? auth.user?.profile.sub : undefined) ?? "local",
 	]);
 	return (
-		<main
-			className="flex flex-col flex-1 w-full min-h-0 overflow-hidden bg-background"
-			data-fl-chat-bottom-nav
-		>
+		<main className="flex flex-col flex-1 w-full min-h-0 overflow-hidden bg-background">
 			{params.get("voice") === "1" && (
 				<NativeVoiceInput key={scope} scope={scope} onClose={closeVoiceInput} />
 			)}

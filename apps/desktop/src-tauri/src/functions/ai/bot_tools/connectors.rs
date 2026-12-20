@@ -28,6 +28,14 @@ use crate::native_auth::oauth::{ProviderHosts, provider_hosts};
 #[async_trait]
 pub(crate) trait SecretReader: Send + Sync {
     async fn secret(&self, name: &str) -> Result<Option<String>>;
+
+    /// The hub's sign-in for one of an account bot's connectors, which the hub keeps (an MCP
+    /// server signed in at its own authorization server); only a turn of the bot reads it.
+    async fn hub_authorization(&self, connector_id: &str) -> Result<Credential> {
+        Err(anyhow!(
+            "Connector '{connector_id}' keeps its sign-in at the hub, which only a turn of its bot reads"
+        ))
+    }
 }
 
 pub(crate) struct DesktopConnectors {
@@ -181,7 +189,8 @@ impl ConnectorSource for DesktopConnectors {
 
 /// The `Authorization` value for one connector. An OAuth sign-in comes from the native store
 /// under `workspace` (the person consented there); an MCP server signed in by OAuth is only
-/// trusted at the endpoint the hub configured for that provider.
+/// trusted at the endpoint the hub configured for that provider. One signed in at its own
+/// authorization server keeps its tokens sealed with a local bot's connector, or at the hub.
 pub(crate) async fn credential_for(
     app: &AppHandle,
     binding: Option<&SessionBinding>,
@@ -217,6 +226,13 @@ pub(crate) async fn credential_for(
                 )
             })?;
             Ok(Credential::from_secret(&value))
+        }
+        ConnectorAuth::McpOauth { .. } => {
+            if super::held_locally(app, &connector.bot_id).await {
+                crate::bot_host::mcp_sign_in::local_authorization(app, connector).await
+            } else {
+                secrets.hub_authorization(&connector.id).await
+            }
         }
         ConnectorAuth::Oauth { provider_id } => {
             if connector.kind == ConnectorKind::Mcp {

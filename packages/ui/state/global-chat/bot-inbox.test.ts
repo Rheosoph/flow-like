@@ -373,7 +373,7 @@ describe("a bot chat on its inbox history", () => {
 
 		expect(sent[0].kind).toBe("topic");
 		expect(sent[0].envelope?.body).toEqual({ title: "Holiday" });
-		expect(useBotHistoryStore.getState().topics.bot_ada).toHaveLength(1);
+		expect(useBotHistoryStore.getState().topics["bot:bot_ada"]).toHaveLength(1);
 	});
 
 	test("a jump shows the window around the position and Back to latest returns", async () => {
@@ -382,9 +382,13 @@ describe("a bot chat on its inbox history", () => {
 		await switchGlobalChatBot("bot_ada");
 
 		expect(await jumpBotChat("bot_ada", 1)).toBe(true);
-		expect(useBotHistoryStore.getState().views.bot_ada.windowed).toBe(true);
+		expect(useBotHistoryStore.getState().views["bot:bot_ada"].windowed).toBe(
+			true,
+		);
 		expect(await showLatestBotChat("bot_ada")).toBe(true);
-		expect(useBotHistoryStore.getState().views.bot_ada.windowed).toBe(false);
+		expect(useBotHistoryStore.getState().views["bot:bot_ada"].windowed).toBe(
+			false,
+		);
 	});
 
 	test("a jump waits while a reply streams", async () => {
@@ -441,7 +445,9 @@ describe("a bot chat whose inbox can't be reached yet", () => {
 		await vi.waitFor(() =>
 			expect(texts()).toEqual([...inboxHistory, "Kept on this device"]),
 		);
-		expect(useBotHistoryStore.getState().views.bot_ada?.windowed).toBe(false);
+		expect(useBotHistoryStore.getState().views["bot:bot_ada"]?.windowed).toBe(
+			false,
+		);
 	});
 
 	test("a reply streaming into the chat is left alone", async () => {

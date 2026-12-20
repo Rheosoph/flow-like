@@ -162,6 +162,21 @@ pub fn remap_board(
         .or_insert_with(|| new_board_id.clone());
 
     register_board_ids(&board, maps);
+    for comment in board.comments.values_mut().chain(
+        board
+            .layers
+            .values_mut()
+            .flat_map(|layer| layer.comments.values_mut()),
+    ) {
+        if let Some(id) = &mut comment.node_id {
+            *id = maps.translate_node(id);
+        }
+        if let Some(id) = &mut comment.layer
+            && let Some(mapped) = maps.layers.get(id)
+        {
+            *id = mapped.clone();
+        }
+    }
 
     let mut new_nodes = BTreeMap::new();
     for (_, mut node) in std::mem::take(&mut board.nodes) {
@@ -214,9 +229,23 @@ pub fn remap_board(
 /// destination may live in a different security boundary (different org,
 /// different deployment, anonymous public download).
 pub fn strip_board_secrets(board: &mut proto::Board) {
+    fn strip_pins(pins: &mut BTreeMap<String, proto::Pin>) {
+        for pin in pins.values_mut() {
+            if pin.options.as_ref().and_then(|options| options.sensitive) == Some(true) {
+                pin.default_value.clear();
+            }
+        }
+    }
     strip_secret_values(&mut board.variables);
+    for node in board.nodes.values_mut() {
+        strip_pins(&mut node.pins);
+    }
     for layer in board.layers.values_mut() {
         strip_secret_values(&mut layer.variables);
+        strip_pins(&mut layer.pins);
+        for node in layer.nodes.values_mut() {
+            strip_pins(&mut node.pins);
+        }
     }
 }
 

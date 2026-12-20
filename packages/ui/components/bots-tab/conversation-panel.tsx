@@ -85,6 +85,7 @@ import {
 	useThreadMarks,
 } from "./message-marks";
 import { DeleteMessageDialog, type MessageActions } from "./message-row";
+import { OwnerMemoryHint } from "./owner-memory-hint";
 import {
 	discardPendingSend,
 	sendPendingMessage,
@@ -751,6 +752,12 @@ function ConversationView({
 					pins={threadMarks.pins}
 					text={text}
 					onJump={jump}
+				/>
+				<OwnerMemoryHint
+					conversation={conversation}
+					bots={bots}
+					entries={entries}
+					directory={directory}
 				/>
 				<StarredMessagesDialog
 					open={starsOpen}

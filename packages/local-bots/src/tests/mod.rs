@@ -217,6 +217,14 @@ impl Fixture {
             .unwrap()
     }
 
+    pub fn further_chat(&self, bot: &Bot, title: Option<&str>) -> Conversation {
+        self.store
+            .create_conversation(conversation(
+                json!({ "kind": "direct", "members": [bot.id], "new_chat": true, "title": title }),
+            ))
+            .unwrap()
+    }
+
     pub fn group(&self, bots: &[&Bot]) -> Conversation {
         let members: Vec<&str> = bots.iter().map(|bot| bot.id.as_str()).collect();
         self.store

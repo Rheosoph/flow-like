@@ -72,7 +72,7 @@ impl NodeLogic for LockedExtendRetentionNode {
             "Extend Locked File Retention",
             "Moves the retention date of a locked version further into the future. Retention can only be extended, never shortened; needs app admin rights and per-object locks",
             "extendRetention",
-            5,
+            super::WRITES,
         );
         add_item_id_pin(&mut node, "ID of the locked file");
         add_text_pin(

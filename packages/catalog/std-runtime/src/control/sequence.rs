@@ -1,11 +1,13 @@
-use ahash::AHashSet;
 use flow_like::flow::{
-    execution::{context::ExecutionContext, internal_node::InternalNode},
+    execution::{
+        context::ExecutionContext,
+        drive::{self, Drive, DriveEvent, DriveState, Driving},
+    },
     node::{Node, NodeLogic},
     variable::VariableType,
 };
 use flow_like_types::async_trait;
-use std::collections::HashSet;
+use std::{collections::HashSet, sync::Arc};
 
 #[crate::register_node]
 #[derive(Default)]
@@ -14,6 +16,44 @@ pub struct SequenceNode {}
 impl SequenceNode {
     pub fn new() -> Self {
         SequenceNode {}
+    }
+}
+
+impl Driving for SequenceNode {
+    async fn drive(
+        &self,
+        context: &mut ExecutionContext,
+        _state: &mut DriveState,
+        event: DriveEvent,
+    ) -> flow_like_types::Result<Drive> {
+        match event {
+            DriveEvent::Start => {
+                let mut pins = context.get_pins_by_name("exec_out").await?;
+                pins.sort_by_key(|pin| pin.index);
+                let mut seen = HashSet::new();
+                let mut roots = Vec::with_capacity(pins.len());
+                for pin in pins {
+                    let _ = context.activate_exec_pin_ref(&pin).await;
+                    for node in pin.get_connected_nodes() {
+                        if seen.insert(Arc::as_ptr(&node) as usize) {
+                            roots.push(node);
+                        }
+                    }
+                }
+                Ok(Drive::Chains {
+                    roots,
+                    guarded: true,
+                    ok_ends: false,
+                })
+            }
+            DriveEvent::Chain(_) => Ok(Drive::Continue),
+            DriveEvent::ChainsDone => {
+                for pin in context.get_pins_by_name("exec_out").await? {
+                    let _ = context.deactivate_exec_pin_ref(&pin).await;
+                }
+                Ok(Drive::Done)
+            }
+        }
     }
 }
 
@@ -39,55 +79,15 @@ impl NodeLogic for SequenceNode {
     }
 
     async fn run(&self, context: &mut ExecutionContext) -> flow_like_types::Result<()> {
-        let mut already_executed: std::collections::HashSet<usize> = HashSet::new();
+        drive::run(self, context).await
+    }
 
-        let mut pin_indices = {
-            let exec_out_pins = context.get_pins_by_name("exec_out").await?;
-            let mut pin_indices = Vec::with_capacity(exec_out_pins.len());
-            for pin in exec_out_pins {
-                let index = pin.index;
-                pin_indices.push((pin.clone(), index));
-            }
-            pin_indices
-        };
-
-        pin_indices.sort_by_key(|(_, index)| *index);
-
-        let execution_order = {
-            let mut order = Vec::with_capacity(pin_indices.len());
-
-            for (pin, _) in pin_indices {
-                let _ = context.activate_exec_pin_ref(&pin).await;
-
-                let connected_nodes = pin.get_connected_nodes();
-
-                for node in connected_nodes {
-                    let key = std::sync::Arc::as_ptr(&node) as usize;
-                    if already_executed.insert(key) {
-                        order.push(node);
-                    }
-                }
-            }
-            order
-        };
-
-        let mut recursion_guard = AHashSet::new();
-        recursion_guard.insert(context.node.node.lock().await.id.clone());
-
-        for node in execution_order {
-            let mut sub_context = context.create_sub_context(&node).await;
-            let _ =
-                InternalNode::trigger(&mut sub_context, &mut Some(recursion_guard.clone()), true)
-                    .await;
-            sub_context.end_trace();
-            context.push_sub_context(&mut sub_context);
-        }
-
-        let exec_out_pins = context.get_pins_by_name("exec_out").await?;
-        for pin in exec_out_pins {
-            let _ = context.deactivate_exec_pin_ref(&pin).await;
-        }
-
-        Ok(())
+    async fn drive(
+        &self,
+        context: &mut ExecutionContext,
+        state: &mut DriveState,
+        event: DriveEvent,
+    ) -> flow_like_types::Result<Drive> {
+        Driving::drive(self, context, state, event).await
     }
 }

@@ -21,7 +21,7 @@ use super::lance::{
     quote, search_pool, similarity, text_field,
 };
 use crate::entities::is_participant_subject;
-use crate::facts::{Fact, FactKind, Neighbour};
+use crate::facts::{Fact, FactKind, Neighbour, evidence_token};
 use crate::llm::{Embedder, embed_checked};
 use crate::model::{FactSource, Seq};
 use crate::retrieval::{RRF_K, Recency, TimeRange, recency_factor, rrf};
@@ -114,12 +114,6 @@ fn schema() -> Schema {
         text_field("content_hash", false),
         text_field("embedding_model", false),
     ])
-}
-
-/// `,4812,4813,`: matched with `LIKE '%,4812,%'`.
-fn seq_list(seqs: &[Seq]) -> String {
-    let joined: Vec<String> = seqs.iter().map(ToString::to_string).collect();
-    format!(",{},", joined.join(","))
 }
 
 /// The end of the time a fact covers: its `valid_to`, the moment of an event, or open for
@@ -226,7 +220,7 @@ impl FactRow {
             anchor_at: millis(anchor),
             end_at: end_at(fact, anchor),
             evidence: serde_json::to_string(&fact.evidence)?,
-            evidence_seqs: seq_list(&fact.evidence_seqs()),
+            evidence_seqs: fact.evidence_tokens(),
             segment_id: fact.segment_id.clone(),
             source: fact.source.as_str().to_string(),
             confidence: f64::from(fact.confidence),
@@ -475,6 +469,7 @@ pub struct FactStore {
     prune_pending: AtomicBool,
     migrates: bool,
     embedder: Arc<dyn Embedder>,
+    chat: Option<String>,
 }
 
 impl FactStore {
@@ -507,6 +502,7 @@ impl FactStore {
             prune_pending: AtomicBool::new(true),
             migrates: true,
             embedder,
+            chat: None,
         }
     }
 
@@ -514,6 +510,19 @@ impl FactStore {
     pub(crate) fn read_only(mut self) -> Self {
         self.migrates = false;
         self
+    }
+
+    /// A handle of the further chat `chat` on the owner's facts: new evidence and deletion
+    /// lookups count that chat's positions.
+    pub(crate) fn for_chat(mut self, chat: &str) -> Self {
+        self.chat = Some(chat.to_owned());
+        self
+    }
+
+    /// The further chat whose positions this handle's evidence counts; `None` for the main chat
+    /// or a room.
+    pub fn chat(&self) -> Option<&str> {
+        self.chat.as_deref()
     }
 
     async fn ensure_metadata(&self) -> Result<()> {
@@ -638,13 +647,18 @@ impl FactStore {
         self.table.count(Some(filter.sql(Utc::now()))).await
     }
 
-    /// Facts, superseded ones included, citing any of `seqs`.
+    /// Facts, superseded ones included, citing any of `seqs` in this handle's chat.
     pub async fn with_evidence(&self, seqs: &[Seq]) -> Result<Vec<Fact>> {
         let mut facts: Vec<Fact> = Vec::new();
         for chunk in seqs.chunks(50) {
             let clauses: Vec<String> = chunk
                 .iter()
-                .map(|seq| format!("evidence_seqs LIKE '%,{seq},%'"))
+                .map(|seq| {
+                    format!(
+                        "evidence_seqs LIKE '%,{},%'",
+                        evidence_token(self.chat(), *seq)
+                    )
+                })
                 .collect();
             for fact in self.read(&clauses.join(" OR ")).await? {
                 if !facts.iter().any(|known| known.id == fact.id) {

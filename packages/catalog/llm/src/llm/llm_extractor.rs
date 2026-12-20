@@ -6,7 +6,7 @@ use flow_like::{
     flow::{
         board::Board,
         execution::context::ExecutionContext,
-        node::{Node, NodeLogic, NodeScores},
+        node::{Node, NodeLogic},
         pin::PinOptions,
         variable::VariableType,
     },
@@ -460,7 +460,7 @@ pub async fn extract_with_model(
             model: options.model_label.clone().unwrap_or_default(),
             usage: attempt_usage.clone(),
             duration_ms: Some(attempt_start.elapsed().as_millis() as u64),
-            purpose: None,
+            ..Default::default()
         });
 
         let mut submitted: Option<Value> = None;
@@ -1003,17 +1003,6 @@ impl NodeLogic for LLMExtractNode {
         node.set_flowscript_name("ai", "extract");
         node.add_icon("/flow/icons/bot-invoke.svg");
         node.set_version(6);
-
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(4)
-                .set_security(4)
-                .set_performance(6)
-                .set_governance(5)
-                .set_reliability(8)
-                .set_cost(4)
-                .build(),
-        );
 
         node.add_input_pin(
             "exec_in",

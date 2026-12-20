@@ -10,6 +10,7 @@ use flow_like::{
     app::App,
     bit::Metadata,
     flow::{
+        assessment::{AssessmentContext, BoardAssessment, assess, extract_flow_facts},
         board::{Board, ExecutionMode, ExecutionStage},
         execution::LogLevel,
     },
@@ -17,7 +18,7 @@ use flow_like::{
         Path,
         object_store::{self, ObjectStore},
     },
-    state::FlowLikeState,
+    state::{FlowLikeState, FlowNodeRegistryInner},
 };
 use flow_like_catalog::ml::inspection::lifecycle::drain_app_training;
 use flow_like_types::anyhow;
@@ -706,7 +707,7 @@ pub async fn get_app_boards(
 }
 
 /// Mirrors the API's `BoardSummary` shape so the frontend merges local and remote summaries as
-/// one type. Scores are computed server-side only; local summaries leave them out.
+/// one type.
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalBoardSummary {
@@ -729,27 +730,34 @@ pub struct LocalBoardSummary {
     pub entry_nodes: Option<Vec<flow_like::flow::board::summary::BoardEntryNode>>,
     pub updated_at: SystemTime,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub scored_node_count: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub metrics: Option<flow_like::flow::board::summary::BoardSummaryMetrics>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub assessment: Option<BoardAssessment>,
+}
+
+/// Local apps have no governance registry, run history or acceptances: only the board's own
+/// facts are judged, and registry-only rules stay silent.
+fn local_assessment(board: &Board, registry: &FlowNodeRegistryInner) -> BoardAssessment {
+    let context = AssessmentContext {
+        now: chrono::Utc::now().timestamp(),
+        ..AssessmentContext::default()
+    };
+    assess(&extract_flow_facts(board, registry), &context)
 }
 
 fn local_board_summary(
     board: &Board,
     with_node_types: bool,
     with_metrics: bool,
+    registry: Option<&FlowNodeRegistryInner>,
 ) -> LocalBoardSummary {
     let mut node_count = 0u32;
-    let mut scored_node_count = 0u32;
     let mut connection_count = 0u32;
     for node in board.nodes.values() {
         if node.name == "reroute" {
             continue;
         }
         node_count += 1;
-        if node.scores.is_some() {
-            scored_node_count += 1;
-        }
         for pin in node.pins.values() {
             connection_count += pin.connected_to.len() as u32;
         }
@@ -773,8 +781,8 @@ fn local_board_summary(
         node_types,
         entry_nodes,
         updated_at: board.updated_at,
-        scored_node_count: with_metrics.then_some(scored_node_count),
         metrics: with_metrics.then(|| board.summary_metrics()),
+        assessment: registry.map(|registry| local_assessment(board, registry)),
     }
 }
 
@@ -786,10 +794,23 @@ pub async fn get_app_board_summaries(
     app_id: String,
     with_node_types: Option<bool>,
     with_metrics: Option<bool>,
+    with_assessment: Option<bool>,
 ) -> Result<Vec<LocalBoardSummary>, TauriFunctionError> {
     let flow_like_state = TauriFlowLikeState::construct(&app_handle).await?;
     let with_node_types = with_node_types.unwrap_or(false);
     let with_metrics = with_metrics.unwrap_or(false);
+    let registry = if with_assessment.unwrap_or(false) {
+        Some(
+            flow_like_state
+                .node_registry
+                .read()
+                .await
+                .node_registry
+                .clone(),
+        )
+    } else {
+        None
+    };
 
     let mut summaries = vec![];
     if let Ok(app) = App::load(app_id, flow_like_state).await {
@@ -799,12 +820,32 @@ pub async fn get_app_board_summaries(
                     &board.snapshot(),
                     with_node_types,
                     with_metrics,
+                    registry.as_deref(),
                 ));
             }
         }
     }
 
     Ok(summaries)
+}
+
+/// Governance findings for one local board, judged without a registry or run history.
+#[tauri::command(async)]
+pub async fn assess_board(
+    app_handle: AppHandle,
+    app_id: String,
+    board_id: String,
+) -> Result<BoardAssessment, TauriFunctionError> {
+    let flow_like_state = TauriFlowLikeState::construct(&app_handle).await?;
+    let registry = flow_like_state
+        .node_registry
+        .read()
+        .await
+        .node_registry
+        .clone();
+    let app = App::load(app_id, flow_like_state).await?;
+    let board = app.open_board(board_id, Some(false), None).await?;
+    Ok(local_assessment(&board.snapshot(), &registry))
 }
 
 #[derive(serde::Serialize)]

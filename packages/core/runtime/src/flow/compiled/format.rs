@@ -3,7 +3,7 @@
 //! A `CompiledBoard` is the execution-scoped snapshot of a board *after*
 //! `node_updates` + `cleanup` have run: dynamic pins are minted, schemas are
 //! synced, reroutes are spliced out. Editor-only data (coordinates, comments,
-//! icons, docs, scores, colors) is dropped. Everything read at execution time
+//! icons, docs, effects, colors) is dropped. Everything read at execution time
 //! survives — including node/pin display names and descriptions, which agentic
 //! nodes turn into LLM/MCP/REST tool definitions at runtime.
 //!

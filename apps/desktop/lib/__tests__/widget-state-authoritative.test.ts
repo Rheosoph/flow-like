@@ -19,9 +19,9 @@ vi.mock("../apps-db", () => ({
 	},
 }));
 
-import { WidgetState } from "../../components/tauri-provider/widget-state";
 import { DatabaseState } from "../../components/tauri-provider/db-state";
 import { RouteState } from "../../components/tauri-provider/route-state";
+import { WidgetState } from "../../components/tauri-provider/widget-state";
 
 function hostedBackend() {
 	return {

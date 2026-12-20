@@ -478,10 +478,11 @@ impl Inner {
         let mentioned_only = self.mentioned_only(conversation, bot_id).await;
         let decision_state = {
             if bot.model.decision.is_none()
-                && let Err(error) = self.store.clear_room_wait(bot_id, &conversation.id).await {
-                    tracing::warn!(%error, bot_id, "Bot host: participant wait could not be cleared");
-                    return Err(StoreUnreadable);
-                }
+                && let Err(error) = self.store.clear_room_wait(bot_id, &conversation.id).await
+            {
+                tracing::warn!(%error, bot_id, "Bot host: participant wait could not be cleared");
+                return Err(StoreUnreadable);
+            }
             match self
                 .store
                 .room_decision_state(bot_id, &conversation.id)
@@ -566,9 +567,9 @@ impl Inner {
         if let Some(state) = decision_state
             && (waiting.seq.is_none_or(|seq| seq <= state.handled_through)
                 || (state.participant_id.is_some() && !state.ready && !waiting.addressed))
-            {
-                return Ok(None);
-            }
+        {
+            return Ok(None);
+        }
         Ok(Some((bot, waiting)))
     }
 
@@ -589,7 +590,8 @@ impl Inner {
             seen.insert(member.principal_id.clone());
             if let Ok(waiting) = self
                 .waiting_for(&conversation, &entries, &member.principal_id)
-                .await {
+                .await
+            {
                 self.apply(
                     &member.principal_id,
                     conversation_id,
@@ -852,6 +854,28 @@ impl Inner {
                         })
                         .filter_map(|member| names.get(&member.principal_id).cloned())
                         .collect(),
+                    named_bots: match trigger.and_then(rule::parse_body) {
+                        Some(body) if in_room && waiting.hops == 0 => {
+                            let bots: Vec<(String, String)> = conversation
+                                .members
+                                .iter()
+                                .filter(|member| member.kind == PrincipalKind::Bot)
+                                .filter_map(|member| {
+                                    Some((
+                                        member.principal_id.clone(),
+                                        names.get(&member.principal_id)?.clone(),
+                                    ))
+                                })
+                                .collect();
+                            flow_like::flow::copilot::TalkingWith::named_bots(
+                                bot_id,
+                                &body.text,
+                                &body.mentions,
+                                &bots,
+                            )
+                        }
+                        _ => Vec::new(),
+                    },
                 }
             });
         let grants: Arc<dyn GrantStore> = Arc::new(StoreGrants {
@@ -1007,6 +1031,7 @@ impl Inner {
             reply_files,
             discussion,
             reply_stream: None,
+            triage: None,
         };
         if bot.model.decision.is_some() {
             let authority = Arc::new(super::authorization::LocalAuthority::new(
@@ -1145,9 +1170,23 @@ impl Inner {
                     ));
                 }
                 trace.decision_started();
+                let triages = parallel.is_none();
                 let mut decide = Box::pin(tokio::time::timeout(
                     Duration::from_secs(decision::TIMEOUT_SECS),
-                    self.runner.decide(&job, &request),
+                    async {
+                        let offer = if triages {
+                            self.runner.triage_offer(&job).await
+                        } else {
+                            None
+                        };
+                        flow_like_bot_host::triage::decide(
+                            self.runner.as_ref(),
+                            &job,
+                            &request,
+                            offer.as_ref(),
+                        )
+                        .await
+                    },
                 ));
                 let decision = loop {
                     tokio::select! {
@@ -1171,6 +1210,8 @@ impl Inner {
                     }
                 };
                 drop(decide);
+                let (decision, triage) = flow_like_bot_host::triage::split(decision);
+                job.triage = triage;
                 let decision = decision.map(|result| {
                     result.map(|choice| {
                         choice.answering_addressed(transcript.addressed, call_utterance)
@@ -1212,6 +1253,14 @@ impl Inner {
                                 End::abandoned(CODE_SETUP)
                             }
                         };
+                    }
+                    Ok(Ok(Decision::React(emoji))) => {
+                        if let Some(end) = self
+                            .react(bot_id, conversation_id, &waiting.message_id, &emoji)
+                            .await
+                        {
+                            return end;
+                        }
                     }
                     Ok(Ok(Decision::WaitFor(participant))) => {
                         let participant = (conversation.kind == ConversationKind::Group)
@@ -1259,13 +1308,14 @@ impl Inner {
         }
         if (conversation.kind == ConversationKind::Group || call_utterance)
             && bot.model.decision.is_some()
-            && let Err(error) = self.store.clear_room_wait(bot_id, conversation_id).await {
-                tracing::warn!(%error, bot_id, "Bot host: previous participant wait could not be cleared");
-                if parallel.is_some() {
-                    self.runner.cancel(&run_id);
-                }
-                return End::abandoned(CODE_SETUP);
+            && let Err(error) = self.store.clear_room_wait(bot_id, conversation_id).await
+        {
+            tracing::warn!(%error, bot_id, "Bot host: previous participant wait could not be cleared");
+            if parallel.is_some() {
+                self.runner.cancel(&run_id);
             }
+            return End::abandoned(CODE_SETUP);
+        }
         let approval_recovery = job.recovery.clone();
         let acknowledgement = job.acknowledgement;
         let event_job = delivery_state.map(|_| job.clone());
@@ -1550,6 +1600,41 @@ impl Inner {
             Err(error) => {
                 tracing::warn!(%error, "Bot host: quiet background result could not be recorded");
                 End::abandoned(CODE_SETUP)
+            }
+        }
+    }
+
+    /// Ends the turn with an emoji reaction on its trigger and no model call. The turn is settled
+    /// as answered so it never wakes again. `None`: the store refused it, and the bot answers.
+    async fn react(
+        &self,
+        bot_id: &str,
+        conversation_id: &str,
+        trigger: &str,
+        emoji: &str,
+    ) -> Option<End> {
+        let message_id = flow_like_types::bot_turn::reaction_message_id(bot_id, trigger);
+        let request = SendEntryRequest {
+            message_id: message_id.clone(),
+            kind: InboxEntryKind::Reaction,
+            envelope: Some(plain_envelope(flow_like_types::bot_turn::reaction_body(
+                trigger, emoji,
+            ))),
+            envelopes: None,
+        };
+        if let Err(error) = self.store.send(conversation_id, bot_id, request).await {
+            tracing::warn!(%error, bot_id, conversation_id, "Bot host: the reaction was refused; answering instead");
+            return None;
+        }
+        match self
+            .store
+            .settle_room_decision(bot_id, conversation_id, trigger, None)
+            .await
+        {
+            Ok(_) => Some(End::posted(message_id, None)),
+            Err(error) => {
+                tracing::warn!(%error, bot_id, "Bot host: the reaction could not be settled");
+                Some(End::abandoned(CODE_SETUP))
             }
         }
     }

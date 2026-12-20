@@ -231,6 +231,7 @@ function execute(
 				path: runPathOf(form),
 				title: form.name || undefined,
 				interfaceType: "generic",
+				fromInterface: true,
 				onExecutionStart: (id) => accepted(input, handle, id, release),
 				onLiveEvents: (events) => received(input, handle, events),
 			}),

@@ -3,6 +3,7 @@
 import { useTranslation } from "@flow-like/locales";
 import {
 	Loader2Icon,
+	LogInIcon,
 	PlugZapIcon,
 	PlusIcon,
 	RefreshCwIcon,
@@ -12,6 +13,8 @@ import { type ReactNode, useState } from "react";
 import { toast } from "sonner";
 import {
 	useBotConnectorAction,
+	useBotConnectorSignIn,
+	useBotConnectorSignedIn,
 	useBotConnectors,
 	useBotSecrets,
 	useConnectedAccounts,
@@ -22,6 +25,7 @@ import type {
 	IBotConnector,
 	IBotConnectorCalendar,
 	IConnectedAccount,
+	IConnectorSignInRequest,
 } from "../../state/backend-state/bot-state";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -274,6 +278,13 @@ export function ConnectorItem({
 					<Trash2Icon aria-hidden />
 				</Button>
 			</div>
+			{connector.auth.type === "mcp_oauth" && (
+				<McpSignInRow
+					botId={botId}
+					connector={connector}
+					issuer={connector.auth.issuer}
+				/>
+			)}
 			{children}
 			{caldav ? (
 				<CalendarPicker
@@ -413,6 +424,7 @@ function CalendarPicker({
 }
 
 const NO_SECRET = "__none__";
+const OAUTH_SIGN_IN = "__oauth__";
 
 /** Providers an account connector can use; the hub configures which of them exist. */
 const ACCOUNT_PROVIDERS = [
@@ -454,6 +466,73 @@ export function useWorkspaceConsent(botId: string) {
 	};
 }
 
+/** Opens an MCP server's own sign-in page; the redirect attaches or updates the connector. */
+function useMcpSignIn(botId: string) {
+	const { t } = useTranslation("bots");
+	const backend = useBackend();
+	const signIn = useBotConnectorSignIn();
+	const start = (request: IConnectorSignInRequest, onStarted?: () => void) =>
+		signIn.mutate(
+			{ botId, request },
+			{
+				onSuccess: () => {
+					toast.message(
+						t(
+							"connectors.mcp.finishInBrowser",
+							"Finish signing in in your browser. The server appears here once you are back.",
+						),
+					);
+					onStarted?.();
+				},
+				onError: (error) => toast.error(error.message),
+			},
+		);
+	return {
+		supported: Boolean(backend.botState?.signInConnector),
+		pending: signIn.isPending,
+		start,
+	};
+}
+
+function McpSignInRow({
+	botId,
+	connector,
+	issuer,
+}: Readonly<{ botId: string; connector: IBotConnector; issuer: string }>) {
+	const { t } = useTranslation("bots");
+	const signIn = useMcpSignIn(botId);
+	return (
+		<div className="flex items-center gap-2 text-xs">
+			<span className="min-w-0 flex-1 truncate text-muted-foreground">
+				{connector.has_grant
+					? t("connectors.mcp.signedInAt", "Signed in at {{issuer}}", {
+							issuer,
+						})
+					: t(
+							"connectors.mcp.signInMissing",
+							"Not signed in. Sign in again to use it.",
+						)}
+			</span>
+			{signIn.supported && (
+				<Button
+					type="button"
+					variant="outline"
+					size="sm"
+					disabled={signIn.pending}
+					onClick={() => signIn.start({ connector_id: connector.id })}
+				>
+					{signIn.pending ? (
+						<Loader2Icon className="animate-spin" aria-hidden />
+					) : (
+						<LogInIcon aria-hidden />
+					)}
+					{t("connectors.mcp.signInAgain", "Sign in again")}
+				</Button>
+			)}
+		</div>
+	);
+}
+
 function AddMcpServer({
 	botId,
 	onDone,
@@ -461,11 +540,26 @@ function AddMcpServer({
 	const { t } = useTranslation("bots");
 	const action = useBotConnectorAction();
 	const secrets = useBotSecrets(botId);
+	const signIn = useMcpSignIn(botId);
 	const [label, setLabel] = useState("");
 	const [url, setUrl] = useState("");
 	const [secret, setSecret] = useState(NO_SECRET);
+	const [clientId, setClientId] = useState("");
+	const oauth = secret === OAUTH_SIGN_IN;
 	const ready = label.trim() !== "" && normalizeMcpUrl(url) !== "";
-	const submit = () =>
+	const busy = action.isPending || signIn.pending;
+	const submit = () => {
+		if (oauth) {
+			signIn.start(
+				{
+					label: label.trim(),
+					url: normalizeMcpUrl(url),
+					client_id: clientId.trim() || undefined,
+				},
+				onDone,
+			);
+			return;
+		}
 		action.mutate(
 			{
 				botId,
@@ -495,6 +589,7 @@ function AddMcpServer({
 				onError: (error) => toast.error(error.message),
 			},
 		);
+	};
 	return (
 		<div className="flex flex-col gap-2 rounded-lg border bg-muted/30 p-3">
 			<Input
@@ -525,6 +620,11 @@ function AddMcpServer({
 					<SelectItem value={NO_SECRET}>
 						{t("connectors.mcp.authNone", "No sign-in")}
 					</SelectItem>
+					{signIn.supported && (
+						<SelectItem value={OAUTH_SIGN_IN}>
+							{t("connectors.mcp.authOauth", "Sign in at the server (OAuth)")}
+						</SelectItem>
+					)}
 					{(secrets.data ?? []).map((item) => (
 						<SelectItem key={item.name} value={item.name}>
 							{t(
@@ -538,6 +638,26 @@ function AddMcpServer({
 					))}
 				</SelectContent>
 			</Select>
+			{oauth && (
+				<>
+					<Input
+						aria-label={t("connectors.mcp.clientId", "Client ID (optional)")}
+						placeholder={t(
+							"connectors.mcp.clientIdPlaceholder",
+							"Client ID, only if the server can't register Flow-Like itself",
+						)}
+						value={clientId}
+						onChange={(event) => setClientId(event.target.value)}
+						className="h-8 font-mono text-sm"
+					/>
+					<p className="text-xs text-muted-foreground">
+						{t(
+							"connectors.mcp.oauthHint",
+							"Your browser opens the server's sign-in page. The bot gets only the access you approve there.",
+						)}
+					</p>
+				</>
+			)}
 			<div className="flex justify-end gap-2">
 				<Button type="button" variant="ghost" size="sm" onClick={onDone}>
 					{t("connectors.cancel", "Cancel")}
@@ -545,10 +665,13 @@ function AddMcpServer({
 				<Button
 					type="button"
 					size="sm"
-					disabled={!ready || action.isPending}
+					disabled={!ready || busy}
 					onClick={submit}
 				>
-					{t("connectors.mcp.add", "Add server")}
+					{busy && <Loader2Icon className="animate-spin" aria-hidden />}
+					{oauth
+						? t("connectors.mcp.signIn", "Sign in")
+						: t("connectors.mcp.add", "Add server")}
 				</Button>
 			</div>
 		</div>
@@ -948,6 +1071,7 @@ export function BotConnectorsCard({
 }: Readonly<{ botId: string | null }>) {
 	const { t } = useTranslation("bots");
 	const connectors = useBotConnectors(botId);
+	useBotConnectorSignedIn(botId);
 	const [adding, setAdding] = useState<"mcp" | "account" | null>(null);
 	if (!botId) {
 		return (

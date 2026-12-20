@@ -69,6 +69,32 @@ impl SandboxBackend for CatalogSandbox {
             None => unknown_language(&language),
         }
     }
+
+    async fn prewarm(&self, language: &str, packages: bool) -> Result<(), String> {
+        let Some(language) = Language::parse(language) else {
+            return Ok(());
+        };
+        let Some(info) = self
+            .runtime
+            .languages()
+            .into_iter()
+            .find(|info| info.language == language)
+        else {
+            return Ok(());
+        };
+        let prepared = if packages && !info.packages.is_empty() {
+            if !info.packages_installed {
+                return Ok(());
+            }
+            self.runtime.prepare_packages().await
+        } else {
+            if !info.installed {
+                return Ok(());
+            }
+            self.runtime.prepare(language).await
+        };
+        prepared.map_err(|error| format!("{error:#}"))
+    }
 }
 
 /// `None` for a language the sandbox doesn't know.

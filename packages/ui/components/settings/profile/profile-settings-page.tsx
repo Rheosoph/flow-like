@@ -12,6 +12,11 @@ import {
 	IThemes,
 } from "../../../types";
 import {
+	isMobileReadyProfile,
+	visibleProfileTags,
+	withMobileReadyTag,
+} from "../../profile-templates/profile-template-model";
+import {
 	AlertDialog,
 	AlertDialogCancel,
 	AlertDialogContent,
@@ -289,8 +294,15 @@ export function ProfileSettingsPage({
 							<TagsInput
 								id="workspace-tags"
 								label={t("tags", "Tags")}
-								tags={profile.hub_profile.tags ?? []}
-								onChange={(tags) => updateHub({ tags })}
+								tags={visibleProfileTags(profile.hub_profile.tags)}
+								onChange={(tags) =>
+									updateHub({
+										tags: withMobileReadyTag(
+											tags,
+											isMobileReadyProfile(profile.hub_profile),
+										),
+									})
+								}
 							/>
 							<TagsInput
 								id="workspace-interests"

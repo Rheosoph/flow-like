@@ -22,12 +22,10 @@ import { FlowPin } from "./flow-pin";
 import { PIN_LABEL_CAP_SOLO } from "./flow-pin/pin-label-caps";
 import type { FlowSelectorDataRef } from "./flow-selector-data";
 import { LayerEditMenu } from "./layer-editing-menu";
+import { InnerLayerNodeType } from "./layer-inner-node-type";
 import { NameDialog } from "./name-dialog";
 
-export enum InnerLayerNodeType {
-	INPUT = 0,
-	RETURN = 1,
-}
+export { InnerLayerNodeType };
 
 export type ILayerInnerNode = Node<
 	{

@@ -87,7 +87,8 @@ export function heldPreview(invitation: IInvitation): string {
 	return typeof text === "string" ? text.trim() : "";
 }
 
-function InvitationNeed({
+/** A room invitation or message request, with its accept, decline and block buttons. */
+export function InvitationNeed({
 	invitation,
 	directory,
 }: Readonly<{ invitation: IInvitation; directory: CrewDirectory }>) {

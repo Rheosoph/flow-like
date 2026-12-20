@@ -1,5 +1,6 @@
 use crate::{
-    audit_branch,
+    audit::TxnAudit,
+    audit_branch_in,
     entity::app_process_note,
     error::ApiError,
     middleware::jwt::AppUser,
@@ -148,25 +149,36 @@ pub async fn create_note(
 
     validate_content(&payload.content)?;
 
+    let note_id = create_id();
     let note = app_process_note::ActiveModel {
-        id: Set(create_id()),
+        id: Set(note_id.clone()),
         app_id: Set(app_id.clone()),
         author_user_id: Set(author_user_id),
         content: Set(payload.content.trim().to_string()),
         created_at: Set(chrono::Utc::now().fixed_offset()),
         updated_at: Set(chrono::Utc::now().fixed_offset()),
     };
-    let note = note.insert(&state.db).await?;
-    let note_id = note.id.clone();
-
-    audit_branch!(
-        state,
-        user,
-        app_id,
-        "process_note.create",
-        "AppProcessNote",
-        note_id
-    );
+    let audit = TxnAudit::resolve(&state, &user).await;
+    let note = state
+        .transaction(|txn| {
+            let note = note.clone();
+            let audit = audit.clone();
+            let app_id = app_id.clone();
+            let note_id = note_id.clone();
+            Box::pin(async move {
+                let note = note.insert(txn).await?;
+                audit_branch_in!(
+                    txn,
+                    audit,
+                    app_id,
+                    "process_note.create",
+                    "AppProcessNote",
+                    note_id
+                )?;
+                Ok::<_, ApiError>(note)
+            })
+        })
+        .await?;
 
     Ok(Json(note.into()))
 }
@@ -221,16 +233,27 @@ pub async fn update_note(
     let mut active: app_process_note::ActiveModel = note.into();
     active.content = Set(payload.content.trim().to_string());
     active.updated_at = Set(chrono::Utc::now().fixed_offset());
-    let note = active.update(&state.db).await?;
-
-    audit_branch!(
-        state,
-        user,
-        app_id,
-        "process_note.update",
-        "AppProcessNote",
-        note_id
-    );
+    let audit = TxnAudit::resolve(&state, &user).await;
+    let note = state
+        .transaction(|txn| {
+            let active = active.clone();
+            let audit = audit.clone();
+            let app_id = app_id.clone();
+            let note_id = note_id.clone();
+            Box::pin(async move {
+                let note = active.update(txn).await?;
+                audit_branch_in!(
+                    txn,
+                    audit,
+                    app_id,
+                    "process_note.update",
+                    "AppProcessNote",
+                    note_id
+                )?;
+                Ok::<_, ApiError>(note)
+            })
+        })
+        .await?;
 
     Ok(Json(note.into()))
 }
@@ -277,16 +300,27 @@ pub async fn delete_note(
         .await?
         .ok_or(ApiError::NOT_FOUND)?;
 
-    note.delete(&state.db).await?;
-
-    audit_branch!(
-        state,
-        user,
-        app_id,
-        "process_note.delete",
-        "AppProcessNote",
-        note_id
-    );
+    let audit = TxnAudit::resolve(&state, &user).await;
+    state
+        .transaction(|txn| {
+            let note = note.clone();
+            let audit = audit.clone();
+            let app_id = app_id.clone();
+            let note_id = note_id.clone();
+            Box::pin(async move {
+                note.delete(txn).await?;
+                audit_branch_in!(
+                    txn,
+                    audit,
+                    app_id,
+                    "process_note.delete",
+                    "AppProcessNote",
+                    note_id
+                )?;
+                Ok::<_, ApiError>(())
+            })
+        })
+        .await?;
 
     Ok(Json(()))
 }

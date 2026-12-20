@@ -2,7 +2,7 @@ use super::provider::{GITHUB_API_VERSION, GITHUB_PROVIDER_ID, GitHubProvider};
 use flow_like::flow::execution::egress::GuardedHttpClient;
 use flow_like::flow::{
     execution::{LogLevel, context::ExecutionContext},
-    node::{Node, NodeLogic, NodeScores},
+    node::{Node, NodeLogic},
     pin::{PinOptions, ValueType},
     variable::VariableType,
 };
@@ -244,16 +244,7 @@ impl NodeLogic for ListGitHubPullRequestsNode {
         );
 
         node.add_required_oauth_scopes(GITHUB_PROVIDER_ID, vec!["repo"]);
-        node.set_scores(
-            NodeScores::new()
-                .set_privacy(6)
-                .set_security(8)
-                .set_performance(7)
-                .set_governance(7)
-                .set_reliability(9)
-                .set_cost(8)
-                .build(),
-        );
+        node.set_effects(super::READ_EFFECTS);
 
         node
     }

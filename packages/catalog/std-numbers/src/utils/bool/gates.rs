@@ -1,4 +1,3 @@
-use crate::utils::pure_scores;
 use flow_like::flow::{
     execution::context::ExecutionContext,
     node::{Node, NodeLogic},
@@ -9,8 +8,6 @@ use flow_like_types::{async_trait, json::json};
 fn variadic_node(id: &str, label: &str, description: &str) -> Node {
     let mut node = Node::new(id, label, description, "Utils/Bool");
     node.add_icon("/flow/icons/bool.svg");
-    node.set_scores(pure_scores());
-
     node.add_input_pin("boolean", "Boolean", "Input Boolean", VariableType::Boolean)
         .set_default_value(Some(json!(false)));
     node.add_input_pin("boolean", "Boolean", "Input Boolean", VariableType::Boolean)
@@ -108,8 +105,6 @@ impl NodeLogic for BoolImpliesNode {
         node.set_flowscript_name("bool", "implies");
         node.set_receiver("premise");
         node.add_icon("/flow/icons/bool.svg");
-        node.set_scores(pure_scores());
-
         node.add_input_pin(
             "premise",
             "Premise",

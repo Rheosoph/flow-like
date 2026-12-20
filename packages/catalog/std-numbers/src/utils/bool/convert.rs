@@ -1,4 +1,3 @@
-use crate::utils::pure_scores;
 use flow_like::flow::{
     execution::context::ExecutionContext,
     node::{Node, NodeLogic},
@@ -28,8 +27,6 @@ impl NodeLogic for BoolToIntNode {
         node.set_flowscript_name("bool", "toInt");
         node.set_receiver("boolean");
         node.add_icon("/flow/icons/convert.svg");
-        node.set_scores(pure_scores());
-
         node.add_input_pin("boolean", "Boolean", "Input Boolean", VariableType::Boolean)
             .set_default_value(Some(json!(false)));
         node.add_output_pin(
@@ -73,8 +70,6 @@ impl NodeLogic for BoolToStringNode {
         node.set_flowscript_name("bool", "toString");
         node.set_receiver("boolean");
         node.add_icon("/flow/icons/convert.svg");
-        node.set_scores(pure_scores());
-
         node.add_input_pin("boolean", "Boolean", "Input Boolean", VariableType::Boolean)
             .set_default_value(Some(json!(false)));
         node.add_input_pin(
@@ -129,8 +124,6 @@ impl NodeLogic for IntToBoolNode {
         );
         node.set_flowscript_name("bool", "fromInt");
         node.add_icon("/flow/icons/convert.svg");
-        node.set_scores(pure_scores());
-
         node.add_input_pin("integer", "Integer", "Input Integer", VariableType::Integer)
             .set_default_value(Some(json!(0)));
         node.add_output_pin(

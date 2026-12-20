@@ -5,7 +5,7 @@
 
 use super::{
     BOT_TURN_NOT_CLAIMED,
-    entries::{Outgoing, Sent, fan_out, repeat_of},
+    entries::{Content, Outgoing, Sent, fan_out, repeat_of},
     lock_conversation,
     model::TurnClaim,
 };
@@ -16,7 +16,11 @@ use crate::{
 };
 use axum::http::StatusCode;
 use chrono::{DateTime, FixedOffset};
-use flow_like_types::{bot::BotLocation, bot_turn::failure_message_id, inbox::InboxEntryKind};
+use flow_like_types::{
+    bot::BotLocation,
+    bot_turn::{failure_message_id, reaction_message_id},
+    inbox::{InboxEntryKind, body_target},
+};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait, Statement};
 
 pub(crate) const TURN_RUNNING: &str = "RUNNING";
@@ -145,6 +149,39 @@ async fn why_not_claimed<C: ConnectionTrait>(
     Ok(not_claimed(bot_id, claim, &reason))
 }
 
+/// A bot answers its turn with a message, or with one plain reaction on the message that woke
+/// it.
+async fn ensure_turn_reply<C: ConnectionTrait>(
+    db: &C,
+    claim: &TurnClaim,
+    bot_id: &str,
+    outgoing: &Outgoing,
+) -> Result<(), ApiError> {
+    match (outgoing.kind, &outgoing.content) {
+        (InboxEntryKind::Message, _) => Ok(()),
+        (InboxEntryKind::Reaction, Content::Plain(envelope)) => {
+            let trigger = bot_turn::Entity::find_by_id(claim.id.as_str())
+                .one(db)
+                .await?
+                .filter(|turn| turn.bot_id == bot_id)
+                .map(|turn| turn.trigger_message_id);
+            let own = trigger.as_deref().is_some_and(|trigger| {
+                body_target(envelope) == Some(trigger)
+                    && outgoing.message_id == reaction_message_id(bot_id, trigger)
+            });
+            own.then_some(()).ok_or_else(|| {
+                ApiError::bad_request(
+                    "A bot's reaction on its turn names the message that woke it, under its reaction id",
+                )
+            })
+        }
+        (kind, _) => Err(ApiError::bad_request(format!(
+            "A bot answers its turn with a message or a plain reaction, not a {}",
+            kind.as_str()
+        ))),
+    }
+}
+
 /// The bot's reply for the turn its host claimed: takes the conversation's lock, then
 /// [`reply_in`]. The entry point for hosts that reply in-process.
 pub(crate) async fn reply_as_bot(
@@ -170,12 +207,7 @@ pub(crate) async fn reply_in<C: ConnectionTrait>(
     outgoing: &Outgoing,
     now: DateTime<FixedOffset>,
 ) -> Result<Sent, ApiError> {
-    if outgoing.kind != InboxEntryKind::Message {
-        return Err(ApiError::bad_request(format!(
-            "A bot answers its turn with a message, not a {}",
-            outgoing.kind.as_str()
-        )));
-    }
+    ensure_turn_reply(txn, claim, bot_id, outgoing).await?;
     if let Some(sent) = repeat_of(txn, conversation_id, bot_id, &outgoing.message_id).await? {
         return Ok(sent);
     }
@@ -261,12 +293,7 @@ pub(crate) async fn reply_interactive_in<C: ConnectionTrait>(
     outgoing: &Outgoing,
     now: DateTime<FixedOffset>,
 ) -> Result<Sent, ApiError> {
-    if outgoing.kind != InboxEntryKind::Message {
-        return Err(ApiError::bad_request(format!(
-            "A bot answers its turn with a message, not a {}",
-            outgoing.kind.as_str()
-        )));
-    }
+    ensure_turn_reply(txn, claim, bot_id, outgoing).await?;
     if let Some(sent) = repeat_of(txn, conversation_id, bot_id, &outgoing.message_id).await? {
         return Ok(sent);
     }

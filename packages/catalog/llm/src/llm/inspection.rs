@@ -2,7 +2,7 @@ use flow_like::{
     bit::Bit,
     flow::{
         execution::context::ExecutionContext,
-        node::{Node, NodeLogic},
+        node::{Node, NodeEffect, NodeLogic},
         pin::PinOptions,
         variable::VariableType,
     },
@@ -16,6 +16,7 @@ fn base(id: &str, name: &str, description: &str, function: &str) -> Node {
     node.set_flowscript_name("inspection", function);
     node.add_icon("/flow/icons/bot-invoke.svg");
     node.set_long_running(true);
+    node.set_effects(&[NodeEffect::ModelCall]);
     node.add_input_pin(
         "exec_in",
         "Input",

@@ -321,3 +321,7 @@ harness = false
 [[bench]]
 name = "exec_bench"
 harness = false
+
+[[bench]]
+name = "runtime_p0"
+harness = false
