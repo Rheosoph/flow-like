@@ -3,15 +3,14 @@
 import { useTranslation } from "@flow-like/locales";
 import {
 	CompassIcon,
-	ExternalLink,
 	GraduationCap,
 	PinIcon,
-	PinOff,
 	Search,
 	Workflow,
 } from "lucide-react";
 import Link from "next/link";
-import { type ReactNode, useRef, useState } from "react";
+import { type ReactNode, useState } from "react";
+import { usePinnedApps } from "../../../hooks/use-pins";
 import type { GuideTourId } from "../../../lib/guide/guide-model";
 import {
 	GUIDE_EXPLORE_ROUTE,
@@ -23,18 +22,21 @@ import { cn } from "../../../lib/utils";
 import { useGuideStore } from "../../../state/guide-state";
 import { useSpotlightStore } from "../../../state/spotlight-state";
 import { PHONE_HEADER_ACTION } from "../../app-shell/mobile/phone-header";
-import { PHONE_ROW, PhoneSheet } from "../../app-shell/mobile/phone-sheet";
-import { useLongPress } from "../../interfaces/chat-default/message-touch-menu";
+import { PHONE_ROW } from "../../app-shell/mobile/phone-sheet";
+import {
+	QuickSettings,
+	type QuickTarget,
+} from "../../library/library-quick-settings";
+import { type LibraryItem, toLibraryItem } from "../../library/library-types";
+import { useLibraryPrefs } from "../../library/use-library-model";
+import { useQuickPress } from "../../library/use-quick-press";
 import { AppTypeMark } from "../../ui/app-type-mark";
 import { useMobileHeader } from "../../ui/mobile-header";
 import { Skeleton } from "../../ui/skeleton";
+import { useHomeLibrary } from "../home-content/collections";
 import { useTourTitle } from "./next-ladder";
 import { useMarkNewAppsSeen } from "./phone-tab-bar";
-import {
-	type StartAppCard,
-	useStartAppCards,
-	useToggleAppPin,
-} from "./start-app-cards";
+import { type StartAppCard, useStartAppCards } from "./start-app-cards";
 import { useLearnCourses, useNewExploreApps } from "./use-launchpad-feeds";
 
 const GRID_LIMIT = 8;
@@ -112,6 +114,23 @@ function appHref(appId: string): string {
 	return `/use?id=${encodeURIComponent(appId)}`;
 }
 
+/** The card as the library's quick settings read it; an app without metadata goes by its id. */
+function libraryItem({ app, metadata }: StartAppCard): LibraryItem {
+	return toLibraryItem(
+		app,
+		metadata ?? {
+			name: app.id,
+			description: "",
+			tags: [],
+			preview_media: [],
+			created_at: app.created_at,
+			updated_at: app.updated_at,
+		},
+	);
+}
+
+const followLink = () => {};
+
 function AppMark({
 	card,
 	size,
@@ -131,17 +150,18 @@ function AppMark({
 function AppTile({
 	card,
 	pinned,
-	onHold,
-}: Readonly<{ card: StartAppCard; pinned: boolean; onHold: () => void }>) {
+	onQuick,
+}: Readonly<{ card: StartAppCard; pinned: boolean; onQuick: () => void }>) {
 	const { t } = useTranslation("nav");
 	const name = appName(card);
-	const ref = useRef<HTMLLIElement | null>(null);
-	useLongPress(ref, true, onHold);
+	const press = useQuickPress({ onActivate: followLink, onQuick });
 	return (
-		<li ref={ref} className="relative flex min-w-0 flex-col">
+		<li className="relative flex min-w-0 flex-col">
 			<Link
 				href={appHref(card.app.id)}
-				className="flex min-w-0 select-none flex-col items-center gap-1.5 rounded-2xl px-0.5 pt-1 pb-1.5 text-center outline-none [-webkit-touch-callout:none] focus-visible:ring-2 focus-visible:ring-ring"
+				draggable={false}
+				{...press}
+				className="flex min-w-0 touch-manipulation select-none flex-col items-center gap-1.5 rounded-2xl px-0.5 pt-1 pb-1.5 text-center outline-none [-webkit-touch-callout:none] focus-visible:ring-2 focus-visible:ring-ring"
 			>
 				<span className="relative">
 					<AppMark card={card} size={58} />
@@ -160,7 +180,7 @@ function AppTile({
 			</Link>
 			<button
 				type="button"
-				onClick={onHold}
+				onClick={onQuick}
 				className="sr-only rounded-full text-xs focus-visible:not-sr-only focus-visible:ring-2 focus-visible:ring-ring"
 			>
 				{t("mobile.apps.options", "Options for {{name}}", { name })}
@@ -169,61 +189,34 @@ function AppTile({
 	);
 }
 
-function AppSheet({
-	card,
+/** The library's quick settings sheet, so a held app offers the same choices here as there. */
+function AppQuickSettings({
+	target,
 	onClose,
-}: Readonly<{ card: StartAppCard; onClose: () => void }>) {
-	const { t } = useTranslation(["nav", "chat"]);
-	const name = appName(card);
-	const { pinned, pending, toggle } = useToggleAppPin(card.app.id);
+}: Readonly<{ target: QuickTarget | null; onClose: () => void }>) {
+	const { prefsOf, setPrefs } = useLibraryPrefs();
+	const { refetch } = useHomeLibrary();
 	return (
-		<PhoneSheet
-			open
+		<QuickSettings
+			target={target}
+			mobile
+			prefsOf={prefsOf}
+			onPrefsChange={setPrefs}
 			onOpenChange={(open) => {
 				if (!open) onClose();
 			}}
-			title={name}
-		>
-			<div className="flex items-center gap-3 px-2 pt-1 pb-3">
-				<AppMark card={card} size={40} />
-				<span className="min-w-0 flex-1 truncate text-[15px] font-semibold">
-					{name}
-				</span>
-			</div>
-			<Link href={appHref(card.app.id)} onClick={onClose} className={PHONE_ROW}>
-				<ExternalLink aria-hidden />
-				{t("nav:mobile.apps.open", "Open")}
-			</Link>
-			<button
-				type="button"
-				disabled={pending}
-				onClick={() => {
-					toggle();
-					onClose();
-				}}
-				className={PHONE_ROW}
-			>
-				{pinned ? <PinOff aria-hidden /> : <PinIcon aria-hidden />}
-				{pinned
-					? t("chat:start.apps.unpin", "Unpin {{name}}", { name })
-					: t("chat:start.apps.pin", "Pin {{name}}", { name })}
-			</button>
-		</PhoneSheet>
+			onSaved={async () => {
+				await refetch();
+			}}
+		/>
 	);
-}
-
-function PinnedTile({
-	card,
-	onHold,
-}: Readonly<{ card: StartAppCard; onHold: () => void }>) {
-	const { pinned } = useToggleAppPin(card.app.id);
-	return <AppTile card={card} pinned={pinned} onHold={onHold} />;
 }
 
 function YourApps() {
 	const { t } = useTranslation(["nav", "chat"]);
 	const { cards, loading } = useStartAppCards(GRID_LIMIT);
-	const [held, setHeld] = useState<StartAppCard | null>(null);
+	const { isPinned } = usePinnedApps();
+	const [held, setHeld] = useState<QuickTarget | null>(null);
 	return (
 		<Section
 			title={t("chat:start.apps.heading", "Your apps")}
@@ -249,15 +242,16 @@ function YourApps() {
 			) : (
 				<ul className="m-0 grid list-none grid-cols-4 gap-x-2 gap-y-2.5 px-3 py-0">
 					{cards.map((card) => (
-						<PinnedTile
+						<AppTile
 							key={card.app.id}
 							card={card}
-							onHold={() => setHeld(card)}
+							pinned={isPinned(card.app.id)}
+							onQuick={() => setHeld({ kind: "app", item: libraryItem(card) })}
 						/>
 					))}
 				</ul>
 			)}
-			{held && <AppSheet card={held} onClose={() => setHeld(null)} />}
+			<AppQuickSettings target={held} onClose={() => setHeld(null)} />
 		</Section>
 	);
 }
@@ -441,7 +435,7 @@ function Learn() {
 }
 
 /**
- * Home's Apps tab on a phone: the person's apps as a grid (hold one to pin it), what is new in
+ * Home's Apps tab on a phone: the person's apps as a grid (hold one for the library's quick settings), what is new in
  * Explore, and tours and courses to learn from. Search in the header opens the ⌘K palette.
  */
 export function PhoneAppsHub() {
