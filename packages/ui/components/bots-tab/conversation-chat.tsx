@@ -4,6 +4,7 @@ import { useTranslation } from "@flow-like/locales";
 import { type ReactNode, useCallback, useMemo, useRef } from "react";
 import type { ConversationActivity } from "../../hooks/use-conversation-activity";
 import { useConversationReplyDrafts } from "../../hooks/use-conversation-reply-drafts";
+import { useDictation } from "../../hooks/use-dictation";
 import { useSmoothTexts } from "../../hooks/use-smooth-text";
 import { IRole } from "../../lib/schema/llm/history";
 import { GLOBAL_CHAT_APP_ID } from "../../state/global-chat/global-chat-db";
@@ -227,6 +228,7 @@ export function ConversationChat({
 		() => ({ allow_file_upload: !readOnly && !encrypted }),
 		[readOnly, encrypted],
 	);
+	const dictate = useDictation({ enabled: !readOnly, encrypted });
 	const mentionCandidates = useMemo(
 		() =>
 			thread.conversation.members.flatMap(({ principal_id }) => {
@@ -673,6 +675,7 @@ export function ConversationChat({
 								/>
 							}
 							onDraftChange={activity?.notifyTyping}
+							dictate={dictate}
 							group={group}
 						/>
 					</MessageVoicesProvider>

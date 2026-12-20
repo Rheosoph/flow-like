@@ -12,6 +12,7 @@ import {
 	useRef,
 	useState,
 } from "react";
+import type { Dictate } from "../../../hooks/use-dictation";
 import type { IEventPayloadChat } from "../../../lib";
 import { cornerObstacleRef } from "../../../lib/corner-clearance";
 import type { IInteractionRequest } from "../../../lib/schema/interaction";
@@ -303,6 +304,8 @@ export interface IChatProps {
 	composerActions?: React.ReactNode;
 	/** This chat's own "+" sources, e.g. its app storage. Keep the array stable between renders. */
 	attachSources?: readonly ComposerAttachSource[];
+	/** Speech-to-text for the composer's mic, on top of whatever voice the config offers. */
+	dictate?: Dictate;
 }
 
 export interface IChatRef {
@@ -342,6 +345,7 @@ const ChatInner = forwardRef<IChatRef, IChatProps>(
 			model,
 			composerActions,
 			attachSources,
+			dictate,
 			group,
 		},
 		ref,
@@ -1275,7 +1279,8 @@ const ChatInner = forwardRef<IChatRef, IChatProps>(
 									actions={composerActions}
 									attachSources={attachSources}
 									fileUpload={config?.allow_file_upload ?? false}
-									audioInput={voiceEnabled}
+									audioInput={voiceEnabled || Boolean(dictate)}
+									dictate={dictate}
 									voiceMode={voiceConfig.mode === "stt" ? "stt" : "record"}
 									voiceInvoke={voiceConfig.invoke}
 									voiceMaxDuration={voiceConfig.maxDuration}

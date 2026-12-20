@@ -3,6 +3,7 @@
 import { useTranslation } from "@flow-like/locales";
 import { type RefObject, useCallback, useRef, useState } from "react";
 import { toast } from "sonner";
+import { useDictation } from "../../../hooks/use-dictation";
 import { useStartBotChat } from "../../../state/global-chat/bot-chats";
 import { PhonePlusSheet } from "../../app-shell/mobile/phone-plus-sheet";
 import {
@@ -31,6 +32,7 @@ export function StartComposer({
 }>) {
 	const { t } = useTranslation("chat");
 	const startChat = useStartBotChat();
+	const dictate = useDictation({ enabled: Boolean(bot), bot: bot?.member.bot });
 	const ownComposer = useRef<ChatBoxRef>(null);
 	const composer = composerRef ?? ownComposer;
 	const [plusOpen, setPlusOpen] = useState(false);
@@ -68,6 +70,7 @@ export function StartComposer({
 				fileUpload
 				audioInput
 				voiceMode="stt"
+				dictate={dictate}
 				availableTools={NO_TOOLS}
 				defaultActiveTools={NO_TOOLS}
 				sendDisabled={!bot}

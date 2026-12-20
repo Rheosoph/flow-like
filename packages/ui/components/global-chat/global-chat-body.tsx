@@ -23,6 +23,7 @@ import { useAuth } from "react-oidc-context";
 import { toast } from "sonner";
 import { useOrg } from "../../hooks/use-bot-teams";
 import { useBotLabels } from "../../hooks/use-bots";
+import { useDictation } from "../../hooks/use-dictation";
 import { inboxKeys } from "../../hooks/use-inbox";
 import { useIsMobile } from "../../hooks/use-mobile";
 import {
@@ -459,6 +460,7 @@ export function GlobalChatBody({
 	const voiceLocalOnly = Boolean(
 		chatBot.bot?.capabilities?.includes("encryption"),
 	);
+	const dictate = useDictation({ bot: chatBot.bot });
 	const noteBotId = chatBot.bot?.id ?? chatBot.botId;
 	const { org, available: teamsAvailable } = useOrg();
 	const botLabels = useBotLabels();
@@ -2112,6 +2114,7 @@ export function GlobalChatBody({
 									thinking={thinkingPicker}
 									composerActions={composerActions}
 									attachSources={attachSources}
+									dictate={dictate}
 									activeInteractions={activeInteractions}
 									onRespondToInteraction={handleRespondToInteraction}
 									onMessageUpdate={handleMessageUpdate}

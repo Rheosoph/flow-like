@@ -5,6 +5,7 @@ import AudioLines from "lucide-react/dist/esm/icons/audio-lines.js";
 import AudioWaveform from "lucide-react/dist/esm/icons/audio-waveform.js";
 import CornerDownRight from "lucide-react/dist/esm/icons/corner-down-right.js";
 import FileIcon from "lucide-react/dist/esm/icons/file.js";
+import Loader2 from "lucide-react/dist/esm/icons/loader-circle.js";
 import MicIcon from "lucide-react/dist/esm/icons/mic.js";
 import PlusIcon from "lucide-react/dist/esm/icons/plus.js";
 import Send from "lucide-react/dist/esm/icons/send.js";
@@ -23,6 +24,7 @@ import {
 	useRef,
 	useState,
 } from "react";
+import type { Dictate } from "../../../hooks/use-dictation";
 import { cn, humanFileSize } from "../../../lib/utils";
 import type { ComposerAttachSource } from "../../../state/composer-capture";
 import { useMentionPicker } from "../../bots-tab/mention-picker";
@@ -101,6 +103,8 @@ interface ChatBoxProps {
 	attachSources?: readonly ComposerAttachSource[];
 	/** On a phone, "+" opens the host's own sheet instead of the composer's menu. */
 	onAttach?: () => void;
+	/** A speech-to-text model: the mic then types what was said into the draft, whatever `voiceMode`. */
+	dictate?: Dictate;
 }
 
 export interface ChatBoxStop {
@@ -134,6 +138,12 @@ const keepComposerFocus = (event: React.MouseEvent) => event.preventDefault();
 
 const appendDraftText = (draft: string, text: string) =>
 	draft.trim() ? `${draft.trimEnd()}\n\n${text}` : text;
+
+const appendDictation = (draft: string, text: string) =>
+	draft.trim() ? `${draft.trimEnd()} ${text}` : text;
+
+/** A forgotten dictation stops here; the hosted relay takes at most 25 MB of audio. */
+const DICTATION_MAX_SECONDS = 600;
 
 export interface ChatBoxRef {
 	setInput: (text: string) => void;
@@ -180,6 +190,7 @@ export const ChatBox = forwardRef<ChatBoxRef, ChatBoxProps>(
 			placeholder,
 			attachSources,
 			onAttach,
+			dictate,
 		}: Readonly<ChatBoxProps>,
 		ref,
 	) => {
@@ -195,6 +206,9 @@ export const ChatBox = forwardRef<ChatBoxRef, ChatBoxProps>(
 		const [isSteering, setIsSteering] = useState(false);
 		const [voiceError, setVoiceError] = useState<string | null>(null);
 		const [speechFailed, setSpeechFailed] = useState(false);
+		const [dictating, setDictating] = useState(false);
+		const dictateRef = useRef(dictate);
+		dictateRef.current = dictate;
 
 		const chatboxRef = useRef<HTMLTextAreaElement | null>(null);
 		const transcriptionBaseRef = useRef("");
@@ -212,10 +226,40 @@ export const ChatBox = forwardRef<ChatBoxRef, ChatBoxProps>(
 			inputRef: chatboxRef,
 		});
 
+		const dictateClip = async (clip: File, transcribe: Dictate) => {
+			setDictating(true);
+			try {
+				const text = await transcribe(clip);
+				if (text) setInput((draft) => appendDictation(draft, text));
+				else
+					setVoiceError(
+						i18next.t(
+							"dictationHeardNothing",
+							"Nothing came through. Try again closer to the mic.",
+						),
+					);
+			} catch (error) {
+				console.error("Error dictating:", error);
+				setVoiceError(
+					i18next.t(
+						"dictationFailed",
+						"Couldn't turn that into text. Try again.",
+					),
+				);
+			} finally {
+				setDictating(false);
+			}
+		};
+
 		const recorder = useVoiceRecorder({
-			maxDuration: voiceMaxDuration,
+			maxDuration: voiceMaxDuration || (dictate ? DICTATION_MAX_SECONDS : 0),
 			stopDelay: 700,
 			onComplete: (file, duration) => {
+				const transcribe = dictateRef.current;
+				if (transcribe) {
+					void dictateClip(file, transcribe);
+					return;
+				}
 				setRecordedAudio(file);
 				setRecordedDuration(duration);
 			},
@@ -256,11 +300,11 @@ export const ChatBox = forwardRef<ChatBoxRef, ChatBoxProps>(
 		});
 
 		const effectiveVoiceMode: VoiceMode =
-			voiceMode === "stt" && speech.isSupported && !speechFailed
+			!dictate && voiceMode === "stt" && speech.isSupported && !speechFailed
 				? "stt"
 				: "record";
 		const isRecording = recorder.isRecording || recorder.isArming;
-		const isTranscribing = speech.isListening;
+		const isTranscribing = speech.isListening || dictating;
 		const hasContent =
 			!!input.trim() || !!recordedAudio || attachedFiles.length > 0;
 		const hasDraft = hasContent || isRecording || isTranscribing;
@@ -713,12 +757,27 @@ export const ChatBox = forwardRef<ChatBoxRef, ChatBoxProps>(
 									{formatTime(recorder.recordingTime)}
 								</span>
 							</>
-						) : (
+						) : dictating ? (
 							<Button
 								aria-label={i18next.t(
-									"startAudioRecording",
-									"Start audio recording",
+									"dictationTranscribing",
+									"Turning your speech into text…",
 								)}
+								type="button"
+								size="sm"
+								variant="ghost"
+								className={`${actionSize} p-0 rounded-full`}
+								disabled
+							>
+								<Loader2 className="w-4 h-4 animate-spin text-muted-foreground" />
+							</Button>
+						) : (
+							<Button
+								aria-label={
+									dictate
+										? i18next.t("dictateMessage", "Dictate a message")
+										: i18next.t("startAudioRecording", "Start audio recording")
+								}
 								disabled={
 									!!recordedAudio || sendDisabled || !recorder.isSupported
 								}
