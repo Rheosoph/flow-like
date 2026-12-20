@@ -78,6 +78,12 @@ pub struct MailItem {
     /// File names, types, sizes and workspace handles; a handle opens the file in Files.
     #[schema(value_type = Object)]
     pub attachments: Value,
+    /// The whole plain text in the bot's workspace, when `text` is shortened.
+    #[schema(value_type = Object)]
+    pub text_file: Value,
+    /// The HTML body in the bot's workspace, for received mail that had one.
+    #[schema(value_type = Object)]
+    pub html_file: Value,
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -314,6 +320,8 @@ pub(crate) fn mail_item(entry: &inbox_entry::Model) -> Option<MailItem> {
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
         attachments: field("attachments"),
+        text_file: field("text_file"),
+        html_file: field("html_file"),
     })
 }
 

@@ -924,19 +924,26 @@ export interface IMailAddress {
 	email?: string | null;
 }
 
+/** A file the mail left in the bot's workspace. */
+export interface IBotMailFile {
+	app_id: string;
+	/** Relative to the workspace's upload root. */
+	path: string;
+	bytes: number;
+	sha256: string;
+	mime: string;
+}
+
 export interface IBotMailAttachment {
 	name: string;
 	content_type: string;
 	size: number;
 	/** The file in the bot's workspace; open it in Files. */
-	handle?: {
-		app_id: string;
-		path: string;
-		bytes: number;
-		sha256: string;
-		mime: string;
-	};
+	handle?: IBotMailFile;
 	skipped?: string;
+	/** Shown inside the HTML body through `cid:` rather than attached. */
+	embedded?: boolean;
+	content_id?: string | null;
 }
 
 export interface IBotMail {
@@ -955,6 +962,10 @@ export interface IBotMail {
 	/** False when the sender could not be verified. */
 	authenticated: boolean;
 	attachments: IBotMailAttachment[];
+	/** The whole plain text, when `text` is shortened. */
+	text_file?: IBotMailFile | null;
+	/** The HTML body of a received mail that had one. */
+	html_file?: IBotMailFile | null;
 }
 
 export interface IBotMailThreadView {

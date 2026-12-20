@@ -46,6 +46,7 @@ fn bot_preview_keeps_the_project_address_ahead_of_long_mail_even_for_bcc() {
     let stored = Stored {
         attachments: vec![],
         text_file: None,
+        html_file: None,
     };
     for owner in [true, false] {
         let text = trigger_text(&mail, true, owner, &stored);
@@ -93,11 +94,14 @@ async fn stored_mail_files_land_where_their_handles_resolve() {
                 "path": {"path": "mail/d/key.asc", "store_ref": "s"},
             }],
             "text_path": {"path": "mail/d/body.txt", "store_ref": "s"},
+            "html_path": {"path": "mail/d/body.html", "store_ref": "s"},
         }),
     );
+    let html = "<p>Hello <img src=\"cid:logo\"></p>";
     let objects = vec![
         ("mail/d/key.asc".to_owned(), b"key".to_vec()),
         ("mail/d/body.txt".to_owned(), long_text.clone().into_bytes()),
+        ("mail/d/body.html".to_owned(), html.as_bytes().to_vec()),
     ];
     let stored = save_files(&store, "ws", &mail, &objects, "f")
         .await
@@ -105,9 +109,12 @@ async fn stored_mail_files_land_where_their_handles_resolve() {
     let attachment: WorkspaceHandle =
         serde_json::from_value(stored.attachments[0]["handle"].clone()).unwrap();
     let text = stored.text_file.unwrap();
+    let body = stored.html_file.unwrap();
+    assert_eq!(body.mime, "text/html");
     for (handle, path, expected) in [
         (&attachment, "bot/inbox/f/key.asc", b"key".as_slice()),
         (&text, "bot/inbox/f/body.txt", long_text.as_bytes()),
+        (&body, "bot/inbox/f/body.html", html.as_bytes()),
     ] {
         assert_eq!(handle.app_id, "ws");
         assert_eq!(handle.path, path);

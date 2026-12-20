@@ -130,6 +130,8 @@ fn clip(text: &str, chars: usize) -> String {
 pub(super) struct Stored {
     pub(super) attachments: Vec<Value>,
     pub(super) text_file: Option<WorkspaceHandle>,
+    /// The HTML body as sent, for the owner's mail view.
+    pub(super) html_file: Option<WorkspaceHandle>,
 }
 
 fn handle(workspace: &str, path: &str, bytes: &[u8], mime: &str) -> WorkspaceHandle {
@@ -170,6 +172,7 @@ pub(super) fn unsaved_files(email: &InboundEmail, reason: &str) -> Stored {
             .map(|attachment| skipped(attachment, attachment.size, reason))
             .collect(),
         text_file: None,
+        html_file: None,
     }
 }
 
@@ -225,6 +228,7 @@ pub(super) async fn save_files(
     let mut stored = Stored {
         attachments: Vec::new(),
         text_file: None,
+        html_file: None,
     };
     let bytes_at = |path: &str| {
         objects
@@ -250,6 +254,7 @@ pub(super) async fn save_files(
             "content_type": attachment.content_type,
             "size": bytes.len(),
             "embedded": attachment.embedded,
+            "content_id": attachment.content_id,
             "handle": handle(workspace, &path, bytes, &attachment.content_type),
         }));
     }
@@ -260,6 +265,14 @@ pub(super) async fn save_files(
         let path = format!("{INBOX_DIR}/{folder}/body.txt");
         put_workspace_file(store, workspace, &path, bytes).await?;
         stored.text_file = Some(handle(workspace, &path, bytes, "text/plain"));
+    }
+    if let Some(html_path) = &email.html_path
+        && let Some(bytes) = bytes_at(&html_path.path)
+        && bytes.len() <= MAX_STORED_ATTACHMENT_BYTES
+    {
+        let path = format!("{INBOX_DIR}/{folder}/body.html");
+        put_workspace_file(store, workspace, &path, bytes).await?;
+        stored.html_file = Some(handle(workspace, &path, bytes, "text/html"));
     }
     Ok(stored)
 }
@@ -439,6 +452,7 @@ pub(super) async fn ingest_for_bot(
                 Stored {
                     attachments: stored.attachments.clone(),
                     text_file: stored.text_file.clone(),
+                    html_file: stored.html_file.clone(),
                 },
                 verified,
             );
@@ -499,6 +513,7 @@ pub(super) async fn ingest_for_bot(
                     "attachments": stored.attachments,
                     "omitted_attachments": email.omitted_attachments,
                     "text_file": stored.text_file,
+                    "html_file": stored.html_file,
                 });
                 let body = TriggerBody {
                     monitoring: false,
