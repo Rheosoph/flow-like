@@ -1,20 +1,6 @@
 "use client";
 
 import {
-	buildHostedLlmBit,
-	isHostedLlmBit,
-	llmApiSurfaceOptions,
-	selectLlmProvider,
-} from "@flow-like/flow-like-ui/lib/bit/llm-provider";
-import { HostedAudioConfiguration } from "@flow-like/flow-like-ui/components/bits/hosted-audio-configuration";
-import {
-	buildHostedAudioBit,
-	createHostedAudioParameters,
-	isHostedAudio,
-	updateHostedAudioBit,
-	validateHostedAudioParameters,
-} from "@flow-like/flow-like-ui/lib/bit/hosted-audio";
-import {
 	Badge,
 	Button,
 	Card,
@@ -30,8 +16,8 @@ import {
 	type IEmbeddingModelParameters,
 	type ILlmParameters,
 	type IMetadata,
-	type IModelProvider,
 	IModelApiSurface,
+	type IModelProvider,
 	IPooling,
 	ISttDTypePreference,
 	type ISttModelParameters,
@@ -53,7 +39,6 @@ import {
 	Textarea,
 	applyGenerationModelPreset,
 	applyHuggingFaceMlxImportToBit,
-	prepareGenerationModelRootBit,
 	buildMlxModelRootBit,
 	createGenerationAssetDrafts,
 	createHuggingFaceGgufAdminDraft,
@@ -62,27 +47,19 @@ import {
 	inferMlxAssetBitType,
 	isGenerationModelBit,
 	nowSystemTime,
+	prepareGenerationModelRootBit,
 	prepareMlxAssetBit,
 	useBackend,
 	useInvoke,
 	validateGenerationAssets,
 	validateMlxModelAssets,
 } from "@flow-like/flow-like-ui";
-import {
-	isHostedImageGeneration,
-	validateHostedImageParameters,
-} from "@flow-like/flow-like-ui/lib/bit/hosted-image-generation";
 import { validateBitPricing } from "@flow-like/flow-like-ui/components/bits/bit-editor-model";
 import { validateHostedEmbeddingParameters } from "@flow-like/flow-like-ui/components/bits/bit-editor-model";
+import { ForecastingAssetsConfiguration } from "@flow-like/flow-like-ui/components/bits/forecasting-assets-configuration";
+import { HostedAudioConfiguration } from "@flow-like/flow-like-ui/components/bits/hosted-audio-configuration";
 import { HostedPricing } from "@flow-like/flow-like-ui/components/bits/hosted-model-pricing";
 import { SystemOneConfiguration } from "@flow-like/flow-like-ui/components/bits/systemone-configuration";
-import {
-	createSystemOneParameters,
-	isHostedSystemOne,
-	updateSystemOneBit,
-	validateSystemOneBit,
-} from "@flow-like/flow-like-ui/lib/bit/systemone-model";
-import { ForecastingAssetsConfiguration } from "@flow-like/flow-like-ui/components/bits/forecasting-assets-configuration";
 import {
 	type ForecastingAssetDraft,
 	buildForecastingRootBit,
@@ -91,6 +68,29 @@ import {
 	validateForecastingAssets,
 	validateForecastingBit,
 } from "@flow-like/flow-like-ui/lib/bit/forecasting-model";
+import {
+	buildHostedAudioBit,
+	createHostedAudioParameters,
+	isHostedAudio,
+	updateHostedAudioBit,
+	validateHostedAudioParameters,
+} from "@flow-like/flow-like-ui/lib/bit/hosted-audio";
+import {
+	isHostedImageGeneration,
+	validateHostedImageParameters,
+} from "@flow-like/flow-like-ui/lib/bit/hosted-image-generation";
+import {
+	buildHostedLlmBit,
+	isHostedLlmBit,
+	llmApiSurfaceOptions,
+	selectLlmProvider,
+} from "@flow-like/flow-like-ui/lib/bit/llm-provider";
+import {
+	createSystemOneParameters,
+	isHostedSystemOne,
+	updateSystemOneBit,
+	validateSystemOneBit,
+} from "@flow-like/flow-like-ui/lib/bit/systemone-model";
 import { useTranslation } from "@flow-like/locales";
 import { createId } from "@paralleldrive/cuid2";
 import {

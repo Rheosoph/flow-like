@@ -18,9 +18,9 @@ import {
 import {
 	DOC_SCREENSHOT_RESULT_SCHEMA,
 	type DocScreenshotArtifact,
+	type DocScreenshotCaptureStep,
 	type DocScreenshotDiagnostic,
 	type DocScreenshotDiagnosticAllowance,
-	type DocScreenshotCaptureStep,
 	type DocScreenshotFormat,
 	type DocScreenshotHttpFixture,
 	type DocScreenshotHttpFixtureResponse,

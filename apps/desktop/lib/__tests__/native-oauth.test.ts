@@ -34,24 +34,22 @@ vi.mock("@flow-like/flow-like-ui", async () => ({
 		},
 	},
 }));
-import { oauthConsentStore, syncNativeOAuth } from "../oauth-db";
 import { oauthSessionKey } from "../../../../packages/ui/lib/oauth/scope";
+import { oauthConsentStore, syncNativeOAuth } from "../oauth-db";
 
 beforeEach(() => {
 	mocks.backend = {
 		profile: { id: "one", hub: "https://hub.test" },
 		auth: { user: { profile: { sub: "alice", iss: "issuer" } } },
 	};
-	mocks.invoke
-		.mockReset()
-		.mockImplementation(async (command: string) =>
-			command === "native_auth_read"
-				? {
-						generation: "g1",
-						user: JSON.stringify({ profile: { sub: "alice", iss: "issuer" } }),
-					}
-				: undefined,
-		);
+	mocks.invoke.mockReset().mockImplementation(async (command: string) =>
+		command === "native_auth_read"
+			? {
+					generation: "g1",
+					user: JSON.stringify({ profile: { sub: "alice", iss: "issuer" } }),
+				}
+			: undefined,
+	);
 	mocks.tokens = [
 		{ providerId: "provider", refresh_token: "fl_oauth_connection" },
 	];

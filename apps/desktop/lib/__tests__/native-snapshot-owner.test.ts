@@ -5,8 +5,8 @@ vi.mock("@flow-like/flow-like-ui/state/backend-state", () => ({
 	useBackendStore: { getState: () => state },
 }));
 import {
-	nativeSnapshotOwner,
 	matchesNativeSnapshotOwner,
+	nativeSnapshotOwner,
 } from "../native-snapshot-owner";
 
 beforeEach(() => {

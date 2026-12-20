@@ -12,8 +12,8 @@ import { Textarea } from "@flow-like/flow-like-ui/components/ui/textarea";
 import { useBackend } from "@flow-like/flow-like-ui/state/backend-state";
 import { useState } from "react";
 import {
-	executeNativeMcpOperation,
 	type NativeMcpTool,
+	executeNativeMcpOperation,
 } from "../lib/native-integration";
 
 export interface NativeMcpRequest {

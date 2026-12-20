@@ -23,12 +23,12 @@ import {
 	CardTitle,
 } from "@flow-like/flow-like-ui";
 import { Label } from "@flow-like/flow-like-ui";
-import { useTranslation } from "@flow-like/locales";
-import type { Dispatch, SetStateAction } from "react";
 import {
 	llmApiSurfaceOptions,
 	selectLlmProvider,
 } from "@flow-like/flow-like-ui/lib/bit/llm-provider";
+import { useTranslation } from "@flow-like/locales";
+import type { Dispatch, SetStateAction } from "react";
 
 export function LLMConfiguration({
 	bit,
