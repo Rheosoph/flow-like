@@ -15,7 +15,6 @@ use axum::{
     extract::{Path, Query, State},
 };
 use chrono::Utc;
-use flow_like_types::inbox::direct_pair_key;
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, EntityTrait, FromQueryResult, PaginatorTrait,
     QueryFilter, QueryOrder, QuerySelect, Statement,
@@ -200,9 +199,8 @@ async fn budget_rooms<C: ConnectionTrait>(
     let mut rooms = Vec::with_capacity(groups.len());
     for id in groups {
         let conversation = conversation::Entity::find_by_id(&id).one(db).await?;
-        if conversation
-            .as_ref()
-            .is_some_and(|row| is_owner_chat(row, owner_id, bot_id))
+        if let Some(row) = &conversation
+            && is_owner_chat(db, row, owner_id, bot_id).await?
         {
             continue;
         }
@@ -219,8 +217,13 @@ async fn budget_rooms<C: ConnectionTrait>(
     Ok(rooms)
 }
 
-fn is_owner_chat(conversation: &conversation::Model, owner_id: &str, bot_id: &str) -> bool {
-    conversation.direct_key.as_deref() == Some(direct_pair_key(owner_id, bot_id).as_str())
+async fn is_owner_chat<C: ConnectionTrait>(
+    db: &C,
+    conversation: &conversation::Model,
+    owner_id: &str,
+    bot_id: &str,
+) -> Result<bool, ApiError> {
+    super::inbox::approvals::is_owner_bot_direct(db, conversation, owner_id, bot_id).await
 }
 
 /// A direct chat has no title; it is named after the person the bot talks to there.
@@ -281,11 +284,13 @@ async fn require_budget_room<C: ConnectionTrait>(
     bot: &bot::Model,
     group_id: &str,
 ) -> Result<(), ApiError> {
-    conversation::Entity::find_by_id(group_id)
+    let row = conversation::Entity::find_by_id(group_id)
         .one(db)
         .await?
-        .filter(|row| !is_owner_chat(row, &bot.owner_id, &bot.id))
         .ok_or(ApiError::NOT_FOUND)?;
+    if is_owner_chat(db, &row, &bot.owner_id, &bot.id).await? {
+        return Err(ApiError::NOT_FOUND);
+    }
     Ok(())
 }
 
@@ -597,6 +602,27 @@ mod tests {
             .unwrap();
         assert!(
             room_access(&db, "owner", "bot_a", &own, true)
+                .await
+                .is_err()
+        );
+        db.execute_unprepared(
+            r#"INSERT INTO "Conversation" (id,kind,encryption,"createdBy","lastActivityAt","createdAt","updatedAt")
+               VALUES ('further','DIRECT','PLAIN','owner','2026-11-01T00:00:00+00:00','2026-11-01T00:00:00+00:00','2026-11-01T00:00:00+00:00')"#,
+        )
+        .await
+        .unwrap();
+        for (principal, kind) in [("owner", "USER"), ("bot_a", "BOT")] {
+            db.execute_raw(Statement::from_sql_and_values(
+                db.get_database_backend(),
+                r#"INSERT INTO "ConversationMember" ("conversationId","principalId","principalKind","joinedAt",status)
+                   VALUES ('further',$1,$2,'2026-11-01T00:00:00+00:00','ACTIVE')"#,
+                vec![principal.into(), kind.into()],
+            ))
+            .await
+            .unwrap();
+        }
+        assert!(
+            room_access(&db, "owner", "bot_a", "further", true)
                 .await
                 .is_err()
         );

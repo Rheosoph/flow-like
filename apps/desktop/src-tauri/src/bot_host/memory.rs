@@ -108,7 +108,8 @@ pub fn is_owner_direct(conversation: &Conversation, bot_id: &str) -> bool {
             .any(|member| member.principal_id == bot_id && member.kind == PrincipalKind::Bot)
 }
 
-/// The memory source of a turn in the owner's direct chat or a group the bot belongs to.
+/// The memory source of a turn in one of the owner's chats with the bot or a group the bot
+/// belongs to. A further chat keeps its own history positions and shares the owner's facts.
 pub async fn source_for(
     store: &Arc<dyn HostStore>,
     conversation: &Conversation,
@@ -161,6 +162,7 @@ pub async fn source_for(
         }),
         key: conversation.id.clone(),
         room,
+        chat: !room && conversation.extra_chat,
         use_owner_memory: !room || limits.use_owner_memory,
         shared_room_keys,
         trigger_seq,

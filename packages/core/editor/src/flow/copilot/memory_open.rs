@@ -336,6 +336,7 @@ async fn open_session(
         &config,
         source.timezone.name(),
         source.room,
+        source.chat,
     ))?;
     let (llm, embedder) = build_models(models, bot, embedding_id).await?;
     if let Some(session) = cached(key, &configuration)
@@ -350,6 +351,7 @@ async fn open_session(
     options.config = config;
     options.model = Some(models.completion.id.clone());
     options.room_key = source.room.then(|| source.key.clone());
+    options.chat_key = (source.chat && !source.room).then(|| source.key.clone());
     options.use_owner_memory = source.use_owner_memory;
     options.shared_room_keys = source.shared_room_keys.clone();
     let session = Arc::new(
@@ -418,6 +420,8 @@ pub fn follow_up(bot_id: &str, source: MemoryTurnSource) {
         .iter()
         .filter(|(key, entry)| {
             key.starts_with(&prefix)
+                && entry.session.options().room_key.is_some() == source.room
+                && entry.session.options().chat_key.is_some() == (source.chat && !source.room)
                 && entry.session.options().use_owner_memory == source.use_owner_memory
                 && {
                     let mut keys = source.shared_room_keys.clone();

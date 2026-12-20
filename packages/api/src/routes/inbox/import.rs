@@ -19,7 +19,8 @@ use super::{
     wake,
 };
 use crate::{
-    audit,
+    audit::TxnAudit,
+    audit_in,
     db::coordination::coordinate,
     entity::{bot, conversation, conversation_member, inbox_entry},
     error::ApiError,
@@ -102,7 +103,7 @@ pub struct ImportConversationRequest {
     /// `direct` (you and one bot) or `group`.
     #[schema(value_type = String, example = "direct")]
     pub kind: ConversationKind,
-    /// Groups only; at most 120 characters.
+    /// Groups, and further chats (`extra_chat`); at most 120 characters.
     pub title: Option<String>,
     /// You and your own bots, by their ids in your account: a direct conversation has one bot,
     /// a group 1 to 49.
@@ -113,6 +114,11 @@ pub struct ImportConversationRequest {
     pub entries: Vec<ImportConversationEntry>,
     #[serde(default)]
     pub deletion: Option<ImportedDeletion>,
+    /// A direct conversation that is a further chat with its bot and not the bot's main chat.
+    /// A direct conversation that is a further chat with its bot, not the bot's main chat: it is
+    /// kept apart from the main chat, whatever it holds, and found again by `local_id` alone.
+    #[serde(default)]
+    pub extra_chat: bool,
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -151,6 +157,7 @@ pub(super) struct ImportPlan {
     /// Senders that aren't members: they must be bots of the caller that left.
     pub former: BTreeSet<String>,
     pub deletion: Option<ImportedDeletion>,
+    pub extra_chat: bool,
 }
 
 impl ImportPlan {
@@ -169,7 +176,7 @@ impl ImportPlan {
     }
 
     fn direct_key(&self, caller: &str) -> Option<String> {
-        (self.conversation.kind == ConversationKind::Direct)
+        (self.conversation.kind == ConversationKind::Direct && !self.extra_chat)
             .then(|| direct_pair_key(caller, &self.conversation.members[0]))
     }
 
@@ -275,8 +282,14 @@ pub(super) fn validate_import(
             members: request.members,
             encryption: None,
             bot_limits: Default::default(),
+            new_chat: request.extra_chat,
         },
     )?;
+    if request.extra_chat && conversation.kind != ConversationKind::Direct {
+        return Err(ApiError::bad_request(
+            "extra_chat applies only to direct conversations with one of your bots",
+        ));
+    }
     let mut members = vec![caller];
     members.extend(conversation.members.iter().map(String::as_str));
     check_size(request.entries.len(), members.len())?;
@@ -308,6 +321,7 @@ pub(super) fn validate_import(
         repeated,
         former,
         deletion: request.deletion,
+        extra_chat: request.extra_chat,
     })
 }
 
@@ -766,6 +780,8 @@ async fn joinable<C: ConnectionTrait>(
         .map(str::to_string)
         .collect();
     let same = ConversationKind::parse(&existing.kind) == Some(plan.conversation.kind)
+        && (plan.conversation.kind != ConversationKind::Direct
+            || existing.direct_key.is_none() == plan.extra_chat)
         && ConversationEncryption::parse(&existing.encryption)
             == Some(ConversationEncryption::Plain)
         && members == expected;
@@ -1054,9 +1070,10 @@ pub async fn import_conversation(
     let plan = Arc::new(validate_import(&sub, body, now_millis())?);
     let bots = own_bots(&state.db, &sub, &plan.conversation.members).await?;
     former_bots(&state.db, &sub, &plan.former).await?;
+    let audit = TxnAudit::resolve(&state, &user).await;
     let imported = state
         .transaction(|txn| {
-            let (sub, plan, bots) = (sub.clone(), plan.clone(), bots.clone());
+            let (sub, plan, bots, audit) = (sub.clone(), plan.clone(), bots.clone(), audit.clone());
             Box::pin(async move {
                 lock_live_bots(txn, &sub, &bots).await?;
                 coordinate(txn, "inbox-import", &[sub.as_str(), plan.local_id.as_str()]).await?;
@@ -1064,26 +1081,29 @@ pub async fn import_conversation(
                 if let Destination::Existing(existing) = &destination {
                     lock_conversation(txn, &existing.id).await?;
                 }
-                import_in(txn, &sub, &plan, destination, now_millis()).await
+                let imported = import_in(txn, &sub, &plan, destination, now_millis()).await?;
+                if imported.created || imported.imported > 0 || imported.history_cleared {
+                    audit_in!(
+                        txn,
+                        audit,
+                        "inbox.import",
+                        "Conversation",
+                        imported.conversation_id,
+                        serde_json::json!({
+                            "created": imported.created,
+                            "imported": imported.imported,
+                            "kind": plan.conversation.kind.as_str(),
+                            "members": plan.conversation.members.len() + 1,
+                            "skipped": imported.skipped,
+                        })
+                    )?;
+                }
+                Ok::<_, ApiError>(imported)
             })
         })
         .await?;
     if imported.created || imported.imported > 0 || imported.history_cleared {
         wake(&state, [sub.clone()]).await;
-        audit!(
-            state,
-            user,
-            "inbox.import",
-            "Conversation",
-            imported.conversation_id,
-            serde_json::json!({
-                "created": imported.created,
-                "imported": imported.imported,
-                "kind": plan.conversation.kind.as_str(),
-                "members": plan.conversation.members.len() + 1,
-                "skipped": imported.skipped,
-            })
-        );
     }
     let conversation =
         visible_conversation(&state, &Reader::own(&sub), &imported.conversation_id).await?;

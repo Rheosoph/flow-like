@@ -14,6 +14,9 @@ use utoipa::{IntoParams, ToSchema};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct BotMemoryPolicy {
     pub room: bool,
+    /// A further 1:1 chat with the owner: its own history positions and summaries, the owner's
+    /// facts and entities.
+    pub chat: bool,
     pub use_owner_memory: bool,
     pub shared_room_keys: Vec<String>,
 }
@@ -155,6 +158,9 @@ pub struct Conversation {
     pub history_cleared_at: Option<DateTime<FixedOffset>>,
     /// The newest message in the reader's inbox.
     pub last_entry: Option<InboxEntry>,
+    /// A direct conversation with one of your own bots that is not the bot's main chat: further
+    /// chats have no pair key and can be many per bot.
+    pub extra_chat: bool,
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -169,7 +175,7 @@ pub struct CreateConversationRequest {
     /// `direct` or `group`.
     #[schema(value_type = String, example = "group")]
     pub kind: ConversationKind,
-    /// Groups only; at most 120 characters.
+    /// Groups, and further chats with your own bots (`new_chat`); at most 120 characters.
     pub title: Option<String>,
     /// Everyone except you: your own bots, anyone on the hub and other people's bots. A direct
     /// conversation takes exactly one; a group at most 49.
@@ -181,6 +187,11 @@ pub struct CreateConversationRequest {
     #[serde(default)]
     #[schema(value_type = Object)]
     pub bot_limits: BTreeMap<String, BotRoomLimits>,
+    /// Direct conversations with one of your own bots only: start a further chat with it. The
+    /// bot's main chat is created or reopened instead while you have none or it is hidden, and the
+    /// title is ignored. Otherwise the title is the chat's, cut to 80 characters.
+    #[serde(default)]
+    pub new_chat: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, ToSchema)]

@@ -191,6 +191,9 @@ pub struct MemoryTurnSource {
     pub key: String,
     /// Group history has its own positions and stores.
     pub room: bool,
+    /// A further 1:1 chat with the owner: its own positions, summaries and state, the owner's
+    /// facts and entities. The main chat and groups leave it false.
+    pub chat: bool,
     /// Whether this conversation may recall the bot owner's private memory.
     pub use_owner_memory: bool,
     /// Group stores that currently allow this bot to reuse their facts here.

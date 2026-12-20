@@ -3,7 +3,9 @@
 
 use super::{
     fixture::{conversation, database, insert_bot, message},
-    memory::{ServerEntries, ServerSegments, is_owner_direct, memory_policy, memory_room},
+    memory::{
+        MemoryScope, ServerEntries, ServerSegments, is_owner_direct, memory_policy, memory_scope,
+    },
 };
 use crate::{
     db::DbDialect,
@@ -22,7 +24,7 @@ use flow_like_bot_memory::{
     store::MemoryStores,
     testing::{HashEmbedder, StubLlm},
 };
-use flow_like_types::inbox::tombstone_envelope;
+use flow_like_types::inbox::{direct_pair_key, tombstone_envelope};
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter,
     QueryOrder,
@@ -65,6 +67,19 @@ async fn set_last_seq(db: &DatabaseConnection, last: i64) {
 async fn direct(db: &DatabaseConnection) {
     insert_bot(db, BOT, OWNER, "SERVER").await;
     conversation(db, "c1", "DIRECT", "PLAIN", &[OWNER, BOT]).await;
+    main_chat(db, "c1").await;
+}
+
+/// Gives a direct conversation the pair key that makes it the bot's main chat.
+async fn main_chat(db: &DatabaseConnection, id: &str) {
+    let row = conversation_entity::Entity::find_by_id(id)
+        .one(db)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut row: conversation_entity::ActiveModel = row.into();
+    row.direct_key = Set(Some(direct_pair_key(OWNER, BOT)));
+    row.update(db).await.unwrap();
 }
 
 async fn memory_limits(db: &DatabaseConnection, room: &str, value: Value) {
@@ -117,8 +132,15 @@ async fn group_memory_switches_control_both_directions_and_follow_revocation() {
         row.update(&db).await.unwrap();
     }
     let direct = memory_policy(&db, "c1", OWNER, BOT).await.unwrap().unwrap();
-    assert!(!direct.room && direct.use_owner_memory);
+    assert!(!direct.room && !direct.chat && direct.use_owner_memory);
     assert_eq!(direct.shared_room_keys, ["account/source"]);
+    conversation(&db, "further", "DIRECT", "PLAIN", &[OWNER, BOT]).await;
+    let further = memory_policy(&db, "further", OWNER, BOT)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!further.room && further.chat && further.use_owner_memory);
+    assert_eq!(further.shared_room_keys, direct.shared_room_keys);
     for bits in 0..8 {
         memory_limits(
             &db,
@@ -200,32 +222,32 @@ fn sink(db: &DatabaseConnection) -> ServerSegments {
 }
 
 #[tokio::test]
-async fn direct_and_group_memory_use_different_scopes() {
+async fn main_chat_further_chats_and_groups_use_different_scopes() {
     let db = database().await;
     insert_bot(&db, BOT, OWNER, "SERVER").await;
     insert_bot(&db, "bot_2", OWNER, "SERVER").await;
     conversation(&db, "c1", "DIRECT", "PLAIN", &[OWNER, BOT]).await;
+    main_chat(&db, "c1").await;
+    conversation(&db, "further", "DIRECT", "PLAIN", &[OWNER, BOT]).await;
     conversation(&db, "group", "GROUP", "PLAIN", &[OWNER, BOT, "user-b"]).await;
     conversation(&db, "bots", "DIRECT", "PLAIN", &[BOT, "bot_2"]).await;
     assert!(is_owner_direct(&db, "c1", OWNER, BOT).await.unwrap());
+    assert!(is_owner_direct(&db, "further", OWNER, BOT).await.unwrap());
     assert!(!is_owner_direct(&db, "group", OWNER, BOT).await.unwrap());
     assert!(!is_owner_direct(&db, "bots", OWNER, BOT).await.unwrap());
     assert!(!is_owner_direct(&db, "gone", OWNER, BOT).await.unwrap());
     assert!(!is_owner_direct(&db, "c1", "user-b", BOT).await.unwrap());
-    assert_eq!(
-        memory_room(&db, "c1", OWNER, BOT).await.unwrap(),
-        Some(false)
-    );
-    assert_eq!(
-        memory_room(&db, "group", OWNER, BOT).await.unwrap(),
-        Some(true)
-    );
-    assert_eq!(
-        memory_room(&db, "group", OWNER, "bot_2").await.unwrap(),
-        None
-    );
-    assert_eq!(memory_room(&db, "bots", OWNER, BOT).await.unwrap(), None);
-    assert_eq!(memory_room(&db, "gone", OWNER, BOT).await.unwrap(), None);
+    let scope = |id: &'static str, bot: &'static str| {
+        let db = db.clone();
+        async move { memory_scope(&db, id, OWNER, bot).await.unwrap() }
+    };
+    assert_eq!(scope("c1", BOT).await, Some(MemoryScope::Main));
+    assert_eq!(scope("further", BOT).await, Some(MemoryScope::Chat));
+    assert_eq!(scope("group", BOT).await, Some(MemoryScope::Room));
+    assert_eq!(scope("group", "bot_2").await, None);
+    assert_eq!(scope("further", "bot_2").await, None);
+    assert_eq!(scope("bots", BOT).await, None);
+    assert_eq!(scope("gone", BOT).await, None);
 }
 
 #[tokio::test]

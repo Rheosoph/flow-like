@@ -1,6 +1,6 @@
 use super::{
-    Event, INBOX_DIRECT_FIXED, INBOX_MEMBER_LIMIT, MEMBER_ACTIVE, Reader, active_members,
-    allocate_seqs,
+    Event, INBOX_DIRECT_FIXED, INBOX_MEMBER_LIMIT, MEMBER_ACTIVE, Reader, active_member,
+    active_members, allocate_seqs,
     delivery::people_to_wake,
     image::sign_images,
     insert_copies,
@@ -41,11 +41,13 @@ use sea_orm::{
     ActiveModelTrait,
     ActiveValue::Set,
     ColumnTrait, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait, QueryFilter,
-    sea_query::{Expr, OnConflict},
+    sea_query::{Expr, OnConflict, Query as SqlQuery},
 };
 use std::collections::BTreeMap;
 
 pub(super) const TITLE_MAX_CHARS: usize = 120;
+/// The longest title a further chat is started with; a longer one is cut.
+pub(super) const EXTRA_CHAT_TITLE_MAX_CHARS: usize = 80;
 
 /// A validated create request: members are deduplicated and never include the creator.
 #[derive(Debug, Clone, PartialEq)]
@@ -88,7 +90,7 @@ pub(super) fn validate_new_conversation(
                 members.len()
             )));
         }
-        ConversationKind::Direct if title.is_some() => {
+        ConversationKind::Direct if title.is_some() && !request.new_chat => {
             return Err(ApiError::bad_request(
                 "A direct conversation has no title; start a group to name it",
             ));
@@ -328,21 +330,31 @@ pub(crate) fn own_bot_encryption(bot: &bot::Model) -> ConversationEncryption {
     }
 }
 
-/// Brings the owner's direct conversation with `bot` to [`own_bot_encryption`]. Earlier entries
-/// keep their form. Whether it changed.
+/// Brings every direct conversation of the owner with `bot`, the main chat and further ones, to
+/// [`own_bot_encryption`]. Earlier entries keep their form. Whether any changed.
 pub(crate) async fn sync_own_bot_direct<C: ConnectionTrait>(
     db: &C,
     bot: &bot::Model,
 ) -> Result<bool, DbErr> {
     let encryption = stored(own_bot_encryption(bot).as_str());
+    let member_of = |principal: &str| {
+        SqlQuery::select()
+            .column(conversation_member::Column::ConversationId)
+            .from(conversation_member::Entity)
+            .and_where(conversation_member::Column::PrincipalId.eq(principal))
+            .cond_where(active_member())
+            .to_owned()
+    };
     let updated = conversation::Entity::update_many()
         .col_expr(
             conversation::Column::Encryption,
             Expr::value(encryption.clone()),
         )
         .col_expr(conversation::Column::UpdatedAt, Expr::value(now_millis()))
-        .filter(conversation::Column::DirectKey.eq(direct_pair_key(&bot.owner_id, &bot.id)))
+        .filter(conversation::Column::Kind.eq(stored(ConversationKind::Direct.as_str())))
         .filter(conversation::Column::Encryption.ne(encryption))
+        .filter(conversation::Column::Id.in_subquery(member_of(&bot.id)))
+        .filter(conversation::Column::Id.in_subquery(member_of(&bot.owner_id)))
         .exec(db)
         .await?;
     Ok(updated.rows_affected > 0)
@@ -488,9 +500,21 @@ async fn open_direct(
     state: &AppState,
     sub: &str,
     plan: &NewConversation,
+    new_chat: bool,
 ) -> Result<String, ApiError> {
     let key = direct_pair_key(sub, &plan.members[0]);
     let own = own_bot(&state.db, sub, &plan.members[0]).await?;
+    if new_chat {
+        let Some(bot) = &own else {
+            return Err(ApiError::bad_request(format!(
+                "A further chat needs one of your own bots; '{}' is not one",
+                plan.members[0]
+            )));
+        };
+        if main_chat_is_open(&state.db, sub, &key).await? {
+            return start_extra_chat(state, sub, bot, plan.title.clone()).await;
+        }
+    }
     if let Some(id) = direct_conversation_id(&state.db, &key).await? {
         let people = state
             .transaction(|txn| {
@@ -544,6 +568,88 @@ async fn open_direct(
         .await;
     }
     Ok(id)
+}
+
+pub(super) async fn main_chat_is_open<C: ConnectionTrait>(
+    db: &C,
+    sub: &str,
+    key: &str,
+) -> Result<bool, ApiError> {
+    let Some(id) = direct_conversation_id(db, key).await? else {
+        return Ok(false);
+    };
+    let member = conversation_member::Entity::find_by_id((id, sub.to_string()))
+        .one(db)
+        .await?;
+    Ok(member.is_some_and(|member| member.hidden_at.is_none() && member.left_at.is_none()))
+}
+
+/// Starts a further chat of the owner with their bot: a direct conversation without a pair key,
+/// joined by the bot at once.
+async fn start_extra_chat(
+    state: &AppState,
+    sub: &str,
+    bot: &bot::Model,
+    title: Option<String>,
+) -> Result<String, ApiError> {
+    let id = create_id();
+    state
+        .transaction(|txn| {
+            let (id, sub, bot, title) = (id.clone(), sub.to_string(), bot.clone(), title.clone());
+            Box::pin(async move {
+                let principal = Principal {
+                    id: bot.id.clone(),
+                    kind: PrincipalKind::Bot,
+                };
+                lock_live_bots(txn, &sub, std::slice::from_ref(&principal)).await?;
+                extra_chat_in(txn, &id, &sub, &bot, title, now_millis()).await
+            })
+        })
+        .await?;
+    wake(state, [sub.to_string()]).await;
+    Ok(id)
+}
+
+/// Inserts a further chat and its two members; the caller holds the bot's lock.
+pub(super) async fn extra_chat_in<C: ConnectionTrait>(
+    txn: &C,
+    id: &str,
+    sub: &str,
+    bot: &bot::Model,
+    title: Option<String>,
+    now: DateTime<FixedOffset>,
+) -> Result<(), ApiError> {
+    let plan = NewConversation {
+        kind: ConversationKind::Direct,
+        title: title.map(|title| {
+            title
+                .chars()
+                .take(EXTRA_CHAT_TITLE_MAX_CHARS)
+                .collect::<String>()
+                .trim_end()
+                .to_string()
+        }),
+        members: vec![bot.id.clone()],
+        encryption: own_bot_encryption(bot),
+    };
+    let principal = Principal {
+        id: bot.id.clone(),
+        kind: PrincipalKind::Bot,
+    };
+    conversation_row(id, sub, &plan, None, now)
+        .insert(txn)
+        .await?;
+    let creator = Principal {
+        id: sub.to_string(),
+        kind: PrincipalKind::User,
+    };
+    conversation_member::Entity::insert_many([
+        member_row(id, &creator, None, now),
+        member_row(id, &principal, Some(sub), now),
+    ])
+    .exec_without_returning(txn)
+    .await?;
+    Ok(())
 }
 
 /// Creates the group and applies its initial invitations and limits in one transaction.
@@ -603,8 +709,8 @@ async fn open_group(
     tag = "Inbox",
     request_body = CreateConversationRequest,
     responses(
-        (status = 200, description = "The new conversation. A direct conversation you already have with this member is returned instead of a new one, whatever encryption you asked for.", body = Conversation),
-        (status = 400, description = "A direct conversation needs exactly one other member and no title, a group at least one; or the title is too long"),
+        (status = 200, description = "The new conversation. A direct conversation you already have with this member is returned instead of a new one, whatever encryption you asked for. With `new_chat` and one of your own bots, you get a further chat with it instead, titled with the request's title (cut to 80 characters), as long as you have an open main chat with that bot; without one, the main chat is created or reopened and the title ignored.", body = Conversation),
+        (status = 400, description = "A direct conversation needs exactly one other member and no title (except a further chat), a group at least one; or the title is too long (120 characters); or `new_chat` names someone who is not one of your own bots"),
         (status = 401, description = "Not signed in"),
         (status = 403, description = "INBOX_MEMBER_NOT_ALLOWED: an id is neither a person on this hub nor a live bot; the message names the first id refused"),
         (status = 409, description = "INBOX_MEMBER_LIMIT: a conversation has at most 50 members")
@@ -619,9 +725,10 @@ pub async fn create_conversation(
 ) -> Result<Json<Conversation>, ApiError> {
     let sub = user.sub()?;
     let limits = body.bot_limits.clone();
+    let new_chat = body.new_chat;
     let plan = validate_new_conversation(&sub, body)?;
     let id = match plan.kind {
-        ConversationKind::Direct => open_direct(&state, &sub, &plan).await?,
+        ConversationKind::Direct => open_direct(&state, &sub, &plan, new_chat).await?,
         ConversationKind::Group => open_group(&state, &sub, &plan, limits).await?,
     };
     Ok(Json(
@@ -633,15 +740,15 @@ pub async fn create_conversation(
     patch,
     path = "/inbox/conversations/{conversation_id}",
     tag = "Inbox",
-    params(("conversation_id" = String, Path, description = "The group")),
+    params(("conversation_id" = String, Path, description = "The group, or a direct conversation with one of your own bots")),
     request_body = RenameConversationRequest,
     responses(
-        (status = 200, description = "The group with its new title", body = Conversation),
+        (status = 200, description = "The conversation with its new title", body = Conversation),
         (status = 400, description = "The title has more than 120 characters"),
         (status = 401, description = "Not signed in"),
         (status = 403, description = "Only people rename conversations, not API keys or running flows"),
         (status = 404, description = "You are not in this conversation"),
-        (status = 409, description = "INBOX_DIRECT_FIXED: a direct conversation has no title")
+        (status = 409, description = "INBOX_DIRECT_FIXED: a direct conversation with a person has no title; only direct conversations with your own bots can be renamed")
     ),
     security(("bearer_auth" = []))
 )]
@@ -671,7 +778,8 @@ pub async fn rename_conversation(
     ))
 }
 
-/// Renames the group and records it in every member's history; false when the name is unchanged.
+/// Renames the group, or the owner's direct chat with their own bot, and records a group's change
+/// in every member's history; false when the name is unchanged.
 pub(super) async fn rename_in(
     txn: &DatabaseTransaction,
     conversation_id: &str,
@@ -680,7 +788,22 @@ pub(super) async fn rename_in(
     now: DateTime<FixedOffset>,
 ) -> Result<bool, ApiError> {
     lock_conversation(txn, conversation_id).await?;
-    let current = member_group(txn, conversation_id, by).await?;
+    rename_locked(txn, conversation_id, by, title, now).await
+}
+
+/// [`rename_in`] once the conversation's lock is held.
+pub(super) async fn rename_locked<C: ConnectionTrait>(
+    txn: &C,
+    conversation_id: &str,
+    by: &str,
+    title: Option<String>,
+    now: DateTime<FixedOffset>,
+) -> Result<bool, ApiError> {
+    let current = member_conversation(txn, conversation_id, by).await?;
+    let direct = ConversationKind::parse(&current.kind) != Some(ConversationKind::Group);
+    if direct && !is_own_bot_direct(txn, &current, by).await? {
+        return Err(direct_fixed());
+    }
     if current.title == title {
         return Ok(false);
     }
@@ -690,8 +813,34 @@ pub(super) async fn rename_in(
         .filter(conversation::Column::Id.eq(conversation_id))
         .exec(txn)
         .await?;
-    record_room_change(txn, conversation_id, &RoomEventBody::title(title, by), now).await?;
+    if !direct {
+        record_room_change(txn, conversation_id, &RoomEventBody::title(title, by), now).await?;
+    }
     Ok(true)
+}
+
+/// Whether `row` is a direct conversation of `owner_id` and one of their own bots alone.
+async fn is_own_bot_direct<C: ConnectionTrait>(
+    db: &C,
+    row: &conversation::Model,
+    owner_id: &str,
+) -> Result<bool, ApiError> {
+    let members = active_members(db, std::slice::from_ref(&row.id)).await?;
+    let [first, second] = members.as_slice() else {
+        return Ok(false);
+    };
+    let bot_id = match (
+        first.principal_id == owner_id,
+        second.principal_id == owner_id,
+    ) {
+        (true, false) => &second.principal_id,
+        (false, true) => &first.principal_id,
+        _ => return Ok(false),
+    };
+    if own_bot(db, owner_id, bot_id).await?.is_none() {
+        return Ok(false);
+    }
+    super::approvals::is_owner_bot_direct(db, row, owner_id, bot_id).await
 }
 
 /// Writes a `room` entry into the inbox of every active member at the group's next position.

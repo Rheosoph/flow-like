@@ -82,6 +82,8 @@ mod concurrency_tests;
 #[cfg(test)]
 mod deletion_tests;
 #[cfg(test)]
+mod extra_chat_tests;
+#[cfg(test)]
 mod files_tests;
 #[cfg(test)]
 pub(crate) mod fixture;

@@ -32,6 +32,7 @@ struct ConversationRow {
     title: Option<String>,
     image: Option<String>,
     encryption: String,
+    direct_key: Option<String>,
     created_by: String,
     created_at: DateTime<FixedOffset>,
     last_activity_at: DateTime<FixedOffset>,
@@ -118,14 +119,14 @@ fn conversations_statement(
     let newest = super::summary::newest_sql("$1", r#"p."id""#, "$2");
     let sql = format!(
         r#"SELECT p."id" AS id, p."kind" AS kind, p."title" AS title, p."image" AS image,
-       p."encryption" AS encryption,
+       p."encryption" AS encryption, p."directKey" AS direct_key,
        p."createdBy" AS created_by, p."createdAt" AS created_at,
        p."lastActivityAt" AS last_activity_at, p."pinnedAt" AS pinned_at, p."clearedAt" AS history_cleared_at,
        p."clearedSeq" AS cleared_seq, p."clearedLegacyAt" AS cleared_legacy_at,
        CASE WHEN p."unreadCount" IS NULL THEN {unread} ELSE p."unreadCount" END AS unread_count,
        CASE WHEN p."unreadCount" IS NULL THEN {newest} ELSE p."lastEntryId" END AS last_entry_id
 FROM (
-    SELECT c."id", c."kind", c."title", c."image", c."encryption", c."createdBy", c."createdAt",
+    SELECT c."id", c."kind", c."title", c."image", c."encryption", c."directKey", c."createdBy", c."createdAt",
            c."lastActivityAt", m."lastReadAt", m."clearedAt", m."clearedSeq", m."clearedLegacyAt",
            m."unreadCount", m."lastEntryId", pc."pinnedAt"
     FROM "ConversationMember" m
@@ -185,6 +186,7 @@ pub(super) async fn conversations_for<C: ConnectionTrait>(
                 .last_entry_id
                 .as_deref()
                 .and_then(|id| last_entries.remove(id)),
+            extra_chat: row.direct_key.is_none() && row.kind.eq_ignore_ascii_case("direct"),
             kind: row.kind.to_ascii_lowercase(),
             encryption: row.encryption.to_ascii_lowercase(),
             id: row.id,

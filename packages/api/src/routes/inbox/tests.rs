@@ -323,6 +323,7 @@ fn create(
         members: members.iter().map(|id| id.to_string()).collect(),
         encryption: None,
         bot_limits: Default::default(),
+        new_chat: false,
     }
 }
 
