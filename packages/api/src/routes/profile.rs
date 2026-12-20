@@ -217,10 +217,9 @@ mod home_tests {
             super::validate_pinned_bots(omitted.pinned_bots).unwrap(),
             None
         );
-        let pinned: SyncProfileRequest = serde_json::from_value(
-            json!({"id":"id","name":"Name","pinned_bots":[" b ","a","b"]}),
-        )
-        .unwrap();
+        let pinned: SyncProfileRequest =
+            serde_json::from_value(json!({"id":"id","name":"Name","pinned_bots":[" b ","a","b"]}))
+                .unwrap();
         assert_eq!(
             super::validate_pinned_bots(pinned.pinned_bots).unwrap(),
             Some(vec!["b".to_string(), "a".to_string()])
