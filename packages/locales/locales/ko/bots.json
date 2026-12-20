@@ -2209,7 +2209,8 @@
 			"map_one": "",
 			"map_other": "",
 			"timeline": ""
-		}
+		},
+		"otherChat": ""
 	},
 	"move": {
 		"account": "",

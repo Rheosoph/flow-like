@@ -2209,7 +2209,8 @@
 			"map_one": "Karte mit {{count}} Ort",
 			"map_other": "Karte mit {{count}} Orten",
 			"timeline": "Zeitleiste"
-		}
+		},
+		"otherChat": ""
 	},
 	"move": {
 		"account": "Angemeldet als {{account}}",

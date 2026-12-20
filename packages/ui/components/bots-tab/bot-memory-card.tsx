@@ -65,9 +65,12 @@ function Evidence({
 						<span aria-hidden>·</span>
 					</>
 				)}
-				{group ? (
+				{group || evidence.chat ? (
 					<span>
-						{t("crew.invitations.groupChat", "a group chat")} · #{evidence.seq}
+						{group
+							? t("crew.invitations.groupChat", "a group chat")
+							: t("memory.otherChat", "another chat")}{" "}
+						· #{evidence.seq}
 					</span>
 				) : (
 					<button

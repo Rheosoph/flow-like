@@ -11,6 +11,8 @@ export interface BotFactEvidence {
 	quote: string;
 	at: string;
 	speaker?: { id: string; name?: string | null } | null;
+	/** Set for a further chat with the bot: `seq` counts there, not in the main chat. */
+	chat?: string | null;
 }
 
 export interface BotFact {

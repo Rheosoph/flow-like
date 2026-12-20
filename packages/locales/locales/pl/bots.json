@@ -2287,7 +2287,8 @@
 			"map_many": "",
 			"map_other": "",
 			"timeline": ""
-		}
+		},
+		"otherChat": ""
 	},
 	"move": {
 		"account": "",
