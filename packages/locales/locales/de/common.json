@@ -4506,5 +4506,6 @@
 	"palette.hotkey.turnOff": "Systemweites Tastenkürzel ausschalten",
 	"palette.hotkey.description": "Öffne die Befehlspalette aus jeder App, auch wenn Flow-Like im Hintergrund läuft",
 	"palette.hotkey.enabled": "Systemweites Tastenkürzel ist an: Drück überall {{keys}}, um die Befehlspalette zu öffnen",
-	"palette.hotkey.registerFailed": "{{keys}} konnte nicht registriert werden. Vielleicht nutzt eine andere App dieses Tastenkürzel schon."
+	"palette.hotkey.registerFailed": "{{keys}} konnte nicht registriert werden. Vielleicht nutzt eine andere App dieses Tastenkürzel schon.",
+	"addApps": ""
 }

@@ -38,7 +38,7 @@ export function LibraryToolbar({
 		"Click any app to toggle it in your library. Faded apps are hidden.",
 	);
 	return (
-		<div className={cn("space-y-2 pb-3 pt-5", compact ? "px-4" : "px-8")}>
+		<div className={cn("space-y-2 pb-3", compact ? "px-4 pt-1" : "px-8 pt-5")}>
 			<div className="flex flex-wrap items-center gap-2">
 				<SearchField value={query} onChange={onQueryChange} />
 				{!compact && (
@@ -47,22 +47,23 @@ export function LibraryToolbar({
 						{extraActions}
 					</>
 				)}
-				<VisibilityToggle
-					active={visibilityMode}
-					onToggle={() => onVisibilityModeChange(!visibilityMode)}
-				/>
-				<Button
-					onClick={onCreate}
-					data-guide="library-new-app"
-					aria-label={t("newApp", "New app")}
-					className={cn(
-						"h-10 rounded-full bg-foreground text-[13px] font-semibold text-background hover:bg-foreground/90",
-						compact ? "w-10 p-0" : "gap-1.5 pl-3 pr-4",
-					)}
-				>
-					<Plus className="h-4 w-4" />
-					{!compact && t("newApp", "New app")}
-				</Button>
+				{(!compact || visibilityMode) && (
+					<VisibilityToggle
+						active={visibilityMode}
+						onToggle={() => onVisibilityModeChange(!visibilityMode)}
+					/>
+				)}
+				{!compact && (
+					<Button
+						onClick={onCreate}
+						data-guide="library-new-app"
+						aria-label={t("newApp", "New app")}
+						className="h-10 gap-1.5 rounded-full bg-foreground pr-4 pl-3 text-[13px] font-semibold text-background hover:bg-foreground/90"
+					>
+						<Plus className="h-4 w-4" />
+						{t("newApp", "New app")}
+					</Button>
+				)}
 				{!compact && (
 					<p className="ml-auto hidden text-xs text-muted-foreground xl:block">
 						{visibilityMode

@@ -4506,5 +4506,6 @@
 	"palette.hotkey.turnOff": "",
 	"palette.hotkey.description": "",
 	"palette.hotkey.enabled": "",
-	"palette.hotkey.registerFailed": ""
+	"palette.hotkey.registerFailed": "",
+	"addApps": ""
 }

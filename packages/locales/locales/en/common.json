@@ -4506,5 +4506,6 @@
 	"palette.hotkey.turnOff": "Turn off system-wide shortcut",
 	"palette.hotkey.description": "Open the command palette from any app, even while Flow-Like is in the background",
 	"palette.hotkey.enabled": "System-wide shortcut turned on: press {{keys}} anywhere to open the command palette",
-	"palette.hotkey.registerFailed": "Could not register {{keys}}. Another app may already be using this shortcut."
+	"palette.hotkey.registerFailed": "Could not register {{keys}}. Another app may already be using this shortcut.",
+	"addApps": "Add apps"
 }

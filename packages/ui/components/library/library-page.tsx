@@ -37,12 +37,9 @@ import {
 	gridColumns,
 	insertDrawer,
 } from "./library-layout";
+import { LibraryPhoneActions } from "./library-phone-actions";
 import { QuickSettings, type QuickTarget } from "./library-quick-settings";
-import {
-	JoinInline,
-	JoinInlineExpanded,
-	LibrarySkeleton,
-} from "./library-sub-components";
+import { JoinInlineExpanded, LibrarySkeleton } from "./library-sub-components";
 import { suiteName } from "./library-suite";
 import { FilterBar, type FilterChip, LibraryToolbar } from "./library-toolbar";
 import type { LibraryItem, SortMode } from "./library-types";
@@ -60,7 +57,8 @@ import {
 export interface LibraryPageProps {
 	onAppClick?: (appId: string) => void;
 	extraToolbarActions?: React.ReactNode;
-	extraMobileActions?: React.ReactNode[];
+	/** Imports an app from a file; a phone offers it in the header's Add apps sheet. */
+	onImport?: () => void;
 	isAuthenticated?: boolean;
 	renderExtras?: (helpers: {
 		refetchApps: () => Promise<void>;
@@ -203,7 +201,7 @@ function resolveFilter(filter: string, model: LibraryModel): string {
 export function LibraryPage({
 	onAppClick,
 	extraToolbarActions,
-	extraMobileActions,
+	onImport,
 	isAuthenticated = true,
 	renderExtras,
 }: Readonly<LibraryPageProps>) {
@@ -363,16 +361,25 @@ export function LibraryPage({
 		[t, categoryLabel],
 	);
 
-	const menuActions = useMemo(
-		() => [...(extraMobileActions ?? []), <JoinInline key="join-inline" />],
-		[extraMobileActions],
-	);
-	useMobileHeader({ right: menuActions, title: t("myApps", "My Apps") });
-
 	const openCreate = useCallback(() => {
 		setCreateFlowOpen(true);
 		emitGuideEvent("library:create-opened");
 	}, []);
+
+	useMobileHeader(
+		{
+			title: t("myApps", "My Apps"),
+			right: (
+				<LibraryPhoneActions
+					visibilityMode={visibilityMode}
+					onVisibilityModeChange={setVisibilityMode}
+					onCreate={openCreate}
+					onImport={onImport}
+				/>
+			),
+		},
+		[t, visibilityMode, openCreate, onImport],
+	);
 
 	const createFlowDialog = (
 		<CreateFlowDialog
