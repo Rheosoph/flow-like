@@ -124,7 +124,7 @@ impl NodeLogic for EncodeAv1Node {
                 &video_utils_rs::FrameTransformPipeline::new(),
                 &mut decoder,
                 &mut encoder,
-                output_codec_config,
+                |_| output_codec_config,
             )?
         };
         let mux_report = video_utils_rs::mux_object(

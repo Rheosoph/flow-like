@@ -1137,14 +1137,14 @@ struct VideoProcessResult {
 }
 
 #[cfg(feature = "execute")]
-fn process_video_transform(
+fn process_video_transform<E: VideoEncoder>(
     demuxed: &video_utils_rs::DemuxedMedia,
     video_track_id: u32,
     preserve_non_video: bool,
     pipeline: &video_utils_rs::FrameTransformPipeline,
     decoder: &mut dyn VideoDecoder,
-    encoder: &mut dyn VideoEncoder,
-    output_codec_config: Option<Bytes>,
+    encoder: &mut E,
+    codec_config: impl FnOnce(&E) -> Option<Bytes>,
 ) -> flow_like_types::Result<VideoProcessResult> {
     let output_codec = encoder.codec_id();
     let mut output_media = demuxed.media.clone();
@@ -1197,6 +1197,8 @@ fn process_video_transform(
     }
     encoded_video_packets += finished.len();
     output_packets.extend(finished);
+    // Some encoders only know their header once they have encoded.
+    let output_codec_config = codec_config(encoder);
 
     update_video_stream(
         &mut output_media,
@@ -1223,15 +1225,15 @@ fn process_video_transform(
 
 #[cfg(feature = "execute")]
 #[allow(clippy::too_many_arguments)]
-fn process_subtitle_burn(
+fn process_subtitle_burn<E: VideoEncoder>(
     demuxed: &video_utils_rs::DemuxedMedia,
     video_track_id: u32,
     preserve_non_video: bool,
     events: &[video_utils_rs::SubtitleEvent],
     style: &video_utils_rs::SubtitleStyle,
     decoder: &mut dyn VideoDecoder,
-    encoder: &mut dyn VideoEncoder,
-    output_codec_config: Option<Bytes>,
+    encoder: &mut E,
+    codec_config: impl FnOnce(&E) -> Option<Bytes>,
 ) -> flow_like_types::Result<VideoProcessResult> {
     let output_codec = encoder.codec_id();
     let mut output_media = demuxed.media.clone();
@@ -1287,6 +1289,8 @@ fn process_subtitle_burn(
     }
     encoded_video_packets += finished.len();
     output_packets.extend(finished);
+    // Some encoders only know their header once they have encoded.
+    let output_codec_config = codec_config(encoder);
 
     update_video_stream(
         &mut output_media,
@@ -1331,7 +1335,6 @@ fn update_video_stream(
         .iter_mut()
         .find(|stream| stream.track_id == video_track_id)
         .ok_or_else(|| flow_like_types::anyhow!("Selected video track is missing from media"))?;
-    let codec_changed = stream.codec != codec;
     stream.codec = codec;
     if let Some((width, height)) = dimensions {
         stream.width = Some(width);
@@ -1340,11 +1343,8 @@ fn update_video_stream(
     if let Some(time_base) = time_base {
         stream.time_base = time_base;
     }
-    if let Some(codec_config) = codec_config {
-        stream.codec_config = Some(codec_config);
-    } else if codec_changed {
-        stream.codec_config = None;
-    }
+    // The header of the source does not fit a track that was encoded again.
+    stream.codec_config = codec_config;
     Ok(())
 }
 

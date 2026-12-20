@@ -127,7 +127,6 @@ impl NodeLogic for BurnSubtitlesNode {
                 frame_duration,
                 bitrate,
             )?;
-            let output_codec_config = encoder.codec_config().map(Bytes::from);
             process_subtitle_burn(
                 &demuxed,
                 track_id,
@@ -136,7 +135,7 @@ impl NodeLogic for BurnSubtitlesNode {
                 &style,
                 &mut decoder,
                 &mut encoder,
-                output_codec_config,
+                |encoder| encoder.codec_config().map(Bytes::from),
             )?
         };
         let mux_report = video_utils_rs::mux_object(
