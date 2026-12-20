@@ -8,7 +8,10 @@ use crate::{
     InboxEntry, LOCAL_OWNER_ID, LocalBotStore,
     bots::{bot_exists, bot_not_found},
     error::{Error, Result},
-    inbox::{existing_direct, in_group, message_with_changes, write_group_trigger, write_trigger},
+    inbox::{
+        in_group, is_live_owner_direct, is_owner_direct, message_with_changes, write_chat_trigger,
+        write_group_trigger, write_trigger,
+    },
     store::{Json, STEP_MICROS, now_micros, timestamp},
 };
 use chrono::{DateTime, TimeZone, Utc};
@@ -212,6 +215,15 @@ fn find_in_scope(
     }
 }
 
+fn is_further_chat(db: &Connection, conversation_id: &str, bot_id: &str) -> Result<bool> {
+    if !is_owner_direct(db, conversation_id, bot_id)? {
+        return Ok(false);
+    }
+    Ok(db
+        .prepare_cached("SELECT direct_key IS NULL FROM conversations WHERE id = ?1")?
+        .query_row([conversation_id], |row| row.get(0))?)
+}
+
 fn micros_of(text: &str) -> Option<i64> {
     DateTime::parse_from_rfc3339(text)
         .ok()
@@ -255,7 +267,11 @@ fn trigger_for(task: &BotTask, due: i64, now: i64) -> TriggerBody {
             .collect(),
         payload: None,
         payload_handle: None,
-        bot_id: task.conversation.as_ref().map(|_| task.bot_id.clone()),
+        bot_id: task
+            .conversation
+            .as_ref()
+            .filter(|conversation| conversation.kind == ConversationKind::Group)
+            .map(|_| task.bot_id.clone()),
     }
 }
 
@@ -385,7 +401,7 @@ fn owner_request(
     let (Some(conversation_id), Some(turn)) = (turn.conversation_id, turn.turn_id) else {
         return Ok(None);
     };
-    if existing_direct(db, bot_id)?.as_deref() != Some(conversation_id) {
+    if !is_owner_direct(db, conversation_id, bot_id)? {
         return Ok(None);
     }
     let mut statement = db.prepare_cached(
@@ -747,7 +763,7 @@ impl LocalBotStore {
         let Some(conversation_id) = conversation_id else {
             return Ok(true);
         };
-        self.read(|db| Ok(existing_direct(db, bot_id)?.as_deref() == Some(conversation_id)))
+        self.read(|db| is_owner_direct(db, conversation_id, bot_id))
     }
 
     /// The bot's calendar wake-up settings; the defaults while it never changed them.
@@ -824,7 +840,7 @@ impl LocalBotStore {
     }
 
     /// Saves a task. With `conversation_id`, the conversation of the turn that asked for it, a
-    /// group the bot is in, the task fires there; otherwise in the person's chat with the bot.
+    /// group the bot is in or a further 1:1 chat with it, the task fires there; otherwise in the person's chat with the bot.
     /// A task the person creates carries their authority; one a bot creates here carries none.
     pub fn create_task_in(
         &self,
@@ -884,6 +900,7 @@ impl LocalBotStore {
             )?;
             let group = match conversation_id {
                 Some(id) if in_group(tx, id, bot_id)? => Some(id),
+                Some(id) if is_further_chat(tx, id, bot_id)? => Some(id),
                 _ => None,
             };
             let now = now_micros();
@@ -1156,11 +1173,17 @@ impl LocalBotStore {
                 if !holds_capability(tx, &task.bot_id, capability_of(task.kind))? {
                     continue;
                 }
-                if let Some(group) = &task.conversation
-                    && !in_group(tx, &group.id, &task.bot_id)?
-                {
-                    pause(tx, &task, due, now)?;
-                    continue;
+                if let Some(target) = &task.conversation {
+                    let present = match target.kind {
+                        ConversationKind::Group => in_group(tx, &target.id, &task.bot_id)?,
+                        ConversationKind::Direct => {
+                            is_live_owner_direct(tx, &target.id, &task.bot_id)?
+                        }
+                    };
+                    if !present {
+                        pause(tx, &task, due, now)?;
+                        continue;
+                    }
                 }
                 if !claim(tx, &task, due, now)? {
                     continue;
@@ -1168,6 +1191,16 @@ impl LocalBotStore {
                 let message_id = fire_message_id(&task.id, instant(due));
                 let body = trigger_for(&task, due, now);
                 match &task.conversation {
+                    Some(chat) if chat.kind == ConversationKind::Direct => {
+                        write_chat_trigger(
+                            tx,
+                            changes,
+                            &chat.id,
+                            &task.bot_id,
+                            &message_id,
+                            &body,
+                        )?;
+                    }
                     Some(group) => {
                         write_group_trigger(
                             tx,

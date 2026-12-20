@@ -1,6 +1,6 @@
 use super::{
     calendar_tasks,
-    fixture::{assert_code, at, database as inbox_database, insert_bot},
+    fixture::{assert_code, at, conversation, database as inbox_database, insert_bot},
     place_tasks::{Crossed, Dropped, fire_crossing_locked_in, place_task_of, watched_list_in},
     tasks::{Fired, due_in, fire_locked_in, schedule_of},
 };
@@ -1930,4 +1930,49 @@ async fn native_summaries_require_the_live_bot_owner_and_bound_the_request() {
     .await
     .unwrap();
     assert!(task_summaries(&db, OWNER, ids).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_turn_in_a_further_chat_keeps_its_tasks_there_and_the_owner_scope_reaches_all() {
+    let db = database().await;
+    let main = trigger_conversation(&db, OWNER, BOT, now())
+        .await
+        .unwrap()
+        .expect("plain conversation");
+    let further = "side";
+    conversation(&db, further, "DIRECT", "PLAIN", &[OWNER, BOT]).await;
+    asked_in(&db, "turn-side", further, OWNER).await;
+    asked_in(&db, "turn-main", &main, OWNER).await;
+
+    assert_eq!(
+        origin_of_turn(&db, OWNER, BOT, "turn-main").await.unwrap(),
+        None
+    );
+    let origin = origin_of_turn(&db, OWNER, BOT, "turn-side")
+        .await
+        .unwrap()
+        .expect("a further chat keeps its tasks");
+    assert_eq!(
+        origin,
+        TaskOrigin {
+            conversation_id: further.into(),
+            requested_by: OWNER.into(),
+        }
+    );
+    let task = create_in(
+        &db,
+        OWNER,
+        BOT,
+        request(TaskKind::Once),
+        TaskCreator::Bot,
+        Some(&origin),
+        now(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(task.conversation_id.as_deref(), Some(further));
+    assert_eq!(
+        scope_of_turn(&db, OWNER, BOT, "turn-side").await.unwrap(),
+        TaskScope::Everything
+    );
 }

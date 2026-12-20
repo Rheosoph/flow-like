@@ -510,3 +510,45 @@ fn a_group_turn_sees_and_changes_only_the_tasks_of_its_group() {
         .unwrap();
     assert!(f.store.tasks(&bot.id).unwrap().is_empty());
 }
+
+#[test]
+fn a_task_scheduled_in_a_further_chat_fires_there() {
+    let f = fixture();
+    let bot = scheduler_bot(&f);
+    let main = f.direct(&bot);
+    let further = f.further_chat(&bot, Some("Plans"));
+    let task = f
+        .store
+        .create_task_in(&bot.id, once(5), TaskCreator::Bot, Some(&further.id))
+        .unwrap();
+    let place = task
+        .conversation
+        .clone()
+        .expect("fires in the further chat");
+    assert_eq!(
+        (place.id.as_str(), place.kind),
+        (further.id.as_str(), ConversationKind::Direct)
+    );
+    assert_eq!(f.store.fire_due_tasks(later(&task)).unwrap().len(), 1);
+    let fired = group_triggers(&f, &further.id);
+    assert_eq!(fired.len(), 1);
+    assert_eq!(fired[0].sender_id, LOCAL_OWNER_ID);
+    assert!(fired[0].envelope["body"]["bot_id"].is_null());
+    assert!(group_triggers(&f, &main.id).is_empty());
+    assert!(f.store.in_owner_chat(&bot.id, Some(&further.id)).unwrap());
+}
+
+#[test]
+fn a_task_of_a_deleted_further_chat_pauses() {
+    let f = fixture();
+    let bot = scheduler_bot(&f);
+    f.direct(&bot);
+    let further = f.further_chat(&bot, None);
+    let task = f
+        .store
+        .create_task_in(&bot.id, once(5), TaskCreator::Bot, Some(&further.id))
+        .unwrap();
+    f.store.delete_conversation(&further.id).unwrap();
+    assert!(f.store.fire_due_tasks(later(&task)).unwrap().is_empty());
+    assert!(group_triggers(&f, &further.id).is_empty());
+}
