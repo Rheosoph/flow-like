@@ -91,6 +91,32 @@ describe("the phone composer", () => {
 		expect(button("Add attachment")).toBeDefined();
 	});
 
+	test("shows the mic instead of Send until there is something to send", async () => {
+		phone(true);
+		await act(async () => {
+			root.render(
+				<ChatBox
+					onSendMessage={async () => {}}
+					fileUpload
+					audioInput
+					defaultActiveTools={[]}
+				/>,
+			);
+		});
+		expect(button("Send message")).toBeUndefined();
+		const textarea = host.querySelector("textarea");
+		if (!textarea) throw new Error("the composer has no text field");
+		const setValue = Object.getOwnPropertyDescriptor(
+			HTMLTextAreaElement.prototype,
+			"value",
+		)?.set;
+		await act(async () => {
+			setValue?.call(textarea, "Hello");
+			textarea.dispatchEvent(new Event("input", { bubbles: true }));
+		});
+		expect(button("Send message")).toBeDefined();
+	});
+
 	test("keeps the toolbar row on a desktop", async () => {
 		phone(false);
 		await render(true);

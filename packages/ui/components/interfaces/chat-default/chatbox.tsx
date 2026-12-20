@@ -99,6 +99,8 @@ interface ChatBoxProps {
 	placeholder?: string;
 	/** This chat's own "+" sources, e.g. its app storage. Keep the array stable between renders. */
 	attachSources?: readonly ComposerAttachSource[];
+	/** On a phone, "+" opens the host's own sheet instead of the composer's menu. */
+	onAttach?: () => void;
 }
 
 export interface ChatBoxStop {
@@ -130,8 +132,13 @@ const ComposerFileManager = memo(FileManagerDialog);
 /** A tap on Send must not take focus from the textarea: the keyboard would close and shift the composer under the finger. */
 const keepComposerFocus = (event: React.MouseEvent) => event.preventDefault();
 
+const appendDraftText = (draft: string, text: string) =>
+	draft.trim() ? `${draft.trimEnd()}\n\n${text}` : text;
+
 export interface ChatBoxRef {
 	setInput: (text: string) => void;
+	/** Adds text below the draft, as a "+" source's text result. */
+	insertText?: (text: string) => void;
 	clearInput?: () => void;
 	addFile?: (file: File) => void;
 	addFiles?: (files: File[]) => void;
@@ -172,6 +179,7 @@ export const ChatBox = forwardRef<ChatBoxRef, ChatBoxProps>(
 			teamTags,
 			placeholder,
 			attachSources,
+			onAttach,
 		}: Readonly<ChatBoxProps>,
 		ref,
 	) => {
@@ -306,6 +314,9 @@ export const ChatBox = forwardRef<ChatBoxRef, ChatBoxProps>(
 			() => ({
 				setInput: (text: string) => {
 					setInput(text);
+				},
+				insertText: (text: string) => {
+					setInput((draft) => appendDraftText(draft, text));
 				},
 				addFile: (file: File) => {
 					if (!fileUploadRef.current) return;
@@ -477,7 +488,7 @@ export const ChatBox = forwardRef<ChatBoxRef, ChatBoxProps>(
 		);
 
 		const insertText = useCallback((text: string) => {
-			setInput((prev) => (prev.trim() ? `${prev.trimEnd()}\n\n${text}` : text));
+			setInput((draft) => appendDraftText(draft, text));
 		}, []);
 
 		const handlePaste = useCallback(
@@ -768,7 +779,7 @@ export const ChatBox = forwardRef<ChatBoxRef, ChatBoxProps>(
 
 				{stop && showStop ? (
 					<StopButton stop={stop} sizeClass={actionSize} />
-				) : (
+				) : compact && audioInput && !hasContent ? null : (
 					<Button
 						aria-label={sendHint ?? i18next.t("sendMessage", "Send message")}
 						title={sendHint}
@@ -857,7 +868,22 @@ export const ChatBox = forwardRef<ChatBoxRef, ChatBoxProps>(
 								</div>
 							)}
 							<div className="flex w-full items-end gap-0.5 p-1">
-								{hasSettings ? (
+								{onAttach ? (
+									<Button
+										type="button"
+										size="sm"
+										variant="ghost"
+										aria-haspopup="dialog"
+										aria-label={i18next.t("addAttachment", "Add attachment")}
+										onClick={onAttach}
+										className={cn(
+											COMPACT_ACTION_SIZE,
+											"shrink-0 rounded-full p-0 text-muted-foreground",
+										)}
+									>
+										<PlusIcon className="size-5" />
+									</Button>
+								) : hasSettings ? (
 									<Button
 										type="button"
 										size="sm"
