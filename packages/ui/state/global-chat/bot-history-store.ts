@@ -3,7 +3,7 @@ import { compareInboxCursors } from "../../lib/inbox-cursor";
 import type { IBotNoteRef } from "../backend-state/bot-state";
 import type { TranscriptPage } from "./bot-history";
 
-/** Where the bot chat on screen sits in the bot's history. */
+/** Where a bot chat on screen sits in its history. */
 export interface BotHistoryView {
 	/** The `to_seq` that loads the page before the oldest message shown; null at the start. */
 	olderTo: number | null;
@@ -21,6 +21,7 @@ export interface NewTopicMark {
 	at: number;
 }
 
+/** Views and topic marks are kept per chat, by its global chat session id (`bot:<botId>[@<chat>]`). */
 interface BotHistoryState {
 	views: Record<string, BotHistoryView>;
 	topics: Record<string, NewTopicMark[]>;
@@ -29,12 +30,14 @@ interface BotHistoryState {
 	 * screen under its own id, so its chip reads the note through the message it answered.
 	 */
 	replyNotes: Record<string, IBotNoteRef>;
-	noteTopic: (botId: string, mark: NewTopicMark) => void;
+	noteTopic: (chat: string, mark: NewTopicMark) => void;
 	noteReply: (answeredId: string, note: IBotNoteRef) => void;
-	show: (botId: string, page: TranscriptPage, windowed: boolean) => void;
-	prepend: (botId: string, page: TranscriptPage) => void;
-	note: (botId: string, messageId: string, seq: number) => void;
-	advance: (botId: string, cursor: string) => void;
+	show: (chat: string, page: TranscriptPage, windowed: boolean) => void;
+	prepend: (chat: string, page: TranscriptPage) => void;
+	note: (chat: string, messageId: string, seq: number) => void;
+	advance: (chat: string, cursor: string) => void;
+	/** Drops a deleted chat's view and topic marks. */
+	forget: (chat: string) => void;
 }
 
 export const useBotHistoryStore = create<BotHistoryState>((set) => ({
@@ -45,18 +48,18 @@ export const useBotHistoryStore = create<BotHistoryState>((set) => ({
 		set((state) => ({
 			replyNotes: { ...state.replyNotes, [answeredId]: note },
 		})),
-	noteTopic: (botId, mark) =>
+	noteTopic: (chat, mark) =>
 		set((state) => ({
 			topics: {
 				...state.topics,
-				[botId]: [...(state.topics[botId] ?? []), mark],
+				[chat]: [...(state.topics[chat] ?? []), mark],
 			},
 		})),
-	show: (botId, page, windowed) =>
+	show: (chat, page, windowed) =>
 		set((state) => ({
 			views: {
 				...state.views,
-				[botId]: {
+				[chat]: {
 					olderTo: page.olderTo,
 					windowed,
 					seqs: page.seqs,
@@ -64,13 +67,13 @@ export const useBotHistoryStore = create<BotHistoryState>((set) => ({
 				},
 			},
 		})),
-	prepend: (botId, page) =>
+	prepend: (chat, page) =>
 		set((state) => {
-			const view = state.views[botId];
+			const view = state.views[chat];
 			return {
 				views: {
 					...state.views,
-					[botId]: {
+					[chat]: {
 						olderTo: page.olderTo,
 						windowed: view?.windowed ?? false,
 						seqs: { ...page.seqs, ...view?.seqs },
@@ -79,27 +82,34 @@ export const useBotHistoryStore = create<BotHistoryState>((set) => ({
 				},
 			};
 		}),
-	note: (botId, messageId, seq) =>
+	note: (chat, messageId, seq) =>
 		set((state) => {
-			const view = state.views[botId];
+			const view = state.views[chat];
 			if (!view) return state;
 			return {
 				views: {
 					...state.views,
-					[botId]: { ...view, seqs: { ...view.seqs, [messageId]: seq } },
+					[chat]: { ...view, seqs: { ...view.seqs, [messageId]: seq } },
 				},
 			};
 		}),
-	advance: (botId, cursor) =>
+	advance: (chat, cursor) =>
 		set((state) => {
-			const view = state.views[botId];
+			const view = state.views[chat];
 			if (
 				!view ||
 				(view.cursor && compareInboxCursors(cursor, view.cursor) <= 0)
 			)
 				return state;
 			return {
-				views: { ...state.views, [botId]: { ...view, cursor } },
+				views: { ...state.views, [chat]: { ...view, cursor } },
 			};
+		}),
+	forget: (chat) =>
+		set((state) => {
+			if (!(chat in state.views) && !(chat in state.topics)) return state;
+			const { [chat]: _view, ...views } = state.views;
+			const { [chat]: _topics, ...topics } = state.topics;
+			return { views, topics };
 		}),
 }));

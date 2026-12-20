@@ -2,8 +2,7 @@ import type {
 	IBotState,
 	IBotTurnWarmOptions,
 } from "../backend-state/bot-state";
-import { activeBotTarget } from "./bot-inbox";
-import { botConversationId } from "./global-chat-bots";
+import { activeBotTarget, botChatSession } from "./bot-inbox";
 import { useGlobalChatStore } from "./global-chat-store";
 
 export const WARM_WINDOW_MS = 60_000;
@@ -53,13 +52,13 @@ export function warmActiveBotChat(
 	warmTarget(bots, target, liveCall);
 }
 
-/** The warm-up of a bot's next spoken turn, on the first partial transcript of an utterance. */
+/** The warm-up of a bot's next spoken turn in its chat on screen, on an utterance's first partial transcript. */
 export function warmBotCall(
 	bots: Pick<IBotState, "warmTurn"> | undefined,
 	botId: string,
 ): void {
 	if (!bots?.warmTurn) return;
-	const target = activeBotTarget(botConversationId(botId));
+	const target = activeBotTarget(botChatSession(botId));
 	if (target) warmTarget(bots, target, true);
 }
 

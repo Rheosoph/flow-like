@@ -11,7 +11,10 @@ import type {
 	IConversation,
 	IInvitation,
 } from "../../state/backend-state/inbox-state";
-import { conversationBotId } from "../../state/global-chat/global-chat-bots";
+import {
+	conversationBotId,
+	conversationChatId,
+} from "../../state/global-chat/global-chat-bots";
 import {
 	selectActiveBotId,
 	selectToolPromptConversationId,
@@ -158,22 +161,25 @@ function usePromptNeed(showingGlobalChat: boolean): NeedsYouItem | null {
 }
 
 /**
- * Shows the asking chat itself, which for Flux may be another of its chats than the last one:
- * `show` gets the bot whose chat to open once that chat is the active one.
+ * Shows the asking chat itself, which may be another of its bot's chats than the one on screen:
+ * `show` gets the bot and further chat (null: its main chat) to open once that chat is active.
  */
-export function revealPromptChat(show: (botId: string | null) => void) {
+export function revealPromptChat(
+	show: (botId: string | null, chatId: string | null) => void,
+) {
 	const state = useGlobalChatStore.getState();
 	const promptChat = selectPromptChat(state);
 	if (promptChat === null) return;
 	const botId = conversationBotId(promptChat);
+	const chatId = conversationChatId(promptChat);
 	if (promptChat === state.activeConversationId) {
-		show(botId);
+		show(botId, chatId);
 		return;
 	}
 	void restoreGlobalChatConversation(promptChat)
 		.catch(() => false)
 		.then((shown) => {
-			if (shown) show(botId);
+			if (shown) show(botId, chatId);
 		});
 }
 
@@ -191,7 +197,9 @@ export function useNeedsYou(
 	const invitations = useInvitations().data ?? NO_INVITATIONS;
 	const promptNeed = usePromptNeed(showingGlobalChat);
 	const openBotId = useGlobalChatStore((state) =>
-		showingGlobalChat && !state.conversationLoading
+		showingGlobalChat &&
+		!state.conversationLoading &&
+		conversationChatId(state.activeConversationId) === null
 			? selectActiveBotId(state)
 			: null,
 	);

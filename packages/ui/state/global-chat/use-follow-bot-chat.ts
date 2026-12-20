@@ -27,7 +27,7 @@ export function followPushedEntries(
 	]);
 	const history = useBotHistoryStore.getState();
 	for (const [messageId, seq] of Object.entries(seqs)) {
-		history.note(botId, messageId, seq);
+		history.note(sessionId, messageId, seq);
 	}
 	for (const entry of entries) {
 		const replyTo = plainBody(entry)?.reply_to;
@@ -38,7 +38,7 @@ export function followPushedEntries(
 		store.mergeConversationMessages(sessionId, messages);
 	}
 	const newest = entries.at(-1);
-	if (newest) history.advance(botId, newest.cursor);
+	if (newest) history.advance(sessionId, newest.cursor);
 }
 
 /**
@@ -49,7 +49,7 @@ export function useFollowBotChat(sessionId: string): void {
 	const queryClient = useQueryClient();
 	const botId = conversationBotId(sessionId);
 	const view = useBotHistoryStore((state) =>
-		botId ? state.views[botId] : undefined,
+		botId ? state.views[sessionId] : undefined,
 	);
 	const following = Boolean(view && !view.windowed);
 	const cursor = view?.cursor ?? undefined;

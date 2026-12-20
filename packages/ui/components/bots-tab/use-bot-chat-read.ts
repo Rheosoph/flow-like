@@ -6,7 +6,10 @@ import { compareInboxCursors } from "../../lib/inbox-cursor";
 import { useBackend } from "../../state/backend-state";
 import { useBotHistoryStore } from "../../state/global-chat/bot-history-store";
 import { activeBotTarget, botInbox } from "../../state/global-chat/bot-inbox";
-import { conversationBotId } from "../../state/global-chat/global-chat-bots";
+import {
+	conversationBotId,
+	conversationChatId,
+} from "../../state/global-chat/global-chat-bots";
 import { useGlobalChatStore } from "../../state/global-chat/global-chat-store";
 
 function subscribeVisibility(onChange: () => void) {
@@ -14,14 +17,21 @@ function subscribeVisibility(onChange: () => void) {
 	return () => document.removeEventListener("visibilitychange", onChange);
 }
 
-/** A visible bot chat acknowledges only the inbox entries its transcript has loaded. */
-export function useBotChatRead(botId: string | null, onScreen: boolean) {
+/**
+ * A visible bot chat acknowledges only the inbox entries its transcript has loaded. `chatId` names
+ * the bot's further chat the dock shows; without it, the bot's main chat.
+ */
+export function useBotChatRead(
+	botId: string | null,
+	onScreen: boolean,
+	chatId: string | null = null,
+) {
 	const inbox = useBackend().inboxState;
 	const { mutate } = useMarkConversationRead();
 	const sessionId = useGlobalChatStore((state) => state.activeConversationId);
 	const loading = useGlobalChatStore((state) => state.conversationLoading);
 	const view = useBotHistoryStore((state) =>
-		botId ? state.views[botId] : undefined,
+		botId ? state.views[sessionId] : undefined,
 	);
 	const visible = useSyncExternalStore(
 		subscribeVisibility,
@@ -43,6 +53,7 @@ export function useBotChatRead(botId: string | null, onScreen: boolean) {
 			loading ||
 			!botId ||
 			conversationBotId(sessionId) !== botId ||
+			conversationChatId(sessionId) !== chatId ||
 			!cursor ||
 			windowed ||
 			!inbox ||
@@ -67,6 +78,7 @@ export function useBotChatRead(botId: string | null, onScreen: boolean) {
 		});
 	}, [
 		botId,
+		chatId,
 		cursor,
 		inbox,
 		loading,

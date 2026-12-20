@@ -431,7 +431,7 @@ describe("the history jump list", () => {
 		);
 		expect(titles).toEqual(["Trip planning", "Setup"]);
 		await click(button("Setup"));
-		expect(mocks.jump).toHaveBeenCalledWith("bot_ada", 1);
+		expect(mocks.jump).toHaveBeenCalledWith("bot:bot_ada", 1);
 	});
 
 	test("New topic writes the marker", async () => {

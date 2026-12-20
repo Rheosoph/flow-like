@@ -71,6 +71,7 @@ import {
 	ASSISTANT_BOT_ID,
 	answersInThisChat,
 	conversationBotId,
+	conversationChatId,
 	currentConversationId,
 	desktopChatBotArgs,
 	isBotConversation,
@@ -346,6 +347,8 @@ interface GlobalChatBodyProps {
 	 * Flux's. Omitted, the surface shows whichever conversation is active.
 	 */
 	botId?: string | null;
+	/** The dock's further chat with its bot (its inbox conversation); unset is the bot's main chat. */
+	chatId?: string | null;
 	/** The bot's pill floats over the top: the transcript starts below it and scrolls under it. */
 	pillInset?: boolean;
 }
@@ -360,6 +363,7 @@ export function GlobalChatBody({
 	variant = "page",
 	onDraftChange,
 	botId: dockBotId,
+	chatId: dockChatId = null,
 	pillInset = false,
 }: GlobalChatBodyProps) {
 	const { t, i18n } = useTranslation("chat");
@@ -951,7 +955,7 @@ export function GlobalChatBody({
 			// user previously dismissed the dock, later agent/navigation activity may show it again.
 			if (variant === "page") state.enableOverlayAutoOpen();
 
-			// A bot's one conversation is named after the bot, so its activity reads as the bot's.
+			// A bot's chats are named after the bot, so their activity reads as the bot's.
 			const sessionTitle = isBotConversation(sessionId)
 				? botName || trimmed
 				: trimmed || "Image message";
@@ -1281,7 +1285,8 @@ export function GlobalChatBody({
 			return (
 				answersHereRef.current &&
 				conversationBotId(state.activeConversationId) === dockBotId &&
-				botHasInboxHistory(dockBotId) &&
+				conversationChatId(state.activeConversationId) === dockChatId &&
+				botHasInboxHistory(state.activeConversationId) &&
 				!isGlobalChatAtRunCapacity(state, state.activeConversationId)
 			);
 		};
@@ -1298,7 +1303,7 @@ export function GlobalChatBody({
 				),
 			),
 		);
-	}, [dockBotId, sendPreparedMessage]);
+	}, [dockBotId, dockChatId, sendPreparedMessage]);
 	const sendMessage = useCallback(
 		async (
 			content: string,
@@ -1663,11 +1668,15 @@ export function GlobalChatBody({
 		// requests) name none, so Flux takes them. The overlay switches to that bot itself, a dock
 		// waits until the Bots tab shows it.
 		const draftBotId = pendingDraft.botId ?? null;
+		const draftChatId =
+			draftBotId === null ? null : (pendingDraft.chatId ?? null);
 		if (
 			chatBot.botId !== draftBotId ||
-			(pinnedToDock && dockBotId !== draftBotId)
+			conversationChatId(activeConversationId) !== draftChatId ||
+			(pinnedToDock && (dockBotId !== draftBotId || dockChatId !== draftChatId))
 		) {
-			if (!pinnedToDock) void switchGlobalChatBot(draftBotId);
+			if (!pinnedToDock)
+				void switchGlobalChatBot(draftBotId, { chatId: draftChatId });
 			return;
 		}
 		if (
@@ -1689,8 +1698,10 @@ export function GlobalChatBody({
 		draftReady,
 		activeRuns.length,
 		chatBot.botId,
+		activeConversationId,
 		pinnedToDock,
 		dockBotId,
+		dockChatId,
 		consumeDraft,
 		setSelectedModelId,
 	]);

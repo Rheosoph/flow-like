@@ -215,6 +215,8 @@ export interface GlobalChatDraft {
 	files?: File[];
 	/** The chat bot it is written to, as the dock names it; unset (FlowPilot entry points) is Flux. */
 	botId?: string | null;
+	/** The bot's further chat (its inbox conversation) it is written to; unset is the bot's main chat. */
+	chatId?: string | null;
 	/** What the person dragged the bot onto: carried by this one message only. */
 	pointedAt?: IAppPointedAt;
 }

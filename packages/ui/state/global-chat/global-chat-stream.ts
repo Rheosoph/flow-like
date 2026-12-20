@@ -38,7 +38,8 @@ import {
 	activeBotTarget,
 	botChatInInbox,
 	botInbox,
-	resolveBotTarget,
+	forgetBotTarget,
+	resolveChatTarget,
 } from "./bot-inbox";
 import {
 	applyStreamEvent,
@@ -51,6 +52,7 @@ import {
 	addressedNow,
 	botConversationId,
 	conversationBotId,
+	conversationChatId,
 	currentConversationId,
 	isBotConversation,
 } from "./global-chat-bots";
@@ -1223,19 +1225,18 @@ function endConversationLoading(ticket: number) {
 }
 
 /**
- * A bot's chat from its inbox, newest page first, once its earlier chat has moved there; null where
+ * A bot chat from its inbox, newest page first, once its earlier chat has moved there; null where
  * the bot keeps its chat in the saved sessions.
  */
 async function readBotTranscript(
 	conversationId: string,
 ): Promise<IMessage[] | null> {
-	const botId = conversationBotId(conversationId);
 	const inbox = botInbox();
-	if (!botId || !inbox) return null;
-	const target = await resolveBotTarget(botId);
+	if (!inbox || !isBotConversation(conversationId)) return null;
+	const target = await resolveChatTarget(conversationId);
 	if (!target) return null;
 	const page = await loadLatest(inbox, target, conversationId);
-	useBotHistoryStore.getState().show(botId, page, false);
+	useBotHistoryStore.getState().show(conversationId, page, false);
 	return page.messages;
 }
 
@@ -1456,11 +1457,11 @@ function fluxTarget(): { conversationId: string; fresh: boolean } | null {
 		: null;
 }
 
-/** Where a switch lands: a bot's one conversation, or Flux's (see `fluxTarget`). */
-function switchTarget(botId: string | null) {
+/** Where a switch lands: one of a bot's chats (its main chat without `chatId`), or Flux's (see `fluxTarget`). */
+function switchTarget(botId: string | null, chatId?: string | null) {
 	if (botId === null) return fluxTarget();
 	return {
-		conversationId: currentConversationId(botConversationId(botId)),
+		conversationId: currentConversationId(botConversationId(botId, chatId)),
 		fresh: false,
 	};
 }
@@ -1493,11 +1494,10 @@ function showSwitchedConversation(
 }
 
 /**
- * A deleted bot can't answer: its chat gives way to Flux's, a reload no longer restores it and its
- * queued sends are dropped. The saved rows stay, hidden like every bot conversation.
+ * A deleted chat can't be written to: it gives way to Flux's when on screen, a reload no longer
+ * restores it and its queued sends are dropped. The saved rows stay, hidden like every bot chat.
  */
-export async function forgetBotChat(botId: string): Promise<void> {
-	const conversationId = botConversationId(botId);
+export async function forgetChatSession(conversationId: string): Promise<void> {
 	try {
 		if (sessionStorage.getItem(LAST_CONVERSATION_KEY) === conversationId) {
 			sessionStorage.removeItem(LAST_CONVERSATION_KEY);
@@ -1507,11 +1507,23 @@ export async function forgetBotChat(botId: string): Promise<void> {
 	}
 	removeChatActivity({ kind: "flowpilot", sessionId: conversationId });
 	unreachedChats.delete(conversationId);
+	useBotHistoryStore.getState().forget(conversationId);
+	const botId = conversationBotId(conversationId);
+	if (botId && !conversationChatId(conversationId)) forgetBotTarget(botId);
 	const state = useGlobalChatStore.getState();
 	state.clearQueue(conversationId);
 	if (state.activeConversationId === conversationId) {
 		await switchGlobalChatBot(null);
 	}
+}
+
+/** A deleted bot can't answer: its main chat, and whichever of its chats is on screen, are forgotten. */
+export async function forgetBotChat(botId: string): Promise<void> {
+	const active = useGlobalChatStore.getState().activeConversationId;
+	if (conversationBotId(active) === botId && conversationChatId(active)) {
+		await forgetChatSession(active);
+	}
+	await forgetChatSession(botConversationId(botId));
 }
 
 /** The bot chat on screen reads again when opened if it shows this device's copy for lack of its inbox. */
@@ -1523,18 +1535,18 @@ function readsAgain(conversationId: string): boolean {
 }
 
 /**
- * Show a bot's chat. A bot opens its one conversation; Flux (`null`) returns to its own last
- * conversation in this tab, or a fresh one. Runs keep streaming in the conversation they started
- * in, and the newest switch wins.
+ * Show a bot's chat. A bot opens its main chat, or with `chatId` the further chat kept in that inbox
+ * conversation; Flux (`null`) returns to its own last conversation in this tab, or a fresh one.
+ * Runs keep streaming in the conversation they started in, and the newest switch wins.
  */
 export async function switchGlobalChatBot(
 	botId: string | null,
-	options?: { signal?: AbortSignal },
+	options?: { signal?: AbortSignal; chatId?: string | null },
 ): Promise<void> {
 	if (options?.signal?.aborted) return;
 	const ticket = ++conversationSwitch;
 	const shown = useGlobalChatStore.getState().activeConversationId;
-	const target = switchTarget(botId);
+	const target = switchTarget(botId, options?.chatId);
 	try {
 		if (
 			!target ||

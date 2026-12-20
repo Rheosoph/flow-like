@@ -15,10 +15,26 @@ import {
 	showLatestBotChat,
 	startBotTopic,
 } from "../../state/global-chat/bot-inbox";
+import {
+	botConversationId,
+	conversationBotId,
+	currentConversationId,
+} from "../../state/global-chat/global-chat-bots";
+import { useGlobalChatStore } from "../../state/global-chat/global-chat-store";
 import { Button } from "../ui/button";
 
-function segmentsKey(botId: string) {
-	return ["bot-history", "segments", botId] as const;
+function segmentsKey(chat: string) {
+	return ["bot-history", "segments", chat] as const;
+}
+
+/** The session of the bot's chat on screen, else of its main chat. */
+function useBotChatOnScreen(botId: string): string {
+	return useGlobalChatStore((state) => {
+		const active = currentConversationId(state.activeConversationId);
+		return conversationBotId(active) === botId
+			? active
+			: botConversationId(botId);
+	});
 }
 
 function formatRange(from: number, to: number, locale: string): string {
@@ -39,9 +55,10 @@ export function BotHistoryPanel({
 	const locale = i18n.resolvedLanguage ?? i18n.language;
 	const queryClient = useQueryClient();
 	const [busy, setBusy] = useState(false);
-	const windowed = useBotHistoryStore((state) => state.views[botId]?.windowed);
-	const topics = useBotHistoryStore((state) => state.topics[botId]);
-	const available = botHasInboxHistory(botId);
+	const chat = useBotChatOnScreen(botId);
+	const windowed = useBotHistoryStore((state) => state.views[chat]?.windowed);
+	const topics = useBotHistoryStore((state) => state.topics[chat]);
+	const available = botHasInboxHistory(chat);
 	const segments = useQuery({
 		queryKey: segmentsKey(botId),
 		queryFn: () => loadBotSegments(botId),
@@ -134,7 +151,7 @@ export function BotHistoryPanel({
 					size="sm"
 					variant="secondary"
 					disabled={busy}
-					onClick={() => void run(() => showLatestBotChat(botId))}
+					onClick={() => void run(() => showLatestBotChat(chat))}
 					className="h-7 justify-start px-2 text-xs"
 				>
 					{t("history.latest", "Back to the latest messages")}
@@ -157,7 +174,7 @@ export function BotHistoryPanel({
 							<button
 								type="button"
 								disabled={busy}
-								onClick={() => void run(() => jumpBotChat(botId, row.seqFrom))}
+								onClick={() => void run(() => jumpBotChat(chat, row.seqFrom))}
 								className="flex w-full flex-col items-start rounded-md px-2 py-1.5 text-left hover:bg-muted focus-visible:bg-muted"
 							>
 								<span className="line-clamp-1 text-sm">{row.title}</span>

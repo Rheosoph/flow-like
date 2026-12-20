@@ -20,7 +20,7 @@ export function useHostedBotTurnText(
 	const { t } = useTranslation("bots");
 	const botId = hosted ? (view.bot?.id ?? null) : null;
 	const cursor = useBotHistoryStore((state) =>
-		botId ? (state.views[botId]?.cursor ?? undefined) : undefined,
+		botId ? (state.views[sessionId]?.cursor ?? undefined) : undefined,
 	);
 	const conversationId = botId
 		? (activeBotTarget(sessionId)?.conversationId ?? null)
