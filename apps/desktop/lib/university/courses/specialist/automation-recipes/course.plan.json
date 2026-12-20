@@ -11,13 +11,7 @@
 		"isPublished": true,
 		"iconUrl": null,
 		"bannerUrl": null,
-		"tags": [
-			"automation",
-			"recipes",
-			"email",
-			"schedules",
-			"messaging"
-		],
+		"tags": ["automation", "recipes", "email", "schedules", "messaging"],
 		"position": 13,
 		"description": "Choose one automation, build it and test a repeat or failure.",
 		"longDescription": "23 minutes for the required path: 3 minutes to choose a recipe and a 20-minute capstone that includes the chosen 15-minute lab and its review. Open your chosen recipe from the course contents before completing the capstone. The five recipe lessons each show a standalone 15-minute estimate; the other four are optional. Prerequisites depend on the recipe: Events for scheduling/messaging, Storage and Tables for files, API Integrations for HTTP. Choose a recipe whose test environment you can access. Each lab finishes with manual outcome evidence.",
@@ -76,9 +70,7 @@
 											"label": "Nothing, because one step is repeatable."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							}
 						],
@@ -125,9 +117,7 @@
 											"label": "The existing draft must be reconciled before creating another response."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							}
 						],
@@ -166,9 +156,7 @@
 											"label": "Cron automatically prevents duplicate sends, so the evidence is impossible."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							}
 						],
@@ -207,9 +195,7 @@
 											"label": "Whether the app has a Page called Bot."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							}
 						],
@@ -248,9 +234,7 @@
 											"label": "A deliberate Updated branch, including the output replacement and commit policy."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							}
 						],
@@ -289,9 +273,7 @@
 											"label": "Because any check-before-create sequence is atomic."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							}
 						],
@@ -338,9 +320,7 @@
 											"label": "A fresh random ID to avoid looking at the prior attempt."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							},
 							{
@@ -365,9 +345,7 @@
 											"label": "The trigger activation, next occurrence, runtime availability and delivery history."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							},
 							{
@@ -392,9 +370,7 @@
 											"label": "Yes, because the trigger and execution completed."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							}
 						],

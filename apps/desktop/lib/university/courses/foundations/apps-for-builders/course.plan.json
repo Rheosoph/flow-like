@@ -9,13 +9,7 @@
 		"category": "GENERAL",
 		"estimatedMinutes": 30,
 		"isPublished": true,
-		"tags": [
-			"apps",
-			"architecture",
-			"events",
-			"data",
-			"deployment"
-		],
+		"tags": ["apps", "architecture", "events", "data", "deployment"],
 		"position": 2,
 		"description": "Choose an App boundary, runner, interface, and data home for a small tool.",
 		"longDescription": "Prerequisite: Thinking in Flows or a working local Flow. Use Desktop for the core exercise; the online comparison requires an account and a configured backend. In 30 minutes, expose a local Quick Action and write a deployment checklist for moving it online. Checks are manual; remote deployment is outside this class.",
@@ -67,9 +61,7 @@
 											"label": "Two Apps with independent copies of the shared records"
 										}
 									],
-									"correct": [
-										"answer-0"
-									]
+									"correct": ["answer-0"]
 								},
 								"position": 0
 							}
@@ -104,9 +96,7 @@
 											"label": "An online App whose Cron Event still requires a local Desktop"
 										}
 									],
-									"correct": [
-										"answer-0"
-									]
+									"correct": ["answer-0"]
 								},
 								"position": 0
 							}
@@ -148,9 +138,7 @@
 											"label": "The Studio default produces the expected TEST-01"
 										}
 									],
-									"correct": [
-										"answer-0"
-									]
+									"correct": ["answer-0"]
 								},
 								"position": 0
 							}
@@ -185,9 +173,7 @@
 											"label": "A log line that the next workflow treats as its primary database"
 										}
 									],
-									"correct": [
-										"answer-0"
-									]
+									"correct": ["answer-0"]
 								},
 								"position": 0
 							}
@@ -229,9 +215,7 @@
 											"label": "Move the shared instructions to App Storage"
 										}
 									],
-									"correct": [
-										"answer-0"
-									]
+									"correct": ["answer-0"]
 								},
 								"position": 0
 							},
@@ -256,9 +240,7 @@
 											"label": "Make the App online while leaving its required files only on the closed laptop"
 										}
 									],
-									"correct": [
-										"answer-0"
-									]
+									"correct": ["answer-0"]
 								},
 								"position": 1
 							},
@@ -288,10 +270,7 @@
 											"label": "A green local test that provisions remote dependencies"
 										}
 									],
-									"correct": [
-										"evidence-0",
-										"evidence-1"
-									]
+									"correct": ["evidence-0", "evidence-1"]
 								}
 							}
 						],

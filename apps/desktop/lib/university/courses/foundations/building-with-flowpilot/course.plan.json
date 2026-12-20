@@ -9,13 +9,7 @@
 		"category": "GETTING_STARTED",
 		"estimatedMinutes": 30,
 		"isPublished": true,
-		"tags": [
-			"flowpilot",
-			"ai",
-			"copilot",
-			"getting-started",
-			"building"
-		],
+		"tags": ["flowpilot", "ai", "copilot", "getting-started", "building"],
 		"position": 8,
 		"description": "Ask FlowPilot for a scoped edit, review it, and verify a repair.",
 		"longDescription": "Prerequisite: Welcome to Flow-Like and a Simple Event → Print Info practice Flow. Use Desktop or web with a configured FlowPilot model; external CLI providers require Desktop. Core: 30 minutes. Optional page/data delegation: 8 minutes. You will verify one edit and one repair using run output. Checks are manual.",
@@ -67,9 +61,7 @@
 											"label": "Select every node and ask for an explanation of the one you mean"
 										}
 									],
-									"correct": [
-										"answer-0"
-									]
+									"correct": ["answer-0"]
 								},
 								"position": 0
 							}
@@ -104,9 +96,7 @@
 											"label": "No; completed reviews can apply automatically"
 										}
 									],
-									"correct": [
-										"answer-0"
-									]
+									"correct": ["answer-0"]
 								},
 								"position": 0
 							}
@@ -141,9 +131,7 @@
 											"label": "A request to compile the edit without specifying its output"
 										}
 									],
-									"correct": [
-										"answer-0"
-									]
+									"correct": ["answer-0"]
 								},
 								"position": 0
 							}
@@ -185,9 +173,7 @@
 											"label": "Bind the button to navigation and assume a refresh run follows"
 										}
 									],
-									"correct": [
-										"answer-0"
-									]
+									"correct": ["answer-0"]
 								},
 								"position": 0
 							}
@@ -222,9 +208,7 @@
 											"label": "Rerun the failing input and compare the actual message with the expected output"
 										}
 									],
-									"correct": [
-										"answer-0"
-									]
+									"correct": ["answer-0"]
 								},
 								"position": 0
 							}
@@ -266,9 +250,7 @@
 											"label": "Force the old review onto the changed board"
 										}
 									],
-									"correct": [
-										"answer-0"
-									]
+									"correct": ["answer-0"]
 								},
 								"position": 0
 							},
@@ -293,9 +275,7 @@
 											"label": "A longer explanation of the layout"
 										}
 									],
-									"correct": [
-										"answer-0"
-									]
+									"correct": ["answer-0"]
 								},
 								"position": 1
 							},
@@ -325,10 +305,7 @@
 											"label": "The edited graph compiles, so every business requirement must be satisfied"
 										}
 									],
-									"correct": [
-										"evidence-0",
-										"evidence-1"
-									]
+									"correct": ["evidence-0", "evidence-1"]
 								}
 							}
 						],

@@ -11,12 +11,7 @@
 		"isPublished": true,
 		"iconUrl": null,
 		"bannerUrl": null,
-		"tags": [
-			"developer",
-			"wasm",
-			"typescript",
-			"packages"
-		],
+		"tags": ["developer", "wasm", "typescript", "packages"],
 		"position": 7,
 		"description": "Build and test one TypeScript WASM node in a saved board.",
 		"longDescription": "35 minutes required. Prerequisites: basic TypeScript, a maintained TypeScript node template, Node/npm or mise and Desktop Developer Mode. Supplied source and tests implement a small text normalizer. Local loading is sufficient for the core course; the 7-minute publication class is optional. Build and runtime checks remain separate.",
@@ -75,9 +70,7 @@
 											"label": "Adding a test case."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							}
 						],
@@ -116,9 +109,7 @@
 											"label": "It activates exec_out and returns the accumulated result."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							}
 						],
@@ -157,9 +148,7 @@
 											"label": "The old artifact, because unit tests update it automatically."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							}
 						],
@@ -198,9 +187,7 @@
 											"label": "Delete old boards to avoid compatibility questions."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							}
 						],
@@ -247,9 +234,7 @@
 											"label": "Publish a new version with the corrected binary and test consumers."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							}
 						],
@@ -296,9 +281,7 @@
 											"label": "Only a brand-new board using the renamed pin."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							},
 							{
@@ -323,9 +306,7 @@
 											"label": "Whether the mock fixture uses a longer URL."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							},
 							{
@@ -350,9 +331,7 @@
 											"label": "The returned activated pin set, alongside output values."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							}
 						],

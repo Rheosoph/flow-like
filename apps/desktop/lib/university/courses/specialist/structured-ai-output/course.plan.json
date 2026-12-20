@@ -8,9 +8,7 @@
 		"difficulty": "INTERMEDIATE",
 		"category": "AI",
 		"isPublished": true,
-		"tags": [
-			"structured-ai-output"
-		],
+		"tags": ["structured-ai-output"],
 		"position": 19,
 		"media": {
 			"icon": "../../advanced/agentic-in-flow-like/assets/course-icon.webp",
@@ -52,9 +50,7 @@
 											"label": "A present key with null value"
 										}
 									],
-									"correct": [
-										"a"
-									]
+									"correct": ["a"]
 								}
 							}
 						],
@@ -89,9 +85,7 @@
 											"label": "Whether values are supported by the source"
 										}
 									],
-									"correct": [
-										"a"
-									]
+									"correct": ["a"]
 								}
 							}
 						],
@@ -126,9 +120,7 @@
 											"label": "Review"
 										}
 									],
-									"correct": [
-										"a"
-									]
+									"correct": ["a"]
 								}
 							}
 						],
@@ -163,9 +155,7 @@
 											"label": "amount_eur null and review"
 										}
 									],
-									"correct": [
-										"a"
-									]
+									"correct": ["a"]
 								}
 							},
 							{
@@ -186,9 +176,7 @@
 											"label": "The last successful JSON"
 										}
 									],
-									"correct": [
-										"a"
-									]
+									"correct": ["a"]
 								}
 							}
 						],

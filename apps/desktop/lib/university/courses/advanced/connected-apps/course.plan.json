@@ -8,9 +8,7 @@
 		"difficulty": "ADVANCED",
 		"category": "DATA",
 		"isPublished": true,
-		"tags": [
-			"connected-apps"
-		],
+		"tags": ["connected-apps"],
 		"position": 21,
 		"media": {
 			"icon": "../../advanced/agentic-in-flow-like/assets/course-icon.webp",
@@ -52,9 +50,7 @@
 											"label": "The producer app's administrator"
 										}
 									],
-									"correct": [
-										"a"
-									]
+									"correct": ["a"]
 								}
 							}
 						],
@@ -89,9 +85,7 @@
 											"label": "Sanitized semantics and bindings"
 										}
 									],
-									"correct": [
-										"a"
-									]
+									"correct": ["a"]
 								}
 							}
 						],
@@ -126,9 +120,7 @@
 											"label": "Explicitly refresh its installed contract"
 										}
 									],
-									"correct": [
-										"a"
-									]
+									"correct": ["a"]
 								}
 							}
 						],
@@ -163,9 +155,7 @@
 											"label": "Fail authorization"
 										}
 									],
-									"correct": [
-										"a"
-									]
+									"correct": ["a"]
 								}
 							},
 							{
@@ -186,9 +176,7 @@
 											"label": "No, the producer must reactivate access"
 										}
 									],
-									"correct": [
-										"a"
-									]
+									"correct": ["a"]
 								}
 							}
 						],

@@ -11,13 +11,7 @@
 		"isPublished": true,
 		"iconUrl": null,
 		"bannerUrl": null,
-		"tags": [
-			"storage",
-			"database",
-			"sql",
-			"rag",
-			"ontology"
-		],
+		"tags": ["storage", "database", "sql", "rag", "ontology"],
 		"position": 3,
 		"description": "Import a small dataset, update it safely and verify persisted results.",
 		"longDescription": "35 minutes required. Prerequisite: Thinking in Flows. Use supplied synthetic rows to practice storage scope, stable identities, upserts and write verification. Optional SQL and ontology classes take 12 minutes each. Retrieval and source evaluation now belong to the separate RAG course.",
@@ -76,9 +70,7 @@
 											"label": "Only the timestamp of the latest run."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							}
 						],
@@ -117,9 +109,7 @@
 											"label": "The contents changed; treat it as a new source version and reconcile by stable record IDs."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							}
 						],
@@ -158,9 +148,7 @@
 											"label": "Whether the table name is long enough."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							}
 						],
@@ -207,9 +195,7 @@
 											"label": "Move the same join into a different editor without changing its inputs."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							}
 						],
@@ -248,9 +234,7 @@
 											"label": "The overlay mappings and dependent queries/actions that reference that column."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							}
 						],
@@ -297,9 +281,7 @@
 											"label": "The new filename plus the current time."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							},
 							{
@@ -324,9 +306,7 @@
 											"label": "Run Count against any unrelated table."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							},
 							{
@@ -351,9 +331,7 @@
 											"label": "Inspect T-002 and confirm its status is closed."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							},
 							{
@@ -382,10 +360,7 @@
 											"label": "Assign T-002 a new random ID before each retry."
 										}
 									],
-									"correct": [
-										"stable-key",
-										"inspect-row"
-									]
+									"correct": ["stable-key", "inspect-row"]
 								}
 							}
 						],

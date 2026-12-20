@@ -70,9 +70,7 @@
 											"label": "A single-use gVisor sandbox and gateway"
 										}
 									],
-									"correct": [
-										"a"
-									]
+									"correct": ["a"]
 								}
 							}
 						],
@@ -107,9 +105,7 @@
 											"label": "A manually entered moving tag"
 										}
 									],
-									"correct": [
-										"a"
-									]
+									"correct": ["a"]
 								}
 							}
 						],
@@ -152,9 +148,7 @@
 											"label": "The manager's assigned sandbox"
 										}
 									],
-									"correct": [
-										"a"
-									]
+									"correct": ["a"]
 								}
 							}
 						],
@@ -189,9 +183,7 @@
 											"label": "An externally operated reviewed database"
 										}
 									],
-									"correct": [
-										"a"
-									]
+									"correct": ["a"]
 								}
 							}
 						],
@@ -234,9 +226,7 @@
 											"label": "It only restarts workers"
 										}
 									],
-									"correct": [
-										"a"
-									]
+									"correct": ["a"]
 								}
 							}
 						],
@@ -271,9 +261,7 @@
 											"label": "A recent backup filename"
 										}
 									],
-									"correct": [
-										"a"
-									]
+									"correct": ["a"]
 								}
 							}
 						],
@@ -308,9 +296,7 @@
 											"label": "Validation refuses the mismatch"
 										}
 									],
-									"correct": [
-										"a"
-									]
+									"correct": ["a"]
 								}
 							},
 							{
@@ -331,9 +317,7 @@
 											"label": "An operator will be paged"
 										}
 									],
-									"correct": [
-										"a"
-									]
+									"correct": ["a"]
 								}
 							},
 							{
@@ -354,9 +338,7 @@
 											"label": "No, it bundles RustFS"
 										}
 									],
-									"correct": [
-										"a"
-									]
+									"correct": ["a"]
 								}
 							}
 						],

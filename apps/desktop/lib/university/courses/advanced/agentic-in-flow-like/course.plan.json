@@ -9,13 +9,7 @@
 		"category": "AI",
 		"estimatedMinutes": 30,
 		"isPublished": true,
-		"tags": [
-			"agents",
-			"rag",
-			"mcp",
-			"tool-use",
-			"production-safety"
-		],
+		"tags": ["agents", "rag", "mcp", "tool-use", "production-safety"],
 		"position": 6,
 		"description": "Build and verify an agent with one controlled tool. Core: 30 min; optional web and MCP classes: 24 min.",
 		"longDescription": "Prerequisites: Flow functions and a tool-capable configured model. Build a synthetic service-status tool, register it, limit iterations and verify changed, unknown and forbidden requests. Core practice takes 30 minutes. Optional web evidence and MCP classes add 12 minutes each, excluding provider/server setup. RAG is a separate course. Practice evidence is reviewed manually.",
@@ -68,9 +62,7 @@
 											"label": "When both services always need the same fixed sequence"
 										}
 									],
-									"correct": [
-										"a"
-									]
+									"correct": ["a"]
 								}
 							}
 						],
@@ -105,9 +97,7 @@
 											"label": "Inside the lookup function"
 										}
 									],
-									"correct": [
-										"a"
-									]
+									"correct": ["a"]
 								}
 							}
 						],
@@ -150,9 +140,7 @@
 											"label": "One"
 										}
 									],
-									"correct": [
-										"a"
-									]
+									"correct": ["a"]
 								}
 							}
 						],
@@ -195,9 +183,7 @@
 											"label": "Manual"
 										}
 									],
-									"correct": [
-										"a"
-									]
+									"correct": ["a"]
 								}
 							}
 						],
@@ -240,9 +226,7 @@
 											"label": "The answer contains the word safe"
 										}
 									],
-									"correct": [
-										"a"
-									]
+									"correct": ["a"]
 								}
 							},
 							{
@@ -263,9 +247,7 @@
 											"label": "Repeat the last observed status as current"
 										}
 									],
-									"correct": [
-										"a"
-									]
+									"correct": ["a"]
 								}
 							},
 							{
@@ -286,9 +268,7 @@
 											"label": "Always perform both lookups"
 										}
 									],
-									"correct": [
-										"a"
-									]
+									"correct": ["a"]
 								}
 							}
 						],

@@ -8,9 +8,7 @@
 		"difficulty": "BEGINNER",
 		"category": "FLOWS",
 		"isPublished": true,
-		"tags": [
-			"control-flow"
-		],
+		"tags": ["control-flow"],
 		"media": {
 			"icon": "../welcome-to-flow-like/media/app-logo.webp",
 			"banner": "assets/course-banner-v2.webp"
@@ -70,9 +68,7 @@
 											"label": "Neither until its data output is connected"
 										}
 									],
-									"correct": [
-										"answer-0"
-									]
+									"correct": ["answer-0"]
 								},
 								"position": 0
 							}
@@ -107,9 +103,7 @@
 											"label": "DONE only"
 										}
 									],
-									"correct": [
-										"answer-0"
-									]
+									"correct": ["answer-0"]
 								},
 								"position": 0
 							}
@@ -151,9 +145,7 @@
 											"label": "The presence of a Catch wire without running the failing case"
 										}
 									],
-									"correct": [
-										"answer-0"
-									]
+									"correct": ["answer-0"]
 								},
 								"position": 0
 							}
@@ -195,9 +187,7 @@
 											"label": "The failed item was automatically rolled back"
 										}
 									],
-									"correct": [
-										"answer-0"
-									]
+									"correct": ["answer-0"]
 								},
 								"position": 0
 							},
@@ -222,9 +212,7 @@
 											"label": "Branch False execution output"
 										}
 									],
-									"correct": [
-										"answer-0"
-									]
+									"correct": ["answer-0"]
 								},
 								"position": 1
 							},
@@ -254,10 +242,7 @@
 											"label": "Branch activates both paths so they can decide independently"
 										}
 									],
-									"correct": [
-										"evidence-0",
-										"evidence-1"
-									]
+									"correct": ["evidence-0", "evidence-1"]
 								}
 							}
 						],

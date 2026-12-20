@@ -69,9 +69,7 @@
 											"label": "The Event and its exposed entry point"
 										}
 									],
-									"correct": [
-										"a"
-									]
+									"correct": ["a"]
 								}
 							}
 						],
@@ -114,9 +112,7 @@
 											"label": "Workflows Edit"
 										}
 									],
-									"correct": [
-										"a"
-									]
+									"correct": ["a"]
 								}
 							}
 						],
@@ -151,9 +147,7 @@
 											"label": "A non-elevated account with only the role under test"
 										}
 									],
-									"correct": [
-										"a"
-									]
+									"correct": ["a"]
 								}
 							}
 						],
@@ -188,9 +182,7 @@
 											"label": "Their effective role flags"
 										}
 									],
-									"correct": [
-										"a"
-									]
+									"correct": ["a"]
 								}
 							}
 						],
@@ -233,9 +225,7 @@
 											"label": "Open a second active request"
 										}
 									],
-									"correct": [
-										"a"
-									]
+									"correct": ["a"]
 								}
 							}
 						],
@@ -270,9 +260,7 @@
 											"label": "Whether the change should be repeated"
 										}
 									],
-									"correct": [
-										"a"
-									]
+									"correct": ["a"]
 								}
 							}
 						],
@@ -315,9 +303,7 @@
 											"label": "Manage"
 										}
 									],
-									"correct": [
-										"a"
-									]
+									"correct": ["a"]
 								}
 							},
 							{
@@ -338,9 +324,7 @@
 											"label": "ReadDatabase"
 										}
 									],
-									"correct": [
-										"a"
-									]
+									"correct": ["a"]
 								}
 							},
 							{
@@ -361,9 +345,7 @@
 											"label": "An Owner successfully running the Flow"
 										}
 									],
-									"correct": [
-										"a"
-									]
+									"correct": ["a"]
 								}
 							},
 							{
@@ -392,10 +374,7 @@
 											"label": "The edit control is hidden, so an untested server operation can be marked passed."
 										}
 									],
-									"correct": [
-										"run",
-										"deny"
-									]
+									"correct": ["run", "deny"]
 								}
 							}
 						],

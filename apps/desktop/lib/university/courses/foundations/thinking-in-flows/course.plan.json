@@ -9,13 +9,7 @@
 		"category": "FLOWS",
 		"estimatedMinutes": 45,
 		"isPublished": true,
-		"tags": [
-			"flows",
-			"studio",
-			"nodes",
-			"typed-workflows",
-			"beginner"
-		],
+		"tags": ["flows", "studio", "nodes", "typed-workflows", "beginner"],
 		"position": 1,
 		"description": "Wire typed values, use variables, and repair a deterministic text workflow.",
 		"longDescription": "Prerequisite: Welcome to Flow-Like or a working Simple Event → Print Info Flow. In 45 minutes, extend First Run into a label normalizer, compare execution with data, test variable state, group transformations and repair a deliberate fault. Use Desktop and the standard catalog; no model or network call is needed. The core practice uses manual result checks. An optional 8-minute online lab checks the saved practice board and requires a signed-in account; it is excluded from the core time.",
@@ -83,9 +77,7 @@
 											"label": "Trim String runs first and then executes every connected node"
 										}
 									],
-									"correct": [
-										"answer-0"
-									]
+									"correct": ["answer-0"]
 								},
 								"position": 0
 							}
@@ -120,9 +112,7 @@
 											"label": "draft"
 										}
 									],
-									"correct": [
-										"answer-0"
-									]
+									"correct": ["answer-0"]
 								},
 								"position": 0
 							}
@@ -157,9 +147,7 @@
 											"label": "Between Simple Event and Print Info on the execution path"
 										}
 									],
-									"correct": [
-										"answer-0"
-									]
+									"correct": ["answer-0"]
 								},
 								"position": 0
 							}
@@ -201,9 +189,7 @@
 											"label": "Yes; collapse automatically adds a pause"
 										}
 									],
-									"correct": [
-										"answer-0"
-									]
+									"correct": ["answer-0"]
 								},
 								"position": 0
 							}
@@ -238,9 +224,7 @@
 											"label": "It isolates the effect of the repaired connection"
 										}
 									],
-									"correct": [
-										"answer-0"
-									]
+									"correct": ["answer-0"]
 								},
 								"position": 0
 							}
@@ -287,52 +271,31 @@
 										},
 										{
 											"op": "min_nodes",
-											"args": [
-												4
-											]
+											"args": [4]
 										},
 										{
 											"op": "max_nodes",
-											"args": [
-												4
-											]
+											"args": [4]
 										},
 										{
 											"op": "has_connection",
-											"args": [
-												"events_simple",
-												"log_info"
-											]
+											"args": ["events_simple", "log_info"]
 										},
 										{
 											"op": "has_connection",
-											"args": [
-												"string_trim",
-												"string_to_upper"
-											]
+											"args": ["string_trim", "string_to_upper"]
 										},
 										{
 											"op": "has_connection",
-											"args": [
-												"string_to_upper",
-												"log_info"
-											]
+											"args": ["string_to_upper", "log_info"]
 										},
 										{
 											"op": "pin_value_equals",
-											"args": [
-												"string_trim",
-												"string",
-												"  cedar  "
-											]
+											"args": ["string_trim", "string", "  cedar  "]
 										},
 										{
 											"op": "pin_value_equals",
-											"args": [
-												"log_info",
-												"toast",
-												true
-											]
+											"args": ["log_info", "toast", true]
 										}
 									]
 								}
@@ -375,9 +338,7 @@
 											"label": "Only the caller; a new boundary input always wires itself internally"
 										}
 									],
-									"correct": [
-										"answer-0"
-									]
+									"correct": ["answer-0"]
 								},
 								"position": 0
 							},
@@ -402,9 +363,7 @@
 											"label": "Check only whether the latest run finished successfully"
 										}
 									],
-									"correct": [
-										"answer-0"
-									]
+									"correct": ["answer-0"]
 								},
 								"position": 1
 							},
@@ -434,10 +393,7 @@
 											"label": "Accept the run color without inspecting Message"
 										}
 									],
-									"correct": [
-										"evidence-0",
-										"evidence-1"
-									]
+									"correct": ["evidence-0", "evidence-1"]
 								}
 							}
 						],

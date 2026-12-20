@@ -11,13 +11,7 @@
 		"isPublished": true,
 		"iconUrl": null,
 		"bannerUrl": null,
-		"tags": [
-			"events",
-			"triggers",
-			"routes",
-			"api",
-			"automation"
-		],
+		"tags": ["events", "triggers", "routes", "api", "automation"],
 		"position": 20,
 		"description": "Retrieve evidence from a small corpus and test the answer against it.",
 		"longDescription": "35 minutes required. Prerequisites: Storage and Tables and Models and Profiles. Use a configured text embedding model and a configured chat model. Build separate index and question flows over supplied synthetic chunks, then test citations, source updates, no-answer and access cases. Model output and retrieval rankings must be inspected; the course does not promise exact wording or automatic verification.",
@@ -76,9 +70,7 @@
 											"label": "Only the time that the question arrived."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							}
 						],
@@ -117,9 +109,7 @@
 											"label": "Before text reaches the model, using trusted caller authorization and allowed sources."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							}
 						],
@@ -158,9 +148,7 @@
 											"label": "The model automatically knows which source is latest."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							}
 						],
@@ -207,9 +195,7 @@
 											"label": "Only the chat theme."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							},
 							{
@@ -234,9 +220,7 @@
 											"label": "Unauthorized content reached the model before generation."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							},
 							{
@@ -261,9 +245,7 @@
 											"label": "Increase the answer length."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							},
 							{
@@ -292,11 +274,7 @@
 											"label": "The answer reads naturally, so the retrieved chunk IDs need no inspection."
 										}
 									],
-									"correct": [
-										"access",
-										"support",
-										"version"
-									]
+									"correct": ["access", "support", "version"]
 								}
 							}
 						],

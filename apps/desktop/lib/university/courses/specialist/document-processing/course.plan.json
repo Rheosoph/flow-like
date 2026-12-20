@@ -11,13 +11,7 @@
 		"isPublished": true,
 		"iconUrl": null,
 		"bannerUrl": null,
-		"tags": [
-			"documents",
-			"extraction",
-			"pdf",
-			"pii",
-			"pipelines"
-		],
+		"tags": ["documents", "extraction", "pdf", "pii", "pipelines"],
 		"position": 14,
 		"description": "Extract and redact a small batch with evidence for each source.",
 		"longDescription": "35 minutes required. Prerequisite: Storage and Tables. Use supplied synthetic digital, scanned and mixed PDFs. An available vision model is needed for the scan exercise; model output is checked against fixture facts. Keep the documents in a scratch app and inspect every delivered copy. Scheduling and RAG indexing are separate courses.",
@@ -76,9 +70,7 @@
 											"label": "It prevents model nodes from reading its files."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							}
 						],
@@ -117,9 +109,7 @@
 											"label": "Check and route page 2 separately, preserving page identity and reviewing its extracted facts."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							}
 						],
@@ -158,9 +148,7 @@
 											"label": "Trust the summary because it is shorter."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							}
 						],
@@ -199,9 +187,7 @@
 											"label": "Log the full unmasked document as proof."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							}
 						],
@@ -240,9 +226,7 @@
 											"label": "After every required output succeeds or the documented recovery process resolves it."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							}
 						],
@@ -289,9 +273,7 @@
 											"label": "Only a green run status."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							},
 							{
@@ -316,9 +298,7 @@
 											"label": "Hide the summary title."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							},
 							{
@@ -343,9 +323,7 @@
 											"label": "Stable source IDs and upsert/recovery logic, with the manifest committed after required outcomes."
 										}
 									],
-									"correct": [
-										"choice-1"
-									]
+									"correct": ["choice-1"]
 								}
 							},
 							{
@@ -374,10 +352,7 @@
 											"label": "Accept any nonzero mask detection count as proof that every sensitive field is gone."
 										}
 									],
-									"correct": [
-										"second-page",
-										"delivered-copy"
-									]
+									"correct": ["second-page", "delivered-copy"]
 								}
 							}
 						],
