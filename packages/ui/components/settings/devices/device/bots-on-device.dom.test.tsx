@@ -50,7 +50,7 @@ describe("Bots on this device", () => {
 		expect(rows[0]?.textContent).toContain("Scout");
 		expect(rows[0]?.textContent).toContain("Online");
 		expect(rows[0]?.querySelector("a")?.getAttribute("href")).toBe(
-			"/bots?bot=bot_here",
+			"/chat?bot=bot_here",
 		);
 	});
 

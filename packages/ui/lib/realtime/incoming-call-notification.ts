@@ -12,6 +12,9 @@ export interface IncomingCallNotice {
 	callId: string;
 }
 
+/** Call links come from `/bots` (older servers) or `/chat`. */
+const CALL_LINK_PATHS: readonly string[] = ["/bots", "/chat"];
+
 /** Call links carry an identity; ordinary chat notifications never trigger the prompt. */
 export function incomingCallNotice(
 	notification: INotification,
@@ -26,7 +29,8 @@ export function incomingCallNotice(
 		!Number.isFinite(age) ||
 		age < -5_000 ||
 		age > INCOMING_CALL_MAX_AGE_MS ||
-		!notification.link?.startsWith("/bots?")
+		!notification.link ||
+		!CALL_LINK_PATHS.some((path) => notification.link?.startsWith(`${path}?`))
 	)
 		return null;
 	try {
@@ -34,7 +38,7 @@ export function incomingCallNotice(
 		const conversationId = url.searchParams.get("conversation");
 		const callId = url.searchParams.get("call");
 		if (
-			url.pathname !== "/bots" ||
+			!CALL_LINK_PATHS.includes(url.pathname) ||
 			url.hash ||
 			url.searchParams.getAll("conversation").length !== 1 ||
 			url.searchParams.getAll("call").length !== 1 ||

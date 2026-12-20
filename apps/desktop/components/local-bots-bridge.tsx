@@ -1,6 +1,6 @@
 "use client";
 
-import { BOTS_ROUTE } from "@flow-like/flow-like-ui/components/bots-tab/dock-selection";
+import { dockMoveRoute } from "@flow-like/flow-like-ui/components/bots-tab/dock-selection";
 import { botKeys } from "@flow-like/flow-like-ui/hooks/use-bots";
 import {
 	inboxKeys,
@@ -125,7 +125,7 @@ export function LocalBotsBridge() {
 					id: MOVE_TOAST_ID,
 					action: {
 						label: t("bots:move.toast.action", "Review"),
-						onClick: () => router.push(`${BOTS_ROUTE}?move=local`),
+						onClick: () => router.push(dockMoveRoute()),
 					},
 				},
 			);

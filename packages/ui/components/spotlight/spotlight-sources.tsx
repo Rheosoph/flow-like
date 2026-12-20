@@ -48,12 +48,8 @@ import {
 	activeSurface,
 	useSpotlightStore,
 } from "../../state/spotlight-state";
-import { botPanelTabs } from "../bots-tab/bot-panel-tabs";
-import {
-	BOTS_ROUTE,
-	type DockSelection,
-	dockSelectionQuery,
-} from "../bots-tab/dock-selection";
+import { botPanelTabs, isBotPanelTab } from "../bots-tab/bot-panel-tabs";
+import { type DockSelection, dockRoute } from "../bots-tab/dock-selection";
 import { BotAvatar } from "../bots/bot-avatar";
 import { type AskBot, askBot, useAskBots } from "./use-ask-bots";
 
@@ -118,12 +114,10 @@ function dockSelection(bot: AskBot): DockSelection {
 }
 
 export function botHref(bot: AskBot, panel?: string): string {
-	const params = new URLSearchParams(
-		dockSelectionQuery(dockSelection(bot), ""),
+	return dockRoute(
+		dockSelection(bot),
+		panel && isBotPanelTab(panel) ? panel : null,
 	);
-	if (panel) params.set("panel", panel);
-	const query = params.toString();
-	return query ? `${BOTS_ROUTE}?${query}` : BOTS_ROUTE;
 }
 
 export function BotFaceIcon({
@@ -360,7 +354,10 @@ function useChats(enabled: boolean, navigate: Navigate) {
 				conversation.title?.trim() ||
 				names.join(", ") ||
 				t("palette.untitledChat", "Chat");
-			const href = `${BOTS_ROUTE}?${new URLSearchParams({ conversation: conversation.id })}`;
+			const href = dockRoute({
+				type: "conversation",
+				conversationId: conversation.id,
+			});
 			return {
 				id: `chat:${conversation.id}`,
 				type: "dynamic",

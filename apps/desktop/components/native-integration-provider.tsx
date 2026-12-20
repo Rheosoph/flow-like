@@ -2,7 +2,10 @@
 
 import { useClientRouter } from "@flow-like/flow-like-ui/lib/client-navigation";
 
-import { BOTS_ROUTE } from "@flow-like/flow-like-ui/components/bots-tab/dock-selection";
+import {
+	DEFAULT_DOCK_SELECTION,
+	dockRoute,
+} from "@flow-like/flow-like-ui/components/bots-tab/dock-selection";
 import { useInvoke } from "@flow-like/flow-like-ui/hooks/use-invoke";
 import { getApiOrigin } from "@flow-like/flow-like-ui/lib/api-url";
 import {
@@ -542,7 +545,9 @@ export function NativeIntegrationProvider() {
 					flowpilot: async (prompt, voice, paths) => {
 						// Opening FlowPilot must not wait for files to cross the native bridge.
 						navigation.current.router.push(
-							voice ? `${BOTS_ROUTE}?voice=1` : BOTS_ROUTE,
+							voice
+								? `${dockRoute(DEFAULT_DOCK_SELECTION)}&voice=1`
+								: dockRoute(DEFAULT_DOCK_SELECTION),
 						);
 						const files = await Promise.all(
 							(paths ?? []).map(async (path) => {

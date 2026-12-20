@@ -21,7 +21,10 @@ import { useAuth } from "react-oidc-context";
 import { cn } from "../../../lib/utils";
 import { useBackend } from "../../../state/backend-state";
 import { useGlobalChatStore } from "../../../state/global-chat/global-chat-store";
-import { BOTS_ROUTE } from "../../bots-tab/dock-selection";
+import {
+	DEFAULT_DOCK_SELECTION,
+	dockRoute,
+} from "../../bots-tab/dock-selection";
 import {
 	homeActivityCoverage,
 	homeActivityDays,
@@ -333,7 +336,7 @@ export function HomeWorkspacePulse({ widget, editing }: HomeContentProps) {
 								setDraft({
 									prompt: "Help me turn a task I do often into a useful app.",
 								});
-								router.push(BOTS_ROUTE);
+								router.push(dockRoute(DEFAULT_DOCK_SELECTION));
 							}}
 							className={cn(actionClass, "disabled:opacity-50")}
 						>

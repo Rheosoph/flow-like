@@ -2,11 +2,17 @@ import {
 	approvalOf,
 	approvalResponseOf,
 } from "@flow-like/flow-like-ui/components/bots-tab/approval-entry";
+import type { BotPanelTab } from "@flow-like/flow-like-ui/components/bots-tab/bot-panel-tabs";
 import {
 	isSelfPrincipal,
 	unreadOf,
 } from "@flow-like/flow-like-ui/components/bots-tab/crew-model";
-import { BOTS_ROUTE } from "@flow-like/flow-like-ui/components/bots-tab/dock-selection";
+import {
+	BOTS_ROUTE,
+	CHAT_PAGE_ROUTE,
+	DEFAULT_DOCK_SELECTION,
+	dockRoute,
+} from "@flow-like/flow-like-ui/components/bots-tab/dock-selection";
 import { inboxMessageContent } from "@flow-like/flow-like-ui/components/bots-tab/fold-entries";
 import type { IBackendState } from "@flow-like/flow-like-ui/state/backend-state";
 import type {
@@ -114,9 +120,14 @@ export function nativeBotUrl(
 	const query = new URLSearchParams();
 	if (action.conversationId) query.set("conversation", action.conversationId);
 	else if (action.botId) query.set("bot", action.botId);
-	if (action.taskId) query.set("panel", "tasks");
+	if (action.taskId) query.set("panel", "calendar" satisfies BotPanelTab);
 	if (action.approvalId) query.set("approval", action.approvalId);
-	return `${BOTS_ROUTE}${query.size ? `?${query}` : ""}`;
+	return `${CHAT_PAGE_ROUTE}${query.size ? `?${query}` : ""}`;
+}
+
+/** Shared links name the chat page, and `/bots` from before chats moved there. */
+export function isBotChatPathname(pathname: string): boolean {
+	return pathname === CHAT_PAGE_ROUTE || pathname === BOTS_ROUTE;
 }
 
 const PREVIEW_LIMIT = 160;
@@ -656,7 +667,7 @@ export async function dispatchNativeBotAction(
 ): Promise<void> {
 	const action = request.action;
 	if (action.kind === "open_bot" && !action.botId && !action.conversationId) {
-		context.navigate(BOTS_ROUTE);
+		context.navigate(dockRoute(DEFAULT_DOCK_SELECTION));
 		return;
 	}
 	let conversation: IConversation | undefined;

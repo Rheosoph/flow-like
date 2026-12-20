@@ -29,6 +29,7 @@ import {
 } from "../lib/realtime/incoming-call-notification";
 import { useBackend } from "../state/backend-state";
 import type { IConversation } from "../state/backend-state/inbox-state";
+import { dockRoute } from "./bots-tab/dock-selection";
 import { IdentityAvatar } from "./identity/identity-avatar";
 import {
 	AlertDialog,
@@ -286,7 +287,10 @@ function LiveIncomingCall({
 		});
 		dismiss();
 		router.push(
-			`/bots?conversation=${encodeURIComponent(notice.conversationId)}`,
+			dockRoute({
+				type: "conversation",
+				conversationId: notice.conversationId,
+			}),
 		);
 	};
 	return (

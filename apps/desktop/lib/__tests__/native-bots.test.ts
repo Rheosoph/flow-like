@@ -18,6 +18,7 @@ import {
 	type NativeConversationCache,
 	isNativeDeliveryRetryable,
 	loadNativeBotCatalog,
+	nativeBotUrl,
 	refreshNativeBotIcons,
 	withNativeBotIcons,
 	withNativeBotTurns,
@@ -517,9 +518,9 @@ describe("native bot display cache", () => {
 				?.items.map((item) => item.id),
 		).toEqual(["task"]);
 		expect(
-			withNativeActivePage(snapshot, "/bots", "bot=bot", "https://app.test")
+			withNativeActivePage(snapshot, "/chat", "bot=bot", "https://app.test")
 				.activePage,
-		).toEqual({ title: "Scout", url: "https://app.test/bots?bot=bot" });
+		).toEqual({ title: "Scout", url: "https://app.test/chat?bot=bot" });
 	});
 
 	test("authoritative sync removes absent turns while incremental updates retain them", async () => {
@@ -964,4 +965,16 @@ test("the native catalog reports only successful authoritative turn reads", asyn
 	backend.botState.getMobileStatus.mockResolvedValueOnce([]);
 	await loadNativeBotCatalog(context.backend, onTurnsRead);
 	expect(onTurnsRead).toHaveBeenCalledExactlyOnceWith([]);
+});
+
+describe("a native action's link", () => {
+	test("opens the bot's chat, and its calendar for a task", () => {
+		expect(nativeBotUrl({ botId: "bot_1" })).toBe("/chat?bot=bot_1");
+		expect(nativeBotUrl({ botId: "bot_1", taskId: "task_1" })).toBe(
+			"/chat?bot=bot_1&panel=calendar",
+		);
+		expect(nativeBotUrl({ conversationId: "dm", approvalId: "ap_1" })).toBe(
+			"/chat?conversation=dm&approval=ap_1",
+		);
+	});
 });
