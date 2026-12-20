@@ -11,6 +11,7 @@ import {
 import { useCallback, useMemo, useState } from "react";
 import { useInvoke } from "../../hooks/use-invoke";
 import { normalizeRoutePath, routeLabel } from "../../lib/route-path";
+import type { IAppType } from "../../lib/schema/app/app";
 import { cn } from "../../lib/utils";
 import { useBackend } from "../../state/backend-state";
 import type { IRouteMapping } from "../../state/backend-state/route-state";
@@ -24,7 +25,6 @@ import {
 import { PHONE_LIBRARY_ROUTE } from "../app-shell/mobile/phone-tab-routes";
 import { ShellLink } from "../app-shell/shell-link";
 import { AppTypeMark } from "../ui/app-type-mark";
-import { useMobileHeader } from "../ui/mobile-header";
 
 export interface PhoneAppTitleProps {
 	appId: string;
@@ -33,8 +33,16 @@ export interface PhoneAppTitleProps {
 	onNavigateRoute?: (path: string) => void;
 }
 
+export interface PhoneAppIdentity {
+	name: string;
+	initials: string;
+	description: string;
+	icon?: string;
+	type?: IAppType | null;
+}
+
 /** The app's name, icon and type from the cached app list, which the sidebar reads too. */
-function useAppIdentity(appId: string) {
+export function useAppIdentity(appId: string): PhoneAppIdentity | null {
 	const backend = useBackend();
 	const apps = useInvoke(backend.appState.getApps, backend.appState, []);
 	return useMemo(() => {
@@ -52,14 +60,37 @@ function useAppIdentity(appId: string) {
 	}, [apps.data, appId]);
 }
 
-function PageRows({
+/** The top of an app's sheet: its icon, name and what it is for. */
+export function AppIdentityBlock({ app }: Readonly<{ app: PhoneAppIdentity }>) {
+	return (
+		<div className="flex items-center gap-3 px-2 pt-1 pb-3">
+			<AppTypeMark
+				type={app.type}
+				size={44}
+				src={app.icon}
+				fallback={app.initials}
+			/>
+			<div className="min-w-0 flex-1">
+				<p className="truncate text-[17px] font-semibold">{app.name}</p>
+				{app.description && (
+					<p className="line-clamp-2 text-[13px] text-muted-foreground">
+						{app.description}
+					</p>
+				)}
+			</div>
+		</div>
+	);
+}
+
+/** The app's pages, the current one ticked. Absent for an app with a single page. */
+export function PageRows({
 	routes,
 	currentRoutePath,
 	onPick,
 }: Readonly<{
 	routes: readonly IRouteMapping[];
 	currentRoutePath?: string;
-	onPick: (path: string) => void;
+	onPick?: (path: string) => void;
 }>) {
 	const { t } = useTranslation("nav");
 	const home = t("mobile.app.home", "Home");
@@ -68,6 +99,7 @@ function PageRows({
 		() => [...routes].sort((a, b) => a.path.localeCompare(b.path)),
 		[routes],
 	);
+	if (!onPick || routes.length < 2) return null;
 	return (
 		<>
 			<PhoneSheetLabel>{t("mobile.app.pages", "Pages")}</PhoneSheetLabel>
@@ -93,9 +125,56 @@ function PageRows({
 	);
 }
 
+/** What the app is (its store page) and the way to all the person's apps. */
+export function AppLinkRows({
+	appId,
+	onNavigate,
+}: Readonly<{ appId: string; onNavigate: () => void }>) {
+	const { t } = useTranslation("nav");
+	return (
+		<>
+			<ShellLink
+				href={`/store?id=${encodeURIComponent(appId)}`}
+				onClick={onNavigate}
+				className={PHONE_ROW}
+			>
+				<Info aria-hidden />
+				<span className="flex-1">
+					{t("mobile.app.about", "About this app")}
+				</span>
+				<ChevronRight aria-hidden className="text-muted-foreground" />
+			</ShellLink>
+			<ShellLink
+				href={PHONE_LIBRARY_ROUTE}
+				onClick={onNavigate}
+				className={PHONE_ROW}
+			>
+				<LayoutGrid aria-hidden />
+				<span className="flex-1">{t("mobile.app.allApps", "All my apps")}</span>
+				<ChevronRight aria-hidden className="text-muted-foreground" />
+			</ShellLink>
+		</>
+	);
+}
+
+/** Picking a page closes the sheet before the app moves there. */
+export function usePagePick(
+	close: () => void,
+	onNavigateRoute?: (path: string) => void,
+) {
+	return useCallback(
+		(path: string) => {
+			close();
+			onNavigateRoute?.(path);
+		},
+		[close, onNavigateRoute],
+	);
+}
+
 /**
- * An app's name in the phone's app bar. It opens a sheet with the app's pages, what the app is,
- * and the way back to all apps, which the desktop shows around the page instead.
+ * An app's name in the phone's app bar, for an app that keeps the bar (a chat). It opens a sheet
+ * with the app's pages, what the app is, and the way back to all apps, which the desktop shows
+ * around the page instead.
  */
 export function PhoneAppTitle({
 	appId,
@@ -107,13 +186,7 @@ export function PhoneAppTitle({
 	const app = useAppIdentity(appId);
 	const [open, setOpen] = useState(false);
 	const close = useCallback(() => setOpen(false), []);
-	const pick = useCallback(
-		(path: string) => {
-			setOpen(false);
-			onNavigateRoute?.(path);
-		},
-		[onNavigateRoute],
-	);
+	const pick = usePagePick(close, onNavigateRoute);
 	if (!app) return null;
 	return (
 		<>
@@ -140,81 +213,14 @@ export function PhoneAppTitle({
 				/>
 			</button>
 			<PhoneSheet open={open} onOpenChange={setOpen} title={app.name}>
-				<div className="flex items-center gap-3 px-2 pt-1 pb-3">
-					<AppTypeMark
-						type={app.type}
-						size={44}
-						src={app.icon}
-						fallback={app.initials}
-					/>
-					<div className="min-w-0 flex-1">
-						<p className="truncate text-[17px] font-semibold">{app.name}</p>
-						{app.description && (
-							<p className="line-clamp-2 text-[13px] text-muted-foreground">
-								{app.description}
-							</p>
-						)}
-					</div>
-				</div>
-				{onNavigateRoute && routes.length > 1 && (
-					<PageRows
-						routes={routes}
-						currentRoutePath={currentRoutePath}
-						onPick={pick}
-					/>
-				)}
-				<ShellLink
-					href={`/store?id=${encodeURIComponent(appId)}`}
-					onClick={close}
-					className={PHONE_ROW}
-				>
-					<Info aria-hidden />
-					<span className="flex-1">
-						{t("mobile.app.about", "About this app")}
-					</span>
-					<ChevronRight aria-hidden className="text-muted-foreground" />
-				</ShellLink>
-				<ShellLink
-					href={PHONE_LIBRARY_ROUTE}
-					onClick={close}
-					className={PHONE_ROW}
-				>
-					<LayoutGrid aria-hidden />
-					<span className="flex-1">
-						{t("mobile.app.allApps", "All my apps")}
-					</span>
-					<ChevronRight aria-hidden className="text-muted-foreground" />
-				</ShellLink>
+				<AppIdentityBlock app={app} />
+				<PageRows
+					routes={routes}
+					currentRoutePath={currentRoutePath}
+					onPick={onNavigateRoute ? pick : undefined}
+				/>
+				<AppLinkRows appId={appId} onNavigate={close} />
 			</PhoneSheet>
 		</>
 	);
-}
-
-/**
- * Puts the app in the phone's app bar for a page that draws its own header, so the bar names the
- * app instead of standing empty above it. A page parked in the background stays out of the bar.
- */
-export function PhoneAppHeader({
-	active,
-	appId,
-	routes,
-	currentRoutePath,
-	onNavigateRoute,
-}: Readonly<PhoneAppTitleProps & { active: boolean }>) {
-	useMobileHeader(
-		active
-			? {
-					title: (
-						<PhoneAppTitle
-							appId={appId}
-							routes={routes}
-							currentRoutePath={currentRoutePath}
-							onNavigateRoute={onNavigateRoute}
-						/>
-					),
-				}
-			: undefined,
-		[active, appId, routes, currentRoutePath, onNavigateRoute],
-	);
-	return null;
 }

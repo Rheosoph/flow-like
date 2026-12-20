@@ -11,9 +11,23 @@
 		"app": {
 			"about": "About this app",
 			"allApps": "All my apps",
+			"back": "Back to Flow-Like",
+			"handle": "{{app}}: menu",
+			"handleNeedsYou": "{{app}}: menu, something needs you",
 			"home": "Home",
+			"move": "Move this button",
+			"moveCancel": "Cancel",
+			"moveHint": "{{app}} keeps this spot on this phone.",
+			"moveTitle": "Drop it where it's out of the way",
 			"pages": "Pages",
-			"trigger": "{{app}}: pages and details"
+			"spot": {
+				"earLeft": "Top left",
+				"earRight": "Top right",
+				"edgeLeft": "Left edge",
+				"edgeRight": "Right edge"
+			},
+			"trigger": "{{app}}: pages and details",
+			"unnamed": "This app"
 		},
 		"apps": {
 			"new": "New in Explore",

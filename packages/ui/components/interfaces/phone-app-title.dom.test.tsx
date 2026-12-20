@@ -3,11 +3,7 @@ import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { IRouteMapping } from "../../state/backend-state/route-state";
-import {
-	MobileHeaderProvider,
-	useMobileHeaderControls,
-} from "../ui/mobile-header";
-import { PhoneAppHeader, PhoneAppTitle } from "./phone-app-title";
+import { PhoneAppTitle } from "./phone-app-title";
 
 const apps = vi.hoisted(() => ({
 	list: [] as [unknown, unknown][],
@@ -129,26 +125,5 @@ describe("PhoneAppTitle", () => {
 	it("stays empty for an app it does not know", async () => {
 		await show(<PhoneAppTitle appId="elsewhere" />);
 		expect(container.innerHTML).toBe("");
-	});
-});
-
-describe("PhoneAppHeader", () => {
-	function Bar() {
-		const controls = useMobileHeaderControls();
-		return <div data-bar>{controls?.title}</div>;
-	}
-
-	it("puts the app in the bar only while its page is on screen", async () => {
-		const render = (active: boolean) =>
-			show(
-				<MobileHeaderProvider>
-					<Bar />
-					<PhoneAppHeader active={active} appId="helpdesk" routes={ROUTES} />
-				</MobileHeaderProvider>,
-			);
-		await render(true);
-		expect(container.querySelector("[data-bar]")?.textContent).toBe("Helpdesk");
-		await render(false);
-		expect(container.querySelector("[data-bar]")?.textContent).toBe("");
 	});
 });

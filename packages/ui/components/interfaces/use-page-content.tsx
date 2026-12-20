@@ -71,7 +71,7 @@ import type {
 } from "./interfaces";
 import { NoDefaultInterface } from "./no-default";
 import { PageTransition, type PageView } from "./page-transition";
-import { PhoneAppHeader } from "./phone-app-title";
+import { PhoneAppFullScreen } from "./phone-app-handle";
 
 export {
 	type IRouteResolution,
@@ -1763,7 +1763,7 @@ export function UsePageContent({
 							phoneTitle={!embedded}
 						/>
 					) : appId && !embedded ? (
-						<PhoneAppHeader
+						<PhoneAppFullScreen
 							active={active}
 							appId={appId}
 							routes={availableRoutes}

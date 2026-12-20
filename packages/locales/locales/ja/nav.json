@@ -11,9 +11,23 @@
 		"app": {
 			"about": "",
 			"allApps": "",
+			"back": "",
+			"handle": "",
+			"handleNeedsYou": "",
 			"home": "",
+			"move": "",
+			"moveCancel": "",
+			"moveHint": "",
+			"moveTitle": "",
 			"pages": "",
-			"trigger": ""
+			"spot": {
+				"earLeft": "",
+				"earRight": "",
+				"edgeLeft": "",
+				"edgeRight": ""
+			},
+			"trigger": "",
+			"unnamed": ""
 		},
 		"apps": {
 			"new": "",
