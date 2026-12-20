@@ -1,7 +1,13 @@
 "use client";
 
 import { useTranslation } from "@flow-like/locales";
-import { AlertTriangle, ArrowLeft, Database, RefreshCw } from "lucide-react";
+import {
+	AlertTriangle,
+	ArrowLeft,
+	Database,
+	MoreHorizontal,
+	RefreshCw,
+} from "lucide-react";
 import type React from "react";
 import { useCallback, useMemo, useState } from "react";
 import { toast } from "sonner";
@@ -20,7 +26,17 @@ import {
 } from "../../../state/backend-state/db-state";
 import type { IBackendRole } from "../../../state/backend-state/types";
 import { Button } from "../../ui/button";
-import LanceDBExplorer, { LanceTableHeading } from "../../ui/lance-viewer";
+import {
+	DropdownMenu,
+	DropdownMenuContent,
+	DropdownMenuItem,
+	DropdownMenuSeparator,
+	DropdownMenuTrigger,
+} from "../../ui/dropdown-menu";
+import LanceDBExplorer, {
+	LanceTableHeading,
+	arrowToLanceSchema,
+} from "../../ui/lance-viewer";
 import {
 	DatabaseDeleteDialog,
 	DatabaseDeleteMenuItems,
@@ -35,6 +51,13 @@ import {
 import { OfflineManagedBadge } from "../offline-access/offline-managed-badge";
 import { SectionLockedPanel } from "../permission/permission-gate";
 import { PermissionNotice } from "../permission/permission-notice";
+import {
+	type TableLayout,
+	TableLayoutSwitch,
+	TableRecordSheet,
+	TableRowCards,
+	useCompactWidth,
+} from "./table-row-cards";
 
 const READ_DATA = [RolePermissions.ReadFiles, RolePermissions.ReadDatabase];
 const WRITE_DATA = [RolePermissions.WriteFiles, RolePermissions.WriteDatabase];
@@ -62,6 +85,8 @@ export interface TableInspectorProps {
 interface TableInspectorDataProps extends TableInspectorProps {
 	leading?: React.ReactNode;
 	meta?: React.ReactNode;
+	/** The inspector is narrower than a grid can use: rows read as cards unless the grid is picked. */
+	narrow?: boolean;
 }
 
 export function TableInspector(props: Readonly<TableInspectorProps>) {
@@ -80,6 +105,7 @@ function TableInspectorView(props: Readonly<TableInspectorProps>) {
 		{},
 	);
 	const selector = props.selector ?? internalSelector;
+	const [measureRef, narrow] = useCompactWidth();
 	const referenceHistory = useInvoke(
 		backend.dbState.databaseHistory,
 		backend.dbState,
@@ -134,6 +160,7 @@ function TableInspectorView(props: Readonly<TableInspectorProps>) {
 			(selector.tag && !referenceHistory.data?.reference));
 	return (
 		<div
+			ref={measureRef}
 			className={cn("flex h-full min-h-0 min-w-0 flex-col", props.className)}
 		>
 			{unresolved ? (
@@ -167,6 +194,7 @@ function TableInspectorView(props: Readonly<TableInspectorProps>) {
 					selector={resolvedSelector}
 					leading={leading}
 					meta={meta}
+					narrow={narrow}
 				/>
 			)}
 		</div>
@@ -186,6 +214,7 @@ function TableInspectorData({
 	embedded,
 	leading,
 	meta,
+	narrow = false,
 }: Readonly<TableInspectorDataProps>) {
 	const { t } = useTranslation("settings");
 	const backend = useBackend();
@@ -203,6 +232,8 @@ function TableInspectorData({
 
 	const [deleteOperation, setDeleteOperation] =
 		useState<DatabaseDeleteOperation | null>(null);
+	const [pickedLayout, setPickedLayout] = useState<TableLayout | null>(null);
+	const [openRow, setOpenRow] = useState<Record<string, unknown> | null>(null);
 	const [internalPage, setInternalPage] = useState(page ?? 1);
 	const [internalPageSize, setInternalPageSize] = useState(
 		pageSize ?? DEFAULT_TABLE_PAGE_SIZE,
@@ -243,6 +274,11 @@ function TableInspectorData({
 		backend.dbState,
 		[appId, table, offset, activePageSize, userScoped, selector],
 		enabled,
+	);
+
+	const lanceSchema = useMemo(
+		() => (schema.data ? arrowToLanceSchema(schema.data) : null),
+		[schema.data],
 	);
 
 	const handlePageRequest = useCallback(
@@ -607,21 +643,102 @@ function TableInspectorData({
 	const deleteOperations = permissions.can(...WRITE_DATA)
 		? databaseDeleteOperations(selector ?? {}, Boolean(onTableDeleted))
 		: [];
+	const readOnlyNotice = !permissions.can(...WRITE_DATA) && (
+		<PermissionNotice
+			tone="readOnly"
+			className="mb-3 shrink-0"
+			title={t("tableIsReadOnly", "This table is read-only for you")}
+			description={t(
+				"editingRowsColumnsAndIndexesNeedsWriteAccess",
+				"Editing rows, adding or altering columns, building indexes and optimizing are hidden because your role cannot write this project's data.",
+			)}
+			missing={WRITE_DATA}
+		/>
+	);
+	const deleteDialog = deleteOperations.length > 0 && (
+		<DatabaseDeleteDialog
+			operation={deleteOperation}
+			onOperationChange={setDeleteOperation}
+			appId={appId}
+			table={table}
+			userScoped={userScoped}
+			selector={selector ?? {}}
+			onChanged={handleRefresh}
+			onTableDeleted={onTableDeleted}
+		/>
+	);
+	const layout: TableLayout = narrow ? (pickedLayout ?? "cards") : "grid";
+	const layoutSwitch = narrow && (
+		<TableLayoutSwitch value={layout} onChange={setPickedLayout} />
+	);
+
+	if (layout === "cards" && lanceSchema) {
+		const rows = asArray(list.data) as Record<string, unknown>[];
+		return (
+			<div className={cn(containerCls, "gap-3")}>
+				{readOnlyNotice}
+				<TableInspectorCompactHeader
+					leading={leading}
+					tableName={table}
+					rowCount={count.data}
+					columnCount={lanceSchema.fields.length}
+					meta={meta}
+					actions={
+						<>
+							{layoutSwitch}
+							<TableCompactMenu
+								refreshing={
+									schema.isFetching || count.isFetching || list.isFetching
+								}
+								onRefresh={handleRefresh}
+							>
+								{deleteOperations.length > 0 && (
+									<>
+										<DropdownMenuSeparator />
+										<DatabaseDeleteMenuItems
+											operations={deleteOperations}
+											onSelect={setDeleteOperation}
+										/>
+									</>
+								)}
+							</TableCompactMenu>
+						</>
+					}
+				/>
+				<TableRowCards
+					fields={lanceSchema.fields}
+					primaryKey={lanceSchema.primaryKey}
+					rows={rows}
+					total={count.data}
+					page={activePage}
+					pageSize={activePageSize}
+					loading={list.isFetching}
+					onPageChange={(next) =>
+						handlePageRequest({ page: next, pageSize: activePageSize })
+					}
+					onOpenRow={setOpenRow}
+				/>
+				<TableRecordSheet
+					row={openRow}
+					fields={lanceSchema.fields}
+					primaryKey={lanceSchema.primaryKey}
+					tableName={table}
+					onOpenChange={(open) => {
+						if (!open) setOpenRow(null);
+					}}
+					onOpenGrid={() => {
+						setOpenRow(null);
+						setPickedLayout("grid");
+					}}
+				/>
+				{deleteDialog}
+			</div>
+		);
+	}
 
 	return (
 		<div className={containerCls}>
-			{!permissions.can(...WRITE_DATA) && (
-				<PermissionNotice
-					tone="readOnly"
-					className="mb-3 shrink-0"
-					title={t("tableIsReadOnly", "This table is read-only for you")}
-					description={t(
-						"editingRowsColumnsAndIndexesNeedsWriteAccess",
-						"Editing rows, adding or altering columns, building indexes and optimizing are hidden because your role cannot write this project's data.",
-					)}
-					missing={WRITE_DATA}
-				/>
-			)}
+			{readOnlyNotice}
 			<LanceDBExplorer
 				appId={appId}
 				total={count.data}
@@ -660,18 +777,8 @@ function TableInspectorData({
 				onDropIndex={canWrite ? handleDropIndex : undefined}
 				onBuildIndex={canWrite ? handleBuildIndex : undefined}
 			>
-				{deleteOperations.length > 0 && (
-					<DatabaseDeleteDialog
-						operation={deleteOperation}
-						onOperationChange={setDeleteOperation}
-						appId={appId}
-						table={table}
-						userScoped={userScoped}
-						selector={selector ?? {}}
-						onChanged={handleRefresh}
-						onTableDeleted={onTableDeleted}
-					/>
-				)}
+				{layoutSwitch}
+				{deleteDialog}
 			</LanceDBExplorer>
 		</div>
 	);
@@ -741,6 +848,68 @@ const TableInspectorHeader: React.FC<{
 		)}
 	</div>
 );
+
+const TableInspectorCompactHeader: React.FC<{
+	leading?: React.ReactNode;
+	tableName: string;
+	rowCount?: number;
+	columnCount?: number;
+	meta?: React.ReactNode;
+	actions?: React.ReactNode;
+}> = ({ leading, tableName, rowCount, columnCount, meta, actions }) => (
+	<div className="flex shrink-0 flex-col gap-2">
+		<div className="flex min-w-0 items-center gap-1.5">
+			{leading}
+			<div className="min-w-0 flex-1">
+				<LanceTableHeading
+					name={tableName}
+					rowCount={rowCount}
+					columnCount={columnCount}
+				/>
+			</div>
+			{actions}
+		</div>
+		{meta && (
+			<div className="flex min-w-0 flex-wrap items-center gap-2">{meta}</div>
+		)}
+	</div>
+);
+
+/** The card view's own ⋯: refresh, then the host's table operations. Schema, indexes and optimize live in the grid. */
+function TableCompactMenu({
+	refreshing,
+	onRefresh,
+	children,
+}: Readonly<{
+	refreshing: boolean;
+	onRefresh: () => void;
+	children?: React.ReactNode;
+}>) {
+	const { t } = useTranslation("settings");
+	return (
+		<DropdownMenu modal={false}>
+			<DropdownMenuTrigger asChild>
+				<Button
+					type="button"
+					variant="ghost"
+					size="icon"
+					className="size-8 shrink-0"
+					aria-label={t("tableActions", "Table actions")}
+					title={t("tableActions", "Table actions")}
+				>
+					<MoreHorizontal className="size-4" aria-hidden />
+				</Button>
+			</DropdownMenuTrigger>
+			<DropdownMenuContent align="end">
+				<DropdownMenuItem onSelect={onRefresh} disabled={refreshing}>
+					<RefreshCw className={cn(refreshing && "animate-spin")} />
+					{t("refresh", "Refresh")}
+				</DropdownMenuItem>
+				{children}
+			</DropdownMenuContent>
+		</DropdownMenu>
+	);
+}
 
 const TableInspectorSkeleton: React.FC<{
 	header: React.ReactNode;
