@@ -18,8 +18,8 @@ export function FlowBackground({
 }: Readonly<FlowBackgroundProps>) {
 	return (
 		<div className={cn("relative w-full h-full", className)}>
-			{/* Gradient overlays */}
-			<div className="absolute inset-0 bg-gradient-to-br from-background via-background to-background pointer-events-none">
+			{/* Gradient overlays; a phone stays flat so the header and tabs, outside this box, match it. */}
+			<div className="absolute inset-0 bg-linear-to-br from-background via-background to-background pointer-events-none max-md:hidden">
 				<div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top_left,rgba(59,130,246,0.08),transparent_50%)]" />
 				<div className="absolute inset-0 bg-[radial-gradient(ellipse_at_bottom_right,rgba(168,85,247,0.08),transparent_50%)]" />
 				<div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,rgba(236,72,153,0.04),transparent_60%)]" />
@@ -27,7 +27,7 @@ export function FlowBackground({
 
 			{/* Subtle grid */}
 			<div
-				className="absolute inset-0 pointer-events-none opacity-[0.02]"
+				className="absolute inset-0 pointer-events-none opacity-[0.02] max-md:hidden"
 				style={{
 					backgroundImage: `linear-gradient(rgba(255,255,255,0.1) 1px, transparent 1px),
                                     linear-gradient(90deg, rgba(255,255,255,0.1) 1px, transparent 1px)`,

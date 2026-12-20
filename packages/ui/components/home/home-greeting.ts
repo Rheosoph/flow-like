@@ -47,10 +47,18 @@ export function homeGreetingName(
 	);
 }
 
+export type HomeDayPart = "morning" | "afternoon" | "evening";
+
+export function homeDayPart(hour: number): HomeDayPart {
+	return hour < 12 ? "morning" : hour < 18 ? "afternoon" : "evening";
+}
+
+const GREETINGS: Record<HomeDayPart, string> = {
+	morning: "Good morning",
+	afternoon: "Good afternoon",
+	evening: "Good evening",
+};
+
 export function homeGreetingForHour(hour: number) {
-	return hour < 12
-		? "Good morning"
-		: hour < 18
-			? "Good afternoon"
-			: "Good evening";
+	return GREETINGS[homeDayPart(hour)];
 }
