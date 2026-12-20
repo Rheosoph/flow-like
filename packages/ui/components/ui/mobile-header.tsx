@@ -16,6 +16,8 @@ export type MobileHeaderControls = {
 	title?: React.ReactNode;
 	left?: React.ReactNode | React.ReactNode[];
 	right?: React.ReactNode | React.ReactNode[];
+	/** The page fills the screen: the phone draws this small handle instead of its app bar. */
+	handle?: React.ReactNode;
 };
 
 type Ctx = {
