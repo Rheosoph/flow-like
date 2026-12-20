@@ -662,6 +662,25 @@
 	"chat": {
 		"defaultModelHint": ""
 	},
+	"chats": {
+		"loadFailed": "",
+		"loadFailedTitle": "",
+		"moveLocal": "",
+		"newChat": "",
+		"openProfile": "",
+		"orgChart": "",
+		"rename": {
+			"action": "",
+			"description": "",
+			"failed": "",
+			"label": "",
+			"save": "",
+			"title": ""
+		},
+		"retry": "",
+		"unavailable": "",
+		"unavailableTitle": ""
+	},
 	"computer": {
 		"action": {
 			"chord": "",

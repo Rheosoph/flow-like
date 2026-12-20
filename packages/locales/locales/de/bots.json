@@ -646,6 +646,25 @@
 	"chat": {
 		"defaultModelHint": "{{name}} hat kein eigenes Modell und verwendet deshalb das Standardmodell des Chats"
 	},
+	"chats": {
+		"loadFailed": "",
+		"loadFailedTitle": "",
+		"moveLocal": "",
+		"newChat": "",
+		"openProfile": "",
+		"orgChart": "",
+		"rename": {
+			"action": "",
+			"description": "",
+			"failed": "",
+			"label": "",
+			"save": "",
+			"title": ""
+		},
+		"retry": "",
+		"unavailable": "",
+		"unavailableTitle": ""
+	},
 	"computer": {
 		"action": {
 			"chord": "Tastenkombination drücken",

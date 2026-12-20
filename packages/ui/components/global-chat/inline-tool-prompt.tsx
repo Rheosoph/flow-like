@@ -22,6 +22,7 @@ import {
 } from "../../lib/ask-user";
 import { requiresFreshToolApproval } from "../../lib/frontend-tool-approval-scope";
 import { emitGuideEvent } from "../../lib/guide/guide-events";
+import { isChatPage } from "../../state/global-chat/bot-chats";
 import {
 	type GlobalToolPrompt,
 	type GlobalToolSecret,
@@ -34,7 +35,6 @@ import {
 	BotConfigurationChanges,
 	useBotSettingsApprovalText,
 } from "../bots-tab/configuration-changes";
-import { BOTS_ROUTE } from "../bots-tab/dock-selection";
 import { SecretRequestForm } from "../bots-tab/secret-request-form";
 import { BotAvatar } from "../bots/bot-avatar";
 import {
@@ -203,7 +203,7 @@ export function ToolPromptElsewhere({
 		const shown = await restoreGlobalChatConversation(conversationId).catch(
 			() => false,
 		);
-		if (shown && pathname === BOTS_ROUTE) {
+		if (shown && isChatPage(pathname)) {
 			useGlobalChatStore.getState().requestReveal();
 		}
 	}, [conversationId, pathname]);

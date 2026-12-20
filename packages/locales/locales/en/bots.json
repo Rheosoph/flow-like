@@ -650,6 +650,25 @@
 	"chat": {
 		"defaultModelHint": "{{name}} has no model of its own, so it uses the chat's default model"
 	},
+	"chats": {
+		"loadFailed": "Their chats open once the list loads.",
+		"loadFailedTitle": "Couldn't load your bots",
+		"moveLocal": "Move local bots",
+		"newChat": "New chat",
+		"openProfile": "Open {{name}}'s profile",
+		"orgChart": "Org chart",
+		"rename": {
+			"action": "Rename chat",
+			"description": "A name helps you find this chat again. Without one, it shows your bot's name.",
+			"failed": "Couldn't rename the chat. Try again.",
+			"label": "Name",
+			"save": "Save",
+			"title": "Rename chat"
+		},
+		"retry": "Try again",
+		"unavailable": "This chat isn't in your list anymore. It may have been deleted.",
+		"unavailableTitle": "Chat unavailable"
+	},
 	"computer": {
 		"action": {
 			"chord": "Press keys",

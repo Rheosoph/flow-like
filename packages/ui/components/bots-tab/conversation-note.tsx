@@ -40,7 +40,7 @@ import {
 	HoverCardContent,
 	HoverCardTrigger,
 } from "../ui/hover-card";
-import { BOTS_ROUTE, dockSelectionQuery } from "./dock-selection";
+import { dockRoute } from "./dock-selection";
 import type {
 	ConversationBotAsk,
 	ConversationNote,
@@ -182,18 +182,12 @@ function useNoteTime(time: number, style: "short" | "long" = "short"): string {
 	);
 }
 
-/** Opens a conversation in the Bots tab, from the tab itself or from any chat. */
+/** Opens a conversation on the chat page, from any chat. */
 export function useOpenConversation() {
 	const router = useClientRouter();
 	return useCallback(
 		(conversationId: string) => {
-			const current =
-				window.location.pathname === BOTS_ROUTE ? window.location.search : "";
-			const query = dockSelectionQuery(
-				{ type: "conversation", conversationId },
-				current,
-			);
-			router.push(`${BOTS_ROUTE}?${query}`);
+			router.push(dockRoute({ type: "conversation", conversationId }));
 		},
 		[router],
 	);

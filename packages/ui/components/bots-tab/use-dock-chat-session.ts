@@ -2,6 +2,7 @@
 
 import { useSearchParams } from "next/navigation";
 import { useLayoutEffect } from "react";
+import { CHAT_ROUTE } from "../../state/global-chat/bot-chats";
 import { isBotConversation } from "../../state/global-chat/global-chat-bots";
 import { useGlobalChatStore } from "../../state/global-chat/global-chat-store";
 import {
@@ -9,7 +10,6 @@ import {
 	switchGlobalChatBot,
 } from "../../state/global-chat/global-chat-stream";
 import {
-	BOTS_ROUTE,
 	type DockSelection,
 	dockSelectionKey,
 	parseDockSelection,
@@ -18,7 +18,7 @@ import {
 function isFluxUrl(url: URL, sourceKey: string): boolean {
 	const selection = parseDockSelection(url.searchParams);
 	return (
-		url.pathname.replace(/\/$/, "") === BOTS_ROUTE &&
+		url.pathname.replace(/\/$/, "") === CHAT_ROUTE &&
 		(dockSelectionKey(selection) === sourceKey ||
 			(selection.type === "system" && selection.system === "flux"))
 	);
@@ -30,10 +30,14 @@ function fluxSession(url: URL, sourceKey: string): string | null {
 	return session && !isBotConversation(session) ? session : null;
 }
 
-/** Bots have one chat; Flux's selected history entry needs its own bookmark address. */
+/**
+ * Opens the dock's chat: a bot's main chat, or with `chatId` one of its further chats, whose
+ * conversation the URL already names; Flux's selected history entry needs its own bookmark address.
+ */
 export function useDockChatSession(
 	botId: string | null,
 	sourceSelection?: DockSelection,
+	chatId: string | null = null,
 ) {
 	const params = useSearchParams();
 	const sourceKey = sourceSelection
@@ -48,7 +52,7 @@ export function useDockChatSession(
 		const controller = new AbortController();
 		const options = { signal: controller.signal };
 		if (botId !== null) {
-			void switchGlobalChatBot(botId, options);
+			void switchGlobalChatBot(botId, { ...options, chatId });
 			return () => controller.abort();
 		}
 
@@ -112,5 +116,5 @@ export function useDockChatSession(
 			controller.abort();
 			unsubscribe();
 		};
-	}, [botId, sourceKey, urlBot, urlConversation, urlSession]);
+	}, [botId, chatId, sourceKey, urlBot, urlConversation, urlSession]);
 }

@@ -1,11 +1,13 @@
 "use client";
 
 import { useTranslation } from "@flow-like/locales";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { HistoryIcon, Loader2Icon, PlusIcon } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import { toast } from "sonner";
+import { useClientRouter } from "../../lib/client-navigation";
 import { getErrorMessage } from "../../lib/error-message";
+import { newChatRoute } from "../../state/global-chat/bot-chats";
 import { jumpList } from "../../state/global-chat/bot-history";
 import { useBotHistoryStore } from "../../state/global-chat/bot-history-store";
 import {
@@ -13,7 +15,6 @@ import {
 	jumpBotChat,
 	loadBotSegments,
 	showLatestBotChat,
-	startBotTopic,
 } from "../../state/global-chat/bot-inbox";
 import {
 	botConversationId,
@@ -44,8 +45,9 @@ function formatRange(from: number, to: number, locale: string): string {
 }
 
 /**
- * A bot's chat as one continuous history: the summarised stretches as a jump list, newest first,
- * and "New topic", which starts the next stretch. Clicking a row shows that part of the chat.
+ * The history of the bot's chat on screen: the summarised stretches as a jump list, newest first,
+ * and "New chat", which starts a separate chat with the bot. Clicking a row shows that part of the
+ * chat.
  */
 export function BotHistoryPanel({
 	botId,
@@ -53,15 +55,15 @@ export function BotHistoryPanel({
 }: Readonly<{ botId: string; name: string }>) {
 	const { t, i18n } = useTranslation("bots");
 	const locale = i18n.resolvedLanguage ?? i18n.language;
-	const queryClient = useQueryClient();
+	const router = useClientRouter();
 	const [busy, setBusy] = useState(false);
 	const chat = useBotChatOnScreen(botId);
 	const windowed = useBotHistoryStore((state) => state.views[chat]?.windowed);
 	const topics = useBotHistoryStore((state) => state.topics[chat]);
 	const available = botHasInboxHistory(chat);
 	const segments = useQuery({
-		queryKey: segmentsKey(botId),
-		queryFn: () => loadBotSegments(botId),
+		queryKey: segmentsKey(chat),
+		queryFn: () => loadBotSegments(chat),
 		enabled: available,
 		staleTime: 30_000,
 	});
@@ -103,19 +105,9 @@ export function BotHistoryPanel({
 		[t],
 	);
 
-	const newTopic = useCallback(
-		() =>
-			run(async () => {
-				const started = await startBotTopic(botId);
-				if (started) {
-					toast.success(
-						t("history.topicStarted", "{{name}} starts a new topic.", { name }),
-					);
-					await queryClient.invalidateQueries({ queryKey: segmentsKey(botId) });
-				}
-				return started;
-			}),
-		[botId, name, queryClient, run, t],
+	const newChat = useCallback(
+		() => router.push(newChatRoute(botId)),
+		[botId, router],
 	);
 
 	if (!available) return null;
@@ -134,7 +126,7 @@ export function BotHistoryPanel({
 					size="sm"
 					variant="outline"
 					disabled={busy}
-					onClick={() => void newTopic()}
+					onClick={newChat}
 					className="h-7 gap-1 px-2 text-xs"
 				>
 					{busy ? (
@@ -142,7 +134,7 @@ export function BotHistoryPanel({
 					) : (
 						<PlusIcon className="size-3.5" aria-hidden />
 					)}
-					{t("history.newTopicAction", "New topic")}
+					{t("chats.newChat", "New chat")}
 				</Button>
 			</div>
 			{windowed && (

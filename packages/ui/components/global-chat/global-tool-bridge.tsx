@@ -109,6 +109,7 @@ import {
 	createAgentDebugStreamRecorder,
 	nestedAgentRunEvent,
 } from "../../state/global-chat/agent-debug-report";
+import { isChatPage } from "../../state/global-chat/bot-chats";
 import {
 	type StreamAccumulator,
 	applyStreamEvent,
@@ -136,7 +137,7 @@ import { handleUpgradeRequiredError } from "../../state/upgrade-dialog-state";
 import { findLivePage } from "../a2ui/live-page-registry";
 import type { CanvasSettings, SurfaceComponent } from "../a2ui/types";
 import { buildWorkflowFrontendContext } from "../a2ui/workflow-payload";
-import { BOTS_ROUTE } from "../bots-tab/dock-selection";
+import { BOTS_ROUTE, CHAT_PAGE_ROUTE } from "../bots-tab/dock-selection";
 import {
 	BoardEditRecoveryStore,
 	type BoardEditTarget,
@@ -785,6 +786,7 @@ function createRunScope(
 /** Top-level routes that actually exist in the desktop app. */
 const KNOWN_ROUTE_PREFIXES = [
 	BOTS_ROUTE,
+	CHAT_PAGE_ROUTE,
 	"/flow",
 	"/learn",
 	"/library",
@@ -1572,17 +1574,17 @@ export function GlobalToolBridge() {
 		router.push(target);
 		// Dock the conversation alongside the destination view so the user keeps chatting there.
 		// Deferred to the navigation moment (not fired when the tool ran) so the dock never pops
-		// open over the Bots tab mid-stream — its own dock renders the conversation.
-		if (!target.startsWith(BOTS_ROUTE)) openOverlayIfAllowed();
+		// open over the chat page mid-stream — it renders the conversation itself.
+		if (!target.startsWith(CHAT_PAGE_ROUTE)) openOverlayIfAllowed();
 	}, [navigationBlocked, pendingNavigation, router, openOverlayIfAllowed]);
 
-	// The Bots tab's dock follows requestReveal; everywhere else the overlay shows the conversation.
+	// The chat page follows requestReveal; everywhere else the overlay shows the conversation.
 	const pathnameRef = useRef(pathname);
 	useEffect(() => {
 		pathnameRef.current = pathname;
 	}, [pathname]);
 	const showConversation = useCallback(() => {
-		if (pathnameRef.current === BOTS_ROUTE) requestReveal();
+		if (isChatPage(pathnameRef.current)) requestReveal();
 		else openOverlayIfAllowed();
 	}, [openOverlayIfAllowed, requestReveal]);
 	const resolverRef = useRef<{
