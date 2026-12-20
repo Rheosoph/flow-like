@@ -2,23 +2,7 @@
 
 import { useTranslation } from "@flow-like/locales";
 import { isCancelledError } from "@tanstack/react-query";
-import {
-	FilesIcon,
-	FolderPlusIcon,
-	GridIcon,
-	LayoutGridIcon,
-	LinkIcon,
-	ListIcon,
-	LockIcon,
-	MaximizeIcon,
-	MinimizeIcon,
-	PencilIcon,
-	RefreshCwIcon,
-	SearchIcon,
-	SortAscIcon,
-	UploadIcon,
-	XIcon,
-} from "lucide-react";
+import { PencilIcon } from "lucide-react";
 import type { ReactNode, RefObject } from "react";
 import {
 	Suspense,
@@ -43,29 +27,22 @@ import {
 	useQueryClient,
 } from "../..";
 import { asArray } from "../../lib/response-shape";
-import { normalizeStorageLocation } from "../../lib/storage-tree";
+import {
+	decodeStorageSegment,
+	normalizeStorageLocation,
+} from "../../lib/storage-tree";
 import { cn } from "../../lib/utils";
 import type { ILockedItem } from "../../state/backend-state/locked-storage-state";
 import {
-	Badge,
 	Button,
 	Dialog,
 	DialogContent,
 	DialogTitle,
-	DropdownMenu,
-	DropdownMenuContent,
-	DropdownMenuItem,
-	DropdownMenuTrigger,
-	EmptyState,
 	FilePreviewer,
 	Input,
 	ResizableHandle,
 	ResizablePanel,
 	ResizablePanelGroup,
-	Separator,
-	Tooltip,
-	TooltipContent,
-	TooltipTrigger,
 	canPreview,
 	isAudio,
 	isCode,
@@ -83,17 +60,26 @@ import {
 } from "./locked-storage-entries";
 import { LockedVersionList } from "./locked-version-list";
 import { saveUrlAsFile } from "./save-download";
-import { StorageBreadcrumbs } from "./storage-breadcrumbs";
+import { StorageFolderBar } from "./storage-breadcrumbs";
 import { createStorageCraftFile, storageCraftSaveName } from "./storage-craft";
 import { isStorageDocx } from "./storage-docx";
 import { useStorageDocxHistory } from "./storage-docx-history";
 import { FileOrFolder } from "./storage-file-or-folder";
+import { type StorageItemVariant, StorageListing } from "./storage-list";
+import { StoragePreviewBar } from "./storage-preview-bar";
+import {
+	type StorageAddActions,
+	StorageDropHint,
+	StorageEmptyState,
+	StorageToolbar,
+} from "./storage-toolbar";
 import {
 	IDLE_UPLOAD_PROGRESS,
 	type IUploadProgressState,
 	UploadProgressPanel,
 } from "./storage-upload-progress";
 import { useLockedStorage } from "./use-locked-storage";
+import { useStorageDrop } from "./use-storage-drop";
 
 const CraftDocument = lazy(() =>
 	import("./craft-document").then((module) => ({
@@ -153,43 +139,6 @@ function useNarrowContainer(ref: RefObject<HTMLElement | null>) {
 	return narrow;
 }
 
-/**
- * File list.
- *
- * A folder can hold tens of thousands of entries — uploading one is now
- * possible, so browsing one has to be too. Every row opts into
- * `content-visibility`, so the browser skips layout and paint for rows that
- * are off-screen. JS windowing was tried here and could not repaint reliably:
- * the re-renders the virtualizer schedules on itself never land in this page's
- * React tree, so the list stayed blank until something else re-rendered it.
- */
-function StorageItemGrid({
-	items,
-	viewMode,
-	renderItem,
-}: Readonly<{
-	items: readonly IStorageItem[];
-	viewMode: "grid" | "list";
-	renderItem: (file: IStorageItem) => ReactNode;
-}>) {
-	return (
-		<div className="flex-1 min-h-0 overflow-y-auto">
-			<div
-				className={`grid gap-2 ${viewMode === "grid" ? "grid-cols-1 @xl/storage:grid-cols-2 @3xl/storage:grid-cols-3 @5xl/storage:grid-cols-4" : "grid-cols-1"}`}
-			>
-				{items.map((file) => (
-					<div
-						key={file.location}
-						className="min-w-0 [content-visibility:auto] [contain-intrinsic-size:auto_72px]"
-					>
-						{renderItem(file)}
-					</div>
-				))}
-			</div>
-		</div>
-	);
-}
-
 interface StorageOperations {
 	listStorageItems: (
 		appId: string,
@@ -222,7 +171,9 @@ export function StorageSystem({
 	prefix,
 	updatePrefix,
 	fileToUrl,
-	title = "Storage",
+	title,
+	rootLabel,
+	menuItems,
 	storageScopeKey = "shared",
 	operations,
 	revealInExplorer,
@@ -236,7 +187,12 @@ export function StorageSystem({
 	prefix: string;
 	updatePrefix: (prefix: string) => void;
 	fileToUrl: (prefix: string) => Promise<string>;
+	/** A heading over the browser; hosts that already name the place leave it out. */
 	title?: string;
+	/** What the top level is called in the back row and the path menu. */
+	rootLabel?: string;
+	/** Host entries appended to the ⋯ menu, as `DropdownMenuItem`s. */
+	menuItems?: ReactNode;
 	storageScopeKey?: string;
 	operations?: StorageOperations;
 	revealInExplorer?: (location: string) => void;
@@ -285,6 +241,7 @@ export function StorageSystem({
 	const { t } = useTranslation("common");
 	const fileReference = useRef<HTMLInputElement>(null);
 	const folderReference = useRef<HTMLInputElement>(null);
+	const cameraReference = useRef<HTMLInputElement>(null);
 	const backend = useBackend();
 	const queryClient = useQueryClient();
 	const storageApi = useMemo<StorageOperations>(
@@ -1062,23 +1019,23 @@ export function StorageSystem({
 		<Button
 			variant="outline"
 			size="sm"
-			aria-label={previewViewer.id === "pdfcraft" ? "Edit PDF" : "Edit file"}
+			className="h-8 rounded-full"
+			aria-label={
+				previewViewer.id === "pdfcraft"
+					? t("storageBrowser.editPdf", "Edit PDF")
+					: t("storageBrowser.editFile", "Edit file")
+			}
 			onClick={() => {
 				openHistory();
 				setInlineEditorOpen(true);
 			}}
 		>
-			<PencilIcon className="size-4" /> Edit
+			<PencilIcon className="size-4" /> {t("storageBrowser.edit", "Edit")}
 		</Button>
 	);
 
 	const downloadFile = useCallback(
 		async (file: string) => {
-			if (preview.file === file) {
-				closePreview();
-				return;
-			}
-
 			const signedUrl = await storageApi.downloadStorageItems(appId, [file]);
 
 			if (signedUrl.length === 0 || !signedUrl[0]?.url) {
@@ -1096,7 +1053,7 @@ export function StorageSystem({
 				storageDisplayName(file) || "downloaded_file",
 			);
 		},
-		[appId, closePreview, preview, storageApi],
+		[appId, storageApi],
 	);
 
 	const openLockedFile = useCallback(
@@ -1242,20 +1199,31 @@ export function StorageSystem({
 	);
 
 	const renderFile = useCallback(
-		(file: IStorageItem, clearPreviewOnNavigate: boolean) =>
+		(
+			file: IStorageItem,
+			clearPreviewOnNavigate: boolean,
+			variant: StorageItemVariant,
+		) =>
 			isLockedEntry(file) ? (
-				<LockedFileRow
-					item={file.lockedItem}
-					highlight={preview.file === file.location}
-					actions={{
-						...lockedRowActions,
-						onOpen: () => void openLockedFile(file),
-					}}
-				/>
+				<div
+					className={cn(
+						variant === "tile" && "overflow-hidden rounded-xl border bg-card",
+					)}
+				>
+					<LockedFileRow
+						item={file.lockedItem}
+						highlight={preview.file === file.location}
+						actions={{
+							...lockedRowActions,
+							onOpen: () => void openLockedFile(file),
+						}}
+					/>
+				</div>
 			) : (
 				<FileOrFolder
 					appId={appId}
 					highlight={preview.file === file.location}
+					variant={variant}
 					file={file}
 					previewable={editorFor(file.location) ? true : undefined}
 					changePrefix={(newPrefix) => {
@@ -1331,13 +1299,90 @@ export function StorageSystem({
 		],
 	);
 
-	const fileCount = filesWithVirtual?.filter((f) => !f.is_dir).length ?? 0;
-	const folderCount = filesWithVirtual?.filter((f) => f.is_dir).length ?? 0;
+	const rootName = rootLabel ?? t("storageBrowser.files", "Files");
+	const folderName = useCallback(
+		(folder: string) => {
+			const last = folder.split("/").filter(Boolean).pop();
+			return last ? decodeStorageSegment(last) : rootName;
+		},
+		[rootName],
+	);
+	const addActions = useMemo<StorageAddActions>(
+		() => ({
+			onUploadFiles: () => fileReference.current?.click(),
+			onUploadFolder: () => folderReference.current?.click(),
+			onTakePhoto: () => cameraReference.current?.click(),
+			onLockedUpload:
+				locked.enabled && canWrite ? () => locked.openUpload() : undefined,
+			onNewFolder: () => setCreatingFolder(true),
+		}),
+		[canWrite, locked.enabled, locked.openUpload],
+	);
+	const drop = useStorageDrop({ enabled: true, onFiles: processFiles });
+	const pickFiles = useCallback(
+		(event: { target: HTMLInputElement }) => {
+			if (!event.target.files) return;
+			processFiles(Array.from(event.target.files));
+			event.target.value = "";
+		},
+		[processFiles],
+	);
+	const closeNewFolder = () => {
+		setCreatingFolder(false);
+		setNewFolderName("");
+	};
+	const createFolder = () => {
+		if (addVirtualFolder(newFolderName)) closeNewFolder();
+	};
+
+	const showPreview = preview.url !== "" && !isEditorPreview;
+	const previewLayer = showPreview && (isSmallScreen || isPreviewMaximized);
+	const previewSplit = showPreview && !previewLayer;
+	const downloadPreview = preview.locked
+		? undefined
+		: () => void downloadFile(preview.file);
+	const previewBody = (
+		<div className="min-h-0 flex-1 overflow-auto">
+			<FilePreviewer
+				url={preview.url}
+				filename={previewName}
+				editable={previewEditable}
+				onSave={saveFile}
+			/>
+		</div>
+	);
+	const listEmpty = filesWithVirtual.length === 0;
+
+	const listing = (
+		<div className="relative flex min-h-0 flex-1 flex-col" {...drop.handlers}>
+			{listEmpty ? (
+				!files.isLoading && (
+					<StorageEmptyState
+						inFolder={normalizePrefix(prefix) !== ""}
+						add={addActions}
+					/>
+				)
+			) : (
+				<div className="min-h-0 flex-1 overflow-y-auto px-4 pt-1 pb-4">
+					<StorageListing
+						items={sortedFiles}
+						showRecent={!searchQuery && normalizePrefix(prefix) === ""}
+						viewMode={viewMode}
+						query={searchQuery}
+						renderItem={(file, variant) =>
+							renderFile(file, !previewSplit, variant)
+						}
+					/>
+				</div>
+			)}
+			{drop.dragging && <StorageDropHint target={folderName(prefix)} />}
+		</div>
+	);
 
 	return (
 		<div
 			ref={rootRef}
-			className="@container/storage relative flex flex-col w-full h-full max-h-full overflow-hidden"
+			className="@container/storage relative flex h-full max-h-full w-full flex-col overflow-hidden"
 		>
 			{activeRename && (
 				<Dialog
@@ -1348,7 +1393,9 @@ export function StorageSystem({
 				>
 					<DialogContent aria-describedby={undefined}>
 						<DialogTitle>
-							Rename {activeRename.file.is_dir ? "folder" : "file"}
+							{activeRename.file.is_dir
+								? t("storageBrowser.renameFolder", "Rename folder")
+								: t("storageBrowser.renameFile", "Rename file")}
 						</DialogTitle>
 						<form
 							className="space-y-4"
@@ -1359,7 +1406,7 @@ export function StorageSystem({
 						>
 							<div className="space-y-2">
 								<label htmlFor={renameInputId} className="text-sm font-medium">
-									Name
+									{t("storageBrowser.name", "Name")}
 								</label>
 								<Input
 									id={renameInputId}
@@ -1401,10 +1448,12 @@ export function StorageSystem({
 									disabled={renaming}
 									onClick={() => setRenameTarget(null)}
 								>
-									Cancel
+									{t("storageBrowser.cancel", "Cancel")}
 								</Button>
 								<Button type="submit" disabled={renaming || !canWrite}>
-									{renaming ? "Renaming..." : "Rename"}
+									{renaming
+										? t("storageBrowser.renaming", "Renaming…")
+										: t("storageBrowser.rename", "Rename")}
 								</Button>
 							</div>
 						</form>
@@ -1417,14 +1466,8 @@ export function StorageSystem({
 				className="hidden"
 				id="file-upload"
 				multiple
-				onChange={(e) => {
-					if (!e.target.files) return;
-					const filesArray = Array.from(e.target.files);
-					processFiles(filesArray);
-					e.target.value = "";
-				}}
+				onChange={pickFiles}
 			/>
-
 			<input
 				ref={folderReference}
 				type="file"
@@ -1434,536 +1477,233 @@ export function StorageSystem({
 				webkitdirectory=""
 				directory=""
 				multiple
-				onChange={(e) => {
-					if (!e.target.files) return;
-					const filesArray = Array.from(e.target.files);
-					processFiles(filesArray);
-					e.target.value = "";
-				}}
+				onChange={pickFiles}
+			/>
+			<input
+				ref={cameraReference}
+				type="file"
+				className="hidden"
+				accept="image/*"
+				capture="environment"
+				onChange={pickFiles}
 			/>
 
 			{uploadProgress.isUploading && (
 				<UploadProgressPanel
 					label={
 						uploadProgress.detail
-							? `Uploading ${uploadProgress.detail.completedFiles.toLocaleString()} of ${uploadProgress.detail.totalFiles.toLocaleString()} files`
-							: `Uploading ${uploadProgress.fileCount.toLocaleString()} file${uploadProgress.fileCount !== 1 ? "s" : ""}`
+							? t(
+									"storageBrowser.uploadingProgress",
+									"Uploading {{done}} of {{total}} files",
+									{
+										done: uploadProgress.detail.completedFiles.toLocaleString(),
+										total: uploadProgress.detail.totalFiles.toLocaleString(),
+									},
+								)
+							: t("storageBrowser.uploadingFiles", {
+									count: uploadProgress.fileCount,
+									defaultValue_one: "Uploading {{count}} file",
+									defaultValue_other: "Uploading {{count}} files",
+								})
 					}
 					state={uploadProgress}
-					cancelLabel="Cancel"
+					cancelLabel={t("storageBrowser.cancel", "Cancel")}
 					onCancel={cancelUpload}
 				/>
 			)}
 			<LockedStorageLayer controller={locked} />
 
-			{/* Header Section */}
-			<div className="flex flex-col gap-4 px-4 pt-4 shrink-0">
-				<div className="flex flex-col @3xl/storage:flex-row @3xl/storage:items-center @3xl/storage:justify-between gap-2">
-					<h2 className="min-w-0 truncate text-2xl font-semibold tracking-tight">
-						{title}
-					</h2>
-					<div className="flex items-center gap-2 flex-wrap @3xl/storage:justify-end">
-						<div className="flex items-center gap-2">
-							<div className="hidden @3xl/storage:flex items-center gap-1 text-sm text-muted-foreground">
-								<span>Sort by:</span>
-								<span className="font-medium text-foreground capitalize">
-									{sortBy === "date" ? "Date modified" : sortBy}
-								</span>
-								<span className="text-xs">
-									{sortOrder === "asc" ? "↑" : "↓"}
-								</span>
-							</div>
-							<DropdownMenu>
-								<DropdownMenuTrigger asChild>
-									<Button variant="outline" size="icon">
-										<SortAscIcon className="h-4 w-4" />
-									</Button>
-								</DropdownMenuTrigger>
-								<DropdownMenuContent align="end">
-									<DropdownMenuItem
-										onClick={() => {
-											setSortBy("name");
-											setSortOrder(
-												sortBy === "name" && sortOrder === "asc"
-													? "desc"
-													: "asc",
-											);
-										}}
-										className="flex items-center justify-between"
-									>
-										Name
-										{sortBy === "name" && (
-											<span className="text-xs text-muted-foreground">
-												{sortOrder === "asc" ? " ↑" : " ↓"}
-											</span>
+			{preview.url !== "" && isEditorPreview && (
+				<Dialog
+					open
+					onOpenChange={(open) => {
+						if (!open) closePreview();
+					}}
+				>
+					<DialogContent
+						className="flex h-[calc(100dvh-2rem)] max-w-[calc(100vw-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-[calc(100vw-2rem)] [&>[data-slot=dialog-close]]:top-5"
+						aria-describedby={undefined}
+					>
+						<div className="h-full min-h-0 flex-1 overflow-hidden">
+							<Suspense
+								fallback={
+									<div className="px-3 py-2 pr-12">
+										<DialogTitle className="truncate text-base">
+											{previewName}
+										</DialogTitle>
+										<p className="mt-2 text-sm text-muted-foreground">
+											{t(
+												"storageBrowser.loadingEditor",
+												"Loading {{editor}}…",
+												{
+													editor: previewViewer?.label ?? "",
+												},
+											)}
+										</p>
+									</div>
+								}
+							>
+								{previewViewer?.id === "wordcraft" ? (
+									<WordcraftDocument
+										key={preview.file}
+										toolTarget={previewToolTarget}
+										url={preview.url}
+										filename={previewName}
+										title={
+											<DialogTitle className="min-w-0 truncate text-base">
+												{previewName}
+											</DialogTitle>
+										}
+										editable={canWrite}
+										onSave={saveDocx}
+										onDirtyChange={onDocxDirtyChange}
+										onBusyChange={onDocxBusyChange}
+									/>
+								) : previewViewer ? (
+									<CraftDocument
+										key={preview.file}
+										toolTarget={previewToolTarget}
+										viewer={previewViewer}
+										initialEditing={inlineEditorOpen}
+										outputFilename={storageDisplayName(
+											storageCraftSaveName(
+												preview.file,
+												previewViewer,
+												conversionTarget.current.id,
+											),
 										)}
-									</DropdownMenuItem>
-									<DropdownMenuItem
-										onClick={() => {
-											setSortBy("date");
-											setSortOrder(
-												sortBy === "date" && sortOrder === "asc"
-													? "desc"
-													: "asc",
-											);
-										}}
-										className="flex items-center justify-between"
-									>
-										Date modified
-										{sortBy === "date" && (
-											<span className="text-xs text-muted-foreground">
-												{sortOrder === "asc" ? " ↑" : " ↓"}
-											</span>
-										)}
-									</DropdownMenuItem>
-									<DropdownMenuItem
-										onClick={() => {
-											setSortBy("size");
-											setSortOrder(
-												sortBy === "size" && sortOrder === "asc"
-													? "desc"
-													: "asc",
-											);
-										}}
-										className="flex items-center justify-between"
-									>
-										Size
-										{sortBy === "size" && (
-											<span className="text-xs text-muted-foreground">
-												{sortOrder === "asc" ? " ↑" : " ↓"}
-											</span>
-										)}
-									</DropdownMenuItem>
-									<DropdownMenuItem
-										onClick={() => {
-											setSortBy("type");
-											setSortOrder(
-												sortBy === "type" && sortOrder === "asc"
-													? "desc"
-													: "asc",
-											);
-										}}
-										className="flex items-center justify-between"
-									>
-										Type
-										{sortBy === "type" && (
-											<span className="text-xs text-muted-foreground">
-												{sortOrder === "asc" ? " ↑" : " ↓"}
-											</span>
-										)}
-									</DropdownMenuItem>
-								</DropdownMenuContent>
-							</DropdownMenu>
+										url={preview.url}
+										filename={previewName}
+										title={
+											<DialogTitle className="min-w-0 truncate text-base">
+												{previewName}
+											</DialogTitle>
+										}
+										editable={canWrite}
+										onSave={saveDocx}
+										onDirtyChange={onDocxDirtyChange}
+										onBusyChange={onDocxBusyChange}
+									/>
+								) : null}
+							</Suspense>
 						</div>
+					</DialogContent>
+				</Dialog>
+			)}
 
-						{/* View toggle */}
-						<Button
-							variant="outline"
-							size="icon"
-							aria-label="Refresh files"
-							title="Refresh files"
-							disabled={files.isFetching}
-							onClick={() => void refreshFiles()}
-						>
-							<RefreshCwIcon className="h-4 w-4" />
-						</Button>
-						<Tooltip>
-							<TooltipTrigger asChild>
-								<Button
-									variant="outline"
-									size="icon"
-									onClick={() =>
-										setViewMode(viewMode === "grid" ? "list" : "grid")
-									}
-								>
-									{viewMode === "grid" ? (
-										<ListIcon className="h-4 w-4" />
-									) : (
-										<GridIcon className="h-4 w-4" />
-									)}
-								</Button>
-							</TooltipTrigger>
-							<TooltipContent>
-								Switch to {viewMode === "grid" ? "list" : "grid"} view
-							</TooltipContent>
-						</Tooltip>
-						<Separator orientation="vertical" className="h-6" />
-
-						{/* New virtual folder */}
-						<Tooltip>
-							<TooltipTrigger asChild>
-								<Button
-									variant="outline"
-									className="gap-2"
-									onClick={() => setCreatingFolder((v) => !v)}
-								>
-									<FolderPlusIcon className="h-4 w-4" />
-									<span className="hidden @3xl/storage:inline">New Folder</span>
-								</Button>
-							</TooltipTrigger>
-							<TooltipContent>
-								Create a virtual folder (session only)
-							</TooltipContent>
-						</Tooltip>
-
-						<Tooltip>
-							<TooltipTrigger asChild>
-								<Button
-									variant="outline"
-									className="gap-2"
-									onClick={() => fileReference.current?.click()}
-								>
-									<UploadIcon className="h-4 w-4" />
-									<span className="hidden @3xl/storage:inline">
-										Upload Files
-									</span>
-								</Button>
-							</TooltipTrigger>
-							<TooltipContent>Upload files to current folder</TooltipContent>
-						</Tooltip>
-
-						{locked.enabled && canWrite && (
-							<Tooltip>
-								<TooltipTrigger asChild>
-									<Button
-										variant="outline"
-										className="gap-2"
-										onClick={() => locked.openUpload()}
-									>
-										<LockIcon className="h-4 w-4" />
-										<span className="hidden @3xl/storage:inline">
-											{t("lockedStorage.uploadLocked", "Upload Locked")}
-										</span>
-									</Button>
-								</TooltipTrigger>
-								<TooltipContent>
-									{t(
-										"lockedStorage.uploadLockedHint",
-										"Store write-once, versioned files that cannot be changed or deleted during retention",
-									)}
-								</TooltipContent>
-							</Tooltip>
-						)}
-
-						<Tooltip>
-							<TooltipTrigger asChild>
-								<Button
-									variant="outline"
-									className="gap-2"
-									onClick={() => folderReference.current?.click()}
-								>
-									<FolderPlusIcon className="h-4 w-4" />
-									<span className="hidden @3xl/storage:inline">
-										Upload Folder
-									</span>
-								</Button>
-							</TooltipTrigger>
-							<TooltipContent>Upload entire folder</TooltipContent>
-						</Tooltip>
-					</div>
-				</div>
-
-				<div className="flex flex-col @xl/storage:flex-row @xl/storage:items-end gap-2 mt-2 @xl/storage:justify-between">
-					<div className="min-w-0 max-w-full">
-						<StorageBreadcrumbs
-							appId={appId}
-							prefix={prefix}
-							updatePrefix={navigatePrefix}
-						/>
-					</div>
-					{(filesWithVirtual.length ?? 0) > 0 && (
-						<div className="relative w-full @xl/storage:w-auto">
-							<SearchIcon className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-							<Input
-								placeholder="Search files and folders..."
-								className="pl-10 w-full"
-								value={searchQuery}
-								onChange={(e) => setSearchQuery(e.target.value)}
-							/>
-						</div>
+			{previewLayer && (
+				<div
+					className={cn(
+						"inset-0 z-50 flex flex-col bg-background",
+						isPreviewMaximized && !isSmallScreen ? "fixed" : "absolute",
 					)}
+				>
+					<StoragePreviewBar
+						name={previewName}
+						backLabel={folderName(preview.folder)}
+						onBack={isSmallScreen ? () => void closePreview() : undefined}
+						actions={inlineEditAction}
+						onDownload={downloadPreview}
+						onMinimize={
+							isSmallScreen ? undefined : () => setIsPreviewMaximized(false)
+						}
+						onClose={isSmallScreen ? undefined : () => void closePreview()}
+					/>
+					{previewBody}
 				</div>
+			)}
 
-				{/* Inline create folder row */}
+			<div
+				className="flex min-h-0 flex-1 flex-col"
+				inert={previewLayer || undefined}
+			>
+				<StorageToolbar
+					title={title}
+					search={searchQuery}
+					onSearch={setSearchQuery}
+					showSearch={!listEmpty || searchQuery !== ""}
+					add={addActions}
+					sortBy={sortBy}
+					sortOrder={sortOrder}
+					viewMode={viewMode}
+					refreshing={files.isFetching}
+					onSortBy={setSortBy}
+					onSortOrder={setSortOrder}
+					onViewMode={setViewMode}
+					onRefresh={() => void refreshFiles()}
+					menuItems={menuItems}
+				/>
+				<StorageFolderBar
+					prefix={prefix}
+					rootLabel={rootName}
+					onNavigate={navigatePrefix}
+				/>
 				{creatingFolder && (
-					<div className="flex items-center gap-2 px-4">
-						<Input
-							placeholder="Folder name"
-							value={newFolderName}
-							onChange={(e) => setNewFolderName(e.target.value)}
-							onKeyDown={(e) => {
-								if (e.key === "Enter") {
-									if (addVirtualFolder(newFolderName)) {
-										setNewFolderName("");
-										setCreatingFolder(false);
-									}
-								}
-								if (e.key === "Escape") {
-									setCreatingFolder(false);
-									setNewFolderName("");
-								}
-							}}
-						/>
-						<Button
-							variant="default"
-							onClick={() => {
-								if (addVirtualFolder(newFolderName)) {
-									setNewFolderName("");
-									setCreatingFolder(false);
-								}
-							}}
-						>
-							Create
-						</Button>
-						<Button
-							variant="ghost"
-							onClick={() => {
-								setCreatingFolder(false);
-								setNewFolderName("");
-							}}
-						>
-							Cancel
-						</Button>
+					<div className="flex shrink-0 flex-col gap-1 px-4 pb-3">
+						<div className="flex items-center gap-2">
+							<Input
+								autoFocus
+								aria-label={t("storageBrowser.folderName", "Folder name")}
+								placeholder={t("storageBrowser.folderName", "Folder name")}
+								value={newFolderName}
+								onChange={(event) => setNewFolderName(event.target.value)}
+								onKeyDown={(event) => {
+									if (event.key === "Enter") createFolder();
+									if (event.key === "Escape") closeNewFolder();
+								}}
+							/>
+							<Button onClick={createFolder}>
+								{t("storageBrowser.create", "Create")}
+							</Button>
+							<Button variant="ghost" onClick={closeNewFolder}>
+								{t("storageBrowser.cancel", "Cancel")}
+							</Button>
+						</div>
+						<p className="px-1 text-xs text-muted-foreground">
+							{t(
+								"storageBrowser.newFolderHint",
+								"The folder stays once a file is added to it.",
+							)}
+						</p>
 					</div>
 				)}
-			</div>
-
-			<Separator className="shrink-0 my-4" />
-
-			{/* Content Section */}
-			{(filesWithVirtual.length ?? 0) === 0 && !isEditorPreview && (
-				<div className="flex flex-col flex-1 min-h-0 w-full relative px-4 pb-4">
-					<EmptyState
-						className="w-full h-full max-w-full border-2 border-dashed border-muted-foreground/25 rounded-lg"
-						title="No Files Found"
-						description="Get started by creating a folder or uploading your first files to this storage space"
-						action={[
-							{
-								label: "New Folder",
-								onClick: () => setCreatingFolder(true),
-							},
-							{
-								label: "Upload Files",
-								onClick: () => fileReference.current?.click(),
-							},
-							{
-								label: "Upload Folder",
-								onClick: () => folderReference.current?.click(),
-							},
-						]}
-						icons={[LayoutGridIcon, FilesIcon, LinkIcon]}
-					/>
-				</div>
-			)}
-
-			{((filesWithVirtual.length ?? 0) > 0 || isEditorPreview) && (
-				<div className="flex flex-col flex-1 min-h-0 px-4 pb-4">
-					{preview.url !== "" && isEditorPreview && (
-						<Dialog
-							open
-							onOpenChange={(open) => {
-								if (!open) closePreview();
-							}}
-						>
-							<DialogContent
-								className="flex h-[calc(100dvh-2rem)] max-w-[calc(100vw-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-[calc(100vw-2rem)] [&>[data-slot=dialog-close]]:top-5"
-								aria-describedby={undefined}
-							>
-								<div className="h-full min-h-0 flex-1 overflow-hidden">
-									<Suspense
-										fallback={
-											<div className="px-3 py-2 pr-12">
-												<DialogTitle className="truncate text-base">
-													{previewName}
-												</DialogTitle>
-												<p className="mt-2 text-sm text-muted-foreground">
-													Loading {previewViewer?.label}...
-												</p>
-											</div>
-										}
-									>
-										{previewViewer?.id === "wordcraft" ? (
-											<WordcraftDocument
-												key={preview.file}
-												toolTarget={previewToolTarget}
-												url={preview.url}
-												filename={previewName}
-												title={
-													<DialogTitle className="min-w-0 truncate text-base">
-														{previewName}
-													</DialogTitle>
-												}
-												editable={canWrite}
-												onSave={saveDocx}
-												onDirtyChange={onDocxDirtyChange}
-												onBusyChange={onDocxBusyChange}
-											/>
-										) : previewViewer ? (
-											<CraftDocument
-												key={preview.file}
-												toolTarget={previewToolTarget}
-												viewer={previewViewer}
-												initialEditing={inlineEditorOpen}
-												outputFilename={storageDisplayName(
-													storageCraftSaveName(
-														preview.file,
-														previewViewer,
-														conversionTarget.current.id,
-													),
-												)}
-												url={preview.url}
-												filename={previewName}
-												title={
-													<DialogTitle className="min-w-0 truncate text-base">
-														{previewName}
-													</DialogTitle>
-												}
-												editable={canWrite}
-												onSave={saveDocx}
-												onDirtyChange={onDocxDirtyChange}
-												onBusyChange={onDocxBusyChange}
-											/>
-										) : null}
-									</Suspense>
-								</div>
-							</DialogContent>
-						</Dialog>
-					)}
-					{preview.url !== "" && !isEditorPreview && (
+				<ResizablePanelGroup
+					direction="horizontal"
+					autoSaveId="file_viewer"
+					className="min-h-0 flex-1"
+				>
+					<ResizablePanel
+						id="storage-list"
+						order={1}
+						minSize={25}
+						className="flex min-h-0 flex-col"
+					>
+						{listing}
+					</ResizablePanel>
+					{previewSplit && (
 						<>
-							{(isSmallScreen || isPreviewMaximized) && (
-								<div
-									className={cn(
-										"inset-0 z-50 bg-background",
-										viewportSmall || isPreviewMaximized ? "fixed" : "absolute",
-									)}
-								>
-									<div className="flex flex-col h-full w-full">
-										<div className="p-4 border-b bg-background flex items-center justify-between shrink-0">
-											<h3 className="font-medium text-lg">
-												Preview - {previewName}
-											</h3>
-											<div className="flex items-center gap-2">
-												{inlineEditAction}
-												<Button
-													variant="ghost"
-													size="sm"
-													onClick={() => {
-														if (isSmallScreen) {
-															closePreview();
-														} else {
-															setIsPreviewMaximized(false);
-														}
-													}}
-													className="h-8 w-8 p-0"
-												>
-													{isSmallScreen ? (
-														<XIcon className="h-4 w-4" />
-													) : (
-														<MinimizeIcon className="h-4 w-4" />
-													)}
-												</Button>
-											</div>
-										</div>
-										<div className="flex-1 min-h-0 overflow-auto">
-											<FilePreviewer
-												url={preview.url}
-												filename={previewName}
-												editable={previewEditable}
-												onSave={saveFile}
-											/>
-										</div>
-									</div>
+							<ResizableHandle className="bg-transparent transition-colors hover:bg-border data-[resize-handle-state=drag]:bg-border" />
+							<ResizablePanel
+								id="storage-preview"
+								order={2}
+								minSize={25}
+								className="flex min-h-0 flex-col pt-11 pr-4 pb-4"
+							>
+								<div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border bg-card">
+									<StoragePreviewBar
+										name={previewName}
+										actions={inlineEditAction}
+										onDownload={downloadPreview}
+										onMaximize={() => setIsPreviewMaximized(true)}
+										onClose={() => void closePreview()}
+									/>
+									{previewBody}
 								</div>
-							)}
-							{!isSmallScreen && !isPreviewMaximized && (
-								<ResizablePanelGroup
-									direction="horizontal"
-									autoSaveId={"file_viewer"}
-									className="border rounded-lg flex-1 min-h-0"
-								>
-									<ResizablePanel className="flex flex-col p-4 bg-background min-h-0">
-										<div
-											key={sortBy}
-											className="flex flex-col flex-1 min-h-0 gap-2"
-										>
-											<div className="flex items-center gap-2 shrink-0">
-												<h3 className="font-medium text-sm text-muted-foreground">
-													Files & Folders
-												</h3>
-												<Badge
-													variant="secondary"
-													className="px-2 py-1 text-xs"
-												>
-													{fileCount} files
-												</Badge>
-												<Badge
-													variant="secondary"
-													className="px-2 py-1 text-xs"
-												>
-													{folderCount} folders
-												</Badge>
-											</div>
-											<StorageItemGrid
-												items={sortedFiles}
-												viewMode="list"
-												renderItem={(file) => renderFile(file, false)}
-											/>
-										</div>
-									</ResizablePanel>
-									<ResizableHandle className="mx-2" />
-									<ResizablePanel className="flex flex-col p-4 bg-background min-h-0">
-										<div className="flex flex-col flex-1 min-h-0 bg-muted/50 rounded-md border">
-											<div className="p-2 border-b bg-background rounded-t-md flex items-center justify-between shrink-0">
-												<h3 className="font-medium text-sm">Preview</h3>
-												<div className="flex items-center gap-2">
-													{inlineEditAction}
-													<Button
-														variant="ghost"
-														size="sm"
-														onClick={() => setIsPreviewMaximized(true)}
-														className="h-6 w-6 p-0"
-													>
-														<MaximizeIcon className="h-3 w-3" />
-													</Button>
-												</div>
-											</div>
-											<div className="flex-1 min-h-0 overflow-auto">
-												<FilePreviewer
-													url={preview.url}
-													filename={previewName}
-													editable={previewEditable}
-													onSave={saveFile}
-												/>
-											</div>
-										</div>
-									</ResizablePanel>
-								</ResizablePanelGroup>
-							)}
+							</ResizablePanel>
 						</>
 					)}
-					{(preview.url === "" || isEditorPreview) && (
-						<div className="flex flex-col flex-1 min-h-0 border rounded-lg p-3 @xl/storage:p-4 bg-background">
-							<div className="flex items-center gap-2 mb-2 shrink-0">
-								<h3 className="font-medium text-sm text-muted-foreground">
-									Files & Folders
-								</h3>
-								<Badge variant="secondary" className="px-2 py-1 text-xs">
-									{fileCount} files
-								</Badge>
-								<Badge variant="secondary" className="px-2 py-1 text-xs">
-									{folderCount} folders
-								</Badge>
-							</div>
-							<StorageItemGrid
-								items={sortedFiles}
-								viewMode={viewMode}
-								renderItem={(file) => renderFile(file, true)}
-							/>
-						</div>
-					)}
-				</div>
-			)}
+				</ResizablePanelGroup>
+			</div>
 		</div>
 	);
 }

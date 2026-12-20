@@ -1,9 +1,13 @@
+import { useTranslation } from "@flow-like/locales";
 import {
-	EllipsisVerticalIcon,
+	ClipboardCopyIcon,
+	DownloadIcon,
+	EllipsisIcon,
 	ExternalLinkIcon,
-	FolderIcon,
 	FolderOpenIcon,
 	PencilIcon,
+	Share2Icon,
+	Trash2Icon,
 } from "lucide-react";
 import {
 	type MouseEvent as ReactMouseEvent,
@@ -13,13 +17,10 @@ import {
 } from "react";
 import { toast } from "sonner";
 import { useInvoke } from "../../hooks";
-import {
-	type IStorageItem,
-	humanFileSize,
-	storageDisplayName,
-} from "../../lib";
+import { type IStorageItem, storageDisplayName } from "../../lib";
 import { appDenProps } from "../../lib/bot-den/app-targets";
 import { buildStoragePathNodes } from "../../lib/storage-path-nodes";
+import { cn } from "../../lib/utils";
 import { useBackend } from "../../state/backend-state";
 import {
 	Badge,
@@ -33,10 +34,10 @@ import {
 	DropdownMenuSubContent,
 	DropdownMenuSubTrigger,
 	DropdownMenuTrigger,
-	FileTypeBadge,
-	FileTypeIcon,
 	canPreview,
 } from "../ui";
+import { ListRow } from "../ui/grouped-list";
+import { StorageKindTile, storageFileHint, storageKind } from "./storage-kind";
 
 export interface AppEntry {
 	name: string;
@@ -44,10 +45,166 @@ export interface AppEntry {
 	is_default: boolean;
 }
 
+/** Hidden until hover on wide pointer screens; always there on narrow or touch ones. */
+const REVEAL_ON_HOVER =
+	"opacity-0 transition-opacity @max-xl/storage:opacity-100 pointer-coarse:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100";
+
+type ItemMenuProps = Readonly<{
+	file: IStorageItem;
+	name: string;
+	className?: string;
+	onOpenChange: (open: boolean) => void;
+	copyPath: () => void;
+	shareFile?: (file: string, e: ReactMouseEvent) => void;
+	deleteFile?: (file: string) => void;
+	renameFile?: (file: IStorageItem) => void;
+	downloadFile?: (file: string) => void;
+	revealInExplorer?: (location: string) => void;
+	openWithApp?: (location: string, appPath?: string) => void;
+	listAppsForFile?: (location: string) => Promise<AppEntry[]>;
+}>;
+
+function stop(event: {
+	preventDefault: () => void;
+	stopPropagation: () => void;
+}) {
+	event.preventDefault();
+	event.stopPropagation();
+}
+
+function ItemMenu({
+	file,
+	name,
+	className,
+	onOpenChange,
+	copyPath,
+	shareFile,
+	deleteFile,
+	renameFile,
+	downloadFile,
+	revealInExplorer,
+	openWithApp,
+	listAppsForFile,
+}: ItemMenuProps) {
+	const { t } = useTranslation("common");
+	const isDir = !!file.is_dir;
+	const leaf = file.location.split("/").pop() ?? "";
+	return (
+		<DropdownMenu onOpenChange={onOpenChange}>
+			<DropdownMenuTrigger asChild>
+				<Button
+					type="button"
+					aria-label={
+						isDir
+							? t(
+									"storageBrowser.folderActionsFor",
+									"Folder actions for {{name}}",
+									{
+										name,
+									},
+								)
+							: t(
+									"storageBrowser.fileActionsFor",
+									"File actions for {{name}}",
+									{
+										name,
+									},
+								)
+					}
+					className={cn("size-8 shrink-0 rounded-full", className)}
+					variant="ghost"
+					size="icon"
+					onClick={stop}
+				>
+					<EllipsisIcon className="size-4" aria-hidden />
+				</Button>
+			</DropdownMenuTrigger>
+			<DropdownMenuContent align="end" className="min-w-52">
+				<DropdownMenuLabel className="truncate text-xs text-muted-foreground">
+					{name}
+				</DropdownMenuLabel>
+				<DropdownMenuSeparator />
+				{!isDir && openWithApp && (
+					<OpenWithMenu
+						location={file.location}
+						openWithApp={openWithApp}
+						listAppsForFile={listAppsForFile}
+					/>
+				)}
+				{revealInExplorer && (
+					<DropdownMenuItem
+						onClick={(event) => {
+							stop(event);
+							revealInExplorer(file.location);
+						}}
+					>
+						<FolderOpenIcon className="size-4" aria-hidden />
+						{t("storageBrowser.showInFileManager", "Show in file manager")}
+					</DropdownMenuItem>
+				)}
+				<DropdownMenuItem
+					onClick={(event) => {
+						stop(event);
+						copyPath();
+					}}
+				>
+					<ClipboardCopyIcon className="size-4" aria-hidden />
+					{t("storageBrowser.copyPath", "Copy path")}
+				</DropdownMenuItem>
+				{renameFile && (
+					<DropdownMenuItem onSelect={() => renameFile(file)}>
+						<PencilIcon className="size-4" aria-hidden />
+						{t("storageBrowser.rename", "Rename")}
+					</DropdownMenuItem>
+				)}
+				{!isDir && downloadFile && (
+					<DropdownMenuItem
+						onClick={(event) => {
+							stop(event);
+							downloadFile(file.location);
+						}}
+					>
+						<DownloadIcon className="size-4" aria-hidden />
+						{t("storageBrowser.download", "Download")}
+					</DropdownMenuItem>
+				)}
+				{!isDir && shareFile && (
+					<DropdownMenuItem
+						disabled
+						onClick={(event) => {
+							stop(event);
+							shareFile(leaf, event);
+						}}
+					>
+						<Share2Icon className="size-4" aria-hidden />
+						{t("storageBrowser.share", "Share")}
+					</DropdownMenuItem>
+				)}
+				{deleteFile && (
+					<>
+						<DropdownMenuSeparator />
+						<DropdownMenuItem
+							variant="destructive"
+							onClick={(event) => {
+								stop(event);
+								deleteFile(leaf);
+							}}
+						>
+							<Trash2Icon className="size-4" aria-hidden />
+							{t("storageBrowser.delete", "Delete")}
+						</DropdownMenuItem>
+					</>
+				)}
+			</DropdownMenuContent>
+		</DropdownMenu>
+	);
+}
+
 export function FileOrFolder({
 	appId,
 	file,
 	highlight,
+	variant = "row",
 	changePrefix,
 	loadFile,
 	shareFile,
@@ -62,6 +219,8 @@ export function FileOrFolder({
 	appId: string;
 	file: IStorageItem;
 	highlight: boolean;
+	/** A row in a grouped list, or a tile in the grid view. */
+	variant?: "row" | "tile";
 	changePrefix?: (prefix: string) => void;
 	loadFile?: (file: string) => void;
 	shareFile?: (file: string, e: ReactMouseEvent) => void;
@@ -73,6 +232,11 @@ export function FileOrFolder({
 	listAppsForFile?: (location: string) => Promise<AppEntry[]>;
 	previewable?: boolean;
 }>) {
+	const { t, i18n } = useTranslation("common");
+	const language = i18n.resolvedLanguage ?? i18n.language;
+	const isDir = !!file.is_dir;
+	const name = storageDisplayName(file.location);
+	const kind = storageKind(name, isDir);
 	const previewSupported = previewable ?? canPreview(file.location);
 	// Both storage scopes report `location` differently — cloud sends an absolute object
 	// key, desktop a relative path — so the root-relative path is recovered by stripping
@@ -96,7 +260,7 @@ export function FileOrFolder({
 	});
 
 	const backend = useBackend();
-	// Only "Copy Path" needs the catalog, and copying has to happen inside the click, so
+	// Only "Copy path" needs the catalog, and copying has to happen inside the click, so
 	// the read starts when the actions menu opens instead of with every listed row.
 	const [actionsOpened, setActionsOpened] = useState(false);
 	const loadCatalog = useCallback((open: boolean) => {
@@ -116,257 +280,97 @@ export function FileOrFolder({
 			path: relative.path,
 		});
 		if (!fragment) {
-			toast.error("Path nodes are not available");
+			toast.error(
+				t(
+					"storageBrowser.pathNodesUnavailable",
+					"Path nodes are not available",
+				),
+			);
 			return;
 		}
 		navigator.clipboard.writeText(
 			JSON.stringify({ nodes: fragment.nodes, comments: [] }),
 		);
-		toast.success("Path copied to clipboard");
-	}, [catalog.data, relative]);
+		toast.success(t("storageBrowser.pathCopied", "Path copied to clipboard"));
+	}, [catalog.data, relative, t]);
 
-	if (file.is_dir) {
+	const open = isDir
+		? () => changePrefix?.(file.location.split("/").pop() ?? file.location)
+		: previewSupported
+			? () => loadFile?.(file.location)
+			: undefined;
+	const hint = isDir
+		? undefined
+		: storageFileHint(file.size, file.last_modified, language);
+
+	const menu = (
+		<ItemMenu
+			file={file}
+			name={name}
+			className={REVEAL_ON_HOVER}
+			onOpenChange={loadCatalog}
+			copyPath={copyPath}
+			shareFile={shareFile}
+			deleteFile={deleteFile}
+			renameFile={renameFile}
+			downloadFile={downloadFile}
+			revealInExplorer={revealInExplorer}
+			openWithApp={openWithApp}
+			listAppsForFile={listAppsForFile}
+		/>
+	);
+
+	if (variant === "tile") {
+		const body = (
+			<>
+				<StorageKindTile kind={kind} size="tile" />
+				<span className="flex min-w-0 flex-col px-1">
+					<span className="truncate text-sm font-medium">{name}</span>
+					<span className="truncate text-xs text-muted-foreground">
+						{hint || t("storageBrowser.folder", "Folder")}
+					</span>
+				</span>
+			</>
+		);
+		const bodyClass = "flex w-full min-w-0 flex-col gap-2 text-left";
 		return (
 			<div
 				{...denProps}
-				className={`group relative rounded-lg border border-border/50 p-3 w-full transition-all duration-200 hover:border-primary/50 hover:shadow-md bg-linear-to-r from-background to-muted/20 ${
-					highlight ? "border-primary bg-primary/5 shadow-sm" : ""
-				}`}
+				className={cn(
+					"group relative rounded-xl border bg-card p-2 transition-colors hover:bg-muted/40",
+					highlight && "border-primary bg-muted",
+				)}
 			>
-				<div className="w-full flex flex-row justify-between items-center">
+				{open ? (
 					<button
 						type="button"
-						className="flex flex-row items-center gap-3 flex-1 min-w-0"
-						onClick={() => {
-							changePrefix?.(file.location.split("/").pop() ?? file.location);
-						}}
+						aria-current={highlight ? "page" : undefined}
+						className={cn(bodyClass, "focus-visible:outline-none")}
+						onClick={open}
 					>
-						<div className="p-2 rounded-md bg-primary/10 group-hover:bg-primary/20 transition-colors">
-							<FolderIcon className="w-5 h-5 text-primary" />
-						</div>
-						<div className="flex flex-col items-start">
-							<p className="line-clamp-1 text-start font-medium text-foreground text-sm sm:text-base">
-								{storageDisplayName(file.location)}
-							</p>
-							<Badge
-								variant="secondary"
-								className="text-xs mt-1 px-1 py-0 h-4 sm:h-5 sm:px-2 sm:py-1"
-							>
-								Folder
-							</Badge>
-						</div>
+						{body}
 					</button>
-					<DropdownMenu onOpenChange={loadCatalog}>
-						<DropdownMenuTrigger asChild>
-							<Button
-								type="button"
-								aria-label={`Folder actions for ${storageDisplayName(file.location)}`}
-								className="shrink-0 opacity-0 @max-xl/storage:opacity-100 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
-								variant="ghost"
-								size="sm"
-								onClick={(e) => {
-									e.stopPropagation();
-									e.preventDefault();
-								}}
-							>
-								<EllipsisVerticalIcon className="h-4 w-4" />
-							</Button>
-						</DropdownMenuTrigger>
-						<DropdownMenuContent align="end">
-							<DropdownMenuLabel>Folder Actions</DropdownMenuLabel>
-							<DropdownMenuSeparator />
-							{typeof revealInExplorer !== "undefined" && (
-								<DropdownMenuItem
-									onClick={(e) => {
-										e.preventDefault();
-										e.stopPropagation();
-										revealInExplorer(file.location);
-									}}
-								>
-									<FolderOpenIcon className="h-4 w-4 mr-2" />
-									Show in File Manager
-								</DropdownMenuItem>
-							)}
-							<DropdownMenuItem
-								onClick={(e) => {
-									e.preventDefault();
-									e.stopPropagation();
-									copyPath();
-								}}
-							>
-								Copy Path
-							</DropdownMenuItem>
-							{renameFile && (
-								<DropdownMenuItem onSelect={() => renameFile(file)}>
-									<PencilIcon className="h-4 w-4 mr-2" />
-									Rename
-								</DropdownMenuItem>
-							)}
-							{typeof deleteFile !== "undefined" && (
-								<>
-									<DropdownMenuSeparator />
-									<DropdownMenuItem
-										className="bg-destructive text-destructive-foreground focus:text-destructive-foreground"
-										onClick={(e) => {
-											e.preventDefault();
-											e.stopPropagation();
-											deleteFile?.(file.location.split("/").pop() ?? "");
-										}}
-									>
-										Delete
-									</DropdownMenuItem>
-								</>
-							)}
-						</DropdownMenuContent>
-					</DropdownMenu>
+				) : (
+					<div className={bodyClass}>{body}</div>
+				)}
+				<div className="absolute top-3 right-3 rounded-full bg-background/80">
+					{menu}
 				</div>
 			</div>
 		);
 	}
 
 	return (
-		<div
-			{...denProps}
-			className={`group relative rounded-lg border border-border/50 p-3 w-full transition-all duration-200 bg-linear-to-r from-background to-muted/10 ${
-				highlight ? "border-primary bg-primary/5 shadow-sm" : ""
-			} ${
-				previewSupported
-					? "hover:border-primary/50 hover:shadow-md cursor-pointer"
-					: "cursor-not-allowed opacity-75"
-			}`}
-		>
-			<div className="w-full flex flex-row justify-between items-center">
-				<button
-					type="button"
-					className="flex flex-row items-center gap-3 flex-1 min-w-0"
-					onClick={() => {
-						if (previewSupported) loadFile?.(file.location);
-					}}
-				>
-					<div
-						className={`p-2 rounded-md transition-colors ${
-							previewSupported
-								? "bg-primary/10 group-hover:bg-primary/20"
-								: "bg-muted/50"
-						}`}
-					>
-						<FileTypeIcon
-							name={file.location}
-							className={`w-5 h-5 ${previewSupported ? "text-primary" : "text-muted-foreground"}`}
-						/>
-					</div>
-					<div className="flex flex-col items-start flex-1 min-w-0">
-						<p className="line-clamp-1 text-start font-medium text-foreground truncate w-full text-sm sm:text-base">
-							{storageDisplayName(file.location)}
-						</p>
-						<div className="flex items-center gap-1 sm:gap-2 mt-1">
-							<Badge
-								variant="outline"
-								className="text-xs px-1 py-0 h-4 sm:h-5 sm:px-2 sm:py-1"
-							>
-								{humanFileSize(file.size, true)}
-							</Badge>
-							<FileTypeBadge
-								filename={file.location}
-								className="text-xs px-1 py-0 h-4 sm:h-5 sm:px-2 sm:py-1"
-							/>
-						</div>
-					</div>
-				</button>
-				<DropdownMenu onOpenChange={loadCatalog}>
-					<DropdownMenuTrigger asChild>
-						<Button
-							type="button"
-							aria-label={`File actions for ${storageDisplayName(file.location)}`}
-							className="shrink-0 opacity-0 @max-xl/storage:opacity-100 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
-							variant="ghost"
-							size="sm"
-							onClick={(e) => {
-								e.stopPropagation();
-								e.preventDefault();
-							}}
-						>
-							<EllipsisVerticalIcon className="h-4 w-4" />
-						</Button>
-					</DropdownMenuTrigger>
-					<DropdownMenuContent align="end">
-						<DropdownMenuLabel>File Actions</DropdownMenuLabel>
-						<DropdownMenuSeparator />
-						{typeof openWithApp !== "undefined" && (
-							<OpenWithMenu
-								location={file.location}
-								openWithApp={openWithApp}
-								listAppsForFile={listAppsForFile}
-							/>
-						)}
-						{typeof revealInExplorer !== "undefined" && (
-							<DropdownMenuItem
-								onClick={(e) => {
-									e.preventDefault();
-									e.stopPropagation();
-									revealInExplorer(file.location);
-								}}
-							>
-								<FolderOpenIcon className="h-4 w-4 mr-2" />
-								Show in File Manager
-							</DropdownMenuItem>
-						)}
-						<DropdownMenuItem
-							onClick={(e) => {
-								e.preventDefault();
-								e.stopPropagation();
-								copyPath();
-							}}
-						>
-							Copy Path
-						</DropdownMenuItem>
-						{renameFile && (
-							<DropdownMenuItem onSelect={() => renameFile(file)}>
-								<PencilIcon className="h-4 w-4 mr-2" />
-								Rename
-							</DropdownMenuItem>
-						)}
-						{typeof downloadFile !== "undefined" && (
-							<DropdownMenuItem
-								onClick={(e) => {
-									e.preventDefault();
-									e.stopPropagation();
-									downloadFile?.(file.location);
-								}}
-							>
-								Download
-							</DropdownMenuItem>
-						)}
-						{typeof shareFile !== "undefined" && (
-							<DropdownMenuItem
-								disabled
-								onClick={(e) => {
-									e.preventDefault();
-									e.stopPropagation();
-									shareFile?.(file.location.split("/").pop() ?? "", e);
-								}}
-							>
-								Share
-							</DropdownMenuItem>
-						)}
-						{typeof deleteFile !== "undefined" && (
-							<>
-								<DropdownMenuSeparator />
-								<DropdownMenuItem
-									className="bg-destructive text-destructive-foreground focus:text-destructive-foreground"
-									onClick={(e) => {
-										e.preventDefault();
-										e.stopPropagation();
-										deleteFile?.(file.location.split("/").pop() ?? "");
-									}}
-								>
-									Delete
-								</DropdownMenuItem>
-							</>
-						)}
-					</DropdownMenuContent>
-				</DropdownMenu>
-			</div>
+		<div {...denProps} className="group min-w-0">
+			<ListRow
+				media={<StorageKindTile kind={kind} />}
+				label={name}
+				hint={hint}
+				active={highlight}
+				onOpen={open}
+				trailing={menu}
+				className={cn(!open && "text-muted-foreground")}
+			/>
 		</div>
 	);
 }
@@ -375,38 +379,37 @@ function OpenWithMenu({
 	location,
 	openWithApp,
 	listAppsForFile,
-}: {
+}: Readonly<{
 	location: string;
 	openWithApp: (location: string, appPath?: string) => void;
 	listAppsForFile?: (location: string) => Promise<AppEntry[]>;
-}) {
+}>) {
+	const { t } = useTranslation("common");
 	const [apps, setApps] = useState<AppEntry[]>([]);
 	const [loaded, setLoaded] = useState(false);
 
 	const loadApps = useCallback(async () => {
 		if (loaded || !listAppsForFile) return;
 		try {
-			const result = await listAppsForFile(location);
-			setApps(result);
+			setApps(await listAppsForFile(location));
 		} catch {
-			// ignore — fallback to simple open
+			// The plain "Open file" entry still works without the list.
 		}
 		setLoaded(true);
 	}, [loaded, listAppsForFile, location]);
 
-	const defaultApp = apps.find((a) => a.is_default);
+	const defaultApp = apps.find((app) => app.is_default);
 
 	if (!listAppsForFile) {
 		return (
 			<DropdownMenuItem
-				onClick={(e) => {
-					e.preventDefault();
-					e.stopPropagation();
+				onClick={(event) => {
+					stop(event);
 					openWithApp(location);
 				}}
 			>
-				<ExternalLinkIcon className="h-4 w-4 mr-2" />
-				Open with Default App
+				<ExternalLinkIcon className="size-4" aria-hidden />
+				{t("storageBrowser.openWithDefault", "Open with default app")}
 			</DropdownMenuItem>
 		);
 	}
@@ -414,32 +417,34 @@ function OpenWithMenu({
 	return (
 		<DropdownMenuSub onOpenChange={(open) => open && loadApps()}>
 			<DropdownMenuSubTrigger
-				onClick={(e) => {
-					e.preventDefault();
-					e.stopPropagation();
-					if (defaultApp) {
-						openWithApp(location, defaultApp.path);
-					} else {
-						openWithApp(location);
-					}
+				onClick={(event) => {
+					stop(event);
+					openWithApp(location, defaultApp?.path);
 				}}
 			>
-				<ExternalLinkIcon className="h-4 w-4 mr-2" />
-				{defaultApp ? `Open with ${defaultApp.name}` : "Open File"}
+				<ExternalLinkIcon className="size-4" aria-hidden />
+				{defaultApp
+					? t("storageBrowser.openWith", "Open with {{app}}", {
+							app: defaultApp.name,
+						})
+					: t("storageBrowser.openFile", "Open file")}
 			</DropdownMenuSubTrigger>
 			<DropdownMenuSubContent>
 				{!loaded && (
-					<DropdownMenuItem disabled>Loading apps...</DropdownMenuItem>
+					<DropdownMenuItem disabled>
+						{t("storageBrowser.loadingApps", "Loading apps…")}
+					</DropdownMenuItem>
 				)}
 				{loaded && apps.length === 0 && (
-					<DropdownMenuItem disabled>No apps found</DropdownMenuItem>
+					<DropdownMenuItem disabled>
+						{t("storageBrowser.noApps", "No apps found")}
+					</DropdownMenuItem>
 				)}
 				{apps.map((app) => (
 					<DropdownMenuItem
 						key={app.path}
-						onClick={(e) => {
-							e.preventDefault();
-							e.stopPropagation();
+						onClick={(event) => {
+							stop(event);
 							openWithApp(location, app.path);
 						}}
 					>
@@ -447,9 +452,9 @@ function OpenWithMenu({
 						{app.is_default && (
 							<Badge
 								variant="secondary"
-								className="ml-2 text-[10px] px-1 py-0 h-4"
+								className="ml-2 h-4 px-1 py-0 text-[10px]"
 							>
-								Default
+								{t("storageBrowser.defaultApp", "Default")}
 							</Badge>
 						)}
 					</DropdownMenuItem>
