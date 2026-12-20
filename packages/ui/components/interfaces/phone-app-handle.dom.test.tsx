@@ -9,11 +9,14 @@ import {
 } from "../ui/mobile-header";
 import { handleSpotKey } from "./app-handle-spot";
 import { PhoneAppFullScreen, PhoneAppHandle } from "./phone-app-handle";
+import { HANDLE_TOUR_DELAY_MS } from "./phone-app-handle-tour";
 
 const state = vi.hoisted(() => ({
 	apps: [] as [unknown, unknown][],
 	tasks: [] as { needs: boolean }[],
 	safeTop: 0,
+	/** Where the handle is drawn; without it the handle has no size and the tour never starts. */
+	handleRect: null as DOMRect | null,
 }));
 
 vi.mock("@flow-like/locales", () => ({
@@ -113,8 +116,11 @@ beforeEach(() => {
 	];
 	state.tasks = [];
 	state.safeTop = 0;
+	state.handleRect = null;
 	vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
 		function (this: HTMLElement) {
+			if (state.handleRect && this.hasAttribute("data-fl-app-handle"))
+				return state.handleRect;
 			if (
 				this.style.height.includes("--fl-safe-top") &&
 				!this.closest("button")
@@ -294,6 +300,97 @@ describe("PhoneAppHandle", () => {
 		state.apps = [];
 		await show(<PhoneAppHandle appId="helpdesk" />);
 		expect(handle()?.getAttribute("aria-label")).toBe("This app: menu");
+	});
+});
+
+describe("PhoneAppHandle first-run tour", () => {
+	const TOUR_KEY = "flow-like:app-handle-tour:v1";
+	const overlay = () => document.querySelector("[data-fl-handle-tour]");
+	const tip = () => document.querySelector("[data-fl-handle-tour-tip]");
+	const sheet = () => document.querySelector('[role="dialog"]');
+	const buttonIn = (selector: string, text: string) =>
+		[
+			...document.querySelectorAll<HTMLButtonElement>(`${selector} button`),
+		].find((button) => button.textContent === text);
+	const waitForTour = () =>
+		act(
+			async () =>
+				new Promise((resolve) =>
+					setTimeout(resolve, HANDLE_TOUR_DELAY_MS + 60),
+				),
+		);
+
+	beforeEach(() => {
+		state.safeTop = 59;
+		state.handleRect = new DOMRect(262, 0, 128, 59);
+	});
+
+	it("points at the dots the first time, and the handle itself opens the sheet with the tip", async () => {
+		await show(<PhoneAppHandle appId="helpdesk" />);
+		expect(overlay()).toBeNull();
+		await waitForTour();
+		expect(overlay()?.textContent).toContain("Your way back");
+		expect(overlay()?.textContent).toContain(
+			"Helpdesk fills the screen. Tap the dots up here",
+		);
+
+		await act(async () => handle()?.click());
+		expect(overlay()).toBeNull();
+		expect(tip()?.textContent).toContain("Hold the dots");
+
+		await act(async () =>
+			buttonIn("[data-fl-handle-tour-tip]", "Got it")?.click(),
+		);
+		expect(tip()).toBeNull();
+		expect(sheet()).not.toBeNull();
+		expect(localStorage.getItem(TOUR_KEY)).toBe("done");
+	});
+
+	it("names the edge tab, opens the sheet on Show me and ends when the sheet closes", async () => {
+		state.safeTop = 47;
+		state.handleRect = new DOMRect(0, 280, 24, 76);
+		await show(<PhoneAppHandle appId="helpdesk" />);
+		await waitForTour();
+		expect(overlay()?.textContent).toContain("Tap the tab on the edge");
+
+		await act(async () =>
+			buttonIn("[data-fl-handle-tour]", "Show me")?.click(),
+		);
+		expect(tip()?.textContent).toContain("Hold the tab");
+		await act(async () => {
+			document.dispatchEvent(
+				new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+			);
+		});
+		expect(sheet()).toBeNull();
+		expect(localStorage.getItem(TOUR_KEY)).toBe("done");
+	});
+
+	it("ends for good when the washed-out page is tapped", async () => {
+		await show(<PhoneAppHandle appId="helpdesk" />);
+		await waitForTour();
+		await act(async () =>
+			document
+				.querySelector<HTMLButtonElement>("[data-fl-handle-tour-scrim]")
+				?.click(),
+		);
+		expect(overlay()).toBeNull();
+		expect(sheet()).toBeNull();
+
+		await act(async () => root.unmount());
+		root = createRoot(container);
+		await show(<PhoneAppHandle appId="helpdesk" />);
+		await waitForTour();
+		expect(overlay()).toBeNull();
+	});
+
+	it("counts finding the handle alone as seen", async () => {
+		await show(<PhoneAppHandle appId="helpdesk" />);
+		await act(async () => handle()?.click());
+		await waitForTour();
+		expect(overlay()).toBeNull();
+		expect(tip()).toBeNull();
+		expect(localStorage.getItem(TOUR_KEY)).toBe("done");
 	});
 });
 

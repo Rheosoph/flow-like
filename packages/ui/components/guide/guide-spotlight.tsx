@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
-interface IRect {
+/** A guide target's box on screen, a few pixels larger than the control, with its corner radius. */
+export interface IRect {
 	readonly top: number;
 	readonly left: number;
 	readonly width: number;
@@ -54,7 +55,7 @@ function sameRect(a: IRect | null, b: IRect | null): boolean {
 }
 
 /** Follows the element with `data-guide={target}`, wherever and whenever it renders. */
-function useTargetRect(target: string | undefined): IRect | null {
+export function useGuideTargetRect(target: string | undefined): IRect | null {
 	const [rect, setRect] = useState<IRect | null>(null);
 	const last = useRef<IRect | null>(null);
 
@@ -95,7 +96,7 @@ export function GuideSpotlight({
 	target,
 	tag,
 }: Readonly<{ target?: string; tag?: string }>) {
-	const rect = useTargetRect(target);
+	const rect = useGuideTargetRect(target);
 	const ringRef = useRef<HTMLDivElement>(null);
 	const shown = rect !== null;
 
@@ -124,6 +125,7 @@ export function GuideSpotlight({
 				easing: "ease-in-out",
 			},
 		);
+		animation.finished.catch(() => {});
 		return () => animation.cancel();
 	}, [shown]);
 

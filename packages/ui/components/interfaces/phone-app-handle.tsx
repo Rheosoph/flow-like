@@ -36,6 +36,12 @@ import {
 	writeHandleSpot,
 } from "./app-handle-spot";
 import {
+	APP_HANDLE_GUIDE_TARGET,
+	HandleTourPointer,
+	HandleTourTip,
+	useHandleTour,
+} from "./phone-app-handle-tour";
+import {
 	AppIdentityBlock,
 	AppLinkRows,
 	PageRows,
@@ -414,7 +420,20 @@ export function PhoneAppHandle({
 	const markRefs = useRef(new Map<HandleSpot, HTMLSpanElement>());
 	const currentGhost = useRef<HTMLButtonElement | null>(null);
 
-	const close = useCallback(() => setOpen(false), []);
+	const tour = useHandleTour(open || moving);
+	const { opened, closed, finish: finishTour } = tour;
+	const edge = !isEar(spot);
+
+	const changeOpen = useCallback(
+		(next: boolean) => {
+			setOpen(next);
+			if (next) opened();
+			else closed();
+		},
+		[opened, closed],
+	);
+	const openSheet = useCallback(() => changeOpen(true), [changeOpen]);
+	const close = useCallback(() => changeOpen(false), [changeOpen]);
 	const pick = usePagePick(close, onNavigateRoute);
 	const stopMoving = useCallback(() => {
 		setMoving(false);
@@ -429,14 +448,16 @@ export function PhoneAppHandle({
 		[appId, stopMoving],
 	);
 	const startMoving = useCallback(() => {
+		finishTour();
 		setOpen(false);
 		setMoving(true);
-	}, []);
+	}, [finishTour]);
 
 	const gesture = useHandleGesture({
 		inward: inwardOf(spot),
-		onOpen: () => setOpen(true),
+		onOpen: openSheet,
 		onHold: (point) => {
+			finishTour();
 			setMoving(true);
 			setDragPoint(point);
 		},
@@ -471,6 +492,7 @@ export function PhoneAppHandle({
 			<button
 				type="button"
 				data-fl-app-handle={spot}
+				data-guide={APP_HANDLE_GUIDE_TARGET}
 				aria-haspopup="dialog"
 				aria-label={
 					attention
@@ -489,6 +511,14 @@ export function PhoneAppHandle({
 			>
 				<HandleMark spot={spot} attention={attention} />
 			</button>
+			{tour.phase === "point" && (
+				<HandleTourPointer
+					appName={name}
+					edge={edge}
+					onShow={openSheet}
+					onDismiss={finishTour}
+				/>
+			)}
 			{moving && (
 				<PlacementLayer
 					spots={availableHandleSpots(hasEars)}
@@ -504,7 +534,7 @@ export function PhoneAppHandle({
 			)}
 			<PhoneSheet
 				open={open}
-				onOpenChange={setOpen}
+				onOpenChange={changeOpen}
 				title={name}
 				onCloseAutoFocus={(event) => {
 					if (!moving) return;
@@ -527,10 +557,17 @@ export function PhoneAppHandle({
 					</span>
 				</button>
 				<PhoneSheetSeparator />
+				{tour.phase === "sheet" && (
+					<HandleTourTip edge={edge} onDone={finishTour} />
+				)}
 				<ShellLink
 					href="/"
 					onClick={close}
-					className={cn(PHONE_ROW, "font-semibold")}
+					className={cn(
+						PHONE_ROW,
+						"font-semibold",
+						tour.phase === "sheet" && "ring-2 ring-primary",
+					)}
 				>
 					<ArrowLeft aria-hidden />
 					<span className="flex-1">

@@ -26,6 +26,15 @@
 				"edgeLeft": "",
 				"edgeRight": ""
 			},
+			"tour": {
+				"bodyEar": "",
+				"bodyEdge": "",
+				"dismiss": "",
+				"show": "",
+				"tipEar": "",
+				"tipEdge": "",
+				"title": ""
+			},
 			"trigger": "",
 			"unnamed": ""
 		},

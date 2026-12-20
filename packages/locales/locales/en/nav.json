@@ -26,6 +26,15 @@
 				"edgeLeft": "Left edge",
 				"edgeRight": "Right edge"
 			},
+			"tour": {
+				"bodyEar": "{{app}} fills the screen. Tap the dots up here for its pages and to get back to Flow-Like.",
+				"bodyEdge": "{{app}} fills the screen. Tap the tab on the edge for its pages and to get back to Flow-Like.",
+				"dismiss": "Got it",
+				"show": "Show me",
+				"tipEar": "Back to Flow-Like takes you home. Hold the dots to move them out of the way.",
+				"tipEdge": "Back to Flow-Like takes you home. Hold the tab to move it out of the way.",
+				"title": "Your way back"
+			},
 			"trigger": "{{app}}: pages and details",
 			"unnamed": "This app"
 		},

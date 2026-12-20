@@ -9,25 +9,34 @@
 			"theme": ""
 		},
 		"app": {
-			"about": "",
-			"allApps": "",
-			"back": "",
-			"handle": "",
-			"handleNeedsYou": "",
-			"home": "",
-			"move": "",
-			"moveCancel": "",
-			"moveHint": "",
-			"moveTitle": "",
-			"pages": "",
+			"about": "Über diese App",
+			"allApps": "Alle meine Apps",
+			"back": "Zurück zu Flow-Like",
+			"handle": "{{app}}: Menü",
+			"handleNeedsYou": "{{app}}: Menü, etwas braucht dich",
+			"home": "Startseite",
+			"move": "Diesen Knopf verschieben",
+			"moveCancel": "Abbrechen",
+			"moveHint": "{{app}} merkt sich diese Stelle auf diesem Handy.",
+			"moveTitle": "Leg ihn dort ab, wo er nicht stört",
+			"pages": "Seiten",
 			"spot": {
-				"earLeft": "",
-				"earRight": "",
-				"edgeLeft": "",
-				"edgeRight": ""
+				"earLeft": "Oben links",
+				"earRight": "Oben rechts",
+				"edgeLeft": "Linker Rand",
+				"edgeRight": "Rechter Rand"
 			},
-			"trigger": "",
-			"unnamed": ""
+			"tour": {
+				"bodyEar": "{{app}} füllt den ganzen Bildschirm. Tippe oben auf die Punkte für die Seiten der App und den Weg zurück zu Flow-Like.",
+				"bodyEdge": "{{app}} füllt den ganzen Bildschirm. Tippe auf die Lasche am Rand für die Seiten der App und den Weg zurück zu Flow-Like.",
+				"dismiss": "Verstanden",
+				"show": "Zeig's mir",
+				"tipEar": "„Zurück zu Flow-Like“ bringt dich nach Hause. Halte die Punkte gedrückt, um sie aus dem Weg zu schieben.",
+				"tipEdge": "„Zurück zu Flow-Like“ bringt dich nach Hause. Halte die Lasche gedrückt, um sie aus dem Weg zu schieben.",
+				"title": "Dein Weg zurück"
+			},
+			"trigger": "{{app}}: Seiten und Details",
+			"unnamed": "Diese App"
 		},
 		"apps": {
 			"new": "",
