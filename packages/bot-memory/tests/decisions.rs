@@ -118,6 +118,8 @@ fn fact(id: &str, text: &str, seq: u64) -> Fact {
             quote: text.into(),
             at,
             partial: false,
+            chat: None,
+            trust: None,
         }],
         segment_id: None,
         source: FactSource::UserStated,

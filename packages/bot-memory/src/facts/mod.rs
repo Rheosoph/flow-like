@@ -91,6 +91,10 @@ impl FactKind {
 pub struct Evidence {
     pub seq: Seq,
     pub message_id: String,
+    /// The further chat whose positions `seq` counts. `None` is the owner's main chat, or the
+    /// room that holds the fact table.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speaker: Option<Speaker>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -102,6 +106,9 @@ pub struct Evidence {
     /// Merged in from a fact that said less: it backs only part of the text.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub partial: bool,
+    /// The trust it carried when recorded, for chats that cannot read its history.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trust: Option<FactSource>,
 }
 
 impl Evidence {
@@ -114,7 +121,27 @@ impl Evidence {
             None => Pointer::Message(self.seq),
         }
     }
+
+    /// Whether `seq` is a position in `chat`'s history (`None`: the main chat or the room).
+    pub fn is_in(&self, chat: Option<&str>) -> bool {
+        self.chat.as_deref() == chat
+    }
+
+    /// The `evidence_seqs` token: `4812` in the main chat, `c<chat>:4812` in a further chat.
+    pub fn token(&self) -> String {
+        evidence_token(self.chat.as_deref(), self.seq)
+    }
 }
+
+pub(crate) fn evidence_token(chat: Option<&str>, seq: Seq) -> String {
+    match chat {
+        Some(chat) => format!("c{chat}:{seq}"),
+        None => seq.to_string(),
+    }
+}
+
+/// What a fact line shows instead of a `#seq` pointer for evidence from another chat.
+pub const OTHER_CHAT: &str = "another chat";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Fact {
@@ -229,8 +256,57 @@ impl Fact {
             .unwrap_or_else(|| self.observed_at())
     }
 
+    /// The latest evidence: the highest position of each chat, then the latest of those by time.
     pub fn newest_evidence(&self) -> Option<&Evidence> {
-        self.evidence.iter().max_by_key(|evidence| evidence.seq)
+        let mut newest: Vec<&Evidence> = Vec::new();
+        for evidence in &self.evidence {
+            match newest.iter_mut().find(|known| known.chat == evidence.chat) {
+                Some(known) if known.seq <= evidence.seq => *known = evidence,
+                Some(_) => {}
+                None => newest.push(evidence),
+            }
+        }
+        newest.into_iter().max_by_key(|evidence| evidence.at)
+    }
+
+    /// The evidence with the highest position in `chat`.
+    pub fn newest_evidence_in(&self, chat: Option<&str>) -> Option<&Evidence> {
+        self.evidence
+            .iter()
+            .filter(|evidence| evidence.is_in(chat))
+            .max_by_key(|evidence| evidence.seq)
+    }
+
+    /// The pointer a line in `chat` shows: a `#seq` there, [`OTHER_CHAT`] for evidence only
+    /// from other chats, `-` without evidence.
+    pub fn pointer_in(&self, chat: Option<&str>) -> String {
+        match self.newest_evidence_in(chat) {
+            Some(evidence) => evidence.pointer().to_string(),
+            None if self.evidence.is_empty() => "-".to_string(),
+            None => OTHER_CHAT.to_string(),
+        }
+    }
+
+    /// The chat a candidate's evidence is in; candidates come from one conversation.
+    pub(crate) fn evidence_chat(&self) -> Option<&str> {
+        self.evidence
+            .first()
+            .and_then(|evidence| evidence.chat.as_deref())
+    }
+
+    /// Marks a candidate learned in the further chat `chat`: its evidence positions and
+    /// segment id count there.
+    pub(crate) fn place_in_chat(&mut self, chat: &str) {
+        for evidence in &mut self.evidence {
+            if evidence.chat.is_none() {
+                evidence.chat = Some(chat.to_string());
+            }
+        }
+        if let Some(segment) = self.segment_id.as_mut()
+            && !segment.starts_with('c')
+        {
+            *segment = format!("c{chat}:{segment}");
+        }
     }
 
     /// Whether the fact is a subject or object edge of `entity`.
@@ -247,19 +323,46 @@ impl Fact {
         }
     }
 
+    /// Evidence positions in the main chat (or the room that holds the fact table).
     pub fn evidence_seqs(&self) -> Vec<Seq> {
-        let mut seqs: Vec<Seq> = self.evidence.iter().map(|evidence| evidence.seq).collect();
+        self.evidence_seqs_in(None)
+    }
+
+    /// Evidence positions in `chat`'s history.
+    pub fn evidence_seqs_in(&self, chat: Option<&str>) -> Vec<Seq> {
+        let mut seqs: Vec<Seq> = self
+            .evidence
+            .iter()
+            .filter(|evidence| evidence.is_in(chat))
+            .map(|evidence| evidence.seq)
+            .collect();
         seqs.sort_unstable();
         seqs.dedup();
         seqs
     }
 
-    /// `- [f_k3j2h1g0f9e8 · #4812 · 2026-10-03 · user] The user prefers tea.`
-    pub fn line(&self, tz: Tz) -> String {
-        let pointer = self
-            .newest_evidence()
-            .map(|evidence| evidence.pointer().to_string())
-            .unwrap_or_else(|| "-".to_string());
+    /// The `evidence_seqs` column: `,4812,c<chat>:12,`, matched with `LIKE '%,<token>,%'`.
+    pub(crate) fn evidence_tokens(&self) -> String {
+        let mut main: Vec<Seq> = Vec::new();
+        let mut chats: Vec<String> = Vec::new();
+        for evidence in &self.evidence {
+            match evidence.chat {
+                None => main.push(evidence.seq),
+                Some(_) => chats.push(evidence.token()),
+            }
+        }
+        main.sort_unstable();
+        main.dedup();
+        chats.sort_unstable();
+        chats.dedup();
+        let tokens: Vec<String> = main.iter().map(ToString::to_string).chain(chats).collect();
+        format!(",{},", tokens.join(","))
+    }
+
+    /// `- [f_k3j2h1g0f9e8 · #4812 · 2026-10-03 · user] The user prefers tea.` as read in `chat`:
+    /// evidence from another chat shows no position there.
+    pub fn line(&self, tz: Tz, chat: Option<&str>) -> String {
+        let pointer = self.pointer_in(chat);
         let mut line = format!(
             "- [{} · {pointer} · {} · {}",
             self.id,
@@ -699,11 +802,13 @@ fn validate_fact(
         evidence.push(Evidence {
             seq,
             message_id: item.message_id.clone(),
+            chat: None,
             speaker: part.is_none().then(|| item.speaker.clone()).flatten(),
             part,
             quote: strip_links(&truncate_chars(&one_line(&cited.quote), MAX_QUOTE_CHARS)),
             at: item.created_at,
             partial: false,
+            trust: Some(evidence_trust(item.role, part)),
         });
     }
     let Some(evidence_trust) = trust else {
@@ -1004,7 +1109,7 @@ mod tests {
         assert_eq!(fact.segment_id.as_deref(), Some("s0-10-11"));
         assert!(fact.id.starts_with("f_") && fact.id.len() == 14);
         assert!(
-            fact.line(tz())
+            fact.line(tz(), None)
                 .starts_with(&format!("- [{} · #10 · 2026-09-24 · user]", fact.id))
         );
     }
@@ -1123,7 +1228,7 @@ mod tests {
         let restored: Fact = serde_json::from_str(&saved).unwrap();
         assert!(
             restored
-                .line(tz())
+                .line(tz(), None)
                 .contains("speaker {\"id\":\"alice\",\"name\":\"Alice\"}")
         );
         assert_eq!(

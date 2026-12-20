@@ -47,6 +47,9 @@ pub struct SessionOptions {
     pub model: Option<String>,
     /// Groups keep their history and learned statements apart from the owner's direct chat.
     pub room_key: Option<String>,
+    /// A further 1:1 chat with the owner keeps its own history positions, summaries and state,
+    /// and reads and writes the owner's facts and entities. Ignored for a room.
+    pub chat_key: Option<String>,
     /// Whether this group may recall the owner's private facts.
     pub use_owner_memory: bool,
     /// Group sources whose saved facts the host permits this conversation to recall.
@@ -63,6 +66,7 @@ impl SessionOptions {
             mine_after: 6,
             model: None,
             room_key: None,
+            chat_key: None,
             use_owner_memory: false,
             shared_room_keys: Vec::new(),
         }
@@ -170,11 +174,14 @@ impl MemorySession {
     ) -> Self {
         let llm = Arc::new(SwitchLlm::new(llm));
         let embedder = Arc::new(SwitchEmbedder::new(embedder));
-        let stores = match options.room_key.as_deref() {
-            Some(key) => {
+        let stores = match (options.room_key.as_deref(), options.chat_key.as_deref()) {
+            (Some(key), _) => {
                 MemoryStores::open_room(connection, embedder.clone(), write_options, key).await
             }
-            None => MemoryStores::open(connection, embedder.clone(), write_options).await,
+            (None, Some(key)) => {
+                MemoryStores::open_chat(connection, embedder.clone(), write_options, key).await
+            }
+            (None, None) => MemoryStores::open(connection, embedder.clone(), write_options).await,
         }
         .with_recall_sources(options.use_owner_memory, &options.shared_room_keys)
         .await;
@@ -421,7 +428,13 @@ impl MemorySession {
             }
         };
         laps.lap("compact");
-        let state = self.engine.stores().state.load().await?;
+        let stores = self.engine.stores();
+        let (state, shared) =
+            flow_like_types::tokio::join!(stores.state.load(), stores.refresh_shared());
+        if let Err(error) = shared {
+            tracing::warn!("Refreshing the owner's shared facts failed: {error:#}");
+        }
+        let state = state?;
         laps.lap("state");
         let mut items = self
             .engine
@@ -464,7 +477,6 @@ impl MemorySession {
             radius_m: None,
             area: None,
         };
-        let stores = self.engine.stores();
         let owner_budget = if stores.shared_facts.is_empty() {
             self.options.budget.about_state
         } else {
@@ -525,6 +537,7 @@ impl MemorySession {
                 open_task_seqs: request.open_task_seqs,
                 masking: &plan.masking,
                 facts: &facts,
+                chat: stores.facts.chat(),
                 user_message: &user_message,
                 timezone: self.options.timezone,
             },

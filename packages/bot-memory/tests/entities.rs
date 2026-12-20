@@ -348,6 +348,8 @@ async fn maintenance_gives_old_facts_entities_and_drops_unused_ones() {
                 quote: text.into(),
                 at: now,
                 partial: false,
+                chat: None,
+                trust: None,
             }],
             segment_id: None,
             source: FactSource::UserStated,

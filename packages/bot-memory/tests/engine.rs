@@ -550,6 +550,8 @@ fn stored(
             quote: text.into(),
             at: said,
             partial: false,
+            chat: None,
+            trust: None,
         }],
         segment_id: None,
         source: FactSource::UserStated,
@@ -707,6 +709,8 @@ async fn deletions_recompute_trust_from_the_remaining_evidence() {
         quote: quote.into(),
         at: now,
         partial: false,
+        chat: None,
+        trust: None,
     };
     let mut hours = stored(
         "f_hours000001",

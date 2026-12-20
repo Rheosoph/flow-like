@@ -725,11 +725,13 @@ mod tests {
         claim.evidence.push(crate::facts::Evidence {
             seq: 3,
             message_id: "m3".into(),
+            chat: None,
             speaker: Some(Speaker::new("acct_1").with_name("Ana")),
             part: None,
             quote: "I live in Berlin".into(),
             at: now,
             partial: false,
+            trust: None,
         });
         resolver.attach(&mut claim, &Declared::new(&[]));
         let participant = resolver.live(claim.subject_id.as_ref().unwrap()).unwrap();

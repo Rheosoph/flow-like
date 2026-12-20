@@ -54,6 +54,9 @@ pub struct EvidenceView {
     pub at: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub speaker: Option<crate::model::Speaker>,
+    /// An opaque further-chat scope: `seq` counts in that chat, not in the main chat.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chat: Option<String>,
 }
 
 /// A fact as the memory tab shows it.
@@ -173,6 +176,7 @@ impl From<Fact> for FactView {
                     quote: evidence.quote,
                     at: evidence.at.to_rfc3339(),
                     speaker: evidence.speaker,
+                    chat: evidence.chat,
                 })
                 .collect(),
             conversation_scope: None,
@@ -424,11 +428,16 @@ impl FactAdmin {
             })
     }
 
-    /// Clears direct and room memories while keeping their revisions, so prepared drafts
-    /// cannot restore the removed content.
+    /// Clears direct, further-chat and room memories while keeping their revisions, so
+    /// prepared drafts cannot restore the removed content.
     pub async fn reset(&self) -> Result<()> {
         for room in self.room_engines().await? {
             room.reset(Utc::now()).await?;
+        }
+        if self.engine.stores().room_scope().is_none() {
+            for chat in self.engine.stores().chats(Arc::new(Offline)).await? {
+                Self::over(chat).engine.reset(Utc::now()).await?;
+            }
         }
         self.engine.reset(Utc::now()).await
     }

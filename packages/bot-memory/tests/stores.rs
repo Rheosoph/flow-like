@@ -91,6 +91,8 @@ fn fact(id: &str, text: &str, kind: FactKind, subject: &str, seqs: &[Seq], on: i
                 quote: text.chars().take(40).collect(),
                 at: day(on),
                 partial: false,
+                chat: None,
+                trust: None,
             })
             .collect(),
         segment_id: None,

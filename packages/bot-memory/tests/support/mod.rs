@@ -191,6 +191,7 @@ impl Harness {
                 open_task_seqs: &self.open_tasks,
                 masking: &plan.masking,
                 facts: &facts,
+                chat: None,
                 user_message,
                 timezone: tz(),
             },

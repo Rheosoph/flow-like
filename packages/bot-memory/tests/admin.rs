@@ -42,6 +42,8 @@ fn fact(id: &str, text: &str, seq: Seq) -> Fact {
             quote: text.into(),
             at: now(),
             partial: false,
+            chat: None,
+            trust: None,
         }],
         segment_id: None,
         source: FactSource::UserStated,
