@@ -29,6 +29,10 @@ mock.module("@flow-like/locales", () => ({
 const { createRoot } = await import("react-dom/client");
 const { BotTasksView } = await import("./bot-tasks");
 const { TriggerPill } = await import("./conversation-note");
+const { QueryClient, QueryClientProvider } = await import(
+	"@tanstack/react-query"
+);
+const { BackendContext } = await import("../../state/backend-state");
 
 function task(patch: Partial<IBotTask>): IBotTask {
 	return {
@@ -327,28 +331,36 @@ describe("TriggerPill", () => {
 	test("an email names its sender, and a click shows the mail", async () => {
 		await act(async () =>
 			root.render(
-				createElement(TriggerPill, {
-					trigger: {
-						type: "trigger",
-						id: "tk-3",
-						refId: "mail-1",
-						text: "Answer this mail",
-						createdAt: new Date().toISOString(),
-						time: Date.now(),
-						source: "email",
-						title: "Invoice 42",
-						payload: {
-							from: [{ name: "Anna", email: "anna@example.com" }],
-							to: [{ name: "", email: "bot@example.com" }],
-							recipient: "bot+ERP-A7b@example.com",
-							recipient_tag: "ERP-A7b",
-							subject: "Invoice 42",
-							text: "Please pay by Friday.",
-							authenticated: false,
-							attachments: [{ name: "invoice.pdf", size: 2048 }],
-						},
-					},
-				}),
+				createElement(
+					QueryClientProvider,
+					{ client: new QueryClient() },
+					createElement(
+						BackendContext.Provider,
+						{ value: { storageState: {} } as never },
+						createElement(TriggerPill, {
+							trigger: {
+								type: "trigger",
+								id: "tk-3",
+								refId: "mail-1",
+								text: "Answer this mail",
+								createdAt: new Date().toISOString(),
+								time: Date.now(),
+								source: "email",
+								title: "Invoice 42",
+								payload: {
+									from: [{ name: "Anna", email: "anna@example.com" }],
+									to: [{ name: "", email: "bot@example.com" }],
+									recipient: "bot+ERP-A7b@example.com",
+									recipient_tag: "ERP-A7b",
+									subject: "Invoice 42",
+									text: "Please pay by Friday.",
+									authenticated: false,
+									attachments: [{ name: "invoice.pdf", size: 2048 }],
+								},
+							},
+						}),
+					),
+				),
 			),
 		);
 		const pill = container.querySelector('[data-slot="trigger-pill"] button');

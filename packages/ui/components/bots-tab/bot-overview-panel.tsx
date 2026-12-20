@@ -58,7 +58,7 @@ import type { DockPanelLayout } from "./crew-split-layout";
 import { BOTS_ROUTE } from "./dock-selection";
 import { hasFixedLocation } from "./editor/bot-draft";
 import { useDuplicateBot } from "./editor/use-bot-editor-submit";
-import { BotMailPane } from "./bot-mail";
+import { BotMailPane } from "./mail/bot-mail-pane";
 import { SwipeBackLayer } from "./swipe-back-layer";
 
 type Place = Exclude<BotPanelTab, "details">;
@@ -341,7 +341,7 @@ function PlacePane({
 	if (place === "data" && bot)
 		return <BotDataPane key={bot.id} bot={bot} name={name} />;
 	if (place === "mail" && bot)
-		return <BotMailPane key={bot.id} bot={bot} />;
+		return <BotMailPane key={bot.id} bot={bot} name={name} />;
 	if (place === "computer" && bot)
 		return <BotComputerPane key={bot.id} bot={bot} name={name} />;
 	return null;

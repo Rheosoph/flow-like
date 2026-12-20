@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import type { ConversationTrigger } from "./fold-entries";
+import { personAddress } from "./mail/mail-model";
 import {
-	addressLabel,
 	channelFacts,
-	mailFacts,
 	payloadText,
+	triggerMail,
 	triggerModelText,
 	triggerPreview,
 	webhookFacts,
@@ -24,9 +24,9 @@ function trigger(patch: Partial<ConversationTrigger>): ConversationTrigger {
 	};
 }
 
-describe("mail facts", () => {
+describe("a trigger's mail", () => {
 	test("reads addresses, body, verification and kept files from the payload", () => {
-		const mail = mailFacts(
+		const mail = triggerMail(
 			trigger({
 				source: "email",
 				title: "Invoice",
@@ -44,26 +44,30 @@ describe("mail facts", () => {
 				},
 			}),
 		);
-		expect(mail).toEqual({
+		expect(mail).toMatchObject({
+			id: "t1",
+			direction: "in",
+			at: "2026-11-04T09:00:00.000Z",
 			from: [{ name: "Anna", email: "anna@example.com" }],
 			to: [{ email: "bot@example.com" }],
 			cc: [],
 			subject: "Invoice 42",
-			body: "Please pay.",
+			text: "Please pay.",
 			authenticated: true,
 			attachments: [
-				{ name: "a.pdf", size: 10 },
-				{ name: "big.zip", skipped: "too large" },
+				{ name: "a.pdf", size: 10, embedded: false },
+				{ name: "big.zip", skipped: "too large", embedded: false },
 			],
 		});
-		expect(addressLabel(mail?.from[0] ?? { email: "" })).toBe(
+		expect(mail?.deliveredTo).toBeUndefined();
+		expect(personAddress(mail?.from[0] ?? { email: "" })).toBe(
 			"Anna <anna@example.com>",
 		);
 	});
 
 	test("other sources and payload-less mails have none", () => {
-		expect(mailFacts(trigger({}))).toBeNull();
-		expect(mailFacts(trigger({ source: "email" }))).toBeNull();
+		expect(triggerMail(trigger({}))).toBeNull();
+		expect(triggerMail(trigger({ source: "email" }))).toBeNull();
 	});
 
 	test("a tagged delivery keeps its project ID in the bot input and out of an empty body preview", () => {
@@ -77,7 +81,7 @@ describe("mail facts", () => {
 				text: "",
 			},
 		});
-		expect(mailFacts(mail)?.taggedRecipient).toBe("bot+ERP-A7b@example.com");
+		expect(triggerMail(mail)?.deliveredTo).toBe("bot+ERP-A7b@example.com");
 		expect(triggerModelText(mail)).toContain('"recipient_tag":"ERP-A7b"');
 		expect(triggerPreview(mail)).toBe("");
 	});
