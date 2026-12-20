@@ -229,10 +229,10 @@ export function LaunchPath({
 		<div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1.9fr)_minmax(0,1fr)]">
 			<div>
 				<div className="mb-4 flex items-center gap-3">
-					<span className="text-xs uppercase tracking-wider text-muted-foreground">
+					<span className="shrink-0 whitespace-nowrap text-xs uppercase tracking-wider text-muted-foreground">
 						{t("launchProgress", "Launch progress")}
 					</span>
-					<span className="text-xs text-muted-foreground">
+					<span className="min-w-0 text-xs text-muted-foreground">
 						{anyHidden
 							? t(
 									"someStagesAreHiddenFromYourRole",
@@ -250,7 +250,7 @@ export function LaunchPath({
 									)}
 					</span>
 					{!anyHidden && (
-						<div className="ml-auto w-40">
+						<div className="ml-auto min-w-10 max-w-40 flex-1">
 							<Meter value={completed} total={stageStates.length} />
 						</div>
 					)}
