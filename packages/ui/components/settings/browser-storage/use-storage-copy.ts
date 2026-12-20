@@ -204,6 +204,13 @@ export function useStorageCopy(): StorageCopy {
 						"Pinned apps and visibility preferences.",
 					),
 				},
+				configNav: {
+					label: t("storageStoreConfigNav", "App section tabs"),
+					description: t(
+						"storageStoreConfigNavDescription",
+						"Sections you pinned and opened lately in each app's settings.",
+					),
+				},
 				preferences: {
 					label: t("storageStorePreferences", "Preferences & session"),
 					description: t(
