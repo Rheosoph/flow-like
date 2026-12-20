@@ -2382,6 +2382,31 @@
 	"panel": {
 		"back": "Back to the chat",
 		"cancelTurn": "Cancel",
+		"card": {
+			"abilitiesIntro": "What {{name}} can use.",
+			"abilitiesMore": "{{list}} and {{rest}} more",
+			"activity": "Activity",
+			"approvalsIntro": "{{name}} asks you before it acts, except for what you allow here.",
+			"asking": "Asking other bots",
+			"autoHint": "Deleting data, changing settings and new sites still ask",
+			"back": "Back to {{name}}",
+			"changeAbilities": "Change abilities",
+			"channelsHint": "Microsoft Teams, Discord",
+			"edit": "Edit",
+			"encryption": "Encrypted chats",
+			"more": "More for {{name}}",
+			"noExchanges": "No bots yet",
+			"noProjects": "{{name}} doesn't work in any of your projects yet. Add projects in its settings.",
+			"none": "None",
+			"notSetUp": "Not set up",
+			"notifyHint": "What it sends on its own reaches you under its name",
+			"places": "{{name}}'s workspace",
+			"presence": "{{state}}, last seen {{when}}",
+			"projects": "In your projects",
+			"reach": "Reach",
+			"safety": "Safety",
+			"status": "Status"
+		},
 		"channels": {
 			"discord": {
 				"allow": "Only these channels",

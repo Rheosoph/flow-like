@@ -13,9 +13,9 @@ afterEach(async () => {
 });
 
 async function mountWhere(bot: ReturnType<typeof botOf>, seen?: number) {
-	const { WhereItRuns } = await import("./bot-details");
+	const { RunsOnRow } = await import("./bot-details");
 	const mounted = await mountWithBackend(
-		<WhereItRuns bot={bot} />,
+		<RunsOnRow bot={bot} />,
 		backendWith([
 			deviceRow("dev_a", {
 				display_name: "Berlin box",
@@ -27,7 +27,7 @@ async function mountWhere(bot: ReturnType<typeof botOf>, seen?: number) {
 	return mounted.container.textContent ?? "";
 }
 
-describe("Where it runs", () => {
+describe("where it runs", () => {
 	test("a Docker bot identifies its container host", async () => {
 		const text = await mountWhere(
 			botOf("b", { device_id: "dev_a", execution_mode: "docker" }),

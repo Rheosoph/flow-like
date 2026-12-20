@@ -2376,6 +2376,31 @@
 	"panel": {
 		"back": "Zurück zum Chat",
 		"cancelTurn": "Abbrechen",
+		"card": {
+			"abilitiesIntro": "Was {{name}} nutzen kann.",
+			"abilitiesMore": "{{list}} und {{rest}} weitere",
+			"activity": "Aktivität",
+			"approvalsIntro": "{{name}} fragt dich, bevor er handelt, außer bei dem, was du hier erlaubst.",
+			"asking": "Andere Bots fragen",
+			"autoHint": "Daten löschen, Einstellungen ändern und neue Websites fragen weiterhin nach",
+			"back": "Zurück zu {{name}}",
+			"changeAbilities": "Fähigkeiten ändern",
+			"channelsHint": "Microsoft Teams, Discord",
+			"edit": "Bearbeiten",
+			"encryption": "Verschlüsselte Chats",
+			"more": "Mehr zu {{name}}",
+			"noExchanges": "Noch keine Bots",
+			"noProjects": "{{name}} arbeitet noch in keinem deiner Projekte. Füge Projekte in seinen Einstellungen hinzu.",
+			"none": "Keine",
+			"notSetUp": "Nicht eingerichtet",
+			"notifyHint": "Was er von sich aus sendet, erreicht dich unter seinem Namen",
+			"places": "Arbeitsbereich von {{name}}",
+			"presence": "{{state}}, zuletzt gesehen {{when}}",
+			"projects": "In deinen Projekten",
+			"reach": "Erreichbarkeit",
+			"safety": "Sicherheit",
+			"status": "Status"
+		},
 		"channels": {
 			"discord": {
 				"allow": "Nur diese Kanäle",

@@ -2376,6 +2376,31 @@
 	"panel": {
 		"back": "",
 		"cancelTurn": "",
+		"card": {
+			"abilitiesIntro": "",
+			"abilitiesMore": "",
+			"activity": "",
+			"approvalsIntro": "",
+			"asking": "",
+			"autoHint": "",
+			"back": "",
+			"changeAbilities": "",
+			"channelsHint": "",
+			"edit": "",
+			"encryption": "",
+			"more": "",
+			"noExchanges": "",
+			"noProjects": "",
+			"none": "",
+			"notSetUp": "",
+			"notifyHint": "",
+			"places": "",
+			"presence": "",
+			"projects": "",
+			"reach": "",
+			"safety": "",
+			"status": ""
+		},
 		"channels": {
 			"discord": {
 				"allow": "",

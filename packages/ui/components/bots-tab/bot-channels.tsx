@@ -305,6 +305,16 @@ function ChannelLinks({
 	);
 }
 
+/** Whether this host can connect a bot to Teams or Discord, or list the chats it was added to. */
+export function useChannelsAvailable(): boolean {
+	const backend = useBackend();
+	return Boolean(
+		backend.botState?.getTeams ||
+			backend.botState?.listChannelLinks ||
+			backend.botDiscordState,
+	);
+}
+
 /** Microsoft Teams, Discord and the chats outside people reached the bot from. */
 export function BotChannels({
 	bot,
@@ -317,13 +327,10 @@ export function BotChannels({
 	const backend = useBackend();
 	const hasTeams = Boolean(backend.botState?.getTeams);
 	const hasLinks = Boolean(backend.botState?.listChannelLinks);
-	if (!hasTeams && !hasLinks && !backend.botDiscordState) return null;
+	if (!useChannelsAvailable()) return null;
 	return (
 		<section className="flex flex-col gap-3" data-slot="bot-channels">
-			<h3 className="text-xs text-muted-foreground">
-				{t("panel.channels.title", "Channels")}
-			</h3>
-			<p className="text-xs text-muted-foreground">
+			<p className="px-1 text-sm leading-relaxed text-muted-foreground">
 				{t(
 					"panel.channels.guestNote",
 					"People in these chats are guests. The bot cannot use your memory or your apps there, and tool approvals come to you.",

@@ -16,10 +16,10 @@ import { IdentityProfileContent } from "../ui/user-identity";
 import type { BotPanelActions } from "./bot-details";
 import { BotOverviewPanel } from "./bot-overview-panel";
 import {
-	type BotPanelTab,
+	type BotPanelPage,
 	DEFAULT_BOT_PANEL_TAB,
 	botPanelTabs,
-	shownBotPanelTab,
+	shownBotPanelPage,
 } from "./bot-panel-tabs";
 import { isSelfPrincipal } from "./crew-model";
 import {
@@ -60,8 +60,7 @@ function OwnBotInfo({
 	const { t } = useTranslation("bots");
 	const panelId = useId();
 	const view = useChatBotView(chatBotIdOf(bot));
-	const tabs = botPanelTabs(view);
-	const [tab, setTab] = useState<BotPanelTab>(DEFAULT_BOT_PANEL_TAB);
+	const [page, setPage] = useState<BotPanelPage>(DEFAULT_BOT_PANEL_TAB);
 	const showInDock = useShowInDock();
 	const chatLabel = t("crew.memberInfo.openChat", "Chat with {{name}}", {
 		name: view.name,
@@ -71,10 +70,10 @@ function OwnBotInfo({
 			id={panelId}
 			view={view}
 			layout="sheet"
-			tabs={{
-				list: tabs,
-				shown: shownBotPanelTab(tab, tabs) ?? DEFAULT_BOT_PANEL_TAB,
-				onChange: setTab,
+			pages={{
+				places: botPanelTabs(view),
+				shown: shownBotPanelPage(page, view) ?? DEFAULT_BOT_PANEL_TAB,
+				onChange: setPage,
 			}}
 			actions={actions}
 			trailing={

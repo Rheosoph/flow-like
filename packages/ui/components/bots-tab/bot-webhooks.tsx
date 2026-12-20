@@ -334,9 +334,6 @@ export function BotWebhooks({ bot }: Readonly<{ bot: IBot }>) {
 	const onError = (error: Error) => toast.error(error.message);
 	return (
 		<section className="flex flex-col gap-3" data-slot="bot-webhooks">
-			<h3 className="text-xs text-muted-foreground">
-				{t("panel.webhooks.title", "Webhooks")}
-			</h3>
 			{issued && (
 				<IssuedCredentials issued={issued} onDone={() => setIssued(null)} />
 			)}

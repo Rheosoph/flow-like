@@ -1,7 +1,7 @@
 "use client";
 
 import { useTranslation } from "@flow-like/locales";
-import { Loader2Icon, XIcon } from "lucide-react";
+import { Loader2Icon, XIcon, ZapIcon } from "lucide-react";
 import { useId } from "react";
 import {
 	botAutoApproves,
@@ -13,12 +13,45 @@ import { isAutoApproveGrant } from "../../lib/tool-grant-scopes";
 import type { IBot, IBotToolGrant } from "../../state/backend-state/bot-state";
 import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
+import { PanelSwitchRow } from "./bot-panel-rows";
 import { useGrantLabel } from "./grant-labels";
 
 const isStanding = (grant: IBotToolGrant) =>
 	!grant.scope.startsWith("once:") &&
 	!grant.scope.startsWith("deny:") &&
 	!isAutoApproveGrant(grant);
+
+/** Whether the bot acts without asking and how many "Always allow" answers stand; `null` until read. */
+export function useBotGrantSummary(
+	botId: string,
+): { auto: boolean; standing: number } | null {
+	const grants = useBotToolGrants(botId).data;
+	if (!grants) return null;
+	return {
+		auto: botAutoApproves(grants),
+		standing: grants.filter(isStanding).length,
+	};
+}
+
+/** The card's switch for auto approval, with the short version of what still asks. */
+export function AutoApproveRow({ bot }: Readonly<{ bot: IBot }>) {
+	const { t } = useTranslation("bots");
+	const summary = useBotGrantSummary(bot.id);
+	const { mutate, isPending } = useSetBotAutoApprove();
+	return (
+		<PanelSwitchRow
+			icon={ZapIcon}
+			label={t("panel.grants.auto.title", "Approve automatically")}
+			hint={t(
+				"panel.card.autoHint",
+				"Deleting data, changing settings and new sites still ask",
+			)}
+			checked={summary?.auto ?? false}
+			disabled={!summary || isPending}
+			onCheckedChange={(enabled) => mutate({ botId: bot.id, enabled })}
+		/>
+	);
+}
 
 /** The bot's auto approval: everything a grant could allow, without asking. */
 function AutoApproveSwitch({
@@ -30,12 +63,12 @@ function AutoApproveSwitch({
 	const id = useId();
 	const { mutate, isPending } = useSetBotAutoApprove();
 	return (
-		<div className="flex items-start justify-between gap-3 rounded-lg bg-muted/60 px-3 py-2.5">
-			<div className="flex min-w-0 flex-col gap-0.5">
-				<label htmlFor={id} className="text-sm font-medium">
+		<div className="flex items-start justify-between gap-3 rounded-xl border bg-card px-3.5 py-3">
+			<div className="flex min-w-0 flex-col gap-1">
+				<label htmlFor={id} className="text-[0.9375rem] font-medium">
 					{t("panel.grants.auto.title", "Approve automatically")}
 				</label>
-				<p className="text-xs text-muted-foreground">
+				<p className="text-[0.8125rem] leading-relaxed text-muted-foreground">
 					{t(
 						"panel.grants.auto.description",
 						"{{name}} acts without asking you first. Deleting data, changing settings and, after reading the web, sending data to a site or reading from one you haven't allowed still ask.",
@@ -70,16 +103,13 @@ export function BotToolGrants({
 	const standing = grants.data.filter(isStanding);
 	return (
 		<section className="flex flex-col gap-3" data-slot="bot-tool-grants">
-			<h3 className="text-xs text-muted-foreground">
-				{t("panel.grants.title", "Allowed actions")}
-			</h3>
 			<AutoApproveSwitch
 				bot={bot}
 				name={name}
 				enabled={botAutoApproves(grants.data)}
 			/>
 			{standing.length === 0 ? (
-				<p className="text-sm text-muted-foreground">
+				<p className="px-1 text-sm text-muted-foreground">
 					{t(
 						"panel.grants.none",
 						"Nothing yet. {{name}} asks you before it acts, and you can tell it to stop asking.",
@@ -87,7 +117,7 @@ export function BotToolGrants({
 					)}
 				</p>
 			) : (
-				<ul className="flex flex-col gap-1.5">
+				<ul className="flex flex-col divide-y divide-border overflow-hidden rounded-xl border bg-card">
 					{standing.map((grant) => {
 						const revoking =
 							isPending &&
@@ -104,14 +134,14 @@ export function BotToolGrants({
 						return (
 							<li
 								key={`${grant.tool}\u0000${grant.scope}`}
-								className="flex items-center gap-2.5 rounded-lg bg-muted/60 py-1.5 pr-1.5 pl-3"
+								className="flex items-center gap-2.5 py-2 pr-1.5 pl-3.5"
 							>
 								<span className="flex min-w-0 flex-1 flex-col">
-									<span className="text-sm font-medium wrap-break-word">
+									<span className="text-[0.9375rem] wrap-break-word">
 										{label}
 									</span>
 									{grant.expires_at && (
-										<span className="text-xs text-muted-foreground">
+										<span className="text-[0.8125rem] text-muted-foreground">
 											{t(
 												"panel.grants.expires",
 												"Lapses on {{date}} if unused",
@@ -128,7 +158,7 @@ export function BotToolGrants({
 									type="button"
 									variant="ghost"
 									size="icon"
-									className="size-7 shrink-0 text-muted-foreground"
+									className="size-9 shrink-0 rounded-full text-muted-foreground"
 									disabled={revoking}
 									aria-label={revokeLabel}
 									title={revokeLabel}

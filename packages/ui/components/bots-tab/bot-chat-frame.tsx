@@ -14,10 +14,10 @@ import type { GlobalChatBotView } from "../global-chat/use-global-chat-bot";
 import type { BotPanelActions } from "./bot-details";
 import { BotOverviewPanel } from "./bot-overview-panel";
 import {
-	type BotPanelTab,
+	type BotPanelPage,
 	DEFAULT_BOT_PANEL_TAB,
 	botPanelTabs,
-	shownBotPanelTab,
+	shownBotPanelPage,
 } from "./bot-panel-tabs";
 import { BotPill } from "./bot-pill";
 import {
@@ -28,10 +28,10 @@ import {
 import { PaneResizeHandle, useStoredWidth } from "./pane-resize";
 import { SwipeBackLayer } from "./swipe-back-layer";
 
-/** The open tab of a bot's panel (`null` while it is closed) and how to change it. */
+/** The open page of a bot's panel (`null` while it is closed) and how to change it. */
 export interface BotPanelControl {
-	tab: BotPanelTab | null;
-	onTabChange: (tab: BotPanelTab | null) => void;
+	tab: BotPanelPage | null;
+	onTabChange: (tab: BotPanelPage | null) => void;
 }
 
 const PANEL_WIDTH_KEY = "flow-like:bots:panel-width";
@@ -150,7 +150,7 @@ export function BotChatFrame({
 	const panelId = useId();
 	const [frame, setFrame] = useState<HTMLDivElement | null>(null);
 	const tabs = botPanelTabs(view);
-	const tab = shownBotPanelTab(panel.tab, tabs);
+	const tab = shownBotPanelPage(panel.tab, view);
 	const covered = tab !== null && layout === "sheet";
 	const closePanel = () => panel.onTabChange(null);
 	const overview = (onClose: () => void) =>
@@ -159,7 +159,7 @@ export function BotChatFrame({
 				id={panelId}
 				view={view}
 				layout={layout}
-				tabs={{ list: tabs, shown: tab, onChange: panel.onTabChange }}
+				pages={{ places: tabs, shown: tab, onChange: panel.onTabChange }}
 				actions={actions}
 				trailing={covered ? end : undefined}
 				onClose={onClose}

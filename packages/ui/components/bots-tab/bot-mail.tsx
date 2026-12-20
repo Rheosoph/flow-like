@@ -84,7 +84,10 @@ function useAliasAvailability(
 }
 
 /** Claim, change and release the bot's own address in the Details tab. */
-export function BotEmailAddress({ botId }: Readonly<{ botId: string }>) {
+export function BotEmailAddress({
+	botId,
+	heading = true,
+}: Readonly<{ botId: string; heading?: boolean }>) {
 	const { t } = useTranslation("bots");
 	const address = useBotMailAddress(botId);
 	const claim = useClaimBotMailAddress();
@@ -117,9 +120,11 @@ export function BotEmailAddress({ botId }: Readonly<{ botId: string }>) {
 			className="flex flex-col gap-2.5"
 			aria-label={t("panel.mail.addressTitle", "Email address")}
 		>
-			<h3 className="text-sm font-medium">
-				{t("panel.mail.addressTitle", "Email address")}
-			</h3>
+			{heading && (
+				<h3 className="text-sm font-medium">
+					{t("panel.mail.addressTitle", "Email address")}
+				</h3>
+			)}
 			{address.data?.address ? (
 				<div className="flex items-center justify-between gap-2 rounded-lg border bg-muted/40 px-3 py-2">
 					<span className="min-w-0 truncate font-mono text-sm">

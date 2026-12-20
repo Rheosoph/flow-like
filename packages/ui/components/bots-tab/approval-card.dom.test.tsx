@@ -1066,7 +1066,6 @@ describe("BotToolGrants", () => {
 		];
 		await show(createElement(BotToolGrants, { bot, name: "Scout" }));
 		const text = container.textContent ?? "";
-		expect(text).toContain("Allowed actions");
 		expect(text).toContain("Run `git` on the command line");
 		expect(text).toContain("Send email to example.com");
 		expect(text).toContain("Open sites on github.com");

@@ -1,13 +1,10 @@
 "use client";
 
 import { useTranslation } from "@flow-like/locales";
-import { ArrowUpRightIcon, Loader2Icon } from "lucide-react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback } from "react";
 import { toast } from "sonner";
 import type { IBot } from "../../state/backend-state/bot-state";
-import { Button } from "../ui/button";
 import { workspaceFullViewRoute } from "./bot-workspace-panes";
 import {
 	type WorkspaceFailure,
@@ -15,15 +12,23 @@ import {
 	workspaceFailure,
 } from "./use-bot-workspace";
 
+/** Where the bot's workspace app opens, once it is set up, and how to set it up and go there. */
+export interface BotWorkspaceEntry {
+	/** Whether this host can offer a workspace for the bot. */
+	shown: boolean;
+	href?: string;
+	busy: boolean;
+	open: () => Promise<void>;
+}
+
 /**
- * The way into the bot's workspace app. Opening the panel never sets a workspace up; following
- * the link does, the same as opening Files or Data.
+ * The way into the bot's workspace app. Reading it never sets a workspace up; `open` does, the
+ * same as opening Files or Data.
  */
-export function BotWorkspaceLink({
-	bot,
-	name,
-	className,
-}: Readonly<{ bot: IBot; name: string; className?: string }>) {
+export function useBotWorkspaceEntry(
+	bot: IBot,
+	name: string,
+): BotWorkspaceEntry {
 	const { t } = useTranslation("bots");
 	const router = useRouter();
 	const { supported, query } = useBotWorkspace(bot.id, false);
@@ -61,38 +66,13 @@ export function BotWorkspaceLink({
 		else report(workspaceFailure(result.error));
 	}, [query, report, router]);
 
-	if (!supported) return null;
-	if (query.isError && workspaceFailure(query.error).kind !== "failed")
-		return null;
-
-	const label = t("panel.openWorkspace", "Open workspace");
-	const icon = query.isFetching ? (
-		<Loader2Icon className="size-3.5 animate-spin" aria-hidden />
-	) : (
-		<ArrowUpRightIcon className="size-3.5" aria-hidden />
-	);
 	const appId = query.data?.app_id;
-	if (appId) {
-		return (
-			<Button asChild variant="outline" size="sm" className={className}>
-				<Link href={workspaceFullViewRoute(appId)}>
-					{label}
-					{icon}
-				</Link>
-			</Button>
-		);
-	}
-	return (
-		<Button
-			type="button"
-			variant="outline"
-			size="sm"
-			className={className}
-			disabled={query.isFetching}
-			onClick={() => void open()}
-		>
-			{label}
-			{icon}
-		</Button>
-	);
+	return {
+		shown:
+			supported &&
+			!(query.isError && workspaceFailure(query.error).kind !== "failed"),
+		href: appId ? workspaceFullViewRoute(appId) : undefined,
+		busy: query.isFetching,
+		open,
+	};
 }

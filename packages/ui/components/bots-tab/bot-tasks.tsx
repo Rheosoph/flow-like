@@ -2,7 +2,6 @@
 
 import { useTranslation } from "@flow-like/locales";
 import {
-	AlarmClockIcon,
 	Loader2Icon,
 	MapPinIcon,
 	PauseIcon,
@@ -290,10 +289,6 @@ export function BotTasksView({
 	const { t } = useTranslation("bots");
 	return (
 		<section className="flex flex-col gap-3" data-slot="bot-tasks">
-			<h3 className="flex items-center gap-1.5 text-xs text-muted-foreground">
-				<AlarmClockIcon className="size-3.5" aria-hidden />
-				{t("panel.tasks.title", "Tasks")}
-			</h3>
 			<ul className="flex flex-col gap-1.5">
 				{tasks.map((task) => (
 					<TaskRow
@@ -325,6 +320,19 @@ export function BotTasksView({
 				</p>
 			)}
 		</section>
+	);
+}
+
+/** How many of the bot's scheduled tasks are on; `null` until read. */
+export function useBotActiveTaskCount(botId: string): number | null {
+	const tasks = useBotTasks(botId).data;
+	return useMemo(
+		() =>
+			tasks
+				? scheduledTasks(tasks).filter((task) => taskState(task) === "active")
+						.length
+				: null,
+		[tasks],
 	);
 }
 
