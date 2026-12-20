@@ -1,5 +1,4 @@
 "use client";
-import { SidebarTrigger } from "@flow-like/flow-like-ui";
 import { useTranslation } from "@flow-like/locales";
 import { createId } from "@paralleldrive/cuid2";
 import React, {
@@ -11,6 +10,7 @@ import React, {
 	useState,
 	useEffect,
 } from "react";
+import { SidebarTrigger } from "./sidebar";
 
 export type MobileHeaderControls = {
 	title?: React.ReactNode;
@@ -78,6 +78,11 @@ export const MobileHeaderProvider: React.FC<{
 	);
 };
 
+/** The controls of the page registered last, for a host that draws its own header. */
+export function useMobileHeaderControls(): MobileHeaderControls | null {
+	return useContext(MobileHeaderContext)?.active ?? null;
+}
+
 export function useMobileHeader(
 	controls?: MobileHeaderControls,
 	deps: React.DependencyList = [],
@@ -95,12 +100,12 @@ export function useMobileHeader(
 		return idRef.current;
 	}, []);
 
+	// biome-ignore lint/correctness/useExhaustiveDependencies: the caller's `deps` decide when its controls changed.
 	useEffect(() => {
 		if (!controls) return;
 		const id = ensureId();
 		register(id, controls);
 		return () => unregister(id);
-		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, deps);
 
 	// Always clean up on unmount (covers update/set calls without initial controls)
@@ -191,10 +196,12 @@ export const MobileHeader: React.FC<{
 	}, [active?.right]);
 
 	const leftNodes = left?.map((node, i) => (
+		// biome-ignore lint/suspicious/noArrayIndexKey: registered controls have no ids and keep their order.
 		<React.Fragment key={i}>{node}</React.Fragment>
 	));
 
 	const rightNodes = right?.map((node, i) => (
+		// biome-ignore lint/suspicious/noArrayIndexKey: registered controls have no ids and keep their order.
 		<React.Fragment key={i}>{node}</React.Fragment>
 	));
 
