@@ -8,9 +8,11 @@
 {{- $memory := int (required (printf "executionManager.tiers.%s.memoryMb is required" $tier) $class.memoryMb) }}
 {{- $perSlot := int ($class.runsPerSlot | default 1) }}
 {{- $capacity := int ($class.maxConcurrentExecutions | default $.Values.executionManager.maxConcurrentExecutions) }}
-{{- $warm := int ($class.warmPoolSize | default 1) }}
+{{- $warm := int (ternary $class.warmPoolSize 1 (hasKey $class "warmPoolSize")) }}
+{{- $admission := int (ternary $class.admissionWaitSeconds ($.Values.executionManager.admissionWaitSeconds | default 0) (hasKey $class "admissionWaitSeconds")) }}
 {{- if lt $memory 256 }}{{ fail (printf "executionManager.tiers.%s.memoryMb must be at least 256" $tier) }}{{- end }}
-{{- if gt $warm $capacity }}{{ fail (printf "executionManager.tiers.%s.warmPoolSize must not exceed maxConcurrentExecutions" $tier) }}{{- end }}
+{{- if or (lt $warm 0) (gt $warm $capacity) }}{{ fail (printf "executionManager.tiers.%s.warmPoolSize must be between 0 and maxConcurrentExecutions" $tier) }}{{- end }}
+{{- if or (lt $admission 0) (gt $admission 120) }}{{ fail (printf "executionManager.tiers.%s.admissionWaitSeconds must be between 0 and 120" $tier) }}{{- end }}
 {{- if or (lt $perSlot 1) (gt $perSlot 32) }}{{ fail (printf "executionManager.tiers.%s.runsPerSlot must be between 1 and 32" $tier) }}{{- end }}
 {{- $name := printf "%s-execution-manager-%s" (include "flow-like.fullname" $) $tier }}
 ---
@@ -94,7 +96,7 @@ spec:
             - {name: WARM_POOL_SIZE, value: {{ $warm | quote }}}
             - {name: WARM_POOL_MAX_AGE_SECONDS, value: {{ $.Values.executionManager.warmPoolMaxAgeSeconds | quote }}}
             - {name: WARM_POOL_CREATION_CONCURRENCY, value: {{ $.Values.executionManager.warmPoolCreationConcurrency | quote }}}
-            - {name: EXECUTION_ADMISSION_WAIT_SECONDS, value: {{ $.Values.executionManager.admissionWaitSeconds | default 0 | quote }}}
+            - {name: EXECUTION_ADMISSION_WAIT_SECONDS, value: {{ $admission | quote }}}
             - {name: EXECUTION_TIMEOUT_SECONDS, value: {{ $.Values.executor.timeout | quote }}}
             - {name: EXECUTION_STARTUP_GRACE_SECONDS, value: {{ $.Values.executionManager.startupGraceSeconds | quote }}}
             - {name: EXECUTION_TERMINAL_GRACE_SECONDS, value: {{ $.Values.executionManager.terminalGraceSeconds | quote }}}

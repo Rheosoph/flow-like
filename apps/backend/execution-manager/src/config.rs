@@ -139,15 +139,13 @@ impl CommonConfig {
             )?,
             terminal_grace: positive("EXECUTION_TERMINAL_GRACE_SECONDS", 60, 300)?,
             cleanup_timeout: positive("EXECUTION_CLEANUP_TIMEOUT_SECONDS", 30, 300)?,
-            warm_pool_size: positive(
-                if kubernetes {
-                    "WARM_POOL_SIZE"
-                } else {
-                    "SANDBOX_WARM_POOL_SIZE"
-                },
-                2,
-                1024,
-            )? as usize,
+            // A Kubernetes manager may keep no warm slot: waiting runs start their own, so a
+            // rarely used instance size holds no idle Pod of its memory.
+            warm_pool_size: if kubernetes {
+                at_most("WARM_POOL_SIZE", 2, 1024)?
+            } else {
+                positive("SANDBOX_WARM_POOL_SIZE", 2, 1024)?
+            } as usize,
             warm_create_concurrency: positive(
                 if kubernetes {
                     "WARM_POOL_CREATION_CONCURRENCY"

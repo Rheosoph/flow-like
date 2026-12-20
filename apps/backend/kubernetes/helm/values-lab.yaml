@@ -38,6 +38,10 @@ executionManager:
   maxConcurrentExecutions: 6
   warmPoolSize: 1
   warmPoolCreationConcurrency: 1
+  # No instance sizes: the 8 GiB nodes cannot hold a max Pod, and the shared slots below
+  # already pack small runs. Run logs show the per-run budget as the instance. null, not {}:
+  # Helm merges {} with the chart's default sizes.
+  tiers: null
   sandbox:
     memoryMb: 1024
     cpus: 2
