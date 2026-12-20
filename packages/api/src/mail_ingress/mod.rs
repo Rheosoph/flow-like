@@ -12,20 +12,20 @@ pub(crate) use payload::is_automated;
 
 use crate::{
     cache::Reservation,
-    entity::{app as app_entity, event_sink, sea_orm_active_enums::Status, sink_token},
+    entity::{app as app_entity, event_sink, sea_orm_active_enums::Status},
     error::ApiError,
     execution::state::RunStatus,
     routes::sink::trigger::{
-        SinkRunAs, SinkTriggerClaims, TriggerEventInput, is_run_as_refusal,
-        resolve_sink_run_as_for_run, sink_dispatch_error, sink_run_as_authority,
-        trigger_event_with_run_id, validate_sink_trigger_jwt,
+        SinkRunAs, SinkTriggerClaims, TriggerEventInput, authenticate_registered,
+        is_run_as_refusal, resolve_sink_run_as_for_run, sink_dispatch_error, sink_run_as_authority,
+        trigger_event_with_run_id,
     },
     state::AppState,
 };
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, FromRequestParts, Path, State},
-    http::{HeaderMap, StatusCode, request::Parts},
+    http::{StatusCode, request::Parts},
     routing::{get, post},
 };
 use base64::Engine;
@@ -80,32 +80,6 @@ pub fn routes(max_bytes: usize) -> Router<AppState> {
         .layer(DefaultBodyLimit::max(max_bytes * 4 / 3 + 64 * 1024))
 }
 
-async fn authorize(state: &AppState, headers: &HeaderMap) -> Result<SinkTriggerClaims, ApiError> {
-    let value = crate::middleware::jwt::viewer_authorization(headers)
-        .ok_or_else(|| ApiError::unauthorized("Missing bearer token"))?;
-    let token = value
-        .strip_prefix("Bearer ")
-        .ok_or_else(|| ApiError::unauthorized("Invalid bearer token"))?;
-    let secret = state
-        .sink_secret
-        .as_deref()
-        .ok_or_else(|| ApiError::forbidden("Mail ingress is disabled"))?;
-    let claims = validate_sink_trigger_jwt(token, secret)?;
-    if !claims.sink_types.iter().any(|t| t == "inbound_email") {
-        return Err(ApiError::forbidden("Token cannot receive email"));
-    }
-    // New ingress integrations require registered tokens so revocation is immediate.
-    let jti = claims
-        .jti
-        .as_deref()
-        .ok_or_else(|| ApiError::unauthorized("A registered sink token is required"))?;
-    let registered = sink_token::Entity::find_by_id(jti).one(&state.db).await?;
-    if registered.is_none_or(|t| t.revoked) {
-        return Err(ApiError::unauthorized("Sink token is revoked or unknown"));
-    }
-    Ok(claims)
-}
-
 /// Ingress credentials, checked from the headers before any request body is read.
 pub struct IngressAuth(SinkTriggerClaims);
 
@@ -113,7 +87,14 @@ impl FromRequestParts<AppState> for IngressAuth {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, ApiError> {
-        authorize(state, &parts.headers).await.map(Self)
+        authenticate_registered(
+            state,
+            &parts.headers,
+            "inbound_email",
+            "Mail ingress is disabled",
+        )
+        .await
+        .map(Self)
     }
 }
 

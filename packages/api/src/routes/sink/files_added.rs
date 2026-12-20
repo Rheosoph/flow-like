@@ -2,11 +2,10 @@
 //! Events watching those folders run. Workers send only files of watched folders; the API picks
 //! the Events again from its own watcher list.
 
-use super::trigger::{SinkTriggerClaims, validate_sink_trigger_jwt};
-use crate::{entity::sink_token, error::ApiError, push_trigger, state::AppState};
+use super::trigger::{SinkTriggerClaims, authenticate_registered};
+use crate::{error::ApiError, push_trigger, state::AppState};
 use axum::{Json, extract::State, http::HeaderMap};
 use flow_like_file_accounting::folder_watch::{self, AddedObject, MAX_FILES_PER_REPORT};
-use sea_orm::EntityTrait;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -29,36 +28,6 @@ pub struct AddedFileReport {
 pub struct FilesAddedResponse {
     /// How many Events started or queued a run for the reported files.
     pub signalled: usize,
-}
-
-/// A registered, unrevoked sink service token for `files_added`.
-async fn authorize(state: &AppState, headers: &HeaderMap) -> Result<SinkTriggerClaims, ApiError> {
-    let value = crate::middleware::jwt::viewer_authorization(headers)
-        .ok_or_else(|| ApiError::unauthorized("Missing bearer token"))?;
-    let token = value
-        .strip_prefix("Bearer ")
-        .ok_or_else(|| ApiError::unauthorized("Invalid bearer token"))?;
-    let secret = state
-        .sink_secret
-        .as_deref()
-        .ok_or_else(|| ApiError::forbidden("Folder triggers are disabled"))?;
-    let claims = validate_sink_trigger_jwt(token, secret)?;
-    if !claims
-        .sink_types
-        .iter()
-        .any(|sink_type| sink_type == push_trigger::FILES_ADDED)
-    {
-        return Err(ApiError::forbidden("Token cannot report added files"));
-    }
-    let jti = claims
-        .jti
-        .as_deref()
-        .ok_or_else(|| ApiError::unauthorized("A registered sink token is required"))?;
-    let registered = sink_token::Entity::find_by_id(jti).one(&state.db).await?;
-    if registered.is_none_or(|token| token.revoked) {
-        return Err(ApiError::unauthorized("Sink token is revoked or unknown"));
-    }
-    Ok(claims)
 }
 
 /// The reported files the token may report: files of apps' storage, of the apps it names.
@@ -107,7 +76,13 @@ pub async fn report_files_added(
     headers: HeaderMap,
     Json(report): Json<FilesAddedReport>,
 ) -> Result<Json<FilesAddedResponse>, ApiError> {
-    let claims = authorize(&state, &headers).await?;
+    let claims = authenticate_registered(
+        &state,
+        &headers,
+        push_trigger::FILES_ADDED,
+        "Folder triggers are disabled",
+    )
+    .await?;
     if report.files.len() > MAX_FILES_PER_REPORT {
         return Err(ApiError::bad_request(format!(
             "A report lists at most {MAX_FILES_PER_REPORT} files, this one {}",
@@ -171,9 +146,8 @@ mod tests {
             .split_once("pub async fn report_files_added(")
             .unwrap()
             .1;
-        let auth = handler.find("authorize(&state, &headers).await?").unwrap();
+        let auth = handler.find("authenticate_registered(").unwrap();
         let signal = handler.find("push_trigger::files_added(").unwrap();
         assert!(auth < signal);
-        assert!(source.contains("registered.is_none_or(|token| token.revoked)"));
     }
 }

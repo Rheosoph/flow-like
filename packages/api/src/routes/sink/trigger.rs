@@ -3590,27 +3590,32 @@ pub(crate) fn mark_sink_token_revoked(jti: &str) {
     REVOKED_SINK_TOKENS.insert(jti.to_string(), ());
 }
 
-/// Check if a sink token has been revoked
-async fn is_token_revoked(db: &sea_orm::DatabaseConnection, jti: &str) -> Result<bool, ApiError> {
+/// Whether the registered sink token `jti` is revoked; `None` for a token never registered.
+async fn registered_revocation(
+    db: &sea_orm::DatabaseConnection,
+    jti: &str,
+) -> Result<Option<bool>, ApiError> {
     use crate::entity::sink_token;
     use sea_orm::EntityTrait;
 
     if REVOKED_SINK_TOKENS.contains_key(jti) {
-        return Ok(true);
+        return Ok(Some(true));
     }
 
     let token = sink_token::Entity::find_by_id(jti)
         .one(db)
         .await
-        .map_err(|e| ApiError::internal_error(anyhow!("Database error: {}", e)))?;
+        .map_err(|e| ApiError::internal_error(anyhow!("Sink token {jti} lookup: {e}")))?;
+    if token.as_ref().is_some_and(|token| token.revoked) {
+        REVOKED_SINK_TOKENS.insert(jti.to_string(), ());
+    }
+    Ok(token.map(|token| token.revoked))
+}
 
-    match token {
-        Some(t) => {
-            if t.revoked {
-                REVOKED_SINK_TOKENS.insert(jti.to_string(), ());
-            }
-            Ok(t.revoked)
-        }
+/// Check if a sink token has been revoked
+async fn is_token_revoked(db: &sea_orm::DatabaseConnection, jti: &str) -> Result<bool, ApiError> {
+    match registered_revocation(db, jti).await? {
+        Some(revoked) => Ok(revoked),
         // If token not found in DB, it's either an old token (pre-registration system)
         // or an invalid jti. We allow it for backward compatibility but log a warning.
         None => {
@@ -3618,6 +3623,44 @@ async fn is_token_revoked(db: &sea_orm::DatabaseConnection, jti: &str) -> Result
             Ok(false)
         }
     }
+}
+
+/// The bearer token of a sink service request.
+fn service_bearer(headers: &HeaderMap) -> Result<&str, ApiError> {
+    crate::middleware::jwt::viewer_authorization(headers)
+        .ok_or_else(|| ApiError::unauthorized("Missing Authorization header"))?
+        .strip_prefix("Bearer ")
+        .ok_or_else(|| ApiError::unauthorized("Invalid Authorization header format"))
+}
+
+/// The claims of an ingress service token: scoped to `sink_type`, registered and not revoked.
+/// Ingress routes refuse tokens minted before registration existed, so revoking one stops it
+/// at once. `disabled` answers when the platform has no sink secret.
+pub(crate) async fn authenticate_registered(
+    state: &AppState,
+    headers: &HeaderMap,
+    sink_type: &str,
+    disabled: &'static str,
+) -> Result<SinkTriggerClaims, ApiError> {
+    let token = service_bearer(headers)?;
+    let secret = state
+        .sink_secret
+        .as_deref()
+        .ok_or_else(|| ApiError::forbidden(disabled))?;
+    let claims = validate_sink_trigger_jwt(token, secret)?;
+    if !claims.sink_types.iter().any(|allowed| allowed == sink_type) {
+        return Err(ApiError::forbidden(format!(
+            "Token is not scoped to {sink_type}"
+        )));
+    }
+    let jti = claims
+        .jti
+        .as_deref()
+        .ok_or_else(|| ApiError::unauthorized("A registered sink token is required"))?;
+    if registered_revocation(&state.db, jti).await? != Some(false) {
+        return Err(ApiError::unauthorized("Sink token is revoked or unknown"));
+    }
+    Ok(claims)
 }
 
 /// Refuses a sink service token an admin revoked. Every route a sink service calls asks this:
@@ -3705,13 +3748,7 @@ pub(super) async fn authenticate_service(
     state: &AppState,
     headers: &HeaderMap,
 ) -> Result<(String, SinkTriggerClaims), ApiError> {
-    let auth_header = crate::middleware::jwt::viewer_authorization(headers)
-        .ok_or_else(|| ApiError::unauthorized("Missing Authorization header"))?;
-
-    let token = auth_header
-        .strip_prefix("Bearer ")
-        .ok_or_else(|| ApiError::unauthorized("Invalid Authorization header format"))?;
-
+    let token = service_bearer(headers)?;
     let sink_secret = state
         .sink_secret
         .as_deref()
@@ -4130,20 +4167,7 @@ pub async fn get_cron_sinks(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Result<Json<Vec<CronScheduleInfo>>, ApiError> {
-    // Extract and validate Bearer token
-    let auth_header = crate::middleware::jwt::viewer_authorization(&headers)
-        .ok_or_else(|| ApiError::unauthorized("Missing Authorization header"))?;
-
-    let token = auth_header
-        .strip_prefix("Bearer ")
-        .ok_or_else(|| ApiError::unauthorized("Invalid Authorization header format"))?;
-
-    let sink_secret = state
-        .sink_secret
-        .as_deref()
-        .ok_or_else(|| ApiError::internal_error(anyhow!("SINK_SECRET not configured")))?;
-    let claims = validate_sink_trigger_jwt(token, sink_secret)?;
-    ensure_not_revoked(&state.db, &claims).await?;
+    let (_, claims) = authenticate_service(&state, &headers).await?;
 
     // Only allow tokens with cron access to list schedules
     if !claims.sink_types.contains(&"cron".to_string()) {
@@ -4244,20 +4268,7 @@ pub async fn get_sink_configs(
     headers: HeaderMap,
     axum::extract::Query(query): axum::extract::Query<SinkConfigsQuery>,
 ) -> Result<Json<Vec<SinkConfigInfo>>, ApiError> {
-    // Extract and validate Bearer token
-    let auth_header = crate::middleware::jwt::viewer_authorization(&headers)
-        .ok_or_else(|| ApiError::unauthorized("Missing Authorization header"))?;
-
-    let token = auth_header
-        .strip_prefix("Bearer ")
-        .ok_or_else(|| ApiError::unauthorized("Invalid Authorization header format"))?;
-
-    let sink_secret = state
-        .sink_secret
-        .as_deref()
-        .ok_or_else(|| ApiError::internal_error(anyhow!("SINK_SECRET not configured")))?;
-    let claims = validate_sink_trigger_jwt(token, sink_secret)?;
-    ensure_not_revoked(&state.db, &claims).await?;
+    let (_, claims) = authenticate_service(&state, &headers).await?;
 
     // Only allow tokens with access to the requested sink type
     if !claims.sink_types.contains(&query.sink_type)
@@ -4737,8 +4748,7 @@ mod tests {
                 handler(source, name),
                 name,
                 &[
-                    "validate_sink_trigger_jwt(",
-                    "ensure_not_revoked(&state.db, &claims).await?",
+                    "authenticate_service(&state, &headers).await?",
                     "event_sink::Entity::find()",
                 ],
             );
@@ -4761,6 +4771,35 @@ mod tests {
         }
     }
 
+    /// Mail and folder ingress take only registered tokens scoped to their own sink type, so a
+    /// token minted before registration, or one an admin revoked, never reaches them.
+    #[test]
+    fn ingress_routes_take_only_registered_tokens_of_their_type() {
+        let source = include_str!("trigger.rs");
+        in_order(
+            body_after(source, "\npub(crate) async fn authenticate_registered("),
+            "authenticate_registered",
+            &[
+                "validate_sink_trigger_jwt(",
+                "allowed == sink_type",
+                "registered_revocation(&state.db, jti).await? != Some(false)",
+            ],
+        );
+        for (file, sink_type) in [
+            (include_str!("files_added.rs"), "push_trigger::FILES_ADDED"),
+            (
+                include_str!("../../mail_ingress/mod.rs"),
+                "\"inbound_email\"",
+            ),
+        ] {
+            let call = &file[file
+                .find("authenticate_registered(")
+                .expect("the ingress authenticates")..];
+            let arguments = &call[..call.find(".await").expect("the call is awaited")];
+            assert!(arguments.contains(sink_type), "{sink_type}");
+        }
+    }
+
     /// The bot services' list leaves out what a device runs with one claim query for all
     /// listed events, never a lookup per event, and before any event config is read.
     #[test]
@@ -4771,7 +4810,7 @@ mod tests {
             configs,
             "get_sink_configs",
             &[
-                "validate_sink_trigger_jwt(",
+                "authenticate_service(&state, &headers).await?",
                 "event_sink::Entity::find()",
                 "without_device_bots(&state.db, &query.sink_type, sinks)",
                 "event::Entity::find()",
