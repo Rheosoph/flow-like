@@ -88,8 +88,53 @@ beforeEach(() => {
 afterEach(async () => {
 	await act(async () => root.unmount());
 	queryClient.clear();
-	useAuthStatusStore.setState({ signedIn: undefined });
+	useAuthStatusStore.setState({ signedIn: undefined, restoring: undefined });
 	vi.restoreAllMocks();
+	vi.useRealTimers();
+});
+
+describe("waiting for a stored session", () => {
+	test("reports restoring and holds session waits until sign-in settles", async () => {
+		const backend = new TauriBackend(() => undefined, queryClient);
+		expect(useAuthStatusStore.getState()).toMatchObject({
+			signedIn: false,
+			restoring: true,
+		});
+		let settled = false;
+		void backend.sessionSettled().then(() => {
+			settled = true;
+		});
+
+		backend.pushProfile(profile as never);
+		backend.pushAuthContext({
+			isLoading: true,
+			isAuthenticated: false,
+			user: null,
+		} as never);
+		await Promise.resolve();
+		expect(settled).toBe(false);
+		expect(useAuthStatusStore.getState().restoring).toBe(true);
+
+		backend.pushAuthContext(auth as never);
+		await vi.waitFor(() => expect(settled).toBe(true));
+		expect(useAuthStatusStore.getState()).toMatchObject({
+			signedIn: true,
+			restoring: false,
+		});
+		await expect(backend.sessionSettled()).resolves.toBeUndefined();
+	});
+
+	test("stops waiting and counts as signed out when sign-in never settles", async () => {
+		vi.useFakeTimers();
+		const backend = new TauriBackend(() => undefined, queryClient);
+		const waiting = backend.sessionSettled();
+		await vi.advanceTimersByTimeAsync(10_000);
+		await expect(waiting).resolves.toBeUndefined();
+		expect(useAuthStatusStore.getState()).toMatchObject({
+			signedIn: false,
+			restoring: false,
+		});
+	});
 });
 
 describe("native account queries during session bootstrap", () => {

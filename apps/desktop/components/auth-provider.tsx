@@ -107,7 +107,7 @@ function writeCachedOpenIdConfig(hub: string, config: OpenIdConfigResponse) {
 			JSON.stringify(config),
 		);
 	} catch {
-		// Best effort: only an offline start benefits from the copy.
+		// Best effort: without the copy a start waits for the hub before it restores the session.
 	}
 }
 
@@ -345,6 +345,14 @@ export function DesktopAuthProvider({
 			}));
 		};
 
+		const configureFromCache = () => {
+			if (cachedConfig) return;
+			const cached = readCachedOpenIdConfig(hub);
+			if (!cached) return;
+			cachedConfig = cached;
+			configure(cached);
+		};
+
 		const loadConfig = async () => {
 			try {
 				const response = await get<OpenIdConfigResponse | undefined>(
@@ -371,11 +379,7 @@ export function DesktopAuthProvider({
 					!cancelled &&
 					!(error instanceof ApiResponseError && error.status < 500)
 				) {
-					const cached = cachedConfig ? undefined : readCachedOpenIdConfig(hub);
-					if (cached) {
-						cachedConfig = cached;
-						configure(cached);
-					}
+					configureFromCache();
 					retryTimer = setTimeout(() => {
 						retryTimer = undefined;
 						void loadConfig();
@@ -391,6 +395,9 @@ export function DesktopAuthProvider({
 			void loadConfig();
 		};
 		window.addEventListener("online", retryNow);
+		// The stored session restores from the last config at once; the hub's answer replaces it
+		// only when it names another authority or client.
+		configureFromCache();
 		void loadConfig();
 		return () => {
 			cancelled = true;

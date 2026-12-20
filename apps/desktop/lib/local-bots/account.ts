@@ -9,6 +9,10 @@ import { authForHub, hubAuthUser } from "../hub-auth";
 export interface ILocalBotsBackend {
 	readonly profile?: IProfile;
 	readonly auth?: AuthContextProps;
+	/** Resolves once sign-in has restored a session or found none. */
+	sessionSettled?(): Promise<void>;
+	/** True while `sessionSettled` would wait. */
+	sessionRestoring?(): boolean;
 }
 
 /** A hub account the composite bot and inbox states can call. */
@@ -31,6 +35,17 @@ export function accountSession(
 	if (!profile || !auth?.isAuthenticated || !auth.user?.access_token || !sub)
 		return undefined;
 	return { profile, auth, sub };
+}
+
+/**
+ * `accountSession` once sign-in has settled: a call made while a stored session still restores
+ * (a cold start, a push tap) would otherwise go to this computer and answer without the account.
+ */
+export async function settledAccountSession(
+	backend: ILocalBotsBackend,
+): Promise<IAccountSession | undefined> {
+	await backend.sessionSettled?.();
+	return accountSession(backend);
 }
 
 /** A call about one record of the account, under the id the account knows it by. */

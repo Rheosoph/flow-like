@@ -176,6 +176,8 @@ declare global {
 }
 
 const PACKAGE_SESSION_BOOTSTRAP_TIMEOUT_MS = 30_000;
+/** How long bot and inbox calls wait for sign-in to restore before they answer from this device. */
+const SESSION_SETTLE_TIMEOUT_MS = 10_000;
 
 export class TauriBackend implements IBackendState {
 	prepareFlowpilotRun = async () => {
@@ -224,6 +226,9 @@ export class TauriBackend implements IBackendState {
 		resolve: () => void;
 		reject: (error: Error) => void;
 	}>();
+	private readonly sessionWaiters = new Set<() => void>();
+	private sessionWaitTimer?: ReturnType<typeof setTimeout>;
+	private sessionWaitExpired = false;
 	private readonly executionAuth = new ExecutionAuthBridge(
 		() => invoke<string>("execution_open_auth_session"),
 		(update) => invoke<void>("execution_set_auth", { ...update }),
@@ -353,9 +358,12 @@ export class TauriBackend implements IBackendState {
 
 	private syncSignInStatus() {
 		const auth = this.auth;
-		useAuthStatusStore
-			.getState()
-			.setSignedIn(Boolean(auth?.isAuthenticated && auth.user?.access_token));
+		const restoring = this.sessionRestoring();
+		if (restoring) this.armSessionWait();
+		useAuthStatusStore.setState({
+			signedIn: Boolean(auth?.isAuthenticated && auth.user?.access_token),
+			restoring,
+		});
 	}
 
 	private syncHubAuthConsumers() {
@@ -402,9 +410,38 @@ export class TauriBackend implements IBackendState {
 		});
 	}
 
+	/**
+	 * Resolves once sign-in has restored a session or found none, so bot and inbox calls don't
+	 * answer from this device while the account's session is still loading. When it never settles
+	 * (a hub without sign-in, offline without a cached config) calls stop waiting after
+	 * SESSION_SETTLE_TIMEOUT_MS, until a session settles and a later reload waits again.
+	 */
+	sessionSettled(): Promise<void> {
+		if (!this.sessionRestoring()) return Promise.resolve();
+		this.armSessionWait();
+		return new Promise((resolve) => this.sessionWaiters.add(resolve));
+	}
+
 	pushProfileError(error: Error): void {
 		this.packageProfileError = error;
 		this.resolvePackageSessionWaiters();
+		this.syncSignInStatus();
+	}
+
+	sessionRestoring(): boolean {
+		return !(
+			this.sessionWaitExpired ||
+			this.packageSessionReady() ||
+			this.packageProfileError
+		);
+	}
+
+	private armSessionWait(): void {
+		this.sessionWaitTimer ??= setTimeout(() => {
+			this.sessionWaitExpired = true;
+			this.releaseSessionWaiters();
+			this.syncSignInStatus();
+		}, SESSION_SETTLE_TIMEOUT_MS);
 	}
 
 	private packageSessionReady(): boolean {
@@ -415,9 +452,18 @@ export class TauriBackend implements IBackendState {
 		);
 	}
 
+	private releaseSessionWaiters(): void {
+		clearTimeout(this.sessionWaitTimer);
+		this.sessionWaitTimer = undefined;
+		for (const resolve of this.sessionWaiters) resolve();
+		this.sessionWaiters.clear();
+	}
+
 	private resolvePackageSessionWaiters(): void {
 		const ready = this.packageSessionReady();
+		if (ready) this.sessionWaitExpired = false;
 		if (!ready && !this.packageProfileError) return;
+		this.releaseSessionWaiters();
 		for (const waiter of this.packageSessionWaiters) {
 			if (ready) waiter.resolve();
 			else if (this.packageProfileError)

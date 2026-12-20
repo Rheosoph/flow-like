@@ -5,6 +5,8 @@ export interface ISessionSnapshot {
 	readonly routing: string | null;
 	/** Who is signed in, kept while a token renews; undefined while that is not known yet. */
 	readonly person: string | null | undefined;
+	/** A stored session still restores; bot and inbox calls wait for it instead of answering locally. */
+	readonly restoring?: boolean;
 }
 
 export function sessionSnapshot(backend: ILocalBotsBackend): ISessionSnapshot {
@@ -13,6 +15,7 @@ export function sessionSnapshot(backend: ILocalBotsBackend): ISessionSnapshot {
 		routing: accountSession(backend)?.sub ?? null,
 		person:
 			auth && !auth.isLoading ? (auth.user?.profile.sub ?? null) : undefined,
+		restoring: backend.sessionRestoring?.() ?? false,
 	};
 }
 
@@ -29,8 +32,11 @@ export class SessionWatch {
 	private person?: string | null;
 
 	observe(next: ISessionSnapshot): ISessionChange {
-		const refetch = this.routing !== undefined && this.routing !== next.routing;
-		this.routing = next.routing;
+		const refetch =
+			!next.restoring &&
+			this.routing !== undefined &&
+			this.routing !== next.routing;
+		if (!next.restoring) this.routing = next.routing;
 		if (next.person === undefined) return { refetch };
 		const signedIn =
 			this.person !== undefined &&
