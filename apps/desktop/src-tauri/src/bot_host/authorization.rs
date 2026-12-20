@@ -42,8 +42,9 @@ impl LocalAuthority {
             .any(|member| member.principal_id == self.bot_id && member.kind == PrincipalKind::Bot)
     }
 
-    fn is_owner_chat(&self, room: &Conversation) -> bool {
+    fn is_main_owner_chat(&self, room: &Conversation) -> bool {
         room.kind == ConversationKind::Direct
+            && !room.extra_chat
             && room.members.len() == 2
             && room
                 .members
@@ -52,7 +53,8 @@ impl LocalAuthority {
             && self.has_bot(room)
     }
 
-    /// The turn's origin, plus the owner's chat with the bot where consultation happens.
+    /// The turn's origin, plus the owner's main chat with the bot where consultation happens.
+    /// Further chats stay isolated: only a turn in one reads it.
     async fn rooms(&self) -> Result<Vec<String>> {
         let origin = self
             .store
@@ -68,7 +70,7 @@ impl LocalAuthority {
             .await
             .map_err(|error| anyhow!(error))?;
         for room in conversations {
-            if self.is_owner_chat(&room) && !rooms.contains(&room.id) {
+            if self.is_main_owner_chat(&room) && !rooms.contains(&room.id) {
                 rooms.push(room.id);
             }
         }

@@ -192,6 +192,9 @@ pub(crate) struct ImportConversationRequest<'a> {
     pub title: Option<&'a str>,
     /// Account ids, the caller first.
     pub members: Vec<String>,
+    /// A further 1:1 chat with the bot, not its main chat.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub extra_chat: bool,
     pub entries: Vec<ImportEntry<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub deletion: Option<&'a crate::OwnerConversationDeletion>,
@@ -381,6 +384,7 @@ pub(crate) fn import_conversation_requests<'a>(
         kind: conversation.kind,
         title: conversation.title.as_deref(),
         members: members.clone(),
+        extra_chat: conversation.extra_chat,
         entries,
         deletion: item.deletion.as_ref(),
     };

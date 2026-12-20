@@ -182,6 +182,9 @@ pub struct InboxEntry {
 pub struct Conversation {
     pub id: String,
     pub kind: ConversationKind,
+    /// One of the person's further 1:1 chats with their own bot. The bot's main chat, where
+    /// triggers, notices and requests land, is the direct conversation that keeps the pair key.
+    pub extra_chat: bool,
     pub title: Option<String>,
     /// A group's picture as a PNG data URL.
     pub image_url: Option<String>,
@@ -320,6 +323,10 @@ pub struct BotPermission {
 pub struct CreateConversationRequest {
     pub kind: ConversationKind,
     pub title: Option<String>,
+    /// For a direct conversation with an own bot: start a further chat instead of returning
+    /// the main one. Without a main chat yet, the new chat becomes the main chat.
+    #[serde(default)]
+    pub new_chat: bool,
     pub members: Vec<String>,
     pub encryption: Option<ConversationEncryption>,
     #[serde(default)]

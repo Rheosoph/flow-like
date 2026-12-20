@@ -313,6 +313,7 @@ fn direct_conversation(conversations: &[Value], bot_id: &str) -> Option<String> 
         .iter()
         .find(|conversation| {
             conversation["kind"] == "direct"
+                && conversation["extra_chat"] != true
                 && conversation["members"].as_array().is_some_and(|members| {
                     members
                         .iter()
@@ -333,6 +334,7 @@ fn conversation_view(conversation: &Value) -> Value {
         "id": conversation["id"],
         "kind": conversation["kind"],
         "title": conversation["title"],
+        "extra_chat": conversation["extra_chat"] == true,
         "members": members,
         "encryption": conversation["encryption"],
         "last_activity_at": conversation["last_activity_at"],
@@ -849,7 +851,36 @@ async fn task_by_id(
 
 // ------------------------------------------------------------ bot_chat
 
-async fn local_direct_conversation(ctx: &Ctx, id: &str) -> Result<String, String> {
+async fn chosen_conversation(ctx: &Ctx, id: &str, conversation_id: &str) -> Result<String, String> {
+    let found = to_json(
+        local_inbox_conversation(local_bots(ctx)?, conversation_id.to_owned(), None)
+            .await
+            .map_err(err)?,
+    )?;
+    let one_to_one = found["kind"] == "direct"
+        && found["members"].as_array().is_some_and(|members| {
+            members.len() == 2
+                && members
+                    .iter()
+                    .any(|member| member["principal_id"] == id)
+        });
+    if one_to_one {
+        Ok(conversation_id.to_owned())
+    } else {
+        Err(format!(
+            "Conversation '{conversation_id}' is not a 1:1 chat with bot '{id}' on this device."
+        ))
+    }
+}
+
+async fn local_direct_conversation(
+    ctx: &Ctx,
+    id: &str,
+    conversation_id: Option<&str>,
+) -> Result<String, String> {
+    if let Some(conversation_id) = conversation_id {
+        return chosen_conversation(ctx, id, conversation_id).await;
+    }
     let all = to_json(
         local_inbox_conversations(local_bots(ctx)?, None)
             .await
@@ -910,8 +941,14 @@ async fn waiting_turn(
     })
 }
 
-async fn send_local(ctx: &Ctx, id: &str, text: &str, wait: usize) -> Result<Value, String> {
-    let conversation_id = local_direct_conversation(ctx, id).await?;
+async fn send_local(
+    ctx: &Ctx,
+    id: &str,
+    text: &str,
+    wait: usize,
+    chosen: Option<&str>,
+) -> Result<Value, String> {
+    let conversation_id = local_direct_conversation(ctx, id, chosen).await?;
     let message_id = format!("mcp_{}", flow_like_types::create_id());
     let request = parse(
         "message",
@@ -961,7 +998,18 @@ async fn send_message(ctx: &Ctx, args: &Value) -> Result<Value, String> {
     let id = bot_id(args)?;
     let text = required(args, "message", "message")?;
     if is_local(ctx, &id).await? {
-        return send_local(ctx, &id, &text, wait_seconds(args, MAX_WAIT_SECONDS)).await;
+        let chosen = optional_string(args, "conversation_id");
+        return send_local(
+            ctx,
+            &id,
+            &text,
+            wait_seconds(args, MAX_WAIT_SECONDS),
+            chosen.as_deref(),
+        )
+        .await;
+    }
+    if optional_string(args, "conversation_id").is_some() {
+        return Err("conversation_id picks one of several chats with a bot on this device; account bots have one.".into());
     }
     let body = json!({
         "message": text,
@@ -1460,9 +1508,9 @@ pub(super) fn tools() -> Vec<Tool> {
             "bot_chat",
             Effect::ReadOps(CHAT_READS),
             "Talk to a bot and read its chats. Operations: \
-             send (bot_id, message, optional wait_seconds: default 25, max 100, 0 returns at once; on timeout poll with read using the returned read_after_cursor; \
+             send (bot_id, message, optional conversation_id of a 1:1 chat with that device bot (default: its main chat), optional wait_seconds: default 25, max 100, 0 returns at once; on timeout poll with read using the returned read_after_cursor; \
              returns the bot's replies, or status 'waiting_for_approval' with the pending approval card to answer via bot_turns answer_approval, or 'timeout'); \
-             conversations (optional bot_id; lists local and account conversations); \
+             conversations (optional bot_id; lists local and account conversations; extra_chat marks a further 1:1 chat, title names it); \
              read (conversation_id, optional limit up to 50, before cursor; newest first; end-to-end encrypted entries show sealed:true and cannot be read).",
             operation_object(
                 &["send", "conversations", "read"],
@@ -1470,7 +1518,7 @@ pub(super) fn tools() -> Vec<Tool> {
                     "bot_id": bot_id_prop(),
                     "message": str_prop("Text to send (send)."),
                     "wait_seconds": {"type": "integer", "minimum": 0, "maximum": 100},
-                    "conversation_id": str_prop("Conversation id from conversations or send."),
+                    "conversation_id": str_prop("Conversation id from conversations or send (read, or send to a further 1:1 chat)."),
                     "limit": {"type": "integer", "minimum": 1, "maximum": 50},
                     "before": str_prop("Cursor of the oldest entry already read."),
                     "after": str_prop("Cursor: only entries newer than it (read, e.g. read_after_cursor of a timed-out send)."),
@@ -1638,6 +1686,19 @@ mod tests {
             Some("c2")
         );
         assert_eq!(direct_conversation(&conversations, "other"), None);
+    }
+
+    #[test]
+    fn the_main_chat_is_preferred_over_further_chats() {
+        let conversations = vec![
+            json!({"id": "c1", "kind": "direct", "extra_chat": true, "members": [{"principal_id": "me"}, {"principal_id": "bot"}]}),
+            json!({"id": "c2", "kind": "direct", "extra_chat": false, "members": [{"principal_id": "me"}, {"principal_id": "bot"}]}),
+        ];
+        assert_eq!(
+            direct_conversation(&conversations, "bot").as_deref(),
+            Some("c2")
+        );
+        assert_eq!(direct_conversation(&conversations[..1], "bot"), None);
     }
 
     #[test]
