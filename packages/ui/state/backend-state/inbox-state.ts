@@ -407,6 +407,11 @@ export interface IConversation {
 	last_entry: IInboxEntry | null;
 	/** Lives only on this device, between you and local bots, until it moves to an account. */
 	local?: boolean;
+	/**
+	 * One of your further 1:1 chats with your own bot. The bot's main chat, where mail, tasks
+	 * and notices land, is its direct conversation without this flag.
+	 */
+	extra_chat?: boolean;
 }
 
 export interface IConversationPinState {
@@ -459,6 +464,11 @@ export interface ICreateConversationRequest {
 	title?: string | null;
 	/** Everyone except the caller. A direct conversation takes exactly one. */
 	members: string[];
+	/**
+	 * For a direct conversation with your own bot: start a further chat instead of returning the
+	 * main one. Without a main chat yet, the new chat becomes the main chat.
+	 */
+	new_chat?: boolean;
 	encryption?: ConversationEncryption;
 	/** Settings for your own bots when creating a group. */
 	bot_limits?: Record<string, IBotRoomLimits>;

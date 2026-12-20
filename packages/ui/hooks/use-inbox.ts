@@ -181,13 +181,21 @@ async function addTailPage(
 	return fresh;
 }
 
-function storeConversation(
+/** Caches a conversation the reader just changed; a new one shows in the list before it refetches. */
+export function storeConversation(
 	queryClient: QueryClient,
 	conversation: IConversation,
 ) {
 	queryClient.setQueryData(
 		inboxKeys.conversation(conversation.id),
 		conversation,
+	);
+	queryClient.setQueryData<IConversation[]>(
+		inboxKeys.conversations(),
+		(list) =>
+			list && !list.some((item) => item.id === conversation.id)
+				? [conversation, ...list]
+				: list,
 	);
 	queryClient.invalidateQueries({ queryKey: inboxKeys.conversations() });
 }

@@ -31,8 +31,13 @@ export function useConversationText(
 	const title = useCallback(
 		(conversation: IConversation): string => {
 			const partner = directPartnerId(conversation, me);
-			if (partner) return directory(partner).name;
 			const custom = conversation.title?.trim();
+			if (partner) {
+				const bot = conversation.members.some(
+					(member) => member.principal_id === partner && member.kind === "bot",
+				);
+				return (bot && custom) || directory(partner).name;
+			}
 			if (custom) return custom;
 			const others = otherMemberIds(conversation, me);
 			if (others.length === 0) return t("crew.rooms.justYou", "Just you");

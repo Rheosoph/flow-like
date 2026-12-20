@@ -99,6 +99,7 @@ export function personUnreadTotal(
 /**
  * Bot approvals waiting on the reader, whether read or unread. Ordinary unread replies stay in
  * Messages. Live questions come from the tool prompt; message text does not identify a question.
+ * `openConversationId` and `openChatId` are on screen; `openBotId`'s main chat is.
  */
 export function selectNeedsYou(
 	conversations: readonly IConversation[],
@@ -106,6 +107,7 @@ export function selectNeedsYou(
 		me?: string | null;
 		myBotIds: ReadonlySet<string>;
 		openConversationId?: string | null;
+		openChatId?: string | null;
 		openBotId?: string | null;
 	},
 ): IConversation[] {
@@ -114,7 +116,9 @@ export function selectNeedsYou(
 		return (
 			isApprovalCard(conversation.last_entry) &&
 			conversation.id !== options.openConversationId &&
+			conversation.id !== options.openChatId &&
 			(!options.openBotId ||
+				conversation.extra_chat ||
 				directPartnerId(conversation, options.me) !== options.openBotId) &&
 			Boolean(sender) &&
 			!isSelfPrincipal(sender, options.me) &&
@@ -185,13 +189,16 @@ export function splitConversations(conversations: readonly IConversation[]): {
 	};
 }
 
+/** The direct conversation with `principalId`; with your own bot, its main chat. */
 export function findDirectConversation(
 	conversations: readonly IConversation[] | undefined,
 	principalId: string,
 	me?: string | null,
 ): IConversation | undefined {
 	return conversations?.find(
-		(conversation) => directPartnerId(conversation, me) === principalId,
+		(conversation) =>
+			!conversation.extra_chat &&
+			directPartnerId(conversation, me) === principalId,
 	);
 }
 
