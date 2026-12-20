@@ -434,6 +434,63 @@ function isSelectedPageStillLive(
 	);
 }
 
+const AGENT_FOCUS_ATTRIBUTE = "data-a2ui-agent-focus";
+/** Long enough to see which field the bot is about to change; only spent on a visible page. */
+const AGENT_FOCUS_LEAD_MS = 450;
+const AGENT_FOCUS_LINGER_MS = 1_200;
+
+function elementRefSelector(ref: string): string {
+	const escaped =
+		typeof CSS !== "undefined" && typeof CSS.escape === "function"
+			? CSS.escape(ref)
+			: ref.replace(/["\\]/g, "\\$&");
+	return `[data-a2ui-element-ref="${escaped}"]`;
+}
+
+function visibleComponentElement(
+	handle: LivePageHandle,
+	componentId: string,
+): HTMLElement | null {
+	const container = handle.getContainer?.();
+	if (!container?.isConnected || container.closest("[inert]")) return null;
+	const element = container.querySelector(
+		elementRefSelector(`${handle.pageId}/${componentId}`),
+	);
+	return element instanceof HTMLElement ? element : null;
+}
+
+/**
+ * Rings the component the bot is about to act on and brings it into view, so a person watching
+ * the page sees the bot work. Parked and hidden pages are acted on without the pause.
+ */
+async function presentAgentFocus(
+	handle: LivePageHandle,
+	componentId: string,
+	previous: HTMLElement | null,
+): Promise<HTMLElement | null> {
+	previous?.removeAttribute(AGENT_FOCUS_ATTRIBUTE);
+	const element = visibleComponentElement(handle, componentId);
+	if (!element) return null;
+	element.setAttribute(AGENT_FOCUS_ATTRIBUTE, "");
+	const reduceMotion =
+		typeof window.matchMedia === "function" &&
+		window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+	element.scrollIntoView?.({
+		block: "center",
+		behavior: reduceMotion ? "auto" : "smooth",
+	});
+	await new Promise((resolve) => setTimeout(resolve, AGENT_FOCUS_LEAD_MS));
+	return element;
+}
+
+function releaseAgentFocus(element: HTMLElement | null) {
+	if (!element) return;
+	setTimeout(
+		() => element.removeAttribute(AGENT_FOCUS_ATTRIBUTE),
+		AGENT_FOCUS_LINGER_MS,
+	);
+}
+
 function emptyInspection(handle: LivePageHandle): LiveAppPageInspection {
 	return {
 		page_id: handle.pageId,
@@ -479,6 +536,7 @@ export async function interactWithAppPage(
 	const runs: ReturnType<typeof compactRun>[] = [];
 	let deadlineHit = false;
 	let pageChanged = false;
+	let focused: HTMLElement | null = null;
 	for (const action of request.actions) {
 		if (deadlineHit || Date.now() > deadlineAtMs - 30_000) {
 			deadlineHit = true;
@@ -545,6 +603,18 @@ export async function interactWithAppPage(
 					`Component '${componentId}' is hidden by itself or an ancestor.`,
 				);
 			}
+			focused = await presentAgentFocus(handle, componentId, focused);
+			if (focused && !isSelectedPageStillLive(handle, appId, eventId)) {
+				pageChanged = true;
+				appliedActions.push({
+					action: action.action,
+					component_id: action.component_id,
+					ok: false,
+					detail:
+						"Skipped because the selected page was replaced, navigated away from, or unmounted. Inspect the new live page before continuing.",
+				});
+				continue;
+			}
 			if (action.action === "set_value") {
 				if (!action.hasValue) {
 					appliedActions.push({
@@ -606,6 +676,7 @@ export async function interactWithAppPage(
 			});
 		}
 	}
+	releaseAgentFocus(focused);
 
 	// Navigation can be the final action in a batch. Detect that handoff before claiming the
 	// old page's detached surface or captures describe the post-action state.

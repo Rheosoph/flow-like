@@ -28,6 +28,7 @@ import {
 	MAX_CONCURRENT_GLOBAL_CHAT_RUNS,
 	useGlobalChatStore,
 } from "../../state/global-chat/global-chat-store";
+import { useInlineAppPageStage } from "../../state/global-chat/inline-app-page-stage";
 import type { IChatConcurrency } from "../interfaces/chat-default/chat";
 import type { ISendMessageFunction } from "../interfaces/chat-default/chatbox";
 import { GlobalChatBody } from "./global-chat-body";
@@ -54,6 +55,7 @@ const harness = vi.hoisted(() => ({
 	welcome: undefined as
 		| { title: string; description?: string; examples?: string[] }
 		| undefined,
+	phone: false,
 }));
 
 function english(key: string): string | undefined {
@@ -189,6 +191,9 @@ vi.mock(
 vi.mock("../../hooks/use-bot-expression", () => ({
 	useBotExpression: () => ({ expression: "neutral", status: "idle" }),
 }));
+vi.mock("../../hooks/use-mobile", () => ({
+	useIsMobile: () => harness.phone,
+}));
 // happy-dom cancels Web Animations with an unhandled AbortError.
 vi.mock("framer-motion", async (importOriginal) => {
 	const { createElement } = await import("react");
@@ -286,6 +291,7 @@ function liveRun(runId: string, conversationId: string): GlobalChatRun {
 function backendWith(models: unknown[], inboxState?: IInboxState) {
 	return {
 		inboxState,
+		appState: { getApps: async () => [] },
 		botState: { listBots: async () => BOTS },
 		userState: {
 			getSettingsProfile: async () => ({
@@ -332,6 +338,8 @@ beforeEach(async () => {
 	harness.stream = undefined;
 	useChatPreparationStore.setState({ replies: {} });
 	harness.welcome = undefined;
+	harness.phone = false;
+	useInlineAppPageStage.setState({ stagedPageId: null, previews: {} });
 	useAuthStatusStore.getState().setSignedIn(true);
 	useBackendStore.getState().setBackend(backendWith([]));
 	useGlobalChatStore.setState({
@@ -346,6 +354,7 @@ beforeEach(async () => {
 		isStreaming: false,
 		streamingMessages: [],
 		toolPrompt: null,
+		inlineAppPages: [],
 	});
 	host = document.createElement("div");
 	document.body.append(host);
@@ -1021,5 +1030,187 @@ describe("the AI disclosure under the composer", () => {
 		await show("bot:bot_gone");
 		expect(harness.disclosure).toBe(DEFAULT_CHAT_AI_DISCLOSURE);
 		expect(harness.disclosure).not.toContain("FlowPilot");
+	});
+});
+
+describe("a page a bot opens on a phone", () => {
+	const TICKET = { appId: "desk", eventId: "new", name: "New ticket" };
+	const stage = () =>
+		document.body.querySelector<HTMLElement>("[data-slot='app-page-stage']");
+	const card = () =>
+		document.body.querySelector<HTMLElement>(
+			"[data-testid='inline-content'] [data-slot='app-page-card']",
+		);
+	const pill = () =>
+		document.body.querySelector<HTMLElement>(
+			"[data-testid='inline-prompt'] [data-slot='parked-app-page']",
+		);
+	const page = () => useGlobalChatStore.getState().inlineAppPages[0];
+
+	function button(scope: HTMLElement | null, name: string) {
+		const buttons = Array.from(
+			scope?.querySelectorAll<HTMLButtonElement>("button") ?? [],
+		);
+		return (
+			buttons.find((candidate) => candidate.textContent?.trim() === name) ??
+			buttons.find((candidate) => candidate.getAttribute("aria-label") === name)
+		);
+	}
+
+	async function click(target: HTMLElement | null | undefined) {
+		expect(target).toBeTruthy();
+		await act(async () => target?.click());
+		await settle();
+	}
+
+	async function onPhone() {
+		harness.phone = true;
+		await show("bot:bot_atlas", [message("m1", "bot:bot_atlas")]);
+	}
+
+	async function botOpens() {
+		await act(async () =>
+			useGlobalChatStore.getState().addInlineAppPage(TICKET),
+		);
+		await settle();
+	}
+
+	test("fills the screen, steps aside for the chat and comes back", async () => {
+		await onPhone();
+		await botOpens();
+		expect(stage()?.getAttribute("role")).toBe("dialog");
+		expect(stage()?.textContent).toContain("Atlas opened this page for you");
+		expect(card()?.textContent).toContain("On screen");
+		expect(pill()).toBeNull();
+
+		await click(button(stage(), "Chat"));
+		expect(stage()).toBeNull();
+		expect(page()?.closed).toBeFalsy();
+		expect(pill()?.textContent).toContain("Back to page");
+
+		await click(pill()?.querySelector("button"));
+		expect(stage()).not.toBeNull();
+		expect(pill()).toBeNull();
+	});
+
+	test("closing it from the page unloads it and leaves a card to open it again", async () => {
+		await onPhone();
+		await botOpens();
+		await click(button(stage(), "Close New ticket"));
+		expect(stage()).toBeNull();
+		expect(page()?.closed).toBe(true);
+		expect(pill()).toBeNull();
+		expect(card()?.textContent).toContain("Closed");
+		expect(card()?.textContent).toContain("Open again");
+		expect(button(card(), "Close New ticket")).toBeUndefined();
+
+		await click(card()?.querySelector("button"));
+		expect(page()?.closed).toBe(false);
+		expect(stage()).not.toBeNull();
+	});
+
+	test("the parked pill and the reply card close it too", async () => {
+		await onPhone();
+		await botOpens();
+		await click(button(stage(), "Chat"));
+		await click(button(pill(), "Close New ticket"));
+		expect(page()?.closed).toBe(true);
+		expect(pill()).toBeNull();
+
+		await click(card()?.querySelector("button"));
+		await click(button(stage(), "Chat"));
+		await click(button(card(), "Close New ticket"));
+		expect(page()?.closed).toBe(true);
+		expect(stage()).toBeNull();
+		expect(pill()).toBeNull();
+	});
+
+	test("the bot opening a closed page again brings it back on screen", async () => {
+		await onPhone();
+		await botOpens();
+		await click(button(stage(), "Close New ticket"));
+		await botOpens();
+		expect(useGlobalChatStore.getState().inlineAppPages).toHaveLength(1);
+		expect(page()?.closed).toBe(false);
+		expect(stage()).not.toBeNull();
+	});
+
+	test("a page that was already open waits for a tap instead of covering the chat", async () => {
+		await show("bot:bot_atlas", [message("m1", "bot:bot_atlas")]);
+		await botOpens();
+		harness.phone = true;
+		await act(async () => useGlobalChatStore.setState({ queue: [] }));
+		await settle();
+		expect(stage()).toBeNull();
+		expect(pill()?.textContent).toContain("New ticket");
+	});
+
+	test("the dock's composer talks to the bot", async () => {
+		await onPhone();
+		await botOpens();
+		const input = stage()?.querySelector("input");
+		expect(input).toBeTruthy();
+		await act(async () => {
+			Object.getOwnPropertyDescriptor(
+				window.HTMLInputElement.prototype,
+				"value",
+			)?.set?.call(input, "Make it urgent");
+			input?.dispatchEvent(new window.Event("input", { bubbles: true }));
+		});
+		await click(button(stage(), "Send"));
+		const asked = useGlobalChatStore
+			.getState()
+			.messages.find(
+				(entry) =>
+					entry.inner.role === IRole.User &&
+					entry.inner.content === "Make it urgent",
+			);
+		expect(asked).toBeDefined();
+	});
+
+	test("a tool approval moves into the dock while the page is on screen", async () => {
+		await onPhone();
+		await botOpens();
+		await act(async () => {
+			useGlobalChatStore.setState({
+				runs: { "run-atlas": liveRun("run-atlas", "bot:bot_atlas") },
+				toolPrompt: {
+					id: "prompt-atlas",
+					kind: "approval",
+					runId: "run-atlas",
+					conversationId: "bot:bot_atlas",
+					toolName: "call_app_event",
+					title: "Approve app event execution",
+					respond: () => {},
+				},
+			});
+		});
+		await settle();
+		expect(stage()?.textContent).toContain("Approve app event execution");
+		expect(button(stage(), "Stop")).toBeDefined();
+		expect(
+			document.body.querySelector("[data-testid='inline-prompt']")
+				?.textContent ?? "",
+		).not.toContain("Approve app event execution");
+
+		await click(button(stage(), "Chat"));
+		expect(
+			document.body.querySelector("[data-testid='inline-prompt']")?.textContent,
+		).toContain("Approve app event execution");
+	});
+
+	test("on a desktop a closed page leaves the reply", async () => {
+		await show("bot:bot_atlas", [message("m1", "bot:bot_atlas")]);
+		await botOpens();
+		const inline = () =>
+			document.body.querySelector("[data-testid='inline-content']")
+				?.textContent ?? "";
+		expect(inline()).toContain("New ticket");
+		expect(stage()).toBeNull();
+		await act(async () =>
+			useGlobalChatStore.getState().closeInlineAppPage(page()?.id ?? ""),
+		);
+		await settle();
+		expect(inline()).not.toContain("New ticket");
 	});
 });

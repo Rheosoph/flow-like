@@ -191,6 +191,8 @@ export interface InlineAppPage extends InlineCardAnchor {
 	eventId?: string;
 	/** Display name of the app / page for the card header. */
 	name: string;
+	/** Closed by the user: the page is unloaded, its card stays in the reply to open it again. */
+	closed?: boolean;
 }
 
 export interface InlineAppSurface extends InlineCardAnchor {
@@ -564,6 +566,9 @@ interface GlobalChatState {
 	/** Keep a live card's identity while navigation resolves it to another page Event. */
 	retargetInlineAppPage: (id: string, eventId: string) => void;
 	removeInlineAppPage: (id: string) => void;
+	/** Unload the page and keep its card; `reopenInlineAppPage` loads it again. */
+	closeInlineAppPage: (id: string) => void;
+	reopenInlineAppPage: (id: string) => void;
 	addInlineAppSurface: (
 		surface: Omit<InlineAppSurface, "id">,
 		runId?: string,
@@ -808,6 +813,20 @@ function withStagingChat(
 ): PendingComponentsEntry | null {
 	const conversationId = runId ? state.runs[runId]?.conversationId : undefined;
 	return pending && conversationId ? { ...pending, conversationId } : pending;
+}
+
+function setInlineAppPageClosed(
+	state: GlobalChatState,
+	id: string,
+	closed: boolean,
+): Partial<GlobalChatState> | GlobalChatState {
+	const page = state.inlineAppPages.find((candidate) => candidate.id === id);
+	if (!page || Boolean(page.closed) === closed) return state;
+	return {
+		inlineAppPages: state.inlineAppPages.map((candidate) =>
+			candidate.id === id ? { ...candidate, closed } : candidate,
+		),
+	};
 }
 
 function switchConversation(
@@ -1181,14 +1200,22 @@ export const useGlobalChatStore = create<GlobalChatState>((set, get) => ({
 		})),
 	addInlineAppPage: (page, runId) =>
 		set((state) => {
-			// One card per (app, event) — embedding the same page twice keeps the existing card.
-			if (
-				state.inlineAppPages.some(
-					(existing) =>
-						existing.appId === page.appId && existing.eventId === page.eventId,
-				)
-			) {
-				return state;
+			// One card per (app, event) — embedding the same page twice keeps the existing card,
+			// and loads it again when the user had closed it.
+			const existing = state.inlineAppPages.find(
+				(candidate) =>
+					candidate.appId === page.appId && candidate.eventId === page.eventId,
+			);
+			if (existing) {
+				return existing.closed
+					? {
+							inlineAppPages: state.inlineAppPages.map((candidate) =>
+								candidate.id === existing.id
+									? { ...candidate, closed: false }
+									: candidate,
+							),
+						}
+					: state;
 			}
 			return {
 				inlineAppPages: [
@@ -1220,6 +1247,10 @@ export const useGlobalChatStore = create<GlobalChatState>((set, get) => ({
 		set((state) => ({
 			inlineAppPages: state.inlineAppPages.filter((page) => page.id !== id),
 		})),
+	closeInlineAppPage: (id) =>
+		set((state) => setInlineAppPageClosed(state, id, true)),
+	reopenInlineAppPage: (id) =>
+		set((state) => setInlineAppPageClosed(state, id, false)),
 	addInlineAppSurface: (surface, runId) =>
 		set((state) => {
 			if (surface.surfaces.length === 0) return state;

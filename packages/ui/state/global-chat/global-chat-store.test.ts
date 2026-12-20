@@ -650,4 +650,36 @@ describe("global chat inline anchors", () => {
 		});
 		expect(state.inlineAppChats[0]?.messageId).toBeUndefined();
 	});
+
+	test("a closed page keeps its card, and opening it again revives that card", () => {
+		stream("run-1", "Here it is. ");
+		const store = useGlobalChatStore.getState();
+		store.addInlineAppPage({ appId: "desk", eventId: "new", name: "New" });
+		const id = useGlobalChatStore.getState().inlineAppPages[0]?.id ?? "";
+
+		store.closeInlineAppPage(id);
+		expect(useGlobalChatStore.getState().inlineAppPages[0]).toMatchObject({
+			id,
+			closed: true,
+			content_offset: "Here it is. ".length,
+		});
+
+		store.reopenInlineAppPage(id);
+		expect(useGlobalChatStore.getState().inlineAppPages[0]?.closed).toBe(false);
+
+		store.closeInlineAppPage(id);
+		store.addInlineAppPage({ appId: "desk", eventId: "new", name: "New" });
+		const pages = useGlobalChatStore.getState().inlineAppPages;
+		expect(pages).toHaveLength(1);
+		expect(pages[0]).toMatchObject({ id, closed: false });
+	});
+
+	test("closing or reopening an unknown page changes nothing", () => {
+		const store = useGlobalChatStore.getState();
+		store.addInlineAppPage({ appId: "desk", eventId: "new", name: "New" });
+		const before = useGlobalChatStore.getState().inlineAppPages;
+		store.closeInlineAppPage("missing");
+		store.reopenInlineAppPage("missing");
+		expect(useGlobalChatStore.getState().inlineAppPages).toBe(before);
+	});
 });

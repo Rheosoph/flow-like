@@ -11,6 +11,7 @@ import {
 	findLivePage,
 } from "../components/a2ui/live-page-registry";
 import type { IHelperState } from "../state/backend-state/helper-state";
+import { rememberAppPagePreview } from "../state/global-chat/inline-app-page-stage";
 import { isTauri } from "./platform";
 
 const INLINE_PAGE_ATTRIBUTE = "data-flowpilot-inline-page";
@@ -519,6 +520,7 @@ export async function capturePageElementSnapshots(
 				element.removeAttribute(CAPTURE_TARGET_ATTRIBUTE);
 			}
 		}
+		if (images[0]) rememberAppPagePreview(appId, eventId, images[0].blob);
 		const truncated = totalSegments > MAX_SEGMENTS;
 		const partialReasons = [
 			segmentFailure,
