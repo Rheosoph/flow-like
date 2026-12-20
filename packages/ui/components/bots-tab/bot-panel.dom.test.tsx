@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, mock, test } from "bun:test";
-import { act, createElement, useState } from "react";
+import { type ReactNode, act, createElement, useState } from "react";
 import type { IBot, IBotWorkspace } from "../../state/backend-state/bot-state";
 import type {
 	MemoryEntry,
@@ -35,12 +35,19 @@ const FACTS = "../../state/global-chat/bot-memory-facts";
 interface StorageProps {
 	appId: string;
 	prefix: string;
-	title?: string;
+	rootLabel?: string;
+	menuItems?: ReactNode;
 	canWrite?: boolean;
 	fileToUrl: (file: string) => Promise<string>;
 }
 
-const shown = { storage: [] as StorageProps[], studio: [] as string[] };
+interface StudioProps {
+	appId: string;
+	homeLabel?: string;
+	menuItems?: ReactNode;
+}
+
+const shown = { storage: [] as StorageProps[], studio: [] as StudioProps[] };
 const editor: { open?: boolean; botId?: string | null } = {};
 
 const savedMemories: Record<string, MemoryEntry[]> = {
@@ -169,12 +176,12 @@ mock.module(VIEWS, () => ({
 			`Files of ${props.appId}`,
 		);
 	},
-	WorkspaceDataStudio: ({ appId }: { appId: string }) => {
-		shown.studio.push(appId);
+	WorkspaceDataStudio: (props: StudioProps) => {
+		shown.studio.push(props);
 		return createElement(
 			"div",
 			{ "data-testid": "data-studio" },
-			`Tables of ${appId}`,
+			`Tables of ${props.appId}`,
 		);
 	},
 }));
@@ -477,10 +484,9 @@ function panelButton(label: string) {
 	);
 }
 
-function panelLink(text: string) {
-	return Array.from(
-		panel()?.querySelectorAll<HTMLAnchorElement>("a[href]") ?? [],
-	).find((link) => link.textContent?.includes(text));
+/** The pane hands its "Open full view" item to the host's ⋯ menu instead of rendering a link of its own. */
+function fullViewHref(menuItems: ReactNode) {
+	return (menuItems as { props?: { href?: string } } | undefined)?.props?.href;
 }
 
 async function click(element: { click(): void } | null | undefined) {
@@ -511,11 +517,9 @@ async function openMore(name: string) {
 }
 
 function menuItem(text: string) {
-	return Array.from(
-		window.document.querySelectorAll<HTMLElement>("[role='menuitem']"),
-	).find((item) => item.textContent === text) as unknown as
-		| HTMLElement
-		| undefined;
+	return Array.from(window.document.querySelectorAll("[role='menuitem']")).find(
+		(item) => item.textContent === text,
+	) as unknown as HTMLElement | undefined;
 }
 
 async function closeMenu() {
@@ -674,7 +678,7 @@ describe("the bot's workspace in the panel", () => {
 		await act(async () => release?.());
 		await settle();
 		expect(panelText()).toContain("Files of ws-scout");
-		expect(panelLink("Open full view")?.getAttribute("href")).toBe(
+		expect(fullViewHref(shown.storage.at(-1)?.menuItems)).toBe(
 			"/library/config/storage?id=ws-scout",
 		);
 		// Write access comes from the role query, which a loaded machine answers after the first settle.
@@ -683,7 +687,7 @@ describe("the bot's workspace in the panel", () => {
 		const files = shown.storage.at(-1);
 		expect(files?.appId).toBe("ws-scout");
 		expect(files?.prefix).toBe("");
-		expect(files?.title).toBe("Scout's files");
+		expect(files?.rootLabel).toBe("Files");
 		expect(files?.canWrite).toBe(true);
 		expect(await files?.fileToUrl("upload/notes.md")).toBe(
 			"https://files.test/ws-scout/upload/notes.md",
@@ -704,10 +708,11 @@ describe("the bot's workspace in the panel", () => {
 		expect(lastUrl()).toBe("/chat?bot=bot_scout&panel=data");
 		expect(page()).toBe("Data");
 		expect(panelText()).toContain("Tables of ws-scout");
-		expect(panelLink("Open full view")?.getAttribute("href")).toBe(
+		expect(fullViewHref(shown.studio.at(-1)?.menuItems)).toBe(
 			"/library/config/explore?id=ws-scout",
 		);
-		expect(shown.studio.at(-1)).toBe("ws-scout");
+		expect(shown.studio.at(-1)?.appId).toBe("ws-scout");
+		expect(shown.studio.at(-1)?.homeLabel).toBe("Data");
 		expect(chatCovered()).toBe(true);
 
 		await click(panelButton("Back to Scout"));
