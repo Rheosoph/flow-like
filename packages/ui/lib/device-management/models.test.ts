@@ -2,8 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import type { AgentFeatures } from "./model/types";
 import {
-	MODEL_STATS_MAX_POINTS,
 	MODELS_PAGE_MAX,
+	MODEL_STATS_MAX_POINTS,
 	hostedModelSchema,
 	modelAssetSummarySchema,
 	modelInstalledSchema,

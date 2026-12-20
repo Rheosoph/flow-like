@@ -1,5 +1,5 @@
-import type * as GeoJSON from "geojson";
 import { describe, expect, test } from "bun:test";
+import type * as GeoJSON from "geojson";
 import { normalizeGeometryValue } from "./geometry";
 import {
 	FIRST_RING,
@@ -82,7 +82,9 @@ describe("geometry draft roundtrip", () => {
 			const draft = geometryToDraft(geometry);
 			expect(draft).not.toBeNull();
 			expect(draftToGeometry(draft!)).toEqual(geometry);
-			expect(() => normalizeGeometryValue(draftToGeometry(draft!))).not.toThrow();
+			expect(() =>
+				normalizeGeometryValue(draftToGeometry(draft!)),
+			).not.toThrow();
 		});
 	}
 
@@ -111,7 +113,11 @@ describe("geometry draft roundtrip", () => {
 		expect(draft.shapes).toEqual([[[]]]);
 		expect(draftToGeometry(draft)).toBeNull();
 		expect(draftPositionCount(draft)).toBe(0);
-		expect(draftToGeometry(geometryToDraft({ type: "MultiLineString", coordinates: [] })!)).toBeNull();
+		expect(
+			draftToGeometry(
+				geometryToDraft({ type: "MultiLineString", coordinates: [] })!,
+			),
+		).toBeNull();
 	});
 
 	test("empty holes and empty parts are dropped on emit", () => {
@@ -137,7 +143,10 @@ describe("geometry draft mutations", () => {
 		let draft = emptyGeometryDraft("Point");
 		draft = addDraftPosition(draft, FIRST_RING, [1, 2]);
 		draft = addDraftPosition(draft, FIRST_RING, [3, 4]);
-		expect(draftToGeometry(draft)).toEqual({ type: "Point", coordinates: [3, 4] });
+		expect(draftToGeometry(draft)).toEqual({
+			type: "Point",
+			coordinates: [3, 4],
+		});
 	});
 
 	test("line vertices append, move and remove by index", () => {
@@ -161,9 +170,11 @@ describe("geometry draft mutations", () => {
 		expect(clampPosition([-190, -95])).toEqual([170, -90]);
 		expect(clampPosition([180, 0])).toEqual([180, 0]);
 		expect(clampPosition([1.23456789, 0])).toEqual([1.234568, 0]);
-		const draft = addDraftPosition(emptyGeometryDraft("Point"), FIRST_RING, [
-			541, 12,
-		]);
+		const draft = addDraftPosition(
+			emptyGeometryDraft("Point"),
+			FIRST_RING,
+			[541, 12],
+		);
 		expect(draftToGeometry(draft)).toEqual({
 			type: "Point",
 			coordinates: [-179, 12],
@@ -171,7 +182,10 @@ describe("geometry draft mutations", () => {
 	});
 
 	test("exterior rings and the last part are never removed", () => {
-		let draft = geometryToDraft({ type: "Polygon", coordinates: [square, hole] })!;
+		let draft = geometryToDraft({
+			type: "Polygon",
+			coordinates: [square, hole],
+		})!;
 		expect(removeDraftRing(draft, FIRST_RING)).toBe(draft);
 		draft = removeDraftRing(draft, { shape: 0, ring: 1 });
 		expect(draft.shapes[0]).toHaveLength(1);
@@ -180,7 +194,9 @@ describe("geometry draft mutations", () => {
 		multi = removeDraftShape(multi, 0);
 		expect(multi.shapes).toEqual([[[]]]);
 		expect(addDraftRing(multi, 0)).toBe(multi);
-		expect(addDraftShape(geometryToDraft(geometries[0])!).shapes).toHaveLength(1);
+		expect(addDraftShape(geometryToDraft(geometries[0])!).shapes).toHaveLength(
+			1,
+		);
 	});
 
 	test("ring references are clamped after removals", () => {
@@ -238,7 +254,10 @@ describe("geometry draft conversion", () => {
 	});
 
 	test("empty drafts convert without gaining positions", () => {
-		const converted = convertGeometryDraft(emptyGeometryDraft("Point"), "Polygon");
+		const converted = convertGeometryDraft(
+			emptyGeometryDraft("Point"),
+			"Polygon",
+		);
 		expect(converted).toEqual(emptyGeometryDraft("Polygon"));
 	});
 });

@@ -1,5 +1,5 @@
-import type * as GeoJSON from "geojson";
 import { describe, expect, test } from "bun:test";
+import type * as GeoJSON from "geojson";
 import {
 	EVENT_DEFINITIONS,
 	sinkSupportsEventExecution,

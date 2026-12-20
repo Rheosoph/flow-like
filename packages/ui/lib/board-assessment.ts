@@ -15,7 +15,12 @@ export const ASSESSMENT_DIMENSIONS = [
 ] as const;
 export type IAssessmentDimension = (typeof ASSESSMENT_DIMENSIONS)[number];
 
-export const ASSESSMENT_SEVERITIES = ["low", "medium", "high", "blocking"] as const;
+export const ASSESSMENT_SEVERITIES = [
+	"low",
+	"medium",
+	"high",
+	"blocking",
+] as const;
 export type IAssessmentSeverity = (typeof ASSESSMENT_SEVERITIES)[number];
 
 export const ASSESSMENT_GRADES = ["A", "B", "C", "D", "F"] as const;
@@ -138,7 +143,13 @@ export interface IAssessmentPolicy {
 	interactiveP95Ms: number;
 }
 
-const GRADE_RANK: Record<IAssessmentGrade, number> = { A: 0, B: 1, C: 2, D: 3, F: 4 };
+const GRADE_RANK: Record<IAssessmentGrade, number> = {
+	A: 0,
+	B: 1,
+	C: 2,
+	D: 3,
+	F: 4,
+};
 const SEVERITY_RANK: Record<IAssessmentSeverity, number> = {
 	low: 0,
 	medium: 1,
@@ -159,7 +170,9 @@ export function worstGrade(
 ): IAssessmentGrade | undefined {
 	return grades.reduce<IAssessmentGrade | undefined>(
 		(worst, grade) =>
-			worst === undefined || GRADE_RANK[grade] > GRADE_RANK[worst] ? grade : worst,
+			worst === undefined || GRADE_RANK[grade] > GRADE_RANK[worst]
+				? grade
+				: worst,
 		undefined,
 	);
 }

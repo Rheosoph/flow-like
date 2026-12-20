@@ -96,7 +96,7 @@ describe("location values", () => {
 			{ accuracy: -1 },
 			{ speed: -1 },
 			{ heading: 360 },
-			{ altitude: Infinity },
+			{ altitude: Number.POSITIVE_INFINITY },
 			{ altitudeAccuracy: undefined },
 			{ timestamp: 16_000 },
 			{ geometry: { type: "Point", coordinates: [52.52, 13.405] } },
@@ -113,12 +113,12 @@ describe("location values", () => {
 		});
 		for (const invalid of [
 			{ highAccuracy: null },
-			{ maximumAgeMs: Infinity },
+			{ maximumAgeMs: Number.POSITIVE_INFINITY },
 			{ maximumAgeMs: -1 },
 			{ maximumAgeMs: 300_001 },
 			{ timeoutMs: 99 },
 			{ timeoutMs: "10000" },
-			{ requestDeadline: NaN },
+			{ requestDeadline: Number.NaN },
 		])
 			expect(() => normalizeLocationOptions(invalid)).toThrow();
 	});

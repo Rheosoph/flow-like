@@ -79,10 +79,13 @@ export function estimateCloudRuns(
 	)
 		return null;
 	const runtimeRuns =
-		runtimeMs < 0 ? Infinity : Math.floor(runtimeMs / averageRuntimeMs);
+		runtimeMs < 0
+			? Number.POSITIVE_INFINITY
+			: Math.floor(runtimeMs / averageRuntimeMs);
 	// An overflowing calculation is unknown, never an unlimited allowance.
 	if (runtimeMs >= 0 && !Number.isFinite(runtimeRuns)) return null;
-	const starts = cloudStarts < 0 ? Infinity : Math.floor(cloudStarts);
+	const starts =
+		cloudStarts < 0 ? Number.POSITIVE_INFINITY : Math.floor(cloudStarts);
 	const runs = Math.min(runtimeRuns, starts);
 	return {
 		runs: Number.isFinite(runs) ? runs : null,

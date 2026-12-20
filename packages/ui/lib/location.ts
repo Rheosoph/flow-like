@@ -1,7 +1,7 @@
 import {
-	DeviceError,
 	type DeviceAdapter,
 	type DeviceContext,
+	DeviceError,
 } from "./device-bridge";
 
 export interface LocationOptions {
@@ -218,8 +218,8 @@ async function withLocationLifetime<T>(
 	const controller = new AbortController();
 	const deadline = Math.min(
 		Date.now() + options.timeoutMs,
-		context.deadline ?? Infinity,
-		options.requestDeadline ?? Infinity,
+		context.deadline ?? Number.POSITIVE_INFINITY,
+		options.requestDeadline ?? Number.POSITIVE_INFINITY,
 	);
 	if (deadline <= Date.now())
 		throw new DeviceError("timeout", "The location request timed out");
@@ -389,7 +389,7 @@ export async function requestLocationConsent(
 				context.executionTarget === "remote"
 					? "Your current coordinates and accuracy will be sent to this app's server for the requesting workflow."
 					: "Your current coordinates and accuracy will be available to the requesting workflow.",
-			duration: Infinity,
+			duration: Number.POSITIVE_INFINITY,
 			action: {
 				label: "Share location",
 				onClick: () => {
