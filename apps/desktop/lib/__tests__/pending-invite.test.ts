@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from "vitest";
 import { parsePendingInvite, pendingInviteUrl } from "../pending-invite";
 
 const now = 1_000_000;
@@ -18,7 +18,8 @@ describe("pending invite", () => {
 			now,
 		);
 		expect(invite).toEqual({ kind: "room", token: "r/1", ts: now });
-		expect(pendingInviteUrl(invite!)).toBe("/join?room=r%2F1");
+		if (!invite) throw new Error("the room invite was not read");
+		expect(pendingInviteUrl(invite)).toBe("/join?room=r%2F1");
 	});
 
 	test("rejects expired and malformed values", () => {

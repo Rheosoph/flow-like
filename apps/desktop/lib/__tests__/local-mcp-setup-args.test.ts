@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it } from "vitest";
 import {
 	MAX_WAIT_SECONDS,
 	freeFileName,
