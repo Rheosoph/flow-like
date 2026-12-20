@@ -9,6 +9,7 @@ import { getApiOrigin } from "../../lib/api-url";
 import type { IProfile } from "../../lib/schema/profile/profile";
 import { useBackend, useBackendReady } from "../../state/backend-state";
 import { useRequestBotDen } from "../../state/bot-den";
+import { visibleProfileTags } from "../profile-templates/profile-template-model";
 import { Button } from "../ui/button";
 import { Skeleton } from "../ui/skeleton";
 import { createDefaultHomeLayout } from "./catalog";
@@ -198,7 +199,7 @@ export function HomePage() {
 				profileName={profile.data?.name ?? ""}
 				profileDescription={profile.data?.description ?? undefined}
 				profileInterests={profile.data?.interests ?? []}
-				profileTags={profile.data?.tags ?? []}
+				profileTags={visibleProfileTags(profile.data?.tags)}
 				layoutSource={resolved.source}
 				layout={resolved.layout}
 				defaultLayout={inherited.layout}

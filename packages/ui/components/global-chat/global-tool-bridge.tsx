@@ -202,6 +202,7 @@ import type {
 } from "../interfaces/chat-default/chat-db";
 import type { IAttachment } from "../interfaces/chat-default/chat-db";
 import { purchasingAllowed } from "../payments/use-payments";
+import { visibleProfileTags } from "../profile-templates/profile-template-model";
 import {
 	appChatOutcomeFields,
 	createAppChatPresenter,
@@ -2548,7 +2549,7 @@ export function GlobalToolBridge() {
 					profileName: profile.name,
 					profileDescription: profile.description ?? undefined,
 					profileInterests: profile.interests ?? [],
-					profileTags: profile.tags ?? [],
+					profileTags: visibleProfileTags(profile.tags),
 					source: resolved.source,
 					layout: resolved.layout,
 					baseLayout: resolved.layout,
