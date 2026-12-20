@@ -80,7 +80,6 @@ mod lambda {
     use crate::state::AppState;
     use flow_like_types::dispatch::{DISPATCH_BATCH_VERSION, LAMBDA_ASYNC_INLINE_PAYLOAD_BYTES};
     use futures::StreamExt;
-    use std::sync::Arc;
 
     const STAGING_CONCURRENCY: usize = 8;
     const INVOKE_CONCURRENCY: usize = 4;
@@ -100,7 +99,7 @@ mod lambda {
     impl Dispatcher {
         pub(super) async fn dispatch_lambda_batch(
             &self,
-            state: &Arc<AppState>,
+            state: &AppState,
             requests: Vec<DispatchRequest>,
         ) -> Vec<BatchDispatch> {
             let staged: Vec<(String, Result<Stage, DispatchError>)> =
@@ -140,7 +139,7 @@ mod lambda {
 
         async fn stage_lambda_run(
             &self,
-            state: &Arc<AppState>,
+            state: &AppState,
             mut request: DispatchRequest,
         ) -> Result<Stage, DispatchError> {
             self.admit(&ExecutionBackend::LambdaInvoke, &mut request)
@@ -175,12 +174,11 @@ mod lambda {
                 }
             };
             if !claimed_fresh {
-                self.deliver_intent(state, &intent, None, false).await?;
-                return Ok(Stage::Delivered(DispatchResponse {
-                    job_id: intent.job_id,
-                    status: "invoked".into(),
-                    backend: "lambda_invoke".into(),
-                }));
+                let response = match self.deliver_intent(state, &intent, None, false).await {
+                    Ok(()) => accepted_response(&intent),
+                    Err(error) => left_to_recovery(&intent, &request.run_id, &error),
+                };
+                return Ok(Stage::Delivered(response));
             }
             let table = crate::execution::tier_state::table(state);
             let memory_mb = plan.tier.as_deref().and_then(|tier| table.memory_mb(tier));
@@ -202,7 +200,7 @@ mod lambda {
 
         async fn deliver_batch(
             &self,
-            state: &Arc<AppState>,
+            state: &AppState,
             batch: Vec<PendingRun>,
         ) -> Vec<BatchDispatch> {
             let mut results = Vec::with_capacity(batch.len());
@@ -224,34 +222,35 @@ mod lambda {
 
         async fn invoke_chunk(
             &self,
-            state: &Arc<AppState>,
+            state: &AppState,
             chunk: Vec<PendingRun>,
         ) -> Vec<BatchDispatch> {
             if let [single] = chunk.as_slice() {
-                let result = self
-                    .deliver_intent(state, &single.intent, Some(&single.payload), true)
+                let response = match self
+                    .deliver_intent(state, &single.intent, Some(single.payload.as_slice()), true)
                     .await
-                    .map(|()| accepted_response(&single.intent));
-                return vec![BatchDispatch::of(&single.run_id, result)];
+                {
+                    Ok(()) => accepted_response(&single.intent),
+                    Err(error) => left_to_recovery(&single.intent, &single.run_id, &error),
+                };
+                return vec![BatchDispatch::of(&single.run_id, Ok(response))];
             }
             let outcome = self.invoke_envelope(state, &chunk).await;
-            match outcome {
-                Ok(()) => chunk
-                    .iter()
-                    .map(|run| BatchDispatch::of(&run.run_id, Ok(accepted_response(&run.intent))))
-                    .collect(),
-                Err(message) => chunk
-                    .iter()
-                    .map(|run| {
-                        BatchDispatch::of(&run.run_id, Err(DispatchError::Lambda(message.clone())))
-                    })
-                    .collect(),
-            }
+            chunk
+                .iter()
+                .map(|run| {
+                    let response = match &outcome {
+                        Ok(()) => accepted_response(&run.intent),
+                        Err(message) => left_to_recovery(&run.intent, &run.run_id, message),
+                    };
+                    BatchDispatch::of(&run.run_id, Ok(response))
+                })
+                .collect()
         }
 
         async fn invoke_envelope(
             &self,
-            state: &Arc<AppState>,
+            state: &AppState,
             chunk: &[PendingRun],
         ) -> Result<(), String> {
             let first = &chunk[0].intent;
@@ -294,6 +293,21 @@ mod lambda {
                     .map_err(|error| error.to_string())?;
             }
             Ok(())
+        }
+    }
+
+    /// A staged run whose invoke failed: the dispatch recovery delivers its intent, so the fire
+    /// counts as dispatched and is not fired again (that would run it twice).
+    fn left_to_recovery(
+        intent: &DispatchIntent,
+        run_id: &str,
+        error: &dyn std::fmt::Display,
+    ) -> DispatchResponse {
+        tracing::warn!(%run_id, %error, "Batched invoke failed; dispatch recovery delivers the staged run");
+        DispatchResponse {
+            job_id: intent.job_id.clone(),
+            status: "staged".into(),
+            backend: "lambda_invoke".into(),
         }
     }
 

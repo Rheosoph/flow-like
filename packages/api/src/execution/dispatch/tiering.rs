@@ -4,7 +4,9 @@
 use flow_like_storage::{Path, object_store::ObjectStoreExt};
 
 use super::{DispatchRequest, Dispatcher, create_id, request_from_payload};
-use crate::execution::tier::{ResolvedTarget, fixed_instance, tiered_name};
+#[cfg(feature = "redis")]
+use crate::execution::tier::tiered_name;
+use crate::execution::tier::{ResolvedTarget, fixed_instance};
 
 const HOST_ENV: &str = "EXECUTION_HOST_KIND";
 const DEFAULT_TIER_ENV: &str = "EXECUTION_DEFAULT_TIER";
@@ -116,6 +118,7 @@ impl Dispatcher {
 
     /// The queue or topic serving the run's tier: `default` with its tier appended, or `default`
     /// itself when no tier map is configured or the run uses the default instance.
+    #[cfg(feature = "redis")]
     pub(super) async fn tier_queue(
         &self,
         request: &DispatchRequest,

@@ -3759,7 +3759,7 @@ pub(super) async fn fire_authenticated(
         None => {
             let reason = format!("No active sink found for event {}", request.event_id);
             let _ = record_trigger_rejection(
-                &state,
+                state,
                 &request.event_id,
                 rejection::RejectionStage::Trigger,
                 &reason,
@@ -3785,7 +3785,7 @@ pub(super) async fn fire_authenticated(
             request.event_id, sink.sink_type, request.sink_type
         );
         let _ = record_trigger_rejection(
-            &state,
+            state,
             &request.event_id,
             rejection::RejectionStage::Trigger,
             &reason,
@@ -3865,7 +3865,7 @@ pub(super) async fn fire_authenticated(
     let merged_payload = merge_payloads(event_payload, request.payload);
 
     let claim = match idempotency_key.as_deref() {
-        Some(key) => claim_trigger_idempotency(&state, key, &request.event_id).await,
+        Some(key) => claim_trigger_idempotency(state, key, &request.event_id).await,
         None => IdempotencyClaim::Unreserved,
     };
     if let IdempotencyClaim::Replay(response) = claim {
@@ -3884,7 +3884,7 @@ pub(super) async fn fire_authenticated(
 
     // Use the existing trigger_event utility
     let response = match trigger_event(
-        &state,
+        state,
         sink,
         event,
         TriggerEventInput {
@@ -3910,7 +3910,7 @@ pub(super) async fn fire_authenticated(
         Ok(result) => {
             tracing::error!(message = %result.message, "Service trigger was not dispatched");
             let _ = record_trigger_rejection(
-                &state,
+                state,
                 &request.event_id,
                 rejection::RejectionStage::Dispatch,
                 &result.message,
@@ -3945,7 +3945,7 @@ pub(super) async fn fire_authenticated(
                 tracing::error!(error = %e, "Service trigger failed");
                 let reason = e.to_string();
                 let run_id = record_trigger_rejection(
-                    &state,
+                    state,
                     &request.event_id,
                     rejection::RejectionStage::Trigger,
                     &reason,
@@ -4005,7 +4005,9 @@ tokio::task_local! {
 }
 
 fn lock_batch(batch: &SharedFireBatch) -> std::sync::MutexGuard<'_, FireBatch> {
-    batch.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    batch
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// Hands the request to the batch of the fire being served, if there is one. Without a batch
@@ -4033,10 +4035,15 @@ fn park_until_dispatched(
     let mut parked = Some((key, claim));
     let _ = FIRE_BATCH.try_with(|batch| {
         let mut batch = lock_batch(batch);
-        if batch.requests.iter().any(|request| &request.run_id == run_id)
+        if batch
+            .requests
+            .iter()
+            .any(|request| &request.run_id == run_id)
             && let Some((key, claim)) = parked.take()
         {
-            batch.parked.insert(run_id.clone(), (key, claim, response.clone()));
+            batch
+                .parked
+                .insert(run_id.clone(), (key, claim, response.clone()));
         }
     });
     parked
@@ -4576,9 +4583,18 @@ mod tests {
 
     /// The body of the handler `name` in this file.
     fn handler<'a>(source: &'a str, name: &str) -> &'a str {
+        body_after(source, &format!("\npub async fn {name}("))
+    }
+
+    /// The body of the module function `name`: the per-fire part the service routes share.
+    fn shared<'a>(source: &'a str, name: &str) -> &'a str {
+        body_after(source, &format!("\npub(super) async fn {name}("))
+    }
+
+    fn body_after<'a>(source: &'a str, signature: &str) -> &'a str {
         let body = source
-            .split_once(&format!("\npub async fn {name}("))
-            .unwrap_or_else(|| panic!("handler {name} exists"))
+            .split_once(signature)
+            .unwrap_or_else(|| panic!("{signature} exists"))
             .1;
         body.split_once("\n}\n").map_or(body, |(body, _)| body)
     }
@@ -4716,7 +4732,7 @@ mod tests {
     #[test]
     fn every_sink_service_route_refuses_a_revoked_token() {
         let source = include_str!("trigger.rs");
-        for name in ["trigger_service", "get_cron_sinks", "get_sink_configs"] {
+        for name in ["get_cron_sinks", "get_sink_configs"] {
             in_order(
                 handler(source, name),
                 name,
@@ -4725,6 +4741,22 @@ mod tests {
                     "ensure_not_revoked(&state.db, &claims).await?",
                     "event_sink::Entity::find()",
                 ],
+            );
+        }
+        in_order(
+            shared(source, "authenticate_service"),
+            "authenticate_service",
+            &[
+                "validate_sink_trigger_jwt(",
+                "ensure_not_revoked(&state.db, &claims).await?",
+            ],
+        );
+        let batch = include_str!("batch.rs");
+        for (file, name) in [(source, "trigger_service"), (batch, "trigger_batch")] {
+            in_order(
+                handler(file, name),
+                name,
+                &["authenticate_service(", "fire_authenticated("],
             );
         }
     }
@@ -4771,11 +4803,7 @@ mod tests {
             .split_once("\n}\n")
             .map_or(listing, |(body, _)| body);
         assert!(!listing.contains("left_to_device") && !listing.contains("runs_on_device"));
-        let funnel = source
-            .split_once("\npub async fn trigger_service(")
-            .expect("the funnel exists")
-            .1;
-        let funnel = funnel.split_once("\n}\n").map_or(funnel, |(body, _)| body);
+        let funnel = shared(source, "fire_authenticated");
         let skip = funnel.find("left_to_device(").expect("the funnel asks");
         for later in [
             "get_event_from_db(",
@@ -4980,7 +5008,7 @@ mod tests {
     #[test]
     fn the_service_trigger_records_no_rejection_of_its_own_for_a_refusal() {
         let source = include_str!("trigger.rs");
-        let funnel = handler(source, "trigger_service");
+        let funnel = shared(source, "fire_authenticated");
         let errors = &funnel[funnel
             .find("Err(e) => match e.downcast_ref::<ApiError>() {")
             .expect("the error arms")..];
@@ -4998,7 +5026,7 @@ mod tests {
         );
         in_order(
             funnel,
-            "trigger_service",
+            "fire_authenticated",
             &[
                 "state.trigger_idempotency.get(key)",
                 "if !sink.active {",
