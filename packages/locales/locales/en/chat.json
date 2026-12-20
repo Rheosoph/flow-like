@@ -229,6 +229,7 @@
 		"chip": {
 			"browse": "Browse all models",
 			"catalogCount": "{{count}} in the catalog",
+			"choose": "Choose a model",
 			"chosen": "Chosen",
 			"heading": "How should {{name}} think?",
 			"headingAny": "How should your bot think?",

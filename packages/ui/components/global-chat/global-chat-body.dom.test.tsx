@@ -969,9 +969,16 @@ describe("the composer names the model that answers", () => {
 	test("a bot without a model of its own shows the chat's default one", async () => {
 		await remountWith([GPT]);
 		expect(actions()).toContain("GPT Test");
-		expect(actions()).toContain(
-			"Atlas has no model of its own, so it uses the chat's default model",
-		);
+		expect(
+			document.body.querySelector(
+				"[aria-label='Model for this chat: Auto · GPT Test']",
+			),
+		).not.toBeNull();
+	});
+
+	test("the model chip never reads Auto beside the Auto toggle", async () => {
+		await remountWith([GPT]);
+		expect(actions()).not.toContain("AutoAuto");
 	});
 
 	test("so does its chat once it has messages, and Flux's", async () => {
@@ -983,10 +990,11 @@ describe("the composer names the model that answers", () => {
 		expect(actions()).toContain("GPT Test");
 	});
 
-	test("without a chat model there is nothing to show", async () => {
+	test("without a chat model the chip asks for one", async () => {
 		await remountWith([]);
 		expect(actions()).not.toContain("GPT Test");
-		expect(actions()).not.toContain("no model of its own");
+		expect(actions()).toContain("Choose a model");
+		expect(actions()).not.toContain("AutoAuto");
 	});
 });
 

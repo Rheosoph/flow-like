@@ -93,6 +93,7 @@ export function BotChatActions({
 						botName={chatBot.name}
 						side="top"
 						align="start"
+						namesModel
 					/>
 				) : (
 					defaultModelLabel && (

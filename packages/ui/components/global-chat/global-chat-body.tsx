@@ -1799,11 +1799,12 @@ export function GlobalChatBody({
 			<BotChatActions
 				chatBot={chatBot}
 				defaultModelLabel={defaultModelLabel}
+				chooseModel={!isAgent}
 				onOpenSettings={openSettings}
 				canCompact={answersHere}
 			/>
 		),
-		[chatBot, defaultModelLabel, openSettings, answersHere],
+		[chatBot, defaultModelLabel, isAgent, openSettings, answersHere],
 	);
 
 	const openAppId = useOpenAppId();

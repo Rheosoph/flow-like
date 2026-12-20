@@ -76,6 +76,8 @@ export interface ModelModeChipProps {
 	className?: string;
 	align?: "start" | "center" | "end";
 	side?: "top" | "bottom";
+	/** Names the model a mode uses rather than the mode, where an "Auto" label would be ambiguous. */
+	namesModel?: boolean;
 }
 
 /** The composer's model chip: Auto, Fast, Thorough, On this device, and the whole catalog. */
@@ -89,9 +91,12 @@ function ModelModeMenu({
 	className,
 	align = "end",
 	side = "bottom",
+	namesModel = false,
 }: Readonly<Omit<ModelModeChipProps, "bot">>) {
 	const { t } = useTranslation("chat");
 	const modes = useChatModelModes();
+	const answering = namesModel ? modeAnswering(modes) : undefined;
+	const ModeIcon = answering ? MODE_ICONS[answering.id] : null;
 	const [menuOpen, setMenuOpen] = useState(false);
 	const [catalogOpen, setCatalogOpen] = useState(false);
 	const { selectMode, selectModel } = modes;
@@ -107,6 +112,11 @@ function ModelModeMenu({
 		setMenuOpen(false);
 		setCatalogOpen(true);
 	}, []);
+	const unnamed = namesModel && modes.choice.kind === "mode" && !answering;
+	if (unnamed && modes.isLoading) return null;
+	const shown =
+		answering?.modelName ??
+		(unnamed ? t("models.chip.choose", "Choose a model") : modes.label);
 	return (
 		<>
 			<Popover open={menuOpen} onOpenChange={setMenuOpen}>
@@ -119,7 +129,9 @@ function ModelModeMenu({
 							"models.chip.label",
 							"Model for this chat: {{label}}",
 							{
-								label: modes.label,
+								label: answering
+									? `${answering.label} · ${answering.modelName}`
+									: shown,
 							},
 						)}
 						className={cn(
@@ -128,7 +140,10 @@ function ModelModeMenu({
 							className,
 						)}
 					>
-						<span className="truncate">{modes.label}</span>
+						{ModeIcon && (
+							<ModeIcon aria-hidden className="size-3.5 shrink-0 opacity-70" />
+						)}
+						<span className="truncate">{shown}</span>
 						<ChevronDown aria-hidden className="size-3.5 shrink-0 opacity-70" />
 					</Button>
 				</PopoverTrigger>
@@ -155,6 +170,13 @@ function ModelModeMenu({
 			/>
 		</>
 	);
+}
+
+/** The mode the chat uses and the model it answers with; none for a model picked by name. */
+function modeAnswering(modes: ChatModelModes): ChatModelModeOption | undefined {
+	const { choice } = modes;
+	if (choice.kind !== "mode") return undefined;
+	return modes.options.find((option) => option.id === choice.mode);
 }
 
 function ModeMenuBody({
