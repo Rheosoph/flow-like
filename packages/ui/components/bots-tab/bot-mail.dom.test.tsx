@@ -48,7 +48,12 @@ const received: IBotMail = {
 				mime: "application/pdf",
 			},
 		},
-		{ name: "huge.zip", content_type: "application/zip", skipped: "too large" },
+		{
+			name: "huge.zip",
+			content_type: "application/zip",
+			size: 52_428_800,
+			skipped: "too large",
+		},
 	],
 };
 
