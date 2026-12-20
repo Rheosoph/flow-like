@@ -182781,6 +182781,131 @@ export const catalogNodes: CatalogNode[] = [
     "permissions": []
   },
   {
+    "slug": "nodes/video/editing/video-render-film",
+    "packageName": "media",
+    "name": "video_render_film",
+    "friendlyName": "Render Film",
+    "description": "Cuts clips, stills and sound tracks into one MP4 film, with subtitles and one WAV file per track beside it",
+    "category": "Video/Editing",
+    "categoryPath": [
+      "Video",
+      "Editing"
+    ],
+    "categorySlug": "nodes/video/editing",
+    "icon": "/flow/icons/video.svg",
+    "effects": [],
+    "pins": [
+      {
+        "name": "exec_in",
+        "friendlyName": "Input",
+        "description": "Trigger",
+        "pinType": "Input",
+        "dataType": "Execution",
+        "valueType": "Normal",
+        "index": 1
+      },
+      {
+        "name": "timeline",
+        "friendlyName": "Timeline",
+        "description": "Clips, sound tracks and subtitles, with times in whole milliseconds",
+        "pinType": "Input",
+        "dataType": "Struct",
+        "valueType": "Normal",
+        "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"FilmTimeline\",\"description\":\"What plays when. All times are whole milliseconds.\",\"type\":\"object\",\"properties\":{\"video\":{\"description\":\"Clips, one after the other.\",\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/FilmClip\"},\"default\":[]},\"audio\":{\"description\":\"Sound tracks, all at the same time.\",\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/FilmTrack\"},\"default\":[]},\"subtitles\":{\"description\":\"Cues, written as .srt and .vtt beside the film.\",\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/FilmCue\"},\"default\":[]}},\"additionalProperties\":false,\"$defs\":{\"FilmClip\":{\"description\":\"A video file or a still picture (PNG, JPEG, WebP). The sound of a video is not used.\",\"type\":\"object\",\"properties\":{\"id\":{\"description\":\"Name used in the report and in warnings.\",\"type\":[\"string\",\"null\"],\"default\":null},\"source\":{\"$ref\":\"#/$defs/FlowPath\"},\"in_ms\":{\"description\":\"Where to start inside the source.\",\"type\":\"integer\",\"format\":\"uint64\",\"minimum\":0,\"default\":0},\"duration_ms\":{\"type\":\"integer\",\"format\":\"uint64\",\"minimum\":0},\"fit\":{\"$ref\":\"#/$defs/FilmFit\",\"default\":\"cover\"},\"crop\":{\"description\":\"Part of the picture to use. Without it the whole picture is used.\",\"anyOf\":[{\"$ref\":\"#/$defs/FilmCrop\"},{\"type\":\"null\"}],\"default\":null},\"transition\":{\"description\":\"How this clip follows the one before it. Without it there is a cut.\",\"anyOf\":[{\"$ref\":\"#/$defs/FilmTransition\"},{\"type\":\"null\"}],\"default\":null}},\"additionalProperties\":false,\"required\":[\"source\",\"duration_ms\"]},\"FlowPath\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"store_ref\":{\"type\":\"string\"},\"cache_store_ref\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"path\",\"store_ref\"]},\"FilmFit\":{\"description\":\"How a picture of another shape fills the frame.\",\"oneOf\":[{\"description\":\"Fill the frame and cut off what stands over.\",\"type\":\"string\",\"const\":\"cover\"},{\"description\":\"Show the whole picture with black bars.\",\"type\":\"string\",\"const\":\"contain\"}]},\"FilmCrop\":{\"description\":\"Part of a picture, in parts of its width and height from 0 to 1.\",\"type\":\"object\",\"properties\":{\"x\":{\"type\":\"number\",\"format\":\"double\"},\"y\":{\"type\":\"number\",\"format\":\"double\"},\"w\":{\"type\":\"number\",\"format\":\"double\"},\"h\":{\"type\":\"number\",\"format\":\"double\"}},\"additionalProperties\":false,\"required\":[\"x\",\"y\",\"w\",\"h\"]},\"FilmTransition\":{\"description\":\"How a clip follows the one before it.\",\"type\":\"object\",\"properties\":{\"kind\":{\"$ref\":\"#/$defs/FilmTransitionKind\",\"default\":\"cut\"},\"duration_ms\":{\"type\":\"integer\",\"format\":\"uint64\",\"minimum\":0,\"default\":0}},\"additionalProperties\":false},\"FilmTransitionKind\":{\"oneOf\":[{\"type\":\"string\",\"enum\":[\"cut\"]},{\"description\":\"Both clips overlap, so the film gets shorter by the length of the dissolve.\",\"type\":\"string\",\"const\":\"dissolve\"},{\"description\":\"Through black. The length of the film stays.\",\"type\":\"string\",\"const\":\"fade\"}]},\"FilmTrack\":{\"description\":\"One sound track, also written as its own WAV file.\",\"type\":\"object\",\"properties\":{\"name\":{\"description\":\"Every name may occur once.\",\"type\":\"string\"},\"gain_db\":{\"type\":\"number\",\"format\":\"double\",\"default\":0E0},\"duck_under\":{\"description\":\"Name of the track that pushes this one down while it is heard.\",\"type\":[\"string\",\"null\"],\"default\":null},\"duck_db\":{\"description\":\"How far this track goes down.\",\"type\":\"number\",\"format\":\"double\",\"default\":-9E0},\"clips\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/FilmSound\"},\"default\":[]}},\"additionalProperties\":false,\"required\":[\"name\"]},\"FilmSound\":{\"description\":\"A sound on a track. A video file may serve as the source.\",\"type\":\"object\",\"properties\":{\"id\":{\"description\":\"Name used in warnings.\",\"type\":[\"string\",\"null\"],\"default\":null},\"source\":{\"$ref\":\"#/$defs/FlowPath\"},\"at_ms\":{\"description\":\"Where the sound starts in the film.\",\"type\":\"integer\",\"format\":\"uint64\",\"minimum\":0,\"default\":0},\"in_ms\":{\"description\":\"Where to start inside the source.\",\"type\":\"integer\",\"format\":\"uint64\",\"minimum\":0,\"default\":0},\"duration_ms\":{\"type\":\"integer\",\"format\":\"uint64\",\"minimum\":0},\"gain_db\":{\"type\":\"number\",\"format\":\"double\",\"default\":0E0},\"fade_in_ms\":{\"type\":\"integer\",\"format\":\"uint64\",\"minimum\":0,\"default\":0},\"fade_out_ms\":{\"type\":\"integer\",\"format\":\"uint64\",\"minimum\":0,\"default\":0}},\"additionalProperties\":false,\"required\":[\"source\",\"duration_ms\"]},\"FilmCue\":{\"type\":\"object\",\"properties\":{\"start_ms\":{\"type\":\"integer\",\"format\":\"uint64\",\"minimum\":0},\"end_ms\":{\"type\":\"integer\",\"format\":\"uint64\",\"minimum\":0},\"text\":{\"type\":\"string\"}},\"additionalProperties\":false,\"required\":[\"start_ms\",\"end_ms\",\"text\"]}}}",
+        "index": 2
+      },
+      {
+        "name": "target",
+        "friendlyName": "Target",
+        "description": "Where to write the film, an .mp4 file",
+        "pinType": "Input",
+        "dataType": "Struct",
+        "valueType": "Normal",
+        "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"FlowPath\",\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"store_ref\":{\"type\":\"string\"},\"cache_store_ref\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"path\",\"store_ref\"]}",
+        "index": 3,
+        "options": {
+          "enforceSchema": true
+        }
+      },
+      {
+        "name": "settings",
+        "friendlyName": "Settings",
+        "description": "Size, frame rate, loudness and range. Empty renders 1920x1080 at 24 frames per second",
+        "pinType": "Input",
+        "dataType": "Struct",
+        "valueType": "Normal",
+        "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"FilmSettings\",\"description\":\"How the film is written.\",\"type\":\"object\",\"properties\":{\"width\":{\"type\":\"integer\",\"format\":\"uint32\",\"minimum\":0,\"default\":1920},\"height\":{\"type\":\"integer\",\"format\":\"uint32\",\"minimum\":0,\"default\":1080},\"fps\":{\"description\":\"23.976, 24, 25, 29.97, 30, 50 or 60.\",\"type\":\"number\",\"format\":\"double\",\"default\":2.4E1},\"video_bitrate_kbps\":{\"description\":\"Without it the bitrate follows from size and frame rate.\",\"type\":[\"number\",\"null\"],\"format\":\"double\",\"default\":null},\"audio_bitrate_kbps\":{\"type\":\"number\",\"format\":\"double\",\"default\":1.92E2},\"loudness_lufs\":{\"description\":\"Loudness to reach. `null` leaves the mix as it is.\",\"type\":[\"number\",\"null\"],\"format\":\"double\",\"default\":-1.4E1},\"peak_db\":{\"description\":\"Highest peak of the mix.\",\"type\":\"number\",\"format\":\"double\",\"default\":-1E0},\"range\":{\"description\":\"Part of the film to render. Without it the whole film is rendered.\",\"anyOf\":[{\"$ref\":\"#/$defs/FilmRange\"},{\"type\":\"null\"}],\"default\":null},\"stems\":{\"description\":\"Write one WAV file per sound track beside the film.\",\"type\":\"boolean\",\"default\":true}},\"additionalProperties\":false,\"$defs\":{\"FilmRange\":{\"type\":\"object\",\"properties\":{\"from_ms\":{\"type\":\"integer\",\"format\":\"uint64\",\"minimum\":0},\"to_ms\":{\"type\":\"integer\",\"format\":\"uint64\",\"minimum\":0}},\"additionalProperties\":false,\"required\":[\"from_ms\",\"to_ms\"]}}}",
+        "defaultValue": {},
+        "index": 4
+      },
+      {
+        "name": "exec_out",
+        "friendlyName": "Done",
+        "description": "Continues",
+        "pinType": "Output",
+        "dataType": "Execution",
+        "valueType": "Normal",
+        "index": 1
+      },
+      {
+        "name": "result",
+        "friendlyName": "Result",
+        "description": "The finished film",
+        "pinType": "Output",
+        "dataType": "Struct",
+        "valueType": "Normal",
+        "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"FlowPath\",\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"store_ref\":{\"type\":\"string\"},\"cache_store_ref\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"path\",\"store_ref\"]}",
+        "index": 2
+      },
+      {
+        "name": "stems",
+        "friendlyName": "Stems",
+        "description": "One WAV file per sound track",
+        "pinType": "Output",
+        "dataType": "Struct",
+        "valueType": "Array",
+        "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"FilmStem\",\"description\":\"A sound track written as its own WAV file.\",\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"},\"file\":{\"$ref\":\"#/$defs/FlowPath\"}},\"required\":[\"name\",\"file\"],\"$defs\":{\"FlowPath\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"store_ref\":{\"type\":\"string\"},\"cache_store_ref\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"path\",\"store_ref\"]}}}",
+        "index": 3
+      },
+      {
+        "name": "report",
+        "friendlyName": "Report",
+        "description": "Length, loudness, subtitle files and warnings",
+        "pinType": "Output",
+        "dataType": "Struct",
+        "valueType": "Normal",
+        "schema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"title\":\"FilmReport\",\"description\":\"What was written, and what was noticed on the way.\",\"type\":\"object\",\"properties\":{\"duration_ms\":{\"type\":\"integer\",\"format\":\"uint64\",\"minimum\":0},\"frames\":{\"type\":\"integer\",\"format\":\"uint64\",\"minimum\":0},\"width\":{\"type\":\"integer\",\"format\":\"uint32\",\"minimum\":0},\"height\":{\"type\":\"integer\",\"format\":\"uint32\",\"minimum\":0},\"fps\":{\"type\":\"number\",\"format\":\"double\"},\"bytes\":{\"type\":\"integer\",\"format\":\"uint64\",\"minimum\":0},\"loudness_lufs\":{\"description\":\"Loudness of the film. Empty without sound.\",\"type\":[\"number\",\"null\"],\"format\":\"double\"},\"peak_db\":{\"description\":\"Highest peak of the mix. Empty without sound.\",\"type\":[\"number\",\"null\"],\"format\":\"double\"},\"subtitles\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/FlowPath\"}},\"clips\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/FilmClipReport\"}},\"warnings\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}},\"required\":[\"duration_ms\",\"frames\",\"width\",\"height\",\"fps\",\"bytes\",\"subtitles\",\"clips\",\"warnings\"],\"$defs\":{\"FlowPath\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"store_ref\":{\"type\":\"string\"},\"cache_store_ref\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"path\",\"store_ref\"]},\"FilmClipReport\":{\"description\":\"What the source of a clip turned out to be.\",\"type\":\"object\",\"properties\":{\"id\":{\"type\":[\"string\",\"null\"]},\"width\":{\"type\":\"integer\",\"format\":\"uint32\",\"minimum\":0},\"height\":{\"type\":\"integer\",\"format\":\"uint32\",\"minimum\":0},\"fps\":{\"description\":\"Frame rate of the source, 0 for a still picture.\",\"type\":\"number\",\"format\":\"double\"},\"held_ms\":{\"description\":\"How long the last picture was held because the source was too short.\",\"type\":\"integer\",\"format\":\"uint64\",\"minimum\":0}},\"required\":[\"width\",\"height\",\"fps\",\"held_ms\"]}}}",
+        "index": 4
+      },
+      {
+        "name": "error",
+        "friendlyName": "Error",
+        "description": "No film was written",
+        "pinType": "Output",
+        "dataType": "Execution",
+        "valueType": "Normal",
+        "index": 5
+      },
+      {
+        "name": "error_message",
+        "friendlyName": "Error Message",
+        "description": "Why no film was written",
+        "pinType": "Output",
+        "dataType": "String",
+        "valueType": "Normal",
+        "index": 6
+      }
+    ],
+    "inputCount": 4,
+    "outputCount": 6,
+    "flags": [
+      "Long running"
+    ],
+    "oauthProviders": [],
+    "requiredOauthScopes": {},
+    "permissions": []
+  },
+  {
     "slug": "nodes/video/editing/video-trim-keyframes",
     "packageName": "media",
     "name": "video_trim_keyframes",

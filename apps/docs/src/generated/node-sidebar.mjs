@@ -11337,6 +11337,10 @@ export const generatedNodeSidebar = [
             "slug": "nodes/video/editing/video-concat"
           },
           {
+            "label": "Render Film",
+            "slug": "nodes/video/editing/video-render-film"
+          },
+          {
             "label": "Trim On Keyframes",
             "slug": "nodes/video/editing/video-trim-keyframes"
           }

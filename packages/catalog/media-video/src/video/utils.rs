@@ -1136,6 +1136,40 @@ struct VideoProcessResult {
     dropped_packets: usize,
 }
 
+/// Decode a packet into pictures with their own timestamps. A decoder that reorders or
+/// delays hands out pictures of earlier packets.
+#[cfg(feature = "execute")]
+fn decode_with_pts(
+    decoder: &mut dyn VideoDecoder,
+    packet: &video_utils_rs::EncodedPacket,
+) -> flow_like_types::Result<Vec<(i64, video_utils_rs::RgbaFrame)>> {
+    #[cfg(feature = "film-render")]
+    let frames = decoder.decode_packet_timed(packet)?;
+    #[cfg(not(feature = "film-render"))]
+    let frames = decoder
+        .decode_packet(packet)?
+        .into_iter()
+        .map(|frame| (packet.pts, frame))
+        .collect();
+    Ok(frames)
+}
+
+/// The pictures a decoder still holds at the end, with their timestamps.
+#[cfg(feature = "execute")]
+fn flush_with_pts(
+    decoder: &mut dyn VideoDecoder,
+) -> flow_like_types::Result<Vec<(i64, video_utils_rs::RgbaFrame)>> {
+    #[cfg(feature = "film-render")]
+    let frames = decoder.flush_timed()?;
+    #[cfg(not(feature = "film-render"))]
+    let frames = decoder
+        .flush()?
+        .into_iter()
+        .map(|frame| (0, frame))
+        .collect();
+    Ok(frames)
+}
+
 #[cfg(feature = "execute")]
 fn process_video_transform<E: VideoEncoder>(
     demuxed: &video_utils_rs::DemuxedMedia,
@@ -1167,11 +1201,11 @@ fn process_video_transform<E: VideoEncoder>(
             continue;
         }
 
-        for frame in decoder.decode_packet(packet)? {
+        for (pts, frame) in decode_with_pts(decoder, packet)? {
             decoded_frames += 1;
             let transformed = pipeline.apply(&frame)?;
             output_dimensions = Some((transformed.width, transformed.height));
-            let encoded = encoder.encode_frame(&transformed, packet.pts)?;
+            let encoded = encoder.encode_frame(&transformed, pts)?;
             if let Some(packet) = encoded.first() {
                 output_time_base = Some(packet.time_base);
             }
@@ -1180,11 +1214,11 @@ fn process_video_transform<E: VideoEncoder>(
         }
     }
 
-    for frame in decoder.flush()? {
+    for (pts, frame) in flush_with_pts(decoder)? {
         decoded_frames += 1;
         let transformed = pipeline.apply(&frame)?;
         output_dimensions = Some((transformed.width, transformed.height));
-        let encoded = encoder.encode_frame(&transformed, 0)?;
+        let encoded = encoder.encode_frame(&transformed, pts)?;
         if let Some(packet) = encoded.first() {
             output_time_base = Some(packet.time_base);
         }
@@ -1243,6 +1277,7 @@ fn process_subtitle_burn<E: VideoEncoder>(
     let mut copied_packets = 0usize;
     let mut dropped_packets = 0usize;
     let mut output_dimensions = None::<(u32, u32)>;
+    let mut time_base = video_utils_rs::TimeBase::milliseconds();
     let mut output_time_base = None;
 
     for packet in &demuxed.packets {
@@ -1256,14 +1291,13 @@ fn process_subtitle_burn<E: VideoEncoder>(
             continue;
         }
 
-        for mut frame in decoder.decode_packet(packet)? {
+        time_base = packet.time_base;
+        for (pts, mut frame) in decode_with_pts(decoder, packet)? {
             decoded_frames += 1;
-            let time_ms = packet
-                .time_base
-                .rescale(packet.pts, video_utils_rs::TimeBase::milliseconds());
+            let time_ms = time_base.rescale(pts, video_utils_rs::TimeBase::milliseconds());
             video_utils_rs::burn_subtitles_onto_frame(&mut frame, events, time_ms, style)?;
             output_dimensions = Some((frame.width, frame.height));
-            let encoded = encoder.encode_frame(&frame, packet.pts)?;
+            let encoded = encoder.encode_frame(&frame, pts)?;
             if let Some(packet) = encoded.first() {
                 output_time_base = Some(packet.time_base);
             }
@@ -1272,11 +1306,12 @@ fn process_subtitle_burn<E: VideoEncoder>(
         }
     }
 
-    for mut frame in decoder.flush()? {
+    for (pts, mut frame) in flush_with_pts(decoder)? {
         decoded_frames += 1;
-        video_utils_rs::burn_subtitles_onto_frame(&mut frame, events, 0, style)?;
+        let time_ms = time_base.rescale(pts, video_utils_rs::TimeBase::milliseconds());
+        video_utils_rs::burn_subtitles_onto_frame(&mut frame, events, time_ms, style)?;
         output_dimensions = Some((frame.width, frame.height));
-        let encoded = encoder.encode_frame(&frame, 0)?;
+        let encoded = encoder.encode_frame(&frame, pts)?;
         if let Some(packet) = encoded.first() {
             output_time_base = Some(packet.time_base);
         }
@@ -1385,6 +1420,7 @@ pub mod probe_codec_backends;
 pub mod probe_media_info;
 pub mod probe_platform_codec;
 pub mod remux;
+pub mod render_film;
 pub mod shift_subtitle_file;
 pub mod transcode_video;
 pub mod transform_audio;

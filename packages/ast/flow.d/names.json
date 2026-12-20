@@ -19970,6 +19970,15 @@
     "class": null,
     "category": "Video/Containers"
   },
+  "video_render_film": {
+    "qualified": "video::renderFilm",
+    "namespace": "video",
+    "alias": "renderFilm",
+    "flat": "videoRenderFilm",
+    "receiver": null,
+    "class": null,
+    "category": "Video/Editing"
+  },
   "video_shift_subtitle_file": {
     "qualified": "video::shiftSubtitleFile",
     "namespace": "video",

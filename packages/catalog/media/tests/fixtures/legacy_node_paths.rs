@@ -129,6 +129,7 @@ assert_legacy_registry![
     catalog::video::utils::probe_media_info::ProbeMediaInfoNode,
     catalog::video::utils::probe_platform_codec::ProbePlatformCodecNode,
     catalog::video::utils::remux::RemuxVideoNode,
+    catalog::video::utils::render_film::RenderFilmNode,
     catalog::video::utils::shift_subtitle_file::ShiftSubtitleFileNode,
     catalog::video::utils::transcode_video::TranscodeVideoNode,
     catalog::video::utils::transform_audio::TransformAudioNode,

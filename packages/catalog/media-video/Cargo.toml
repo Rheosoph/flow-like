@@ -7,6 +7,8 @@ edition = "2024"
 default = []
 local-ml = ["flow-like-catalog-core/local-ml"]
 execute = ["flow-like-catalog-core/execute", "dep:video-utils-rs", "dep:symphonia", "dep:re_mp4"]
+# Needs a video-utils-rs revision with its own `film-render` feature.
+film-render = ["dep:serde_path_to_error", "dep:tempfile", "tokio/fs", "tokio/io-util"]
 
 [dependencies]
 flow-like-catalog-core.workspace = true
@@ -24,10 +26,13 @@ http = "1.4.0"
 video-utils-rs = { git = "https://github.com/Rheosoph/video-utils-rs.git", rev = "b4c9185504f98b1eb8eb9d34c8baa0b6f5f8cab4", default-features = false, features = ["portable-core", "platform-codecs", "audio-io", "image-io", "preview", "codec-h264-rust", "codec-h265-rust", "codec-av1-rust", "codec-openh264-ffi", "codec-apple", "codec-android", "codec-windows", "codec-gstreamer", "codec-web"], optional = true }
 symphonia = { version = "0.5.5", default-features = false, features = ["aac", "adpcm", "aiff", "flac", "isomp4", "mkv", "mp1", "mp2", "mp3", "ogg", "pcm", "vorbis", "wav"], optional = true }
 re_mp4 = { version = "0.5.0", optional = true }
+serde_path_to_error = { version = "0.1.20", optional = true }
+tempfile = { version = "3.20.0", optional = true }
 flow-like-catalog-media-support.workspace = true
 
 [build-dependencies]
 flow-like-catalog-build-helper.workspace = true
 
 [dev-dependencies]
+serde_path_to_error = "0.1.20"
 tempfile = "3.20.0"
