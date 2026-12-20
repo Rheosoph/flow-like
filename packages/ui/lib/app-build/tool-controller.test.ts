@@ -1,12 +1,12 @@
 import { describe, expect, test } from "vitest";
 import type { IBackendState } from "../../state/backend-state";
 import { IAppStatus, IAppVisibility } from "../schema/app/app";
-import {
-	executeAppBuildTool,
-	type AppBuildToolOptions,
-} from "./tool-controller";
-import { exampleAppSpec } from "./test-fixtures";
 import type { AppBuildState } from "./state";
+import { exampleAppSpec } from "./test-fixtures";
+import {
+	type AppBuildToolOptions,
+	executeAppBuildTool,
+} from "./tool-controller";
 
 function fixture() {
 	let saved: AppBuildState | null = null;

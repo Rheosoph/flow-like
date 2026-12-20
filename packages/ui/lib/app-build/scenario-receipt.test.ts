@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
+import { scenarioReceiptDetails } from "./scenario-receipt";
 import { runAppBehaviorScenario } from "./scenarios";
 import { exampleAppSpec } from "./test-fixtures";
-import { scenarioReceiptDetails } from "./scenario-receipt";
 
 test("checkpoints retain outcomes without copying raw scenario payloads", async () => {
 	const result = await runAppBehaviorScenario(exampleAppSpec().scenarios[0], {

@@ -1,19 +1,18 @@
-import type { JsonObject } from "./contract";
 import { compileAppSpec } from "./compiler";
+import type { JsonObject } from "./contract";
 import type { HostResourceInspection } from "./engine-types";
 import { appBuildFingerprint } from "./fingerprint";
-import { readiness, validateBuild } from "./readiness";
+import { validateBuild } from "./readiness";
 import {
 	APP_BUILD_STATE_SCHEMA_VERSION,
-	appBuildResourceInspectionSchema,
-	appBuildResourceReceiptSchema,
-	appBuildStateSchema,
 	type AppBuildOperationLease,
 	type AppBuildResourceReceipt,
 	type AppBuildResourceState,
 	type AppBuildState,
 	type BuildResourceStatus,
-	type RetiredResourceState,
+	appBuildResourceInspectionSchema,
+	appBuildResourceReceiptSchema,
+	appBuildStateSchema,
 } from "./state-contract";
 import {
 	descendantResourceKeys,

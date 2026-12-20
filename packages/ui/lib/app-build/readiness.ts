@@ -1,13 +1,13 @@
-import { compileAppSpec, type AppSpecIssue } from "./compiler";
+import { type AppSpecIssue, compileAppSpec } from "./compiler";
 import { appBuildFingerprint } from "./fingerprint";
 import {
-	appBuildStateSchema,
 	type AppBuildResourceState,
 	type AppBuildState,
 	type BuildReadiness,
 	type BuildReadinessBlocker,
 	type BuildStateIssue,
 	type BuildValidation,
+	appBuildStateSchema,
 } from "./state-contract";
 
 function latestAppliedReceipt(state: AppBuildResourceState) {

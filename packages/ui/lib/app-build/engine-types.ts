@@ -1,5 +1,5 @@
-import type { JsonObject } from "./contract";
 import type { CompiledAppResource, CompiledAppSpec } from "./compiler";
+import type { JsonObject } from "./contract";
 import type {
 	AppBuildState,
 	HostResourceResult,

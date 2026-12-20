@@ -3,8 +3,8 @@ import { z } from "zod";
 import {
 	APP_BEHAVIOR_SCENARIO_SCHEMA,
 	APP_SCENARIO_TOOLS,
-	appBehaviorScenarioSchema,
 	type AppBehaviorScenario,
+	appBehaviorScenarioSchema,
 } from "./scenario-contract";
 
 export const APP_SPEC_SCHEMA_VERSION = 1 as const;
@@ -62,8 +62,10 @@ export const jsonValueSchema: z.ZodType<JsonValue> = z.lazy(() =>
 	]),
 );
 
-export const jsonObjectSchema: z.ZodType<JsonObject> =
-	z.record(z.string(), jsonValueSchema);
+export const jsonObjectSchema: z.ZodType<JsonObject> = z.record(
+	z.string(),
+	jsonValueSchema,
+);
 
 const shortText = z.string().trim().min(1).max(512);
 const instruction = z.string().trim().min(1).max(40_000);

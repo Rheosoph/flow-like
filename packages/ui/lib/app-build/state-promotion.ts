@@ -1,8 +1,8 @@
 import { readiness } from "./readiness";
 import {
-	promotionReceiptSchema,
 	type AppBuildState,
 	type PromotionReceipt,
+	promotionReceiptSchema,
 } from "./state-contract";
 import { nextBuildRevision } from "./state-internals";
 

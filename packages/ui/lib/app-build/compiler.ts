@@ -1,11 +1,11 @@
-import { z } from "zod";
+import type { z } from "zod";
 
 import {
-	appSpecSchema,
 	type AppBehaviorScenario,
 	type AppResource,
 	type AppResourceKind,
 	type AppSpec,
+	appSpecSchema,
 } from "./contract";
 import { appBuildFingerprint, reserveAppResourceId } from "./fingerprint";
 
@@ -559,7 +559,9 @@ export function validateAppSpec(input: unknown): AppSpecValidation {
 			issues: parsed.error.issues.map((entry: z.ZodIssue) =>
 				issue(
 					"invalid_schema",
-					entry.path.map((key) => (typeof key === "symbol" ? String(key) : key)),
+					entry.path.map((key) =>
+						typeof key === "symbol" ? String(key) : key,
+					),
 					entry.message,
 				),
 			),

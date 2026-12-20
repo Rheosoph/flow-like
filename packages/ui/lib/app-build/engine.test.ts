@@ -8,13 +8,13 @@ import type {
 	HostResourceInspection,
 } from "./engine-types";
 import {
+	type AppBuildState,
+	type HostResourceResult,
 	createBuild,
 	markResourcesApplying,
 	recordResourceResults,
 	recordScenarioEvidence,
 	recordStructuralEvidence,
-	type AppBuildState,
-	type HostResourceResult,
 } from "./state";
 import type { AppBuildRef, AppBuildStore } from "./store";
 import { exampleAppSpec } from "./test-fixtures";

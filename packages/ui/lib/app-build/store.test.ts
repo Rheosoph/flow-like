@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { createBuild } from "./state";
-import { createAppBuildStore, type AppBuildStorageBackend } from "./store";
+import { type AppBuildStorageBackend, createAppBuildStore } from "./store";
 import { exampleAppSpec } from "./test-fixtures";
 
 function backendReturning(value: unknown): AppBuildStorageBackend {

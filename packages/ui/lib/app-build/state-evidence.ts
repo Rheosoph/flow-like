@@ -1,9 +1,9 @@
 import {
-	scenarioEvidenceSchema,
-	structuralEvidenceSchema,
 	type AppBuildState,
 	type ScenarioEvidence,
 	type StructuralEvidence,
+	scenarioEvidenceSchema,
+	structuralEvidenceSchema,
 } from "./state-contract";
 import {
 	ensureBuildMutable,

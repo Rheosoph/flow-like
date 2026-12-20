@@ -20,11 +20,9 @@ export function scenarioReceiptDetails(
 		attestation_id: result.attestation?.id ?? null,
 		raw_observations_retained: false,
 		issue_count: result.issues.length,
-		issues: result.issues
-			.slice(0, 3)
-			.map((issue) => ({
-				code: issue.code.slice(0, 100),
-				message: issue.message.slice(0, 240),
-			})),
+		issues: result.issues.slice(0, 3).map((issue) => ({
+			code: issue.code.slice(0, 100),
+			message: issue.message.slice(0, 240),
+		})),
 	};
 }

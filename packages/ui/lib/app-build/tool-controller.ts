@@ -1,26 +1,26 @@
 import type { IBackendState } from "../../state/backend-state";
-import { appBuildContractGuide } from "./contract";
+import { verifyAppBuildBehavior } from "./behavior-verifier";
+import { instantiateAppCapability, listAppCapabilities } from "./capabilities";
 import { compileAppSpec } from "./compiler";
+import { appBuildContractGuide } from "./contract";
 import {
 	advanceBuild,
-	validateStagedBuild,
 	promoteStagedBuild,
+	validateStagedBuild,
 } from "./engine";
-import { createAppBuildStore, readRequiredBuild } from "./store";
+import { createAppBuildHostAdapter } from "./host-adapter";
+import { INTERACTIVE_APP_BUILD_CAPABILITIES } from "./interactive-scenario-adapter";
+import type { AppBuildDispatch } from "./resource-materializer";
+import type { AppScenarioHostAdapter } from "./scenarios";
+import { beginAppBuildStaging } from "./staging";
 import {
+	type AppBuildState,
 	createBuild,
 	invalidateBuildResources,
 	readiness,
 	readyResourceWaves,
-	type AppBuildState,
 } from "./state";
-import { createAppBuildHostAdapter } from "./host-adapter";
-import { beginAppBuildStaging } from "./staging";
-import { verifyAppBuildBehavior } from "./behavior-verifier";
-import type { AppScenarioHostAdapter } from "./scenarios";
-import type { AppBuildDispatch } from "./resource-materializer";
-import { listAppCapabilities, instantiateAppCapability } from "./capabilities";
-import { INTERACTIVE_APP_BUILD_CAPABILITIES } from "./interactive-scenario-adapter";
+import { createAppBuildStore, readRequiredBuild } from "./store";
 
 export interface AppBuildToolOptions {
 	readonly backend: IBackendState;
