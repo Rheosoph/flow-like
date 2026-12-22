@@ -2,6 +2,7 @@
 
 import { useTranslation } from "@flow-like/locales";
 import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
+import type { Dictate } from "../../../hooks/use-dictation";
 import type { IEventPayloadChat } from "../../../lib";
 import { createComposerActivity } from "../../../lib/composer-activity";
 import type { ComposerAttachSource } from "../../../state/composer-capture";
@@ -34,6 +35,7 @@ export interface ChatWelcomeComposer {
 	actions?: ReactNode;
 	onDraftChange?: (content: string) => void;
 	attachSources?: readonly ComposerAttachSource[];
+	dictate?: Dictate;
 }
 
 interface ChatWelcomeProps {
@@ -349,7 +351,8 @@ export function ChatWelcome({
 							attachSources={composer.attachSources}
 							onContentChange={handleContentChange}
 							fileUpload={config?.allow_file_upload ?? false}
-							audioInput={voiceEnabled}
+							audioInput={voiceEnabled || Boolean(composer.dictate)}
+							dictate={composer.dictate}
 							voiceMode={voiceConfig.mode === "stt" ? "stt" : "record"}
 							voiceInvoke={voiceConfig.invoke}
 							voiceMaxDuration={voiceConfig.maxDuration}

@@ -237,9 +237,14 @@ function useFluxExamples(): readonly string[] {
 	);
 }
 
-/** A bot chat is configured like a chat event that takes files; Flux's adds its suggestions. */
+/**
+ * A bot chat is configured like a chat event that takes files and speech; Flux's adds its
+ * suggestions. Without a speech model the browser's speech recognition types the draft, which an
+ * encrypted chat never sends its audio to.
+ */
 function useBotChatConfig(
 	chatBot: GlobalChatBotView,
+	localOnly: boolean,
 ): Partial<IEventPayloadChat> {
 	const aiDisclosure = useChatAiDisclosure(chatBot);
 	const fluxExamples = useFluxExamples();
@@ -247,10 +252,11 @@ function useBotChatConfig(
 	return useMemo(
 		() => ({
 			allow_file_upload: true,
+			voice: localOnly ? undefined : { mode: "stt" },
 			ai_disclosure: aiDisclosure,
 			example_messages: flux ? [...fluxExamples] : undefined,
 		}),
-		[aiDisclosure, flux, fluxExamples],
+		[aiDisclosure, flux, fluxExamples, localOnly],
 	);
 }
 
@@ -453,13 +459,13 @@ export function GlobalChatBody({
 	// The draft bubble already shows the bot answering.
 	const hostedTurnText = hostedDrafts.length > 0 ? null : waitingText;
 	const queryClient = useQueryClient();
-	const chatConfig = useBotChatConfig(chatBot);
 	const ttsModel = chatBot.bot?.tts_model;
 	const voicePin = useCallback(() => ttsModel, [ttsModel]);
 	// The bot's own chat is encrypted exactly when the bot holds the ability.
 	const voiceLocalOnly = Boolean(
 		chatBot.bot?.capabilities?.includes("encryption"),
 	);
+	const chatConfig = useBotChatConfig(chatBot, voiceLocalOnly);
 	const dictate = useDictation({ bot: chatBot.bot });
 	const noteBotId = chatBot.bot?.id ?? chatBot.botId;
 	const { org, available: teamsAvailable } = useOrg();
@@ -1413,8 +1419,9 @@ export function GlobalChatBody({
 		[sendPreparedMessage],
 	);
 	const handleSendMessage: ISendMessageFunction = useCallback(
-		async (content, files, _tools, _audio, interaction) => {
-			await sendMessage(content, files, undefined, interaction);
+		async (content, files, _tools, audio, interaction) => {
+			const attached = audio ? [...(files ?? []), audio] : files;
+			await sendMessage(content, attached, undefined, interaction);
 		},
 		[sendMessage],
 	);

@@ -6,7 +6,12 @@ import type { ISendMessageFunction } from "./chatbox";
 
 const shown = vi.hoisted(() => ({
 	welcome: undefined as
-		| { title: string; isSending: boolean; send: ISendMessageFunction }
+		| {
+				title: string;
+				isSending: boolean;
+				send: ISendMessageFunction;
+				dictate?: unknown;
+		  }
 		| undefined,
 	transcript: false,
 }));
@@ -32,11 +37,13 @@ vi.mock("./welcome", () => ({
 		greeting: { title: string };
 		isSending: boolean;
 		onSendMessage: ISendMessageFunction;
+		composer?: { dictate?: unknown };
 	}) => {
 		shown.welcome = {
 			title: props.greeting.title,
 			isSending: props.isSending,
 			send: props.onSendMessage,
+			dictate: props.composer?.dictate,
 		};
 		return <div data-testid="welcome" />;
 	},
@@ -92,6 +99,12 @@ describe("the standard chat surface", () => {
 		expect(shown.transcript).toBe(false);
 		await render({});
 		expect(shown.transcript).toBe(true);
+	});
+
+	test("an empty conversation's composer dictates like the transcript's", async () => {
+		const dictate = async () => "hello";
+		await render({ welcome: { title: "Support" }, dictate });
+		expect(shown.welcome?.dictate).toBe(dictate);
 	});
 
 	test("a send with files from the welcome shows the upload until it settles", async () => {

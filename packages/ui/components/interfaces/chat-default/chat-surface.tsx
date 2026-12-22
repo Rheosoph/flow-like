@@ -79,6 +79,7 @@ export function ChatSurface({
 							actions: chat.composerActions,
 							onDraftChange: chat.onDraftChange,
 							attachSources: chat.attachSources,
+							dictate: chat.dictate,
 						}}
 						onSendMessage={sendFromWelcome}
 						config={chat.config}
